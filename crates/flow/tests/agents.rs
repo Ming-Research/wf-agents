@@ -972,6 +972,19 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
     fs::remove_dir_all(&dir).unwrap();
 }
 
+// A start where the words of the check lack the one for files the engine set aside is refused naming the file and the
+// key: the check would have no words for what it did to the worktree.
+#[test]
+fn the_words_of_the_check_lacking_the_one_for_files_set_aside_are_refused_naming_their_file_and_key() {
+    let dir = copy("set-aside");
+    assert!(agents::read(&dir).is_ok(), "the copy reads before it is changed");
+    let (path, _) = with_key(&dir, "acts/check.toml", &[], "set_aside", None);
+    let refused = agents::read(&dir).expect_err("the words lack set_aside");
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(refused.contains(&path.display().to_string()), "{refused}");
+    assert!(refused.contains("set_aside"), "{refused}");
+}
+
 /// The places of `text` that write a number's letter, `W` or `#`, by hand before a place the engine fills with a
 /// number already written (`{work}`, `{item}`, `{items}`, `{last}`), whose lines are not comments.
 fn hand_written_numbers(text: &str) -> Vec<String> {

@@ -755,6 +755,36 @@ fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_word
 }
 
 #[test]
+fn files_set_aside_to_take_main_in_are_told_where_they_stand_in_the_line_of_main_taken_in() {
+    let mut sim = support::small();
+    for cell in &mut std::sync::Arc::make_mut(&mut sim.flow).cells {
+        cell.takes_main = cell.id.as_str() == "plan";
+    }
+    sim.writes("request", "Greet the user.");
+    let round = sim.round().expect("the plan is entered");
+    let took_in = Main::TookIn {
+        name: "main".to_string(),
+        main: "beef".to_string(),
+        merge: "c0ffee".to_string(),
+        set_aside: vec![
+            "/d/1.aside/beef/a.txt".to_string(),
+            "/d/1.aside/beef/b/c.txt".to_string(),
+        ],
+    };
+    let entered = sim.enter_with(&round, Some(took_in), false);
+    let said = "each now stands at one of /d/1.aside/beef/a.txt, /d/1.aside/beef/b/c.txt, which end with the path it \
+                had in the worktree.";
+    assert!(entered.text.contains(said), "{}", entered.text);
+    assert!(
+        entered
+            .text
+            .contains("was merged into the work's branch as the commit c0ffee;"),
+        "the merge is told too: {}",
+        entered.text
+    );
+}
+
+#[test]
 fn main_taken_in_is_told_to_a_cell_that_takes_it_in_in_one_line_in_the_words_of_its_part() {
     let mut sim = support::small();
     for cell in &mut std::sync::Arc::make_mut(&mut sim.flow).cells {
@@ -767,6 +797,7 @@ fn main_taken_in_is_told_to_a_cell_that_takes_it_in_in_one_line_in_the_words_of_
         name: name.clone(),
         main: "beef".to_string(),
         merge: "c0ffee".to_string(),
+        set_aside: Vec::new(),
     };
     let entered = sim.enter_with(&round, Some(took_in), false);
     let merged = "main at beef was merged into the work's branch as the commit c0ffee; `git diff --name-only \

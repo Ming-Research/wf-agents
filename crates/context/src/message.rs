@@ -176,10 +176,13 @@ pub enum By {
 /// branch's name and `main` the commit of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Main {
+    /// It was merged as the commit `merge`; `set_aside` is where each file the engine moved out of the worktree to merge
+    /// it, because it stood where the merge writes a file and no commit holds it, now stands: none where it moved none.
     TookIn {
         name: String,
         main: String,
         merge: String,
+        set_aside: Vec<String>,
     },
     Conflict {
         name: String,
@@ -194,15 +197,14 @@ pub enum Main {
         merging: bool,
     },
     /// It could not be taken in, for a cause the round is not told.
-    Failed {
-        name: String,
-    },
+    Failed { name: String },
 }
 
 impl Main {
     /// The key of its words in the part `main` of `message.toml`.
     pub fn key(&self) -> &'static str {
         match self {
+            Main::TookIn { set_aside, .. } if !set_aside.is_empty() => "set_aside",
             Main::TookIn { .. } => "text",
             Main::Conflict { .. } => "conflict",
             Main::Uncommitted { merging: true, .. } => "merging",
@@ -244,7 +246,7 @@ impl Called {
 
 /// The keys of the words of the part `main` of `message.toml`, and of those of a call in `results.toml`, in the
 /// order the files write them.
-pub const MAIN: [&str; 5] = ["text", "conflict", "uncommitted", "merging", "failed"];
+pub const MAIN: [&str; 6] = ["text", "set_aside", "conflict", "uncommitted", "merging", "failed"];
 pub const CALLS: [&str; 4] = ["tool", "tool_alone", "at_limit", "unknown"];
 
 /// In which of its forms a part is sent.
@@ -612,6 +614,7 @@ impl Build<'_> {
         };
         let text = match key {
             "text" => &part.text,
+            "set_aside" => &part.set_aside,
             "conflict" => &part.conflict,
             "uncommitted" => &part.uncommitted,
             "merging" => &part.merging,
@@ -628,9 +631,17 @@ impl Build<'_> {
         let part = self.words.message.parts.iter().find(|p| p.part == Part::Main);
         let between = part.and_then(|p| p.between.as_deref()).unwrap_or_default();
         let places: Vec<(&str, String)> = match main {
-            Main::TookIn { name, main, merge } => {
-                vec![("name", name.clone()), ("main", main.clone()), ("merge", merge.clone())]
-            }
+            Main::TookIn {
+                name,
+                main,
+                merge,
+                set_aside,
+            } => vec![
+                ("name", name.clone()),
+                ("main", main.clone()),
+                ("merge", merge.clone()),
+                ("files", set_aside.join(between)),
+            ],
             Main::Conflict { name, main, files } => vec![
                 ("name", name.clone()),
                 ("main", main.clone()),

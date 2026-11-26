@@ -1,13 +1,14 @@
 # What the engine's act `check` writes: into its choice, `first`, then `passed`, `failed`, or `held` where what fails
 # also fails on main; into each other block it writes, where it wrote `failed`, `first`, then `why`. After any of them,
-# `took_in` where the engine took main in for the check, and `notes` where the host said more. The parts are joined by
-# a blank line. The act `merge` reads back the commit it is to merge from the first line of the choice, after what
-# `first` writes before `{commit}`.
+# `took_in` where the engine took main in for the check, `set_aside` where it moved files out of the worktree to do so,
+# and `notes` where the host said more. The parts are joined by a blank line. The act `merge` reads back the commit it
+# is to merge from the first line of the choice, after what `first` writes before `{commit}`.
 #
 # Filled in a run: `{commit}` the commit checked; `{main}` the main branch's name; `{head}` the head of main it was
 # checked against; `{checked}` what `checked` says, `{by}` in it what `by` says where the host says what judged it and
-# nothing where it does not; `{why}` what failed, as `found` says where it was found before the host was asked, or as
-# the host said it; `{notes}` each thing the host said, as `note` says.
+# nothing where it does not; `{files}` in `set_aside` where each file the engine moved out of the worktree now stands,
+# a line to a file, each ending with the path the file had in the worktree; `{why}` what failed, as `found` says where
+# it was found before the host was asked, or as the host said it; `{notes}` each thing the host said, as `note` says.
 first = "Checked commit {commit}"
 checked = "The work's branch was checked against {main} at {head}{by}"
 by = " by {by}"
@@ -16,6 +17,7 @@ failed = "{checked}: it did not pass."
 why = "{checked}. {why}"
 held = "{checked}: it did not pass, and what fails here also fails on {main}. The work waits for {main} to pass, and is checked again each time {main} moves.\n\n{why}"
 took_in = "For the check, the engine merged {main} at {head} into the work's branch in the commit {commit}, which is now in the worktree."
+set_aside = "Files of the worktree that no commit holds stood where the merge of {main} writes a file, and the engine moved them out of the worktree as they were. Each now stands at the path below, which ends with the path it had in the worktree:\n{files}"
 notes = "Also:{notes}"
 note = "\n- {note}"
 

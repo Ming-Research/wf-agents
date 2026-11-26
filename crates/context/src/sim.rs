@@ -169,6 +169,7 @@ impl Sim {
                 name,
                 main,
                 merge: format!("c{}", round.run.0),
+                set_aside: Vec::new(),
             }),
             2 => Some(Main::Conflict { name, main, files }),
             3 => Some(Main::Uncommitted {
