@@ -639,6 +639,29 @@ async fn a_request_that_names_neither_a_test_nor_a_check_runs_nothing_and_pushes
     assert!(hub.trials().is_empty());
 }
 
+// A request that names nothing is told that a measurement may be named where the project declares one, in the words
+// the tool's own words use for it, and told nothing of measurements where it declares none.
+#[tokio::test]
+async fn a_request_that_names_nothing_says_a_measurement_may_be_named_only_where_the_project_declares_one() {
+    let hub = Hub::new().with(measuring);
+    hub.committed().await;
+    let said = hub.named_check(&Named::default()).await.unwrap().expect("said");
+    assert!(
+        said.starts_with("Nothing was run: you named no test and no check, and only what is named is run."),
+        "{said}"
+    );
+    assert!(
+        said.contains("Add `\"measure\": [")
+            && said.contains("to run measurements this project declares on `commit`: `compare`,"),
+        "{said}"
+    );
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+    let hub = Hub::new();
+    hub.committed().await;
+    let said = hub.named_check(&Named::default()).await.unwrap().expect("said");
+    assert!(!said.contains("measure"), "{said}");
+}
+
 #[tokio::test]
 async fn a_workflow_that_runs_where_the_installation_has_no_runner_is_not_run() {
     let hub = Hub::new().with(|config| {
