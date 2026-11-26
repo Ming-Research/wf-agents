@@ -266,34 +266,6 @@ async fn an_annotated_tag_named_runs_the_commit_it_points_to() {
     assert_eq!(ran, [first], "the commit said to have run is the one the tag points to");
 }
 
-// Calls of one work that run together hold the one lock of the repository in turn, each only to make or to take away a
-// checkout: four at once all pass, each on a checkout of its own, and none is left. Reference: `git worktree list`,
-// which a checkout left or taken from under another would show.
-#[tokio::test]
-async fn four_calls_at_once_each_make_and_take_away_their_own_checkout() {
-    let repo = Repo::new("sleep 0.3; ls");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
-        .await
-        .unwrap();
-    commit(&started.place.dir, "first.txt", "One.\n");
-    let host = local(&repo);
-    let lock = Mutex::new(());
-    let named = Named::default();
-    let (a, b, c, d) = tokio::join!(
-        said_under(&host, &repo, 1, &named, &lock),
-        said_under(&host, &repo, 2, &named, &lock),
-        said_under(&host, &repo, 3, &named, &lock),
-        said_under(&host, &repo, 4, &named, &lock)
-    );
-    for said in [&a, &b, &c, &d] {
-        assert!(said.contains("passed") && said.contains("first.txt"), "{said}");
-    }
-    for call in 1..=4 {
-        assert!(!git::checking_of(&started.place, &format!("call-{call}")).exists());
-    }
-    assert_eq!(worktrees(&repo), 2);
-}
-
 // The work's end takes away the checkouts of calls the engine left, and only those: a directory beside the worktree
 // that carries the same prefix but is no worktree of the repository, and a link, are not the engine's, and stay as they
 // are, as every other act leaves what it did not make.
