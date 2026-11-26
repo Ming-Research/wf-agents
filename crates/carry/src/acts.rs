@@ -2512,11 +2512,12 @@ mod tests {
         assert!(ran.expect("it ran").is_some(), "nothing stopped it");
         assert!(stopped(), "what the check left runs on after its result was given");
         let of = work::Left::Call { call };
-        // The local host reads no JUnit, so it says the run of its command with no job and no test before it ends.
+        // The local host reads no JUnit, so it says the run of its command, on the commit it ran, with no job and no test
+        // before it ends.
         let reading = work::Reading {
             asking: Asking::Call(call).name(),
             source: work::Source::Command,
-            commit: String::new(),
+            commit,
             workflow: String::new(),
             jobs: Vec::new(),
             tests: Vec::new(),
