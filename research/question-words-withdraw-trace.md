@@ -36,3 +36,12 @@ Reworded text instead of an added sentence (same session, same moment, 2026-11-2
    owner says was no such choice. A question you do not write again stands, with its answer."; $0.03, read from the
    cache): the fork withdraws and quotes the withdrawal sentence; it says the last sentence alone would have kept the
    question. This adds 11 words to the text, and no sentence is added.
+
+The final text (the shortest form of point 5 with 12 words cut elsewhere in the same paragraph: "the option taken goes into the
+tree", which the engine's own line on a question marked `tree` says again, and a few words of the sentences on `waits`
+and `recommends`; 153 words against 154 before), same session, same moment, 2026-11-26:
+
+6. Asked what it would do with `a-chosen-round-shows-lit` given only the final text, quoting the sentence ($0.03, read
+   from the cache): the fork withdraws it, quotes "to withdraw it, give its name and why, as for a `tree` question the
+   owner says was no such choice", names the return it would hand in (the question's name and a `withdrawn` reason),
+   and says its actual return was the one that did not withdraw.
