@@ -260,8 +260,14 @@ async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and
     let (mut service, rigs, _dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
     let (_, other) = add_to(&mut service, new_item("Say goodbye", &[]));
+    // A work let on is held by no pause: the owner's pause is what the store does not take.
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
     rigs.diverge.store(true, Ordering::SeqCst);
-    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    let pause = Act::Pause {
+        why: Some("Wait for me.".to_string()),
+        waits_for: Vec::new(),
+    };
+    let (answer, taken) = act_on(&mut service, work, pause);
     let refused = Refusal::Failed(Failed::Unsaved(divergence()));
     assert_eq!(answer, Err(refused.clone()));
     assert_eq!(taken, Ok(()), "the loop goes on");
@@ -277,6 +283,7 @@ async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and
         "{why}"
     );
     assert!(why.contains("holds something else"), "{why}");
+    assert!(!why.contains("Wait for me"), "the owner's pause was not kept: {why}");
     // The other work is let on as before.
     let (answer, taken) = act_on(&mut service, other, Act::Resume);
     assert!(answer.is_ok() && taken.is_ok());
