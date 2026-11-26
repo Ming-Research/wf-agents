@@ -286,6 +286,29 @@ mod tests {
         );
     }
 
+    // A change not committed stops the merge before anything is moved: the file at the path main adds stays where it
+    // is, and the run is told the change.
+    #[tokio::test]
+    async fn a_file_at_a_path_main_adds_beside_a_change_not_committed_is_not_moved() {
+        let (repo, place, main) = moved("weather.txt").await;
+        std::fs::write(place.dir.join("weather.txt"), "Mine.\n").unwrap();
+        std::fs::write(place.dir.join("greeting.txt"), "Hello, all.\n").unwrap();
+        let caught = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
+        let Outcome::Uncommitted {
+            main: at,
+            changes,
+            merging: false,
+        } = caught.outcome
+        else {
+            panic!("{caught:?}");
+        };
+        assert_eq!(at, main);
+        assert!(changes.contains("greeting.txt"), "{changes}");
+        let kept = std::fs::read_to_string(place.dir.join("weather.txt"));
+        assert_eq!(kept.as_deref().ok(), Some("Mine.\n"), "the file is where it was");
+        assert!(git::set_aside_for(&place.dir, &main).is_empty(), "nothing was moved");
+    }
+
     #[test]
     fn a_record_of_main_taken_in_that_says_nothing_of_files_set_aside_reads_as_none() {
         let kept = r#"{"name":"main","outcome":{"outcome":"took_in","main":"beef","merge":"c0ffee"}}"#;
