@@ -65,7 +65,7 @@ pub use api::{Api, Pull, State};
 pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
 pub use machines::Machines;
 
-use super::{Asking, Branch, Failed, Host, Named, NotMerged, Verdict, continuing};
+use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git::{self, With};
 use crate::held::Stop;
 use crate::settings::{self, Project};
@@ -452,25 +452,6 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    /// The commit the name gives in the worktree, in full; or why git finds none by it.
-    async fn named_commit(&self, dir: &Path, name: &str) -> Result<Result<String, String>, String> {
-        // A name that begins with a dash would be read as an option by git, whatever follows it.
-        if name.starts_with('-') {
-            return Ok(Err(format!("{name}: a name does not begin with a dash")));
-        }
-        let spec = format!("{name}^{{commit}}");
-        let found = git::said(dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec]).await?;
-        if found.ok && !found.out.is_empty() {
-            return Ok(Ok(found.out));
-        }
-        let said = if found.err.is_empty() {
-            format!("{name} is no commit")
-        } else {
-            found.err
-        };
-        Ok(Err(said))
-    }
-
     /// The branches on GitHub that calls of `run_tests` of the work pushed commits to, and those of the commits it
     /// published, as their names there; the branches a call deleted already are not among them.
     async fn trials(&self, branch: &Branch<'_>) -> Result<Vec<String>, String> {
@@ -681,6 +662,7 @@ impl<A: Api> Host for GitHub<A> {
         branch: &Branch<'_>,
         named: &Named,
         asking: Asking,
+        _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
         // A failure no kind is told of, as `gh` or git gave it, is the network's where its words say so.
@@ -864,13 +846,16 @@ impl<A: Api> GitHub<A> {
         let words = (self.config.tool.as_ref())
             .and_then(|tool| tool.github.as_ref())
             .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [github]")?;
-        let dir = git::worktree(place)?;
+        git::worktree(place)?;
         git::configuration(&self.project, place).await?;
         git::on_branch(place).await?;
         // Only what is named is run: a request that names nothing is the agent's to ask again, and the full workflows
         // are the check before the merge's.
         if named.is_empty() {
-            return Ok(Some(words.none_named.clone()));
+            let measure = (self.config.tool.as_ref())
+                .and_then(|tool| crate::system::measure_words(tool, self.config.ci.as_ref()))
+                .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [places.measure]")?;
+            return Ok(Some(fill(&words.none_named, &[("measure", &measure)])));
         }
         // Each workflow the request needs is asked for before anything is pushed, so that one the project cannot run
         // keeps the others from being run either: the fast workflow for the tests and checks named, the measure
@@ -898,28 +883,19 @@ impl<A: Api> GitHub<A> {
             return Ok(Some(refused));
         }
         let repo = &self.project.repo;
-        let (commit, untracked) = match &named.commit {
-            // The agent says which commit to run, so what the worktree holds besides it is of no concern.
-            Some(name) => {
-                let found = match self.named_commit(&dir, name).await? {
-                    Ok(found) => found,
-                    Err(why) => return Ok(Some(fill(&words.commit_unknown, &[("why", &why)]))),
-                };
-                (found, String::new())
-            }
-            None => {
-                if git::merging(&dir).await? {
-                    let changes = git::uncommitted(&dir).await?;
-                    return Ok(Some(fill(&words.merge_under_way, &[("changes", &changes)])));
-                }
-                let changes = git::uncommitted(&dir).await?;
-                if !changes.is_empty() {
-                    return Ok(Some(fill(&words.uncommitted, &[("changes", &changes)])));
-                }
-                // What git does not track is in no commit, so it is not in the run: it is said with the result, where a
-                // test an agent forgot to commit would otherwise be missing from it unseen.
-                let untracked = git::untracked(&dir).await?;
-                (git::git(repo, &["rev-parse", &place.reference()]).await?, untracked)
+        let commit_words = (self.config.tool.as_ref())
+            .and_then(|tool| tool.commit.as_ref())
+            .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [commit]")?;
+        // The commit named is the one run, whatever the worktree holds; with none, the last commit of the branch, which
+        // is run only where what the worktree holds that is tracked is committed.
+        let ToRun { commit, untracked } = match commit_to_run(&self.project, place, named.commit.as_deref()).await? {
+            Ok(to_run) => to_run,
+            Err(refused) => {
+                return Ok(Some(format!(
+                    "{}\n{}",
+                    refused.said(commit_words),
+                    words.nothing_pushed
+                )));
             }
         };
         // A commit to publish is left on a branch of the work's own that no call deletes, for the agent to start a workflow
@@ -971,7 +947,7 @@ impl<A: Api> GitHub<A> {
             // could not be deleted is deleted as the work ends ([`Host::end`]).
             let _ = self.api.delete(&trying).await;
         }
-        let untracked = (!untracked.is_empty()).then(|| fill(&words.untracked, &[("files", &untracked)]));
+        let untracked = (!untracked.is_empty()).then(|| fill(&commit_words.untracked, &[("files", &untracked)]));
         let said = (!said.is_empty()).then(|| said.join("\n\n"));
         let parts: Vec<String> = [published, untracked, said].into_iter().flatten().collect();
         Ok(Some(parts.join("\n\n")))

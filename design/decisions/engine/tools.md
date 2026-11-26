@@ -45,7 +45,7 @@ The engine writes each call of `run_tests`, with its request and its result cut 
 - rejected: a reviewer agent proposed hiding the datum's text from `query`; the owner rejected it, because `query` hides by column, `contents.content` holds every block, and hiding by block needs views; so paths of the machine that ran the tests may be read there.
 
 ### decision tests-run-where-the-host-checks
-`run_tests` runs the tests an agent names: on GitHub by the fast workflow, on the commit named or else the branch's last, pushed to a branch of its own; on a local host by the check command.
+`run_tests` runs the tests an agent names, on the commit named or else the branch's last: on GitHub by the fast workflow, on a branch of its own; on a local host by the check command, on a checkout.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
 - rejected: an agent proposed that agents build and test on a machine of their own; the owner rejected it, because a run in CI and a local one differ in nothing essential, and tests run locally fight the owner for the processor.
 - rejected: an agent proposed running a work's named tests directly on the owner's build machine over SSH; the owner rejected it, because his computer is not always on the local network.
@@ -58,9 +58,14 @@ The engine writes each call of `run_tests`, with its request and its result cut 
 - rejected: an agent proposed still running the full workflows where nothing is named and only leaving the passed tests out of the result; the owner rejected it, because every call would still be a full run on the owner's machine, against running the full workflows once before the merge.
 
 ### decision run-tests-names-the-files-git-does-not-track
-Where no commit is named, `run_tests` on GitHub runs the last commit and names the untracked files before its result; a tracked file's uncommitted change refuses it. A named commit runs as it is.
+Where no commit is named, `run_tests` runs the branch's last commit and names the untracked files before its result; a tracked file's uncommitted change refuses it. A named commit runs as it is.
+- replaced: The local host refusing a commit that is named, and running the worktree as it stood, was on main; the owner changed it, because the same request passed there and failed in the check before the merge, which runs on the commit alone.
 - replaced: Refusing to run while the worktree held anything not committed, untracked files included, was on main; the owner changed it, because a cache a local command left stopped the tool though the commit was sound, and a forgotten new file is named instead.
 - rejected: an agent proposed refusing an uncommitted change where a commit is named too; the owner rejected it, because the agent has said which commit to run, and a demonstration commit is made while the changes it is made from are still uncommitted.
+
+### decision a-result-says-its-summary-and-jobs-first
+A result of `run_tests` says its summary and its jobs first, then the failed tests, those the budget stopped and those that passed, so that a result cut at its end loses tests only.
+- replaced: Saying the failed tests before the jobs was on main; the owner changed it, because with many failed tests the cut result lost its job lines first, which are what the agent needs most.
 
 ### decision run-tests-says-only-what-main-is-known-to-fail
 `run_tests` says a failed test also failed on main only where a check before a merge has already found it failing on main's head; it runs nothing on main for the call.

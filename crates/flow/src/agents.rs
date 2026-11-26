@@ -438,7 +438,8 @@ pub struct Declaration {
 #[serde(deny_unknown_fields)]
 pub struct Local {
     /// A shell command whose exit with 0 means the work passes: run on a checkout of the commit to merge by the check
-    /// before the merge, and on the worktree by the tool `run_tests`.
+    /// before the merge, and on a checkout of the commit it names, or else of the last commit of the work's branch, by the
+    /// tool `run_tests`.
     pub check: String,
 }
 
@@ -1485,6 +1486,8 @@ pub struct Tool {
     pub result: Option<ResultWords>,
     /// What it says of a measurement it ran.
     pub measurement: Option<MeasurementWords>,
+    /// What it says of the commit it runs, whatever the host.
+    pub commit: Option<CommitWords>,
     /// What it says where the host is GitHub.
     pub github: Option<GithubWords>,
     /// What it says where the host is the local repository.
@@ -1516,6 +1519,12 @@ pub struct ResultWords {
     pub came_tests: String,
     pub came_checks: String,
     pub came_join: String,
+    /// What the run came to where it came to none of them that was read.
+    pub came_none: String,
+    /// A run not ended in the time it may take, which the engine cancelled: `{limit}` that time, `{unended}` nothing, or
+    /// `over_limit_unended` where GitHub had not ended the run by then either.
+    pub over_limit: String,
+    pub over_limit_unended: String,
     /// The title of the tests that did not pass, of those that passed, and of the jobs.
     pub tests_title: String,
     pub passed_title: String,
@@ -1598,10 +1607,11 @@ pub struct MeasurementWords {
     pub unread: String,
 }
 
-/// What `run_tests` says where the host is GitHub.
+/// What `run_tests` says of the commit it runs, whichever host runs it: the commit is the one named, or else the last of
+/// the work's branch, and what the worktree holds besides it is not run.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct GithubWords {
+pub struct CommitWords {
     /// A merge is under way in the worktree, and no commit is named: `{changes}`.
     pub merge_under_way: String,
     /// The worktree has changes to files git tracks that are not committed, and no commit is named: `{changes}`.
@@ -1609,10 +1619,20 @@ pub struct GithubWords {
     /// The worktree holds files git does not track, which are not in the run, and no commit is named: `{files}` one to
     /// a line, a directory holding only such files as its name with a slash. Said before the result.
     pub untracked: String,
-    /// Neither a test nor a check is named, so nothing is run.
-    pub none_named: String,
     /// The commit named is none git finds in the worktree: `{why}`.
     pub commit_unknown: String,
+}
+
+/// What `run_tests` says where the host is GitHub.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GithubWords {
+    /// Said after a refusal of `[commit]` and of the tool's other checks of a request, since a commit is pushed only once
+    /// a request is run.
+    pub nothing_pushed: String,
+    /// Neither a test, a check, a measurement nor the publishing of the commit is named, so nothing is run: `{measure}`
+    /// what `measure` of the tool's places says of naming measurements, where the project declares any.
+    pub none_named: String,
     /// Tests or checks are named and the project declares no workflows to run them by.
     pub no_fast: String,
     /// Checks named that the fast workflow does not run by name: `{unknown}`, `{runs}` what it runs.
@@ -1654,8 +1674,6 @@ pub struct LocalWords {
     pub could_not: String,
     /// Said before what it found where tests or checks are named, which are not run apart.
     pub not_apart: String,
-    /// A commit is named, and the command runs on the worktree as it is: nothing was run.
-    pub no_commit: String,
     /// Measurements are named, and the command runs the tests alone: nothing was run.
     pub no_measure: String,
     /// A commit is to be published, and there is no host to leave it on: nothing was run.

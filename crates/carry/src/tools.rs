@@ -1,9 +1,9 @@
 //! The tools an agent may ask for: `query`, one read-only SQL query on the store, run in a thread of its own and
 //! interrupted where it is withdrawn (the module `query`); and `run_tests`, which runs the tests and checks the request
-//! names, as the host runs them ([`Host::run_tests`]): the project's check command in the work's worktree where the
-//! local repository is the host, the fast workflow of the project's CI, on the commit the request names or else the
-//! last commit of the work's branch, where GitHub is; a request that names neither a test nor a check runs nothing on
-//! GitHub. A tool's result is all an agent learns of it, so what goes wrong in running it is said in its result, once:
+//! names, as the host runs them ([`Host::run_tests`]): the project's check command where the local repository is the
+//! host, the fast workflow of the project's CI where GitHub is, each on the commit the request names or else the last
+//! commit of the work's branch, which the local host checks out; a request that names neither a test nor a check runs
+//! nothing on GitHub. A tool's result is all an agent learns of it, so what goes wrong in running it is said in its result, once:
 //! it is not tried again here, and the agent may ask again. What only keeps the host from running it for now, GitHub's
 //! limit or fault, a run no machine takes or a fault of the network ([`Failed::held`]), is no result: the call is said
 //! to be held, the engine waits, and the same call is given again. Withdrawn, what runs it is stopped. A `run_tests` of
@@ -24,6 +24,7 @@ use flow::agents::{ResultGiven, Tool, fill};
 use serde::Deserialize;
 use service::{CallReply, ToolCall, Tools as ToolsTrait};
 use store::WorkNumber;
+use tokio::sync::Mutex;
 
 use crate::git;
 use crate::held::{Held, Stop};
@@ -46,6 +47,9 @@ struct Inner<H> {
     data: PathBuf,
     /// The installation's part of the names of the works' worktrees.
     tag: String,
+    /// The lock of the project's repository, which the acts hold while they work in it: a call of `run_tests` holds it
+    /// while a local host makes and takes away the checkout the command runs on.
+    repository: Arc<Mutex<()>>,
     /// What the tools say in the words beside the flows.
     said: Said,
     /// The calls given, by the work, the call and how many times the call was held in the records it was given with: a
@@ -101,13 +105,22 @@ impl Said {
 impl<H: Host> Tools<H> {
     /// The tools on this host in this project, with this data directory, which is an absolute path, the
     /// installation's tag, the tool `query` and what they say in the words beside the flows.
-    pub fn new(host: H, project: Project, data: PathBuf, tag: String, query: Querying, said: Said) -> Self {
+    pub fn new(
+        host: H,
+        project: Project,
+        data: PathBuf,
+        tag: String,
+        repository: Arc<Mutex<()>>,
+        query: Querying,
+        said: Said,
+    ) -> Self {
         Tools {
             inner: Arc::new(Inner {
                 host,
                 project,
                 data,
                 tag,
+                repository,
                 said,
                 held: Held::new(),
                 query,
@@ -169,7 +182,16 @@ impl<H: Host> ToolsTrait for Tools<H> {
                     name: &call.name,
                     input: &call.input,
                 };
-                answer(&inner.host, &inner.project, &branch, &told, &asked, &mut stop).await
+                answer(
+                    &inner.host,
+                    &inner.project,
+                    &branch,
+                    &told,
+                    &asked,
+                    &inner.repository,
+                    &mut stop,
+                )
+                .await
             };
             let result = match answered {
                 Answer::Result(result) => result,
@@ -337,6 +359,7 @@ async fn answer(
     branch: &Branch<'_>,
     told: &Told<'_>,
     call: &Call<'_>,
+    repository: &Mutex<()>,
     stop: &mut Stop,
 ) -> Answer {
     let name = call.name;
@@ -352,7 +375,7 @@ async fn answer(
                 .as_deref()
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
-        Ok(named) => match run_tests(host, project, branch, &named, Asking::Call(call.id), stop).await {
+        Ok(named) => match run_tests(host, project, branch, &named, Asking::Call(call.id), repository, stop).await {
             Err(Failed { held: Some(held), .. }) => return Answer::Held(held),
             Err(failed) => Err(fill(&told.said.could_not, &[("why", &failed.why)])),
             Ok(found) => Ok(found),
@@ -373,13 +396,14 @@ async fn run_tests(
     branch: &Branch<'_>,
     named: &Named,
     asking: Asking,
+    repository: &Mutex<()>,
     stop: &mut Stop,
 ) -> Result<Option<String>, Failed> {
     let found = conflict::found(project, branch.place, &host.kept_main()).await;
     if let Some(said) = found? {
         return Ok(Some(said));
     }
-    host.run_tests(branch, named, asking, stop).await
+    host.run_tests(branch, named, asking, repository, stop).await
 }
 
 /// A request of `run_tests`: the tests, the checks and the measurements it names, each list left out where it names none,
@@ -521,7 +545,17 @@ mod tests {
             said: &said,
             tools: &["query", "run_tests"],
         };
-        match answer(host, &repo.project, &branch, &told, &call, &mut Stop::never()).await {
+        match answer(
+            host,
+            &repo.project,
+            &branch,
+            &told,
+            &call,
+            &Mutex::new(()),
+            &mut Stop::never(),
+        )
+        .await
+        {
             Answer::Result(result) => result,
             Answer::Withdrawn => panic!("nothing withdrew it"),
             Answer::Held(_) => panic!("nothing held it"),
@@ -867,6 +901,7 @@ mod tests {
             repo.project.clone(),
             repo.data.clone(),
             TAG.to_string(),
+            Arc::new(Mutex::new(())),
             Querying::new(Limits::FIXED, None, &repo.data, ""),
             said(),
         );
@@ -899,6 +934,7 @@ mod tests {
             repo.project.clone(),
             repo.data.clone(),
             TAG.to_string(),
+            Arc::new(Mutex::new(())),
             Querying::new(Limits::FIXED, None, &repo.data, ""),
             said(),
         );
@@ -973,10 +1009,13 @@ mod tests {
             ..Named::default()
         };
         (local(&repo)
-            .run_tests(&branch, &named, Asking::Call(CallId(7)), &mut stop)
+            .run_tests(&branch, &named, Asking::Call(CallId(7)), &Mutex::new(()), &mut stop)
             .await)
             .expect("it runs")
             .expect("nothing stopped it");
+        let commit = git::git(&repo.project.repo, &["rev-parse", &place.reference()])
+            .await
+            .unwrap();
         let mut readings = Vec::new();
         while let Ok(message) = said.try_recv() {
             if let service::Message::Happened {
@@ -992,7 +1031,7 @@ mod tests {
             [work::Reading {
                 asking: "call/7".to_string(),
                 source: work::Source::Command,
-                commit: String::new(),
+                commit,
                 workflow: String::new(),
                 jobs: Vec::new(),
                 tests: Vec::new(),
@@ -1010,6 +1049,7 @@ mod tests {
             repo.project.clone(),
             repo.data.clone(),
             TAG.to_string(),
+            Arc::new(Mutex::new(())),
             Querying::new(Limits::FIXED, None, &repo.data, ""),
             said(),
         );
@@ -1167,16 +1207,26 @@ mod tests {
         );
     }
 
+    // The local host runs the command on a checkout of the commit named, as it would be merged, so a file that is in no
+    // commit is not in what the command sees, and a commit that is not the branch's last is run as it is. The command
+    // lists the files of its directory.
     #[tokio::test]
-    async fn a_commit_named_where_the_check_runs_on_the_worktree_is_refused_and_the_command_is_not_run() {
-        let repo = Repo::new("echo all is well");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+    async fn a_commit_named_where_the_check_runs_on_a_checkout_is_the_commit_that_runs_and_what_is_not_in_it_is_not_seen()
+     {
+        let repo = Repo::new("ls");
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
             .await
             .unwrap();
-        let said = answered_with(&repo, RUN_TESTS, r#"{"tests": ["a"], "commit": "HEAD"}"#, &[]).await;
-        assert_eq!(
-            said,
-            "Nothing was run: the check runs on your worktree as it is, so no commit can be named. Ask again with none."
+        let first = crate::git::tests::commit(&started.place.dir, "first.txt", "one\n");
+        crate::git::tests::commit(&started.place.dir, "second.txt", "two\n");
+        std::fs::write(started.place.dir.join("left.txt"), "not committed\n").unwrap();
+        let input = serde_json::json!({ "tests": ["a"], "commit": first }).to_string();
+        let said = answered_with(&repo, RUN_TESTS, &input, &[]).await;
+        assert!(said.contains("first.txt"), "{said}");
+        assert!(!said.contains("second.txt") && !said.contains("left.txt"), "{said}");
+        assert!(
+            !git::checking_of(&started.place, "call-1").exists(),
+            "the checkout is taken away"
         );
     }
 

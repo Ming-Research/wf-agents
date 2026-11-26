@@ -319,7 +319,15 @@ fn on<H: Host>(
         None => acts,
     };
     let watch = acts.watch(WATCH);
-    let tools = Tools::new(host, project.clone(), data.to_path_buf(), tag.to_string(), query, said);
+    let tools = Tools::new(
+        host,
+        project.clone(),
+        data.to_path_buf(),
+        tag.to_string(),
+        acts.repository(),
+        query,
+        said,
+    );
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
 
@@ -375,7 +383,7 @@ mod tests {
         crate::projects::local_words(&mut beside);
         let local = &beside.tools["run_tests"].words;
         assert!(
-            local.contains("your worktree as it is, including what is not committed"),
+            local.contains("on a checkout of `commit`") && local.contains("anything not committed is not run"),
             "{local}"
         );
         assert_ne!(local, &github);
