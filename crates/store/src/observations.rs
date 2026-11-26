@@ -235,12 +235,12 @@ impl Observations {
 
     /// Every observation not deleted, the newest first: in the order they were kept, the last first.
     pub fn all(&self) -> Result<Vec<Observation>, Fault> {
-        Observations::read(&self.connect()?, false)
+        Observations::read_kept(&self.connect()?, false)
     }
 
     /// [`Observations::all`] on a connection of the caller's, the store's own, through which the engine reads the
     /// observations it added: only those, as `engine` says, which are not read at all where there are none.
-    pub(crate) fn read(db: &Connection, engine: bool) -> Result<Vec<Observation>, Fault> {
+    pub(crate) fn read_kept(db: &Connection, engine: bool) -> Result<Vec<Observation>, Fault> {
         if engine {
             let any: bool = db.query_row(
                 "SELECT EXISTS (SELECT 1 FROM observations WHERE engine_work IS NOT NULL)",

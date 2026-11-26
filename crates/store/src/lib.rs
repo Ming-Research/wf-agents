@@ -727,7 +727,7 @@ impl Storage for Store {
     }
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
-        Observations::read(&self.db, true)
+        Observations::read_kept(&self.db, true)
     }
 
     fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {
