@@ -530,17 +530,14 @@ mod tests {
     }
 
     // What cannot be renamed, as across file systems, is copied: a link stays a link whose target is not followed, a
-    // directory comes whole with the directories in it that hold no file, a file keeps its permissions; then the
-    // original is taken away.
+    // directory comes whole with the directories in it that hold no file; then the original is taken away.
     #[cfg(unix)]
     #[test]
     fn a_copy_keeps_what_each_entry_is_and_takes_the_original_away() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let (from, to) = (root.path().join("from"), root.path().join("to"));
         std::fs::create_dir_all(from.join("deep/empty")).unwrap();
         std::fs::write(from.join("deep/run.sh"), "echo hi\n").unwrap();
-        std::fs::set_permissions(from.join("deep/run.sh"), std::fs::Permissions::from_mode(0o750)).unwrap();
         std::os::unix::fs::symlink("nowhere/at/all", from.join("lead")).unwrap();
         copy_then_remove(&from, &to).unwrap();
         assert!(!from.exists(), "the original is taken away");
@@ -548,10 +545,26 @@ mod tests {
             std::fs::read_link(to.join("lead")).unwrap(),
             Path::new("nowhere/at/all")
         );
-        assert!(to.join("deep/empty").is_dir());
+        assert!(to.join("deep/empty").is_dir(), "a directory with no file comes too");
         assert_eq!(std::fs::read_to_string(to.join("deep/run.sh")).unwrap(), "echo hi\n");
-        let mode = std::fs::metadata(to.join("deep/run.sh")).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o750);
+    }
+
+    // A copy keeps the permissions of a file and of a directory. The modes are ones no umask makes of a new file or a
+    // new directory, so that a copy that sets none is told from one that sets them.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_keeps_the_permissions_of_a_file_and_of_a_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("from"), root.path().join("to"));
+        std::fs::create_dir_all(from.join("deep")).unwrap();
+        std::fs::write(from.join("deep/run.sh"), "echo hi\n").unwrap();
+        let mode = |at: &Path| std::fs::metadata(at).unwrap().permissions().mode() & 0o777;
+        std::fs::set_permissions(from.join("deep/run.sh"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::fs::set_permissions(from.join("deep"), std::fs::Permissions::from_mode(0o710)).unwrap();
+        copy_then_remove(&from, &to).unwrap();
+        assert_eq!(mode(&to.join("deep/run.sh")), 0o750, "the file");
+        assert_eq!(mode(&to.join("deep")), 0o710, "the directory");
     }
 
     // A copy that cannot be made whole leaves the original as it was and nothing of the copy: here a directory with
