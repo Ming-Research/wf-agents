@@ -1,0 +1,76 @@
+//! A run is given back once its jobs have ended: what the wait for them does where a job waits for a runner for good,
+//! where the wait is told to stop, and how a result is worded where the run came to nothing to count. Each wait here is
+//! real time, with the time a run may take shortened.
+
+use super::super::api::Outcome;
+use super::fast::{junit_green, named};
+use super::*;
+
+// GitHub's list of jobs may say a job waits for a runner, as it does for a run no machine has taken, though the run has
+// completed: that is no end either, and the wait for the jobs is the same as for one in progress, bounded by the time
+// the run may take. The reference is the time the project's declaration gives (`too_long`), not the code's own.
+#[tokio::test]
+async fn a_completed_run_whose_job_reads_queued_for_good_is_given_back_after_the_time_it_may_take() {
+    let began = tokio::time::Instant::now();
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Queued)],
+        Some(("test-results", junit_green())),
+    );
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.github().finish_runs();
+    });
+    let said = said.expect("said").expect("run");
+    assert!(said.contains("- lint: not complete"), "{said}");
+    assert!(!said.contains("did not complete within"), "{said}");
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+}
+
+// A call withdrawn while the jobs of a completed run are read again, to wait for them to end, stops at once and gives
+// nothing, not after the time the run may take: here five seconds, which the call must not wait out.
+#[tokio::test]
+async fn a_call_withdrawn_while_the_jobs_of_a_completed_run_are_waited_for_gives_nothing_at_once() {
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "5s".to_string());
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let held: Held<u8, ()> = Held::new();
+    let mut stop = held.hold(1, ()).expect("held");
+    let place = hub.place();
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let began = tokio::time::Instant::now();
+    let withdrawing = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.github().finish_runs();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        held.stop(1, ());
+    };
+    let (said, ()) = tokio::join!(
+        hub.host
+            .run_tests(&branch(&place), &asked, hub.call(), &Mutex::new(()), &mut stop),
+        withdrawing
+    );
+    assert_eq!(said.expect("no failure"), None);
+    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+}
+
+// Of the full workflows, a run with no result that was read and no job that came to anything is said by a first line
+// that says so, as a run of the fast workflow is: the line does not end `): .`.
+#[tokio::test]
+async fn a_full_run_with_no_result_that_was_read_says_so_in_its_first_line() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(&head, vec![check("lint", Outcome::Skipped)], None);
+    let failed = hub.verdict(&head).await.unwrap().unwrap().failed.expect("it failed");
+    assert!(failed.contains("no result was read"), "{failed}");
+    assert!(!failed.contains("): ."), "{failed}");
+}

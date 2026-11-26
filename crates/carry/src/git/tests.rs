@@ -6,6 +6,8 @@ use store::WorkNumber;
 
 use super::*;
 
+mod local_host;
+
 /// Why a merge was refused, where it was refused for another cause than a moved main.
 fn failed(refused: NotMerged) -> String {
     match refused {
