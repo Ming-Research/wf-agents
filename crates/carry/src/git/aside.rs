@@ -443,6 +443,26 @@ mod tests {
         assert_eq!(both, ["First.\n", "Second.\n"], "neither is lost nor written over");
     }
 
+    // A directory that is a repository of its own, set aside where main adds a file, goes back as it was where the merge
+    // then fails: with the directories of the repository that hold no file too, without which git no longer finds it.
+    #[tokio::test]
+    async fn a_repository_of_its_own_goes_back_whole_where_the_merge_then_fails() {
+        let (repo, dir) = begun().await;
+        on_main(&repo, "greeting.txt", "Good day.\n");
+        let main = on_main(&repo, "tools", "A file.\n");
+        std::fs::write(dir.join("greeting.txt"), "Hello, you.\n").unwrap();
+        std::fs::create_dir(dir.join("tools")).unwrap();
+        run(&dir.join("tools"), &["init", "-q"]);
+        std::fs::write(dir.join("tools/note.txt"), "Mine.\n").unwrap();
+        take_in(&dir, &main, &repo.project, WHOSE)
+            .await
+            .expect_err("git refuses the change");
+        assert_eq!(run(&dir.join("tools"), &["rev-parse", "--git-dir"]), ".git");
+        assert!(dir.join("tools/.git/refs/heads").is_dir() && dir.join("tools/.git/objects/pack").is_dir());
+        assert_eq!(std::fs::read_to_string(dir.join("tools/note.txt")).unwrap(), "Mine.\n");
+        assert!(!aside_of(&dir).exists(), "nothing is left beside the worktree");
+    }
+
     // The names git gives with `-z` are taken whole, whatever they hold: a space at the start, two in a row, letters
     // outside ASCII, and a space at the end of the name that is the last of them.
     #[tokio::test]
