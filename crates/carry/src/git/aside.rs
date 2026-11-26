@@ -97,7 +97,16 @@ pub(crate) fn set_aside_for(dir: &Path, main: &str) -> Vec<String> {
 /// track and does not ignore that is at a path the merge adds, that holds a path the merge adds, or that is under one
 /// the merge adds as a file. Worked out without changing anything, with main's attributes, and without parsing a word
 /// git says; paths are compared as git compares them, ignoring the case of letters where `core.ignorecase` is true.
+/// Where the worktree holds no such file the merge is not worked out.
 async fn in_the_way(dir: &Path, main: &str) -> Result<Vec<String>, String> {
+    // The cheap question first: most worktrees hold no such file, and then nothing else is worked out.
+    let untracked = said(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+    if !untracked.ok {
+        return Err(format!("git ls-files in {} failed: {}", dir.display(), untracked.err));
+    }
+    if untracked.out.is_empty() {
+        return Ok(Vec::new());
+    }
     let attributes = super::attributes_of(main);
     let merged = said(dir, &[attributes.as_str(), "merge-tree", "--write-tree", main, "HEAD"]).await?;
     // A merge with a conflict has no tree to read; git says why it refuses, and the caller says it as it is.
@@ -126,10 +135,6 @@ async fn in_the_way(dir: &Path, main: &str) -> Result<Vec<String>, String> {
     let added: Vec<&str> = added.out.split('\0').filter(|path| !path.is_empty()).collect();
     if added.is_empty() {
         return Ok(Vec::new());
-    }
-    let untracked = said(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
-    if !untracked.ok {
-        return Err(format!("git ls-files in {} failed: {}", dir.display(), untracked.err));
     }
     let folded = said(dir, &["config", "--type=bool", "--get", "core.ignorecase"]).await?;
     let fold = folded.ok && folded.out == "true";
