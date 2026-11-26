@@ -943,8 +943,8 @@ async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended()
 
 // A job in progress at the limit may finish before the cancel takes effect, as one did in 18 seconds: the run is waited
 // for once it is cancelled, and the job is said as it ended, passed, not as it stood when the cancel was asked. The run
-// ended by itself, so its results are read. About a second and a half alone, the waits themselves; the one test of a
-// cancel that takes effect late.
+// ended by itself, so its results are read. About a second alone, the wait for the time a run may take; the one test of
+// a cancel that takes effect late.
 #[tokio::test]
 async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
@@ -958,11 +958,14 @@ async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
     );
     let asked = named(&["tools::tests::a"], &["lint"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        tokio::time::sleep(Duration::from_millis(1400)).await;
-        assert!(
-            hub.github().asked().contains(&Asked::Cancel(1000)),
-            "the cancel was asked"
-        );
+        // The job passes once the cancel was asked, not before.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !hub.github().asked().contains(&Asked::Cancel(1000)) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the cancel was asked");
         hub.github()
             .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
         hub.github().finish_runs();
@@ -1003,11 +1006,12 @@ async fn a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_t
     );
 }
 
-// Where a job never ends, a cancel never takes effect, or a completed run's jobs read in progress for good, the run is
-// given back after the time it may take, with its jobs as they stand, and says that GitHub had not ended it where it
-// had not. About three seconds alone, the waits themselves; the one test of the bound of those waits.
+// Where a cancel never takes effect, a job stays in progress and GitHub does not end the run: the run is given back
+// after the time it may take, with its job as it stands, and says that GitHub had not ended it. About two seconds
+// alone, the waits themselves: the time the run may take, then the same again for the cancel; the one test of the bound
+// of the wait for a run cancelled and not ended.
 #[tokio::test]
-async fn a_run_that_never_ends_is_given_back_after_the_time_it_may_take_with_its_jobs_as_they_stand() {
+async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_may_take_with_its_jobs_as_they_stand() {
     let began = tokio::time::Instant::now();
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
     let head = hub.committed().await;
@@ -1032,7 +1036,15 @@ async fn a_run_that_never_ends_is_given_back_after_the_time_it_may_take_with_its
     );
     assert!(said.contains("- lint: not complete"), "{said}");
     assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
-    // A run that completed, whose jobs read in progress for good.
+}
+
+// GitHub's list of jobs may say a job is in progress for good, though the run has completed: the jobs are read again
+// for the time a run may take, and the run is given back with the job as it stands, not said to have been cancelled,
+// since the engine cancelled nothing. About a second alone, the wait itself; the one test of the bound of the wait for
+// the jobs of a completed run.
+#[tokio::test]
+async fn a_completed_run_whose_jobs_read_in_progress_for_good_is_given_back_after_the_time_it_may_take() {
+    let began = tokio::time::Instant::now();
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
@@ -1049,6 +1061,7 @@ async fn a_run_that_never_ends_is_given_back_after_the_time_it_may_take_with_its
     let said = said.expect("said").expect("run");
     assert!(said.contains("- lint: not complete"), "{said}");
     assert!(!said.contains("did not complete within"), "{said}");
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
 }
 
 // A job is said not complete only where the run was given back before it ended: the word for a job in progress and one

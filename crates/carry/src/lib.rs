@@ -300,10 +300,25 @@ fn on<H: Host>(
     project: &Project,
     data: &Path,
     tag: &str,
-    (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
+    given: (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     query: Querying,
     said: tools::Said,
 ) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
+    let (acts, tools, watch, main) = parts(host, project, data, tag, given, query, said);
+    (Arc::new(acts), Arc::new(tools), watch, main)
+}
+
+/// What [`on`] makes, as the types they are: the tools are given the lock of the project's repository that the acts
+/// hold, so that a call of a tool that works there and an act never do at once.
+fn parts<H: Host>(
+    host: H,
+    project: &Project,
+    data: &Path,
+    tag: &str,
+    (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
+    query: Querying,
+    said: tools::Said,
+) -> (Acts<H>, Tools<Arc<H>>, Watch, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
     let acts = Acts::new(
@@ -328,7 +343,7 @@ fn on<H: Host>(
         query,
         said,
     );
-    (Arc::new(acts), Arc::new(tools), watch, main)
+    (acts, tools, watch, main)
 }
 
 #[cfg(test)]

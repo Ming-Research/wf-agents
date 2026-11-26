@@ -1043,6 +1043,79 @@ mod tests {
         );
     }
 
+    // The tools and the acts of a project are made holding one lock of its repository, so that a call of `run_tests`
+    // that makes a checkout there waits where an act holds it (decision the-repository-is-worked-in-one-act-at-a-time).
+    // The test holds the acts' lock, as an act does, and a call of the local host, made by the same function that makes
+    // the installation's tools, says what it runs on and then waits: it is not answered, and makes no checkout, for a
+    // half second, and is answered once the lock is let go. Given a lock of its own, it would be answered in a few tens
+    // of milliseconds.
+    #[tokio::test]
+    async fn a_call_of_the_local_host_waits_for_the_lock_the_acts_of_its_project_hold() {
+        use std::time::Duration;
+        let repo = Repo::new("true");
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let (acts, tools, _watch, _main) = crate::parts(
+            local(&repo),
+            &repo.project,
+            &repo.data,
+            TAG,
+            (crate::acts::words(), crate::acts::Protecting::default(), None),
+            Querying::new(Limits::FIXED, None, &repo.data, ""),
+            said(),
+        );
+        let lock = acts.repository();
+        let held = lock.lock().await;
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        tools.call(run_tests_call(), CallReply::new(WORK, CallId(2), to));
+        // The call says what it runs on just before it asks for the lock.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match came.recv().await.expect("the call goes on") {
+                    service::Message::Happened {
+                        event: engine::Event::Timed { .. },
+                        ..
+                    } => break,
+                    service::Message::Happened {
+                        event: engine::Event::Done { result, .. },
+                        ..
+                    } => panic!("the call was answered while the acts held the lock: {result}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the call says what it runs on");
+        let early = tokio::time::timeout(Duration::from_millis(500), result_of(&mut came)).await;
+        assert!(
+            early.is_err(),
+            "the call was answered while the acts held the lock: {early:?}"
+        );
+        assert!(
+            !git::checking_of(&started.place, "call-2").exists(),
+            "the call made its checkout while the acts held the lock"
+        );
+        drop(held);
+        let result = tokio::time::timeout(Duration::from_secs(10), result_of(&mut came))
+            .await
+            .expect("the call is answered once the lock is let go");
+        assert!(result.contains("passed"), "{result}");
+    }
+
+    /// The result of the call that the messages given back bring, the first.
+    async fn result_of(came: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> String {
+        loop {
+            if let service::Message::Happened {
+                event: engine::Event::Done { result, .. },
+                ..
+            } = came.recv().await.expect("the call goes on")
+            {
+                return result;
+            }
+        }
+    }
+
     // A call of a tool that is withdrawn with nothing of it running has the result of a call withdrawn, in the words
     // the tools were given.
     #[tokio::test]
