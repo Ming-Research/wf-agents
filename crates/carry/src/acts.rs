@@ -644,15 +644,15 @@ fn unreviewed<'g>(gate: &'g Gate<'_>) -> Option<&'g str> {
 /// repository. Then main's head is merged into the branch, where it does not hold it, as a commit of the engine's (a
 /// file git does not track that stands where the merge writes a file is moved out of the worktree first, and said in
 /// [`Checked::set_aside`]), so that what is judged is what a merge would land, which fails the check where it changes
-/// nothing against main, there being nothing to merge; then that, where the work's change changes the design tree, that commit holds the tree's
-/// files in their forms ([`crate::tree::unformed`]), so that a fault only main and the work together make is found;
-/// then that commit's own change under the paths the project protects is empty or one the owner
-/// let merge, which fails the check otherwise, with what the engine asks of it, and fails it too where it cannot be
-/// looked at ([`crate::protected`]); then the host's verdict on the commit, waited for without the repository, as the
-/// round of the check that asks finds it, which may hold the work where what failed fails on main as well, and may
-/// observe what it found beyond the work. The head of main it is checked against is told to `reads` as it is read, the
-/// repository held, so that what the round read is said before any look at main after it. Says why where it could not
-/// check, and gives none where it was stopped; what failed is what was found, not a reason to fail.
+/// nothing against main, there being nothing to merge; then that, where the work's change changes the design tree,
+/// that commit holds the tree's files in their forms ([`crate::tree::unformed`]), so that a fault only main and the
+/// work together make is found; then that commit's own change under the paths the project protects is empty or one
+/// the owner let merge, which fails the check otherwise, with what the engine asks of it, and fails it too where it
+/// cannot be looked at ([`crate::protected`]); then the host's verdict on the commit, waited for without the
+/// repository, as the round of the check that asks finds it, which may hold the work where what failed fails on main as
+/// well, and may observe what it found beyond the work. The head of main it is checked against is told to `reads` as it
+/// is read, the repository held, so that what the round read is said before any look at main after it. Says why where
+/// it could not check, and gives none where it was stopped; what failed is what was found, not a reason to fail.
 pub(crate) async fn check(
     project: &Project,
     host: &impl Host,
