@@ -228,8 +228,10 @@ async fn a_call_asked_again_does_not_see_what_the_stopped_one_left_in_its_checko
     assert_eq!(worktrees(&repo), 2);
 }
 
-// A name that is an annotated tag is the commit it points to, as git names it; the command runs on that commit and not
-// on the branch's last. Reference: `git rev-parse <tag>^{commit}`.
+// A name that is an annotated tag is the commit it points to, as git names it: the command runs on that commit and not
+// on the branch's last, and the commit the call says it ran is the commit, not the tag's own object, which `git worktree
+// add` would peel by itself and so shows nothing. Reference: `git rev-parse <tag>^{commit}`, and `git rev-parse <tag>`
+// for the object the tag is.
 #[tokio::test]
 async fn an_annotated_tag_named_runs_the_commit_it_points_to() {
     let repo = Repo::new("ls");
@@ -240,8 +242,28 @@ async fn an_annotated_tag_named_runs_the_commit_it_points_to() {
     let first = commit(dir, "first.txt", "One.\n");
     run(dir, &["tag", "-a", "v1", "-m", "The first.", &first]);
     commit(dir, "second.txt", "Two.\n");
-    let said = said(&local(&repo), &repo, 1, &on("v1")).await;
+    assert_ne!(run(dir, &["rev-parse", "v1"]), first, "the tag is an object of its own");
+    let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::CallReply::new(WORK, CallId(1), to);
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let place = repo.place(WORK);
+    let (on_branch, named) = (branch(&place), on("v1"));
+    let said = (local(&repo).run_tests(&on_branch, &named, Asking::Call(CallId(1)), &Mutex::new(()), &mut stop))
+        .await
+        .expect("it runs")
+        .expect("nothing stopped it");
     assert!(said.contains("first.txt") && !said.contains("second.txt"), "{said}");
+    let mut ran = Vec::new();
+    while let Ok(message) = came.try_recv() {
+        if let service::Message::Happened {
+            event: engine::Event::Timed { reading },
+            ..
+        } = message
+        {
+            ran.push(reading.commit);
+        }
+    }
+    assert_eq!(ran, [first], "the commit said to have run is the one the tag points to");
 }
 
 // Calls of one work that run together hold the one lock of the repository in turn, each only to make or to take away a
