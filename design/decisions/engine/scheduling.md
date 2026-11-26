@@ -42,4 +42,4 @@ The works of a project take turns at the cells that say they take it: a work hol
 
 ### decision a-works-fault-pauses-only-that-work
 What one work refuses, lacks or cannot be saved as pauses that work as the engine, with the reason; only the store's own failure stops the engine, and a decision without end holds the work at fault.
-- replaced: A refusal for one work stopping the driver, and a carrier's answer a work refused ending the service process, were on main; the owner changed it, because one work's error stopped every work until someone mended it and started the engine again.
+- replaced: Stopping the driver for a refusal for one work, and ending the service process for a carrier's answer a work refused, was on main; the owner changed it, because one work's error stopped every work until someone mended it and started the engine again.
