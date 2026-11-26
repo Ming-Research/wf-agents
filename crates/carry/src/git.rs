@@ -593,7 +593,7 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
             let _ = git(dir, &["merge", "--abort"]).await;
         }
         let had = set_aside_for(dir, main);
-        let left = aside::put_back(dir, main).await;
+        let left = aside::put_back(dir, main);
         return Err(failed_with(why, had.len(), &left));
     }
     git(dir, &["rev-parse", "HEAD"]).await

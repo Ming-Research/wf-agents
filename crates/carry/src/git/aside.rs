@@ -176,15 +176,7 @@ pub(crate) async fn set_aside(dir: &Path, main: &str) -> Result<(), String> {
                 .await
                 .map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        // Beside the worktree, so on the same file system; where it is not, the file is copied and then taken away.
-        if tokio::fs::rename(&from, &to).await.is_err() {
-            tokio::fs::copy(&from, &to)
-                .await
-                .map_err(|e| format!("{} could not be moved to {}: {e}", from.display(), to.display()))?;
-            tokio::fs::remove_file(&from)
-                .await
-                .map_err(|e| format!("{}: {e}", from.display()))?;
-        }
+        relocate(&from, &to)?;
         // The directories the file stood in, left empty, would stand where the merge may write a file.
         let mut parent = from.parent();
         while let Some(up) = parent.filter(|up| *up != dir && up.starts_with(dir)) {
@@ -197,23 +189,117 @@ pub(crate) async fn set_aside(dir: &Path, main: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Moves the files set aside for main's head back to their paths in the worktree, each where nothing stands at its
-/// path, and takes away the directories that are empty after; gives where the files that could not go back still
-/// stand. A file that goes back is where it was, so the worktree is as it was.
-pub(crate) async fn put_back(dir: &Path, main: &str) -> Vec<String> {
+/// Moves what stands at `from` to `to`, where nothing stands, as it is: a link stays a link, which is never followed,
+/// and a directory stays whole with what it holds, the directories that hold no file too. It is a rename, which writes
+/// over nothing here and follows nothing; where that fails, as it does across file systems, [`copy_then_remove`].
+fn relocate(from: &Path, to: &Path) -> Result<(), String> {
+    if to.symlink_metadata().is_ok() {
+        return Err(format!(
+            "{} could not be moved to {}: that stands already",
+            from.display(),
+            to.display()
+        ));
+    }
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    copy_then_remove(from, to)
+}
+
+/// Copies what stands at `from` to `to` ([`copy_whole`]) and then takes the original away. Where the copy fails the
+/// original is left as it was and what was copied is taken away.
+fn copy_then_remove(from: &Path, to: &Path) -> Result<(), String> {
+    if let Err(e) = copy_whole(from, to) {
+        let _ = remove_whole(to);
+        return Err(format!(
+            "{} could not be moved to {}: {e}",
+            from.display(),
+            to.display()
+        ));
+    }
+    remove_whole(from).map_err(|e| format!("{}: {e}", from.display()))
+}
+
+/// Takes away what stands at the path: a directory with all it holds, any other entry itself; a link is taken away,
+/// not what it leads to.
+fn remove_whole(at: &Path) -> std::io::Result<()> {
+    if at.symlink_metadata()?.is_dir() {
+        std::fs::remove_dir_all(at)
+    } else {
+        std::fs::remove_file(at)
+    }
+}
+
+/// Copies what stands at `from` to `to`, which stands nothing: a file with its permissions, a link as a link with the
+/// same target, a directory with every entry in it. An entry that is none of these is refused.
+fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
+    let meta = from.symlink_metadata()?;
+    let kind = meta.file_type();
+    if kind.is_symlink() {
+        make_link(&std::fs::read_link(from)?, to)
+    } else if kind.is_dir() {
+        std::fs::create_dir(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_whole(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        std::fs::set_permissions(to, meta.permissions())
+    } else if kind.is_file() {
+        std::fs::copy(from, to).map(|_| ())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "it is neither a file, a link nor a directory",
+        ))
+    }
+}
+
+#[cfg(unix)]
+fn make_link(target: &Path, at: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, at)
+}
+
+#[cfg(not(unix))]
+fn make_link(_target: &Path, _at: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "a link is not copied on this system",
+    ))
+}
+
+/// Moves what stands at `from`, under the directory beside the worktree, to `to`, its path in the worktree: all of it
+/// where nothing stands at `to`; where a directory stands at both, what is in the one the same way into the other;
+/// whatever meets another kind of entry stays where it is.
+fn restore(from: &Path, to: &Path) {
+    if to.symlink_metadata().is_err() {
+        if let Some(parent) = to.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return;
+        }
+        let _ = relocate(from, to);
+        return;
+    }
+    let directory = |at: &Path| at.symlink_metadata().is_ok_and(|meta| meta.is_dir());
+    if directory(from)
+        && directory(to)
+        && let Ok(entries) = std::fs::read_dir(from)
+    {
+        for entry in entries.flatten() {
+            restore(&entry.path(), &to.join(entry.file_name()));
+        }
+    }
+}
+
+/// Moves what was set aside for main's head back to its paths in the worktree, each where nothing stands at its path,
+/// and takes away the directories that are empty after; gives where the files that could not go back still stand.
+/// What goes back is as it was, a directory with the directories in it that hold no file too, so the worktree is as it
+/// was.
+pub(crate) fn put_back(dir: &Path, main: &str) -> Vec<String> {
     for root in directories(dir, main) {
-        for file in files_under(&root) {
-            let (from, to) = (root.join(&file), dir.join(&file));
-            if to.symlink_metadata().is_ok() {
-                continue;
-            }
-            if let Some(parent) = to.parent()
-                && tokio::fs::create_dir_all(parent).await.is_err()
-            {
-                continue;
-            }
-            if tokio::fs::rename(&from, &to).await.is_err() && tokio::fs::copy(&from, &to).await.is_ok() {
-                let _ = tokio::fs::remove_file(&from).await;
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                restore(&entry.path(), &dir.join(entry.file_name()));
             }
         }
         prune(&root);
@@ -443,8 +529,64 @@ mod tests {
         assert_eq!(both, ["First.\n", "Second.\n"], "neither is lost nor written over");
     }
 
-    // A directory that is a repository of its own, set aside where main adds a file, goes back as it was where the merge
-    // then fails: with the directories of the repository that hold no file too, without which git no longer finds it.
+    // What cannot be renamed, as across file systems, is copied: a link stays a link whose target is not followed, a
+    // directory comes whole with the directories in it that hold no file, a file keeps its permissions; then the
+    // original is taken away.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_keeps_what_each_entry_is_and_takes_the_original_away() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("from"), root.path().join("to"));
+        std::fs::create_dir_all(from.join("deep/empty")).unwrap();
+        std::fs::write(from.join("deep/run.sh"), "echo hi\n").unwrap();
+        std::fs::set_permissions(from.join("deep/run.sh"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::os::unix::fs::symlink("nowhere/at/all", from.join("lead")).unwrap();
+        copy_then_remove(&from, &to).unwrap();
+        assert!(!from.exists(), "the original is taken away");
+        assert_eq!(
+            std::fs::read_link(to.join("lead")).unwrap(),
+            Path::new("nowhere/at/all")
+        );
+        assert!(to.join("deep/empty").is_dir());
+        assert_eq!(std::fs::read_to_string(to.join("deep/run.sh")).unwrap(), "echo hi\n");
+        let mode = std::fs::metadata(to.join("deep/run.sh")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o750);
+    }
+
+    // A copy that cannot be made whole leaves the original as it was and nothing of the copy: here a directory with
+    // a socket in it, which is neither a file, a link nor a directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_fails_leaves_the_original_as_it_was_and_nothing_of_the_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("from"), root.path().join("to"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::write(from.join("a.txt"), "Mine.\n").unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(from.join("s")).unwrap();
+        let failed = copy_then_remove(&from, &to).expect_err("a socket is not copied");
+        assert!(failed.contains("could not be moved"), "{failed}");
+        assert_eq!(std::fs::read_to_string(from.join("a.txt")).unwrap(), "Mine.\n");
+        assert!(from.join("s").exists(), "the original is whole");
+        assert!(!to.exists(), "nothing of the copy is left");
+    }
+
+    // Nothing is moved onto what stands at the path already, as a rename would do for a file.
+    #[test]
+    fn nothing_is_moved_onto_what_stands_at_the_path() {
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("from.txt"), root.path().join("to.txt"));
+        std::fs::write(&from, "New.\n").unwrap();
+        std::fs::write(&to, "Old.\n").unwrap();
+        let failed = relocate(&from, &to).expect_err("it stands already");
+        assert!(failed.contains("stands already"), "{failed}");
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "New.\n");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "Old.\n");
+    }
+
+    // A directory that is a repository of its own, set aside where main adds a file, goes back as it was where the
+    // merge then fails: with the directories of the repository that hold no file too, without which git no longer
+    // finds it.
     #[tokio::test]
     async fn a_repository_of_its_own_goes_back_whole_where_the_merge_then_fails() {
         let (repo, dir) = begun().await;
