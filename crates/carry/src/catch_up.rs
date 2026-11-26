@@ -286,6 +286,31 @@ mod tests {
         );
     }
 
+    // The engine stopped after it moved a file out of the worktree and before it merged: the run start, made again, finds
+    // the path free, merges, and still tells where the file stands, in the directory it was first moved to.
+    #[tokio::test]
+    async fn a_file_moved_before_the_engine_stopped_is_told_where_it_stands_as_the_run_starts_again() {
+        let (repo, place, main) = moved("weather.txt").await;
+        std::fs::write(place.dir.join("weather.txt"), "Mine.\n").unwrap();
+        git::set_aside(&place.dir, &main).await.unwrap();
+        assert!(!place.dir.join("weather.txt").exists(), "the file was moved");
+        let caught = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
+        let Outcome::TookIn { set_aside, .. } = caught.outcome else {
+            panic!("{caught:?}");
+        };
+        let [kept] = set_aside.as_slice() else {
+            panic!("{set_aside:?}");
+        };
+        assert!(kept.ends_with(&format!("{main}/weather.txt")), "{kept}");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "Mine.\n", "kept as it was");
+        let said = std::fs::read_to_string(place.dir.join("weather.txt"));
+        assert_eq!(
+            said.as_deref().ok(),
+            Some("Good day.\n"),
+            "main's file is in the worktree"
+        );
+    }
+
     // A change not committed stops the merge before anything is moved: the file at the path main adds stays where it
     // is, and the run is told the change.
     #[tokio::test]

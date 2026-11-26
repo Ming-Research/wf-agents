@@ -1,9 +1,9 @@
 //! What stands in the way of the engine's merge of main into a work's worktree: a file git does not track, at a path
 //! the merge writes, which git would refuse to overwrite. The engine moves it out of the worktree, as it is, into a
-//! directory beside the worktree (`<worktree>.aside`) and merges; where the merge then fails, it moves it back. What was
-//! moved is read from that directory, never kept in memory: the files stand under `<worktree>.aside/<name>/`, keeping
-//! the path they had in the worktree, where `<name>` is the commit of main merged, or that and `-2`, `-3`, and so on
-//! where the first stands already, so that the engine may stop at any step and what it moved is still said.
+//! directory beside the worktree (`<worktree>.aside`) and merges; where the merge then fails, it moves it back. What
+//! was moved is read from that directory, never kept in memory: the files stand under `<worktree>.aside/<name>/`,
+//! keeping the path they had in the worktree, where `<name>` is the commit of main merged, or that and `-2`, `-3`, and
+//! so on where the first stands already, so that the engine may stop at any step and what it moved is still said.
 
 use std::path::{Path, PathBuf};
 
@@ -406,8 +406,71 @@ mod tests {
         assert_eq!(uncommitted(&dir).await.unwrap(), " M greeting.txt");
     }
 
-    // The record is the directory: a merge given again after the engine stopped, between the move and the merge or after
-    // the merge, still says what was moved, and moves nothing again.
+    // Where the merge fails and another file stands at the path of one set aside, what stands there is not written
+    // over: each of the two is kept, one at the path and one beside the worktree, and the error says where the one
+    // beside is.
+    #[tokio::test]
+    async fn a_file_that_cannot_go_back_is_left_beside_the_worktree_and_said_and_nothing_is_written_over() {
+        let (repo, dir) = begun().await;
+        on_main(&repo, "greeting.txt", "Good day.\n");
+        let main = on_main(&repo, "weather.txt", "Sunny.\n");
+        std::fs::write(dir.join("greeting.txt"), "Hello, you.\n").unwrap();
+        leave(&dir, "weather.txt", "First.\n");
+        // The engine stopped after the move; a file has come to stand at the path since.
+        set_aside(&dir, &main).await.unwrap();
+        leave(&dir, "weather.txt", "Second.\n");
+        let failed = take_in(&dir, &main, &repo.project, WHOSE)
+            .await
+            .expect_err("git refuses the change");
+        assert!(failed.contains("would be overwritten by merge"), "{failed}");
+        assert!(
+            failed.contains("set 2 file(s) aside") && failed.contains("put 1 back"),
+            "{failed}"
+        );
+        let left = set_aside_for(&dir, &main);
+        let [beside] = left.as_slice() else {
+            panic!("{left:?}");
+        };
+        assert!(
+            failed.contains(beside.as_str()),
+            "the error says where it stands: {failed}"
+        );
+        let mut both = [
+            std::fs::read_to_string(dir.join("weather.txt")).unwrap(),
+            std::fs::read_to_string(beside).unwrap(),
+        ];
+        both.sort();
+        assert_eq!(both, ["First.\n", "Second.\n"], "neither is lost nor written over");
+    }
+
+    // The names git gives with `-z` are taken whole, whatever they hold: a space at the start, two in a row, letters
+    // outside ASCII, and a space at the end of the name that is the last of them.
+    #[tokio::test]
+    async fn files_with_spaces_and_letters_outside_ascii_in_their_names_are_set_aside_whole() {
+        let (repo, dir) = begun().await;
+        let names = [" lead.txt", "two  words.txt", "天气.txt", "天气.txt "];
+        let mut main = String::new();
+        for name in names {
+            main = on_main(&repo, name, "Sunny.\n");
+        }
+        for name in names {
+            leave(&dir, name, &format!("Mine {name}.\n"));
+        }
+        take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+        let mut moved: Vec<String> = names.iter().map(|name| stands(&dir, &main, name)).collect();
+        moved.sort();
+        assert_eq!(set_aside_for(&dir, &main), moved);
+        for name in names {
+            let kept = std::fs::read_to_string(stands(&dir, &main, name)).unwrap();
+            assert_eq!(kept, format!("Mine {name}.\n"), "kept as it was");
+            let said = std::fs::read_to_string(dir.join(name)).unwrap();
+            assert_eq!(said, "Sunny.\n", "the worktree holds main's file");
+        }
+        assert_eq!(run(&dir, &["ls-files", "--others", "--exclude-standard"]), "");
+    }
+
+    // The record is the directory: a merge given again after the engine stopped, between the move and the merge or
+    // after the merge, still says what was moved, and moves nothing again.
     #[tokio::test]
     async fn what_was_set_aside_is_still_said_after_the_engine_stopped_at_any_step() {
         let (repo, dir) = begun().await;

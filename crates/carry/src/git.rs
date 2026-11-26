@@ -16,6 +16,9 @@ use flow::agents::{Commits, fill};
 
 mod aside;
 pub(crate) use aside::set_aside_for;
+// The tests of what stops the engine between the move and the merge move without merging.
+#[cfg(test)]
+pub(crate) use aside::set_aside;
 
 /// The directory in the data directory that holds the works' worktrees.
 pub const WORKTREES: &str = "worktrees";
