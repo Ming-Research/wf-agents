@@ -68,6 +68,7 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from_and_u
             run,
             round: 1,
         }),
+        engine_work: None,
         kept: at,
         read: None,
         taken_in_by: None,
@@ -186,6 +187,7 @@ fn adding(text: &str) -> NewObservation {
         tags: Vec::new(),
         project: "one".to_string(),
         reported_by: "one".to_string(),
+        engine_work: None,
     }
 }
 
@@ -223,6 +225,7 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
         tags: vec!["tests".to_string(), "flow".to_string(), "tests".to_string()],
         project: "one".to_string(),
         reported_by: "two".to_string(),
+        engine_work: None,
     };
     assert_eq!(observations.add(&new, Time(7_000)), Ok(2));
     let all = kept(&path);
@@ -237,6 +240,7 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
             project: Some("one".to_string()),
             reported_by: Some("two".to_string()),
             round: None,
+            engine_work: None,
             kept: Time(7_000),
             read: None,
             taken_in_by: None,
@@ -252,6 +256,74 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
     s.store.save(s.work, &d.work).expect("the work is saved again");
     let numbers: Vec<u64> = kept(&path).iter().map(|o| o.number).collect();
     assert_eq!(numbers, [3, 2, 1]);
+}
+
+#[test]
+fn an_observation_the_engine_adds_says_the_work_it_was_added_for_and_no_other_does() {
+    let (db, mut store, work) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    assert_eq!(observations.add(&adding("An architect's."), Time(1)), Ok(1));
+    let engine = NewObservation {
+        engine_work: Some(work),
+        ..adding("The engine's.")
+    };
+    assert_eq!(store.add_observation(&engine, Time(2)), Ok(2));
+    // What the engine reads back is its own alone, and says the work it was added for.
+    let own = store.engine_observations().expect("the engine's observations are read");
+    assert_eq!(own.len(), 1);
+    assert_eq!((own[0].number, own[0].text.as_str()), (2, "The engine's."));
+    assert_eq!(own[0].engine_work, Some(work));
+    assert_eq!(own[0].round, None);
+    assert_eq!(own[0].project.as_deref(), Some("one"));
+    // The page's read gives both, the architect's with no work.
+    let all = kept(&db.path);
+    assert_eq!(
+        all.iter().map(|o| (o.number, o.engine_work)).collect::<Vec<_>>(),
+        [(2, Some(work)), (1, None)]
+    );
+    // It is deleted as any observation is, and is the engine's no more.
+    assert_eq!(
+        observations.change("Handled.", &[(2, ObservationChange::Deleted)], Time(3)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(store.engine_observations(), Ok(Vec::new()));
+}
+
+#[test]
+fn an_observation_is_the_engines_for_a_work_the_store_has_and_for_no_run_s_row() {
+    let (db, _store, work) = with_an_item();
+    let file = Connection::open(&db.path).expect("the database opens");
+    // For a work the store lacks, the row is refused by its key, and by nothing else: it is shaped as an architect's.
+    file.pragma_update(None, "foreign_keys", "ON")
+        .expect("the keys are enforced");
+    let architects = |work: u64| {
+        file.execute(
+            "INSERT INTO observations (text, project, reported_by, added_at, engine_work) VALUES ('x', 'one', 'one', 1, ?1)",
+            [work],
+        )
+    };
+    assert!(
+        architects(99).is_err(),
+        "an observation was added for a work the store lacks"
+    );
+    assert!(architects(work.0).is_ok(), "the same row for a work it has was refused");
+    // A row that is a run's holds no work of the engine's: with the keys let be, only its check can refuse it.
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the keys are let be");
+    let runs = |n: u64, engine_work: Option<u64>| {
+        file.execute(
+            "INSERT INTO observations (work, run, round, n, engine_work) VALUES (?1, 1, 1, ?2, ?3)",
+            rusqlite::params![work.0, n, engine_work],
+        )
+    };
+    assert!(
+        runs(1, None).is_ok(),
+        "a run's row with no work of the engine's was refused"
+    );
+    assert!(
+        runs(2, Some(work.0)).is_err(),
+        "a run's observation was kept as the engine's"
+    );
 }
 
 #[test]

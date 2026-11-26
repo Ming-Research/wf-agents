@@ -1,0 +1,225 @@
+//! What the engine says of a work that refused what happened to it, in the words beside the flows
+//! (`flow/agents/waits.toml`): the reason of the pause it gives a work that is going on, and the title and text of the
+//! observation it adds, of its own project, for a work that had ended, which has no pause to say it. What was refused
+//! is said by where it came from ([`Source`]) and why it was refused, the clause of the refusal; what the engine handed
+//! out for the work that the work lacks is said by what it was and what the work lacks ([`Lacks`]).
+
+use decide::{BlockId, CallId, CellId, Outsider, RunId};
+use engine::{Effect, Event, Refused};
+use flow::agents::{Waits, fill, sentence};
+use store::WorkNumber;
+
+/// Where what a work refused came from: the engine's own look at the work or its writes, or what a carrier gave of
+/// what it carried out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The engine's look at the work.
+    Look,
+    /// The engine's write of what the work's item depends on.
+    Dependencies,
+    /// The engine's look at the work as it gave out the turn to check and merge, or a slot.
+    Slot,
+    /// The write of what a source outside the works says, to this block.
+    OutsideWrite { block: BlockId },
+    /// What a carrier gave of a round of this run.
+    Round { run: RunId },
+    /// What a carrier gave of the result of this call.
+    Call { call: CallId },
+    /// What a carrier gave of a fork of this round of this run.
+    Fork { run: RunId, round: usize },
+    /// What a carrier gave of a keep-warm ping of this line.
+    Ping { line: String },
+    /// What the host of the project's repository said of a run's times or of a pull request.
+    Host,
+    /// What a carrier gave, of none of these kinds.
+    Carrier,
+}
+
+impl Source {
+    /// Where what a carrier gave in this event came from.
+    pub fn of_carrier(event: &Event) -> Source {
+        match event {
+            Event::Returned { run, .. }
+            | Event::Failed { run, .. }
+            | Event::Ran { run, .. }
+            | Event::Filled { run, .. }
+            | Event::Measured { run, .. }
+            | Event::SaidToRound { run, .. }
+            | Event::WroteForRound { run, .. } => Source::Round { run: *run },
+            Event::Done { call, .. } | Event::Held { call, .. } | Event::ShortOfTime { call, .. } => {
+                Source::Call { call: *call }
+            }
+            Event::Forked { run, round, .. } => Source::Fork {
+                run: *run,
+                round: *round,
+            },
+            Event::Pinged { line, .. } => Source::Ping { line: line.clone() },
+            Event::Pulled { .. } | Event::Timed { .. } => Source::Host,
+            _ => Source::Carrier,
+        }
+    }
+
+    /// Where it came from, in the flow's words.
+    fn said(&self, waits: &Waits) -> String {
+        let from = &waits.refused_from;
+        match self {
+            Source::Look => from.look.clone(),
+            Source::Dependencies => from.dependencies.clone(),
+            Source::Slot => from.slot.clone(),
+            Source::OutsideWrite { block } => fill(&from.outside_write, &[("block", &block.to_string())]),
+            Source::Round { run } => fill(&from.round, &[("run", &run.0.to_string())]),
+            Source::Call { call } => fill(&from.call, &[("call", &call.0.to_string())]),
+            Source::Fork { run, round } => fill(
+                &from.fork,
+                &[("run", &run.0.to_string()), ("round", &round.to_string())],
+            ),
+            Source::Ping { line } => fill(&from.ping, &[("line", line)]),
+            Source::Host => from.host.clone(),
+            Source::Carrier => from.carrier.clone(),
+        }
+    }
+}
+
+/// Why what happened cannot have happened to the work, as the flow's words say it; none for a decision that goes round
+/// without end, which holds the work at fault and is no refusal of what happened.
+fn why(waits: &Waits, refused: &Refused) -> Option<String> {
+    let w = &waits.refused_why;
+    let block = |block: &BlockId| block.to_string();
+    Some(match refused {
+        Refused::WithoutEnd(_) => return None,
+        Refused::NoSuchBlock(b) => fill(&w.no_such_block, &[("block", &block(b))]),
+        Refused::NotTheirs {
+            block: b,
+            by: Outsider::Person,
+        } => fill(&w.not_theirs_person, &[("block", &block(b))]),
+        Refused::NotTheirs {
+            block: b,
+            by: Outsider::Outside,
+        } => fill(&w.not_theirs_outside, &[("block", &block(b))]),
+        Refused::NoValue { block: b } => fill(&w.no_value, &[("block", &block(b))]),
+        Refused::NotAValue { block: b, value } => fill(&w.not_a_value, &[("block", &block(b)), ("value", value)]),
+        Refused::NotAChoice { block: b } => fill(&w.not_a_choice, &[("block", &block(b))]),
+        Refused::NoSuchCell(cell) => fill(&w.no_such_cell, &[("cell", &cell.to_string())]),
+        Refused::NotAtItsLimit(cell) => fill(&w.not_at_its_limit, &[("cell", &cell.to_string())]),
+        Refused::NoRoundUnderWay(run) => fill(&w.no_round_under_way, &[("run", &run.0.to_string())]),
+        Refused::NoSuchRound { run, round } => fill(
+            &w.no_such_round,
+            &[("run", &run.0.to_string()), ("round", &round.to_string())],
+        ),
+        Refused::NoSuchCall(call) => fill(&w.no_such_call, &[("call", &call.0.to_string())]),
+        Refused::AlreadyDone(call) => fill(&w.already_done, &[("call", &call.0.to_string())]),
+        Refused::NoSuchLine(line) => fill(&w.no_such_line, &[("line", line)]),
+        Refused::NotToRelease => w.not_to_release.clone(),
+        Refused::NoSuchQuestion(question) => fill(&w.no_such_question, &[("question", question)]),
+        Refused::NoSuchVersion { question, version } => fill(
+            &w.no_such_version,
+            &[("question", question), ("version", &version.to_string())],
+        ),
+        Refused::NotAnOption { question, option } => fill(
+            &w.not_an_option,
+            &[("question", question), ("option", &option.to_string())],
+        ),
+        Refused::NoSuchBlockVersion { block: b, version } => fill(
+            &w.no_such_block_version,
+            &[("block", &block(b)), ("version", &version.to_string())],
+        ),
+        Refused::NotCancelled => w.not_cancelled.clone(),
+        Refused::NoOneSpokenTo(_) => w.no_one_spoken_to.clone(),
+        Refused::NotInstalled => w.not_installed.clone(),
+    })
+}
+
+/// The reason of the pause the engine gives a work that is going on and refused what happened to it, from where it
+/// came and why it was refused; none for a refusal that is none, a decision that goes round without end.
+pub(crate) fn refused_reason(waits: &Waits, from: &Source, refused: &Refused) -> Option<String> {
+    let cause = sentence(&why(waits, refused)?);
+    Some(fill(
+        &waits.paused.refused,
+        &[("what", &from.said(waits)), ("why", &cause)],
+    ))
+}
+
+/// The reason of the pause the engine gives a work whose save the store refused as the work the engine held, with
+/// this cause, in the words of the store.
+pub(crate) fn unsaved_reason(waits: &Waits, cause: &str) -> String {
+    fill(&waits.paused.unsaved, &[("why", &sentence(cause))])
+}
+
+/// The title and the text of the observation the engine adds for a work that had ended and refused what happened to
+/// it, which has no pause to say it. None for a refusal that is none.
+pub(crate) fn observed(waits: &Waits, work: WorkNumber, from: &Source, refused: &Refused) -> Option<(String, String)> {
+    let cause = sentence(&why(waits, refused)?);
+    let work = work.to_string();
+    let text = fill(
+        &waits.observed.text,
+        &[("work", &work), ("what", &from.said(waits)), ("why", &cause)],
+    );
+    Some((waits.observed.title.clone(), text))
+}
+
+/// The title and the text of the observation the engine adds for a work that had ended and lacks what the engine handed
+/// out for it, which has no pause to say it.
+pub(crate) fn stray_observed(waits: &Waits, work: WorkNumber, todo: &Effect, lacks: &Lacks) -> (String, String) {
+    let work = work.to_string();
+    let text = fill(
+        &waits.observed.stray_text,
+        &[
+            ("work", &work),
+            ("todo", &todo_said(waits, todo)),
+            ("why", &sentence(&lacks_said(waits, lacks))),
+        ],
+    );
+    (waits.observed.stray_title.clone(), text)
+}
+
+/// What the work lacks of what the engine handed out for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lacks {
+    /// The flow of this name, which the work runs on, is none the service was given.
+    Flow(String),
+    /// The flow has no such cell.
+    Cell(CellId),
+    /// The work has no such run.
+    Run(RunId),
+    /// The work holds nothing that the round under way of this run was given.
+    Given(RunId),
+    /// The work has no such call.
+    Call(CallId),
+}
+
+/// What the engine handed out for a work, in the flow's words.
+fn todo_said(waits: &Waits, effect: &Effect) -> String {
+    let t = &waits.stray_todo;
+    match effect {
+        Effect::Round { run, .. } => fill(&t.a_round, &[("run", &run.0.to_string())]),
+        Effect::Call { call, .. } => fill(&t.a_call, &[("call", &call.0.to_string())]),
+        Effect::Withdraw { call } => fill(&t.a_withdrawing, &[("call", &call.0.to_string())]),
+        Effect::Tell { run, .. } => fill(&t.a_telling, &[("run", &run.0.to_string())]),
+        Effect::Stop { run } => fill(&t.a_stopping, &[("run", &run.0.to_string())]),
+        Effect::Release { .. } => t.a_letting_go.clone(),
+        Effect::Ping { line, .. } => fill(&t.a_ping, &[("line", line)]),
+    }
+}
+
+/// Why the work lacks what the engine handed out for it, in the flow's words.
+fn lacks_said(waits: &Waits, lacks: &Lacks) -> String {
+    let w = &waits.stray_why;
+    match lacks {
+        Lacks::Flow(flow) => fill(&w.no_flow, &[("flow", flow)]),
+        Lacks::Cell(cell) => fill(&w.no_cell, &[("cell", &cell.to_string())]),
+        Lacks::Run(run) => fill(&w.no_run, &[("run", &run.0.to_string())]),
+        Lacks::Given(run) => fill(&w.no_given, &[("run", &run.0.to_string())]),
+        Lacks::Call(call) => fill(&w.no_call, &[("call", &call.0.to_string())]),
+    }
+}
+
+/// The reason of the pause the engine gives a work that lacks what it handed out for it.
+pub(crate) fn stray_reason(waits: &Waits, todo: &Effect, lacks: &Lacks) -> String {
+    fill(
+        &waits.paused.stray,
+        &[
+            ("todo", &todo_said(waits, todo)),
+            ("why", &sentence(&lacks_said(waits, lacks))),
+        ],
+    )
+}

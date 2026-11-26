@@ -64,7 +64,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 37;
+pub const SCHEMA_VERSION: u32 = 38;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -194,6 +194,9 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../../db/migrations/202611261400-keep-what-the-owner-read.sql"),
         then: Some(tables::fill_owner_read),
     },
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611261500-keep-which-work-the-engine-added-an-observation-for.sql"
+    )),
 ];
 
 // The migrations bring a database of every earlier version to this one.
@@ -319,6 +322,51 @@ pub enum Divergence {
     Missing,
 }
 
+/// Why the store failed, as a clause.
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fault::Database(words) => write!(f, "the database failed: {words}"),
+            Fault::Schema {
+                found: Some(found),
+                expected,
+            } => write!(
+                f,
+                "the database was made with version {found} of the schema, and this program keeps version {expected}"
+            ),
+            Fault::Schema { found: None, expected } => write!(
+                f,
+                "the database has tables but no version of the schema, and this program keeps version {expected}"
+            ),
+            Fault::NoSuchWork(work) => write!(f, "it has no work {work}"),
+            Fault::NoSuchDependency(item) => write!(f, "an item was to depend on {item}, which it does not have"),
+            Fault::NoSuchItem(item) => write!(f, "it has no item {item}"),
+            Fault::Diverged { table, entry, how } => {
+                let how = match how {
+                    Divergence::Changed => "holds something else",
+                    Divergence::Missing => "lacks",
+                };
+                let entry = match entry {
+                    Entry::At(at) => format!("place {}", at.0),
+                    Entry::Version { block, at } => format!("the version of {block} at place {}", at.0),
+                    Entry::Round { run, round } => format!("round {round} of run {}", run.0),
+                    Entry::Call(call) => format!("call {}", call.0),
+                };
+                write!(
+                    f,
+                    "the work given to be saved {how} {entry} in the table {table}, and nothing was saved"
+                )
+            }
+            Fault::Value { table, message } => {
+                write!(
+                    f,
+                    "a value of the table {table} could not be read or written: {message}"
+                )
+            }
+        }
+    }
+}
+
 impl From<rusqlite::Error> for Fault {
     fn from(e: rusqlite::Error) -> Self {
         Fault::Database(e.to_string())
@@ -403,6 +451,12 @@ pub trait Storage {
 
     /// Keeps that the engine was asked to stop, or started again after a stop.
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault>;
+
+    /// Adds an observation the engine makes, as [`Observations::add`] adds one, and gives its number.
+    fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault>;
+
+    /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
+    fn engine_observations(&self) -> Result<Vec<Observation>, Fault>;
 }
 
 impl Store {
@@ -665,6 +719,15 @@ impl Storage for Store {
             rusqlite::params![what, record.at.0],
         )?;
         Ok(())
+    }
+
+    fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
+        Observations::insert(&mut self.db, new, at)
+    }
+
+    fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
+        let all = Observations::read_all(&self.db)?;
+        Ok(all.into_iter().filter(|o| o.engine_work.is_some()).collect())
     }
 
     fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {

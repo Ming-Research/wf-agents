@@ -3290,6 +3290,7 @@ mod tests {
                 run: 4,
                 round: 1,
             }),
+            engine_work: None,
             kept: 1_800_000_000_000,
             read,
             taken_in_by: None,

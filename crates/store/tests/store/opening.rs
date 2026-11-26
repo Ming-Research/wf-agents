@@ -446,8 +446,33 @@ fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migra
         tags: Vec::new(),
         project: "one".to_string(),
         reported_by: "one".to_string(),
+        engine_work: None,
     };
     assert_eq!(observations.add(&added, Time(6000)), Ok(3));
+}
+
+#[test]
+fn a_file_of_version_37_keeps_its_observations_none_of_them_the_engines_as_it_is_migrated() {
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    d.end(Came {
+        said: super::observations::observing(&["Kept before."]),
+        ..hands_in(&[("text", None)])
+    });
+    let (old, new) = kept_in(37, &d.work);
+    old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let migrated = super::observations::kept(&old.path);
+    assert_eq!(migrated.len(), 1);
+    assert!(
+        migrated.iter().all(|o| o.engine_work.is_none()),
+        "an observation kept before is the engine's"
+    );
 }
 
 // The migrated file's foreign keys must name the tables as they are now, which a table made anew under another name and
@@ -478,6 +503,7 @@ fn a_migrated_file_has_sound_foreign_keys_and_takes_the_reading_and_the_changes_
         tags: vec!["flow".to_string()],
         project: "one".to_string(),
         reported_by: "one".to_string(),
+        engine_work: None,
     };
     assert_eq!(observations.add(&added, Time(6000)), Ok(2));
     // Both are read by the owner, and both are changed, in the migrated file, with the keys enforced.

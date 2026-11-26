@@ -747,6 +747,9 @@ pub struct Carriers {
     /// How many rounds of agents may go on at once as the engine starts: it gives the agents no more than this, until the
     /// owner sets other slots, and the others wait for a slot in the engine's order. The engine's own acts take none.
     pub slots: usize,
+    /// The project the observations the engine adds of its own are of, which the installation names
+    /// (decision the-engines-own-project-is-a-required-setting).
+    pub engine_project: String,
     /// The check of the outside the agents' rounds need, while they wait for it.
     pub outside: Arc<dyn Outside>,
     /// The look at the network to the host the acts reach; none where no network reaches it, as the local repository.
@@ -1297,6 +1300,7 @@ mod tests {
             acts: Arc::new(Keeps(acts)),
             tools: Arc::new(NoTools),
             slots: 1,
+            engine_project: crate::Scripted::ENGINE_PROJECT.to_string(),
             outside: Arc::new(Well),
             host: None,
             tokens: Arc::new(KeptTokens::new()),

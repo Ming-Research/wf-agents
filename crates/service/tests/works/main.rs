@@ -604,6 +604,7 @@ fn open(
         outside: (outside.cloned()).unwrap_or_else(|| Arc::new(recording.scripted.clone())),
         host: Some(Arc::new(recording.scripted.clone())),
         slots: SLOTS,
+        engine_project: Scripted::ENGINE_PROJECT.to_string(),
         tokens: Arc::new(service::KeptTokens::new()),
         calls: calls.clone(),
         tests_given: None,

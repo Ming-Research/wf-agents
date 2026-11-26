@@ -106,6 +106,10 @@ fn failed_words(failed: &Failed) -> String {
         Failed::NoSuchWork(work) => format!("there is no work {work}"),
         Failed::NoSuchFlow(flow) => format!("there is no flow named {flow}"),
         Failed::Refused(refused) => refused_words(refused),
+        Failed::Unsaved(fault) => format!(
+            "the store did not take it: {}. The work is paused, and what was asked was not kept",
+            store_fault_words(fault)
+        ),
         Failed::Stopped { fault, .. } => format!("the engine stopped: {}", driver_fault(fault)),
         Failed::AccountName(why) => why.clone(),
         Failed::NameInUse(name) => format!("an account named {name} is added already: give the new one another name"),
@@ -353,10 +357,6 @@ fn driver_fault(fault: &driver::Fault) -> String {
         ),
         F::NoSuchFlow { work, flow } => format!("{work} runs on the flow {flow}, which was not given"),
         F::NotOneWork(item) => format!("the store holds {item} without exactly one work"),
-        F::Refused { work, refused } => format!(
-            "what the driver itself gave the engine's loop for {work} was refused: {}",
-            refused_words(refused)
-        ),
         F::Outline { version, why } => format!("the outline kept of version {version} of a flow does not read: {why}"),
         F::NoSuchVersion { work, version } => {
             format!("{work} is on version {version} of its flow, which the store does not keep")
@@ -392,36 +392,7 @@ fn driver_fault(fault: &driver::Fault) -> String {
 
 /// Why the store failed, as a clause.
 pub fn store_fault_words(fault: &store::Fault) -> String {
-    use store::Fault as F;
-    match fault {
-        F::Database(words) => format!("the database failed: {words}"),
-        F::Schema {
-            found: Some(found),
-            expected,
-        } => format!(
-            "the database was made with version {found} of the schema, and this program keeps version {expected}"
-        ),
-        F::Schema { found: None, expected } => {
-            format!("the database has tables but no version of the schema, and this program keeps version {expected}")
-        }
-        F::NoSuchWork(work) => format!("it has no work {work}"),
-        F::NoSuchDependency(item) => format!("an item was to depend on {item}, which it does not have"),
-        F::NoSuchItem(item) => format!("it has no item {item}"),
-        F::Diverged { table, entry, how } => {
-            let how = match how {
-                store::Divergence::Changed => "holds something else",
-                store::Divergence::Missing => "lacks",
-            };
-            let entry = match entry {
-                store::Entry::At(at) => format!("place {}", at.0),
-                store::Entry::Version { block, at } => format!("the version of {block} at place {}", at.0),
-                store::Entry::Round { run, round } => format!("round {round} of run {}", run.0),
-                store::Entry::Call(call) => format!("call {}", call.0),
-            };
-            format!("the work given to be saved {how} {entry} in the table {table}, and nothing was saved")
-        }
-        F::Value { table, message } => format!("a value of the table {table} could not be read or written: {message}"),
-    }
+    fault.to_string()
 }
 
 /// A clause as a sentence: its first letter upper case, and a full stop at its end.

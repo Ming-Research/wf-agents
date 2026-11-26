@@ -23,6 +23,9 @@ use work::RanOn;
 pub struct Settings {
     /// The owner, for whom the agents write what the owner reads.
     pub owner: Owner,
+    /// The engine, which adds observations of its own. Left out, it names no project, which is refused with words.
+    #[serde(default)]
+    pub engine: Engine,
     /// The projects the works are done in, by the name the installation gives each: an item belongs to one of them,
     /// and its works run in that project's repository. Left out, there is none, which is refused with words.
     #[serde(default)]
@@ -47,6 +50,18 @@ pub struct Settings {
 pub struct Owner {
     /// The language the agents write in what the owner reads.
     pub language: String,
+}
+
+/// The engine's own part of the installation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Engine {
+    /// The project whose items may take in the observations the engine adds of itself, as for a work that ended and
+    /// refused what happened to it. It names one of `projects`; there is no default, so that an installation does not
+    /// put its own anomalies in a project by chance (decision the-engines-own-project-is-a-required-setting). Left
+    /// out, it is empty, which is refused.
+    #[serde(default)]
+    pub project: String,
 }
 
 /// The copies of the database kept off the machine: in a private repository on GitHub, as assets of a release.
@@ -627,6 +642,19 @@ impl Settings {
         }
         if settings.owner.language.trim().is_empty() {
             wrong.push("owner.language: the owner's language has a name".to_string());
+        }
+        if settings.engine.project.is_empty() {
+            wrong.push(
+                "engine.project: missing. The engine adds observations of its own, and names the project they are of: \
+                 write it in a table [engine] as project, one of the names in [projects.<name>], as install.sample.toml \
+                 shows."
+                    .to_string(),
+            );
+        } else if !settings.projects.contains_key(&settings.engine.project) {
+            wrong.push(format!(
+                "engine.project: {:?} is no project of the installation: it is one of the names in [projects.<name>]",
+                settings.engine.project
+            ));
         }
         if let Err(why) = settings.levels() {
             wrong.push(why);
@@ -1546,5 +1574,35 @@ mod tests {
         let refused = Settings::read(&old).expect_err("refused");
         assert!(refused.contains("agents.owner_language"), "{refused}");
         assert!(refused.contains("[owner]"), "{refused}");
+    }
+
+    // The project the engine's own observations are of is named by the installation, with no default: the sample
+    // names one, and settings that leave it out, leave it empty or name no project are refused with words that say
+    // which setting is wrong, and nothing else is.
+    #[test]
+    fn the_project_of_the_engines_observations_is_named_and_has_no_default() {
+        assert_eq!(Settings::read(SAMPLE).expect("it reads").engine.project, "example");
+        let named = "[engine]\n";
+        let project = "project = \"example\"\n";
+        let at = SAMPLE.find(named).unwrap();
+        let end = at + SAMPLE[at..].find(project).unwrap() + project.len();
+        let without = format!("{}{}", &SAMPLE[..at], &SAMPLE[end..]);
+        assert_ne!(without, SAMPLE, "the sample names it");
+        let left_out = Settings::read(&without).expect_err("refused");
+        assert_eq!(left_out.lines().count(), 1, "{left_out}");
+        assert!(left_out.starts_with("engine.project: missing."), "{left_out}");
+        let empty = Settings::read(&SAMPLE.replace(project, "project = \"\"\n")).expect_err("refused");
+        assert!(empty.starts_with("engine.project: missing."), "{empty}");
+        let other = Settings::read(&SAMPLE.replace(project, "project = \"elsewhere\"\n")).expect_err("refused");
+        assert_eq!(other.lines().count(), 1, "{other}");
+        assert!(
+            other.starts_with("engine.project: \"elsewhere\" is no project"),
+            "{other}"
+        );
+        // The project is any of the installation's: a second one is named as well.
+        let two = format!("{SAMPLE}\n[projects.other]\nrepo = \"/path/to/the/other\"\nmain = \"main\"\n");
+        let both = two.replace(project, "project = \"other\"\n");
+        assert_ne!(both, two, "the sample names it");
+        assert_eq!(Settings::read(&both).expect("it reads").engine.project, "other");
     }
 }
