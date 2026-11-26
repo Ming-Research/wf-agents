@@ -659,7 +659,8 @@ pub(crate) struct Conflict {
 }
 
 /// The conflict between the commit and main's head at `main`, worked out with main's attributes ([`attributes_of`])
-/// without changing anything; none where the commit merges into main cleanly.
+/// without changing anything; none where the commit merges into main cleanly. A name with characters outside ASCII is
+/// listed as written, not as git's escape of its bytes.
 pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Result<Option<Conflict>, String> {
     let attributes = attributes_of(main);
     let args = [
@@ -670,7 +671,7 @@ pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Re
         main,
         commit,
     ];
-    let merged = said(&project.repo, &args).await?;
+    let merged = said_with(&project.repo, &verbatim(), &args).await?;
     match merged.code {
         Some(0) => Ok(None),
         // The tree it wrote, the files in conflict, then a blank line before what it says of each.

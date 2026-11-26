@@ -572,6 +572,24 @@ async fn names_with_characters_outside_ascii_are_listed_as_they_are_written() {
     assert_eq!(untracked(dir).await.unwrap(), "笔记.txt");
 }
 
+// The files in conflict that a call of `run_tests` is told are named as they are written, as every list of files an
+// agent reads is: `git merge-tree` quotes a name outside ASCII as an escape of its bytes unless it is told not to.
+#[tokio::test]
+async fn the_files_in_conflict_are_listed_as_they_are_written() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    commit(dir, "笔记.txt", "Base.\n");
+    run(dir, &["checkout", "-q", "-b", "side"]);
+    let side = commit(dir, "笔记.txt", "Side.\n");
+    run(dir, &["checkout", "-q", "main"]);
+    let main = commit(dir, "笔记.txt", "Main.\n");
+    let conflict = conflicts(&repo.project, &main, &side)
+        .await
+        .unwrap()
+        .expect("the two commits conflict");
+    assert_eq!(conflict.files, "笔记.txt");
+}
+
 // A call of `run_tests` on the local host runs on a checkout of its own beside the work's worktree: a call asked again
 // finds its own place, and the work's end takes away every one a stopped engine left, with the checkout of the check.
 #[tokio::test]
