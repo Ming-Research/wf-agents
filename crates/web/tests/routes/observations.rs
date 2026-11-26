@@ -186,6 +186,7 @@ async fn adding_an_observation_checks_both_projects_and_the_title_length() {
             "project": "trial",
             "reportedBy": "other",
             "round": null,
+            "engineWork": null,
             "kept": START + 3000,
             "read": null,
             "takenInBy": null,
