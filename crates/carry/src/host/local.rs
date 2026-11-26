@@ -367,7 +367,11 @@ mod tests {
             commit: Some(commit.clone()),
             ..Named::default()
         };
-        let (a, b) = tokio::join!(said(&host, &repo, 1, &on(&first)), said(&host, &repo, 2, &on(&second)));
+        let (named_first, named_second) = (on(&first), on(&second));
+        let (a, b) = tokio::join!(
+            said(&host, &repo, 1, &named_first),
+            said(&host, &repo, 2, &named_second)
+        );
         assert!(a.contains("first.txt") && !a.contains("second.txt"), "{a}");
         assert!(b.contains("first.txt") && b.contains("second.txt"), "{b}");
         for call in ["call-1", "call-2"] {

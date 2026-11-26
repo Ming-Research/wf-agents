@@ -848,7 +848,8 @@ mod tests {
             said: &said,
             tools: &["query", "run_tests"],
         };
-        let asked = answer(&host, &repo.project, &branch, &told, &call, &mut stop);
+        let repository = Mutex::new(());
+        let asked = answer(&host, &repo.project, &branch, &told, &call, &repository, &mut stop);
         let (answer, ()) = tokio::join!(asked, withdrawing);
         assert!(matches!(answer, Answer::Withdrawn));
         assert!(began.elapsed() < Duration::from_secs(20), "the command was stopped");
