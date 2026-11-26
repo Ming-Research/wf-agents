@@ -28,6 +28,8 @@ async fn a_completed_run_whose_job_reads_queued_for_good_is_given_back_after_the
     let said = said.expect("said").expect("run");
     assert!(said.contains("- lint: not complete"), "{said}");
     assert!(!said.contains("did not complete within"), "{said}");
+    // The jobs were waited for the time the run may take, not given back at the first read.
+    assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
     assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
 }
 
