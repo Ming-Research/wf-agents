@@ -39,3 +39,7 @@ The works of a project take turns at the cells that say they take it: a work hol
 - replaced: A turn kept in the acts' memory, in the order the checks began to wait, let go fifteen minutes after a check that passed, was on main; the owner changed it, because its wait was drawn as the check running, was lost when the engine restarted, and was out of the flow's sight.
 - rejected: an agent proposed two records beside that memory, one as a check began to wait and one as its turn came; the owner rejected it, because the wait would stay outside the flow and be lost at a restart, the records saying again what the memory holds.
 - rejected: an agent proposed bringing each branch that is behind main up to date with it and checking it again, with the works side by side; the owner rejected it, because one pull request was brought up to date with main four times in an hour while main broke twice.
+
+### decision a-works-fault-pauses-only-that-work
+What one work refuses, lacks or cannot be saved as pauses that work as the engine, with the reason; only the store's own failure stops the engine, and a decision without end holds the work at fault.
+- replaced: A refusal for one work stopping the driver, and a carrier's answer a work refused ending the service process, were on main; the owner changed it, because one work's error stopped every work until someone mended it and started the engine again.

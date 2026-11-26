@@ -205,10 +205,96 @@ fn a_pause_reason_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_al
     }
 }
 
+/// The keys of the table `table` of the file beside the flows, in the order written.
+fn keys_of(root: &Path, file: &str, table: &str) -> Vec<String> {
+    let text = fs::read_to_string(root.join(file)).unwrap();
+    let head = format!("[{table}]");
+    let mut keys = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            inside = line.trim() == head;
+        } else if inside
+            && !line.starts_with('#')
+            && let Some((key, _)) = line.split_once(" = ")
+        {
+            keys.push(key.trim().to_string());
+        }
+    }
+    keys
+}
+
+/// The file beside the flows, with the text of the line that begins `key = ` in the table `table` made empty.
+fn emptied_in(root: &Path, file: &str, table: &str, key: &str) {
+    let path = root.join(file);
+    let text = fs::read_to_string(&path).unwrap();
+    let (head, begins) = (format!("[{table}]"), format!("{key} = "));
+    let mut inside = false;
+    let mut done = false;
+    let lines: Vec<String> = (text.lines())
+        .map(|line| {
+            if line.starts_with('[') {
+                inside = line.trim() == head;
+            } else if inside && line.starts_with(&begins) {
+                done = true;
+                return format!("{key} = \"\"");
+            }
+            line.to_string()
+        })
+        .collect();
+    assert!(done, "{file} has a line {begins} in {head}");
+    fs::write(path, lines.join("\n")).unwrap();
+}
+
+// The words of why the engine paused a work for what it refused, and of what it adds as an observation for a work that
+// had ended, are each a fault where their text is empty, and each is named alone: a pause with an empty reason would be
+// shown as no reason. Every key of these tables is tried, as it is read from the file, so that a key added to the file
+// and left out of the driver's list fails here.
+#[test]
+fn a_refusal_word_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
+    let tables = ["refused_from", "refused_why", "stray_todo", "stray_why", "observed"];
+    let read = copied();
+    let mut each: Vec<(&str, Vec<String>)> =
+        vec![("paused", ["refused", "unsaved", "stray"].map(String::from).to_vec())];
+    each.extend(tables.map(|table| (table, keys_of(read.path(), "agents/waits.toml", table))));
+    let mut tried = 0;
+    for (table, keys) in each {
+        assert!(!keys.is_empty(), "the table {table} has keys");
+        for key in keys {
+            let dir = copied();
+            emptied_in(dir.path(), "agents/waits.toml", table, &key);
+            let faults = driver::faults(&engineer(dir.path()));
+            assert_eq!(faults.len(), 1, "{table}.{key}: {faults:?}");
+            assert!(faults[0].contains("../agents/waits.toml"), "{}", faults[0]);
+            assert!(
+                faults[0].ends_with(&format!("must give {table}.{key}")),
+                "{}",
+                faults[0]
+            );
+            tried += 1;
+        }
+    }
+    assert!(tried > 40, "{tried} words tried");
+}
+
+// What begins a work is written with no value: a flow whose block of the source `start` is a choice would refuse every
+// start, and is a fault that names the block.
+#[test]
+fn a_start_block_that_is_a_choice_is_a_fault_naming_it() {
+    let faults = driver::faults(&super::choosing());
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(
+        faults[0].contains("the block start (from start) is a choice"),
+        "{}",
+        faults[0]
+    );
+    assert!(faults[0].contains("written with no value"), "{}", faults[0]);
+}
+
 // A key the file lacks is refused as the flow is read, before the driver has anything to check.
 #[test]
 fn a_pause_reason_the_words_beside_the_flows_lack_is_refused_as_the_flow_is_read() {
-    for key in ["failed", "no_model"] {
+    for key in ["failed", "no_model", "refused", "unsaved", "stray"] {
         let dir = copied();
         without(dir.path(), "agents/waits.toml", &format!("{key} = "));
         let source = flow::read(&dir.path().join("engineer")).expect("the engineer's flow is read");

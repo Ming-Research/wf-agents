@@ -235,12 +235,22 @@ impl Observations {
 
     /// Every observation not deleted, the newest first: in the order they were kept, the last first.
     pub fn all(&self) -> Result<Vec<Observation>, Fault> {
-        Observations::read_all(&self.connect()?)
+        Observations::read(&self.connect()?, false)
     }
 
-    /// [`Observations::all`] on a connection of the caller's: the store's own, through which the engine reads the
-    /// observations it added.
-    pub(crate) fn read_all(db: &Connection) -> Result<Vec<Observation>, Fault> {
+    /// [`Observations::all`] on a connection of the caller's, the store's own, through which the engine reads the
+    /// observations it added: only those, as `engine` says, which are not read at all where there are none.
+    pub(crate) fn read(db: &Connection, engine: bool) -> Result<Vec<Observation>, Fault> {
+        if engine {
+            let any: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM observations WHERE engine_work IS NOT NULL)",
+                [],
+                |row| row.get(0),
+            )?;
+            if !any {
+                return Ok(Vec::new());
+            }
+        }
         let items: BTreeMap<ItemNumber, (String, Option<String>)> = (crate::items::items(db)?.into_iter())
             .map(|item| (item.number, (item.title, item.project)))
             .collect();
@@ -270,10 +280,11 @@ impl Observations {
              LEFT JOIN finished f ON f.work = o.work AND f.run = o.run
              LEFT JOIN back b ON b.work = o.work AND b.run = o.run AND b.round = o.round
              LEFT JOIN observations_read r ON r.observation = o.number
+             WHERE ?1 = 0 OR o.engine_work IS NOT NULL
              ORDER BY o.number DESC",
         )?;
         let rows = query
-            .query_map([], |row| {
+            .query_map([engine], |row| {
                 Ok(Row {
                     number: row.get(0)?,
                     work: row.get(1)?,

@@ -12,14 +12,16 @@
 //! line about no work, under which every work is read as if it did not hold: a work held by it alone goes on, and is
 //! no reason for another to be idle. A wait for a slot is going on. Another line is about no work either: the main
 //! branch of a project is red on a test ([`crate::red_main`]), since the red began; a red that comes back after main
-//! moved on, with no test having passed on it between, is the same red, since the same time.
+//! moved on, with no test having passed on it between, is the same red, since the same time. An observation the engine
+//! added is a line of its own kind too, for a work that had ended and refused what happened to it: the engine could
+//! not pause it, and the observation stands until an item whose work is not cancelled takes it in, or it is deleted.
 //!
-//! Everything here is read from the records (principle state-from-records). How a work stands is what the deciding
-//! code decides on its records; since when it stands so is the first of the moments after which it has stood so
-//! without a break, each moment's standing decided again on the records as they were before the next moment. What of
-//! the lines is given when, and what else needs the planner, is the interface's to say (crate `web`, module
-//! `attention`): it gives what came to stand since it last gave, by these times, and what stands again from time to
-//! time.
+//! Everything here is read from the records (principle state-from-records), but the observations the engine added,
+//! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
+//! it stands so is the first of the moments after which it has stood so without a break, each moment's standing
+//! decided again on the records as they were before the next moment. What of the lines is given when, and what else
+//! needs the planner, is the interface's to say (crate `web`, module `attention`): it gives what came to stand since
+//! it last gave, by these times, and what stands again from time to time.
 
 use std::collections::BTreeMap;
 
@@ -55,6 +57,13 @@ pub enum Heed {
         project: String,
         tests: Vec<RedTest>,
         works: Vec<WorkNumber>,
+    },
+    /// The engine added this observation, for a work that had ended and refused what happened to it, and no item has
+    /// taken it in: it stands until one does or it is deleted. It is the work's, though the work is no one's to move.
+    Observed {
+        observation: u64,
+        title: Option<String>,
+        work: WorkNumber,
     },
     /// The work's records cannot be those of a work: nothing is decided on them.
     Fault { work: WorkNumber },
@@ -144,9 +153,24 @@ impl Driver {
                 },
             )
         });
+        let observed = (self.store.engine_observations().map_err(Fault::Store)?.into_iter())
+            .filter(|observation| !observation.handled)
+            .filter_map(|observation| {
+                let work = observation.engine_work?;
+                let line = Line {
+                    heed: Heed::Observed {
+                        observation: observation.number,
+                        title: observation.title,
+                        work,
+                    },
+                    since: observation.kept,
+                };
+                Some((2, line))
+            });
         let mut lines: Vec<(u8, Line)> = (everything.into_iter())
             .chain(reds)
             .chain(reader.shared(self.outage()))
+            .chain(observed)
             .collect();
         for number in &numbers {
             if let Some(line) = reader.line(*number) {
@@ -246,7 +270,8 @@ fn work_of(heed: &Heed) -> Option<WorkNumber> {
     match heed {
         Heed::Everything { .. } | Heed::MainRed { .. } => None,
         Heed::Agents { outage } => Some(outage.work),
-        Heed::Fault { work }
+        Heed::Observed { work, .. }
+        | Heed::Fault { work }
         | Heed::ForAPerson { work }
         | Heed::Stalled { work }
         | Heed::Idle { work, .. }

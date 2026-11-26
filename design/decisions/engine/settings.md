@@ -30,3 +30,8 @@ A declaration whose `[protected]` paths do not hold `wf-agents.toml` holds its p
 ### decision a-held-projects-declaration-is-read-as-the-engine-starts
 A held project's declaration is read again only as the engine starts: the owner mends it and starts the engine again.
 - rejected: an agent proposed reading a held project's declaration again when its main moves, and carrying the project out at once; the owner rejected it, because the engine would then set up a project's whole carrying while running, a kind of state it has none of, with much more code and tests.
+
+### decision the-engines-own-project-is-a-required-setting
+The settings name, as `engine.project`, the project the engine's own observations are of; it has no default, and a start with it missing or naming no project of the settings is refused, saying which.
+- rejected: an agent proposed that the observation be of the project of the work it is for, which an architect passes on; the owner rejected it, because it is a fault of the engine, which items of the engine's project mend, and an observation cannot change its project.
+- rejected: an agent proposed the work's project where the setting is not given; the owner rejected it, because a missing value is refused and never defaulted silently.

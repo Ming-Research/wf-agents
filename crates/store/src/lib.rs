@@ -456,6 +456,7 @@ pub trait Storage {
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault>;
 
     /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
+    /// Nothing but those is read.
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault>;
 }
 
@@ -726,8 +727,7 @@ impl Storage for Store {
     }
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
-        let all = Observations::read_all(&self.db)?;
-        Ok(all.into_iter().filter(|o| o.engine_work.is_some()).collect())
+        Observations::read(&self.db, true)
     }
 
     fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {

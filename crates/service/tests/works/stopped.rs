@@ -1,5 +1,8 @@
-//! The engine stopped by its store as the owner acts: the refusal says whether what was asked was kept.
+//! The engine stopped by its store as the owner acts: the refusal says whether what was asked was kept. A save the store
+//! does not take because the work differs from the rows it keeps, which leaves the store sound, pauses that work and
+//! stops nothing.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use driver::{Asked, Failed, Fault};
@@ -15,6 +18,26 @@ struct Failing {
     store: Store,
     /// How many saves are made before every later one fails; none where none fails.
     saves: Arc<Mutex<Option<usize>>>,
+    /// Whether the next save is refused as the store refuses a work that differs from the rows it keeps, saving nothing;
+    /// the one after it is made.
+    diverge: Arc<AtomicBool>,
+    /// Whether every observation the engine adds fails to be written.
+    observations: Arc<AtomicBool>,
+}
+
+/// What sets how the store of these tests fails.
+struct Rigs {
+    saves: Arc<Mutex<Option<usize>>>,
+    diverge: Arc<AtomicBool>,
+    observations: Arc<AtomicBool>,
+}
+
+fn divergence() -> store::Fault {
+    store::Fault::Diverged {
+        table: "moments",
+        entry: store::Entry::At(decide::Seq(1)),
+        how: store::Divergence::Changed,
+    }
 }
 
 fn full() -> store::Fault {
@@ -99,6 +122,9 @@ impl Storage for Failing {
     }
 
     fn add_observation(&mut self, new: &store::NewObservation, at: Time) -> Result<u64, store::Fault> {
+        if self.observations.load(Ordering::SeqCst) {
+            return Err(full());
+        }
         self.store.add_observation(new, at)
     }
 
@@ -115,6 +141,9 @@ impl Storage for Failing {
     }
 
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
+        if self.diverge.swap(false, Ordering::SeqCst) {
+            return Err(divergence());
+        }
         let mut saves = self.saves.lock().expect("the count of saves");
         match saves.as_mut() {
             Some(0) => return Err(full()),
@@ -125,19 +154,31 @@ impl Storage for Failing {
     }
 }
 
-/// The loop on a store whose saves fail once `saves` holds a number, and the way to set it.
-fn failing() -> (Service, Arc<Mutex<Option<usize>>>, tempfile::TempDir) {
+/// The loop on a store that fails as the rigs say, which fails nowhere until they say it does, and the rigs.
+fn rigged() -> (Service, Rigs, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("a directory for the store");
-    let saves = Arc::new(Mutex::new(None));
+    let rigs = Rigs {
+        saves: Arc::new(Mutex::new(None)),
+        diverge: Arc::new(AtomicBool::new(false)),
+        observations: Arc::new(AtomicBool::new(false)),
+    };
     let store = Failing {
         store: Store::open(dir.path().join("store.sqlite")).expect("the store opens"),
-        saves: saves.clone(),
+        saves: rigs.saves.clone(),
+        diverge: rigs.diverge.clone(),
+        observations: rigs.observations.clone(),
     };
     let carriers = Scripted::new(crate::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
     let (service, _inbox) =
         Service::open(Box::new(store), vec![trial_flow()], carriers, clock).expect("the loop opens");
-    (service, saves, dir)
+    (service, rigs, dir)
+}
+
+/// The loop on a store whose saves fail once `saves` holds a number, and the way to set it.
+fn failing() -> (Service, Arc<Mutex<Option<usize>>>, tempfile::TempDir) {
+    let (service, rigs, dir) = rigged();
+    (service, rigs.saves, dir)
 }
 
 fn stopped(kept: bool) -> Refusal {
@@ -203,4 +244,70 @@ async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
     let message = inbox.recv().await.expect("the loop is asked");
     service.take(message).expect("the loop takes it");
     assert_eq!(asked.await.expect("the task ends"), Ok(Time(START.0 + 5_000)));
+}
+
+/// Who paused the work, and the reason, where it is paused.
+fn pause_of(service: &Service, work: WorkNumber) -> Option<(decide::Pauser, String)> {
+    let kept = service.driver().work(work).expect("the work");
+    decide::pause(&kept.work.records).map(|pause| (pause.by, pause.why.clone().unwrap_or_default()))
+}
+
+// A save the store did not take, because the work as the engine held it differs from the rows the store keeps, saved
+// nothing and left the store sound: the owner is told what they asked was not kept, the work is paused as the engine
+// pauses it, and the loop and the other works go on. Before, this stopped the engine.
+#[tokio::test(start_paused = true)]
+async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and_stops_nothing() {
+    let (mut service, rigs, _dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    let (_, other) = add_to(&mut service, new_item("Say goodbye", &[]));
+    rigs.diverge.store(true, Ordering::SeqCst);
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    let refused = Refusal::Failed(Failed::Unsaved(divergence()));
+    assert_eq!(answer, Err(refused.clone()));
+    assert_eq!(taken, Ok(()), "the loop goes on");
+    assert_eq!(
+        refused.to_string(),
+        "The store did not take it: the work given to be saved holds something else place 1 in the table moments, and \
+         nothing was saved. The work is paused, and what was asked was not kept."
+    );
+    let (by, why) = pause_of(&service, work).expect("the work is paused");
+    assert_eq!(by, decide::Pauser::Engine);
+    assert!(
+        why.starts_with("The work as the engine held it did not match what the store keeps"),
+        "{why}"
+    );
+    assert!(why.contains("holds something else"), "{why}");
+    // The other work is let on as before.
+    let (answer, taken) = act_on(&mut service, other, Act::Resume);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(pause_of(&service, other), None);
+    assert!(service.driver().fault().is_none());
+}
+
+// A store that fails otherwise has not shown it is sound, and the engine stops, as it did: the same save, failing as the
+// disk does, is not paused for.
+#[tokio::test(start_paused = true)]
+async fn a_save_the_store_failed_to_make_still_stops_the_engine() {
+    let (mut service, rigs, _dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    *rigs.saves.lock().unwrap() = Some(0);
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    assert_eq!(answer, Err(stopped(false)));
+    assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
+}
+
+// The observation the engine adds for a work that had ended is kept in the store: where the store fails to keep it, the
+// engine does not know what it did, and stops.
+#[tokio::test(start_paused = true)]
+async fn an_observation_of_the_engine_the_store_fails_to_keep_stops_the_engine() {
+    let (mut service, rigs, _dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Cancel { why: None }).0.is_ok());
+    rigs.observations.store(true, Ordering::SeqCst);
+    let late = engine::Event::Done {
+        call: decide::CallId(99),
+        result: "late".to_string(),
+    };
+    let taken = service.take(Message::Happened { work, event: late });
+    assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
 }

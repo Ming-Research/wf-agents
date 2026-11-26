@@ -342,6 +342,45 @@ pub fn placing() -> Compiled {
     compiled(&flow, &[("place", place), ("merge", merge)])
 }
 
+/// A flow whose block of the driver's source `start` is a choice, which no flow the engine runs has: what begins a work
+/// is written with no value, so that every first letting on of a work of this flow is refused. It is compiled without
+/// the checks the engine runs before it runs a flow ([`driver::faults`]), which refuse it.
+pub fn choosing() -> Compiled {
+    let flow = r#"
+        name = "choosing"
+        order = ["place", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+        [lines.main]
+        [blocks.place]
+        shown = true
+        [blocks.merged]
+        shown = true
+        [blocks.start]
+        values = ["go", "stay"]
+        default = "go"
+        outside = "start"
+        writes = { text = "The owner started the work." }
+    "#;
+    let place = r#"
+        title = "Place"
+        kind = "engine"
+        act = "start"
+        watches = ["start"]
+        outputs = ["place"]
+    "#;
+    let merge = r#"
+        title = "Merge"
+        kind = "engine"
+        act = "merge"
+        watches = ["place"]
+        outputs = ["merged"]
+    "#;
+    compiled(flow, &[("place", place), ("merge", merge)])
+}
+
 /// Every flow the driver is given.
 pub fn flows() -> Vec<Compiled> {
     vec![judged(), short(), plain()]
@@ -443,6 +482,9 @@ pub enum Plan {
     Fail { op: Option<Op>, n: usize, on: bool },
     /// The `n`th call of any function is done, and the process stops right after it: every later call fails.
     DieAfter { n: usize },
+    /// The `n`th save of a work, counting from one, is refused as the store refuses a work that differs from the rows it
+    /// keeps ([`divergence`]): nothing is saved and the store stays sound. Every other call is done.
+    Diverge { n: usize },
 }
 
 /// What the store of the tests was asked, and what it is to do.
@@ -460,6 +502,15 @@ pub struct Calls {
 /// The fault the store of the tests gives when it fails.
 pub fn failure() -> store::Fault {
     store::Fault::Database("the store of the tests fails here".to_string())
+}
+
+/// The fault the store gives for a work that differs from the rows it keeps: it saved nothing, and is sound.
+pub fn divergence() -> store::Fault {
+    store::Fault::Diverged {
+        table: "moments",
+        entry: store::Entry::At(decide::Seq(1)),
+        how: store::Divergence::Changed,
+    }
 }
 
 /// A real store on a file, which fails where its plan says.
@@ -508,6 +559,13 @@ impl Failing {
             Plan::DieAfter { n } => {
                 if nth(&calls, None) == n {
                     calls.dead = true;
+                }
+                Ok(())
+            }
+            Plan::Diverge { n } => {
+                if op == Op::Save && nth(&calls, Some(Op::Save)) == n {
+                    calls.failed = true;
+                    return Err(divergence());
                 }
                 Ok(())
             }

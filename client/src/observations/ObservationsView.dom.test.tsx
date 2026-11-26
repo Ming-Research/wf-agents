@@ -286,6 +286,35 @@ describe('the observations', () => {
     );
   });
 
+  // The engine adds an observation for a work that had ended and refused what happened to it, which has no pause to say
+  // it: its row says the engine added it, and leads to that work. Fails where the row shows it as an architect's, whose
+  // source line names neither.
+  it('says of one the engine added that the engine did, leading to the work it was added for', async () => {
+    const e = engine();
+    e.held.unshift({
+      ...e.held[0],
+      number: 6,
+      text: 'The work W9 had ended, so nothing was paused. The end of a round of run 3 was refused by it.',
+      title: 'A work that had ended refused what happened to it',
+      project: 'wf-agents',
+      reportedBy: 'example',
+      round: null,
+      engineWork: 9,
+      takenInBy: null,
+      handled: false,
+    });
+    const page = await drawn(e);
+    const six = row(page, 6) as HTMLElement;
+    expect(facts(page, 6)).toContain('added by engine');
+    const link = six.querySelector('.observation-facts a.link');
+    expect([link?.getAttribute('href'), link?.textContent]).toEqual(['#/works/9', 'W9']);
+    // The project that reported it stays said, as for every other; it names no cell or round, as a run's does.
+    expect(facts(page, 6)).toContain('reported by example');
+    expect(facts(page, 6)).not.toContain('cell');
+    // One a run kept, and one an architect added, say nothing of the engine.
+    for (const n of [5, 4, 2]) expect(facts(page, n)).not.toContain('added by');
+  });
+
   it('reads the list again when the stream says an observation was added or changed, and no work changed', async () => {
     const e = engine();
     const page = await drawn(e);

@@ -1401,3 +1401,91 @@ fn a_red_main_is_not_given_again_when_its_works_end_and_another_comes_to_the_sam
         "the same red, found again, is not new"
     );
 }
+
+// A work that had ended and refused what happened to it cannot be paused to say so: the engine added an observation of
+// its own project, and it is a line, about the work, since it was kept, which stands until an item whose work is not
+// cancelled takes it in or it is deleted. One an architect added is no line, whatever it is tagged. Under a second
+// alone, a store on disk.
+#[test]
+fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_architect_added_never_is() {
+    use driver::{Lacks, Source};
+    use store::{NewObservation, ObservationChange, Observations};
+
+    const ENGINE_PROJECT: &str = "engine";
+    let mut h = H::new();
+    let (_, w) = h.add(new_item("a", &[], "plain"));
+    h.let_on(w);
+    h.on(w, Event::Cancelled { why: None });
+    // Nothing stands before the engine adds one.
+    assert_eq!(heeds(&since(&h, None)), vec![]);
+    let now = h.now();
+    let paused = h
+        .dm()
+        .pause_refused(
+            now,
+            w,
+            &Source::Call { call: CallId(4) },
+            &engine::Refused::AlreadyDone(CallId(4)),
+            ENGINE_PROJECT,
+        )
+        .expect("the driver goes on");
+    assert!(paused.observed);
+    let line = Line {
+        heed: Heed::Observed {
+            observation: 1,
+            title: Some("A refusal for a work that had ended".to_string()),
+            work: w,
+        },
+        since: now,
+    };
+    assert_eq!(since(&h, None).lines, vec![line.clone()]);
+    // It stands, given again, until it is handled.
+    let after = since(&h, Some(&Time(now.0 + 1)));
+    assert_eq!(heeds(&after), vec![], "what came to stand before the read is not new");
+    assert_eq!(
+        h.d().attention().expect("the driver answers").len(),
+        2,
+        "its work's end, and it"
+    );
+    // An observation an architect added, of the same project, tagged any way, is no line.
+    let observations = Observations::open(&h.db.path).expect("the observations open");
+    let added = NewObservation {
+        text: "An architect's.".to_string(),
+        title: None,
+        tags: vec!["engine".to_string()],
+        project: ENGINE_PROJECT.to_string(),
+        reported_by: PROJECT.to_string(),
+        engine_work: None,
+    };
+    let architect = observations.add(&added, h.now()).expect("it is added");
+    assert_eq!(architect, 2);
+    assert_eq!(since(&h, None).lines, vec![line.clone()]);
+    // An item of the project whose work is going on takes it in: it is handled, and no line.
+    let (taker, taking) = h.add(NewItem {
+        project: ENGINE_PROJECT.to_string(),
+        ..new_item("e", &[], "plain")
+    });
+    let change = |change, at: u64| {
+        observations
+            .change("The architect handled it.", &[(1, change)], Time(at))
+            .expect("the store answers")
+            .expect("the change is made")
+    };
+    assert_eq!(change(ObservationChange::TakenIn(taker), h.clock + 1), vec![true]);
+    assert_eq!(since(&h, None).lines, vec![], "handled");
+    // Its work cancelled, the item has not handled it: the line stands again, since it was kept, not since it came back.
+    h.let_on(taking);
+    h.on(taking, Event::Cancelled { why: None });
+    assert_eq!(since(&h, None).lines, vec![line]);
+    // Deleted, it is none.
+    assert_eq!(change(ObservationChange::Deleted, h.clock + 1), vec![true]);
+    assert_eq!(since(&h, None).lines, vec![]);
+    // The same is said of what the engine handed out that its work lacks.
+    let now = h.now();
+    let lacks = Lacks::Call(CallId(4));
+    let stray = Effect::Withdraw { call: CallId(4) };
+    h.dm()
+        .pause_stray(now, w, &stray, &lacks, ENGINE_PROJECT)
+        .expect("the driver goes on");
+    assert_eq!(since(&h, None).lines.len(), 1);
+}

@@ -15,6 +15,7 @@ The part of the program that carries out the flow is called the engine, and noth
 The command line's output and the page interface's replies keep their words in their own code, and write a work's number as `Wn` and an item's as `#n` by the one writer the engine uses.
 - rejected: an agent proposed moving the page interface's error words into the flow's files, the command line's output staying in its code; the owner rejected it, because those words typeset records, not the engine's behaviour, and the page's words already stand in one catalogue.
 - rejected: an agent proposed moving the interface's and the command line's words into the flow's files, the engine handing the command line its words; the owner rejected it, because the command line would need a way to ask the engine for words, and most of its hundreds of keys would be used once.
+- rejected: an agent proposed the page interface's replies reading the causes of what a work refuses from the flow's files, one copy for them and for a pause's reason; the owner rejected it, because decision interface-words would have to change, and the interface's code would read the flow's words.
 
 ### decision the-page-and-the-message-name-one-version-a-cell-last-worked-from
 The message to a cell and the owner's page name the same version as the one the cell last worked from: the latest of the one it consumed, one it wrote itself and one the owner ruled on.

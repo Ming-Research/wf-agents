@@ -263,6 +263,8 @@ fn an_observation_the_engine_adds_says_the_work_it_was_added_for_and_no_other_do
     let (db, mut store, work) = with_an_item();
     let observations = Observations::open(&db.path).expect("the observations open");
     assert_eq!(observations.add(&adding("An architect's."), Time(1)), Ok(1));
+    // None of the engine's is kept yet: none is read, though another is.
+    assert_eq!(store.engine_observations(), Ok(Vec::new()));
     let engine = NewObservation {
         engine_work: Some(work),
         ..adding("The engine's.")

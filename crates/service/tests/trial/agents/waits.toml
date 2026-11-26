@@ -18,6 +18,86 @@ flagged_again = "The service's safety check flagged the round again, in the new 
 let_go = "Letting go of what the work held failed. The cause: {why}"
 no_model = "The service has no model {model}, which the level {level} runs on, as a round of work {work} found: {why}"
 failed = "The round failed. The cause: {why}"
+refused = "{what} was refused by the work. The cause: {why}"
+unsaved = "The work as the engine held it did not match what the store keeps, or could not be written, and nothing of it was saved. The cause: {why}"
+stray = "The engine handed out {todo} for the work, which the work lacks. The cause: {why}"
+
+# Where what the work refused came from, each said in `{what}` of `[paused] refused`, in the places each says: `look` the
+# engine's look at the work; `dependencies` its write of what the work's item depends on; `slot` its look at the work
+# as it gave out the turn to check and merge, or a slot; `outside_write` the write of what a source outside the works
+# says, `{block}` the block; `round` what a carrier gave of a round of run `{run}`; `call` what it gave of the result of
+# call `{call}`; `fork` what it gave of a fork of run `{run}`, round `{round}`; `ping` of a keep-warm ping of the line
+# `{line}`; `host` what the host of the project's repository said of a run's times or of a pull request; `carrier` any
+# other thing a carrier gave.
+[refused_from]
+look = "The engine's look at the work"
+dependencies = "The engine's write of what the work's item depends on"
+slot = "The engine's look at the work as it gave out the turn to check and merge, or a slot"
+outside_write = "The write of what a source outside the works says, to the block `{block}`"
+round = "What a carrier gave of a round of run {run}"
+call = "What a carrier gave of the result of call {call}"
+fork = "What a carrier gave of a fork of run {run}, round {round}"
+ping = "What a carrier gave of a keep-warm ping of the line `{line}`"
+host = "What the host of the project's repository said of a run's times or of a pull request"
+carrier = "What a carrier gave"
+
+# Why what happened cannot have happened to the work, each a clause that follows the colon of `[paused] refused`, one for
+# each thing the work refuses, in the places each says: `{block}` a block, `{value}` a value, `{cell}` a cell, `{line}`
+# a line of cells, `{run}` a run, `{round}` a round of it, `{call}` a call, `{question}` a question, `{version}` its
+# version, `{option}` its option. Said beside a person's request, the interface says them in its own words.
+[refused_why]
+no_such_block = "the flow has no block `{block}`"
+not_theirs_person = "people do not write the block `{block}`"
+not_theirs_outside = "nothing outside the work writes the block `{block}`"
+no_value = "the block `{block}` is a choice, and was written with no value"
+not_a_value = "`{value}` is not one of the values of the block `{block}`"
+not_a_choice = "the block `{block}` is no choice, and was written with a value"
+no_such_cell = "the flow has no cell `{cell}`"
+not_at_its_limit = "the cell `{cell}` is not at its limit: a cell is let go on only where the work waits at it for the owner past its limit"
+no_round_under_way = "no round of run {run} is under way"
+no_such_round = "run {run} has no round {round} that began"
+no_such_call = "the work has no call {call}"
+already_done = "call {call} has its result already"
+no_such_line = "the flow has no cell on the line `{line}`"
+not_to_release = "the work has not ended, or something of it is under way: it has nothing to let go of"
+no_such_question = "the work has no question `{question}`"
+no_such_version = "the question `{question}` has no version {version} that asks it"
+not_an_option = "the version of the question `{question}` answered has no option {option}"
+no_such_block_version = "the block `{block}` has no version {version} among the versions the work has of it"
+not_cancelled = "the work's item is not cancelled: there is no cancel to reopen"
+no_one_spoken_to = "no cell takes what was said to the work"
+not_installed = "the work ended on a version of its flow that is not installed, which decides nothing more of it"
+
+# What the engine handed out for the work that the work lacks, each said in `{todo}` of `[paused] stray`, in the places
+# each says (`{run}`, `{call}`, `{line}`).
+[stray_todo]
+a_round = "a round of run {run}"
+a_call = "call {call}"
+a_withdrawing = "the withdrawing of call {call}"
+a_telling = "a telling of run {run}"
+a_stopping = "the stopping of run {run}"
+a_letting_go = "the letting go of what the work holds"
+a_ping = "a keep-warm ping of the line `{line}`"
+
+# Why the work lacks what the engine handed out, each a clause that follows the colon of `[paused] stray`: `{flow}` the
+# name of the flow the work runs on, `{cell}` a cell, `{run}` a run, `{call}` a call.
+[stray_why]
+no_flow = "the service was given no flow of the name `{flow}`, which the work runs on"
+no_cell = "the flow has no cell `{cell}`"
+no_run = "the work has no run {run}"
+no_given = "the work holds nothing that the round of run {run} was given"
+no_call = "the work has no call {call}"
+
+# What the engine adds as an observation of the engine's own project, where what happened to a work that had ended was
+# refused it, or the engine handed out something for it that it lacks, so that there is no pause to say it: `title` and
+# `text` of the first, `{work}` the work, `{what}` as `[paused] refused` says it and `{why}` the cause as it says it;
+# `stray_title` and `stray_text` of the second, `{work}` the work, `{todo}` as `[paused] stray` says it and `{why}` the
+# cause as it says it.
+[observed]
+title = "A refusal for a work that had ended"
+text = "{what} was refused by the work {work}, which had ended, so that nothing was paused. The cause: {why}"
+stray_title = "Something handed out for a work that had ended, which it lacks"
+stray_text = "The engine handed out {todo} for the work {work}, which had ended and lacks it, so that nothing was paused. The cause: {why}"
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
 # a question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;

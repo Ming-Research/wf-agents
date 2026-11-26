@@ -186,8 +186,10 @@ pub const MAIN: &str = "main";
 /// the block: a block of [`DEPENDENCIES`], of [`START`], of [`timed::TEST_TIMES`], of [`timed::TEST_RUNS`], of
 /// [`engine::asked::ASKED`] or of [`engine::handed_in::HANDED_IN`], and each cell's own words and questions, which the
 /// sources of the owner's words and of the answers write and the cell writes too, gives in its `writes` each text the
-/// engine fills, so that none is written empty; and the words beside the flows ([`flow::waits_file`]) give every reason
-/// the engine says to the owner. A flow with any of these is not run.
+/// engine fills, so that none is written empty; a block of [`START`] is no choice, what begins a work being written
+/// with no value; and the words beside the flows ([`flow::waits_file`]) give every reason the engine says to the owner,
+/// every cause it gives for a work that refuses what happens to it, and every text of the observation it adds for one
+/// that had ended. A flow with any of these is not run.
 pub fn faults(flow: &Compiled) -> Vec<String> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
