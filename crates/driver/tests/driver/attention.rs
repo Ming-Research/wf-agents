@@ -1460,17 +1460,29 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
     let architect = observations.add(&added, h.now()).expect("it is added");
     assert_eq!(architect, 2);
     assert_eq!(since(&h, None).lines, vec![line.clone()]);
-    // An item of the project whose work is going on takes it in: it is handled, and no line.
-    let (taker, taking) = h.add(NewItem {
-        project: ENGINE_PROJECT.to_string(),
-        ..new_item("e", &[], "plain")
-    });
     let change = |change, at: u64| {
         observations
             .change("The architect handled it.", &[(1, change)], Time(at))
             .expect("the store answers")
             .expect("the change is made")
     };
+    // A tag put on the engine's own, and taken away, changes no line: it is the engine's by what it was added with, not
+    // by a tag, which anyone may give or take away. Fails where the engine's is told by a tag.
+    assert_eq!(
+        change(ObservationChange::Tagged("fault".to_string()), h.clock + 1),
+        vec![true]
+    );
+    assert_eq!(since(&h, None).lines, vec![line.clone()], "tagged");
+    assert_eq!(
+        change(ObservationChange::Untagged("fault".to_string()), h.clock + 1),
+        vec![true]
+    );
+    assert_eq!(since(&h, None).lines, vec![line.clone()], "untagged");
+    // An item of the project whose work is going on takes it in: it is handled, and no line.
+    let (taker, taking) = h.add(NewItem {
+        project: ENGINE_PROJECT.to_string(),
+        ..new_item("e", &[], "plain")
+    });
     assert_eq!(change(ObservationChange::TakenIn(taker), h.clock + 1), vec![true]);
     assert_eq!(since(&h, None).lines, vec![], "handled");
     // Its work cancelled, the item has not handled it: the line stands again, since it was kept, not since it came back.

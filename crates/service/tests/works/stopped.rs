@@ -26,6 +26,9 @@ struct Failing {
     diverge: Arc<AtomicBool>,
     /// Whether every observation the engine adds fails to be written.
     observations: Arc<AtomicBool>,
+    /// The contents a save of a work that holds one of them is refused for, as the store refuses a work that differs
+    /// from the rows it keeps, every time.
+    refuse: Arc<Mutex<Vec<String>>>,
 }
 
 /// What sets how the store of these tests fails.
@@ -33,6 +36,7 @@ struct Rigs {
     saves: Arc<Mutex<Option<usize>>>,
     diverge: Arc<AtomicBool>,
     observations: Arc<AtomicBool>,
+    refuse: Arc<Mutex<Vec<String>>>,
 }
 
 fn divergence() -> store::Fault {
@@ -144,6 +148,11 @@ impl Storage for Failing {
     }
 
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
+        let refused = self.refuse.lock().expect("the contents refused");
+        if given.contents.values().any(|content| refused.contains(content)) {
+            return Err(divergence());
+        }
+        drop(refused);
         if self.diverge.swap(false, Ordering::SeqCst) {
             return Err(divergence());
         }
@@ -170,12 +179,14 @@ fn rigged_with_inbox() -> (Service, Inbox, Rigs, tempfile::TempDir) {
         saves: Arc::new(Mutex::new(None)),
         diverge: Arc::new(AtomicBool::new(false)),
         observations: Arc::new(AtomicBool::new(false)),
+        refuse: Arc::default(),
     };
     let store = Failing {
         store: Store::open(dir.path().join("store.sqlite")).expect("the store opens"),
         saves: rigs.saves.clone(),
         diverge: rigs.diverge.clone(),
         observations: rigs.observations.clone(),
+        refuse: rigs.refuse.clone(),
     };
     let carriers = Scripted::new(crate::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
@@ -351,6 +362,59 @@ async fn what_a_carrier_gave_that_the_store_did_not_take_is_given_again_once_the
         "the end of the round is given again, and kept"
     );
     assert!(service.driver().fault().is_none());
+}
+
+// What the store did not take is given again in the order it came: where the first is not taken again, what came after
+// it waits behind it, and is not kept before it. Fails where an event is given again while one that came before it is
+// held, which keeps the later one first.
+#[tokio::test(start_paused = true)]
+async fn what_the_store_did_not_take_is_given_again_in_the_order_it_came_and_none_before_one_that_came_earlier() {
+    let (mut service, rigs, _dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    let says = |content: &str| Message::Happened {
+        work,
+        event: Event::Wrote {
+            block: "opinions".into(),
+            by: decide::Outsider::Person,
+            content: content.to_string(),
+            matters: true,
+            value: None,
+        },
+    };
+    // What the block says, in the order it was written.
+    let opinions = |service: &Service| -> Vec<String> {
+        let kept = service.driver().work(work).expect("the work");
+        (kept.work.contents.iter())
+            .filter(|((block, _), _)| block.to_string() == "opinions")
+            .map(|(_, content)| content.clone())
+            .collect()
+    };
+    let refuse = |contents: &[&str]| {
+        *rigs.refuse.lock().expect("the contents") = contents.iter().map(|c| c.to_string()).collect()
+    };
+    // The store takes neither of two things said in turn, and the work is paused for the first.
+    refuse(&["one", "two"]);
+    service.take(says("one")).expect("the loop takes it");
+    service.take(says("two")).expect("the loop takes it");
+    assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
+    assert_eq!(opinions(&service), Vec::<String>::new());
+    // Let on, the first is given again and the store still does not take it: the second is not given before it.
+    refuse(&["one"]);
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
+    assert_eq!(
+        opinions(&service),
+        Vec::<String>::new(),
+        "the second was kept before the first"
+    );
+    // Let on again, both are kept, the first first.
+    refuse(&[]);
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(pause_of(&service, work), None);
+    assert_eq!(opinions(&service), ["one".to_string(), "two".to_string()]);
 }
 
 // A work that had ended has no pause to say that the store did not take what a carrier gave of it: the engine adds an

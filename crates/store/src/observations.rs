@@ -251,19 +251,31 @@ impl Observations {
                 return Ok(Vec::new());
             }
         }
-        let items: BTreeMap<ItemNumber, (String, Option<String>)> = (crate::items::items(db)?.into_iter())
-            .map(|item| (item.number, (item.title, item.project)))
-            .collect();
-        let cancelled = cancelled_items(db)?;
+        // What the engine added is no run's, and says no item: the items are read for the observations of runs alone, and
+        // the tags and changes of the engine's own only, so that reading them costs what they are, not what is kept.
+        let items: BTreeMap<ItemNumber, (String, Option<String>)> = match engine {
+            true => BTreeMap::new(),
+            false => (crate::items::items(db)?.into_iter())
+                .map(|item| (item.number, (item.title, item.project)))
+                .collect(),
+        };
+        let mut cancelled: Option<BTreeSet<u64>> = None;
         let mut tags: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
-        let mut query = db.prepare("SELECT observation, tag FROM observation_tagged")?;
-        for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
+        let mut query = db.prepare(
+            "SELECT observation, tag FROM observation_tagged
+             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE engine_work IS NOT NULL)",
+        )?;
+        for row in query.query_map([engine], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
             let (observation, tag) = row?;
             tags.entry(observation).or_default().insert(tag);
         }
         let mut changes: BTreeMap<u64, Vec<ObservationChange>> = BTreeMap::new();
-        let mut query = db.prepare("SELECT observation, change FROM observation_changes ORDER BY observation, n")?;
-        for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
+        let mut query = db.prepare(
+            "SELECT observation, change FROM observation_changes
+             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE engine_work IS NOT NULL)
+             ORDER BY observation, n",
+        )?;
+        for row in query.query_map([engine], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
             let (observation, change) = row?;
             changes.entry(observation).or_default().push(parse(&change)?);
         }
@@ -379,7 +391,16 @@ impl Observations {
                     (text, Some(from), project.clone(), project, kept)
                 }
             };
-            let handled = standing.taken_in_by.is_some_and(|item| !cancelled.contains(&item.0));
+            // Which items are cancelled is read once, and only where an observation was taken in.
+            let handled = match standing.taken_in_by {
+                None => false,
+                Some(item) => {
+                    if cancelled.is_none() {
+                        cancelled = Some(cancelled_items(db)?);
+                    }
+                    !cancelled.as_ref().is_some_and(|cancelled| cancelled.contains(&item.0))
+                }
+            };
             out.push(Observation {
                 number: row.number,
                 text,

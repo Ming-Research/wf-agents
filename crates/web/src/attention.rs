@@ -1307,6 +1307,87 @@ mod tests {
         assert_eq!(line(7, None).since(), 1_700_000_000_000);
     }
 
+    /// An observation the engine added for this work, kept at this time, as a thing that stands.
+    fn observed(observation: u64, work: u64, since: u64) -> Thing {
+        Thing {
+            line: Line::Observed {
+                of: Of {
+                    work,
+                    item: work,
+                    title: format!("item {work}"),
+                },
+                since,
+                observation,
+                title: None,
+            },
+            rank: 2,
+            came: Time(since),
+            once: false,
+            work,
+        }
+    }
+
+    /// The numbers of the observations the lines are of, in their order.
+    fn observations(given: &Given) -> Vec<u64> {
+        (given.lines.iter())
+            .map(|line| match line {
+                Line::Observed { observation, .. } => *observation,
+                other => panic!("no such line was made: {other:?}"),
+            })
+            .collect()
+    }
+
+    // The observations the engine added stand as any thing does, until one handles them, and a mark gives what is new to
+    // it: with none, all of them; with one read before they were kept, all; with one read after, none, until it is due;
+    // and two kept for one work in the very millisecond of a read, one of which that answer gave, are told apart by
+    // their numbers, so that the next answer gives the other. Fails where the key of the line names the work and not the
+    // observation, so that one given hides the other. Milliseconds.
+    #[test]
+    fn observations_the_engine_added_are_given_by_a_mark_each_by_its_own_number() {
+        const AT: u64 = 1_000;
+        let both = || vec![observed(7, 3, AT), observed(8, 3, AT)];
+        assert_eq!(observations(&answer(both(), None, Time(AT + 10), AGAIN)), [7, 8]);
+        let early = answer(Vec::new(), None, Time(500), AGAIN).mark;
+        assert_eq!(
+            observations(&answer(both(), Some(&early), Time(AT + 10), AGAIN)),
+            [7, 8]
+        );
+        let late = answer(Vec::new(), None, Time(2_000), AGAIN).mark;
+        assert_eq!(
+            observations(&answer(both(), Some(&late), Time(2_010), AGAIN)),
+            Vec::<u64>::new()
+        );
+        // A read in the millisecond they were kept in, that gave the first of them alone, is followed by the second.
+        let first = answer(vec![observed(7, 3, AT)], None, Time(AT), AGAIN);
+        assert_eq!(observations(&first), [7]);
+        let next = answer(both(), Some(&first.mark), Time(AT + 1), AGAIN);
+        assert_eq!(observations(&next), [8]);
+        // And none is given twice after it.
+        assert_eq!(
+            observations(&answer(both(), Some(&next.mark), Time(AT + 2), AGAIN)),
+            Vec::<u64>::new()
+        );
+    }
+
+    // More observations of the engine's than an answer holds are cut like any other thing that stands: the next answer,
+    // at once, gives those left out, each once.
+    #[test]
+    fn observations_the_engine_added_that_an_answer_cannot_hold_come_in_the_next_each_once() {
+        let things: Vec<Thing> = (1..=(LINES as u64 + 3)).map(|n| observed(n, 3, 10)).collect();
+        let first = answer(things.clone(), None, Time(1_000), AGAIN);
+        assert_eq!(observations(&first), (1..=LINES as u64).collect::<Vec<_>>());
+        assert_eq!(first.left_out, 3);
+        let rest = answer(things.clone(), Some(&first.mark), Time(1_001), AGAIN);
+        assert_eq!(
+            observations(&rest),
+            (LINES as u64 + 1..=LINES as u64 + 3).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            observations(&answer(things, Some(&rest.mark), Time(1_002), AGAIN)),
+            Vec::<u64>::new()
+        );
+    }
+
     // A held request is woken by a change that names a work or sets another flag, also where `going` is set with it,
     // and by none that says only what the rounds under way have come to, which comes at every call. Fails where such a
     // notice wakes the wait, which reads every work in the engine's loop for nothing. A paused clock, nothing run.
