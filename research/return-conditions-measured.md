@@ -1,8 +1,9 @@
 # Returns sent back for the rules of what a return holds
 
 For: the owner and the agents of item #374, who decide whether the rules of what a cell's return holds are made from
-the flow's definition and given every round. Kept until a later count of the same queries replaces it, or the rules
-change again; then deleted.
+the flow's definition and given every round, and whoever reads the design tree's decision that cites it. Kept while a
+decision of the design tree cites it; a later count of the same queries is added to it under its own date, or put in a
+file of its own.
 
 Measured on 2026-11-25 by read-only queries on the engine's store, which then held 9,224 rounds (11-10 to 11-25).
 
