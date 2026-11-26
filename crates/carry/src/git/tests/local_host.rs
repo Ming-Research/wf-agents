@@ -185,13 +185,8 @@ async fn a_call_withdrawn_while_its_command_runs_takes_its_checkout_away() {
     let mut stop = held.hold(1, ()).expect("held");
     let lock = Mutex::new(());
     let at = std::time::Instant::now();
-    let running = host.run_tests(
-        &branch(&place),
-        &Named::default(),
-        Asking::Call(CallId(1)),
-        &lock,
-        &mut stop,
-    );
+    let (on_branch, named) = (branch(&place), Named::default());
+    let running = host.run_tests(&on_branch, &named, Asking::Call(CallId(1)), &lock, &mut stop);
     let withdrawing = async {
         tokio::time::timeout(Duration::from_secs(20), async {
             while !began.exists() {

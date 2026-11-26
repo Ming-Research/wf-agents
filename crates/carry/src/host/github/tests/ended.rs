@@ -54,9 +54,9 @@ async fn a_call_withdrawn_while_the_jobs_of_a_completed_run_are_waited_for_gives
         tokio::time::sleep(Duration::from_millis(600)).await;
         held.stop(1, ());
     };
+    let (on_branch, lock, call) = (branch(&place), Mutex::new(()), hub.call());
     let (said, ()) = tokio::join!(
-        hub.host
-            .run_tests(&branch(&place), &asked, hub.call(), &Mutex::new(()), &mut stop),
+        hub.host.run_tests(&on_branch, &asked, call, &lock, &mut stop),
         withdrawing
     );
     assert_eq!(said.expect("no failure"), None);
