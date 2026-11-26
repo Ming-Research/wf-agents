@@ -22,3 +22,17 @@ changed. Each fork read none of the session from the cache (it had expired), so 
 
 What this does not show: the final wording, which the implementation reads in a fork again (the same moment, the final
 text) and the rounds of later works.
+
+Reworded text instead of an added sentence (same session, same moment, 2026-11-26; the question: what would you do with
+`a-chosen-round-shows-lit` given only the changed text, quoting the sentence):
+
+3. Only the last sentence reworded ("A question you neither rewrite nor withdraw stands, with its answer"), nothing about
+   `tree` ($0.33, cache expired): the fork leaves the question standing and quotes that sentence. Rewording the sentence
+   the fork went by is not enough.
+4. The withdrawal folded into the existing sentence, the last sentence reworded as in 3 ("to withdraw it, give its name
+   and why, as for a question marked `tree` that the owner says was no such choice: left standing, it still holds the
+   change to the tree"; $0.03, read from the cache): the fork withdraws and quotes the withdrawal sentence.
+5. The shortest form, the last sentence unchanged ("to withdraw it, give its name and why, as for a `tree` question the
+   owner says was no such choice. A question you do not write again stands, with its answer."; $0.03, read from the
+   cache): the fork withdraws and quotes the withdrawal sentence; it says the last sentence alone would have kept the
+   question. This adds 11 words to the text, and no sentence is added.
