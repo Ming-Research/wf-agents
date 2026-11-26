@@ -116,8 +116,8 @@ pub enum Line {
         tests: Vec<RedTest>,
         works: Vec<Of>,
     },
-    /// The engine added this observation, at this time, for the work, which had ended and refused what happened to it,
-    /// so that the engine could not pause it; it stands until an item takes it in or it is deleted.
+    /// The engine added this observation, at this time, for the work, which had ended and could not take what happened
+    /// to it, so that the engine could not pause it; it stands until an item takes it in or it is deleted.
     Observed {
         of: Of,
         since: u64,

@@ -13,8 +13,8 @@
 //! no reason for another to be idle. A wait for a slot is going on. Another line is about no work either: the main
 //! branch of a project is red on a test ([`crate::red_main`]), since the red began; a red that comes back after main
 //! moved on, with no test having passed on it between, is the same red, since the same time. An observation the engine
-//! added is a line of its own kind too, for a work that had ended and refused what happened to it: the engine could
-//! not pause it, and the observation stands until an item whose work is not cancelled takes it in, or it is deleted.
+//! added is a line of its own kind too, for a work that had ended and could not take what happened to it: the engine
+//! could not pause it, and the observation stands until an item whose work is not cancelled takes it in, or it is deleted.
 //!
 //! Everything here is read from the records (principle state-from-records), but the observations the engine added,
 //! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
@@ -58,8 +58,8 @@ pub enum Heed {
         tests: Vec<RedTest>,
         works: Vec<WorkNumber>,
     },
-    /// The engine added this observation, for a work that had ended and refused what happened to it, and no item has
-    /// taken it in: it stands until one does or it is deleted. It is the work's, though the work is no one's to move.
+    /// The engine added this observation, for a work that had ended and could not take what happened to it, and no item
+    /// has taken it in: it stands until one does or it is deleted. It is the work's, though the work is no one's to move.
     Observed {
         observation: u64,
         title: Option<String>,

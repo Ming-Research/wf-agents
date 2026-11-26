@@ -172,6 +172,17 @@ pub(crate) fn stray_observed(waits: &Waits, work: WorkNumber, todo: &Effect, lac
     (waits.observed.stray_title.clone(), text)
 }
 
+/// The title and the text of the observation the engine adds for a work that had ended and was not taken by the store as
+/// the engine held it, with this cause, in the words of the store, which has no pause to say it.
+pub(crate) fn unsaved_observed(waits: &Waits, work: WorkNumber, cause: &str) -> (String, String) {
+    let work = work.to_string();
+    let text = fill(
+        &waits.observed.unsaved_text,
+        &[("work", &work), ("why", &sentence(cause))],
+    );
+    (waits.observed.unsaved_title.clone(), text)
+}
+
 /// What the work lacks of what the engine handed out for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lacks {

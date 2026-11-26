@@ -1,13 +1,16 @@
 //! The engine stopped by its store as the owner acts: the refusal says whether what was asked was kept. A save the store
-//! does not take because the work differs from the rows it keeps, which leaves the store sound, pauses that work and
-//! stops nothing.
+//! does not take because the work differs from the rows it keeps, which leaves the store sound, pauses that work, or
+//! has the engine add an observation where the work had ended, and stops nothing; what a carrier gave of the work that
+//! was not kept is given again once the owner lets the work on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use driver::{Asked, Failed, Fault};
-use service::{Act, Message, Refusal, Scripted, Service, TokioClock};
-use store::{Item, ItemChange, ItemNumber, Storage, Store, WorkHead, WorkNumber};
+use engine::Event;
+use service::{Act, Inbox, Message, Refusal, Scripted, Service, TokioClock};
+use store::{Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber};
 use tokio::sync::oneshot;
 use work::{Time, Work};
 
@@ -156,6 +159,12 @@ impl Storage for Failing {
 
 /// The loop on a store that fails as the rigs say, which fails nowhere until they say it does, and the rigs.
 fn rigged() -> (Service, Rigs, tempfile::TempDir) {
+    let (service, _inbox, rigs, dir) = rigged_with_inbox();
+    (service, rigs, dir)
+}
+
+/// The loop as [`rigged`] has it, and what the carriers send to it, for a test that takes it as the loop does.
+fn rigged_with_inbox() -> (Service, Inbox, Rigs, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("a directory for the store");
     let rigs = Rigs {
         saves: Arc::new(Mutex::new(None)),
@@ -170,9 +179,8 @@ fn rigged() -> (Service, Rigs, tempfile::TempDir) {
     };
     let carriers = Scripted::new(crate::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
-    let (service, _inbox) =
-        Service::open(Box::new(store), vec![trial_flow()], carriers, clock).expect("the loop opens");
-    (service, rigs, dir)
+    let (service, inbox) = Service::open(Box::new(store), vec![trial_flow()], carriers, clock).expect("the loop opens");
+    (service, inbox, rigs, dir)
 }
 
 /// The loop on a store whose saves fail once `saves` holds a number, and the way to set it.
@@ -274,7 +282,7 @@ async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and
     assert_eq!(
         refused.to_string(),
         "The store did not take it: the work given to be saved holds something else place 1 in the table moments, and \
-         nothing was saved. The work is paused, and what was asked was not kept."
+         nothing was saved. What was asked was not kept."
     );
     let (by, why) = pause_of(&service, work).expect("the work is paused");
     assert_eq!(by, decide::Pauser::Engine);
@@ -289,6 +297,103 @@ async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and
     assert!(answer.is_ok() && taken.is_ok());
     assert_eq!(pause_of(&service, other), None);
     assert!(service.driver().fault().is_none());
+}
+
+// What a carrier gave of a work, and the store did not take as the work was held, was not kept: the work is paused, and
+// the event is given again once the owner lets the work on, so that the round it ended is not left under way for ever.
+#[tokio::test(start_paused = true)]
+async fn what_a_carrier_gave_that_the_store_did_not_take_is_given_again_once_the_owner_lets_the_work_on() {
+    let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    let returned = |work: WorkNumber, service: &Service| {
+        service
+            .driver()
+            .work(work)
+            .expect("the work")
+            .work
+            .records
+            .returned
+            .len()
+    };
+    // The end of the first round is what the store does not take.
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        let ends = matches!(
+            &message,
+            Message::Happened {
+                event: Event::Returned { .. },
+                ..
+            }
+        );
+        if ends {
+            rigs.diverge.store(true, Ordering::SeqCst);
+        }
+        service.take(message).expect("the loop takes it");
+        if ends {
+            break;
+        }
+    }
+    let (by, why) = pause_of(&service, work).expect("the work is paused");
+    assert_eq!(by, decide::Pauser::Engine);
+    assert!(why.contains("did not match what the store keeps"), "{why}");
+    assert_eq!(returned(work, &service), 0, "the end of the round was not kept");
+    // Let on, the work is given the end of the round again, and keeps it.
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(pause_of(&service, work), None);
+    assert_eq!(
+        returned(work, &service),
+        1,
+        "the end of the round is given again, and kept"
+    );
+    assert!(service.driver().fault().is_none());
+}
+
+// A work that had ended has no pause to say that the store did not take what a carrier gave of it: the engine adds an
+// observation of its own project, which says which work and why, and goes on.
+#[tokio::test(start_paused = true)]
+async fn what_the_store_did_not_take_of_a_work_that_had_ended_is_an_observation_of_the_engine() {
+    let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    assert!(act_on(&mut service, work, Act::Cancel { why: None }).0.is_ok());
+    // What the work held is let go once it ended: that is what the store does not take.
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        let lets_go = matches!(
+            &message,
+            Message::Happened {
+                event: Event::Released,
+                ..
+            }
+        );
+        if lets_go {
+            rigs.diverge.store(true, Ordering::SeqCst);
+        }
+        service.take(message).expect("the loop takes it");
+        if lets_go {
+            break;
+        }
+    }
+    assert!(service.driver().fault().is_none());
+    let kept = Observations::open(dir.path().join("store.sqlite"))
+        .expect("the observations open")
+        .all()
+        .expect("the observations are read");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].engine_work, Some(work));
+    assert_eq!(
+        kept[0].title.as_deref(),
+        Some("A save the store did not take for a work that had ended")
+    );
+    assert!(kept[0].text.contains("holds something else"), "{}", kept[0].text);
 }
 
 // A store that fails otherwise has not shown it is sound, and the engine stops, as it did: the same save, failing as the

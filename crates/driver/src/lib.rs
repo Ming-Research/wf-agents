@@ -302,6 +302,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.text", &waits.observed.text),
         ("observed.stray_title", &waits.observed.stray_title),
         ("observed.stray_text", &waits.observed.stray_text),
+        ("observed.unsaved_title", &waits.observed.unsaved_title),
+        ("observed.unsaved_text", &waits.observed.unsaved_text),
         ("owner.limit", &waits.owner.limit),
         ("owner.calls", &waits.owner.calls),
         ("owner.returns", &waits.owner.returns),
@@ -637,7 +639,8 @@ enum Halt {
     Store(store::Fault),
 }
 
-/// What the engine did of a work that refused what happened to it, or lacks what the engine handed out for it.
+/// What the engine did of a work that refused what happened to it, lacks what the engine handed out for it, or was not
+/// taken by the store as the engine held it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Paused {
     /// What is to be done now.
@@ -652,6 +655,8 @@ enum Cause<'a> {
     Refused(&'a Source, &'a Refused),
     /// It lacks what the engine handed out for it.
     Stray(&'a Effect, &'a Lacks),
+    /// The store did not take it as the engine held it, for this reason.
+    Unsaved(&'a store::Fault),
 }
 
 /// Something to be done outside the engine, for this work.
@@ -810,7 +815,7 @@ pub enum Failed {
     /// Nothing was changed.
     Refused(Refused),
     /// The store did not take the work as the engine held it, for this reason, and nothing of what was asked was kept:
-    /// the engine paused the work, which the store keeps as it was.
+    /// the work is as the store keeps it.
     Unsaved(store::Fault),
     /// The driver is stopped, by this fault. `kept` says whether what it was asked was kept before the fault: where
     /// it was, it has happened and is not to be given again once the driver is opened again, and what follows from
@@ -1552,21 +1557,13 @@ impl Driver {
         let was = held.standing;
         let item = held.head.item;
         let mut todos = Vec::new();
-        let leave = (room, gate.clone());
         match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
             Err(Halt::Refused(refused)) => return Err(Failed::Refused(refused)),
             // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
-            // is paused, as the store keeps it, and what was asked is refused. A pause begins nothing and frees no
-            // slot, a round under way keeping its own, so there is nothing to give out.
-            Err(Halt::Unsaved(fault)) => {
-                if let Err(stopped) =
-                    pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
-                {
-                    return Err(self.stop(Fault::Store(stopped), false));
-                }
-                return Err(Failed::Unsaved(fault));
-            }
+            // is as the store keeps it, and what was asked is refused. Whoever asked pauses the work
+            // ([`Driver::pause_unsaved`]), as it does for a refusal.
+            Err(Halt::Unsaved(fault)) => return Err(Failed::Unsaved(fault)),
             Err(Halt::Store(fault)) => return Err(self.stop(Fault::Store(fault), false)),
         }
         // A wait every work shares began, ended or moved with it: every work is looked at again. What happened is
@@ -2615,6 +2612,19 @@ impl Driver {
         self.pausing(now, work, engine_project, Cause::Stray(todo, lacks))
     }
 
+    /// Pauses the work whose save the store did not take as the engine held it, with the reason the store gave, as
+    /// [`Driver::pause_refused`] does: where the work has ended, the engine adds an observation instead, which says it.
+    /// What was asked of the work was not kept, and the work is as the store keeps it.
+    pub fn pause_unsaved(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        fault: &store::Fault,
+        engine_project: &str,
+    ) -> Result<Paused, Fault> {
+        self.pausing(now, work, engine_project, Cause::Unsaved(fault))
+    }
+
     fn pausing(
         &mut self,
         now: Time,
@@ -2635,6 +2645,7 @@ impl Driver {
                 let why = match cause {
                     Cause::Refused(from, refused) => refused::refused_reason(waits, from, refused),
                     Cause::Stray(todo, lacks) => Some(refused::stray_reason(waits, todo, lacks)),
+                    Cause::Unsaved(fault) => Some(refused::unsaved_reason(waits, &fault.to_string())),
                 };
                 let Some(why) = why else {
                     return Ok(Paused::default());
@@ -2654,6 +2665,7 @@ impl Driver {
                 let said = match cause {
                     Cause::Refused(from, refused) => refused::observed(waits, work, from, refused),
                     Cause::Stray(todo, lacks) => Some(refused::stray_observed(waits, work, todo, lacks)),
+                    Cause::Unsaved(fault) => Some(refused::unsaved_observed(waits, work, &fault.to_string())),
                 };
                 let Some((title, text)) = said else {
                     return Ok(Paused::default());

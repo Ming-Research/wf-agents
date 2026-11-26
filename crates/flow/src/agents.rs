@@ -181,8 +181,9 @@ pub struct StrayWhy {
     pub no_call: String,
 }
 
-/// The observation the engine adds where a work that had ended refused what happened to it: its title, and its text,
-/// with `{work}`, `{what}` and `{why}` as [`PausedWords::refused`] says them.
+/// The observation the engine adds where a work that had ended refused what happened to it, lacks what the engine handed
+/// out for it, or was not taken by the store as the engine held it: its title, and its text, with `{work}`, `{what}` and
+/// `{why}` as [`PausedWords::refused`] says them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObservedWords {
@@ -192,6 +193,10 @@ pub struct ObservedWords {
     pub stray_title: String,
     /// Its text, with `{work}`, `{todo}` and `{why}` as [`PausedWords::stray`] says them.
     pub stray_text: String,
+    /// The title of the one the engine adds where the store did not take a work that had ended as the engine held it.
+    pub unsaved_title: String,
+    /// Its text, with `{work}` and `{why}` as [`PausedWords::unsaved`] says them.
+    pub unsaved_text: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then

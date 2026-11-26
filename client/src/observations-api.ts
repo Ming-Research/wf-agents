@@ -7,7 +7,7 @@
 import { read } from './api';
 
 /// What an agent came across beyond its work, as a return of its run said it and the run kept it as it finished, or
-/// what an architect added, or what the engine added for a work that had ended and refused what happened to it: its
+/// what an architect added, or what the engine added for a work that had ended and could not take what happened to it: its
 /// number, written On; what it says; its title and tags, where it has them; the project it is of and the project that
 /// reported it (none where a run kept it for an item kept before items had projects); where a run kept it, none for
 /// one an architect or the engine added; the work the engine added it for, none for one a run kept or an architect

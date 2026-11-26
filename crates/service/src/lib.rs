@@ -110,6 +110,11 @@ pub struct Service {
     /// What was to be done for a work that lacked what it names, and was not given: the work is paused, and what it
     /// lacked is given again once the owner lets it on. Lost in a stop, when the driver gives what is to be done again.
     held_back: BTreeMap<WorkNumber, Vec<Todo>>,
+    /// What a carrier gave of a work, or the loop answered itself, that the store did not take as the work was held, in
+    /// the order it came: nothing of it was kept, the work is paused, and it is given again once the owner lets the work
+    /// on, so that a round that ended is not left under way for ever. Lost in a stop, when the driver gives what is to
+    /// be done again.
+    held_events: BTreeMap<WorkNumber, Vec<Event>>,
     /// Whether the engine added an observation while the loop took what it takes now, which whoever listens is told.
     observed: bool,
     /// The lock every handle takes to add an account.
@@ -409,6 +414,7 @@ impl Service {
             wake: None,
             pinging: BTreeMap::new(),
             held_back: BTreeMap::new(),
+            held_events: BTreeMap::new(),
             observed: false,
             adding: Arc::default(),
             limits,
@@ -467,9 +473,7 @@ impl Service {
                     Event::Pinged { line, .. } => Some(line.clone()),
                     _ => None,
                 };
-                let from = Source::of_carrier(&event);
-                let given = self.driver.happened(now, work, event);
-                let mut todos = self.carried(now, work, &from, given)?;
+                let mut todos = self.give_event(now, work, event)?;
                 // What was held back for the work's pings goes on once nothing holds it back.
                 if let Some(line) = &pinged
                     && let Some(pinging) = self.pinging.get_mut(&work)
@@ -502,9 +506,7 @@ impl Service {
                         call,
                         result: self.carriers.calls.waited.clone(),
                     };
-                    let from = Source::of_carrier(&event);
-                    let given = self.driver.happened(now, work, event);
-                    let todos = self.carried(now, work, &from, given)?;
+                    let todos = self.give_event(now, work, event)?;
                     self.hand(now, todos)?;
                 }
             }
@@ -598,19 +600,30 @@ impl Service {
                 let resumes = matches!(act, Act::Resume);
                 match self.act(now, work, act) {
                     Ok((mut todos, acted)) => {
-                        // What the work lacked of what was given for it is given again once the owner lets it on.
+                        // What the work lacked of what was given for it, and what the store did not take of what
+                        // was given of it, is given again once the owner lets it on.
+                        let mut held = Vec::new();
                         if resumes {
                             todos.extend(self.held_back.remove(&work).unwrap_or_default());
+                            held = self.held_events.remove(&work).unwrap_or_default();
                         }
                         let _ = reply.send(Ok(acted));
                         self.hand(now, todos)?;
+                        self.give_held(now, work, held)?;
                     }
                     Err(refusal) => {
+                        // The store did not take what the owner asked, as the work was held: the owner is told, and
+                        // the work is paused, as it is for what a carrier gave.
+                        let unsaved = match &refusal {
+                            Refusal::Failed(Failed::Unsaved(fault)) => self.unsaved(now, work, fault, None),
+                            _ => Ok(Vec::new()),
+                        };
                         let stopped = stopped(&refusal);
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
                         }
+                        self.hand(now, unsaved?)?;
                     }
                 }
             }
@@ -1005,23 +1018,49 @@ impl Service {
                 }
             };
             if let Some(event) = given {
-                let from = Source::of_carrier(&event);
-                let given = self.driver.happened(now, todo.work, event);
-                queue.extend(self.carried(now, todo.work, &from, given)?);
+                queue.extend(self.give_event(now, todo.work, event)?);
             }
         }
         Ok(())
     }
 
-    /// What the driver gave for what a carrier gave of a work, or for what the loop answered itself. A work that
-    /// refuses it is paused by the engine, saying from where it came and why it was refused, or, where it had ended,
-    /// the engine adds an observation which says it, and the other works go on. Only a driver that stopped, or a
-    /// carrier that gave of a work there is none of, stops the loop.
+    /// Gives the driver what a carrier gave of a work, or what the loop answered itself, and gives what it gives for it
+    /// ([`Service::carried`]).
+    fn give_event(&mut self, now: Time, work: WorkNumber, event: Event) -> Result<Vec<Todo>, Fault> {
+        let from = Source::of_carrier(&event);
+        // Kept for the store not taking it, which the driver, taking the event, cannot give back.
+        let kept = event.clone();
+        let given = self.driver.happened(now, work, event);
+        self.carried(now, work, &from, kept, given)
+    }
+
+    /// Gives again what the store did not take of a work, now that the owner has let it on, in the order it came. What
+    /// the store does not take again is held again, and what came after it with it, so that none is given before one
+    /// that came earlier.
+    fn give_held(&mut self, now: Time, work: WorkNumber, events: Vec<Event>) -> Result<(), Fault> {
+        for event in events {
+            if let Some(held) = self.held_events.get_mut(&work) {
+                held.push(event);
+                continue;
+            }
+            let todos = self.give_event(now, work, event)?;
+            self.hand(now, todos)?;
+        }
+        Ok(())
+    }
+
+    /// What the driver gave for what a carrier gave of a work, or for what the loop answered itself, which was this
+    /// event. A work that refuses it is paused by the engine, saying from where it came and why it was refused, or,
+    /// where it had ended, the engine adds an observation which says it, and the other works go on. Where the store
+    /// did not take it as the work was held, the work is paused or the observation is added in the same way, and the
+    /// event is given again once the owner lets the work on. Only a driver that stopped, or a carrier that gave of a
+    /// work there is none of, stops the loop.
     fn carried(
         &mut self,
         now: Time,
         work: WorkNumber,
         from: &Source,
+        event: Event,
         given: Result<Vec<Todo>, Failed>,
     ) -> Result<Vec<Todo>, Fault> {
         match given {
@@ -1032,11 +1071,30 @@ impl Service {
                 self.observed |= paused.observed;
                 Ok(paused.todos)
             }
-            // The store did not take what was given as the work held it: the driver paused the work, and a pause
-            // begins nothing.
-            Err(Failed::Unsaved(_)) => Ok(Vec::new()),
+            Err(Failed::Unsaved(fault)) => self.unsaved(now, work, &fault, Some(event)),
             Err(failed) => Err(answer(work, failed)),
         }
+    }
+
+    /// The engine's answer to a save the store did not take as the work was held, nothing of what happened being kept:
+    /// it pauses the work, saying why, or, where the work had ended, adds an observation which says it. What a carrier
+    /// gave, the `event`, is held to be given again once the owner lets the work on, which the pause does not give.
+    fn unsaved(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        fault: &store::Fault,
+        event: Option<Event>,
+    ) -> Result<Vec<Todo>, Fault> {
+        let engine = &self.carriers.engine_project;
+        let paused = (self.driver.pause_unsaved(now, work, fault, engine)).map_err(Fault::Driver)?;
+        self.observed |= paused.observed;
+        if let Some(event) = event
+            && !paused.observed
+        {
+            self.held_events.entry(work).or_default().push(event);
+        }
+        Ok(paused.todos)
     }
 
     /// The engine's answer to a todo that names what its work lacks: it pauses the work, saying what was to be done and

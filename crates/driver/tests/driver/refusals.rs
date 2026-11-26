@@ -195,6 +195,46 @@ fn a_work_that_had_ended_and_lacks_what_the_engine_handed_out_for_it_has_an_obse
     assert_eq!(kept[0].engine_work, Some(w));
 }
 
+// A work that had ended and was not taken by the store as the engine held it has no pause to say it either: the
+// observation says which work and why, in the store's words, and the work is left as it was.
+#[test]
+fn a_work_that_had_ended_and_was_not_taken_by_the_store_has_an_observation_of_the_engine_said_so() {
+    let (mut h, w) = started();
+    h.on(w, Event::Cancelled { why: None });
+    let before = pauses(&h, w);
+    let now = h.now();
+    let paused = h
+        .dm()
+        .pause_unsaved(now, w, &divergence(), ENGINE)
+        .expect("the driver goes on");
+    h.check();
+    assert_eq!(
+        paused,
+        Paused {
+            todos: Vec::new(),
+            observed: true
+        }
+    );
+    assert_eq!(pauses(&h, w), before);
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(kept.len(), 1);
+    let o = &kept[0];
+    assert_eq!(o.engine_work, Some(w));
+    assert_eq!(o.project.as_deref(), Some(ENGINE));
+    assert_eq!(o.reported_by.as_deref(), Some(PROJECT));
+    assert_eq!(
+        o.title.as_deref(),
+        Some("A save the store did not take for a work that had ended")
+    );
+    let said = format!(
+        "The store did not take what happened to the work {w}, which had ended, as the engine held it, so that \
+         nothing was kept and nothing was paused. The cause: "
+    );
+    assert!(o.text.starts_with(&said), "{}", o.text);
+    assert!(o.text.contains("holds something else"), "{}", o.text);
+    assert!(o.text.ends_with('.'), "{}", o.text);
+}
+
 // What the work in memory holds is what the store keeps whenever a refusal ends a step: a letting on whose own write
 // is refused leaves the work paused, as it was, though its first event had been taken. Fails where the first event is
 // left in memory, the next save keeping it unseen.
@@ -274,7 +314,8 @@ fn what_a_source_outside_the_works_says_that_a_work_refuses_pauses_that_work_and
 }
 
 // A save the store did not take, because the work as the engine held it differs from the rows it keeps, saved nothing
-// and left the store sound: the owner's command is refused with that, the work is paused, and the driver goes on.
+// and left the store sound: the owner's command is refused with that, the work is as the store keeps it, and whoever
+// asked pauses it, as it does for a refusal; the driver goes on.
 #[test]
 fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and_the_driver_goes_on() {
     let mut h = H::new();
@@ -292,6 +333,14 @@ fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and_the_d
     let got = h.dm().happened(now, a, event).expect_err("the store did not take it");
     assert_eq!(got, Failed::Unsaved(divergence()));
     assert!(h.failed());
+    // Nothing of what was asked was kept, and the refusal pauses nothing by itself.
+    assert_eq!(pause_of(&h, a), None);
+    let now = h.now();
+    let paused = h
+        .dm()
+        .pause_unsaved(now, a, &divergence(), ENGINE)
+        .expect("the driver goes on");
+    assert_eq!(paused, Paused::default());
     // The work is paused, by the engine and not by the owner whose pause was not kept, saying why.
     let (by, why) = pause_of(&h, a).expect("the work is paused");
     assert_eq!(by, Pauser::Engine);

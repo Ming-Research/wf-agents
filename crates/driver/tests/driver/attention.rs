@@ -1402,7 +1402,7 @@ fn a_red_main_is_not_given_again_when_its_works_end_and_another_comes_to_the_sam
     );
 }
 
-// A work that had ended and refused what happened to it cannot be paused to say so: the engine added an observation of
+// A work that had ended and could not take what happened to it cannot be paused to say so: the engine added an observation of
 // its own project, and it is a line, about the work, since it was kept, which stands until an item whose work is not
 // cancelled takes it in or it is deleted. One an architect added is no line, whatever it is tagged. Under a second
 // alone, a store on disk.

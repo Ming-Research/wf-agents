@@ -7,7 +7,7 @@
 // to three lines and whole on pointing at it, the number of an item in it a link to the item (`itemNumbers.tsx`), with
 // where it came from on the line under it: its number; for one a run kept, the work, which opens it with that run and
 // round chosen, the cell and the item; for one the engine added, that the engine added it, with the work it added it
-// for, which a work that had ended and refused what happened to it has no pause to say; where another project than
+// for, which a work that had ended and could not take what happened to it has no pause to say; where another project than
 // its own reported it, that project; the item that took it in, where one did; and when it was kept. At its right it says whether it is handled: an item whose work is not
 // cancelled took it in. The list is read again on each change the stream tells of, since a run that finishes keeps the
 // observations of its return and an architect adds and changes them, and whenever the stream of changes opens again,

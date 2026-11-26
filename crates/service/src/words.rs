@@ -107,7 +107,7 @@ fn failed_words(failed: &Failed) -> String {
         Failed::NoSuchFlow(flow) => format!("there is no flow named {flow}"),
         Failed::Refused(refused) => refused_words(refused),
         Failed::Unsaved(fault) => format!(
-            "the store did not take it: {}. The work is paused, and what was asked was not kept",
+            "the store did not take it: {}. What was asked was not kept",
             store_fault_words(fault)
         ),
         Failed::Stopped { fault, .. } => format!("the engine stopped: {}", driver_fault(fault)),

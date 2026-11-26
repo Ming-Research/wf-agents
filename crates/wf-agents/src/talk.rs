@@ -2018,8 +2018,8 @@ fn heed(line: &Line, now: u64) -> String {
                 .map_or_else(String::new, |title| format!(" \"{title}\""));
             return format!(
                 "The engine added observation O{observation}{title} for item {item} \"{item_title}\", work {work}, \
-                 which ended and refused what happened to it, {held} ago; it stands until an item takes it in or it \
-                 is deleted (`wf-agents observations` lists it).",
+                 which ended and could not take what happened to it, {held} ago; it stands until an item takes it in \
+                 or it is deleted (`wf-agents observations` lists it).",
                 item = item_number(of.item),
                 item_title = cut_title(&of.title),
                 work = work_number(of.work),
@@ -4086,8 +4086,8 @@ mod tests {
         assert_eq!(
             heed(&line(Some("A refusal for a work that had ended")), 3 * hour),
             "The engine added observation O7 \"A refusal for a work that had ended\" for item #90 \"Greet\", work \
-             W184, which ended and refused what happened to it, 2h 00m ago; it stands until an item takes it in or it \
-             is deleted (`wf-agents observations` lists it)."
+             W184, which ended and could not take what happened to it, 2h 00m ago; it stands until an item takes it in \
+             or it is deleted (`wf-agents observations` lists it)."
         );
         assert!(heed(&line(None), 2 * hour).starts_with("The engine added observation O7 for item #90"));
     }
