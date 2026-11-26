@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(run(&dir, &["rev-parse", "HEAD"]), made);
         assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Sunny.\n");
         let kept = stands(&dir, &main, "weather.txt");
-        assert_eq!(set_aside_for(&dir, &main), [kept.clone()]);
+        assert_eq!(set_aside_for(&dir, &main), std::slice::from_ref(&kept));
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "Mine.\n");
         let left = std::fs::read_to_string(dir.join("scratch.txt"));
         assert_eq!(
@@ -415,7 +415,7 @@ mod tests {
         let kept = stands(&dir, &main, "weather.txt");
         assert_eq!(
             set_aside_for(&dir, &main),
-            [kept.clone()],
+            std::slice::from_ref(&kept),
             "after the merge made over what was moved"
         );
         // Stopped after the merge, before its result was kept.
