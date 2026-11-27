@@ -1017,28 +1017,54 @@ fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told
 }
 
 // A round whose cell still waits, entered for the owner's words, is held to no block its cell hands in every time and
-// to no verdict, and is told neither (decision a-return-hands-in-what-its-cell-must-every-time): the code review, which
-// asked for the tests and is spoken to before their results, is told no rule at all; the research, whose question
-// waits, is still told what `yes` stands with, which the check holds every return to.
+// to no verdict, and is told neither (decision a-return-hands-in-what-its-cell-must-every-time): the research, which
+// asked for the tests and is spoken to before their results, or whose question waits, is still told what `yes` stands
+// with, which the check holds every return to. No judge of the engineer's flow has words of its own, so none is entered
+// while it waits; such a round of the design review is told nothing.
 #[test]
 fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdict() {
-    let (mut sim, review) = until("T1");
-    tried(&mut sim, &review);
+    let (mut sim, research) = until("R1");
+    tried(&mut sim, &research);
     let tests = engine::Ask::Tool {
         name: "run_tests".to_string(),
         input: "{}".to_string(),
     };
-    sim.returns(&review, Came::asks(vec![tests]), 0);
-    assert_eq!(sim.round(), None, "the review waits for its call");
+    sim.returns(&research, Came::asks(vec![tests]), 0);
+    assert_eq!(sim.round(), None, "the research waits for its call");
     sim.take(Event::Said {
-        to: To::Cell("T1".into()),
+        to: To::Cell("R1".into()),
         words: "Is the greeting tested?".to_string(),
     });
-    let round = sim.round().expect("the review is entered for the owner's words");
-    assert_eq!(round.cell.as_str(), "T1");
+    let round = sim
+        .round()
+        .expect("the research is entered for the owner's words while its call is made");
+    assert_eq!(round.cell.as_str(), "R1");
     let entered = sim.enter(&round, sim.begins(&round));
     assert!(entered.situation.waits, "{:?}", entered.situation);
-    assert_eq!(holds(&entered), None, "{}", entered.text);
+    assert_eq!(holds(&entered), Some(vec![R1_HOLDS[1].to_string()]), "{}", entered.text);
+
+    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let settings = flow::system::Settings::default();
+    let review = (sim.flow.cells.iter())
+        .find(|c| c.id.as_str() == "P1")
+        .expect("the design review");
+    let told = |waits: bool| {
+        let situation = context::Situation {
+            waits,
+            ..context::Situation::default()
+        };
+        let sent = context::message(
+            &sim.flow,
+            &beside,
+            review,
+            &situation,
+            context::Values::Slots(&settings),
+        );
+        let part = sent.iter().find(|s| s.part == flow::agents::Part::HandsIn.name());
+        part.map(|p| context::text::as_written(&p.pieces))
+    };
+    assert_eq!(told(true), None);
+    assert!(told(false).is_some_and(|text| text.contains(P1_HOLDS[1])));
 
     let (mut sim, research) = until("R1");
     tried(&mut sim, &research);
