@@ -324,12 +324,12 @@ impl Reader for Read {
         self.lines == 0
     }
 
-    fn calls(&self) -> Vec<Call> {
-        self.calls.clone()
+    fn calls(&self) -> &[Call] {
+        &self.calls
     }
 
-    fn results(&self) -> Vec<Reported> {
-        self.results.clone()
+    fn results(&self) -> &[Reported] {
+        &self.results
     }
 
     fn returned(&self, words: &flow::agents::ProgramWords) -> Result<Value, NoReturn> {

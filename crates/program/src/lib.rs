@@ -378,11 +378,12 @@ pub trait Reader: Send {
     fn line(&mut self, line: &[u8]) -> Line;
     /// Whether the stream gave any line.
     fn is_empty(&self) -> bool;
-    /// Each call to the model, in the order they came.
-    fn calls(&self) -> Vec<Call>;
+    /// Each call to the model, in the order they came. The carrier asks for them on every line that changes what the
+    /// stream holds, so a reader keeps them as it gives them rather than making them again.
+    fn calls(&self) -> &[Call];
     /// What each result the program printed reports, in order: the latest message's last, where it has one
-    /// ([`Reader::has_result`]).
-    fn results(&self) -> Vec<Reported>;
+    /// ([`Reader::has_result`]). Asked for as often as the calls, and kept in the same way.
+    fn results(&self) -> &[Reported];
     /// The return the program took, or, where it gave up on it, its last attempt; or why there is none, in these words.
     /// Asked only where the stream holds a result that can be read.
     fn returned(&self, words: &ProgramWords) -> Result<Value, NoReturn>;

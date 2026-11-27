@@ -119,16 +119,40 @@ struct Iteration {
     cache_read_input_tokens: u64,
 }
 
-/// A call to the model, as the stream's lines tell it.
+/// What the reader keeps of a call to the model beside what it tells of it ([`Call`]): its message's id, by which the
+/// stream's lines name it, and whether the call's `message_delta` gave its tokens in the end, which a line before or
+/// after it does not change.
 #[derive(Debug)]
 struct Called {
     id: String,
-    model: String,
-    tokens: Tokens,
-    /// How many results the stream held when the call began.
-    span: usize,
-    /// Whether the call's `message_delta` gave its tokens in the end, which a line before or after it does not change.
     ended: bool,
+}
+
+/// What a result the program printed reports, as the reader tells it ([`program::Reader::results`]).
+fn reported(result: &Value) -> Reported {
+    let micros = |usd: f64| (usd.max(0.0) * 1_000_000.0).round() as u64;
+    let usage = &result["usage"];
+    let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
+    let context = (usage["iterations"].as_array())
+        .and_then(|calls| calls.last())
+        .map(|call| {
+            let n = |key: &str| call[key].as_u64().unwrap_or(0);
+            n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens")
+        });
+    Reported {
+        since: since_last(result),
+        total: result["total_cost_usd"].as_f64().map(micros),
+        usage: Usage {
+            input: tokens("input_tokens"),
+            written: tokens("cache_creation_input_tokens"),
+            read: tokens("cache_read_input_tokens"),
+            output: tokens("output_tokens"),
+            thinking: usage["output_tokens_details"]["thinking_tokens"].as_u64(),
+            turns: result["num_turns"].as_u64().unwrap_or(0),
+            context,
+        },
+        unreadable: Result::deserialize(result).err().map(|e| e.to_string()),
+    }
 }
 
 /// What the program says it spent since the result before this one, in millionths of a dollar: what each model's usage
@@ -165,9 +189,15 @@ pub struct Read {
     refusals: Vec<(String, String)>,
     /// What it said of the service's errors, in its own fields.
     fields: Fields,
-    /// Each call to the model, by its message's id, in the order they came: the pieces of one call each give the usage
-    /// so far, and the call's own `message_delta` gives the tokens it wrote in the end.
-    calls: Vec<Called>,
+    /// Each call to the model, in the order they came: the pieces of one call each give the usage so far, and the
+    /// call's own `message_delta` gives the tokens it wrote in the end. Kept as the reader tells them, so that they are
+    /// told on every line that changes them without being made again.
+    calls: Vec<Call>,
+    /// Of each call, at its place in `calls`, what names it and whether it ended.
+    called: Vec<Called>,
+    /// What each result reports, as the reader tells it: those of `earlier`, then that of `result`, each read once as
+    /// its result comes.
+    reported: Vec<Reported>,
     /// Whether the service has answered a call of the main loop with a message that is no error.
     answered: bool,
     /// The ids of the uses of tools of the session's own agent said so far.
@@ -235,7 +265,14 @@ impl program::Reader for Read {
                 let wanted = self.attempts.event(&v) || starts || ends;
                 return Line { kept: wanted, said };
             }
-            Some("result") => self.result = Some(v),
+            Some("result") => {
+                // A result given again for the message being answered replaces the one it gave before.
+                if self.result.is_some() {
+                    self.reported.pop();
+                }
+                self.reported.push(reported(&v));
+                self.result = Some(v);
+            }
             Some("user") if v["parent_tool_use_id"].is_null() => self.refusals.extend(refusals(&v)),
             Some("assistant") if v["parent_tool_use_id"].is_null() => said.extend(self.used(&v)),
             Some("system") if v["subtype"] == "init" => {
@@ -254,44 +291,12 @@ impl program::Reader for Read {
         self.lines == 0
     }
 
-    fn calls(&self) -> Vec<Call> {
-        (self.calls.iter())
-            .map(|call| Call {
-                model: call.model.clone(),
-                tokens: call.tokens,
-                span: call.span,
-            })
-            .collect()
+    fn calls(&self) -> &[Call] {
+        &self.calls
     }
 
-    fn results(&self) -> Vec<Reported> {
-        let micros = |usd: f64| (usd.max(0.0) * 1_000_000.0).round() as u64;
-        (self.earlier.iter().chain(&self.result))
-            .map(|result| {
-                let usage = &result["usage"];
-                let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
-                let context = (usage["iterations"].as_array())
-                    .and_then(|calls| calls.last())
-                    .map(|call| {
-                        let n = |key: &str| call[key].as_u64().unwrap_or(0);
-                        n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens")
-                    });
-                Reported {
-                    since: since_last(result),
-                    total: result["total_cost_usd"].as_f64().map(micros),
-                    usage: Usage {
-                        input: tokens("input_tokens"),
-                        written: tokens("cache_creation_input_tokens"),
-                        read: tokens("cache_read_input_tokens"),
-                        output: tokens("output_tokens"),
-                        thinking: usage["output_tokens_details"]["thinking_tokens"].as_u64(),
-                        turns: result["num_turns"].as_u64().unwrap_or(0),
-                        context,
-                    },
-                    unreadable: Result::deserialize(result).err().map(|e| e.to_string()),
-                }
-            })
-            .collect()
+    fn results(&self) -> &[Reported] {
+        &self.reported
     }
 
     /// The return the command line took, or, where it gave up on the return or the agent stopped trying and the result
@@ -423,10 +428,10 @@ impl Read {
         };
         let model = message["model"].as_str().unwrap_or_default().to_string();
         let tokens = tokens(usage);
-        match self.calls.iter_mut().find(|call| call.id == id) {
+        match self.place(id) {
             // The end of a call has its final tokens, which nothing after it changes; the model it does not say.
-            Some(call) if call.ended => call.model = Self::model_of(&call.model, model),
-            Some(call) => (call.model, call.tokens) = (model, tokens),
+            Some(n) if self.called[n].ended => self.calls[n].model = Self::model_of(&self.calls[n].model, model),
+            Some(n) => (self.calls[n].model, self.calls[n].tokens) = (model, tokens),
             None => self.call(id, model, tokens, false),
         }
     }
@@ -437,8 +442,8 @@ impl Read {
             return;
         };
         let model = message["model"].as_str().unwrap_or_default().to_string();
-        if let Some(call) = self.calls.iter_mut().find(|call| call.id == id) {
-            call.model = Self::model_of(&call.model, model);
+        if let Some(n) = self.place(id) {
+            self.calls[n].model = Self::model_of(&self.calls[n].model, model);
             return;
         }
         self.call(id, model, tokens(&message["usage"]), false);
@@ -460,19 +465,22 @@ impl Read {
         let Some(output) = usage["output_tokens"].as_u64() else {
             return;
         };
-        match self.calls.iter_mut().find(|call| call.id == id) {
-            Some(call) => (call.tokens.output, call.ended) = (output, true),
+        match self.place(id) {
+            Some(n) => (self.calls[n].tokens.output, self.called[n].ended) = (output, true),
             None => self.call(id, String::new(), tokens(usage), true),
         }
     }
 
+    /// The place of the call its message's id names, among those taken.
+    fn place(&self, id: &str) -> Option<usize> {
+        self.called.iter().position(|call| call.id == id)
+    }
+
     fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool) {
         let span = self.earlier.len() + usize::from(self.result.is_some());
-        self.calls.push(Called {
+        self.calls.push(Call { model, tokens, span });
+        self.called.push(Called {
             id: id.to_string(),
-            model,
-            tokens,
-            span,
             ended,
         });
     }

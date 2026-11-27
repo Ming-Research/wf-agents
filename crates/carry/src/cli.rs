@@ -537,7 +537,7 @@ impl Stream {
             cache_written_tokens: Some(0),
             ..Spent::default()
         };
-        for call in &calls {
+        for call in calls {
             let tokens = cost::Tokens::from(call.tokens);
             spent.uncached_tokens += tokens.input;
             spent.cache_written_tokens = spent
@@ -627,7 +627,7 @@ impl Stream {
     /// The results of the message being answered and of those before it: its result, where it has one, and the
     /// earlier ones.
     fn last_and_earlier(&self) -> (Option<Reported>, Vec<Reported>) {
-        let mut results = self.reader.results();
+        let mut results = self.reader.results().to_vec();
         let last = if self.has_result() { results.pop() } else { None };
         (last, results)
     }
