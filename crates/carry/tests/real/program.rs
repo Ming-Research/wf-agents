@@ -811,7 +811,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     let claude_command = real.settings.agents.programs[claude::NAME].command.clone();
     let work = real.add().await;
     real.act(work, Act::Resume);
-    // The plan, and the build's first round, which asks the owner, run under Claude's command line.
+    // The plan, and the build's first run, which asks the owner, run under Claude's command line.
     real.until(|real| real.waited_question(work).is_some()).await;
     let plan_call = (real.calls().into_iter())
         .find(|call| call.of("Plan"))
@@ -826,16 +826,34 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     real.settings.agents.program = NAME.to_string();
     real.restart();
     real.answer(work);
-    let_on_until_finished(&mut real, work, "build").await;
+    // The answer runs the build again, under the stand-in, until that run has finished: its cost, which the stand-in
+    // reports none of, has the work wait for the owner, who lets it on.
+    let builds = |real: &Real| -> Vec<RunId> {
+        (real.work(work).records.started.iter())
+            .filter(|s| s.cell.as_str() == "build")
+            .map(|s| s.run)
+            .collect()
+    };
+    let again = |real: &Real| {
+        let runs = builds(real);
+        runs.len() == 2 && real.work(work).records.finished.iter().any(|f| f.run == runs[1])
+    };
+    while !again(&real) {
+        real.until(|real| real.paused(work) || again(real)).await;
+        if real.paused(work) {
+            real.act(work, Act::Resume);
+        }
+    }
     let kept = real.work(work);
-    // Each try records the program it ran with: the build's first round Claude's, its second the stand-in's, which
-    // said the session it began.
-    let build_run = real.run_of(work, "build");
-    let programs: Vec<(usize, &str)> = (kept.ran.iter())
-        .filter(|ran| ran.run == build_run)
-        .map(|ran| (ran.round, ran.on.program.as_str()))
+    // Each try records the program it ran with: the build's first run Claude's, its second the stand-in's, which said
+    // the session it began.
+    let runs = builds(&real);
+    let programs: Vec<(RunId, usize, &str)> = (kept.ran.iter())
+        .filter(|ran| runs.contains(&ran.run))
+        .map(|ran| (ran.run, ran.round, ran.on.program.as_str()))
         .collect();
-    assert_eq!(programs, [(1, claude::NAME), (2, NAME)]);
+    assert_eq!(programs, [(runs[0], 1, claude::NAME), (runs[1], 1, NAME)]);
+    let build_run = runs[1];
     let anew: Vec<&work::Why> = (kept.sessions.iter())
         .filter(|s| s.line == "engineer")
         .map(|s| &s.why)
@@ -846,7 +864,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
         }),
         "{anew:?}"
     );
-    // The build's second round is the stand-in's one start of the engineer's line: the review is another line's.
+    // The build's second run is the stand-in's one start of the engineer's line: the review is another line's.
     let builds: Vec<usize> = (1..=starts(&real))
         .filter(|n| !Given::of(&real, *n).stdin.lines().any(|line| line == "# Review"))
         .collect();
