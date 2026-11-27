@@ -394,7 +394,12 @@ if [ "$1" = --check ]; then
     exit 0
 fi
 log='{calls}'
-n=$(( $(ls "$log" | grep -c '\.args$') + 1 ))
+# Each start takes the first number no start has taken, by making a directory of it, which only one start can make:
+# starts that run at once, as a round of another line beside a fork, keep what they are given apart.
+n=1
+while ! mkdir "$log/$n.start" 2>/dev/null; do
+    n=$((n + 1))
+done
 printf '%s\n' "$@" > "$log/$n.args"
 env > "$log/$n.env"
 prev=''
