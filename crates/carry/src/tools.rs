@@ -1479,6 +1479,7 @@ mod tests {
     #[test]
     fn the_cell_of_a_call_may_change_the_branch_unless_its_agents_only_read_or_only_change_tests() {
         let mut call = run_tests_call();
+        call.run = decide::RunId(2);
         let id = call.flow.cells[0].id.clone();
         let mut work = work::Work::default();
         work.records.started.push(decide::records::Started {

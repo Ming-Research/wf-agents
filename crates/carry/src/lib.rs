@@ -229,9 +229,7 @@ fn carry_keeping(
                     &data,
                     &tag,
                     (words.clone(), protecting, None),
-                    query.clone(),
-                    said,
-                    lock,
+                    (query.clone(), said, lock),
                 )
             }
             Some(github) => {
@@ -255,9 +253,7 @@ fn carry_keeping(
                     &data,
                     &tag,
                     (words.clone(), protecting, Some(look)),
-                    query.clone(),
-                    said,
-                    lock,
+                    (query.clone(), said, lock),
                 )
             }
         };
@@ -325,9 +321,7 @@ fn on<H: Host>(
     data: &Path,
     tag: &str,
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
-    query: Querying,
-    said: tools::Said,
-    lock: LockCommands,
+    (query, said, lock): (Querying, tools::Said, LockCommands),
 ) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
