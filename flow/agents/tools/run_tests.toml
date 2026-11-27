@@ -13,8 +13,7 @@ words = '''
 # What it says in place of `words` where the host is the local repository.
 words_local = '''
 `run_tests`: runs the project's check command on your worktree as it is, including what is not committed. Ask as
-  `{"tests": [...], "checks": [...]}`; the whole command runs, whatever you name, and no commit can be named. It gives
-  whether the command passed and what it said.
+  `{"tests": [...], "checks": [...]}`; the whole command runs, whatever you name.
   Add `"lock": true` to have the engine run the project's lock commands on your last commit and commit what they change, before the command runs.'''
 
 # What a request that cannot be read as that shape is told, nothing having been run: `{error}` what the reading said.
@@ -161,7 +160,7 @@ whole = "none, since the project declares no workflows: nothing can be run throu
 # any command is run, and nothing was changed.
 [lock]
 not_its_to_change = "Nothing was run: a cell that only reads or only changes tests does not change the work's branch, and the lock files are not tests."
-none_declared = "Nothing was run: the project declares no lock command."
+none_declared = "Nothing was run: the project declares no lock command. Ask the owner, or say in what you hand in that you cannot."
 commit_named = "Nothing was run: the lock files follow the head of your branch, so no commit can be named. Ask again with none."
 not_on_branch = "Nothing was run: {why}"
 merging = "Nothing was run: a merge is under way in the worktree and is not committed: finish it and commit it, or take it back."
