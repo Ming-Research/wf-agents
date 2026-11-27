@@ -1789,7 +1789,6 @@ impl Inner {
 /// and a fork of the session are sent with. The round, what it ran on, what the session began with as its rounds are
 /// given it, and the permissions of the round's line.
 struct SessionLine {
-    session: Uuid,
     /// The id the program in use knows the session by, where it knows one ([`Inner::session_id`]).
     id: Option<String>,
     run: RunId,
@@ -1838,7 +1837,6 @@ impl Inner {
         let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.commands());
         let worktree = git::place(&self.data, &git::tag(&self.installation), number).dir;
         Ok(SessionLine {
-            session,
             id: self.session_id(
                 work,
                 line,

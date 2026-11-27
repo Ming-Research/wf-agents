@@ -858,13 +858,6 @@ mod tests {
         beside.cost.program
     }
 
-    fn words() -> Words {
-        Words {
-            waiting: PathBuf::from("rounds/1/2-3.words.json"),
-            given: PathBuf::from("rounds/1/2-3.given"),
-        }
-    }
-
     /// A partial message of the agent's own.
     fn event(event: Value) -> String {
         json!({ "type": "stream_event", "event": event, "parent_tool_use_id": null }).to_string()
