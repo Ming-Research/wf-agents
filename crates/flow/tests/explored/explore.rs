@@ -498,17 +498,16 @@ impl Explorer<'_> {
             variant = Some(v);
         }
         let spec = &m.compiled.cells[i];
+        let rules = m.compiled.return_rules(i);
         let requires = Requires {
             outputs: &m.cells()[i].outputs,
             groups: &m.cells()[i].groups,
-            must_write: &spec.must_write,
+            rules: &rules,
             choices: &m.choices,
             returns: spec.returns,
             told: &told,
             answered_by: &m.answered_by[i],
             dialogues: &m.cells()[i].dialogues,
-            verdicts: &m.cells()[i].verdicts,
-            nothing_but: &m.nothing_but,
             questions: m.answered[i].as_ref(),
             words: m.spoken[i].as_ref(),
             stuck: None,

@@ -104,7 +104,7 @@ pub fn handle_then(
         && let Some(told) = told(&flow.flow, &work.records, run)
     {
         let choices = choices(flow);
-        let nothing_but = nothing_but(flow);
+        let rules = return_rules(flow, work, run);
         let answers = answers(flow, work, run);
         let log = log(flow, work, run, &told);
         let stuck =
@@ -112,7 +112,7 @@ pub fn handle_then(
         if let Some(requires) = requires(
             flow,
             &choices,
-            &nothing_but,
+            &rules,
             &answers,
             &told,
             Some(run::Stuck(&stuck)),
@@ -945,7 +945,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
 /// a wait made or came to rest for the owner at a limit, and not when a round of it began or is held.
 fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut Vec<Effect>) -> bool {
     let choices = choices(flow);
-    let nothing_but = nothing_but(flow);
+    let rules = return_rules(flow, work, run);
     let answers = answers(flow, work, run);
     let Some(told) = told(&flow.flow, &work.records, run) else {
         return false;
@@ -954,7 +954,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let Some(requires) = requires(
         flow,
         &choices,
-        &nothing_but,
+        &rules,
         &answers,
         &told,
         Some(run::Stuck(&stuck)),
@@ -1227,13 +1227,14 @@ pub(crate) fn choices(flow: &Compiled) -> BTreeMap<BlockId, Vec<String>> {
         .collect()
 }
 
-/// Of each choice of the flow that says it, by a value of it, the other blocks a return that writes it with that value
-/// may hold, and no more of what its cell may write (`with_nothing_but`).
-pub(crate) fn nothing_but(flow: &Compiled) -> BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>> {
-    (flow.blocks.iter())
-        .filter(|(_, declared)| !declared.with_nothing_but.is_empty())
-        .map(|(block, declared)| (block.clone(), declared.with_nothing_but.clone()))
-        .collect()
+/// The rules of which blocks a return of the run's cell holds, as its rounds are told them
+/// ([`Compiled::return_rules`]); none where the run's cell is not in the flow.
+pub(crate) fn return_rules(flow: &Compiled, work: &Work, run: RunId) -> run::ReturnRules {
+    (work.records.started.iter())
+        .find(|s| s.run == run)
+        .and_then(|started| flow.flow.place(&started.cell))
+        .map(|place| flow.return_rules(place))
+        .unwrap_or_default()
 }
 
 /// What the flow requires of what the run's cell returns, with what its round was told; none where the run's cell is
@@ -1242,7 +1243,7 @@ pub(crate) fn nothing_but(flow: &Compiled) -> BTreeMap<BlockId, BTreeMap<String,
 pub(crate) fn requires<'a>(
     flow: &'a Compiled,
     choices: &'a BTreeMap<BlockId, Vec<String>>,
-    nothing_but: &'a BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>>,
+    rules: &'a run::ReturnRules,
     answered_by: &'a BTreeMap<BlockId, Answer>,
     told: &'a Told,
     stuck: Option<run::Stuck<'a>>,
@@ -1255,14 +1256,12 @@ pub(crate) fn requires<'a>(
     Some(Requires {
         outputs: &flow.flow.cells()[place].outputs,
         groups: &flow.flow.cells()[place].groups,
-        must_write: &spec.must_write,
+        rules,
         choices,
         returns: spec.returns,
         told,
         answered_by,
         dialogues: &flow.flow.cells()[place].dialogues,
-        verdicts: &flow.flow.cells()[place].verdicts,
-        nothing_but,
         questions: asked::questions_of(flow, &spec.id),
         words: spoken::words_of(flow, &spec.id),
         stuck,

@@ -22,7 +22,8 @@ mod stalling;
 use std::collections::BTreeMap;
 
 use decide::run::{
-    Answer, Asked, Asking, Call, Failure, Hold, Limit, Log, Requires, Return, Round, Standing, Step, Told, Unmet, next,
+    Answer, Asked, Asking, Call, Failure, Hold, Limit, Log, Requires, Return, ReturnRules, Round, Standing, Step, Told,
+    Unmet, next,
 };
 use decide::{BlockId, CallId, Hindrance, Seq, Verdict, Write};
 
@@ -30,14 +31,12 @@ use decide::{BlockId, CallId, Hindrance, Seq, Verdict, Write};
 struct Spec {
     outputs: Vec<BlockId>,
     groups: BTreeMap<BlockId, Vec<BlockId>>,
-    must_write: Vec<BlockId>,
+    rules: ReturnRules,
     choices: BTreeMap<BlockId, Vec<String>>,
     returns: u32,
     told: Told,
     answered_by: BTreeMap<BlockId, Answer>,
     dialogues: BTreeMap<BlockId, Vec<BlockId>>,
-    verdicts: BTreeMap<BlockId, Verdict>,
-    nothing_but: BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>>,
     questions: Option<BlockId>,
     words: Option<BlockId>,
 }
@@ -47,14 +46,12 @@ impl Spec {
         Requires {
             outputs: &self.outputs,
             groups: &self.groups,
-            must_write: &self.must_write,
+            rules: &self.rules,
             choices: &self.choices,
             returns: self.returns,
             told: &self.told,
             answered_by: &self.answered_by,
             dialogues: &self.dialogues,
-            verdicts: &self.verdicts,
-            nothing_but: &self.nothing_but,
             questions: self.questions.as_ref(),
             words: self.words.as_ref(),
             stuck: None,
@@ -77,7 +74,7 @@ fn spec() -> Spec {
     Spec {
         outputs: vec!["plan".into(), "verdict".into()],
         groups: BTreeMap::new(),
-        must_write: vec![],
+        rules: ReturnRules::default(),
         choices: BTreeMap::from([("verdict".into(), vec!["yes".to_string(), "no".to_string()])]),
         returns: 2,
         told: Told {
@@ -94,8 +91,6 @@ fn spec() -> Spec {
         },
         answered_by: BTreeMap::new(),
         dialogues: BTreeMap::new(),
-        verdicts: BTreeMap::new(),
-        nothing_but: BTreeMap::new(),
         questions: None,
         words: None,
     }
@@ -103,10 +98,9 @@ fn spec() -> Spec {
 
 /// The same cell, which must hand in these blocks each time.
 fn must_write(blocks: &[&str]) -> Spec {
-    Spec {
-        must_write: blocks.iter().map(|&b| b.into()).collect(),
-        ..spec()
-    }
+    let mut s = spec();
+    s.rules.must_write = blocks.iter().map(|&b| b.into()).collect();
+    s
 }
 
 /// The same cell with another limit of returns sent back.

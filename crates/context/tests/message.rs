@@ -47,15 +47,6 @@ fn fence(text: &str) -> String {
     format!("```\n{}\n```", text.trim_end_matches('\n'))
 }
 
-/// What a cell with a block it must hand in every time is told after its list, in the words beside the flows of the
-/// tests.
-const EVERY_TIME: &str = "Write each block marked so in every return.";
-
-/// The text a cell with such a block is told it returns, of these lines.
-fn returns_marked(lines: &[&str]) -> String {
-    format!("{}\n\n{EVERY_TIME}", returns(lines))
-}
-
 /// The digest of a part filled with this text.
 fn part(name: &str, text: &str) -> Fill {
     Fill::part(name, text)
@@ -191,7 +182,9 @@ fn a_cell_of_another_line_is_sent_whole_what_its_session_lacks() {
     let round = sim.round().expect("the review is entered");
     let entered = sim.enter(&round, false);
     let (code, plan) = (sim.number("code"), sim.number("plan"));
-    let outputs = returns_marked(&[
+    // What a block marked so is, is told in the rules of what a return holds, a part the messages of the words beside
+    // the flows of the tests leave out.
+    let outputs = returns(&[
         "- `opinions`: ",
         "- `verdict`, a choice, one of `yes`, `no` (hand it in every time): ",
     ]);
@@ -568,6 +561,7 @@ fn a_round_told_to_give_a_return_whole_again_says_so_in_its_situation_and_the_pa
     ends_in(&page(&entered.situation), WHOLE_AGAIN);
     let plain = context::Situation {
         whole: false,
+        completes: true,
         ..entered.situation.clone()
     };
     ends_in(&page(&plain), ONLY_WHAT_IS_LISTED);

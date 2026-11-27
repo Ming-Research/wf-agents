@@ -76,7 +76,7 @@ use std::io::Write as _;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 
-use decide::run::{self, Failure, Log, Requires, Return, Step, Unmet};
+use decide::run::{self, Failure, Log, Requires, Return, ReturnRules, Step, Unmet};
 use decide::{
     BlockId, CallId, Called, Cell, CellId, Condition, Decision, End, Finished, PutIn, Questioned, Returned, Room,
     Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write,
@@ -923,20 +923,22 @@ impl History {
             .map(|b| (b.into(), vec!["yes".to_string(), "no".to_string()]))
             .collect();
         let told = decide::told(&flow, &self.w.records, run).expect("the run started");
+        // No value of these flows' choices stands with nothing but some blocks, and their cells must write nothing
+        // every time, which an answer to the owner's words could let them off.
+        let rules = ReturnRules {
+            verdicts: cell.verdicts.clone(),
+            ..ReturnRules::default()
+        };
         let requires = Requires {
             outputs: &cell.outputs,
             groups: &cell.groups,
-            must_write: &[],
+            rules: &rules,
             choices: &choices,
             returns: RETURNS,
             told: &told,
             // No act of the engine's is in these flows.
             answered_by: &BTreeMap::new(),
             dialogues: &cell.dialogues,
-            verdicts: &cell.verdicts,
-            // No value of these flows' choices stands with nothing but some blocks, and their cells must write nothing
-            // every time, which an answer to the owner's words could let them off.
-            nothing_but: &BTreeMap::new(),
             questions: None,
             words: None,
             stuck: None,

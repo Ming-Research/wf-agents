@@ -254,8 +254,26 @@ pub fn compared_in(flow: &Compiled) -> BTreeSet<BlockId> {
 
 /// The engineer's flow, compiled against what the engine has for it, as `wf-agents` compiles it.
 pub fn engineer() -> Compiled {
+    defined("engineer")
+}
+
+/// Every flow the repository defines, each a directory beside the files every agent is sent that holds a `flow.toml`,
+/// compiled as [`defined`] compiles it, in the order of their names.
+pub fn flows() -> Vec<Compiled> {
+    let mut names: Vec<String> = (std::fs::read_dir(root()).expect("the flows' directory is read"))
+        .map(|entry| entry.expect("an entry of the flows' directory is read").path())
+        .filter(|dir| dir.join("flow.toml").is_file())
+        .filter_map(|dir| Some(dir.file_name()?.to_str()?.to_string()))
+        .collect();
+    names.sort();
+    names.iter().map(|name| defined(name)).collect()
+}
+
+/// The flow of this directory of the repository's, compiled against what the engine has for it, as `wf-agents`
+/// compiles it.
+pub fn defined(name: &str) -> Compiled {
     let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
-    let source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
+    let source = flow::read(&root().join(name)).unwrap_or_else(|e| panic!("the flow {name} is read: {e}"));
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = Has {
         sources: names(&[
@@ -271,11 +289,11 @@ pub fn engineer() -> Compiled {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge", "deliver"]),
+        acts: names(&["start", "check", "merge", "deliver", "conclude"]),
         tools: names(&["query", "run_tests"]),
         system: flow::system::reserved(&beside).into_iter().collect(),
     };
-    flow::compile(&source, &has).expect("the engineer's flow compiles")
+    flow::compile(&source, &has).unwrap_or_else(|e| panic!("the flow {name} compiles: {e:?}"))
 }
 
 /// A work of the engineer's flow, taken in the way the carrier takes it: main taken in as runs of the cells that take
