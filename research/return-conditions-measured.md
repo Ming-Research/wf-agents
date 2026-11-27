@@ -84,3 +84,23 @@ the plan's blocks but not `deep_needed` where the answer is no. Which words led 
 
 How often a judge that passed also wrote its dialogue in the same run (`writes`, value `yes`, the dialogue not empty):
 P1 0 of 333, P2 0 of 261, T1 10 of 467, T2 0 of 325, T3 0 of 301, T4 1 of 61.
+
+## The fork of 2026-11-27
+
+Which words led R1 to leave out `deep_needed` was traced by forks of W448 run 6 round 1, an R1 round sent back for
+leaving out `deep_needed` that had handed in `plan_owner` alone, made on 2026-11-27 with `wf-agents fork`. Three
+guesses were written down beforehand and not told to the forks: (G1) the block list, with its mark "hand it in every
+time", was told long before in the session; (G2) R1's task, where the answer is no, names only `plan_owner`,
+`plan_agent` and `acceptance`; (G3) R1's words for answering a review name only the plan and the dialogue.
+
+- Asked which sentences of the session's messages say which blocks a return is to hold, the fork quoted for its cell's
+  returns only the sentence of the session's first message on blocks marked "hand it in every time"; nothing in the
+  later message that entered R1 again for the review says it. This bears out G1. Asked again to quote them for the
+  round's own return, the fork was stopped by the service's safety check, so G2 and G3 have no answer of their own.
+- Given at the end of that round's message the drafted part "## What this return holds", with the lines "`deep_needed`
+  (hand it in every time): in this return, changed or not." and "With `deep_needed` `yes`, the return holds nothing but
+  `found`.", and asked to hand in that return again, a fork from the same moment handed in `deep_needed` (`no`, with
+  its reason), `plan_owner`, `plan_agent` and `acceptance`, and dealt with `plan_review`.
+
+One round, two forks that answered: this bears out G1 for that round and shows the drafted part read as meant there;
+it measures no rate.
