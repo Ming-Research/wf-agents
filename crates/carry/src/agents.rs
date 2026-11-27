@@ -139,7 +139,7 @@ use crate::cli::{self, Calls, Compacted, InSession, Words};
 use crate::commit_lines::{self, Whose};
 use crate::guard::{Crossing, Guard};
 use crate::held::{Failing, Held, Stop};
-use crate::permissions::{self, Permissions, Told};
+use crate::permissions::{self, Permissions, Told as _};
 use crate::process::{self, Ran};
 use crate::settings::{Project, Settings};
 use crate::{account, acts, branch, failure, git, kept, protected, returns, session, system, tests_only, tools};
@@ -1439,7 +1439,10 @@ impl Inner {
         if state.ended {
             return;
         }
-        if let Err(why) = words(&self.kept(round)).put(&said, &told.versions).await {
+        if let Err(why) = words(&self.kept(round))
+            .put(&said, &told.versions, self.in_use.as_ref())
+            .await
+        {
             failed(why);
         }
     }

@@ -913,8 +913,6 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use program::Program as _;
-
     use super::*;
 
     const SAMPLE: &str = include_str!("../install.sample.toml");
