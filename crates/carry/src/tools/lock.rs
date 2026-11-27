@@ -236,11 +236,7 @@ async fn prepare(
                 if !status.success() {
                     let status = status.to_string();
                     let said = process::tail(&stdout);
-                    let places = [
-                        ("command", entry.command.as_str()),
-                        ("status", &status),
-                        ("said", &said),
-                    ];
+                    let places: [(&str, &str); 3] = [("command", &entry.command), ("status", &status), ("said", &said)];
                     return Ok(Prepared::Said(fill(&words.failed, &places)));
                 }
             }
@@ -332,7 +328,7 @@ mod tests {
         }
     }
 
-    fn branch<'a>(place: &'a Place) -> Branch<'a> {
+    fn branch_of<'a>(place: &'a Place) -> Branch<'a> {
         Branch {
             work: WORK,
             item: ItemNumber(36),
@@ -351,7 +347,7 @@ mod tests {
         named: &Named,
         may_change: bool,
     ) -> Result<Updated, Failed> {
-        let branch = branch(place);
+        let branch = branch_of(place);
         let words = lock_said();
         let update = Update {
             project: &repo.project,
@@ -554,7 +550,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert!(held.stop(1, ()).is_none(), "what runs it is told to stop");
         };
-        let branch = branch(&place);
+        let branch = branch_of(&place);
         let words = lock_said();
         let update = Update {
             project: &repo.project,
@@ -563,7 +559,8 @@ mod tests {
             may_change: true,
             asking: Asking::Call(CallId(1)),
         };
-        let asked = super::update(&commands, &update, &asking_for_the_lock(), &mut stop);
+        let named = asking_for_the_lock();
+        let asked = super::update(&commands, &update, &named, &mut stop);
         let (done, ()) = tokio::join!(asked, withdrawing);
         assert_eq!(done.unwrap(), Updated::Withdrawn);
         assert!(began.elapsed() < Duration::from_secs(20), "the command was stopped");
@@ -577,10 +574,36 @@ mod tests {
     // would write a marker file, which must not be there.
     #[tokio::test]
     async fn a_request_that_cannot_be_carried_out_is_refused_before_any_command_is_run() {
-        type Setup = fn(&Place);
-        let nothing: Setup = |_| ();
-        let cases: Vec<(&str, bool, bool, Option<&str>, Setup, &str)> = vec![
-            (
+        /// A request that cannot be carried out, and what stands in its way: the asking cell may change the branch,
+        /// the project declares a command, a commit is named, what the worktree is made to hold, and what it is told.
+        struct Case {
+            what: &'static str,
+            may_change: bool,
+            declared: bool,
+            commit: Option<&'static str>,
+            setup: fn(&Place),
+            expected: &'static str,
+        }
+        fn case(
+            what: &'static str,
+            may_change: bool,
+            declared: bool,
+            commit: Option<&'static str>,
+            setup: fn(&Place),
+            expected: &'static str,
+        ) -> Case {
+            Case {
+                what,
+                may_change,
+                declared,
+                commit,
+                setup,
+                expected,
+            }
+        }
+        let nothing: fn(&Place) = |_| ();
+        let cases = [
+            case(
                 "a cell that may not change the branch",
                 false,
                 true,
@@ -588,9 +611,9 @@ mod tests {
                 nothing,
                 "LOCK-NOT-ITS-TO-CHANGE",
             ),
-            ("no command declared", true, false, None, nothing, "LOCK-NONE-DECLARED"),
-            ("a commit named", true, true, Some("HEAD"), nothing, "LOCK-COMMIT-NAMED"),
-            (
+            case("no command declared", true, false, None, nothing, "LOCK-NONE-DECLARED"),
+            case("a commit named", true, true, Some("HEAD"), nothing, "LOCK-COMMIT-NAMED"),
+            case(
                 "a detached head",
                 true,
                 true,
@@ -600,7 +623,7 @@ mod tests {
                 },
                 "LOCK-NOT-ON-BRANCH ",
             ),
-            (
+            case(
                 "another branch",
                 true,
                 true,
@@ -610,7 +633,7 @@ mod tests {
                 },
                 "LOCK-NOT-ON-BRANCH ",
             ),
-            (
+            case(
                 "a merge under way",
                 true,
                 true,
@@ -625,7 +648,7 @@ mod tests {
                 },
                 "LOCK-MERGING",
             ),
-            (
+            case(
                 "an uncommitted change to a tracked file",
                 true,
                 true,
@@ -633,7 +656,7 @@ mod tests {
                 |place| std::fs::write(place.dir.join("greeting.txt"), "Changed.\n").unwrap(),
                 "LOCK-UNCOMMITTED\n M greeting.txt",
             ),
-            (
+            case(
                 "a declared file not tracked",
                 true,
                 true,
@@ -642,7 +665,15 @@ mod tests {
                 "LOCK-DECLARED-CHANGED\n?? a.lock",
             ),
         ];
-        for (what, may_change, declared, commit_named, setup, expected) in cases {
+        for Case {
+            what,
+            may_change,
+            declared,
+            commit: commit_named,
+            setup,
+            expected,
+        } in cases
+        {
             let repo = Repo::new("true");
             let place = made(&repo).await;
             setup(&place);
@@ -681,7 +712,7 @@ mod tests {
         let before = head(&place);
         let commands = locking(vec![entry("echo one > a.lock", &["a.lock"])]);
         let words = lock_said();
-        let branch = branch(&place);
+        let branch = branch_of(&place);
         let update = Update {
             project: &repo.project,
             branch: &branch,
@@ -694,9 +725,7 @@ mod tests {
         let prepared = prepare(&commands, &update, &checkout, &files, &mut Stop::never())
             .await
             .unwrap();
-        let Prepared::Commit(commit) = prepared else {
-            panic!("{prepared:?}");
-        };
+        assert!(matches!(prepared, Prepared::Commit(_)), "{prepared:?}");
         // The engine stops here: the checkout is left, the commit is on no branch.
         assert_eq!(head(&place), before);
         assert!(!place.dir.join("a.lock").exists());
@@ -711,7 +740,7 @@ mod tests {
         let again = Repo::new("true");
         let place = made(&again).await;
         let before = head(&place);
-        let branch = branch(&place);
+        let branch = branch_of(&place);
         let update = Update {
             project: &again.project,
             branch: &branch,

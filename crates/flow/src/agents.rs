@@ -1710,7 +1710,7 @@ pub struct LocalWords {
 }
 
 /// What `run_tests` says of a request for the lock files (`lock`), whatever the host. `{...}` are filled in a run.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockWords {
     /// The asking cell may not change the work's branch beyond its tests: nothing was run.
