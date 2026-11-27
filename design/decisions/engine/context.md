@@ -57,8 +57,8 @@ A cell is told the blocks it writes, each with the flow's words for it, once per
 Each round is told, from the list the engine checks returns by, the rules that hold for it: blocks handed in every time, values standing with nothing but some blocks, and where a fail's points go.
 - replaced: Telling which blocks a cell hands in every time only in its list of blocks, once a session, was on main; the owner changed it, because R1 left them out in 21.6% of runs told the list earlier in its session, against 3.3% of runs told it (data: `research/return-conditions-measured.md`).
 - replaced: R1's rule for `deep_needed` at yes written by hand in its task was on main; the owner changed it, because a rule written apart from the definition the engine checks returns by can come to differ from it.
-- rejected: an agent proposed making every rule part of that list, still told once a session; the owner rejected it, because the misses came where the list was told long before, and a fork of such a round named only its first message (data: `research/return-conditions-measured.md`).
-- rejected: an agent proposed giving the whole list of a cell's blocks, with their words, every round; the owner rejected it, because R1's list is about 2,600 characters, sent again each round, and the words beyond the rules bear on none of the misses.
+- rejected: an agent proposed making every rule part of that list, still told once a session; the owner rejected it, because the misses came in the rounds whose session was told the list long before (data: `research/return-conditions-measured.md`).
+- rejected: an agent proposed giving the whole list of a cell's blocks, with their words, every round; the owner rejected it, because R1's list, sent again each round, costs far more than its rules alone, and the words beyond the rules bear on none of the misses.
 
 ### decision a-version-is-told-by-the-line-that-wrote-it
 Each version a round is given names the line of the cell whose run wrote it, or says the owner wrote it, as the records and the outline of the work's version say; it is never stored.
