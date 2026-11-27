@@ -78,3 +78,29 @@ The first run is the smallest useful one, N = 100 calls in 5 samples, to see the
 the scale.
 
 ## Results
+
+Measured on 2026-11-26 in the project's fast CI, each commit in a run of its own. Every run read the same stream and
+gave the same count of changed lines and the same cost, 2614 millionths of a dollar, which the stream's result tells.
+
+| N calls | Lines | Changed | Commit | Samples, ms | Median, ms |
+|---|---|---|---|---|---|
+| 100 | 1,812 | 717 | main, d6af233bd | 11.75, 11.64, 11.66, 11.61, 11.64 | 11.64 |
+| 100 | 1,812 | 717 | the work before the fix, 5626dee0b | 12.77, 17.34, 24.30, 19.74, 20.17 | 19.74 |
+| 500 | 9,012 | 3,517 | main, d6af233bd | 160.50, 159.24, 185.89, 243.71, 231.85 | 185.89 |
+| 500 | 9,012 | 3,517 | the work before the fix, 5626dee0b | 353.90, 294.15, 540.24, 426.76, 461.23 | 426.76 |
+| 500 | 9,012 | 3,517 | the work with the fix, 5f34ddb3f | 283.66, 494.64, 349.89, 271.28, 265.12 | 283.66 |
+
+The runs: 45939789723 and 45939791468 at N = 100; 45940267470, 45940272583 and 45940270958 at N = 500.
+
+- Before the fix, the work's median was 240.87 ms more than main's at N = 500, past the criterion's 100 ms, so the
+  criterion rejected it. The fix (5f34ddb3f) has `Reader::calls` and `Reader::results` give the reader's own lists,
+  which Claude's reader keeps as each line comes, so that nothing is made again on each changed line.
+- With the fix, the work's median is 97.77 ms more than main's, within the criterion, by 2 ms. The samples of one
+  commit spread by as much as 246 ms, so this run does not tell whether the difference is above or below 100 ms on
+  another day. It tells that the fix took away 143 ms of the 241.
+- The fix's fastest sample is 1.66 times main's fastest. What is left is the per-call path through the interface:
+  each call priced asks the program for the model's name as prices know it and for its price shape, where main read
+  both from constants. No run measured that part alone.
+- On both commits the loop's time grows with the square of the calls, since each changed line prices every call no
+  result has told the cost of: from N = 100 to N = 500, main's median grew 16 times. That is main's own, which this
+  change neither adds nor takes away.
