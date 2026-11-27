@@ -2,9 +2,16 @@
 //! repository's flows (`flow/agents/cost.toml`): the sentences it makes are read whole, whatever the program said.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use carry::cli::read;
+use flow::agents::ProgramWords;
 use serde_json::{Value, json};
+
+/// A stream of Claude's command line read whole, as the carrier reads it ([`carry::cli::read`]).
+fn read(stream: &[u8], words: &ProgramWords) -> Result<carry::cli::Read, Box<carry::cli::NoResult>> {
+    let claude: Arc<dyn program::Program> = Arc::new(claude::Claude);
+    carry::cli::read(&claude, stream, words)
+}
 
 /// A partial message of the agent's own, as the command line writes it.
 fn event(event: Value) -> String {
