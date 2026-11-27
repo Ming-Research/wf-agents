@@ -1002,6 +1002,7 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
                 "lines_too_long",
                 "not_a_result",
                 "no_reason",
+                "unregistered",
             ],
         ),
         ("cost.toml", &["check"], &["request"]),

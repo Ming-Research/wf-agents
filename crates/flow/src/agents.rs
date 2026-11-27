@@ -304,6 +304,9 @@ pub struct ProgramWords {
     pub not_a_result: String,
     /// The program said it failed and gave no reason.
     pub no_reason: String,
+    /// A try ran with an agents' program this build of the engine does not register, so that none of those it
+    /// registers reads what the try printed: `{program}` the program's name.
+    pub unregistered: String,
 }
 
 /// What the engine's check of the outside of the agents' rounds found down, where it says it itself.
@@ -2290,6 +2293,7 @@ fn cost(path: &Path) -> Result<Cost, String> {
             ("program.lines_too_long", &program.lines_too_long),
             ("program.not_a_result", &program.not_a_result),
             ("program.no_reason", &program.no_reason),
+            ("program.unregistered", &program.unregistered),
             ("check.request", &check.request),
             ("work.failed", &work.failed),
         ],

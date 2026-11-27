@@ -4490,6 +4490,27 @@ mod tests {
         assert!(agents.inner.left(&round, None).await.expect("it is read").is_some());
     }
 
+    // A try an engine that ended left, which ran with an agents' program this build does not register, is not read:
+    // the round fails with why, the program named. Fails where it is read by Claude's command line, the program of the
+    // tries kept before tries kept their program, which takes the stream for one its program never began and gives the
+    // round again. Well under a second alone, nothing run; no other test holds such a try.
+    #[tokio::test]
+    async fn a_left_try_no_registered_program_reads_fails_its_round_with_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        left_by_an_engine(&agents, &round, &[r#"{"session":"other-1"}"#.to_string()], 0);
+        let entered = serde_json::json!({
+            "on": { "program": "other", "level": "1", "model": "m", "effort": null, "directory": null, "account": null },
+            "fills": [],
+        });
+        std::fs::write(kept::entered_at(&agents.inner.kept(&round), 1), entered.to_string()).unwrap();
+        let Err(why) = agents.inner.left(&round, None).await else {
+            panic!("the round is given no reason");
+        };
+        let unregistered = &agents.inner.program.unregistered;
+        assert_eq!(why, flow::agents::fill(unregistered, &[("program", "other")]));
+    }
+
     // A stream kept before the start of each call was kept with it says what the calls cost and not their prompts: no
     // measures are said, rather than measures of no call, and the round still takes what the calls cost. Well under a
     // second alone; no other test holds a stream kept so.

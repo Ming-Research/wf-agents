@@ -469,6 +469,44 @@ mod tests {
         );
     }
 
+    // A round whose try ran with an agents' program this build does not register, and the forks of its session, are
+    // listed with that reason and left as they were. Fails where their streams are read by Claude's command line, the
+    // program of the tries kept before tries kept their program, which takes these, Claude's own fixture, for a round
+    // and a fork whose results say what they spent. Milliseconds, in a temporary directory; no other test holds such a
+    // round.
+    #[test]
+    fn a_round_and_its_forks_of_a_program_this_build_does_not_register_are_listed_and_left() {
+        let data = tempfile::tempdir().unwrap();
+        let other = round(7, 10, 0);
+        keep(data.path(), &other, &stream(1.0, 1.0));
+        let base = kept::base(data.path(), WorkNumber(1), RunId(7), 1);
+        std::fs::write(kept::at(&base, 1).0, "Do the task.").unwrap();
+        std::fs::write(kept::entered_at(&base, 1), r#"{"on":{"program":"other"},"fills":[]}"#).unwrap();
+        std::fs::write(base.with_file_name("7-1.fork.1.stream.jsonl"), STREAM).unwrap();
+        let fork = ForkCost {
+            work: 1,
+            at: 12,
+            run: 7,
+            round: 1,
+            usd_micros: 0,
+        };
+        let rows = Rows {
+            rounds: vec![other],
+            forks: vec![fork],
+            ..Rows::default()
+        };
+        let report = costs(data.path(), &rows, &programs());
+        let why = "it ran with the agents' program \"other\", which this build does not register";
+        assert_eq!(
+            report.listed,
+            [
+                format!("W1 run 7 round 1: {why}"),
+                format!("W1 run 7 round 1: its forks are not read: {why}")
+            ]
+        );
+        assert_eq!((report.rounds, report.forks), (vec![], vec![]), "nothing is changed");
+    }
+
     // What the report says is bounded, as every command's output is, and says how much it left out.
     #[test]
     fn the_report_lists_at_most_the_limit_and_says_how_many_more() {

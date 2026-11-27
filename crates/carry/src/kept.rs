@@ -769,6 +769,41 @@ mod tests {
         }
     }
 
+    /// What a try that ran with a program this build does not register entered, as a try keeps it.
+    const ENTERED_OTHER: &str = concat!(
+        r#"{"on":{"program":"other","level":"1","model":"m","effort":null,"directory":null,"account":null},"#,
+        r#""fills":[]}"#
+    );
+
+    // A try that ran with an agents' program this build does not register is said to be unreadable for that, its
+    // program named, both where what came back is read and where what its agent did is; a try whose file of what it
+    // entered is torn is said to be unreadable, the file named. Fails where such a try is read by the program that ran
+    // the tries kept before tries kept their program, Claude's command line, which takes this stream for one under way,
+    // nothing back and nothing done. Milliseconds, in a temporary directory; no other test holds such a try.
+    #[test]
+    fn a_try_no_registered_program_reads_is_said_to_be_unreadable_and_why() {
+        let (dir, base) = kept();
+        std::fs::write(at(&base, 1).0, "Greet the user.").unwrap();
+        std::fs::write(entered_at(&base, 1), ENTERED_OTHER).unwrap();
+        std::fs::write(stream_at(&base, 1), "{\"session\":\"other-1\"}\n{\"return\":{}}\n").unwrap();
+        let why = fill(&program().unregistered, &[("program", "other")]);
+        assert!(why.contains("other"), "the program is named: {why}");
+        assert_eq!(
+            told_at(&dir).tries,
+            [tried("Greet the user.", Back::Unreadable(why.clone()))]
+        );
+        let done = doing(dir.path(), WorkNumber(3), RunId(7), 2, Mark::default(), &programs());
+        assert_eq!(done, Err(why));
+        // A second try, whose file of what it entered is torn, beside a stream Claude's command line printed.
+        std::fs::write(at(&base, 2).0, "Again.").unwrap();
+        std::fs::write(entered_at(&base, 2), r#"{"on":{"prog"#).unwrap();
+        std::fs::write(stream_at(&base, 2), STREAM).unwrap();
+        match &told_at(&dir).tries[1].back {
+            Back::Unreadable(why) => assert!(why.starts_with("rounds/3/7-2.entered.2.json: "), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn a_file_that_cannot_be_read_is_named_from_the_data_directory() {
         let (dir, base) = kept();
