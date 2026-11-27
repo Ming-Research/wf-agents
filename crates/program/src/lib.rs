@@ -494,13 +494,15 @@ pub trait Program: Send + Sync {
 }
 
 /// How the service prices a model's tokens, each as a number of tokens sent fresh: a write to the cache kept a short
-/// while, one kept long, a token that comes back. A read from the cache costs a share of a token sent fresh that differs
-/// from model to model, which the work's own reports tell.
+/// while, one kept as long as the program keeps a session there ([`Program::cache_ms`]), a token that comes back. A
+/// read from the cache costs a share of a token sent fresh that differs from model to model, which the work's own
+/// reports tell, and is at most `read_most`, on any of the service's models.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PriceShape {
     pub written_short: f64,
     pub written_long: f64,
     pub output: f64,
+    pub read_most: f64,
 }
 
 /// The programs a binary registers, by their names, with the one that ran the tries recorded before tries recorded

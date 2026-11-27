@@ -114,6 +114,9 @@ pub enum Why {
     /// `a-session-is-compacted-at-the-installations-number`): the records kept before hold sessions begun for it,
     /// which are read and shown as they were.
     Limit { context: u64, limit: u64 },
+    /// The line's rounds run with another agents' program than the one its session was begun with, which keeps
+    /// nothing of it: the program it was begun with, by its name.
+    Program { was: String },
     /// The line's rounds run on another model than the one its session was begun on, whose prompt cache holds
     /// nothing of it.
     Model { was: String },

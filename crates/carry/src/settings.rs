@@ -525,6 +525,25 @@ const PROGRAMS_OWN: &str = "{key}: this is the agents' program's own, and each p
      rounds with has a table of its own now: write it as {place} in [agents.programs.<program>], <program> the name of \
      the program, and name the program in use as program in [agents]. install.sample.toml shows them.";
 
+/// The model a try of the program of this name ran on, by the name the program gives the model whatever it writes
+/// beside it ([`program::Program::model_of`]); by the name the try recorded where no program of the name is
+/// registered.
+pub fn model_id(programs: &Registry, program: &str, model: &str) -> String {
+    match programs.get(program) {
+        Some(program) => program.model_of(model).to_string(),
+        None => model.to_string(),
+    }
+}
+
+/// How the service a program calls prices a model's tokens, as the driver judges the work's reports by.
+pub fn shape(shape: program::PriceShape) -> driver::prices::Shape {
+    driver::prices::Shape {
+        written: shape.written_long,
+        output: shape.output,
+        read_most: shape.read_most,
+    }
+}
+
 /// What the settings are told where they name `sessions.cache_minutes`, how long the agents' program keeps a session
 /// in its prompt cache, which the program itself says now.
 const CACHE_GONE: &str = "sessions.cache_minutes: how long the agents' program keeps a session in its prompt cache is \
@@ -851,21 +870,31 @@ impl Settings {
         Ok((level, model))
     }
 
-    /// When a line begins a new session, where the model its session's rounds ran on is not the one its rounds run on
-    /// now; and how its sessions are kept warm while it waits, as long as the program in use, `program`, keeps a
-    /// session in its prompt cache. A session past the installation's context is compacted by the agents' program, not
-    /// replaced, so the number is no part of the policy. Whether a new session would begin with another system prompt
-    /// or form is what the agents that keep the sessions say ([`crate::Agents`]): none here.
-    pub fn policy(&self, program: &dyn program::Program) -> Policy {
+    /// When a line begins a new session, where the program or the model its session's rounds ran on is not the one
+    /// its rounds run on now; the model a try ran on, as its program among those registered, `programs`, names it; and
+    /// how its sessions are kept warm while it waits, as long as the program in use keeps a session in its prompt
+    /// cache, in the shape its service prices tokens in. A session past the installation's context is compacted by the
+    /// agents' program, not replaced, so the number is no part of the policy. Whether a new session would begin with
+    /// another system prompt or form is what the agents that keep the sessions say ([`crate::Agents`]): none here.
+    /// Settings that were read name a program in use that is registered.
+    pub fn policy(&self, programs: &Registry) -> Policy {
         let settings = self.clone();
-        let warm = program.cache_ms().map(|life_ms| Warm {
-            life_ms,
-            after_ms: self.program().warm_minutes.saturating_mul(MINUTE),
-            unmeasured_pings: driver::prices::UNMEASURED_PINGS,
-            budget: self.budget(),
-        });
+        let in_use = programs.get(&self.agents.program);
+        let shape = in_use.map(|program| shape(program.price_shape()));
+        let warm = (in_use.and_then(|program| program.cache_ms()))
+            .zip(shape)
+            .map(|(life_ms, shape)| Warm {
+                life_ms,
+                after_ms: self.program().warm_minutes.saturating_mul(MINUTE),
+                unmeasured_pings: shape.unmeasured_pings(),
+                shape,
+                budget: self.budget(),
+            });
+        let registered = programs.clone();
         Policy {
             samples: driver::HISTORY_SAMPLES,
+            program: self.agents.program.clone(),
+            model_of: Box::new(move |program, model| model_id(&registered, program, model)),
             model: Box::new(move |item, cell| {
                 settings
                     .model_of(item.level.as_deref(), cell)
@@ -1047,7 +1076,7 @@ mod tests {
             "the sample sets each at its default"
         );
         assert_eq!(
-            settings.policy(&claude::Claude).samples,
+            settings.policy(&programs()).samples,
             19,
             "the history needs 19 values, whatever the file says"
         );
@@ -1063,7 +1092,7 @@ mod tests {
         let without = SAMPLE.replace("warm_minutes = 55\n", "");
         assert_ne!(without, SAMPLE, "the sample sets it");
         let settings = Settings::read(&without, &programs()).expect("it reads without");
-        let warm = settings.policy(&claude::Claude).warm.expect("kept warm");
+        let warm = settings.policy(&programs()).warm.expect("kept warm");
         let budget = Budget {
             work: 5_000_000,
             let_on: 2_000_000,
@@ -1072,12 +1101,14 @@ mod tests {
             (warm.life_ms, warm.after_ms, warm.budget),
             (3_600_000, 3_300_000, Some(budget))
         );
-        assert_eq!(warm.unmeasured_pings, driver::prices::UNMEASURED_PINGS);
+        assert_eq!(
+            warm.unmeasured_pings, 19,
+            "an hour's write over a tenth of a token sent fresh, less one"
+        );
         assert_ne!(
             warm.unmeasured_pings, 0,
             "a session on a model not yet reported is kept warm"
         );
-        assert_eq!(settings.policy(&Uncached).warm, None, "a program that keeps no cache");
         let late = SAMPLE.replace("warm_minutes = 55", "warm_minutes = 60");
         assert!(
             Settings::read(&late, &programs())
@@ -1934,7 +1965,7 @@ mod tests {
         );
         let read = Settings::read(&table(5), &both).expect("a program that keeps no cache pings at no time");
         assert_eq!(read.program().compact_at, 5);
-        assert_eq!(read.policy(&Uncached).warm, None);
+        assert_eq!(read.policy(&both).warm, None, "a program that keeps no cache");
         assert_eq!(
             read.agents.programs["claude"].compact_at, 500_000,
             "Claude's own number"

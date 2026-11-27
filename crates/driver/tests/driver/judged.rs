@@ -12,6 +12,8 @@ use super::*;
 fn policy() -> driver::Policy {
     driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(on().model)),
         changed: None,
         warm: None,

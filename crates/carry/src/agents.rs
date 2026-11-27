@@ -120,6 +120,7 @@ use std::sync::Arc;
 
 use decide::run::{Failure, Unmet};
 use decide::{BlockId, CellId, Pauser, RunId, Seq};
+use driver::prices::Prices;
 use driver::{Going, Instead, Policy};
 use engine::Came;
 use flow::agents::Declaration;
@@ -499,7 +500,7 @@ impl Rounds for Agents {
     }
 
     fn policy(&self) -> Option<Policy> {
-        let mut policy = self.inner.settings.policy(self.inner.in_use.as_ref());
+        let mut policy = self.inner.settings.policy(&self.inner.programs);
         let inner = self.inner.clone();
         let changed = move |flow: &flow::Compiled, work, item: &store::Item, cell: &flow::CellSpec, session| {
             inner.changed(flow, work, item, cell, session)
@@ -538,6 +539,13 @@ impl Rounds for Agents {
 }
 
 impl Inner {
+    /// What the tokens of each model cost, as the work's own reports tell them ([`driver::prices::learned_all`]), in
+    /// the shape the service of the program of a stream prices them, by the name of the model its program gives it.
+    fn learned(&self, flow: &flow::Compiled, work: &Work, program: &dyn Program) -> BTreeMap<String, Prices> {
+        let model_of = |program: &str, model: &str| crate::settings::model_id(&self.programs, program, model);
+        driver::prices::learned_all(flow, work, &model_of, &crate::settings::shape(program.price_shape()))
+    }
+
     /// The command of each agents' program the settings name, every one of which an agent is refused.
     fn commands(&self) -> Vec<String> {
         (self.settings.agents.programs.values())
@@ -806,7 +814,7 @@ impl Inner {
                     let mut kept = Keeping::to(&stream_at, &self.in_use)?;
                     // A call the program reports no cost of is priced at what its earlier reports of the work's calls
                     // on the model tell.
-                    kept.stream.learned = driver::prices::learned_all(&round.flow, &round.kept);
+                    kept.stream.learned = self.learned(&round.flow, &round.kept, self.in_use.as_ref());
                     // What the engine gave the round in its session: its message, and the return before it, which the
                     // session has held only since its last call, so that a short message after a long return is no
                     // jump.
@@ -1294,7 +1302,7 @@ impl Inner {
         let Some((n, mut stream)) = left_try(&base, &self.programs).await else {
             return Ok(None);
         };
-        stream.learned = driver::prices::learned_all(flow, work);
+        stream.learned = self.learned(flow, work, stream.program().as_ref());
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
         let of = crate::projects::of(&self.projects, &round.item).ok();
         // What the try ran on, as the records say it began on it or else as the try kept it, and the account it ran
@@ -1741,7 +1749,7 @@ impl Inner {
             let _ = halt.send(());
         });
         let mut stream = cli::Stream::of(&self.in_use);
-        stream.learned = driver::prices::learned_all(flow, work);
+        stream.learned = self.learned(flow, work, self.in_use.as_ref());
         let mut lines = Vec::new();
         let mut each = |line: &[u8]| {
             stream.line(line);

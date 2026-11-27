@@ -20,6 +20,7 @@ mod going;
 mod left;
 mod levels;
 mod permissions;
+mod program;
 mod projects;
 mod protected;
 mod pushing;
@@ -374,6 +375,8 @@ pub struct Real {
     pub title: String,
     /// What keeps the tokens of the accounts, in place of the login keychain.
     pub tokens: Arc<service::KeptTokens>,
+    /// The agents' programs the carriers are made with, as the engine's binary registers its own.
+    pub programs: carry::Registry,
 }
 
 /// Runs git in the directory, which must pass, and gives its output.
@@ -902,11 +905,12 @@ impl Rounds for Deaf {
     }
 }
 
-/// The loop with the real carriers of the settings, on an empty store or the one in the data directory, the calls of
-/// `query` answered by the tests, the tokens of the accounts kept by `tokens`; with agents whose stops are dropped
-/// where `deaf`.
+/// The loop with the real carriers of the settings and the programs registered, on an empty store or the one in the
+/// data directory, the calls of `query` answered by the tests, the tokens of the accounts kept by `tokens`; with
+/// agents whose stops are dropped where `deaf`.
 fn open(
     settings: &Settings,
+    programs: &carry::Registry,
     data: &Path,
     flow: &Compiled,
     deaf: bool,
@@ -914,7 +918,7 @@ fn open(
 ) -> (Service, Inbox) {
     let kept: Arc<dyn service::Tokens> = tokens.clone();
     let flows = std::slice::from_ref(flow);
-    let mut carriers = carry::carriers_keeping(settings.clone(), programs(), data, beside(), flows, kept)
+    let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), flows, kept)
         .expect("the carriers are made");
     if deaf {
         carriers.agents = Arc::new(Deaf(carriers.agents));
@@ -1075,7 +1079,8 @@ impl Real {
         };
         let flow = compiled(on);
         let tokens = Arc::new(service::KeptTokens::new());
-        let (service, inbox) = open(&settings, &data, &flow, false, &tokens);
+        let programs = programs();
+        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens);
         Real {
             _dir: dir,
             data,
@@ -1092,6 +1097,7 @@ impl Real {
             project: PROJECT.to_string(),
             title: "Greet the user".to_string(),
             tokens,
+            programs,
         }
     }
 
@@ -1114,7 +1120,14 @@ impl Real {
     /// would, the owner lifting at once the pause of everything it makes as it starts on works going on. What the old
     /// carriers run goes on running.
     pub fn restart(&mut self) {
-        let (service, inbox) = open(&self.settings, &self.data, &self.flow, false, &self.tokens);
+        let (service, inbox) = open(
+            &self.settings,
+            &self.programs,
+            &self.data,
+            &self.flow,
+            false,
+            &self.tokens,
+        );
         self.service = service;
         self.inbox = inbox;
         self.lift_the_starts_pause();
@@ -1123,7 +1136,14 @@ impl Real {
     /// Starts the loop again on the same store with agents that drop every stop they are given, the owner lifting at
     /// once the pause of everything it makes as it starts on works going on.
     pub fn deafen(&mut self) {
-        let (service, inbox) = open(&self.settings, &self.data, &self.flow, true, &self.tokens);
+        let (service, inbox) = open(
+            &self.settings,
+            &self.programs,
+            &self.data,
+            &self.flow,
+            true,
+            &self.tokens,
+        );
         self.service = service;
         self.inbox = inbox;
         self.lift_the_starts_pause();

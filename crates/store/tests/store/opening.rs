@@ -292,6 +292,48 @@ fn a_file_made_with_the_first_version_of_the_schema_is_migrated_and_its_pauses_r
     assert_eq!(dump(&old.path), before, "opening the migrated file again changed it");
 }
 
+// A file of version 38 is migrated: each try it kept ran with `claude`, the one agents' program there was, whatever a
+// store of this version would say of it, and it keeps no session id a program said, whose table version 39 adds,
+// empty. Fails where the migration names no program, names another, or leaves the table out. Milliseconds.
+#[test]
+fn a_file_of_version_38_is_migrated_and_each_of_its_tries_reads_as_run_with_claude() {
+    let mut work = of_the_new_form();
+    for ran in &mut work.ran {
+        ran.on.program = "another program".to_string();
+    }
+    let at = work.tick();
+    let ran = work.ran.last().expect("a try").clone();
+    work.said_sessions.push(work::SaidSession {
+        at,
+        run: ran.run,
+        round: ran.round,
+        attempt: ran.attempt,
+        id: "the program's own id".to_string(),
+    });
+    let (old, new) = kept_in(38, &work);
+    let store = old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert!(!loaded.ran.is_empty(), "the work's tries are kept");
+    assert!(
+        loaded.ran.iter().all(|ran| ran.on.program == "claude"),
+        "{:?}",
+        loaded.ran
+    );
+    assert_eq!(loaded.said_sessions, []);
+    let mut before = work;
+    for ran in &mut before.ran {
+        ran.on.program = "claude".to_string();
+    }
+    before.said_sessions.clear();
+    assert_eq!(loaded, before, "the rest is read as it was kept");
+}
+
 #[test]
 fn a_file_of_version_9_is_migrated_and_its_runs_read_as_dealing_with_everything_that_ran_them() {
     // A work of the engine as one kept at version 9 holds it: its runs say nothing of what they dealt with; one of its

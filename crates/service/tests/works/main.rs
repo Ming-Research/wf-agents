@@ -655,12 +655,19 @@ impl Rounds for Warm {
     fn policy(&self) -> Option<driver::Policy> {
         Some(driver::Policy {
             samples: 19,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some(MODEL.to_string())),
             changed: None,
             warm: Some(driver::Warm {
                 life_ms: 3_600_000,
                 after_ms: 3_300_000,
                 unmeasured_pings: 2,
+                shape: driver::prices::Shape {
+                    written: 2.0,
+                    output: 5.0,
+                    read_most: 0.1,
+                },
                 budget: None,
             }),
         })

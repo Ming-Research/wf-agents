@@ -215,6 +215,7 @@ impl program::Program for Claude {
             written_short: 1.25,
             written_long: 2.0,
             output: 5.0,
+            read_most: 0.1,
         }
     }
 }
@@ -228,6 +229,15 @@ mod tests {
         assert_eq!(host(None), "api.anthropic.com:443");
         assert_eq!(host(Some("https://proxy.example:8443/v1")), "proxy.example:8443");
         assert_eq!(host(Some("http://gateway.example")), "gateway.example:443");
+    }
+
+    // A model run with its larger context window is the model, by its prices and its history: the name is read
+    // without what the command line writes after it. Moved from the driver, which names no program's models.
+    #[test]
+    fn a_models_name_is_read_without_its_context_window() {
+        use program::Program as _;
+        assert_eq!(Claude.model_of("claude-opus-5-5[1m]"), "claude-opus-5-5");
+        assert_eq!(Claude.model_of("claude-next-9"), "claude-next-9");
     }
 
     #[test]
