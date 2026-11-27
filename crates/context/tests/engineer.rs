@@ -1109,6 +1109,42 @@ fn the_page_shows_the_rules_of_a_return_for_a_cell_held_to_any() {
     assert_eq!(of("I1"), None);
 }
 
+// A value of a choice that stands with nothing beside it (`with_nothing_but` naming no block) is told so, in the words
+// of `alone`: no flow beside the engine's has one, so the engineer's flow is compiled with `deep_needed` at `yes`
+// standing with nothing, and R1 is told that line in place of the one naming `found`.
+#[test]
+fn a_value_that_stands_with_nothing_beside_it_is_told_so() {
+    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let mut source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
+    let file = (source.files.get_mut("blocks/plan/deep_needed.toml")).expect("the choice's own file");
+    let declared = r#"with_nothing_but = { yes = ["found"] }"#;
+    assert!(file.contains(declared), "{file}");
+    *file = file.replace(declared, "with_nothing_but = { yes = [] }");
+    let flow = support::compiled_as("engineer", &source);
+    let (place, research) = (flow.cells.iter().enumerate())
+        .find(|(_, c)| c.id.as_str() == "R1")
+        .expect("the research");
+    let rules = flow.return_rules(place);
+    assert_eq!(
+        rules.nothing_but[&BlockId::from("deep_needed")]["yes"],
+        Vec::<BlockId>::new()
+    );
+    let settings = flow::system::Settings::default();
+    let plain = context::Situation::default();
+    let sent = context::message(&flow, &beside, research, &plain, context::Values::Slots(&settings));
+    let part = (sent.iter().find(|s| s.part == flow::agents::Part::HandsIn.name())).expect("the rules are told");
+    let text = context::text::as_written(&part.pieces);
+    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
+    assert_eq!(
+        lines,
+        [
+            R1_HOLDS[0],
+            "- With `deep_needed` `yes`, the return holds nothing else."
+        ],
+        "{text}"
+    );
+}
+
 // What every round of every cell of every flow beside the engine's is told of what its return holds is the list the
 // engine checks its return by, rule for rule ([`flow::Compiled::return_rules`]): a line for each block the cell must
 // hand in every time, for each value of a choice that stands with nothing but some blocks, and for each verdict, and

@@ -272,8 +272,14 @@ pub fn flows() -> Vec<Compiled> {
 /// The flow of this directory of the repository's, compiled against what the engine has for it, as `wf-agents`
 /// compiles it.
 pub fn defined(name: &str) -> Compiled {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
     let source = flow::read(&root().join(name)).unwrap_or_else(|e| panic!("the flow {name} is read: {e}"));
+    compiled_as(name, &source)
+}
+
+/// The flow of these files, named so, compiled against what the engine has for the repository's flows, as `wf-agents`
+/// compiles them.
+pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
+    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = Has {
         sources: names(&[
@@ -293,7 +299,7 @@ pub fn defined(name: &str) -> Compiled {
         tools: names(&["query", "run_tests"]),
         system: flow::system::reserved(&beside).into_iter().collect(),
     };
-    flow::compile(&source, &has).unwrap_or_else(|e| panic!("the flow {name} compiles: {e:?}"))
+    flow::compile(source, &has).unwrap_or_else(|e| panic!("the flow {name} compiles: {e:?}"))
 }
 
 /// A work of the engineer's flow, taken in the way the carrier takes it: main taken in as runs of the cells that take
