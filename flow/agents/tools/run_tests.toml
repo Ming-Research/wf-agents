@@ -14,7 +14,7 @@ words = '''
 words_local = '''
 `run_tests`: runs the project's check command on your worktree as it is, including what is not committed. Ask as
   `{"tests": [...], "checks": [...]}`; the whole command runs, whatever you name.
-  Add `"lock": true` to have the engine run the project's lock commands on your last commit and commit what they change, before the command runs.'''
+  Add `"lock": true` to have the engine update the lock files on your last commit first.'''
 
 # What a request that cannot be read as that shape is told, nothing having been run: `{error}` what the reading said.
 unread = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` where the project declares measurements and `\"publish\": true` to leave the commit on GitHub and `\"lock\": true` for the project's lock files; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
