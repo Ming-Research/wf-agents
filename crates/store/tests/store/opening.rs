@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 67);
+    assert_eq!(tables.len(), 68);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -784,11 +784,13 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         .collect();
     continuing_nothing.sort();
     assert_eq!(after["items"], continuing_nothing);
-    // Each try's row is carried whole, what it held as its account its directory, and its account none.
+    // Each try's row is carried whole, what it held as its account its directory, its account none, and its program
+    // the one every try ran on before tries recorded their program.
     let mut moved: Vec<Vec<String>> = (before["ran"].iter())
         .map(|row| {
             let mut row = row.clone();
             row.push("Null".to_string());
+            row.push("Text(\"claude\")".to_string());
             row
         })
         .collect();
