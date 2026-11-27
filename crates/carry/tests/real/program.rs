@@ -457,22 +457,31 @@ printf '{{"return":{{"reply":{{"outcome":{{"dealt_with":[%s],"meaning_unchanged"
 /// compacts and keeps a session warm.
 fn stand_in() -> Real {
     let mut real = Real::open(On::Trial, Fake::default(), None, "true");
-    std::fs::create_dir_all(calls(&real)).expect("the directory of the calls is made");
-    let command = script(real.calls_dir().parent().expect("the test's directory"), &calls(&real));
+    beside_claude(&mut real);
+    real.settings.agents.program = NAME.to_string();
+    real.restart();
+    real
+}
+
+/// Registers the stand-in beside Claude's command line, as the binary registers its own, and gives it a table in the
+/// settings naming the script, a model of each level, and where it compacts and keeps a session warm; the program in
+/// use is left as it is, and the loop is not started again. Gives the script's command.
+fn beside_claude(real: &mut Real) -> String {
+    std::fs::create_dir_all(calls(real)).expect("the directory of the calls is made");
+    let command = script(real.calls_dir().parent().expect("the test's directory"), &calls(real));
+    let command = command.display().to_string();
     let table = carry::settings::Program {
-        command: command.display().to_string(),
+        command: command.clone(),
         models: [("1", "small"), ("2", "large")]
             .map(|(level, model)| (level.to_string(), model.to_string()))
             .into(),
         compact_at: 50_000,
         warm_minutes: 5,
     };
-    real.settings.agents.program = NAME.to_string();
     real.settings.agents.programs.insert(NAME.to_string(), table);
     real.programs =
         carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(StandIn)], claude::NAME).expect("two programs");
-    real.restart();
-    real
+    command
 }
 
 /// What the program was given at its start of this number, the first being one.
@@ -777,4 +786,107 @@ async fn the_command_that_makes_an_accounts_token_is_the_program_in_uses() {
         carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(StandIn)], claude::NAME).expect("two programs");
     let carriers = carry::carriers(settings, programs, dir.path(), beside(), &[]).expect("the carriers are made");
     assert_eq!(carriers.tokens.making(), "/the/stand-in make-token");
+}
+
+// The owner takes another program into use while a work goes on (the Settings view writes `agents.program`, and the
+// engine reads it as it starts). A session holds what its own program kept of it, under that program's id, which no
+// other program can go on in: the stand-in knows only the sessions it named itself, as a second program such as Codex
+// knows nothing of a session of Claude's command line (#447, section 5). So the line's next round, under the stand-in,
+// begins a new session, recorded as begun for the change of program (`Why::Program`), and is not handed the id of the
+// session Claude's command line ran; a fork of that session is refused, saying which program made it. And every agent
+// is refused the command of each agents' program the installation names, not only the one in use, so that no round
+// starts a program where nothing counts it (decision heavy-commands-are-the-projects, `flow/agents/refused.toml`): the
+// plan's round under Claude's command line is refused the stand-in, and the build's round under the stand-in is refused
+// Claude's command line. Fails where a line goes on under the new program in the old program's session, or a round is
+// refused only the program in use. Three rounds and a fork: a few seconds.
+#[tokio::test]
+async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_taken_into_use_and_each_is_refused_both() {
+    let fake = Fake {
+        question_first: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Trial, fake, None, "true");
+    let stand_in = beside_claude(&mut real);
+    real.restart();
+    let claude_command = real.settings.agents.programs[claude::NAME].command.clone();
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    // The plan, and the build's first round, which asks the owner, run under Claude's command line.
+    real.until(|real| real.waited_question(work).is_some()).await;
+    let plan_call = (real.calls().into_iter())
+        .find(|call| call.of("Plan"))
+        .expect("the plan ran under Claude's command line");
+    let refused = format!("Bash({stand_in} *)");
+    assert!(
+        plan_call.args.iter().any(|arg| arg.contains(&refused)),
+        "the round is not refused the stand-in: {:?}",
+        plan_call.args
+    );
+    // The owner takes the stand-in into use, and the engine starts again with it.
+    real.settings.agents.program = NAME.to_string();
+    real.restart();
+    real.answer(work);
+    let_on_until_finished(&mut real, work, "build").await;
+    let build = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Build"));
+    let given = Given::of(&real, build);
+    assert_eq!(given.after("--resume"), None, "{:?}", given.args);
+    let denied = given.all("--deny");
+    assert!(denied.contains(&claude_command.as_str()), "{denied:?}");
+    assert!(denied.contains(&stand_in.as_str()), "{denied:?}");
+    let kept = real.work(work);
+    let anew: Vec<&work::Why> = (kept.sessions.iter())
+        .filter(|s| s.line == "engineer")
+        .map(|s| &s.why)
+        .collect();
+    assert!(
+        anew.contains(&&work::Why::Program {
+            was: claude::NAME.to_string()
+        }),
+        "{anew:?}"
+    );
+    // Each try records the program it ran with: the build's first round Claude's, its second the stand-in's, which
+    // said the session it began.
+    let build_run = real.run_of(work, "build");
+    let programs: Vec<(usize, &str)> = (kept.ran.iter())
+        .filter(|ran| ran.run == build_run)
+        .map(|ran| (ran.round, ran.on.program.as_str()))
+        .collect();
+    assert_eq!(programs, [(1, claude::NAME), (2, NAME)]);
+    let said = (kept.said_sessions.iter().rev())
+        .find(|said| said.run == build_run)
+        .map(|said| said.id.clone());
+    assert_eq!(said, Some(format!("stand-in-{build}")));
+    // A fork of the plan's round, in the session Claude's command line made, is refused, saying so.
+    let carriers = carry::carriers_keeping(
+        real.settings.clone(),
+        real.programs.clone(),
+        &real.data,
+        beside(),
+        std::slice::from_ref(&real.flow),
+        real.tokens.clone(),
+    )
+    .expect("the carriers are made");
+    let fork = {
+        let driver = real.service.driver();
+        let kept = driver.work(work).expect("the work");
+        service::Fork {
+            work,
+            outline: Arc::new(kept.on.outline().expect("the version the work is on is kept").clone()),
+            item: kept.item.clone(),
+            kept: Arc::new(kept.work.clone()),
+            run: real.run_of(work, "plan"),
+            round: 1,
+            question: "Why the plan?".to_string(),
+            ended: false,
+            accounts: driver.accounts().clone(),
+            limits: driver.limits(),
+        }
+    };
+    let refused = carriers.agents.fork(fork).await.expect_err("refused");
+    assert!(
+        refused.why.contains("made by the agents' program claude"),
+        "{}",
+        refused.why
+    );
+    assert!(starts_with(&real, "--fork").is_empty(), "a refused fork runs nothing");
 }
