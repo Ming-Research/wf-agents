@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 66);
+    assert_eq!(tables.len(), 67);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -452,14 +452,14 @@ fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migra
 }
 
 #[test]
-fn a_file_of_version_37_keeps_its_observations_none_of_them_the_engines_as_it_is_migrated() {
+fn a_file_of_version_38_keeps_its_observations_none_of_them_the_engines_as_it_is_migrated() {
     let mut d = Driver::new();
     d.wrote("request", Outsider::Person, None);
     d.end(Came {
         said: super::observations::observing(&["Kept before."]),
         ..hands_in(&[("text", None)])
     });
-    let (old, new) = kept_in(37, &d.work);
+    let (old, new) = kept_in(38, &d.work);
     old.open();
     assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
     assert_eq!(
