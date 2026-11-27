@@ -104,3 +104,18 @@ time", was told long before in the session; (G2) R1's task, where the answer is 
 
 One round, two forks that answered: this bears out G1 for that round and shows the drafted part read as meant there;
 it measures no rate.
+
+## The size of R1's list and of its rules, 2026-11-27
+
+Counted on 2026-11-27 in the message of a round of R1 of W374 (run 104, round 1), as the engine stored it in the
+work's rounds directory (`104-1.message.md`): the characters from the line `## What this cell returns` to the line
+before `## Your task`, without the blank lines at the end. The rules part is the one the change of item #374 builds for
+R1 from `[hands_in]` of `flow/agents/return/return.toml`: the heading, its two lines and the sentence after them.
+
+| What R1 is sent | Characters |
+| --- | --- |
+| The list of its blocks, with the words of each (once a session) | 4,615 |
+| The rules of what its return holds (every round) | 235 |
+
+So sending the whole list every round would send about 4,400 characters more each round than sending the rules alone.
+The question to the owner gave the list as about 2,600 characters, an estimate; this count replaces it.
