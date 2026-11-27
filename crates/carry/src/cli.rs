@@ -832,8 +832,15 @@ mod tests {
     const STREAM: &str = include_str!("../tests/fixtures/stream.jsonl");
 
     fn agents() -> Agents {
-        Agents {
+        let program = crate::settings::Program {
             command: "claude".to_string(),
+            models: Default::default(),
+            compact_at: 500_000,
+            warm_minutes: 55,
+        };
+        Agents {
+            program: "claude".to_string(),
+            programs: [("claude".to_string(), program)].into(),
             levels: Default::default(),
             highest_level: None,
             slots: 2,

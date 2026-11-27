@@ -346,6 +346,10 @@ mod tests {
     }
 
     /// What the stream says of a round whose command line said it began, and printed nothing more.
+    fn began() -> Fields {
+        said(&[serde_json::json!({ "type": "system", "subtype": "init", "claude_code_version": "2.1.323" })])
+    }
+
     /// What the stream's lines say, read one after the other.
     fn said(lines: &[Value]) -> Fields {
         let mut reader = claude().reader();

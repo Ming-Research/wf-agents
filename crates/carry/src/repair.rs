@@ -490,7 +490,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let mut store = Store::open(data.path().join(store::FILE)).unwrap();
         std::fs::write(data.path().join("backups"), "not a directory").unwrap();
-        let why = repair(data.path(), &mut store, 10).unwrap_err();
+        let why = repair(data.path(), &mut store, 10, &programs()).unwrap_err();
         assert!(
             why.starts_with("the copy of the database before the repair could not be taken"),
             "{why}"

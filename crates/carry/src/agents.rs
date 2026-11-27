@@ -139,7 +139,7 @@ use crate::cli::{self, Calls, Compacted, InSession, Words};
 use crate::commit_lines::{self, Whose};
 use crate::guard::{Crossing, Guard};
 use crate::held::{Failing, Held, Stop};
-use crate::permissions::{self, Permissions};
+use crate::permissions::{self, Permissions, Told};
 use crate::process::{self, Ran};
 use crate::settings::{Project, Settings};
 use crate::{account, acts, branch, failure, git, kept, protected, returns, session, system, tests_only, tools};
@@ -2884,7 +2884,7 @@ mod tests {
             keep_told(&base, n, &at, said).await.unwrap();
         }
         assert_eq!(attempt(&base).await.0, 5, "each try is counted");
-        let read = kept::told(dir.path(), work, run, number, &Default::default()).unwrap();
+        let read = kept::told(dir.path(), work, run, number, &Default::default(), &programs()).unwrap();
         let messages: Vec<&str> = read.tries.iter().map(|t| t.message.as_str()).collect();
         assert_eq!(messages, told);
         #[cfg(unix)]

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flow::{CellSpec, Compiled, Has};
 
 use super::*;
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, Told};
 
 /// The directory that holds the repository's flows.
 fn root() -> PathBuf {
