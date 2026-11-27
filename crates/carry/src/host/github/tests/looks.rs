@@ -190,7 +190,11 @@ async fn a_run_is_looked_at_often_only_from_half_the_time_its_workflow_usually_t
         hub.github().finish_runs();
         (early, late)
     };
-    let (said, (early, late)) = tokio::join!(hub.host.run_tests(&branch, &asked, call, &mut stop), watching);
+    let repository = tokio::sync::Mutex::new(());
+    let (said, (early, late)) = tokio::join!(
+        hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
+        watching
+    );
     let said = said.unwrap().expect("nothing stopped it");
     assert!(said.contains("1 of the 1"), "{said}");
     assert!(
