@@ -3493,7 +3493,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "a program".to_string(),
+            program: "claude".to_string(),
             model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
