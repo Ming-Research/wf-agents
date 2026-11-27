@@ -13,7 +13,7 @@
 //! ([`given`]).
 
 mod conflict;
-mod lock;
+pub(crate) mod lock;
 mod query;
 
 use std::collections::BTreeMap;
@@ -535,7 +535,7 @@ fn value_character(c: char) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
@@ -924,7 +924,7 @@ mod tests {
     }
 
     /// A call of `run_tests` of the work, as the loop makes it.
-    fn run_tests_call() -> ToolCall {
+    pub(crate) fn run_tests_call() -> ToolCall {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow");
         let has = flow::Has {
             sources: ["tree", "main"].map(str::to_string).into(),
@@ -1499,6 +1499,74 @@ mod tests {
             flow.cells[0].tests_only = tests;
             call.flow = Arc::new(flow);
             assert!(!may_change(&call), "reads_only {reads}, tests_only {tests}");
+        }
+    }
+
+    /// A call of `run_tests` with this input, made by the run of a cell the work's records say it started, a cell
+    /// whose agents only read where `reads_only`, only change the project's tests where `tests_only`, and else may
+    /// change the work's branch.
+    pub(crate) fn lock_call(input: &str, reads_only: bool, tests_only: bool) -> ToolCall {
+        let mut call = run_tests_call();
+        call.input = input.to_string();
+        let mut flow = (*call.flow).clone();
+        flow.cells[0].reads_only = reads_only;
+        flow.cells[0].tests_only = tests_only;
+        let mut work = work::Work::default();
+        work.records.started.push(decide::records::Started {
+            run: call.run,
+            cell: flow.cells[0].id.clone(),
+            at: decide::Seq(1),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        call.flow = Arc::new(flow);
+        call.kept = Arc::new(work);
+        call
+    }
+
+    // Asked through the tools, as the loop asks, a request for the lock files is the cell's whose run made the call: a
+    // cell whose agents only read, or only change the tests, is refused it and nothing runs, and one that may change
+    // the branch has the lock files made. The tools read the cell from the work's records and the flow themselves.
+    #[tokio::test]
+    async fn a_request_for_the_lock_files_is_refused_through_the_tools_to_a_cell_that_may_not_change_the_branch() {
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let writing = flow::agents::Lock {
+            command: "echo one > a.lock".to_string(),
+            files: vec!["a.lock".to_string()],
+        };
+        let tools = Tools::new(
+            Fake::new("main").runs("The tests passed."),
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Querying::new(Limits::FIXED, None, &repo.data, ""),
+            said(),
+        )
+        .locking(Locking {
+            entries: vec![writing],
+            ..Locking::none()
+        });
+        let file = repo.place(WORK).dir.join("a.lock");
+        for (reads_only, tests_only, may_change) in [(true, false, false), (false, true, false), (false, false, true)] {
+            let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+            let call = lock_call(r#"{"lock": true}"#, reads_only, tests_only);
+            tools.call(call, CallReply::new(WORK, CallId(2), to));
+            let Some(service::Message::Happened {
+                event: engine::Event::Done { result, .. },
+                ..
+            }) = came.recv().await
+            else {
+                panic!("the call is answered");
+            };
+            let what = format!("reads_only {reads_only}, tests_only {tests_only}");
+            match may_change {
+                false => assert_eq!(result, "LOCK-NOT-ITS-TO-CHANGE", "{what}"),
+                true => assert!(result.starts_with("LOCK-STANDING "), "{what}: {result}"),
+            }
+            assert_eq!(file.exists(), may_change, "{what}: the command ran only where it may");
         }
     }
 }

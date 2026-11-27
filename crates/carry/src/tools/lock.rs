@@ -21,7 +21,7 @@ use crate::git::{self, With};
 use crate::held::Stop;
 use crate::host::{Asking, Branch, Failed, Named};
 use crate::process::{self, Ran};
-use crate::settings::Project;
+use crate::settings::{Project, Settings};
 
 /// What a project's request for the lock files runs, and with what: its commands, the variables they are given, and the
 /// lock of the repository the acts hold.
@@ -48,11 +48,32 @@ impl Locking {
             repository: Arc::new(Mutex::new(())),
         }
     }
+
+    /// What a project's declaration, the files beside the flows and the installation's settings give a request for the
+    /// lock files to run: the declaration's `[[lock]]` entries, the variables its `[environment]` names and then those
+    /// every agent's program has (`refused.toml`), and the names of the engine's variables the installation keeps for
+    /// the agents. It holds a lock of its own, which [`Locking::holding`] takes the place of.
+    pub fn of(declaration: &flow::agents::Declaration, beside: &flow::agents::Agents, settings: &Settings) -> Locking {
+        Locking {
+            entries: declaration.lock.clone(),
+            given: (declaration.environment.iter())
+                .chain(beside.refused.environment.iter())
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+            named: settings.agents.env.clone(),
+            repository: Arc::new(Mutex::new(())),
+        }
+    }
+
+    /// The same commands, making and taking away their checkout holding this lock of the repository.
+    pub fn holding(self, repository: Arc<Mutex<()>>) -> Locking {
+        Locking { repository, ..self }
+    }
 }
 
 /// What came of a request for the lock files.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Updated {
+pub(crate) enum Updated {
     /// It ended at once, nothing changed, in these words: a refusal, or a command that failed.
     Said(String),
     /// The lock files are as the commands leave them at the work's head, said in these words, which the rest of the
@@ -64,7 +85,7 @@ pub(super) enum Updated {
 
 /// What a request for the lock files is run with: the project and its commit words, the work's branch, the words of the
 /// tool, whether the asking cell may change the branch and the call that asks.
-pub(super) struct Update<'a> {
+pub(crate) struct Update<'a> {
     pub project: &'a Project,
     pub branch: &'a Branch<'a>,
     pub words: &'a LockWords,
@@ -74,7 +95,7 @@ pub(super) struct Update<'a> {
 
 /// Runs the lock commands for the request and commits the files they change, or says why it did not. An `Err` is a
 /// fault of the engine's own acts, which the agent is told as of a check that could not be run.
-pub(super) async fn update(
+pub(crate) async fn update(
     locking: &Locking,
     request: &Update<'_>,
     named: &Named,
