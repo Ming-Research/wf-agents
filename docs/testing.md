@@ -81,7 +81,9 @@ of each part.
 
 6. **The edge with the outside.** The carriers are run against what the engine does not control: git, in a
    repository made for each test; a stand-in for the agents' command line that keeps what it was given and prints a
-   return in its form; what that command line really printed, kept as it printed it; and the project's workflow
+   return in its form; a second agents' program of the tests' own, unlike Claude Code's in every way the interface of
+   `crates/program` lets a program be, so that a path that goes around the interface fails; what that command line
+   really printed, kept as it printed it; and the project's workflow
    files, as the engine relies on them. This layer is the one to catch a wrong belief about an outside program: the
    form of its output, what git does, a workflow's jobs and results. Such a fault gets a test with the program itself
    where CI can run it, and otherwise with what the program really printed, never with an imitation written from the
