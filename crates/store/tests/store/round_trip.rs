@@ -120,6 +120,7 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     // A run is abandoned only as its cell is skipped, a round is stopped, or the work is cancelled: here once.
     assert!(!r.abandoned.is_empty(), "no run abandoned: {:?}", r.abandoned);
     assert_eq!(r.let_go.len(), 1);
+    assert_eq!(r.owner_reads.len(), 1, "the owner's read of the text");
     // The last pause is the reopen's: a work reopened is paused until it is let on.
     assert_eq!(
         r.pauses.iter().map(|p| p.paused).collect::<Vec<_>>(),
@@ -321,6 +322,8 @@ fn runs_of_the_new_form_load_back_with_what_they_dealt_with_what_was_put_in_and_
     assert_eq!(mattering, ["Integer(1)", "Integer(0)"]);
     assert_eq!(rows["put_in"].len(), 1);
     assert_eq!(rows["hurried"].len(), 1);
+    assert_eq!(rows["held"].len(), 1, "the call held until a wait of the engine's");
+    assert_eq!(d.work.records.held[0].obstacle, decide::Obstacle::Limit);
     // Each try that was filled, the round tried twice among them.
     assert_eq!(rows["filled"].len(), 5);
     assert!(new.filled.iter().any(|f| f.attempt == 2));
@@ -359,6 +362,93 @@ fn a_reason_a_return_was_sent_back_for_that_was_kept_under_its_earlier_name_load
     assert_eq!(loaded.given.get(&(run, round)), Some(&now));
 }
 
+// A reason a return was sent back for was kept before it named the blocks it is about: a work kept before reads it
+// as it was, naming none, and one kept with them reads back as written (records are only added to, so those of before
+// are read all the same).
+#[test]
+fn a_reason_kept_before_it_named_its_blocks_reads_back_naming_none_and_one_kept_with_them_as_written() {
+    use decide::run::Unmet;
+    let entry: Unmet = serde_json::from_str(r#"{"NotAnEntry":{"line":"principle x"}}"#).expect("a reason kept before");
+    assert_eq!(
+        entry,
+        Unmet::NotAnEntry {
+            block: None,
+            line: "principle x".to_string(),
+        }
+    );
+    let tree: Unmet = serde_json::from_str(r#"{"TreeUnchanged":{"name":"which"}}"#).expect("a reason kept before");
+    assert_eq!(
+        tree,
+        Unmet::TreeUnchanged {
+            name: "which".to_string(),
+            blocks: Vec::new(),
+        }
+    );
+    let named = Unmet::NotAnEntry {
+        block: Some("tree_entries".into()),
+        line: "principle x".to_string(),
+    };
+    let kept = serde_json::to_string(&named).expect("it is JSON");
+    assert_eq!(serde_json::from_str::<Unmet>(&kept).expect("it reads"), named);
+}
+
+// A failed round that the host only kept from running for now is kept with what kept it and when it may be asked again,
+// beside its kind, which stays a plain word in the file; one kept before it said so has none and reads back as it was
+// (records are only added to, so those of before are read all the same).
+#[test]
+fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_reads_back_with_none() {
+    use decide::run::Failure;
+    use decide::{Hindrance, Obstacle, Retry};
+    let kept = Hindrance {
+        obstacle: Obstacle::Limit,
+        retry: Some(Retry::In(3600)),
+    };
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    let spent = d.spent();
+    // The work is saved after the event and must load back as it is, with the hindrance.
+    d.on(Event::Failed {
+        run,
+        why: "HTTP 429: rate limit".to_string(),
+        failure: Failure::Held,
+        resets: None,
+        hindrance: Some(kept),
+        spent,
+    });
+    d.answer();
+    assert!(
+        d.work.back.values().any(|b| matches!(
+            b,
+            Back::Failed { failure: Failure::Held, hindrance: Some(h), .. } if *h == kept
+        )),
+        "the round kept from running keeps what kept it"
+    );
+    // In the file, the kind stays a word that a query reads as one, and the hindrance has its own field.
+    let rows = dump(&d.saving.as_ref().expect("the work is saved").db.path);
+    let held: Vec<&String> = rows["back"]
+        .iter()
+        .flatten()
+        .filter(|v| v.contains("\\\"held\\\""))
+        .collect();
+    assert_eq!(held.len(), 1, "{:?}", rows["back"]);
+    assert!(held[0].contains("\\\"hindrance\\\""), "{}", held[0]);
+    // A round that failed before the field was kept reads with none, and one with none is kept as it was.
+    let old = r#"{"Failed":{"why":"it failed","failure":"passing","resets":null}}"#;
+    let read: Back = serde_json::from_str(old).expect("a return kept before reads");
+    assert_eq!(
+        read,
+        Back::Failed {
+            why: "it failed".to_string(),
+            failure: Failure::Passing,
+            resets: None,
+            hindrance: None,
+        }
+    );
+    let text = serde_json::to_string(&read).expect("it is JSON");
+    assert!(!text.contains("hindrance"), "{text}");
+}
+
 // A cause recorded before the version the cell last worked from was recorded in it has none and reads back as it was
 // kept; one recorded with it reads back as written (records are only added to, so those of before are read all the
 // same).
@@ -384,4 +474,49 @@ fn a_cause_kept_without_the_version_worked_from_reads_back_with_none_and_one_kep
     };
     let text = serde_json::to_string(&new).expect("it is JSON");
     assert_eq!(serde_json::from_str::<Cause>(&text).expect("it reads back"), new);
+}
+
+// A call of run_tests whose tests the fast workflow's budget kept from their end loads back as it was kept, with its
+// budget and each test in the order the request named them, what the budget did to it and its time where it has one.
+#[test]
+fn a_call_short_of_time_loads_back_with_its_budget_and_each_test_in_the_order_named() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let call = (d.end(Came::asks(vec![tool("a")])).into_iter())
+        .find_map(|e| match e {
+            Effect::Call {
+                call,
+                what: engine::Call::Asked(_),
+                ..
+            } => Some(call),
+            _ => None,
+        })
+        .expect("the tool is to be called");
+    let short = |name: &str, how: work::ShortHow, millis: Option<u64>| work::Short {
+        name: name.to_string(),
+        how,
+        millis,
+    };
+    // The driver saves the work and loads it back after the event, and compares the two.
+    d.on(Event::ShortOfTime {
+        call,
+        budget: 600,
+        tests: vec![
+            short("zeta", work::ShortHow::Stopped, Some(598_500)),
+            short("alpha", work::ShortHow::NotStarted, None),
+        ],
+    });
+    d.on(Event::ShortOfTime {
+        call,
+        budget: 600,
+        tests: vec![short("never kept", work::ShortHow::Refused, None)],
+    });
+    let kept = &d.work.short_of_time;
+    assert_eq!(kept.len(), 1, "kept once for the call");
+    let tests: Vec<(&str, work::ShortHow)> = kept[0].tests.iter().map(|t| (t.name.as_str(), t.how)).collect();
+    assert_eq!(
+        tests,
+        [("zeta", work::ShortHow::Stopped), ("alpha", work::ShortHow::NotStarted)],
+        "in the order named"
+    );
 }

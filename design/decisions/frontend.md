@@ -8,8 +8,9 @@ The bar's tabs are Console, Works, Flow, Observations, System and Settings, in t
 - replaced: Eight tabs, with Messages first, the architect second and Items among them, was on main; the owner changed it, because the console is the centre of the page, and the observations, the system and the settings each need a view.
 
 ### decision the-console-tab-counts-as-the-cards-do
-Beside Console the bar shows, as a card's tags stand, the orange count of the questions the owner may answer ahead and, right of it, the red count of what waits; each only above nought.
+Beside Console the bar shows, as a card's tags do, replies not read in the accent, questions to answer ahead in orange, and in red what waits, the engine's pause of all works too; each above nought.
 - replaced: The red count alone beside Console was on main; the owner changed it, because an item's card showed an orange count that nothing beside Console said, and the bar and the cards should agree.
+- replaced: Counting the replies the owner had not read nowhere, with only the orange and the red counts beside Console, was on main; the owner changed it, because the owner wanted them counted on the cards and beside Console in the page's accent, shaped as the red and the orange are.
 
 ### decision what-stands-at-the-bars-right
 The right end of the bar shows the engine's state, Pause all or Start all with no confirmation, the switch that keeps waiting sessions warm, the slots in use, and the light and dark switch.
@@ -26,16 +27,29 @@ A work the engine halted is marked in the red of a fault, and a work the owner p
 - replaced: One word, stopped, for every halt was on main; the owner changed it, because a pause is someone's choice and the list's filters called it paused, while red says there is a problem to look at.
 - replaced: The same dot for a pause of all works, whether the engine or the owner made it, was on main; the owner changed it, because a pause the engine made by itself, not one he made, should show at least some red.
 
+### decision a-state-the-engine-cannot-work-out-is-red-and-says-broken
+A work whose state the engine cannot work out is marked in the red of a fault, its state word is Broken, and the engine's own words of why follow the word.
+- rejected: an agent proposed the word Unreadable; the owner rejected it, because the engine already names this state Broken, and one thing has one name everywhere (principle one-name-one-meaning).
+
 ### decision the-owners-pause-stands-beside-the-state
-In the list of works and the System view, Paused stands beside a work's state while the owner's pause holds it and the state says something else; the engine's pause is the state itself.
+In the list and the System view, Paused stands beside a work's state while the owner's pause holds it and the state is not a pause's own (Paused, Not started); the engine's pause is the state itself.
 - replaced: One place saying a work was paused and another that it waited for the owner was on main; the owner changed it, because he could not tell which of the two stopped the work.
+
+### decision a-paused-work-with-no-round-is-not-started
+A work that is paused and has begun no round has the state Not started, which the engine says in its pause; every view says it, and the console draws it as the plain card of an item with no work.
+- rejected: an agent proposed the word Paused for both and only the console's card of a work that never ran in the light grey; the owner rejected it, because the page would decide itself whether a work had run, and the other views would still say one word for both.
 
 ### decision red-is-the-one-colour-of-a-stop
 Red is the only colour of a stop: a work that waits for the owner and a work halted by a fault are red in every view.
 - replaced: Orange for what waits for the owner on the Works page and in the bar, but red on the console, was on main; the owner changed it, because one meaning has one colour, and he had chosen red for every stop.
 
+### decision a-wait-for-a-slot-is-drawn-as-nothing-having-run
+The time bar draws a wait for a slot in the colour of nothing having run, saying on pointing at it that it is a wait for a slot; the legend has no entry for it.
+- rejected: an agent proposed a colour of its own for it, listed in the legend; the owner rejected it, because no colour is left that does not clash with a state's: teal is the turn's, and violet was refused for the accent.
+- rejected: an agent proposed the turn's teal for it, the two told apart on pointing; the owner rejected it, because a glance could not tell a wait for a slot from a wait for the turn, which was to be told at a glance.
+
 ### decision a-call-waited-for-is-no-run
-Wherever the page shows the state of a work waiting for the results of tools the engine runs, it says in a call's yellow that it waits for each tool, where it runs and how long, never that it runs.
+Wherever the page shows a work waiting for tools' results, it says in a call's yellow that it waits for each tool, where it runs and how long, never that it runs; a held call, until when and why.
 - rejected: an agent proposed a separate mark for the tool, after the cell that asked for it; the owner rejected it, because every call that takes time should keep the motion on the card: its cell's mark turned yellow and still blinking.
 - rejected: an agent proposed a cell in the flow for each tool, as the old system had; the owner rejected it, because cells for tools do not fit the flow's new model.
 - replaced: Different words for such a work in each place, finished in one, a call under way in another and running in a third, was on main; the owner changed it, because every place should show the same thing.
@@ -46,6 +60,10 @@ One set of marks shows how a run ended or how it stands now, filled for a run th
 - replaced: Nine marks, among them blue, red and light-blue hollow frames, was on main; the owner changed it, because so many shapes could not be remembered.
 - replaced: Separate marks in the history, a dash for a run that handed in nothing new and a mark for a run given up, was on main; the owner changed it, because what means one thing is drawn the same way everywhere, and the strip's dash already meant skipped.
 - replaced: Two different strips, one on the console's card and one in the window, where the window's neither blinked nor marked a stop red, was on main; the owner changed it, because the same kind of thing is drawn from the same parts.
+
+### decision a-round-to-be-given-again-is-said-in-words-where-a-pause-holds-it
+A run whose next round is its last again, failed or sent back, has the failed mark whatever holds it; where a pause does, the Step and the card say so in words, with no mark of its own.
+- rejected: an agent proposed a mark of its own for a round a pause holds back, beside the words; the owner rejected it, because marks are not added: the state line already says Paused and the cell (decision one-set-of-marks-for-how-a-run-stands).
 
 ### decision a-level-looks-as-the-level-it-runs-at
 A card, under its number, and the item's window write the level a cell really runs at as `L2`, or `L2+1` where it runs above its item's, in the look of that level: muted, text, accent, accent in bold.
@@ -111,6 +129,15 @@ Tags, buttons, inputs and the console's cards have 3 px rounded corners, and pan
 - rejected: the owner proposed trying the Solid Glass style, with round panes of glass, controls shaped as pills and soft shadows; the owner rejected it, because the console and the flow are drawings, not ordinary controls, and the round corners looked bad where the cool, square look worked well.
 - rejected: an agent proposed an instrument look, with a grid of dots and square unfilled cards, or a terminal look, with a grid of lines and titles in monospace; the owner rejected it, because neither worked well when tried behind a switch next to the current look.
 
+### decision the-dialogs-take-the-pages-own-values
+The page's question before a command and the window a diagram opens larger in use the page's body size, control height, button corner and window shadow, with square corners.
+- replaced: A look of their own, with 14 px type, 32 px buttons, corners of 6 px and 12 px and a shadow of their own, was on main; the owner changed it, because it made an exception to the rules for sizes, heights and corners that other parts could copy.
+
+### decision the-style-check-lists-the-media-breakpoints
+The check of the page's styles lists the three breakpoints in `works.css` as its exceptions, each with its reason, because a media condition cannot read a named value.
+- rejected: an agent proposed that the script read the breakpoint tokens with matchMedia and give the page a class for each width, with no media condition in the styles; the owner rejected it, because the layout would depend on script and the first paint could come in the wrong width and jump.
+- rejected: an agent proposed expanding the breakpoints at build time with a `@custom-media` plugin; the owner rejected it, because it adds a build dependency and a change of the lock file, and the source would then differ from the CSS the browser reads itself.
+
 ### decision no-made-up-data-in-the-installed-page
 The page built into the program shows only the engine's data: the page's made-up data exist only on the development server and in the tests.
 - replaced: Made-up data built into the program, shown with `?mocks` or `?fixtures` in the address, was on main; the owner changed it, because the owner's program should hold no false data that one parameter could show.
@@ -126,10 +153,11 @@ A work's usage (Usage tab, round panel, System view) tells tokens sent fresh, wr
 - replaced: Tokens told as sent, read from the cache and given back, the sent counting those written to the cache with those sent fresh, was on main; the owner changed it, because a write to the cache costs more than a send fresh, an hour's twice as much, and he could not see where the money went.
 
 ### decision the-browser-tells-the-owner-what-waits
-While the page is open, a browser notification tells the owner of each work that starts waiting for him, naming its cell and why; a click opens the console at that wait's card.
+While the page is open, a browser notification tells the owner of each work that starts waiting, naming its cell and why, and of the engine's pause of all works; a click opens its card or the console.
 - rejected: an agent proposed a notification sent by a script on the machine the server runs on; the owner rejected it, because he uses the page in Chrome, and the server runs on his machine only by chance.
 - rejected: an agent proposed a push notification to the owner's phone; the owner rejected it, because the browser's notifications are enough for now.
 - rejected: an agent proposed a notification of the operating system, sent by the engine, as well as the browser's; the owner rejected it, because the browser's notifications are enough.
+- replaced: The engine's pause of all works, which it sets as it starts with works going on, left out of the notifications and of the bar's count, was on main; the owner changed it, because the engine stopped every work by itself and told the owner nothing.
 
 ### decision a-hidden-page-reads-only-the-changed-items
 While the page is hidden it reads only the changed items, at each notice, so the browser's notifications still come; it reads the rest, and the items once more, when it is seen again.

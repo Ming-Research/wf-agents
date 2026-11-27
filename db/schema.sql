@@ -40,6 +40,18 @@ CREATE TABLE depends (
     CHECK (on_item < item)
 );
 
+-- The main dependency of an item, from this time on: the dependency on it of `item`, the one the owner's page draws
+-- it whole under; or, with `item` null, none, as nothing depends on it any more. The latest row of an item says which,
+-- and a row is kept each time that changes, by the store itself as each write leaves the items (module `mains` of the
+-- crate `store`): an item some item depends on has exactly one main dependency, and an item nothing depends on none.
+-- `at` is null for a row marked as the store first kept main dependencies.
+CREATE TABLE mains (
+    n INTEGER PRIMARY KEY,
+    on_item INTEGER NOT NULL REFERENCES items (number),
+    item INTEGER REFERENCES items (number),
+    at INTEGER
+);
+
 -- An item carries a tag, which classifies it, as it is added.
 CREATE TABLE tagged (
     item INTEGER NOT NULL REFERENCES items (number),
@@ -104,16 +116,18 @@ CREATE TABLE on_flow (
 );
 
 -- What the work's time went to from its first round to its last, kept as it ended (JSON: each stretch with when it
--- began and ended, and `model`, `tools`, `owner`, `paused`, `stopping`, `items`, `turn` or `other`), and each stretch
+-- began and ended, and `model`, `tools`, `owner`, `paused`, `stopping`, `items`, `turn`, `slot` or `other`), and each stretch
 -- the work held the turn of its project to check and merge (JSON: each with `from` and `until`, in order), which the
 -- time of the project's other works that waited for the turn is read by: null for a work that kept its time before
 -- that was kept, which is read as one that never held it. A work reopened and ended again keeps it again; the latest is
--- the work's.
+-- the work's. `separated` is 1 where the stretches tell a wait for a slot (`slot`) apart from the other waits, and 0
+-- where they were kept before that was told apart, whose `other` holds such waits too.
 CREATE TABLE kept_time (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     stretches TEXT NOT NULL,
     turn TEXT,
+    separated INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at)
 );
 
@@ -177,6 +191,21 @@ CREATE TABLE done (
     call INTEGER NOT NULL,
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, call) REFERENCES called (work, call)
+);
+
+-- A call was held: the host could not carry it out for now, for the reason `obstacle` names (`limit`, GitHub's limit on its
+-- requests; `fault`, a fault of GitHub's own; `no_runner`, no machine of the project's CI taking the run asked for;
+-- `network`, a fault of the network), and the engine made the call `wait`, an engine's call of the work's run that has
+-- its result once the time it waits for has come. The call is asked for again once `wait` has its result.
+CREATE TABLE held (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    wait INTEGER NOT NULL,
+    obstacle TEXT NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, call) REFERENCES called (work, call),
+    FOREIGN KEY (work, wait) REFERENCES called (work, call)
 );
 
 -- A run finished, writing the blocks of `writes`. `dealt_with` is what its return says it has dealt with (JSON: a list
@@ -297,6 +326,19 @@ CREATE TABLE let_go (
     PRIMARY KEY (work, at)
 );
 
+-- The owner read these versions of the work's blocks, as of this place in the work's order: a place holds the versions
+-- read together, a row for each, a version named by its block and the place of the entry that wrote it, as in
+-- `contents`. The versions that have no row are the ones the owner has not read. A work kept before the engine kept
+-- what the owner read has one such place, the first after its latest entry, which holds every version it had then
+-- except each version a run wrote to a cell's words block: those are the cells' replies, and they stay unread.
+CREATE TABLE owner_read (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    block TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    PRIMARY KEY (work, at, block, version)
+);
+
 -- The work was paused (1) or let on again (0), by `pauser` (`Owner` or `Engine`), and why where it was paused with a
 -- reason: the engine always gives one, the owner where they will.
 CREATE TABLE pauses (
@@ -383,6 +425,16 @@ CREATE TABLE accounts (
     left_resets INTEGER
 );
 
+-- The slots, which bound how many rounds of agents go on at once, were set to this number at `time`, as the engine
+-- started with them or the owner changed them, `n` counting from one: the latest row says how many there are, and a
+-- time before the first has none recorded. It is the installation's, not a work's, and it is the engine's own state
+-- and no setting, so that a change takes effect at once.
+CREATE TABLE slots_set (
+    n INTEGER PRIMARY KEY,
+    slots INTEGER NOT NULL,
+    time INTEGER NOT NULL
+);
+
 -- The engine's moving to another account at the usage limit of the one in use was switched on (1) or off (0), as the
 -- owner switched it on the page, at `time`, `n` counting from one: the latest row says whether it may now, and none
 -- that it may not, which is how an installation whose owner never switched it stands. It is the installation's, not a
@@ -464,15 +516,18 @@ CREATE TABLE results (
     FOREIGN KEY (work, call) REFERENCES called (work, call)
 );
 
--- What a round of a run that ended took, the first round being one: its cost in millionths of a dollar, its tokens (the
--- tokens sent and not read from the cache, sent fresh or written to it; of them, those written to it, NULL where what
--- the round took was kept before the written ones were kept apart; those read from the cache; and those that came
--- back), the context it ended with in tokens (NULL where it is not known), and how often its session was compacted.
+-- What a round of a run that ended took, the first round being one: its cost in millionths of a dollar, whether some of
+-- its cost is not known (1 where calls of it that the agents' program reported no cost of could not be priced by any
+-- earlier report of their model, `usd_micros` holding nothing of them), its tokens (the tokens sent and not read from
+-- the cache, sent fresh or written to it; of them, those written to it, NULL where what the round took was kept before
+-- the written ones were kept apart; those read from the cache; and those that came back), the context it ended with in
+-- tokens (NULL where it is not known), and how often its session was compacted.
 CREATE TABLE spent (
     work INTEGER NOT NULL,
     run INTEGER NOT NULL,
     round INTEGER NOT NULL,
     usd_micros INTEGER NOT NULL,
+    unpriced INTEGER NOT NULL DEFAULT 0,
     uncached_tokens INTEGER NOT NULL,
     cache_written_tokens INTEGER,
     cached_tokens INTEGER NOT NULL,
@@ -559,14 +614,15 @@ CREATE TABLE left_behind (
 );
 
 -- A keep-warm ping of the session of a line, its sessions counted from none, which keeps its prompt cache while the
--- line waits: what it took, its tokens as a round's are told in `spent`, and why it failed where it did (NULL where it
--- did not), which may name paths of the machine.
+-- line waits: what it took, its cost and tokens as a round's are told in `spent`, and why it failed where it did (NULL
+-- where it did not), which may name paths of the machine.
 CREATE TABLE pinged (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     line TEXT NOT NULL,
     session INTEGER NOT NULL,
     usd_micros INTEGER NOT NULL,
+    unpriced INTEGER NOT NULL DEFAULT 0,
     uncached_tokens INTEGER NOT NULL,
     cache_written_tokens INTEGER,
     cached_tokens INTEGER NOT NULL,
@@ -578,13 +634,14 @@ CREATE TABLE pinged (
 );
 
 -- A fork of a round's session asked a question, whether it answered or not: the run and the round whose session it was
--- forked from, and what it took, its tokens as a round's are told in `spent`.
+-- forked from, and what it took, its cost and tokens as a round's are told in `spent`.
 CREATE TABLE forked (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     run INTEGER NOT NULL,
     round INTEGER NOT NULL,
     usd_micros INTEGER NOT NULL,
+    unpriced INTEGER NOT NULL DEFAULT 0,
     uncached_tokens INTEGER NOT NULL,
     cache_written_tokens INTEGER,
     cached_tokens INTEGER NOT NULL,
@@ -628,12 +685,15 @@ CREATE TABLE timed (
     PRIMARY KEY (work, at)
 );
 
--- How long each job of a run kept in `timed` took from its start to its end, in milliseconds, as the host records it.
+-- How long each job of a run kept in `timed` took from its start to its end, in milliseconds, as the host records it,
+-- and how long it waited for a runner from when the host created it to when it started (`queued_millis`, NULL where
+-- the host gave no usable time of either, and for a job kept before that was kept).
 CREATE TABLE timed_jobs (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     name TEXT NOT NULL,
     millis INTEGER NOT NULL,
+    queued_millis INTEGER,
     PRIMARY KEY (work, at, name),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
@@ -648,6 +708,35 @@ CREATE TABLE timed_tests (
     millis INTEGER NOT NULL,
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
+);
+
+-- A call of `run_tests` whose tests the budget of the project's fast workflow kept from running to their end: the
+-- engine refused it before anything ran, its tests known by the medians of their times in the project's earlier fast
+-- runs to take longer than the budget, or the run stopped a test as the budget ran out and did not start those after
+-- it. `budget` is the request's budget in whole seconds. Kept once for a call.
+CREATE TABLE short_of_time (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    budget INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, call) REFERENCES called (work, call)
+);
+
+-- Each test, the `n`th the request named counting from none, that the budget of a call kept in `short_of_time` kept
+-- from its end, by the name it was asked for by: `how` is `stopped` (the run stopped it as the budget ran out),
+-- `not_started` (the run did not start it, the budget used up) or `refused` (the engine refused the request before
+-- it ran); `millis` is how long a stopped test ran, or a refused test's median in the project's earlier fast runs,
+-- and null where neither is known.
+CREATE TABLE short_tests (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    how TEXT NOT NULL CHECK (how IN ('stopped', 'not_started', 'refused')),
+    millis INTEGER,
+    PRIMARY KEY (work, at, n),
+    FOREIGN KEY (work, at) REFERENCES short_of_time (work, at)
 );
 
 -- A thing that happened to the work was taken at `time`, and its entries begin at the place `place`.

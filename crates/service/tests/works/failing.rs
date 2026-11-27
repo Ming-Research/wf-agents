@@ -55,6 +55,7 @@ async fn a_round_that_fails_pauses_its_work_with_the_reason_and_hands_out_nothin
             why: WHY.to_string(),
             failure: decide::run::Failure::Other,
             resets: None,
+            hindrance: None,
         })
     );
     let pause = decide::pause(&kept.records).expect("the work is paused");
@@ -321,6 +322,7 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         slots: crate::SLOTS,
         tokens: Arc::new(service::KeptTokens::new()),
         calls: service::Scripted::calls(),
+        tests_given: None,
     };
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(Box::new(store), vec![trial_flow()], carriers, clock).unwrap();

@@ -19,6 +19,10 @@ Items stand in columns, one for each level from the roots at the left; each scro
 - replaced: A line across the middle, onto which an item of each column snapped, was on main; the owner changed it, because the snap still jumped, and nothing pulls a block of items away from its parent.
 - replaced: A column next to it that could glide against the column it follows, as the wants near the middle changed, was on main; the owner changed it, because the third column ran up off the screen as he dragged the second.
 
+### decision the-fold-keys-bring-the-columns-back
+Once `o` or `O` has drawn its folds, every column glides to where its links put it, as a new column is placed, after the column of the roots, which keeps its place.
+- replaced: Every column staying where it stood as `o` and `O` turned the folds was on main; the owner changed it, because cards scrolled off the screen stayed off it, and the owner had to drag each column back.
+
 ### decision the-tree-follows-what-depends-on-what
 The items form one tree by what depends on what: where one item depends on another, the other stands under it, directly or further down; nothing else shapes the tree.
 - rejected: an agent proposed giving each item a parent, besides its dependencies, for the tree to show it under; the owner rejected it, because the parent relation and the dependencies can be one, merged into the dependencies.
@@ -26,10 +30,10 @@ The items form one tree by what depends on what: where one item depends on anoth
 - replaced: A grey padlock on a card with the count of the open items it depends on was on main; the owner changed it, because everything an item waits for stands under it, so the count only said again what the tree shows.
 
 ### decision an-item-stands-in-one-place
-An item stands whole in one place, under the lowest-numbered item of its own project that depends on it; under each other item that depends on it, a shadow of it points there.
+An item stands whole under its main dependent, the item whose dependency on it the store keeps as main, where it is of its own project; under each other item that depends on it, a shadow points there.
 - rejected: an agent proposed a count, on the item, of the other items that depend on it; the owner rejected it, because a count does not say which they are.
 - rejected: an agent proposed linking the item to the others that depend on it only while the pointer is on it; the owner rejected it, because the link could not be found without pointing at the item.
-- replaced: A main dependent chosen for each item was on main; the owner changed it, because the code takes the lowest-numbered one, and a decision never runs ahead of the code.
+- replaced: An item standing under the lowest-numbered item of its own project that depends on it was on main; the owner changed it, because every item depended on has exactly one main dependency at all times, which the rebuild had lost, and the lowest number put open work under a cancelled item.
 
 ### decision an-ended-item-stands-where-it-stood
 A done or cancelled item stands under the item that depends on it, by the rule every item stands by; the tree works out no place of its own from the items' changes.
@@ -69,6 +73,10 @@ A card writes the lines its work added and removed, `+210 −40`, on its second 
 An item that delivers is not a card: it has no box and no fill, only its number and its title over a line, like a heading.
 - rejected: an agent proposed the card as it was, with a small diamond before the title; the owner rejected it, because the diamond changes the least and so stands out the least, while a heading with no frame reads plainly in light and in dark.
 
+### decision a-pause-and-a-wait-are-one-grey-and-the-card-says-which
+A card of a paused work and a card of a waiting work are the same grey, neither needing the owner; pointing at a card says the engine's state word and its cell, so that the two are told apart there.
+- rejected: an agent proposed a colour of its own for a waiting work; the owner rejected it, because a stopped work that needs no one is one meaning and so one colour (principle colour-only-for-state), and the legend, map, cards and System view would all carry it.
+
 ### decision a-card-stands-still
 No card gets a ring or moves because of its work's state: a work under way, in a round or in a call the engine runs, shows by its cell's pulse and by the lit way to its root.
 - replaced: Red rings breathing round a card that waits for the owner was on main; the owner changed it, because the red background and its glow looked bad.
@@ -90,6 +98,10 @@ Three check boxes right of the map, Open, Done and Cancelled, one under another,
 - replaced: One switch, Open or All, was on main; the owner changed it, because done or cancelled items alone could not be shown with it.
 - replaced: A place under the map was on main; the owner changed it, because the list of the projects took that place.
 
+### decision an-empty-tree-says-why
+Where the tree of the project shown draws no item, the console says beside the boxes that the project has none, or how many items the boxes hide and which boxes to tick to see them.
+- rejected: an agent proposed saying it only where the project has no item, leaving the tree blank where the boxes hide every item; the owner rejected it, because that blank still left the owner guessing whether the page was broken (principle nothing-passes-for-normal).
+
 ### decision an-item-is-brought-just-into-view
 Selecting an item that is off the screen, or half under the window, moves the tree only until the item is wholly in the part of the view the window leaves free.
 - replaced: Moving the tree to put such an item in the middle of that free part was on main; the owner changed it, because moving it to the middle was too heavy.
@@ -110,9 +122,10 @@ While the search is open the tree is dimmed, as round the item under the pointer
 - replaced: Finding an item only by scrolling the tree was on main; the owner changed it, because once many items were imported he could not find one he looked for.
 
 ### decision the-owner-walks-the-stops-by-keys
-n goes to the next of what the red and orange counts count, N to the one before, tree by tree in the list's order, round from the last; Next, left of Discuss on each but the last, does as n.
+n and N go to the next and previous stop, m and M to the next and previous reply not read, round the trees; none goes to the engine's pause; Next, left of Discuss on each stop but the last, does as n.
 - replaced: A button Next question on a row of its own under Discuss was on main; the owner changed it, because the two buttons go together on one row, and Next is shorter.
 - replaced: Finding each thing to handle by looking for a card with a count and scrolling its window was on main; the owner changed it, because he works by those counts, and wanted to go from one thing he handles to the next by keys.
+- replaced: Walking by n and N alone, with no key for the replies the owner had not read, was on main; the owner changed it, because the owner could not find a reply an agent had written to the owner's words after leaving the page, and wanted to go from one unread reply to the next by keys.
 
 ### decision the-map-draws-each-item-and-the-screen
 The map draws each item as a piece of its column's bar in the colour of its card's state, and frames in a thin light line the part of the tree the screen shows.
@@ -123,7 +136,7 @@ The console shows the tree of one project at a time, of the items of that projec
 - replaced: One tree of the items of every project was on main; the owner changed it, because with several projects he wanted a quick way to go from one project to another.
 
 ### decision the-projects-are-listed-under-the-map
-Under the map, the projects stand in a list the owner orders by dragging, each name after the key 1 to 9 that shows its tree, and after it what waits for the owner there, as the bar counts it.
+Under the map, the projects stand in a list the owner orders by dragging, each name after the key 1 to 9 that shows its tree, and after it what waits for the owner in the project's items.
 - rejected: an agent proposed the projects as cards in a column at the tree's left, each with its counts, chosen by the up and down keys; the owner rejected it, because he wanted to switch projects by the keys 1 to 9, from a list under the map he can order.
 
 ### decision another-projects-tree-grows-out-from-behind
@@ -143,3 +156,7 @@ While Space shows every tree, the page draws each in turn, a few milliseconds a 
 ### decision what-stands-over-the-tree-stands-still
 The map, the list of the projects and the boxes stand still while the trees move, go at once as Space shows every tree, and come back at once as it closes.
 - rejected: an agent proposed the map moving with its tree, and then fading back in once the tree stood; the owner rejected it, because the map moved or faded while the list and the boxes did not, which looked strange.
+
+### decision a-works-age-is-coloured-at-the-owners-fixed-times
+A card colours how long its work has run grey under half an hour, amber to an hour and red past an hour: times the owner fixed, a hint for the eye and not a check of what is out of the ordinary.
+- rejected: an agent proposed colouring a work's age by the history of works like it (principle judged-by-own-history); the owner rejected it, because the colour only gives a rough sense of age and judges nothing, so his fixed times are enough.

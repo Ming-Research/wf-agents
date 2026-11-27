@@ -6,10 +6,23 @@ The view of the state of the whole system, and the settings of the installation 
 The state of the database's copies is shown in the System view's section on what is going on now, and nowhere on the Works page.
 - replaced: A grey, red or orange line at the top of the Works page was on main; the owner changed it, because the backup belongs to the installation and not to a work, and the line told him nothing while all was well.
 
+### decision a-red-main-stands-on-the-system-view-only
+A project whose main is red is a row of the System view's section on what is going on now, in the colour of a failure; the console carries no mark of it.
+- rejected: an agent proposed a mark beside the project's name in the console's list as well; the owner rejected it, because the same fact would stand in two places, with one more mark to explain, and the list means what waits for the owner, while a red main waits for the architect.
+
+### decision a-work-whose-state-cannot-be-worked-out-has-a-tile-of-its-own
+The System view counts a work whose state the engine cannot work out in a tile named Broken, after Halted, and not in Halted; the tile says that the work's card tells why.
+- rejected: an agent proposed leaving it in the Halted tile and widening that tile's description to cover it; the owner rejected it, because Halted would then hold two meanings, and the tile's name would differ from the state word on the card (principle one-name-one-meaning).
+
 ### decision the-shared-wait-is-said-without-the-trace
 The wait every work shares is described by what is down and since when, what the engine's check found, and what the wait holds; never the round that met it, its error, or when the engine checks next.
 - rejected: an agent proposed six sentences, among them the round that met the wait and the command line's own words; the owner rejected it, because the last two sentences and the words saying it was not signed in said one thing three times.
 - replaced: The same last sentence for every cause, that no round begins until the command line runs again, was on main; the owner changed it, because it did not fit a limit, the network or the service, so each cause says what ends it.
+
+### decision the-waited-part-stands-after-produced
+The System view's Waited part, after Produced, counts the works' stops by cause, what CI took and the slots held, over the span and by week, and says what the engine does not know.
+- rejected: an agent proposed counting the stops in Produced and the slots held in Spent, with no part of its own; the owner rejected it, because Produced and Spent would each hold a meaning that is not theirs, and the week table would grow wider.
+- rejected: an agent proposed giving these figures only in the System data and by `wf-agents system`, and drawing them later with the monitoring of what is past its line; the owner rejected it, because the owner would still not see the numbers on the page.
 
 ### decision the-page-changes-what-is-tuned-while-the-engine-runs
 The Settings view changes the language, each level's model, the highest level of an item and of a round, the context past which a line starts a new session, and the slots; the rest only in the file.

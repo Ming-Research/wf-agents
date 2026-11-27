@@ -186,7 +186,7 @@ pub struct Agents {
     /// What the texts take from the installation: `agents/installation.toml`.
     pub installation: Installation,
     /// What every agent is refused whatever its project: [`REFUSED_FILE`].
-    pub refused: Commands,
+    pub refused: Refused,
     /// What every agent may do, in words that name no program: [`ALLOWED_FILE`].
     pub allowed: Allowed,
     /// The sets of rules for the agents, by name, as `agents/rules/rules.toml` names them, each with its text.
@@ -374,6 +374,8 @@ pub struct WorkWords {
     pub time: String,
     /// What it has spent is over the budget the settings give.
     pub budget: String,
+    /// What some of what it has spent cost is not known.
+    pub unpriced: String,
     pub started: String,
     pub let_on: String,
     pub between: String,
@@ -478,7 +480,8 @@ impl Declaration {
 
     /// What is wrong with the declaration whatever the project's host is, each in words with its key: a format of the
     /// design tree that is not the flow's, a file the session names that it does not have, a merge method the host
-    /// does not take, a check that names no command, and a workflow's time limit that is not a time.
+    /// does not take, a check that names no command, a workflow's time limit that is not a time, and what is wrong with
+    /// a measurement ([`Measurement::faults`]).
     pub fn faults(&self, beside: &Agents) -> Vec<String> {
         let mut faults = Vec::new();
         if let Some(format) = &self.tree_format
@@ -511,20 +514,21 @@ impl Declaration {
             faults.push("local.check: names a command".to_string());
         }
         if let Some(ci) = &self.ci {
-            let measure = ci
-                .measure
-                .as_ref()
-                .map(|measure| ("ci.measure.too_long", &measure.too_long));
             for (key, text) in [
                 ("ci.fast.too_long", &ci.fast.too_long),
                 ("ci.full.too_long", &ci.full.too_long),
-            ]
-            .into_iter()
-            .chain(measure)
-            {
+            ] {
                 if let Err(why) = span(text) {
                     faults.push(format!("{key}: {why}"));
                 }
+            }
+            for (name, measurement) in &ci.measure {
+                faults.extend(measurement.faults(name));
+            }
+            if let Some(budget) = &ci.fast.budget
+                && let Err(why) = budget_of(budget)
+            {
+                faults.push(format!("ci.fast.budget: {why}"));
             }
         }
         faults
@@ -547,6 +551,19 @@ pub fn span(text: &str) -> Result<std::time::Duration, String> {
     };
     let seconds = number.checked_mul(seconds).ok_or_else(none)?;
     Ok(std::time::Duration::from_secs(seconds))
+}
+
+/// The time the tests a request of `run_tests` names may take together in a run of the fast workflow, in whole
+/// seconds: a time as [`span`] reads it, of a second or more; or why it is none.
+pub fn budget_of(text: &str) -> Result<u64, String> {
+    let seconds = span(text)?.as_secs();
+    if seconds == 0 {
+        return Err(format!(
+            "{:?} is no time the tests can run in: a budget is a second or more",
+            text.trim()
+        ));
+    }
+    Ok(seconds)
 }
 
 /// `[format]` of `agents/tree.toml`: how an entry of a design tree is found and referred to, as the tree's rules write
@@ -709,12 +726,17 @@ pub struct Protected {
     pub paths: Vec<String>,
 }
 
-/// Commands, each a command with the start of its arguments: what every agent is refused whatever its project
-/// ([`REFUSED_FILE`]). An entry may be [`PROGRAM_SLOT`], the agents' program the installation names.
+/// What every agent is refused whatever its project ([`REFUSED_FILE`]).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Commands {
+pub struct Refused {
+    /// Each a command with the start of its arguments. An entry may be [`PROGRAM_SLOT`], the agents' program the
+    /// installation names.
     pub commands: Vec<String>,
+    /// The variables every start of the agents' program has in its environment, whatever its project, each by its
+    /// name, for what a command's spelling cannot refuse: they are the engine's own and no declaration or setting may
+    /// name one.
+    pub environment: BTreeMap<String, String>,
 }
 
 /// [`ALLOWED_FILE`]: what every agent may do, whatever its project, in words that name no program, tool or path; the
@@ -766,49 +788,161 @@ pub struct Tests {
     pub expected: Vec<String>,
 }
 
-/// `[ci]` of the declaration: the project's two workflows, each with a role the engine relies on, and its measure
-/// workflow where it has one. All report each test, or each timing, as JUnit XML, named by the one name an agent asks for
-/// it by. A declaration that has `[ci]` has both the fast and the full: the fast one is all that `run_tests` runs for the
-/// tests and checks it is asked for, and the full ones are all that the check before a merge runs; the measure workflow
-/// is all that `run_tests` runs for the measurements it is asked for.
+/// `[ci]` of the declaration: the project's two workflows, each with a role the engine relies on, and the measurements
+/// it declares. The two report each test as JUnit XML, named by the one name an agent asks for it by. A declaration
+/// that has `[ci]` has both the fast and the full: the fast one is all that `run_tests` runs for the tests and checks
+/// it is asked for, and the full ones are all that the check before a merge runs; the measurements are all that
+/// `run_tests` runs for the measurements it is asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ci {
     pub fast: CiFast,
     pub full: CiFull,
-    /// The workflow that times what a request of `run_tests` names; none where the project has no measurements.
+    /// The measurements an agent may name to `run_tests`, each by its name; none where the project declares none.
     #[serde(default)]
-    pub measure: Option<CiMeasure>,
+    pub measure: BTreeMap<String, Measurement>,
 }
 
-/// The measure workflow: dispatched by hand on a commit and the commit the work's change began from, with the names of
-/// the measurements to time, and reports every timing as JUnit XML: a testcase named as the measurement is asked for,
-/// in a testsuite named for what was timed, with its time in seconds.
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: the commit measured.
+pub const MEASURED_COMMIT: &str = "{commit}";
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: the commit the work's change
+/// began from, the newest commit main and the work's commit have in common.
+pub const MEASURED_BASE: &str = "{base}";
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: a value only the request that
+/// asks for the run knows, which the run's name must hold, so that the engine finds the run it asked for.
+pub const MEASURED_CALL: &str = "{call}";
+
+/// A measurement an agent may name to `run_tests` (`[ci.measure.<name>]` of the declaration): a workflow run by hand on
+/// its file on the main branch, given the inputs the declaration gives it and those of the inputs it leaves open that
+/// the agent sets, which uploads what it measured as a CSV file in an artifact: a header line naming the columns, then
+/// a row for each thing measured. The columns the declaration names as metrics each hold a number in every row; every
+/// other column says what the row measured. On a machine of the project's own, one measurement runs at a time, and the
+/// step of its workflow that times takes the machine's gate first (`runner/measure-gate.sh`, `docs/installing.md`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CiMeasure {
+pub struct Measurement {
+    /// What it measures, which an agent is told beside its name.
+    pub about: String,
     /// The workflow, by its file's name, always run by its file on the main branch.
     pub workflow: String,
-    /// Where it runs, as for the fast workflow: the machine the project measures on.
+    /// Where it runs, as for the fast workflow: `github`, GitHub's own machines, where each run has a machine of its
+    /// own; or the label of a self-hosted runner, a machine on which the engine runs one measurement at a time, of
+    /// whatever project.
     pub runner: String,
-    /// How long a run may take, such as `30m`, the wait for the machine included: one not complete by then is
-    /// cancelled and said so.
+    /// How long a run may take once it has started, such as `3h`: one not complete by then is cancelled and said so.
+    /// The wait for the machine, and for a runner, is not counted.
     pub too_long: String,
-    /// The input that takes the commit to time.
-    #[serde(default = "commit_input")]
-    pub commit_input: String,
-    /// The input that takes the commit the work's change began from, to time it against.
-    #[serde(default = "base_input")]
-    pub base_input: String,
-    /// The input that takes a value only one request knows, which the run's name must hold.
-    #[serde(default = "call_input")]
-    pub call_input: String,
-    /// The input that takes the names of the measurements, each followed by a line break.
-    #[serde(default = "measure_input")]
-    pub measure_input: String,
-    /// The artifact a run uploads its JUnit files in.
-    #[serde(default = "results")]
-    pub results: String,
+    /// The inputs the workflow is always given, each by its name with its value: a text in which the engine fills
+    /// [`MEASURED_COMMIT`], [`MEASURED_BASE`] and [`MEASURED_CALL`], and nothing else. One of them holds the call.
+    pub inputs: BTreeMap<String, String>,
+    /// The inputs an agent may set, by their names as the workflow takes them; one it does not set takes the workflow's
+    /// own default.
+    #[serde(default)]
+    pub open: Vec<String>,
+    /// The artifact the run uploads what it measured in.
+    pub artifact: String,
+    /// The CSV file in the artifact that holds what it measured, by its path in the artifact.
+    pub file: String,
+    /// The columns of the file that hold a metric, each with its unit, such as `requests/s` or `ms`.
+    pub metrics: BTreeMap<String, String>,
+}
+
+impl Measurement {
+    /// What the workflow is given: each input the declaration gives, filled with the commit measured, the commit it is
+    /// measured against and the call, then each the agent set, as it set it; in the order of their names, each once.
+    pub fn inputs_of(
+        &self,
+        commit: &str,
+        base: &str,
+        call: &str,
+        set: &BTreeMap<String, String>,
+    ) -> Vec<(String, String)> {
+        let given = (self.inputs.iter()).map(|(name, value)| {
+            let value = (value.replace(MEASURED_COMMIT, commit))
+                .replace(MEASURED_BASE, base)
+                .replace(MEASURED_CALL, call);
+            (name.clone(), value)
+        });
+        let set = (set.iter()).map(|(name, value)| (name.clone(), value.clone()));
+        given.chain(set).collect()
+    }
+
+    /// What is wrong with the measurement of this name, each in words with its key: a name or an input's name that
+    /// holds other than letters, digits, `_` and `-`; a time limit that is no time; an input given that names a place
+    /// other than the three the engine fills; none that holds the call, by which the engine finds the run, or the
+    /// commit, which is what is measured; an input both given and left open; no metric; and a workflow, artifact or
+    /// file not named.
+    pub fn faults(&self, name: &str) -> Vec<String> {
+        let key = format!("ci.measure.{name}");
+        let mut faults = Vec::new();
+        if !is_a_name(name) {
+            faults.push(format!(
+                "{key}: a measurement's name holds only letters, digits, `_` and `-`"
+            ));
+        }
+        if let Err(why) = span(&self.too_long) {
+            faults.push(format!("{key}.too_long: {why}"));
+        }
+        for (what, value) in [
+            ("workflow", &self.workflow),
+            ("runner", &self.runner),
+            ("artifact", &self.artifact),
+            ("file", &self.file),
+        ] {
+            if value.trim().is_empty() {
+                faults.push(format!("{key}.{what}: names nothing"));
+            }
+        }
+        let filled = [MEASURED_COMMIT, MEASURED_BASE, MEASURED_CALL];
+        for (input, value) in &self.inputs {
+            if !is_a_name(input) {
+                faults.push(format!(
+                    "{key}.inputs.{input}: an input's name holds only letters, digits, `_` and `-`"
+                ));
+            }
+            let mut rest = value.clone();
+            for place in filled {
+                rest = rest.replace(place, "");
+            }
+            if rest.contains('{') || rest.contains('}') {
+                faults.push(format!(
+                    "{key}.inputs.{input}: a brace outside {}, {} and {}, which the engine fills",
+                    MEASURED_COMMIT, MEASURED_BASE, MEASURED_CALL
+                ));
+            }
+        }
+        for (place, why) in [
+            (MEASURED_CALL, "by which the engine finds the run it asked for"),
+            (MEASURED_COMMIT, "which is what is measured"),
+        ] {
+            if !self.inputs.values().any(|value| value.contains(place)) {
+                faults.push(format!("{key}.inputs: no input holds {place}, {why}"));
+            }
+        }
+        for input in &self.open {
+            if !is_a_name(input) {
+                faults.push(format!(
+                    "{key}.open: {input:?} is not an input's name: letters, digits, `_` and `-`"
+                ));
+            }
+            if self.inputs.contains_key(input) {
+                faults.push(format!("{key}.open: {input} is given in inputs as well"));
+            }
+        }
+        if self.metrics.is_empty() {
+            faults.push(format!("{key}.metrics: names no column that holds a metric"));
+        }
+        faults
+    }
+}
+
+/// Whether a text is a name a measurement, or an input of its workflow, may have: one or more letters, digits, `_` and
+/// `-`, which a shell treats as nothing special.
+pub fn is_a_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 /// The fast workflow: dispatched by hand on a commit with the tests and checks to run, builds and runs only those.
@@ -835,6 +969,19 @@ pub struct CiFast {
     /// workflow takes none.
     #[serde(default = "test_stop_input")]
     pub test_stop_input: String,
+    /// The input that takes the budget of a run asked for by `run_tests`, the time the tests it names may take
+    /// together, in whole seconds; empty, as where it is left out, where the workflow takes none.
+    #[serde(default)]
+    pub budget_input: String,
+    /// The input that takes the number of the work a run is asked for, such as `205`, by which the workflow keeps
+    /// what it builds for that work; empty, as where it is left out, where the workflow takes none.
+    #[serde(default)]
+    pub work_input: String,
+    /// The budget of a run asked for by `run_tests`, such as `10m`, where the project's differs from the one
+    /// `agents/tools/run_tests.toml` gives every project (`[fast] budget`). A request whose tests are known by their
+    /// earlier fast runs to take longer is refused before anything runs.
+    #[serde(default)]
+    pub budget: Option<String>,
     /// The checks it runs when named, each the name of a job of the workflow, such as the lint.
     #[serde(default)]
     pub checks: Vec<String>,
@@ -878,14 +1025,6 @@ fn commit_input() -> String {
 
 fn call_input() -> String {
     "call".to_string()
-}
-
-fn base_input() -> String {
-    "base".to_string()
-}
-
-fn measure_input() -> String {
-    "measure".to_string()
 }
 
 fn tests_input() -> String {
@@ -1286,6 +1425,9 @@ pub struct SentBackFaults {
     pub word_owed: String,
     /// `{block}` a verdict written with `{value}`, which does not pass, and no version of its dialogue, `{name}`.
     pub no_point: String,
+    /// `{blocks}` the blocks the cell may write that have no version yet, each between backticks, joined by `between`,
+    /// where the work could not go on with the return taken.
+    pub would_stall: String,
 }
 
 impl SentBackFaults {
@@ -1341,10 +1483,24 @@ pub struct Tool {
     pub words_local: Option<String>,
     /// What it says of what a run found, whatever the host.
     pub result: Option<ResultWords>,
+    /// What it says of a measurement it ran.
+    pub measurement: Option<MeasurementWords>,
     /// What it says where the host is GitHub.
     pub github: Option<GithubWords>,
     /// What it says where the host is the local repository.
     pub local: Option<LocalWords>,
+    /// How the fast workflow is run for it, the same for every project.
+    pub fast: Option<FastRun>,
+}
+
+/// `[fast]` of `agents/tools/run_tests.toml`: what every project's fast workflow is run with for a request of
+/// `run_tests`, where its declaration sets nothing else.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FastRun {
+    /// The time the tests a request names may take together, such as `10m`, as [`budget_of`] reads it; a project's
+    /// `ci.fast.budget` takes its place.
+    pub budget: String,
 }
 
 /// What a result of `run_tests` says of the tests and checks a run found. `{...}` are filled in a run.
@@ -1356,23 +1512,17 @@ pub struct ResultWords {
     pub head: String,
     pub which_fast: String,
     pub which_full: String,
-    pub which_measure: String,
-    /// What it came to: `{passed}` of `{total}`, tests, measurements and checks, apart by `came_join`.
+    /// What it came to: `{passed}` of `{total}`, tests and checks, apart by `came_join`.
     pub came_tests: String,
-    pub came_measures: String,
     pub came_checks: String,
     pub came_join: String,
-    /// The title of the tests that did not pass, of those that passed, of the timings of the measurements that ran, and of
-    /// the jobs.
+    /// The title of the tests that did not pass, of those that passed, and of the jobs.
     pub tests_title: String,
     pub passed_title: String,
-    pub timings_title: String,
     pub jobs_title: String,
     /// A test: `{name}`, `{became}` one of the following, `{time}` as `time` says it where the results give one; the
     /// time of a job is said the same way.
     pub test: String,
-    /// A case of a measurement asked for: `{name}`, `{unit}` what was timed, `{became}`, `{time}` as for `test`.
-    pub measure_case: String,
     pub time: String,
     pub passed: String,
     pub failed: String,
@@ -1383,6 +1533,9 @@ pub struct ResultWords {
     pub not_built: String,
     /// What a test that failed said, as the results hold it: `{said}`.
     pub output: String,
+    /// Said beneath the line of a test that failed and is red on the main of the project as well, as the engine knows
+    /// it from the checks it ran on main's head: `{main}` the main branch's name, `{head}` the head it failed on.
+    pub also_on_main: String,
     /// A job of the workflow: `{name}`, `{how}` one of the following, `{time}` as `time` says it for a job that ran to a
     /// conclusion, or as `job_untimed` says where GitHub gives no time for it, and `{link}` as `link` says it.
     pub job: String,
@@ -1416,6 +1569,33 @@ pub struct ResultWords {
     pub no_such_test_unbuilt: String,
     /// Each test a name has was skipped.
     pub all_skipped: String,
+    /// The title of the tests the budget of a fast run did not let run to their end, apart from those that did not
+    /// pass.
+    pub short_title: String,
+    /// A test the run stopped as its budget ran out, said as `{became}` of `test`.
+    pub stopped: String,
+    /// A test the run did not start, its budget used up, said as `{became}` of `test`.
+    pub not_started: String,
+}
+
+/// What a result of `run_tests` says of a measurement it ran: its run, how its jobs ended, as `[result]` says jobs, and
+/// what it measured, as the file it uploaded holds it. `{...}` are filled in a run.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeasurementWords {
+    /// What opens it: `{name}` the measurement, `{workflow}` its workflow, `{commit}` the commit measured, `{base}` the
+    /// commit the work's change began from, `{url}` of the run, `{came}` how its jobs ended, one of the two following.
+    pub head: String,
+    pub came_passed: String,
+    pub came_failed: String,
+    /// What it measured: `{file}` the file, `{rows}` how many rows it holds, `{units}` each metric as `unit` says it,
+    /// joined by `units_join`, and `{table}` the file's lines as it holds them.
+    pub measured: String,
+    /// A metric: `{metric}` its column, `{unit}` its unit.
+    pub unit: String,
+    pub units_join: String,
+    /// Nothing it measured is known: `{why}`.
+    pub unread: String,
 }
 
 /// What `run_tests` says where the host is GitHub.
@@ -1439,8 +1619,26 @@ pub struct GithubWords {
     pub unknown_checks: String,
     /// The workflow's runner is not one this installation has: `{runner}`, `{have}`.
     pub runner_missing: String,
-    /// Measurements are named and the project declares no measure workflow.
+    /// Measurements are named and the project declares none.
     pub no_measure: String,
+    /// A measurement is named that the project does not declare: `{name}`, `{declared}` those it declares.
+    pub unknown_measure: String,
+    /// A measurement is named with inputs it does not let an agent set: `{name}`, `{inputs}` those, `{open}` those it
+    /// lets an agent set, or `none_open` where it lets none.
+    pub not_open: String,
+    pub none_open: String,
+    /// The commit is left on GitHub: `{commit}`, and `{branch}` the branch it is on. Said before what the request ran.
+    pub published: String,
+    /// The tests named are known by their earlier fast runs to take longer than the budget, so nothing is run:
+    /// `{budget}` in seconds, `{tests}` each as a line of `test` of `[result]` with `{became}` one of the following.
+    pub over_budget: String,
+    /// A test whose own median is over the budget: `{median}` and `{budget}`, in whole seconds.
+    pub refused_over: String,
+    /// A test whose median is not over the budget, but whose medians with the others' are: `{median}`, `{sum}` and
+    /// `{budget}`, in whole seconds.
+    pub refused_sum: String,
+    /// A test no earlier fast run timed, named with others that are refused.
+    pub refused_untimed: String,
 }
 
 /// What `run_tests` says where the host is the local repository.
@@ -1460,6 +1658,8 @@ pub struct LocalWords {
     pub no_commit: String,
     /// Measurements are named, and the command runs the tests alone: nothing was run.
     pub no_measure: String,
+    /// A commit is to be published, and there is no host to leave it on: nothing was run.
+    pub no_publish: String,
 }
 
 /// How much of a tool's result a round is given: the result is kept whole, and given cut where it is longer.
@@ -1471,6 +1671,23 @@ pub struct ResultGiven {
     /// What follows a result cut: `{given}` the bytes of it given, `{size}` the bytes it is whole, `{file}` the file
     /// that holds it whole.
     pub cut: String,
+}
+
+impl ResultGiven {
+    /// A result as it is given: its end of whitespace left off, and cut at the most bytes `bound` allows, at a whole
+    /// character, with what `note` says after it, given the bytes of the result kept and the bytes it is whole; as it
+    /// is where it is no longer than the bound. Whoever gives a result, a round or a datum, gives it this way.
+    pub fn cut_with(&self, result: &str, note: impl FnOnce(&str, &str) -> String) -> String {
+        if result.len() <= self.bound {
+            return result.trim_end().to_string();
+        }
+        let mut at = self.bound;
+        while !result.is_char_boundary(at) {
+            at -= 1;
+        }
+        let (kept, size) = (at.to_string(), result.len().to_string());
+        format!("{}\n\n{}", &result[..at], note(&kept, &size))
+    }
 }
 
 /// `agents/message/message.toml`: what the engine sends a cell's agent as it enters the cell, its parts in order.
@@ -1980,6 +2197,14 @@ pub fn read(root: &Path) -> Result<Agents, String> {
             return Err(format!("{}: {what}", file.display()));
         }
     }
+    for (name, tool) in &tools {
+        if let Some(fast) = &tool.fast
+            && let Err(why) = budget_of(&fast.budget)
+        {
+            let file = at.join("tools").join(format!("{name}.toml"));
+            return Err(format!("{}: fast.budget: {why}", file.display()));
+        }
+    }
     let message_file = at.join("message").join("message.toml");
     let message: Message = file(&message_file)?;
     for part in &message.parts {
@@ -2106,9 +2331,23 @@ fn calls(path: &Path) -> Result<Calls, String> {
 }
 
 /// What every agent is refused, read from its file, whose entries hold no slot but [`PROGRAM_SLOT`]: any other `{...}`
-/// would be given to the program as it is.
-fn refused(path: &Path) -> Result<Commands, String> {
-    let refused: Commands = file(path)?;
+/// would be given to the program as it is; and whose variables are each named as a shell names a variable and hold no
+/// NUL, which ends a string of a process's environment.
+fn refused(path: &Path) -> Result<Refused, String> {
+    let refused: Refused = file(path)?;
+    for (name, value) in &refused.environment {
+        let shell = name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
+            && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric());
+        if !shell {
+            return Err(format!("{}: {name:?} is no name of a variable", path.display()));
+        }
+        if value.contains('\0') {
+            return Err(format!(
+                "{}: {name} holds a NUL in its value, with which no program can be started",
+                path.display()
+            ));
+        }
+    }
     for entry in &refused.commands {
         let rest = entry.replace(PROGRAM_SLOT, "");
         if rest.contains(['{', '}']) {

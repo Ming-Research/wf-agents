@@ -84,16 +84,37 @@ struct Plan {
     on: BTreeMap<u64, Vec<u64>>,
     /// What depends on each item.
     by: BTreeMap<u64, Vec<u64>>,
+    /// The item whose dependency on each item is its main one, of each item some item depends on.
+    mains: BTreeMap<u64, u64>,
     /// The items each item's pause waits for, where the owner paused its work for some.
     waits: BTreeMap<u64, Vec<u64>>,
 }
 
+/// The items that could be let on now, by their numbers, as [`Candidates`] counts them.
+pub(crate) fn could_be_let_on(driver: &Driver) -> Vec<u64> {
+    let plan = Plan::of(driver);
+    plan.paused_free().0.into_iter().map(|row| row.item).collect()
+}
+
 impl Plan {
+    /// The paused items every item they depend on of which has merged or been cancelled: those that could be let on
+    /// now, and those whose pause waits for items that have neither merged nor been cancelled, which are none yet.
+    fn paused_free(&self) -> (Vec<&Row>, Vec<&Row>) {
+        // A cancelled item is waited for no more than a merged one.
+        let ended = |on: &u64| self.rows.get(on).is_some_and(|row| row.standing.ended());
+        let free: Vec<&Row> = (self.rows.values())
+            .filter(|row| row.standing == Standing::Paused && self.next(row.item, Way::Up).iter().all(ended))
+            .collect();
+        // A pause that waits for items is none until each has merged or been cancelled.
+        (free.into_iter()).partition(|row| self.waits.get(&row.item).is_none_or(|waits| waits.iter().all(ended)))
+    }
+
     fn of(driver: &Driver) -> Plan {
         let mut plan = Plan {
             rows: BTreeMap::new(),
             on: BTreeMap::new(),
             by: BTreeMap::new(),
+            mains: (driver.mains().iter()).map(|(of, main)| (of.0, main.0)).collect(),
             waits: BTreeMap::new(),
         };
         for kept in driver.works() {
@@ -188,14 +209,7 @@ impl Candidates {
         let started: BTreeMap<u64, bool> = (driver.works())
             .map(|kept| (kept.item.number.0, !kept.work.records.started.is_empty()))
             .collect();
-        // A cancelled item is waited for no more than a merged one.
-        let ended = |on: &u64| plan.rows.get(on).is_some_and(|row| row.standing.ended());
-        let free: Vec<&Row> = (plan.rows.values())
-            .filter(|row| row.standing == Standing::Paused && plan.next(row.item, Way::Up).iter().all(ended))
-            .collect();
-        // A pause that waits for items is none until each has merged or been cancelled.
-        let (ready, waiting): (Vec<&Row>, Vec<&Row>) =
-            (free.into_iter()).partition(|row| plan.waits.get(&row.item).is_none_or(|waits| waits.iter().all(ended)));
+        let (ready, waiting) = plan.paused_free();
         let mut found: Vec<Candidate> = ready
             .into_iter()
             .map(|row| Candidate {
@@ -235,6 +249,8 @@ pub struct Graph {
 #[serde(rename_all = "camelCase")]
 pub struct Node {
     pub row: Row,
+    /// The dependency between it and the item the walk reached it from is the main one of the item depended on.
+    pub main: bool,
     /// Shown already higher in the walk: what it reaches is shown there.
     pub again: bool,
     pub next: Vec<Node>,
@@ -296,6 +312,11 @@ impl Walked<'_> {
             }
             self.shown += 1;
             let again = !seen.insert(number);
+            let (dependent, depended) = match way {
+                Way::Up => (from, number),
+                Way::Down => (number, from),
+            };
+            let main = self.plan.mains.get(&depended) == Some(&dependent);
             let (next, beyond) = match (again, depth > 1) {
                 (true, _) => (Vec::new(), 0),
                 (false, true) => (self.from(number, way, depth - 1, seen), 0),
@@ -307,6 +328,7 @@ impl Walked<'_> {
             };
             nodes.push(Node {
                 row: row.clone(),
+                main,
                 again,
                 next,
                 beyond,

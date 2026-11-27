@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CallId, CellId, End, Outsider, Pauser, RunId, Seq};
+use decide::{BlockId, CallId, CellId, End, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
 use flow::{Compiled, Kind};
 
-use work::{Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Spent, Time, Why};
+use work::{Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Why};
 
 use crate::spoken::{NoOne, Telling, To};
 
@@ -34,7 +34,9 @@ pub enum Event {
         block: BlockId,
         content: String,
     },
-    /// The owner let the cell go on at its limit.
+    /// The owner let the cell go on at its limit: the work waits at the cell for the owner, its last runs in a row
+    /// having reached the cell's limit of ways round or of runs that only ask. Anywhere else it is refused
+    /// ([`Refused::NotAtItsLimit`]).
     LetGo { cell: CellId },
     /// The work was paused: by the owner, who may say why and the items it waits for, or by the engine itself, for this
     /// reason, as when it spent more than it may. A round that fails pauses its work by [`Event::Failed`] instead.
@@ -44,6 +46,10 @@ pub enum Event {
         /// The items, by their numbers, that the pause waits for ([`decide::Pause::waits_for`]).
         waits_for: Vec<u64>,
     },
+    /// The owner read these versions of the work's blocks, each named by its block and its number among the block's
+    /// versions, as the owner and the agents name a version. Anywhere a version is not one of the work's it is refused
+    /// ([`Refused::NoSuchBlockVersion`]), and nothing of it is kept. A work that has ended takes it too.
+    Read { versions: Vec<(BlockId, u64)> },
     /// The work was let on again.
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
@@ -55,7 +61,9 @@ pub enum Event {
     Returned { run: RunId, came: Came, spent: Spent },
     /// The round of the run that was under way failed, for this reason, having taken this: nothing came back. The
     /// cause is of the kind `failure`, as whatever carried the round out told it apart, and `resets` says when the
-    /// account's usage limit resets, where that is the cause and its report says when. Where the run is open, the
+    /// account's usage limit resets, where that is the cause and its report says when. Where the kind is
+    /// [`Failure::Held`], `hindrance` says what kept the host from running the engine's act and when it may be asked
+    /// again where it says; it is none otherwise. Where the run is open, the
     /// engine handles the failure as its kind says (crate `decide`, module `run`): where that is to pause the work, it
     /// pauses it with the reason as it takes this; the run's next round is given what the failed one was given.
     Failed {
@@ -63,10 +71,18 @@ pub enum Event {
         why: String,
         failure: Failure,
         resets: Option<Time>,
+        hindrance: Option<Hindrance>,
         spent: Spent,
     },
     /// The call has its result.
     Done { call: CallId, result: String },
+    /// The host could not carry the call out for now, for this reason, and says when it may be asked for again where it
+    /// knows: the call has no result yet, and the engine holds it until a wait of its own has (crate `decide`, `Held`).
+    Held {
+        call: CallId,
+        obstacle: Obstacle,
+        retry: Option<Retry>,
+    },
     /// The owner says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses
     /// (crate module `spoken`).
     Said { to: To, words: String },
@@ -121,6 +137,14 @@ pub enum Event {
     /// check asked for, and says how long its tests and jobs took, or that it gives no time: kept with the work where
     /// the same run is not kept already.
     Timed { reading: Reading },
+    /// The host ran, or refused before running, a call of `run_tests` whose tests the budget of the project's fast
+    /// workflow kept from their end, as [`work::ShortOfTime`] says: kept with the work, said before the call's result,
+    /// and once for the call.
+    ShortOfTime {
+        call: CallId,
+        budget: u64,
+        tests: Vec<Short>,
+    },
     /// What the work held outside the engine was let go, as [`Effect::Release`] asked.
     Released,
     /// What the work held outside the engine could not be let go, for this reason, as whatever carried out
@@ -328,6 +352,9 @@ pub enum Refused {
     NotAChoice { block: BlockId },
     /// The flow has no such cell.
     NoSuchCell(CellId),
+    /// The work does not wait at this cell for the owner past the cell's limit, which is the only place a cell is let
+    /// go on: a let-go anywhere else would change nothing now and start the count of the cell's limit anew.
+    NotAtItsLimit(CellId),
     /// No round of the run is under way.
     NoRoundUnderWay(RunId),
     /// The work has no such run, or the run has no such round that began.
@@ -347,6 +374,8 @@ pub enum Refused {
     NoSuchVersion { question: String, version: u64 },
     /// The version of the question has no option of this number.
     NotAnOption { question: String, option: u64 },
+    /// The block has no version of this number, among the versions the work has of it.
+    NoSuchBlockVersion { block: BlockId, version: u64 },
     /// The work's item is not cancelled: there is no cancel to reopen.
     NotCancelled,
     /// No cell can take the owner's words, for this reason: they go to no other.

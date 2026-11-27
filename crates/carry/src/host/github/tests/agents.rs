@@ -27,9 +27,10 @@ impl Hub {
 
     async fn agents_named(&self, named: &Named) -> Result<Option<String>, String> {
         let place = self.place();
-        self.host
+        (self.host)
             .run_tests(&branch(&place), named, self.call(), &mut Stop::never())
             .await
+            .map_err(|failed| failed.why)
     }
 
     /// The commit each run GitHub was asked for was given, in order.
@@ -44,7 +45,7 @@ impl Hub {
     }
 
     /// The branches GitHub was asked to delete.
-    fn deleted(&self) -> Vec<String> {
+    pub(super) fn deleted(&self) -> Vec<String> {
         (self.github().asked().into_iter())
             .filter_map(|asked| match asked {
                 Asked::Delete(name) => Some(name),
@@ -149,7 +150,8 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
             workflow: "fast.yml".to_string(),
             jobs: vec![work::timed::Job {
                 name: "test".to_string(),
-                millis: 60_000
+                millis: 60_000,
+                queued_millis: Some(5_000),
             }],
             tests: vec![test("tools::tests::a", true, 120), test("tools::tests::b", false, 2500)],
         }]

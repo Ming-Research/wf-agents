@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, BlockId, CallId, Called, CellId, Decision, Done, End, Finished, LetGo, Outsider, Pause, Pauser, PutIn,
-    Returned, Room, Round, RunId, Seq, Started, Who, Write, Written, decide, decide_in, hold_in, told,
+    Abandoned, BlockId, CallId, Called, CellId, Decision, Done, End, Finished, Held, LetGo, Obstacle, Outsider,
+    OwnerRead, Pause, Pauser, PutIn, Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who, Write, Written,
+    decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -15,8 +16,8 @@ use crate::event::{Effect, Event, Gate, Hold, Refused};
 use crate::handed_in;
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, Session, Time,
-    Timed, Work,
+    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, Session,
+    ShortOfTime, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -83,11 +84,19 @@ pub fn handle_then(
         Event::Returned { run, .. } => Some(*run),
         _ => None,
     };
+    let result_of = match &event {
+        Event::Done { call, .. } => Some(*call),
+        _ => None,
+    };
     let from = work.tick();
     let releasing = release(end_of(flow, work), work).is_some();
     let ended = end_of(flow, work).is_some();
     let mut effects = Vec::new();
-    take(flow, work, event, &mut effects)?;
+    take(flow, work, now, event, &mut effects)?;
+    // A call held is asked for again once its wait has its result.
+    if let Some(wait) = result_of {
+        asked_again(flow, work, wait, &mut effects);
+    }
     // What a round returned is taken as the round ends: where it meets everything the flow requires, the run finishes
     // here, before the walk, so that no cell before it comes between.
     if let Some(run) = returned
@@ -98,15 +107,25 @@ pub fn handle_then(
         let nothing_but = nothing_but(flow);
         let answers = answers(flow, work, run);
         let log = log(flow, work, run, &told);
-        if let Some(requires) = requires(flow, &choices, &nothing_but, &answers, &told, work, run)
-            && let Step::Finish { dealt_with, writes } =
-                run::next(&log, requires, hold_in(&flow.flow, &work.records, run, room))
+        let stuck =
+            |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+        if let Some(requires) = requires(
+            flow,
+            &choices,
+            &nothing_but,
+            &answers,
+            &told,
+            Some(run::Stuck(&stuck)),
+            work,
+            run,
+        ) && let Step::Finish { dealt_with, writes } =
+            run::next(&log, requires, hold_in(&flow.flow, &work.records, run, room))
         {
             finish(flow, work, run, &log, dealt_with, writes, &mut effects);
         }
     }
     for event in then(flow, work) {
-        take(flow, work, event, &mut effects)?;
+        take(flow, work, now, event, &mut effects)?;
     }
     let at = At {
         from,
@@ -146,6 +165,8 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Time, event: E
     let from = work.tick();
     let releasing = release(Some(end), work).is_some();
     match event {
+        // A call of a work that has ended is withdrawn, and is not held.
+        Event::Held { .. } => {}
         // What a round of a run abandoned came to is dropped, as [`take`] drops it; what it took is kept.
         Event::Returned { run, spent, .. } | Event::Failed { run, spent, .. } => {
             if began(work, run) == ended(work, run) {
@@ -215,6 +236,8 @@ pub fn pending_after(end: Option<End>, work: &Work) -> Vec<Effect> {
         for call in open_calls(work, run) {
             if unwanted.contains(&call) {
                 effects.push(Effect::Withdraw { call });
+            } else if work.records.is_held(call) {
+                // Held: it is asked for again once the wait it was held until has its result.
             } else if let Some(what) = work.calls.get(&call) {
                 effects.push(Effect::Call {
                     call,
@@ -237,8 +260,8 @@ fn unwanted(ended: bool, work: &Work) -> Vec<CallId> {
         .collect()
 }
 
-/// Whether what the work holds outside is being let go: it has ended, and the letting go is to be done or under way,
-/// and has not been said to be done or to have failed.
+/// Whether what the work holds outside is being let go: it has ended, and the letting go is to be done, once what is
+/// under way of the work has ended, or under way, and has not been said to be done or to have failed.
 pub fn letting_go(flow: &Compiled, work: &Work) -> bool {
     letting_go_after(end_of(flow, work), work)
 }
@@ -246,7 +269,7 @@ pub fn letting_go(flow: &Compiled, work: &Work) -> bool {
 /// Whether what the work holds outside is being let go, as [`letting_go`] says, the work having ended so where `end`
 /// says it has.
 pub fn letting_go_after(end: Option<End>, work: &Work) -> bool {
-    release(end, work).is_some()
+    to_let_go(end, work).is_some()
 }
 
 /// How the work ended, where it has (`end`) and what it holds outside is to be let go: nothing of it is under way, no
@@ -254,6 +277,13 @@ pub fn letting_go_after(end: Option<End>, work: &Work) -> bool {
 /// was last reopened; and no failure to let go waits for the owner, as the engine's pause of the work after its end
 /// that the owner has not let on from.
 fn release(end: Option<End>, work: &Work) -> Option<End> {
+    to_let_go(end, work).filter(|_| at_rest(work))
+}
+
+/// How the work ended, where it has (`end`) and what it holds outside is to be let go, whatever is under way of it
+/// still: the letting go has begun with its end, and a round or a call under way is stopped or withdrawn before it is
+/// done. It is not let go already since the work was last reopened, and no failure to let go waits for the owner.
+fn to_let_go(end: Option<End>, work: &Work) -> Option<End> {
     let r = &work.records;
     if r.released().is_some() {
         return None;
@@ -271,7 +301,7 @@ fn release(end: Option<End>, work: &Work) -> Option<End> {
     {
         return None;
     }
-    at_rest(work).then_some(end)
+    Some(end)
 }
 
 /// Whether nothing of the work is under way: every round of its runs has come back and every call has its result, so
@@ -284,10 +314,11 @@ pub fn at_rest(work: &Work) -> bool {
 
 /// Adds what happened to the records, with what is to be done outside for it alone, or refuses what cannot have
 /// happened to this work.
-fn take(flow: &Compiled, work: &mut Work, event: Event, effects: &mut Vec<Effect>) -> Result<(), Refused> {
+fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut Vec<Effect>) -> Result<(), Refused> {
     match event {
         event @ (Event::Look
         | Event::Paused { .. }
+        | Event::Read { .. }
         | Event::Resumed
         | Event::Done { .. }
         | Event::Ran { .. }
@@ -297,10 +328,12 @@ fn take(flow: &Compiled, work: &mut Work, event: Event, effects: &mut Vec<Effect
         | Event::Forked { .. }
         | Event::Pulled { .. }
         | Event::Timed { .. }
+        | Event::ShortOfTime { .. }
         | Event::NotReleased { .. }
         | Event::Released) => {
             take_kept(&|work| end_of(flow, work), &flow.waits.paused.let_go, work, event)?;
         }
+        Event::Held { call, obstacle, retry } => hold_call(flow, work, now, (call, obstacle, retry), effects)?,
         Event::Wrote {
             block,
             by,
@@ -355,7 +388,7 @@ fn take(flow: &Compiled, work: &mut Work, event: Event, effects: &mut Vec<Effect
                         matters: true,
                         value: None,
                     };
-                    take(flow, work, wrote, effects)?;
+                    take(flow, work, now, wrote, effects)?;
                     (work.records.written.last())
                         .map(|w| w.at)
                         .expect("the version was written")
@@ -377,6 +410,16 @@ fn take(flow: &Compiled, work: &mut Work, event: Event, effects: &mut Vec<Effect
         Event::LetGo { cell } => {
             if flow.flow.place(&cell).is_none() {
                 return Err(Refused::NoSuchCell(cell));
+            }
+            // A cell is let go on only where the work waits at it past its limit.
+            let at_its_limit = match decide(&flow.flow, &work.records) {
+                Decision::Wait { at, on } => {
+                    at == cell && (on.iter()).any(|w| matches!(w, Waited::Limit { .. } | Waited::Calls { .. }))
+                }
+                _ => false,
+            };
+            if !at_its_limit {
+                return Err(Refused::NotAtItsLimit(cell));
             }
             let at = work.tick();
             work.records.let_go.push(LetGo { cell, at });
@@ -414,11 +457,13 @@ fn take(flow: &Compiled, work: &mut Work, event: Event, effects: &mut Vec<Effect
             return take(
                 flow,
                 work,
+                now,
                 Event::Failed {
                     run,
                     why,
                     failure: Failure::Other,
                     resets: None,
+                    hindrance: None,
                     spent,
                 },
                 effects,
@@ -479,6 +524,7 @@ fn take(flow: &Compiled, work: &mut Work, event: Event, effects: &mut Vec<Effect
             why,
             failure,
             resets,
+            hindrance,
             spent,
         } => {
             if began(work, run) == ended(work, run) {
@@ -500,6 +546,7 @@ fn take(flow: &Compiled, work: &mut Work, event: Event, effects: &mut Vec<Effect
                         why: why.clone(),
                         failure,
                         resets,
+                        hindrance,
                     },
                 );
                 let told = told(&flow.flow, &work.records, run).unwrap_or_default();
@@ -593,6 +640,28 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 why,
                 waits_for,
             });
+        }
+        Event::Read { versions } => {
+            // Each version is named by its number among the block's versions; the entry names it by its place, once
+            // each, in the order the store reads them back.
+            let mut read = Vec::with_capacity(versions.len());
+            for (block, number) in versions {
+                let Some(version) = work.records.place([&block], number) else {
+                    return Err(Refused::NoSuchBlockVersion { block, version: number });
+                };
+                read.push((block, version));
+            }
+            read.sort();
+            read.dedup();
+            // What the owner has read already is not kept again, and an entry with nothing new adds nothing.
+            let read: Vec<(BlockId, Seq)> = read
+                .into_iter()
+                .filter(|version| !work.records.owner_reads.iter().any(|r| r.versions.contains(version)))
+                .collect();
+            if !read.is_empty() {
+                let at = work.tick();
+                work.records.owner_reads.push(OwnerRead { versions: read, at });
+            }
         }
         Event::Resumed => {
             let at = work.tick();
@@ -700,6 +769,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 run,
                 round,
                 usd_micros: spent.usd_micros,
+                unpriced: spent.unpriced,
                 uncached_tokens: spent.uncached_tokens,
                 cache_written_tokens: spent.cache_written_tokens,
                 cached_tokens: spent.cached_tokens,
@@ -723,6 +793,25 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             work.timed.push(Timed {
                 at,
                 reading: reading.normalised(),
+            });
+        }
+        Event::ShortOfTime { call, budget, tests } => {
+            if !work.records.called.iter().any(|c| c.call == call) {
+                return Err(Refused::NoSuchCall(call));
+            }
+            // Said again after the engine started again, as the same call reads the same run again, it is kept once.
+            if work.short_of_time.iter().any(|s| s.call == call) {
+                return Ok(());
+            }
+            if done(work, call).is_some() {
+                return Err(Refused::AlreadyDone(call));
+            }
+            let at = work.tick();
+            work.short_of_time.push(ShortOfTime {
+                at,
+                call,
+                budget,
+                tests,
             });
         }
         Event::NotReleased { why } => {
@@ -861,7 +950,17 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let Some(told) = told(&flow.flow, &work.records, run) else {
         return false;
     };
-    let Some(requires) = requires(flow, &choices, &nothing_but, &answers, &told, work, run) else {
+    let stuck = |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+    let Some(requires) = requires(
+        flow,
+        &choices,
+        &nothing_but,
+        &answers,
+        &told,
+        Some(run::Stuck(&stuck)),
+        work,
+        run,
+    ) else {
         return false;
     };
     let Some(started) = work.records.started.iter().find(|s| s.run == run) else {
@@ -899,8 +998,9 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
                 .collect();
             Given::SentBack(unmet)
         }
-        Step::Wait { failed, ms } => {
-            // The wait is counted from the end of the round that failed.
+        Step::Wait { failed, ms, not_before } => {
+            // The wait is counted from the end of the round that failed, and where the host named a time, ends not
+            // before it.
             let ended_at = (work.records.returned.iter())
                 .filter(|r| r.run == run)
                 .map(|r| r.at)
@@ -908,7 +1008,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
             let Some(ended_at) = ended_at else {
                 return false;
             };
-            let until = Time(at.time_of(work, ended_at).0.saturating_add(ms));
+            let until = Time((at.time_of(work, ended_at).0.saturating_add(ms)).max(not_before.unwrap_or(0)));
             call(work, run, None, Call::Wait { until, failed }, effects);
             return true;
         }
@@ -1051,12 +1151,73 @@ fn latest_handed(work: &Work, run: RunId, round: usize, block: &BlockId) -> Opti
 }
 
 /// Records a call of the run, and gives it to be made.
-fn call(work: &mut Work, run: RunId, on: Option<Who>, what: Call, effects: &mut Vec<Effect>) {
+fn call(work: &mut Work, run: RunId, on: Option<Who>, what: Call, effects: &mut Vec<Effect>) -> CallId {
     let call = CallId(work.name());
     let at = work.tick();
     work.records.called.push(Called { call, run, on, at });
     work.calls.insert(call, what.clone());
     effects.push(Effect::Call { call, run, what });
+    call
+}
+
+/// Holds a call the host could not carry out for now: the engine makes a wait of its own, as long as the host's retry
+/// and the number of times the call was held in a row say ([`run::held_wait`]), and records that the call is held until
+/// it has its result. A call of a work that has ended or of a run abandoned is withdrawn and not held, and one held
+/// already, which was said again, stays as it is.
+fn hold_call(
+    flow: &Compiled,
+    work: &mut Work,
+    now: Time,
+    (held, obstacle, retry): (CallId, Obstacle, Option<Retry>),
+    effects: &mut Vec<Effect>,
+) -> Result<(), Refused> {
+    let Some(called) = work.records.called.iter().find(|c| c.call == held) else {
+        return Err(Refused::NoSuchCall(held));
+    };
+    let of_run = called.run;
+    if done(work, held).is_some() {
+        return Err(Refused::AlreadyDone(held));
+    }
+    if end_of(flow, work).is_some() || abandoned(work, of_run) || work.records.is_held(held) {
+        return Ok(());
+    }
+    let times = u32::try_from(work.records.holds(held))
+        .unwrap_or(u32::MAX)
+        .saturating_add(1);
+    let waiting = run::held_wait(times, retry);
+    let until = Time(now.0.saturating_add(waiting.ms).max(waiting.not_before.unwrap_or(0)));
+    let wait = call(work, of_run, None, Call::Wait { until, failed: times }, effects);
+    let at = work.tick();
+    work.records.held.push(Held {
+        call: held,
+        wait,
+        at,
+        obstacle,
+    });
+    Ok(())
+}
+
+/// Asks for the calls held until this wait, which has its result now, again, unless their run was abandoned or the work
+/// has ended and withdraws them.
+fn asked_again(flow: &Compiled, work: &Work, wait: CallId, effects: &mut Vec<Effect>) {
+    if end_of(flow, work).is_some() {
+        return;
+    }
+    for held in work.records.held.iter().filter(|h| h.wait == wait) {
+        let Some(called) = work.records.called.iter().find(|c| c.call == held.call) else {
+            continue;
+        };
+        if done(work, held.call).is_some() || abandoned(work, called.run) {
+            continue;
+        }
+        if let Some(what) = work.calls.get(&held.call) {
+            effects.push(Effect::Call {
+                call: held.call,
+                run: called.run,
+                what: what.clone(),
+            });
+        }
+    }
 }
 
 /// The values of each block of the flow that is a choice.
@@ -1077,12 +1238,14 @@ pub(crate) fn nothing_but(flow: &Compiled) -> BTreeMap<BlockId, BTreeMap<String,
 
 /// What the flow requires of what the run's cell returns, with what its round was told; none where the run's cell is
 /// not in the flow.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn requires<'a>(
     flow: &'a Compiled,
     choices: &'a BTreeMap<BlockId, Vec<String>>,
     nothing_but: &'a BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>>,
     answered_by: &'a BTreeMap<BlockId, Answer>,
     told: &'a Told,
+    stuck: Option<run::Stuck<'a>>,
     work: &Work,
     run: RunId,
 ) -> Option<Requires<'a>> {
@@ -1102,7 +1265,29 @@ pub(crate) fn requires<'a>(
         nothing_but,
         questions: asked::questions_of(flow, &spec.id),
         words: spoken::words_of(flow, &spec.id),
+        stuck,
     })
+}
+
+/// What a return of the run's cell that meets everything else would leave the work unable to do ([`run::Stuck`]): the
+/// blocks of an agent's cell that would let the work go on, as the walk reads the records with the return taken
+/// ([`decide::stuck_blocks`]). An act of the engine's has none.
+pub(crate) fn stuck_blocks(
+    flow: &Compiled,
+    work: &Work,
+    choices: &BTreeMap<BlockId, Vec<String>>,
+    run: RunId,
+    dealt_with: &[BlockId],
+    writes: &[Write],
+) -> Vec<BlockId> {
+    let agent = (work.records.started.iter().find(|s| s.run == run))
+        .and_then(|s| flow.flow.place(&s.cell))
+        .and_then(|place| flow.cells.get(place))
+        .is_some_and(|spec| spec.kind == Kind::Agent);
+    match agent {
+        true => decide::stuck_blocks(&flow.flow, &work.records, run, dealt_with, writes, choices),
+        false => Vec::new(),
+    }
 }
 
 /// Of each block that runs the run's cell and that an act of the engine's after the cell writes, what runs that act
@@ -1213,9 +1398,15 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             read: Vec::new(),
             protected: BTreeMap::new(),
         },
-        Back::Failed { why, failure, .. } => run::Return::Failed {
+        Back::Failed {
+            why,
+            failure,
+            hindrance,
+            ..
+        } => run::Return::Failed {
             failure: *failure,
             why: why.clone(),
+            hindrance: *hindrance,
             waits: (waits(work, run, i).into_iter())
                 .map(|call| run::Call {
                     call,
@@ -1258,8 +1449,8 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
     run::Log { rounds, let_go, let_on }
 }
 
-/// The waits the engine made after the run's round at this place, counted from none, which failed in passing: those
-/// made after the round ended and before the next began.
+/// The waits the engine made after the run's round at this place, counted from none, which failed in passing or which
+/// the host only kept from running for now: those made after the round ended and before the next began.
 fn waits(work: &Work, run: RunId, round: usize) -> Vec<CallId> {
     let r = &work.records;
     let ended = r.returned.iter().filter(|e| e.run == run).map(|e| e.at).nth(round);

@@ -115,7 +115,7 @@ const OWNERS: [string, Now, Wait][] = [
   ],
   [
     'a pause the engine made',
-    { kind: 'paused', at: 'plan', by: 'engine', why: 'a round failed' },
+    { kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'a round failed' },
     wait('pause', 'The engine paused the work. A round failed.', { kind: 'resume' }),
   ],
   [
@@ -150,9 +150,10 @@ const OWNERS: [string, Now, Wait][] = [
 
 /// What the engine's list leaves out, which is not the owner's to end whatever the work does.
 const NOT_OWNERS: [string, Now][] = [
-  ['a pause of the owner', { kind: 'paused', at: 'plan', by: 'owner', why: null }],
-  ['a pause of everything by the owner', { kind: 'everything', at: 'plan', by: 'owner' }],
+  ['a pause of the owner', { kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }],
+  ['a pause of everything by the owner', { kind: 'everything', ran: true, at: 'plan', by: 'owner' }],
   ['a fault', { kind: 'fault', words: 'Two entries at 3' }],
+  ['a state the engine could not work out', { kind: 'broken', words: 'the driver names no turn' }],
   ['a free slot', { kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }],
   ['a stalled work', STALLED],
   ['the wait every work shares for the usage limit, which the engine lifts', shared('usageLimit')],
@@ -212,6 +213,7 @@ function draw(
     level: item.level,
     project: item.project,
     history: item.history,
+    dependencies: { on: [], by: [] },
     outline: outlineOf(read.flow),
     flow: read.flow,
     cells: [],
@@ -300,13 +302,14 @@ describe("the work's state line", () => {
       return { word, cell, keys };
     };
     expect(said({ kind: 'fault', words: 'Two entries at 3' })).toEqual({ word: 'Halted', cell: null, keys: null });
+    expect(said({ kind: 'broken', words: 'the driver names no turn' })).toEqual({ word: 'Broken', cell: null, keys: null });
     expect(said(STALLED)).toEqual({ word: 'Halted', cell: 'merge', keys: null });
-    expect(said({ kind: 'paused', at: 'plan', by: 'owner', why: null })).toEqual({
+    expect(said({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null })).toEqual({
       word: 'Paused',
       cell: 'plan',
       keys: null,
     });
-    expect(said({ kind: 'everything', at: 'plan', by: 'owner' })).toEqual({ word: 'Paused', cell: 'plan', keys: null });
+    expect(said({ kind: 'everything', ran: true, at: 'plan', by: 'owner' })).toEqual({ word: 'Paused', cell: 'plan', keys: null });
     expect(said(OWNERS[2][1], [OWNERS[2][2]])).toEqual({ word: 'Waiting for you', cell: 'plan', keys: null });
     expect(said(OWNERS[1][1], [OWNERS[1][2]])).toEqual({ word: 'Waiting for you', cell: 'plan', keys: null });
     expect(said({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, since: 0 }] })).toEqual({
@@ -324,16 +327,17 @@ describe("the work's state line", () => {
 
 describe('the pause of every work', () => {
   it('is no card of a work it holds, and no wait of its own: the bar says it and lifts it', () => {
-    const container = draw({ kind: 'everything', at: 'plan', by: 'engine' }, [], undefined, none);
+    const container = draw({ kind: 'everything', ran: true, at: 'plan', by: 'engine' }, [], undefined, none);
     expect(container.querySelector('.cw-waits')).toBeNull();
     expect(container.textContent).not.toContain('Resume all');
   });
 });
 
 describe('a stop that no one waits on', () => {
-  it('is a card in the same look, saying what is wrong, for a fault and for a stall, and counts nothing', () => {
+  it('is a card in the same look, saying what is wrong, for a fault, a state that cannot be worked out and a stall, and counts nothing', () => {
     for (const [now, why] of [
       [{ kind: 'fault', words: 'Two entries at 3' } as Now, 'Two entries at 3'],
+      [{ kind: 'broken', words: 'the driver names no turn' } as Now, 'the driver names no turn'],
       [STALLED, 'It waits for checked = yes, which only check can make hold, and check does not run, because nothing new runs it.'],
     ] as const) {
       const container = draw(now, [], undefined, none);
@@ -352,6 +356,12 @@ describe('a stop that no one waits on', () => {
       4, 3, 2, 1,
     ]);
     expect(standingOf(summary(STALLED))).toBe('halted');
+    // A state that cannot be worked out is a stop in the same red, and stands in a tile of its own, not the halted one.
+    const broken: Now = { kind: 'broken', words: 'the driver names no turn' };
+    expect(moodOf({ now: broken, cells: [], waits: [] })).toBe(moodOf({ now: fault, cells: [], waits: [] }));
+    expect(nowTone(summary(broken))).toBe(nowTone(summary(fault)));
+    expect(standingOf(summary(broken))).toBe('broken');
+    expect(stateOf(summary(broken)).word).not.toBe(stateOf(summary(fault)).word);
     expect(stateOf(summary(STALLED)).word).toBe(stateOf(summary(fault)).word);
   });
 });
@@ -483,7 +493,7 @@ describe('the cards of what waits for the owner', () => {
     expect(engine.querySelector('.cw-acts .switch')?.getAttribute('aria-label')).toBe('Your own pause of the work');
     expect(pressed(engine)).toBe('Start');
     unmount();
-    const own = draw({ kind: 'paused', at: 'plan', by: 'owner', why: null }, [], undefined, none, { paused: 'owner' });
+    const own = draw({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }, [], undefined, none, { paused: 'owner' });
     expect(pressed(own)).toBe('Pause');
   });
 

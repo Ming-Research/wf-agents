@@ -15,24 +15,35 @@
 //!
 //! An agent's `run_tests` runs the tests and checks it names by the fast workflow (the module `fast`), on the commit it
 //! names or else the last commit of its work's branch, which is pushed to a branch of its own for the call and deleted
-//! once the run's result is read; the work's own branch and its pull request are the check's. Where no commit is
-//! named, what the worktree holds that is not committed is said, and nothing is pushed. The measurements it names are
-//! timed by the project's measure workflow, once, on that commit and on the one the work's change began from, after the
-//! fast workflow where tests or checks are named too; a workflow the project cannot run is refused before anything is
-//! pushed. A request that names no test, no check and no measurement runs nothing.
+//! once the run's result is read; the work's own branch and its pull request are the check's. Where no commit is named,
+//! what the worktree holds that is not committed is said, and nothing is pushed. Each measurement it names is run by
+//! the workflow the project declares for it, on that commit, with the one the work's change began from among its inputs
+//! where the declaration puts it, one after the other and after the fast workflow where tests or checks are named too;
+//! on a machine of the project's own each waits for its turn, one measurement at a time there across the projects
+//! (`machines`). A workflow the project cannot run, or a measurement it does not declare as named, is refused before
+//! anything is pushed. A request may also ask to publish the commit: it is pushed to a branch of the work's own, one
+//! for each commit, which stays on GitHub until the work ends, so that a workflow the agent starts itself can be given
+//! it, and a request that asks for nothing else pushes nothing more and runs nothing. A request that names no test, no
+//! check, no measurement and no publishing runs nothing.
 //!
+//! - `app`: the engine's GitHub App, as which every call of GitHub is made, pushes and fetches as well.
 //! - `api`: what is asked of GitHub besides pushing and fetching, and `gh`, which asks it with the `gh` command line.
 //! - `output`: what a test said, as a reader wants it.
 //! - `log`: what a job's log says of the step that failed it, which is said of a job that failed with no failed test
 //!   of its own to say why.
 //! - `looks`: the looks at a workflow's runs, which every wait for a run of that workflow shares.
+//! - `machines`: the turns on the machines measurements run on, which every project's host shares.
+//! - `metrics`: what a measurement's run measured, as the CSV file it uploads holds it.
 //! - `fake`: GitHub for the tests, with a bare repository on disk to push to.
 
 mod api;
+mod app;
 mod fast;
 mod gh;
 mod log;
 mod looks;
+pub mod machines;
+mod metrics;
 mod output;
 mod results;
 mod workflow;
@@ -42,7 +53,10 @@ mod fake;
 #[cfg(test)]
 mod tests;
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
+use std::sync::{Arc, Weak};
 
 use flow::agents::fill;
 use std::time::Duration;
@@ -50,18 +64,31 @@ use store::Continues;
 use uuid::Uuid;
 
 pub use api::{Api, Pull, State};
+pub use app::{App, Credential};
 pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
+pub use machines::Machines;
 
 use super::{Asking, Branch, Failed, Host, Named, NotMerged, Verdict, continuing};
 use crate::git::{self, With};
 use crate::held::Stop;
 use crate::settings::{self, Project};
-use fast::Role;
 
-/// How often GitHub is asked how the runs of a workflow go: a run takes from half a minute to some minutes, and is
-/// waited for while an agent or the check before a merge waits, so it is seen done within a few seconds. One look serves
-/// every wait on the workflow, and costs GitHub's limit on requests nothing where nothing changed (the module `looks`).
+/// How often GitHub is asked how the runs of a workflow go near the time a run is expected to end, and throughout where
+/// the workflow has no usual time (the module `fast`): a run takes from half a minute to some minutes, and is waited
+/// for while an agent or the check before a merge waits, so it is seen done within a few seconds. One look serves every
+/// wait on the workflow, and costs GitHub's limit on requests nothing where nothing changed (the module `looks`).
 pub const FAST_POLL: Duration = Duration::from_secs(5);
+
+/// How often GitHub is asked how a run goes before it is near the time it is expected to end, which is half the time
+/// the workflow's runs usually take; from then on, every [`FAST_POLL`]. Few runs end so early: of the last fifty runs
+/// of each of six of the projects' workflows, at most 2 in a hundred of a full workflow's and from 12 to 42 of a fast
+/// one's, each seen up to this much later. On those runs the waits asked GitHub about a quarter fewer times than
+/// looking every [`FAST_POLL`] from the start, and saw a run end 0.8 seconds later on average.
+pub const SLOW_POLL: Duration = Duration::from_secs(15);
+
+/// What the settings are told where a project is on GitHub and they name no App for the engine to act as there.
+const NO_APP: &str = "github_app: the engine acts on GitHub as its GitHub App, and the settings name none: add a \
+     table [github_app] with app_id, installation_id and private_key, as install.sample.toml shows";
 
 /// What GitHub says where it refuses a merge because main moved as it was to merge (`HTTP 405`).
 const BASE_MODIFIED: &str = "Base branch was modified";
@@ -93,11 +120,14 @@ pub struct Config {
     pub tool: Option<flow::agents::Tool>,
     /// The words of the check before a merge, from its file beside the flows, which say what it ran again.
     pub check: Option<flow::agents::Check>,
-    /// How often GitHub is asked how the runs of a workflow go, by a look every wait on the workflow shares.
+    /// How often GitHub is asked how the runs of a workflow go, by a look every wait on the workflow shares, near the
+    /// time a run is expected to end.
     pub fast_poll: Duration,
-    /// The engine's token, which git's pushes and fetches are given in their environment; none where the address
-    /// needs none.
-    pub token: Option<String>,
+    /// How often GitHub is asked how a run goes before that.
+    pub slow_poll: Duration,
+    /// What gives the token that git's pushes and fetches are given in their environment, the engine's GitHub App's;
+    /// none where the address needs none, as a repository on disk does.
+    pub credential: Option<Credential>,
     /// The paths of this machine that nothing the engine publishes on GitHub names: the data directory, the project's
     /// local repository and the home directory, each said by what it is instead.
     pub withheld: Vec<(String, String)>,
@@ -105,6 +135,8 @@ pub struct Config {
     pub words: flow::agents::PullRequest,
     /// The installation's id, in whose namespace the value that finds a run of a workflow is worked out.
     pub installation: Uuid,
+    /// The machines the installation's measurements run on, which every project's host shares.
+    pub machines: Arc<Machines>,
 }
 
 impl std::fmt::Debug for Config {
@@ -119,10 +151,12 @@ impl std::fmt::Debug for Config {
             .field("ci", &self.ci)
             .field("runners", &self.runners)
             .field("fast_poll", &self.fast_poll)
-            .field("token", &self.token.as_ref().map(|_| "(given)"))
+            .field("slow_poll", &self.slow_poll)
+            .field("credential", &self.credential)
             .field("withheld", &self.withheld)
             .field("words", &self.words)
             .field("installation", &self.installation)
+            .field("machines", &self.machines)
             .finish()
     }
 }
@@ -144,14 +178,15 @@ const GITHUB: &str = "github.com";
 
 impl GitHub<Gh> {
     /// GitHub as the installation's settings and the project's declaration say (its workflows `ci` and how its pull
-    /// requests are merged, `merging`), for the installation of this id, reached with `gh` and the engine's token, which
-    /// `env` gives from the engine's environment; `gh` keeps its configuration in the data directory, which is an
-    /// absolute path. Says why where the token is not there.
+    /// requests are merged, `merging`), for the installation of this id, reached with `gh` and git as the engine's
+    /// GitHub App the settings name (`app`), whose tokens are judged by the time the clock reads; `env` gives the
+    /// engine's environment, of which the home directory is read. `gh` keeps its configuration in the data directory,
+    /// which is an absolute path. Says why where the settings name no App or its private key cannot be read.
     pub fn from_settings(
-        github: &settings::GitHub,
+        (github, app): (&settings::GitHub, Option<&settings::GitHubApp>),
         project: &Project,
         data: &Path,
-        installation: Uuid,
+        (installation, machines, clock): (Uuid, Arc<Machines>, Arc<dyn service::Clock>),
         env: impl Fn(&str) -> Option<String>,
         (ci, merging): (Option<flow::agents::Ci>, &flow::agents::Merging),
         (tool, check, words): (
@@ -160,14 +195,10 @@ impl GitHub<Gh> {
             flow::agents::PullRequest,
         ),
     ) -> Result<GitHub<Gh>, String> {
-        let token = (env(&github.token_env).filter(|token| !token.is_empty())).ok_or_else(|| {
-            format!(
-                "github.token_env: the engine's environment has no {}, which is to hold its token for GitHub",
-                github.token_env
-            )
-        })?;
+        let app = app.ok_or(NO_APP)?;
         let dir = data.join("gh");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let credential = Credential::App(Arc::new(App::new(app, clock)?));
         let config = Config {
             url: github.url(),
             remote: github.remote.clone(),
@@ -179,12 +210,14 @@ impl GitHub<Gh> {
             tool,
             check,
             fast_poll: FAST_POLL,
-            token: Some(token.clone()),
+            slow_poll: SLOW_POLL,
+            credential: Some(credential.clone()),
             withheld: withheld(data, &project.repo, env("HOME"), &words.withheld),
             words,
             installation,
+            machines,
         };
-        let gh = Gh::new(&github.gh, &github.repository, &token, &dir);
+        let gh = Gh::new(&github.gh, &github.repository, credential, &dir);
         Ok(GitHub::new(gh, project.clone(), config))
     }
 }
@@ -199,10 +232,20 @@ impl<A: Api> GitHub<A> {
         }
     }
 
+    /// Tells the machines this project's measurements run on that it measures there, so that the one whose turn it is
+    /// on such a machine waits while a run of this project's is not complete there, as of any project.
+    pub fn share_machines(host: &Arc<GitHub<A>>) {
+        for machine in host.measured_on() {
+            let weak: Weak<GitHub<A>> = Arc::downgrade(host);
+            let busy: Weak<dyn machines::Busy> = weak;
+            host.config.machines.share(&machine, busy);
+        }
+    }
+
     /// What git is given to push and fetch: neither the user's nor the system's configuration, no credential helper of
     /// the owner's, a connection that stalls given up, and, with a token, a helper that gives it for GitHub alone over
     /// HTTPS, from the command's environment.
-    fn credentials(&self) -> With {
+    fn credentials(token: Option<&str>) -> With {
         // A connection slower than a kilobyte a second for a minute is given up, as a stalled one.
         let settings = ["credential.helper=", "http.lowSpeedLimit=1000", "http.lowSpeedTime=60"];
         let mut with = With {
@@ -212,14 +255,14 @@ impl<A: Api> GitHub<A> {
                 ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
             ],
         };
-        if let Some(token) = &self.config.token {
+        if let Some(token) = token {
             with.settings.push(format!(
                 "credential.helper=!f() {{ test \"$1\" = get || exit 0; host=; https=; while IFS= read -r line && test \
                  -n \"$line\"; do case \"$line\" in host={GITHUB}) host=1 ;; protocol=https) https=1 ;; esac; done; if \
                  test -n \"$host\" && test -n \"$https\"; then printf 'username=x-access-token\\npassword=%s\\n' \
                  \"${TOKEN}\"; fi; }}; f"
             ));
-            with.env.push((TOKEN.to_string(), token.clone()));
+            with.env.push((TOKEN.to_string(), token.to_string()));
         }
         with
     }
@@ -228,8 +271,9 @@ impl<A: Api> GitHub<A> {
     /// includes, is found to send nothing elsewhere: a key of its own that rewrites an address (`url.*`), sets how
     /// HTTP goes (`http.*`: a proxy, the checking of certificates), or is set for an address itself (`remote.<address>.*`:
     /// another address, a program to run for the transfer) could send the token to another server or run a program
-    /// with it, and is refused.
-    async fn network(&self) -> Result<With, String> {
+    /// with it, and is refused. The token is the one the credential gives now; where it gives none, git is not run,
+    /// and why is said.
+    async fn network(&self) -> Result<With, Failed> {
         let listed = git::git(&self.project.repo, &["config", "--list", "--show-scope", "--includes"]).await?;
         let found: Vec<String> = (listed.lines())
             .filter_map(|line| line.split_once('\t'))
@@ -242,25 +286,29 @@ impl<A: Api> GitHub<A> {
             .map(|(scope, key)| format!("{key} ({scope})"))
             .collect();
         if !found.is_empty() {
-            return Err(format!(
+            return Err(Failed::from(format!(
                 "the configuration of {} says where git's connections to GitHub go, which could send the engine's \
                  token elsewhere: {}. Take each out",
                 self.project.repo.display(),
                 found.join(", ")
-            ));
+            )));
         }
-        Ok(self.credentials())
+        let token = match &self.config.credential {
+            Some(credential) => Some(credential.token().await?),
+            None => None,
+        };
+        Ok(Self::credentials(token.as_deref()))
     }
 
     /// Pushes the commit to the work's branch on GitHub, never forcing it: a branch there that holds a commit this one
     /// does not is refused. A commit the branch is at already is pushed as nothing.
-    async fn push(&self, branch: &Branch<'_>, commit: &str) -> Result<(), String> {
+    async fn push(&self, branch: &Branch<'_>, commit: &str) -> Result<(), Failed> {
         self.push_to(commit, &branch.place.reference(), false).await
     }
 
     /// Pushes the commit to the branch on GitHub that the reference names, forcing it where `force` says so, or, with
     /// no commit, deletes that branch.
-    async fn push_to(&self, commit: &str, reference: &str, force: bool) -> Result<(), String> {
+    async fn push_to(&self, commit: &str, reference: &str, force: bool) -> Result<(), Failed> {
         let target = format!("{}{commit}:{reference}", if force { "+" } else { "" });
         let args = [
             "push",
@@ -280,10 +328,10 @@ impl<A: Api> GitHub<A> {
         } else {
             format!("the push of {commit} to the branch {name}")
         };
-        Err(format!(
+        Err(Failed::from(format!(
             "{what} on GitHub was refused: {}",
             if pushed.err.is_empty() { pushed.out } else { pushed.err }
-        ))
+        )))
     }
 
     /// The work's open pull request into main, opened where the branch has none; or why the work cannot be checked
@@ -445,8 +493,8 @@ impl<A: Api> GitHub<A> {
         Ok(Err(said))
     }
 
-    /// The branches on GitHub that calls of `run_tests` of the work pushed commits to, as their names there; those
-    /// the call deleted already are not among them.
+    /// The branches on GitHub that calls of `run_tests` of the work pushed commits to, and those of the commits it
+    /// published, as their names there; the branches a call deleted already are not among them.
     async fn trials(&self, branch: &Branch<'_>) -> Result<Vec<String>, String> {
         let pattern = format!("refs/heads/{}", trial_pattern(branch));
         let args = ["ls-remote", "--heads", &self.config.url, &pattern];
@@ -475,8 +523,9 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    /// Deletes what the calls of `run_tests` left of the branches they pushed commits to, where the engine stopped
-    /// before it read the result: they are the work's, whether or not it merged.
+    /// Deletes the branches the work's calls of `run_tests` left on GitHub: those of calls the engine stopped before it
+    /// read the result, which it found no more to delete, and those of the commits the work published, which stay on
+    /// purpose until the work ends. They are the work's, whether or not it merged.
     async fn sweep_trials(&self, branch: &Branch<'_>) -> Result<(), String> {
         for left in self.trials(branch).await? {
             (self.api.delete(&left).await).map_err(|why| format!("GitHub did not delete the branch {left}: {why}"))?;
@@ -655,108 +704,14 @@ impl<A: Api> Host for GitHub<A> {
         named: &Named,
         asking: Asking,
         stop: &mut Stop,
-    ) -> Result<Option<String>, String> {
-        // What the check before the merge refuses, this refuses the same way: the repository's configuration and a
-        // worktree off the work's branch.
-        let place = branch.place;
-        let words = (self.config.tool.as_ref())
-            .and_then(|tool| tool.github.as_ref())
-            .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [github]")?;
-        let dir = git::worktree(place)?;
-        git::configuration(&self.project, place).await?;
-        git::on_branch(place).await?;
-        // Only what is named is run: a request that names nothing is the agent's to ask again, and the full workflows
-        // are the check before the merge's.
-        if named.is_empty() {
-            return Ok(Some(words.none_named.clone()));
-        }
-        // Each workflow the request needs is asked for before anything is pushed, so that one the project cannot run
-        // keeps the others from being run either: the fast workflow for the tests and checks named, the measure
-        // workflow for the measurements.
-        let ci = self.config.ci.as_ref();
-        let fast = match named.tests.is_empty() && named.checks.is_empty() {
-            true => None,
-            false => match self.role(ci, named)? {
-                Ok(role) => Some(role),
-                Err(refused) => return Ok(Some(refused)),
-            },
-        };
-        let measure = match named.measure.is_empty() {
-            true => None,
-            false => match self.measure_role(ci)? {
-                Ok(measure) => Some(measure),
-                Err(refused) => return Ok(Some(refused)),
-            },
-        };
-        let repo = &self.project.repo;
-        let (commit, untracked) = match &named.commit {
-            // The agent says which commit to run, so what the worktree holds besides it is of no concern.
-            Some(name) => {
-                let found = match self.named_commit(&dir, name).await? {
-                    Ok(found) => found,
-                    Err(why) => return Ok(Some(fill(&words.commit_unknown, &[("why", &why)]))),
-                };
-                (found, String::new())
-            }
-            None => {
-                if git::merging(&dir).await? {
-                    let changes = git::uncommitted(&dir).await?;
-                    return Ok(Some(fill(&words.merge_under_way, &[("changes", &changes)])));
-                }
-                let changes = git::uncommitted(&dir).await?;
-                if !changes.is_empty() {
-                    return Ok(Some(fill(&words.uncommitted, &[("changes", &changes)])));
-                }
-                // What git does not track is in no commit, so it is not in the run: it is said with the result, where a
-                // test an agent forgot to commit would otherwise be missing from it unseen.
-                let untracked = git::untracked(&dir).await?;
-                (git::git(repo, &["rev-parse", &place.reference()]).await?, untracked)
-            }
-        };
-        // The commit is pushed to a branch of its own for this call, never to the work's branch, which the check before
-        // the merge pushes: a commit named only to be run, such as one that shows a new test red on the code before the
-        // change, must not land on the work's branch.
-        let trying = trial_branch(branch, asking);
-        self.push_to(&commit, &format!("refs/heads/{trying}"), false).await?;
-        let request = fast::Request {
-            work: branch.work,
-            commit: &commit,
-            asking,
-        };
-        // The fast workflow first, then the measure workflow, which times the commit against the one the work's change
-        // began from: the newest commit main and the work's commit have in common, a commit of main's, so that what is
-        // timed is the change alone and not what other works merged into main since.
-        let mut said: Vec<String> = Vec::new();
-        if let Some(role) = fast {
-            match self.run_role(role, request, named, stop).await? {
-                Some(one) => said.push(one),
-                None => return Ok(None),
-            }
-        }
-        if let Some(measure) = measure {
-            let base = git::git(repo, &["merge-base", &self.kept_main(), &commit]).await?;
-            match self
-                .run_role(Role::Measure(measure, &base), request, named, stop)
-                .await?
-            {
-                Some(one) => said.push(one),
-                None => return Ok(None),
-            }
-        }
-        let said = said.join("\n\n");
-        // The branch is kept until the run has ended and its result is read: a run the engine stopped waiting for
-        // returned above, and is found again by the same call, which checks the commit out when it starts. One that
-        // could not be deleted is deleted as the work ends ([`Host::end`]).
-        let _ = self.api.delete(&trying).await;
-        Ok(Some(match untracked.is_empty() {
-            true => said,
-            false => format!("{}\n\n{said}", fill(&words.untracked, &[("files", &untracked)])),
-        }))
+    ) -> Result<Option<String>, Failed> {
+        // A failure no kind is told of, as `gh` or git gave it, is the network's where its words say so.
+        (self.tests(branch, named, asking, stop).await).map_err(crate::acts::failing::told)
     }
 
     async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
-        // The pull request is closed first, and the branches the calls left are swept whether or not that went well: they
-        // are harmless leftovers, and what fails is said, not hidden by what comes before it.
+        // The pull request is closed first, and the branches the calls left and the work published are swept whether or
+        // not that went well: they are harmless leftovers, and what fails is said, not hidden by what comes before it.
         let closed = match merged {
             true => Ok(()),
             false => self.close_pulls(branch).await,
@@ -803,8 +758,15 @@ impl<A: Api> Host for GitHub<A> {
     }
 }
 
+impl<A: Api> machines::Busy for GitHub<A> {
+    fn going<'a>(&'a self, machine: &'a str) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
+        Box::pin(self.measuring_on(machine))
+    }
+}
+
 /// The pattern of git's that takes the name of every branch a call of `run_tests` of the work pushes a commit to, a place
-/// no work's own branch is in: `wf-try/<the work's branch>/` and anything after it.
+/// no work's own branch is in: `wf-try/<the work's branch>/` and anything after it, the branches of its calls and those
+/// of the commits it published.
 fn trial_pattern(branch: &Branch<'_>) -> String {
     format!("wf-try/{}/*", branch.place.branch)
 }
@@ -813,6 +775,12 @@ fn trial_pattern(branch: &Branch<'_>) -> String {
 /// each call, so that calls asked together do not take each other's branch.
 fn trial_branch(branch: &Branch<'_>, asking: Asking) -> String {
     format!("wf-try/{}/{}", branch.place.branch, asking.name())
+}
+
+/// The branch on GitHub that a commit the agent asked to publish is pushed to: one for each commit, which no push moves,
+/// so that a workflow started on it runs what was published, and which stays until the work ends.
+fn published_branch(branch: &Branch<'_>, commit: &str) -> String {
+    format!("wf-try/{}/commit/{commit}", branch.place.branch)
 }
 
 /// The reference that holds main's head as GitHub last gave it, fetched there from the remote of this name, main of
@@ -903,6 +871,134 @@ fn fence(text: &str) -> String {
 const TITLE: usize = 200;
 
 impl<A: Api> GitHub<A> {
+    /// What `run_tests` finds of the work, as [`Host::run_tests`] says; a failure is of the kind the host's answer
+    /// tells.
+    async fn tests(
+        &self,
+        branch: &Branch<'_>,
+        named: &Named,
+        asking: Asking,
+        stop: &mut Stop,
+    ) -> Result<Option<String>, Failed> {
+        // What the check before the merge refuses, this refuses the same way: the repository's configuration and a
+        // worktree off the work's branch.
+        let place = branch.place;
+        let words = (self.config.tool.as_ref())
+            .and_then(|tool| tool.github.as_ref())
+            .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [github]")?;
+        let dir = git::worktree(place)?;
+        git::configuration(&self.project, place).await?;
+        git::on_branch(place).await?;
+        // Only what is named is run: a request that names nothing is the agent's to ask again, and the full workflows
+        // are the check before the merge's.
+        if named.is_empty() {
+            return Ok(Some(words.none_named.clone()));
+        }
+        // Each workflow the request needs is asked for before anything is pushed, so that one the project cannot run
+        // keeps the others from being run either: the fast workflow for the tests and checks named, the measure
+        // workflow for the measurements.
+        let ci = self.config.ci.as_ref();
+        let fast = match named.tests.is_empty() && named.checks.is_empty() {
+            true => None,
+            false => match self.role(ci, named)? {
+                Ok(role) => Some(role),
+                Err(refused) => return Ok(Some(refused)),
+            },
+        };
+        let measure = match named.measure.is_empty() {
+            true => Vec::new(),
+            false => match self.measurements(ci, &named.measure)? {
+                Ok(measure) => measure,
+                Err(refused) => return Ok(Some(refused)),
+            },
+        };
+        // Tests known by the project's earlier fast runs to take longer than the budget refuse the whole request
+        // before anything is pushed or run, measurements and the commit to publish included.
+        if fast.is_some()
+            && let Some(refused) = self.refused_for_time(named, asking, stop)?
+        {
+            return Ok(Some(refused));
+        }
+        let repo = &self.project.repo;
+        let (commit, untracked) = match &named.commit {
+            // The agent says which commit to run, so what the worktree holds besides it is of no concern.
+            Some(name) => {
+                let found = match self.named_commit(&dir, name).await? {
+                    Ok(found) => found,
+                    Err(why) => return Ok(Some(fill(&words.commit_unknown, &[("why", &why)]))),
+                };
+                (found, String::new())
+            }
+            None => {
+                if git::merging(&dir).await? {
+                    let changes = git::uncommitted(&dir).await?;
+                    return Ok(Some(fill(&words.merge_under_way, &[("changes", &changes)])));
+                }
+                let changes = git::uncommitted(&dir).await?;
+                if !changes.is_empty() {
+                    return Ok(Some(fill(&words.uncommitted, &[("changes", &changes)])));
+                }
+                // What git does not track is in no commit, so it is not in the run: it is said with the result, where a
+                // test an agent forgot to commit would otherwise be missing from it unseen.
+                let untracked = git::untracked(&dir).await?;
+                (git::git(repo, &["rev-parse", &place.reference()]).await?, untracked)
+            }
+        };
+        // A commit to publish is left on a branch of the work's own that no call deletes, for the agent to start a workflow
+        // on, whether or not the request runs anything: it stays until the work ends ([`Host::end`]). A commit that is
+        // there already is pushed as nothing.
+        let published = match named.publish {
+            false => None,
+            true => {
+                let kept = published_branch(branch, &commit);
+                (self.push_to(&commit, &format!("refs/heads/{kept}"), false).await)
+                    .map_err(crate::acts::failing::told)?;
+                Some(fill(&words.published, &[("commit", &commit), ("branch", &kept)]))
+            }
+        };
+        let mut said: Vec<String> = Vec::new();
+        if fast.is_some() || !measure.is_empty() {
+            // The commit is pushed to a branch of its own for this call, never to the work's branch, which the check
+            // before the merge pushes: a commit named only to be run, such as one that shows a new test red on the code
+            // before the change, must not land on the work's branch.
+            let trying = trial_branch(branch, asking);
+            (self.push_to(&commit, &format!("refs/heads/{trying}"), false).await)
+                .map_err(crate::acts::failing::told)?;
+            let request = fast::Request {
+                work: branch.work,
+                commit: &commit,
+                asking,
+            };
+            // The fast workflow first, then each measurement in the order named, each given the commit the work's
+            // change began from where its declaration says: the newest commit main and the work's commit have in
+            // common, a commit of main's, so that what is measured against it is the change alone and not what other
+            // works merged into main since.
+            if let Some(role) = fast {
+                match self.run_role(role, request, named, stop).await? {
+                    Some(one) => said.push(one),
+                    None => return Ok(None),
+                }
+            }
+            if !measure.is_empty() {
+                let base = git::git(repo, &["merge-base", &self.kept_main(), &commit]).await?;
+                for measuring in &measure {
+                    match self.run_measurement(measuring, &base, request, stop).await? {
+                        Some(one) => said.push(one),
+                        None => return Ok(None),
+                    }
+                }
+            }
+            // The branch is kept until the run has ended and its result is read: a run the engine stopped waiting for
+            // returned above, and is found again by the same call, which checks the commit out when it starts. One that
+            // could not be deleted is deleted as the work ends ([`Host::end`]).
+            let _ = self.api.delete(&trying).await;
+        }
+        let untracked = (!untracked.is_empty()).then(|| fill(&words.untracked, &[("files", &untracked)]));
+        let said = (!said.is_empty()).then(|| said.join("\n\n"));
+        let parts: Vec<String> = [published, untracked, said].into_iter().flatten().collect();
+        Ok(Some(parts.join("\n\n")))
+    }
+
     /// The title of the work's pull request: the name of its merge, made [`neutral`] as what the work writes is, cut
     /// to [`TITLE`] characters, saying so.
     fn title(&self, branch: &Branch<'_>) -> String {

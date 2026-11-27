@@ -220,7 +220,8 @@ pub enum Act {
         content: String,
         value: Option<String>,
     },
-    /// Lets the cell go on at its limit.
+    /// Lets the cell go on at its limit: the work waits at the cell for the owner past the cell's limit. Any other cell
+    /// is refused.
     LetGo {
         cell: CellId,
     },
@@ -255,6 +256,11 @@ pub enum Act {
         question: String,
         version: u64,
         option: u64,
+    },
+    /// Says the owner read these versions of the work's blocks, each by its block and its number among the block's
+    /// versions. A version the work has not is refused, and none of them is kept.
+    Read {
+        versions: Vec<(BlockId, u64)>,
     },
 }
 
@@ -378,7 +384,8 @@ impl Service {
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let policy = carriers.agents.policy();
-        let (driver, todos) = Driver::open(store, flows, carriers.slots, policy, now).map_err(Fault::Driver)?;
+        let (driver, todos) = Driver::open(store, flows, carriers.slots, policy, carriers.tests_given.clone(), now)
+            .map_err(Fault::Driver)?;
         // The tokens of the accounts removed are let go of until they are, a removal before a stop among them.
         if let Some(failed) = let_go_of(&*carriers.tokens, &driver.accounts().removed()) {
             eprintln!("The tokens of accounts removed could not be let go of, and are tried again: {failed}");
@@ -564,7 +571,8 @@ impl Service {
                 // nothing of the work's records did, so that what reads a work's records is not told to read them.
                 let going = matches!(along, Some(Along::Going(_)));
                 // What a work does now may have changed, though no record of it grew.
-                if self.driver.along(work, under, along) {
+                let now = self.now()?;
+                if self.driver.along(now, work, under, along) {
                     let _ = self.changed.send(Changed {
                         works: if going { Vec::new() } else { vec![work] },
                         items: false,
@@ -913,6 +921,7 @@ impl Service {
                 version,
                 option,
             },
+            Act::Read { versions } => Event::Read { versions },
             Act::Result { call, result } => {
                 // A call the engine makes has its result from what makes it: a person's answer to it would be a
                 // second one.
@@ -1072,6 +1081,15 @@ impl Service {
                     test_time: (name == driver::timed::RUN_TESTS)
                         .then(|| self.driver.test_time(work))
                         .flatten(),
+                    fast_medians: Arc::new(match name == driver::timed::RUN_TESTS {
+                        true => self.driver.fast_medians(work),
+                        false => BTreeMap::new(),
+                    }),
+                    red_on_main: if name == driver::timed::RUN_TESTS {
+                        self.driver.red_tests(work)
+                    } else {
+                        Vec::new()
+                    },
                 };
                 self.carriers
                     .tools
@@ -1105,6 +1123,8 @@ impl Service {
                         item: kept.item.clone(),
                         kept: Arc::new(kept.work.clone()),
                         test_time: None,
+                        fast_medians: Arc::default(),
+                        red_on_main: Vec::new(),
                     };
                     self.carriers
                         .tools
@@ -1570,6 +1590,7 @@ impl Handle {
                     question,
                     ended,
                     accounts: driver.accounts().clone(),
+                    limits: driver.limits(),
                 }))
             })
             .await?;

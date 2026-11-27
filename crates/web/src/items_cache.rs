@@ -3,7 +3,8 @@
 //! last given.
 //!
 //! What a summary is made from ([`Inputs`]) is cheap to read and holds none of the records' content: how far the
-//! work's records and its item's changes have come, where each of its round and calls under way stands as a CI run,
+//! work's records and its item's changes have come, which item's dependency on it is its main one, which a change of
+//! another item can move, where each of its round and calls under way stands as a CI run,
 //! the room the engine leaves it (the pause of everything, a slot, the turn), the items it waits for, and what holds
 //! every work at once. One more thing changes it with no record: time, for a work with a round or a call under way,
 //! whose time bar counts what is under way to now; such a summary is worked out again once the bound has passed.
@@ -28,7 +29,7 @@ use service::{Handle, Levels, OfWork, Refusal, Seen};
 use store::WorkNumber;
 use work::Time;
 
-use crate::works::{Broken, EveryWork, Item, Items, Others, Outages, Summary, asked};
+use crate::works::{Broken, EveryWork, InstallationWait, Item, Items, Now, Others, Outages, Summary, asked};
 
 /// How long a summary of a work with something under way, and what git says of such a work, are kept before they
 /// are worked out again: the page reads again at this interval while such a work is on its screen.
@@ -41,16 +42,18 @@ pub(crate) enum Failure {
 }
 
 /// What a summary is made from, besides the work's records as far as they have come ([`Inputs::moments`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Inputs {
     /// How many things have happened to the work: every entry of its records belongs to one.
     moments: usize,
     /// How many changes were made to its item.
     item_changes: usize,
+    /// The item whose dependency on its item is the main one, as the store keeps them.
+    main_dependent: Option<store::ItemNumber>,
     /// Each round or call of the work under way that stands as a CI run, with its link and the runner it waits for
-    /// where it waits for one. What the rest of a round under way has come to changes with every call and is no part of
-    /// a summary.
-    runs: Vec<(Under, String, Option<String>)>,
+    /// where it waits for one, or waits for its turn on a machine. What the rest of a round under way has come to
+    /// changes with every call and is no part of a summary.
+    runs: Vec<(Under, Along)>,
     /// What the engine leaves the work room for, which says what holds its next round back.
     room: Room,
     /// The items it waits for, those its pause waits for and whose turn to check and merge it is.
@@ -61,6 +64,7 @@ impl Inputs {
     fn of(
         driver: &Driver,
         number: WorkNumber,
+        item: store::ItemNumber,
         moments: usize,
         item_changes: usize,
         at_once: &driver::AtOnce,
@@ -68,9 +72,10 @@ impl Inputs {
         Inputs {
             moments,
             item_changes,
+            main_dependent: driver.main_dependent(item),
             runs: (driver.along_of(number).into_iter())
                 .filter_map(|(under, along)| match along {
-                    Along::Runs { at, queued_for } => Some((under, at.clone(), queued_for.clone())),
+                    Along::Runs { .. } | Along::WaitsForMachine { .. } => Some((under, along.clone())),
                     Along::Going(_) => None,
                 })
                 .collect(),
@@ -124,6 +129,8 @@ struct Inner {
     entries: BTreeMap<u64, Entry>,
     /// What holds every work at once as the last check found it, which every summary is made from.
     outages: Option<Outages>,
+    /// What the whole installation waits on the owner for as the last check found it.
+    waits: Vec<InstallationWait>,
 }
 
 /// The items the pages read, worked out again only where they changed.
@@ -155,6 +162,7 @@ impl ItemsCache {
                 rev: 0,
                 entries: BTreeMap::new(),
                 outages: None,
+                waits: Vec::new(),
             }),
             looked: tokio::sync::Notify::new(),
             built: AtomicUsize::new(0),
@@ -185,7 +193,14 @@ impl ItemsCache {
         for kept in driver.works() {
             let (number, item) = (kept.head.number, kept.item.number.0);
             let moments = kept.work.moments.len();
-            let key = Inputs::of(driver, number, moments, kept.item.changes.len(), &at_once);
+            let key = Inputs::of(
+                driver,
+                number,
+                kept.item.number,
+                moments,
+                kept.item.changes.len(),
+                &at_once,
+            );
             let stale = match inner.entries.get(&item) {
                 None => true,
                 Some(entry) => {
@@ -196,7 +211,12 @@ impl ItemsCache {
             };
             if stale {
                 let every = every.get_or_insert_with(|| EveryWork::with(driver, at_once.clone()));
-                let base = Item::of(kept, driver, every, &self.levels, now)?;
+                let base = Item::of(kept, driver, every, &self.levels, now);
+                // A work whose state or summary cannot be worked out is given as such; saying why here, where the entry
+                // is worked out and not where it is read, says it once for each time it is worked out.
+                if let Now::Broken { words } = &base.work.now {
+                    eprintln!("{number} cannot be shown as it is: {words}");
+                }
                 self.built.fetch_add(1, Ordering::Relaxed);
                 let (looked, looking, rev, old) = match inner.entries.remove(&item) {
                     Some(entry) => (entry.looked, entry.looking, entry.rev, Some(entry.json)),
@@ -243,6 +263,9 @@ impl ItemsCache {
             }
         }
         inner.outages = Some(outages);
+        inner.waits = (driver.installation_waits(&at_once).into_iter())
+            .map(InstallationWait::of)
+            .collect();
         Ok(checked)
     }
 
@@ -355,13 +378,20 @@ impl ItemsCache {
         let outage = inner.outages.as_ref().and_then(|outages| outages.agents.as_ref());
         let cursor = format!("{}.{}", inner.boot, inner.rev);
         Ok(format!(
-            "{{\"cursor\":{},\"full\":{},\"items\":[{}],\"outage\":{},\"againAfterMs\":{}}}",
+            "{{\"cursor\":{},\"full\":{},\"items\":[{}],\"outage\":{},\"waits\":{},\"againAfterMs\":{}}}",
             quoted(&cursor),
             after.is_none(),
             changed.join(","),
             serde_json::to_string(&outage).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
+            serde_json::to_string(&inner.waits).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
             self.bound,
         ))
+    }
+
+    /// Every item as the pages are given it, as the last check against the driver left it ([`ItemsCache::check`]), with
+    /// no wait for a look at a repository: what the pages count from.
+    pub(crate) fn items(&self) -> Vec<Item> {
+        self.lock().entries.values().map(shown).collect()
     }
 
     /// Every item, as the pages are given them whole.
@@ -371,6 +401,7 @@ impl ItemsCache {
         Ok(Items {
             items: inner.entries.values().map(shown).collect(),
             outage: inner.outages.as_ref().and_then(|outages| outages.agents.clone()),
+            waits: inner.waits.clone(),
         })
     }
 

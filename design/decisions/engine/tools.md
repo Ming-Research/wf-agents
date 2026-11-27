@@ -17,8 +17,15 @@ The engine's tools are `query` and `run_tests`; an agent does everything else wi
 - rejected: an agent proposed a tool `read` that gives a version of a datum or the change between two versions; the owner rejected it, because one query gives any version and the agent diffs two itself, and the store was meant to give each version that way.
 
 ### decision a-measurement-is-a-request-of-run-tests
-A request of `run_tests` may name measurements: the project's measure workflow times them in one run, on the commit the work began from and on the work's commit, and the result gives each timing.
+A request of `run_tests` may name measurements its project declares, each with the inputs it lets an agent set: the engine runs each one's workflow on the commit and gives the metrics its run wrote.
 - rejected: an agent proposed no new capability, with performance measured by the project's own tests, which `run_tests` runs once on main's commit and once on the work's; the owner rejected it, because before and after would be two separate runs, not compared fairly on one machine in one run.
+- replaced: One measure workflow for each project, which timed scripts a request named and gave each timing in seconds, was on main; the owner changed it, because the projects measure throughput and p99 by workflows of their own, so each work started its runs by hand and asked him to wait for them.
+
+### decision a-commit-is-published-by-a-request-of-run-tests
+A request of `run_tests` may ask to publish a commit: the engine pushes it to a branch of the work's own on GitHub, one for each commit, which stays until the work ends.
+- rejected: an agent proposed leaving the branch of every call of `run_tests` until the work ends, with no new field; the owner rejected it, because each call would leave a branch, an agent would make a useless call to get one, and their number would follow the calls, not the commits published.
+- rejected: an agent proposed a tool `publish` that only pushes; the owner rejected it, because every round of every session would carry one more tool's words and one more shape of request and result.
+- rejected: an agent proposed letting an agent push to the branches under a prefix of its work's own, swept when the work ends; the owner rejected it, because pushing is the engine's alone, and an agent allowed a prefix could push more than a commit.
 
 ### decision the-flow-names-its-tools
 The tools a cell may ask for are those its flow names in `flow.toml`, the same for every cell of the flow.
@@ -26,9 +33,16 @@ The tools a cell may ask for are those its flow names in `flow.toml`, the same f
 - rejected: an agent proposed one set of tools for every flow alike; the owner rejected it, because another flow beside the engineer's, such as a researcher's, would not have these tools.
 
 ### decision a-tools-result-is-no-datum
-A tool's result is not a datum: the run that asked for it goes on with it, and it runs no cell.
+A tool's result is not a datum for the cell that asked for it: the run that asked goes on with it, and it runs no cell.
 - rejected: an agent proposed treating a tool's result as a new datum for the cell that asked for it; the owner rejected it, because what the cell asked for comes back within the same run, which is not a new run and wakes no other cell.
 - rejected: an agent proposed a sentence in the design of data saying that a run's own results and send-backs continue that run; the owner rejected it, because that sentence was itself a new mechanism.
+- replaced: A tool's result being no datum for any cell was on main; the owner changed it, because the test review must judge the evidence against what each call of `run_tests` gave, which no other record gives it whole, so the engine also writes it as a datum of its own.
+
+### decision the-test-review-is-given-each-call-of-run-tests-as-a-datum
+The engine writes each call of `run_tests`, with its request and its result cut at the tool's bound, as a version of the datum `test_runs`, which only the test review reads and no cell watches.
+- rejected: an agent proposed a digest of each call made from structured records; the owner rejected it, because it needs new records and a migration, tells a second time what the engineer was given and drifts from it, and earlier works have none of them.
+- rejected: an agent proposed no datum, with the review reading `timed` and `timed_tests` through `query`; the owner rejected it, because they hold no measurement, no named check's result, no failure output and no named test that did not run, and the review would spend a round on SQL.
+- rejected: a reviewer agent proposed hiding the datum's text from `query`; the owner rejected it, because `query` hides by column, `contents.content` holds every block, and hiding by block needs views; so paths of the machine that ran the tests may be read there.
 
 ### decision tests-run-where-the-host-checks
 `run_tests` runs the tests an agent names: on GitHub by the fast workflow, on the commit named or else the branch's last, pushed to a branch of its own; on a local host by the check command.
@@ -48,22 +62,27 @@ Where no commit is named, `run_tests` on GitHub runs the last commit and names t
 - replaced: Refusing to run while the worktree held anything not committed, untracked files included, was on main; the owner changed it, because a cache a local command left stopped the tool though the commit was sound, and a forgotten new file is named instead.
 - rejected: an agent proposed refusing an uncommitted change where a commit is named too; the owner rejected it, because the agent has said which commit to run, and a demonstration commit is made while the changes it is made from are still uncommitted.
 
+### decision run-tests-says-only-what-main-is-known-to-fail
+`run_tests` says a failed test also failed on main only where a check before a merge has already found it failing on main's head; it runs nothing on main for the call.
+- rejected: an agent proposed that `run_tests` run the failed tests on main's head when main has no record of them, so the first work to meet a red main knows it; the owner rejected it, because each call with a failure would cost a CI run, mostly for nothing.
+
 ### decision no-cell-runs-the-tests
 No cell of a flow runs the tests a cell asks for: they stay a call within that cell's run.
 - rejected: an agent proposed a cell of the engine that runs the tests each cell asks for, with the request and the result as data; the owner rejected it, because it was there only to show a cell's CI run on the page, and a row for each tool on the chart shows that just as well.
 
 ### decision every-project-meets-one-contract-for-its-tests
-Every project meets one contract for its tests: JUnit results, one name for a test, and, with `[ci]`, a fast and a full workflow (taking a commit, a call and a test's stop), and a measure one if any.
+Every project meets one contract for its tests: JUnit results, one name for a test, and, with `[ci]`, a fast and a full workflow taking the inputs the declaration names; a measurement writes CSV.
 - rejected: an agent proposed that each project describe its own CI (its workflows, and how they are dispatched, read and name their tests) and the engine run it as described; the owner rejected it, because the projects are all his, and any of them can be changed to one general, reasonable design.
 - replaced: Matching a named test to a log's tests by its whole name, a `::` ending or its binary's name was on main; the owner changed it, because the name the results give a test is the name an agent asks for it by and the name the fast workflow filters by.
 - replaced: The fast workflow running lint besides the named tests was on main; the owner changed it, because a fast run should only build and run the tests needed, and everything else goes to the full workflows, run once at the end.
 - replaced: The fast workflow declared in the installation's settings was on main; the owner changed it, because the installation keeps only what belongs to the machine: its tokens and the runners it has.
 - rejected: an agent proposed having no fast workflow, with every check running the whole suite, which took two or three minutes; the owner rejected it, because much work had gone into the fast CI, with a machine of his kept to run what an agent needs within half a minute.
 - replaced: A contract of workflows that take only a commit, a call, tests and checks was on main; the owner changed it, because how long a test may run comes from the history of the tests' times, which only the engine holds.
+- replaced: A fast workflow that takes a commit, a call, the tests, the checks and a test's stop was on main; the owner changed it, because a fast run must keep to the budget the engine gives it, and keep what it builds for a work across that work's runs.
 - replaced: A declaration that may leave out the fast or the full workflow was on main; the owner changed it, because `run_tests` runs only the fast workflow and the check before the merge only the full ones, so a project without one cannot have its tests run or its work checked.
 
 ### decision each-workflow-runs-where-the-project-says
-Each of a project's workflows runs on the runner its declaration names, and is not asked for when the installation has no such runner for the repository.
+Each workflow the engine runs for a project runs on the runner its declaration names, and is not asked for when the installation has no such runner for the repository.
 - replaced: The fast workflow running only on the owner's build machine was on main; the owner changed it, because GitHub's machines are now good enough as well.
 
 ### decision agents-read-the-records-by-one-query
@@ -88,3 +107,7 @@ What `query` tells agents about the store is made from the comments in `db/schem
 A tool's result is kept whole in the work's records; when a round is given it cut at the tool's limit, the cut names a file in the temporary directory that holds the whole result.
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
+
+### decision a-call-the-host-cannot-carry-out-for-now-is-held-and-asked-again
+A `run_tests` call that GitHub's limit or fault, a run no machine takes or a network fault keeps from running stays open: the records hold it until a wait of the engine's ends, then it is asked again.
+- replaced: Giving the agent such a failure as the call's result, in the words for a check that could not run, was on main; the owner changed it, because none of these is the work's fault, and a cell given one could only stop and ask him.

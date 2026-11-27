@@ -8,9 +8,13 @@ import type {
   CallRow,
   Cause,
   Failure,
+  Fresh,
+  HeldCall,
   Limit,
   Line,
   Maker,
+  Now,
+  Obstacle,
   Outage,
   Person,
   RanOn,
@@ -137,6 +141,7 @@ export function cachedShareKey(spent: Spent): string {
 export function spentKeys(spent: Spent): Key[] {
   return [
     [DOLLARS, dollars(spent.usdMicros)],
+    ...(spent.unpriced ? [['unpriced', count(spent.unpriced)] as Key] : []),
     ['input_tokens', count(spent.inputTokens)],
     ['cache_written_tokens', count(spent.cacheWrittenTokens)],
     ...(spent.unsplitTokens > 0 ? [[UNSPLIT, count(spent.unsplitTokens)] as Key] : []),
@@ -159,9 +164,11 @@ export function allTokens(spent: Spent): number {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/// What was taken, in one line: `$0.42 · 14k tokens`; how long it took is said where it began.
+/// What was taken, in one line: `$0.42 · 14k tokens`, or `$0.42 and more not known · 14k tokens` where some of the
+/// cost is not known; how long it took is said where it began.
 export function spentWords(spent: Spent): string {
-  return [dollars(spent.usdMicros), `${tokens(allTokens(spent))} tokens`].join(' · ');
+  const cost = spent.unpriced ? `${dollars(spent.usdMicros)} and more not known` : dollars(spent.usdMicros);
+  return [cost, `${tokens(allTokens(spent))} tokens`].join(' · ');
 }
 
 /// The tokens apart, for a panel: `12k in, 3k written to the cache, 8.1k from the cache, 2.1k out`; with, where the
@@ -228,6 +235,15 @@ export function limitWords(limit: Limit): string {
   return limit.of === 'returns' ? `${plural(limit.sentBack, 'return')} sent back` : `${plural(limit.made, 'call')} made`;
 }
 
+/// What kept the host from carrying a call out for now, as a clause.
+const obstacleWords = (obstacle: Obstacle): string =>
+  ({
+    limit: "GitHub's limit on its requests",
+    fault: 'GitHub failed',
+    noRunner: 'no machine took the run',
+    network: 'the network failed',
+  })[obstacle];
+
 /// What a call is, in a line.
 export function callWords(call: Call): string {
   switch (call.kind) {
@@ -238,7 +254,9 @@ export function callWords(call: Call): string {
     case 'atLimit':
       return `the owner letting the run go on at its limit (${limitWords(call.limit)})`;
     case 'wait':
-      return `the engine's wait until ${clock(call.until)}, before a round that failed in passing is tried again (${call.failed} in a row)`;
+      return call.obstacle
+        ? `the engine's wait until ${clock(call.until)}, before the round the host kept from running is tried again: ${obstacleWords(call.obstacle)} (${call.failed} in a row)`
+        : `the engine's wait until ${clock(call.until)}, before a round that failed in passing is tried again (${call.failed} in a row)`;
   }
 }
 
@@ -247,6 +265,8 @@ export function failureWords(failure: Failure): string {
   switch (failure) {
     case 'passing':
       return 'in passing';
+    case 'held':
+      return 'the host only kept it from running for now';
     case 'unread':
       return 'what came back could not be read';
     case 'flagged':
@@ -318,6 +338,12 @@ export function outageWords(outage: Outage): string | null {
   return `${capital(failureWords(down.failure))} since ${clock(outage.since)}.${why} ${heldWords(outage.service, down.failure, outage.mayMove)}`;
 }
 
+/// The engine's wait before a tool's call, which the host could not carry out for now, is asked for again, said as the
+/// wait before a round that failed in passing is, with why.
+export function heldCallWords(tool: string, held: HeldCall): string {
+  return `the engine's wait until ${clock(held.until)}, before the tool ${tool} is asked for again: ${obstacleWords(held.obstacle)} (${held.failed} in a row)`;
+}
+
 /// What a work waits for, in words; a question's own words are shown beside them, in full.
 export function waitedWords(waited: Waited): string {
   switch (waited.kind) {
@@ -326,6 +352,7 @@ export function waitedWords(waited: Waited): string {
       if (what.kind === 'question') return `${personWords(what.who)}'s answer to a question`;
       if (what.kind === 'atLimit') return `the owner to let the run go on: it reached its limit, ${limitWords(what.limit)}`;
       if (what.kind === 'wait') return callWords(what);
+      if (waited.held) return heldCallWords(what.name, waited.held);
       return `the result of the tool ${what.name}${waited.who ? ` from ${personWords(waited.who)}` : ''}`;
     }
     case 'precondition':
@@ -381,7 +408,11 @@ export function itemsWords(items: number[]): string {
 export const STATE = {
   owner: 'Waiting for you',
   halted: 'Halted',
+  /// The engine could not work the state out; the engine goes on with the work.
+  broken: 'Broken',
   paused: 'Paused',
+  /// The work is paused and no round of it has begun: it is what a work is as it is added, and until it is let on.
+  notStarted: 'Not started',
   running: 'Running',
   merged: 'Merged',
   cancelled: 'Cancelled',
@@ -392,6 +423,26 @@ export const STATE = {
   /// Waiting, where nothing the engine gives names who gives it.
   waiting: 'Waiting',
 } as const;
+
+/// When a round that is to be given again is given: once the work is let on, or, while a pause of it or of everything
+/// holds it, once that pause is lifted.
+export const givenAgain = (now: Now): string =>
+  now.kind === 'paused' || now.kind === 'everything' ? 'to be given once the pause is lifted' : 'to be given again';
+
+/// What pointing at a work's card says where the engine has its run's last round to be given again and a pause holds
+/// it back, after the state's own words; none otherwise. The card does not tell whether the round failed or what it
+/// returned was sent back, and says what is true of both.
+function heldRoundWords(s: Pick<Summary, 'now' | 'cells'>): string | null {
+  const held = s.now.kind === 'paused' || s.now.kind === 'everything';
+  const again = s.cells.some((c) => c.open !== null && c.state === 'failed');
+  return held && again ? `its last round is ${givenAgain(s.now)}` : null;
+}
+
+/// What pointing at the card of an item says of how its work stands: the engine's state, in its words with the cell it
+/// names, as every view says it (`stateWords`), and, where a pause holds a round that is to be given again, that.
+export function stateSaid(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date.now()): string {
+  return [stateWords(s, time), heldRoundWords(s)].filter((x) => x !== null && x !== '').join(' · ');
+}
 
 /// What the history of a work on no version kept says over it: why its cells have no titles or lines (decision
 /// `a-works-past-is-drawn-from-its-outline`).
@@ -443,6 +494,32 @@ export const waitCount = (n: number): string => `${n} ${waitCounted(n)}`;
 export const aheadCount = (n: number): string =>
   `${n} ${n === 1 ? 'question' : 'questions'} you may answer ahead`;
 
+/// How many replies of the cells the owner has not read, said one way wherever it is said.
+export const unreadCount = (n: number): string => `${n} ${n === 1 ? 'reply' : 'replies'} you have not read`;
+
+/// What the strip over an item's body says the owner has not read of it: that it is new, or how many of its passages
+/// changed, and how many replies are not read; nothing where there is nothing.
+export function freshWords(fresh: Fresh, changes: number, replies: number): string {
+  const item =
+    changes === 1
+      ? '1 passage changed since you last read it'
+      : changes > 1
+        ? `${changes} passages changed since you last read it`
+        : fresh === 'new'
+          ? 'New to you'
+          : fresh === 'changed'
+            ? 'Changed since you last read it'
+            : null;
+  return [item, replies > 0 ? unreadCount(replies) : null].filter((part) => part !== null).join(' · ');
+}
+
+/// What pointing at the mark of a cell's reply says: whether the owner read it, in the words that say whether the one a
+/// message is for has taken it in.
+export const REPLY_READ = {
+  unread: 'Not read yet: it is read once it has been in view in this window for a moment',
+  read: 'You have read this reply',
+} as const;
+
 /// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
 /// work shares, the source outside the work, or else the cells, for a
 /// precondition only they make hold, the source a work waits on, and the work that holds the project's turn. None for
@@ -479,13 +556,15 @@ function whoGives(w: Waited): string | null {
 export type Tone = 'running' | 'calling' | 'owner' | 'failed' | 'quiet' | 'done';
 
 /// A call of a tool a work waits for the result of, which the engine carries out: the tool, by its name, none for the
-/// act of an engine cell, which no tool makes; the link of the CI run it runs as, where the engine gives one; the runner
-/// its run, or the jobs of it, wait for, none where they wait for none; and when it was made, none where the engine does
-/// not say.
+/// act of an engine cell, which no tool makes; the link of the CI run it runs as, where the engine gives one; the
+/// runner its run, or the jobs of it, wait for, none where they wait for none; the machine whose turn it waits for,
+/// since when, and the work it waits behind, none where it waits for none; and when it was made, none where the engine
+/// does not say.
 export interface CallWaited {
   tool: string | null;
   ci: string | null;
   queued: string | null;
+  machine: { name: string; since: number; behind: number | null } | null;
   made: number | null;
 }
 
@@ -497,12 +576,22 @@ export function callsWaited(s: Pick<Summary, 'now' | 'cells'>): CallWaited[] {
   const now = s.now;
   if (now.kind === 'round') {
     const act = s.cells.some((c) => c.cell === now.cell && c.state === 'calling');
-    return act ? [{ tool: null, ci: now.at ?? null, queued: now.queuedFor ?? null, made: now.since }] : [];
+    return act ? [{ tool: null, ci: now.at ?? null, queued: now.queuedFor ?? null, machine: null, made: now.since }] : [];
   }
   if (now.kind !== 'waits') return [];
   return now.on.flatMap((w) =>
     engineToolCall(w)
-      ? [{ tool: w.what.name, ci: w.at ?? null, queued: w.queuedFor ?? null, made: w.made ? w.made : null }]
+      ? [
+          {
+            tool: w.what.name,
+            ci: w.at ?? null,
+            queued: w.queuedFor ?? null,
+            machine: w.machine
+              ? { name: w.machine.machine, since: w.machine.since, behind: w.machine.behind ?? null }
+              : null,
+            made: w.made ? w.made : null,
+          },
+        ]
       : [],
   );
 }
@@ -514,8 +603,11 @@ const engineToolCall = (w: Waited): w is Extract<Waited, { kind: 'call' }> & { w
 /// What a work that waits for calls of tools waits for, the word of its state, in pieces: each tool by its name, and
 /// where it runs: in CI, a link to its run, where the engine gives the run's link, else by the engine. `Waiting for
 /// run_tests in CI`. An act, which no tool makes, is said by where it runs alone: `Waiting for CI`. Where its run, or
-/// the jobs of it, wait for a runner, it says which: `Waiting for run_tests in CI (queued for 14900k)`.
-export function callWaitParts(calls: CallWaited[]): Part[] {
+/// the jobs of it, wait for a runner, it says which: `Waiting for run_tests in CI (queued for 14900k)`. Where it waits
+/// for its turn on a machine, it says which, how long it has waited, at `time`, and behind which work: `Waiting for
+/// run_tests by the engine (waiting 12m 5s for its turn on 14900k, behind W33)`; behind a run there the engine's turns
+/// do not hold, it names no work.
+export function callWaitParts(calls: CallWaited[], time = Date.now()): Part[] {
   return [
     'Waiting for ',
     ...calls.flatMap((c, i): Part[] => [
@@ -524,6 +616,13 @@ export function callWaitParts(calls: CallWaited[]): Part[] {
         ? [c.ci !== null ? { link: 'CI', href: c.ci } : 'the engine']
         : [{ name: c.tool }, ...(c.ci !== null ? [' in ', { link: 'CI', href: c.ci }] : [' by the engine'])]),
       ...(c.queued === null ? [] : [` (queued for ${c.queued})`]),
+      ...(c.machine === null
+        ? []
+        : [
+            ` (waiting ${duration(time - c.machine.since)} for its turn on ${c.machine.name}${
+              c.machine.behind === null ? '' : `, behind ${workName(c.machine.behind)}`
+            })`,
+          ]),
     ]),
   ];
 }
@@ -536,10 +635,10 @@ export function callsTook(calls: CallWaited[], time: number): string | null {
 }
 
 /// The word of a work's state in pieces, as a line that can hold a link draws it: the calls of tools it waits for
-/// with where they run (`callWaitParts`), else the word alone.
-export function stateParts(s: Pick<Summary, 'now' | 'cells' | 'waits'>): Part[] {
-  const state = stateOf(s);
-  return state.tone === 'calling' ? callWaitParts(callsWaited(s)) : [state.word];
+/// with where they run (`callWaitParts`), at `time`, else the word alone.
+export function stateParts(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date.now()): Part[] {
+  const state = stateOf(s, time);
+  return state.tone === 'calling' ? callWaitParts(callsWaited(s), time) : [state.word];
 }
 
 /// What a work's state line says: the tone of its dot, the word of its state from the catalogue, and the cell it
@@ -547,15 +646,21 @@ export function stateParts(s: Pick<Summary, 'now' | 'cells' | 'waits'>): Part[] 
 export interface WorkState {
   tone: Tone;
   word: string;
+  /// Which state it is: a key of the catalogue (`STATE`), or `calling` for a work that waits for calls of tools, whose
+  /// word is made of them. Whoever tells states apart reads this, never the word.
+  which: StateKey;
   cell: string | null;
 }
 
+/// Which state a work is in, as the catalogue names it.
+export type StateKey = keyof typeof STATE | 'calling';
+
 /// The state of a work. Whatever the engine's list of what waits on the owner holds waits for you; a fault and a stalled
-/// work are halted; the owner's own pause, and the owner's pause of everything, are a pause; an agent's round under way
+/// work are halted; a state the engine could not work out is broken; the owner's own pause, and the owner's pause of everything, are a pause, or not started where no round of the work has begun; an agent's round under way
 /// is running; the calls of tools the engine carries out for a cell, and the act of an engine cell under way, which the
 /// engine carries out as it does a call and marks its cell so, are waited for, each by its tool and where it runs, in
 /// the yellow of a call, and are neither running nor done; anything else waits for whoever gives it.
-export function stateOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): WorkState {
+export function stateOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date.now()): WorkState {
   const now = s.now;
   const at =
     now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused' || now.kind === 'everything'
@@ -563,32 +668,43 @@ export function stateOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): WorkState 
       : now.kind === 'round' || now.kind === 'next'
         ? now.cell
         : null;
-  if (waitsOf(s).length > 0) return { tone: 'owner', word: STATE.owner, cell: at };
+  if (waitsOf(s).length > 0) return { tone: 'owner', word: STATE.owner, which: 'owner', cell: at };
   switch (now.kind) {
     case 'round':
     case 'next': {
       const calls = callsWaited(s);
-      if (calls.length > 0) return { tone: 'calling', word: partsText(callWaitParts(calls)), cell: at };
-      return { tone: 'running', word: STATE.running, cell: at };
+      if (calls.length > 0) return { tone: 'calling', word: partsText(callWaitParts(calls, time)), which: 'calling', cell: at };
+      return { tone: 'running', word: STATE.running, which: 'running', cell: at };
     }
     case 'waits': {
       const calls = callsWaited(s);
-      if (calls.length > 0) return { tone: 'calling', word: partsText(callWaitParts(calls)), cell: at };
-      if (now.on.length > 0 && now.on.every((w) => w.kind === 'items')) return { tone: 'quiet', word: STATE.items, cell: at };
+      if (calls.length > 0) return { tone: 'calling', word: partsText(callWaitParts(calls, time)), which: 'calling', cell: at };
+      if (now.on.length > 0 && now.on.every((w) => w.kind === 'items')) {
+        return { tone: 'quiet', word: STATE.items, which: 'items', cell: at };
+      }
       const who = [...new Set(now.on.flatMap((w) => whoGives(w) ?? []))];
-      return { tone: 'quiet', word: who.length > 0 ? waitingFor(who.join(' and ')) : STATE.waiting, cell: at };
+      return {
+        tone: 'quiet',
+        word: who.length > 0 ? waitingFor(who.join(' and ')) : STATE.waiting,
+        which: 'waiting',
+        cell: at,
+      };
     }
     case 'paused':
     case 'everything':
-      return { tone: 'quiet', word: STATE.paused, cell: at };
+      return now.ran
+        ? { tone: 'quiet', word: STATE.paused, which: 'paused', cell: at }
+        : { tone: 'quiet', word: STATE.notStarted, which: 'notStarted', cell: at };
     case 'fault':
-      return { tone: 'failed', word: STATE.halted, cell: null };
+      return { tone: 'failed', word: STATE.halted, which: 'halted', cell: null };
+    case 'broken':
+      return { tone: 'failed', word: STATE.broken, which: 'broken', cell: null };
     case 'stalled':
-      return { tone: 'failed', word: STATE.halted, cell: at };
+      return { tone: 'failed', word: STATE.halted, which: 'halted', cell: at };
     case 'merged':
-      return { tone: 'done', word: STATE.merged, cell: null };
+      return { tone: 'done', word: STATE.merged, which: 'merged', cell: null };
     case 'cancelled':
-      return { tone: 'quiet', word: STATE.cancelled, cell: null };
+      return { tone: 'quiet', word: STATE.cancelled, which: 'cancelled', cell: null };
   }
 }
 
@@ -626,8 +742,8 @@ export const ORDER_WORDS: Record<OrderBy, Record<Way, string>> = {
   item: { descending: 'Order by item, the newest first', ascending: 'Order by item, the oldest first' },
   title: { ascending: 'Order by title, from A to Z', descending: 'Order by title, from Z to A' },
   state: {
-    ascending: 'Order by state: waiting for you, halted, running, waiting, paused, merged, cancelled',
-    descending: 'Order by state: cancelled, merged, paused, waiting, running, halted, waiting for you',
+    ascending: 'Order by state: waiting for you, halted, running, waiting, paused, not started, merged, cancelled',
+    descending: 'Order by state: cancelled, merged, not started, paused, waiting, running, halted, waiting for you',
   },
   level: {
     descending: 'Order by level, the highest first, those with none last',
@@ -662,31 +778,42 @@ export const NO_LEVEL = {
   cellLevel: 'It stands at no cell an agent runs at, or the engine cannot say its level',
 } as const;
 
+/// What a figure of a work holds where the engine could not read the records it is made from (`Summary.unread`), and why,
+/// on pointing at it.
+export const UNREAD = {
+  shown: '–',
+  title: 'The engine could not read the records this is made from; the state says why',
+} as const;
+
 /// A work's state in a line: its state's word; how long it has waited, at `time`, for the calls of tools it waits for;
 /// and the cell where the state names one; as the Works list's column of states says it, `Paused · R0`, `Merged`,
 /// `Waiting for run_tests in CI · 4m 12s · I1`.
 export function stateWords(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date.now()): string {
-  const { tone, word, cell } = stateOf(s);
+  const { tone, word, cell } = stateOf(s, time);
   const took = tone === 'calling' ? callsTook(callsWaited(s), time) : null;
   return [word, took, cell].filter((x) => x !== null && x !== '').join(' · ');
 }
 
 /// What a work does now, in its view's line: its state's words, and why: for what waits on the owner, the engine's
-/// reasons, each a sentence; for a fault or a stall, what is wrong, a stall as the engine says it; for what waits on
-/// another, what it waits for, but the calls of tools, which its state's words say.
+/// reasons, each a sentence; for a fault, a state that cannot be worked out or a stall, what is wrong, a stall as the
+/// engine says it; for what waits on another, what it waits for, but the calls of tools, which its state's words say.
 export function nowWords(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date.now()): string {
   const now = s.now;
   const waits = waitsOf(s);
+  const asked = waits.map((w) => sentence(firstLine(w.why))).join(' ');
   const why =
-    waits.length > 0
-      ? waits.map((w) => sentence(firstLine(w.why))).join(' ')
-      : now.kind === 'fault'
-        ? now.words
-        : now.kind === 'stalled'
-          ? now.why
-          : now.kind === 'waits'
-            ? now.on.filter((w) => !engineToolCall(w)).map(waitedWords).join('; ')
-            : null;
+    // A state that cannot be worked out is said whatever else the work waits for.
+    now.kind === 'broken'
+      ? [asked, now.words].filter((x) => x !== '').join(' ')
+      : waits.length > 0
+        ? asked
+        : now.kind === 'fault'
+          ? now.words
+          : now.kind === 'stalled'
+            ? now.why
+            : now.kind === 'waits'
+              ? now.on.filter((w) => !engineToolCall(w)).map(waitedWords).join('; ')
+              : null;
   return [stateWords(s, time), why === null ? null : plain(why)].filter((x) => x !== null && x !== '').join(' · ');
 }
 

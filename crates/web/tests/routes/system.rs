@@ -46,6 +46,11 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
     let work = get_json(router, "/api/v1/works/1").await;
     let spent = work["summary"]["spent"].clone();
     assert_eq!(system["from"], Value::Null);
+    assert_eq!(
+        system["redMain"],
+        json!([]),
+        "no check read a failed test on main: {system}"
+    );
     assert_eq!(system["spent"], spent, "every round ended in all time: {system}");
     assert_eq!(system["byWork"], json!([{ "work": 1, "item": 1, "spent": spent }]));
     assert_eq!(system["byProject"], json!([{ "project": "trial", "spent": spent }]));
@@ -86,8 +91,13 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
     let weeks = get_json(router, &format!("/api/v1/system?weeks={week},{before}")).await;
     assert_eq!(weeks["from"], before, "the span begins with its earliest week");
     let nothing = json!({ "usdMicros": 0, "inputTokens": 0, "cacheWrittenTokens": 0, "unsplitTokens": 0, "cachedTokens": 0, "outputTokens": 0, "workingMs": 0, "rounds": 0 });
+    // What the works waited for in each week is told in the test of its own; here what each week counts of the rest.
+    let mut counted = weeks["weeks"].clone();
+    for week in counted.as_array_mut().unwrap() {
+        assert!(week.as_object_mut().unwrap().remove("waited").is_some(), "{week}");
+    }
     assert_eq!(
-        weeks["weeks"],
+        counted,
         json!([
             {
                 "start": week, "spent": spent, "pinged": nothing, "merged": 1, "cancelled": 0, "added": 1, "sentBack": 0,
@@ -98,6 +108,71 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
                 "sentBack": 0, "failed": 0
             },
         ])
+    );
+}
+
+// What the works waited for, over the span and in each week: each cause in its order with how often, how long and the
+// median and the longest of it; how long the calls and rounds that waited for CI took; and how many works held a slot
+// and ran against the slots there were. The one work here merged, so that what it waited for is what it kept as it
+// ended, told apart from a wait for a slot; the engine kept the slots from when it started, so that a week that began
+// before that says it kept them only from part of it. Seconds of paused time, in one run of the engine.
+#[tokio::test(start_paused = true)]
+async fn the_system_says_what_the_works_waited_for_and_how_many_slots_they_held() {
+    let running = merged().await;
+    let router = &running.router;
+    let system = get_json(router, "/api/v1/system").await;
+    let waited = &system["waited"];
+    let reasons: Vec<&str> = (waited["by"].as_array().unwrap().iter())
+        .map(|by| by["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["owner", "items", "slot", "turn", "paused"], "{waited}");
+    for by in waited["by"].as_array().unwrap() {
+        for field in ["stops", "totalMs"] {
+            assert!(by[field].is_u64(), "{field} of {by}");
+        }
+        // The median and the longest are told of the stops that ended, and of none where none did.
+        assert_eq!(by["medianMs"].is_null(), by["stops"] == 0, "{by}");
+        assert_eq!(by["longestMs"].is_null(), by["stops"] == 0, "{by}");
+    }
+    assert_eq!(
+        waited["unseparated"],
+        json!({ "stops": 0, "totalMs": 0, "medianMs": null, "longestMs": null }),
+        "a work that ended now tells a wait for a slot apart from the others: {waited}"
+    );
+    assert_eq!(waited["uncounted"], 0, "{waited}");
+    assert!(
+        waited["ci"]["stops"].is_u64() && waited["ci"]["jobs"].is_u64(),
+        "{waited}"
+    );
+    let occupancy = &waited["occupancy"];
+    assert!(
+        occupancy["takingPeak"].as_u64().unwrap() >= 1,
+        "an agent's round held a slot: {occupancy}"
+    );
+    assert!(occupancy["runningPeak"].as_u64().unwrap() >= occupancy["takingPeak"].as_u64().unwrap());
+    assert!(
+        occupancy["slots"].as_u64().unwrap() >= 1,
+        "the engine kept its slots: {occupancy}"
+    );
+    // Each week from where it begins to where the next does: the week the work ran in counts what it did, and the span
+    // is told the engine kept the slots only from part of the week, which began before the engine did.
+    let (week, before) = (START - DAY, START - 8 * DAY);
+    let weeks = get_json(router, &format!("/api/v1/system?weeks={before},{week}")).await;
+    let weeks = weeks["weeks"].as_array().unwrap();
+    assert_eq!(weeks.len(), 2);
+    let (latest, earlier) = (&weeks[0], &weeks[1]);
+    assert_eq!(latest["start"], week);
+    assert_eq!(latest["waited"]["totalMs"].as_array().unwrap().len(), 5, "{latest}");
+    assert_eq!(latest["waited"]["occupancy"]["recorded"], false, "{latest}");
+    assert!(
+        latest["waited"]["occupancy"]["takingPeak"].as_u64().unwrap() >= 1,
+        "{latest}"
+    );
+    assert_eq!(earlier["waited"]["totalMs"], json!([0, 0, 0, 0, 0]), "{earlier}");
+    assert_eq!(
+        earlier["waited"]["occupancy"],
+        json!({ "takingAvg": 0, "takingPeak": 0, "runningAvg": 0, "runningPeak": 0, "slots": null, "recorded": false }),
+        "the week before anything happened has no works and no slots kept: {earlier}"
     );
 }
 
@@ -277,7 +352,7 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
         warm: None,
     };
     let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), work::Time(START)).unwrap();
+        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
     planned(&mut driver, START, 10 * S, 1_000);
     planned(&mut driver, START + 60 * S, 20 * S, 2_000);
     let third = planned(&mut driver, START + 120 * S, 100 * S, 50_000);
@@ -332,13 +407,13 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
         cost: Some(history_line(400_000.0)),
         ..driver::history::Lines::default()
     };
-    let says = driver::Going::of(&lines, 3, Some(12_000), 4_000, 250_000);
+    let says = driver::Going::of(&lines, 3, Some(12_000), 4_000, Some(250_000));
     let (run, round) = (last["run"].as_u64().unwrap(), last["round"].as_u64().unwrap() as usize);
     let under = driver::Under::Round {
         run: decide::RunId(run),
         round,
     };
-    assert!(driver.along(third, under, Some(driver::Along::Going(says))));
+    assert!(driver.along(work::Time(START), third, under, Some(driver::Along::Going(says))));
     let going = serde_json::to_value(web::system::Going::of(&driver)).unwrap();
     let figure = |value: u64, line: u64, past: bool| json!({ "value": value, "line": { "value": line, "samples": 5, "scope": "cell" }, "past": past });
     assert_eq!(
@@ -385,7 +460,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         warm: None,
     };
     let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), work::Time(START)).unwrap();
+        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
     let work = planned(&mut driver, START, 10 * S, 1_000);
     let run = driver.work(work).unwrap().work.records.rounds[0].run;
     let spent = engine::Spent {
@@ -462,7 +537,7 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
         warm: None,
     };
     let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), work::Time(START)).unwrap();
+        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
     let first = planned_in(&mut driver, "trial", START, 10 * S, 1_000);
     planned_in(&mut driver, "trial", START + 60 * S, 10 * S, 2_000);
     planned_in(&mut driver, "other", START + 120 * S, 10 * S, 50_000);
@@ -599,7 +674,7 @@ fn a_call_past_its_line_by_the_size_of_its_result_alone_is_given_with_its_size_a
         warm: None,
     };
     let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), work::Time(START)).unwrap();
+        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
     answered(&mut driver, START, 5_000);
     answered(&mut driver, START + 60 * S, 10_000);
     let (third, call, done) = answered(&mut driver, START + 120 * S, 60_000);
@@ -671,7 +746,7 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
         warm: None,
     };
     let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), work::Time(START)).unwrap();
+        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
     let first = planned(&mut driver, START, 10 * S, 1_000);
     let second = planned(&mut driver, START + 20 * S, 30 * S, 1_000);
     let now = work::Time(START + 60 * S);
@@ -761,7 +836,7 @@ fn what_a_program_left_running_is_kept_and_given_in_the_system_view() {
         )
         .unwrap();
         let store = Store::open(&path).unwrap();
-        driver::Driver::open(Box::new(store), vec![flow], 10, None, work::Time(at))
+        driver::Driver::open(Box::new(store), vec![flow], 10, None, None, work::Time(at))
             .unwrap()
             .0
     };
@@ -885,7 +960,7 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
         warm: None,
     };
     let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), work::Time(START)).unwrap();
+        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
     let mut parts = web::system::Parts::default();
     // Reads at this time with the parts kept, over all time and over the span after the first minute, each as a read
     // from the records gives it: how many works' parts the first of them worked out again.
@@ -938,4 +1013,71 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let system =
         serde_json::to_value(web::system::System::of(&driver, work::Time(START + 700 * S), &[]).unwrap()).unwrap();
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
+}
+
+// How often the budget of a project's fast workflow kept the tests of a call of run_tests from their end is given by
+// project and by day, the latest day first: how many such calls, and how many tests were stopped, not started and
+// refused. A day runs 24 hours from the start of its week of the span, or from midnight UTC over all time.
+// Reference: START is midnight UTC (1 794 268 800 000 ms is 20 767 days of 86 400 000 ms).
+#[test]
+fn the_calls_the_fast_budget_kept_short_of_time_are_counted_by_project_and_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::trial_dir().join("flow")).unwrap(),
+        &crate::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let (mut driver, _) = driver::Driver::open(Box::new(store), vec![flow], 10, None, None, work::Time(START)).unwrap();
+    let short = |name: &str, how: work::ShortHow| work::Short {
+        name: name.to_string(),
+        how,
+        millis: None,
+    };
+    let kept = |call, tests| engine::Event::ShortOfTime {
+        call,
+        budget: 600,
+        tests,
+    };
+    let (first, call) = asking(&mut driver, START + 1_000);
+    let tests = vec![
+        short("slow", work::ShortHow::Stopped),
+        short("later", work::ShortHow::NotStarted),
+    ];
+    happened(&mut driver, START + 2_000, first, kept(call, tests));
+    let (second, call) = asking(&mut driver, START + DAY + 5_000);
+    let tests = vec![
+        short("long", work::ShortHow::Refused),
+        short("with it", work::ShortHow::Refused),
+    ];
+    happened(&mut driver, START + DAY + 6_000, second, kept(call, tests));
+    let (third, call) = asking(&mut driver, START + DAY + 7_000);
+    let tests = vec![short("long", work::ShortHow::Refused)];
+    happened(&mut driver, START + DAY + 8_000, third, kept(call, tests));
+    let now = work::Time(START + 2 * DAY);
+    let day = |day: u64, calls: usize, [stopped, not_started, refused]: [usize; 3]| {
+        json!({
+            "project": "trial", "day": day, "calls": calls,
+            "stopped": stopped, "notStarted": not_started, "refused": refused
+        })
+    };
+    let system = serde_json::to_value(web::system::System::of(&driver, now, &[]).unwrap()).unwrap();
+    assert_eq!(
+        system["shortOfTime"],
+        json!([day(START + DAY, 2, [0, 0, 3]), day(START, 1, [1, 1, 0])]),
+        "over all time, by the day from midnight UTC"
+    );
+    let week = START - 3 * 60 * 60 * 1000;
+    let system = serde_json::to_value(web::system::System::of(&driver, now, &[week]).unwrap()).unwrap();
+    assert_eq!(
+        system["shortOfTime"],
+        json!([day(week + DAY, 2, [0, 0, 3]), day(week, 1, [1, 1, 0])]),
+        "over a span, by the day from the start of its week"
+    );
+    let system = serde_json::to_value(web::system::System::of(&driver, now, &[START + DAY]).unwrap()).unwrap();
+    assert_eq!(
+        system["shortOfTime"],
+        json!([day(START + DAY, 2, [0, 0, 3])]),
+        "only the days of the span"
+    );
 }

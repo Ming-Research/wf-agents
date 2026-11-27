@@ -1,23 +1,42 @@
-//! What needs whoever plans the work since a mark (`driver::attention`): a work that ended, one that waits on the owner,
-//! one that is stalled, one that waits for items none of which is going on, and one the owner paused for items that
-//! have all ended, each once from the mark after it came to stand so, since the time it did; never a work going on; the
-//! same answer for the same mark, a restart between or not; at most a number of lines, the rest coming again.
+//! What needs whoever plans the work (`driver::attention`): a work that ended, one that waits on the owner, one that is
+//! stalled, one that waits for items none of which is going on, and one the owner paused for items that have all ended,
+//! each since the time it came to stand so; never a work going on; the same lines, a restart between or not. The
+//! interface gives a line as new where it came to stand at or after the time it last read them, as these tests read it.
 
-use driver::Asked;
-use driver::attention::{Attention, Heed, Idle, LINES, Line, Mark, Refused, Stuck};
+use driver::attention::{Heed, Idle, Line, Stuck};
+use driver::{Asked, NewItem};
 use rusqlite::{Connection, params};
 use store::ItemChange;
 
 use super::*;
 
-/// The heeds of the answer's lines, in their order.
-fn heeds(attention: &Attention) -> Vec<Heed> {
-    attention.lines.iter().map(|line| line.heed.clone()).collect()
+/// What the planner is given at a read, as the interface reads the driver's lines: with the time of a read before, each
+/// line that came to stand at or after it; with none, each line that stands but the works that ended. With the time of
+/// this read, after everything that happened so far and before anything to come, from which the next read gives.
+#[derive(Debug)]
+struct Answer {
+    lines: Vec<Line>,
+    mark: Time,
 }
 
-/// What needs the planner since the mark, which the driver must answer.
-fn since(h: &H, mark: Option<&Mark>) -> Attention {
-    h.d().attention(mark).expect("the driver answers")
+/// The heeds of the answer's lines, in their order.
+fn heeds(answer: &Answer) -> Vec<Heed> {
+    answer.lines.iter().map(|line| line.heed.clone()).collect()
+}
+
+/// What needs the planner since the read at the mark, of the lines the driver must give.
+fn since(h: &H, mark: Option<&Time>) -> Answer {
+    let lines = h.d().attention().expect("the driver answers");
+    let lines = (lines.into_iter())
+        .filter(|line| match mark {
+            None => !matches!(line.heed, Heed::Ended { .. }),
+            Some(mark) => line.since >= *mark,
+        })
+        .collect();
+    Answer {
+        lines,
+        mark: Time(h.clock + 1),
+    }
 }
 
 /// The work's run reaches its limit of returns and calls the owner; gives the time it did.
@@ -42,7 +61,6 @@ fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its
             since: asked,
         }]
     );
-    assert_eq!(answer.left_out, 0);
     let again = since(&h, Some(&answer.mark));
     assert_eq!(
         heeds(&again),
@@ -58,9 +76,9 @@ fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its
     let mut lines = vec![held];
     lines.extend(answer.lines.clone());
     assert_eq!(since(&h, Some(&first.mark)).lines, lines);
-    // A mark is a place in the records: once the pause is lifted, the driver gives the same answer to each mark.
+    // The lines are read from the records: once the pause is lifted, the driver gives the same lines to each mark.
     h.lift_the_starts_pause();
-    assert_eq!(since(&h, Some(&first.mark)), answer);
+    assert_eq!(since(&h, Some(&first.mark)).lines, answer.lines);
     assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![]);
     assert_eq!(
         since(&h, None).lines,
@@ -143,18 +161,21 @@ fn the_engine_pausing_a_work_for_its_reason_is_a_line_and_the_owner_pausing_one_
 
 #[test]
 fn a_work_that_stalls_is_a_line_until_what_runs_a_cell_moves_it_on() {
-    let mut h = H::new();
-    let (_, w) = h.add(new_item("a", &[], "plain"));
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
     let mark = since(&h, None).mark;
     h.let_on(w);
-    // The writer deals with what ran it and hands in nothing: nothing runs the merge, and nothing will.
+    // The writer writes the text, and the check deals with it and hands in nothing: the merge waits for the check's yes,
+    // which nothing writes. The check's one output is a choice, so none of its blocks would end the stall, and its
+    // return is taken.
+    h.hands_in(w, &[("text", None)]);
     h.hands_in(w, &[]);
     let stalled = Time(h.clock);
     let at_the_merge = Decision::Stalled {
         at: "merge".into(),
-        on: Vec::new(),
+        on: vec![decide::Condition::Test("passed".into())],
         by: vec![decide::Stalling {
-            cell: "write".into(),
+            cell: "check".into(),
             why: decide::Unrun::NothingNew,
         }],
     };
@@ -465,55 +486,6 @@ fn what_rests_for_a_person_comes_first_the_longest_waiting_first() {
     );
 }
 
-#[test]
-fn lines_past_the_most_are_counted_and_come_again_at_the_next_mark() {
-    let mut h = H::new();
-    let works: Vec<WorkNumber> = (0..LINES + 3)
-        .map(|i| h.add(new_item(&format!("item {i}"), &[], "plain")).1)
-        .collect();
-    for w in &works {
-        h.let_on(*w);
-        calls_the_owner(&mut h, *w);
-    }
-    let first = since(&h, None);
-    let shown = |works: &[WorkNumber]| -> Vec<Heed> { works.iter().map(|w| Heed::ForAPerson { work: *w }).collect() };
-    assert_eq!(heeds(&first), shown(&works[..LINES]));
-    assert_eq!(first.left_out, 3);
-    let rest = since(&h, Some(&first.mark));
-    assert_eq!(heeds(&rest), shown(&works[LINES..]));
-    assert_eq!(rest.left_out, 0);
-    assert_eq!(heeds(&since(&h, Some(&rest.mark))), vec![]);
-}
-
-#[test]
-fn a_mark_is_written_and_read_back_and_one_not_of_these_records_is_refused() {
-    let mut h = H::new();
-    let (_, wa) = h.add(new_item("a", &[], "plain"));
-    let (_, wb) = h.add(new_item("b", &[], "plain"));
-    h.let_on(wa);
-    h.through(wa);
-    let mark = since(&h, None).mark;
-    let tick = h.d().work(wb).expect("the work is there").work.tick();
-    assert_eq!(
-        mark.to_string(),
-        format!("2,2.{}", tick.0),
-        "a work that ended is left out of the mark"
-    );
-    assert_eq!(Mark::read(&mark.to_string()), Ok(mark.clone()));
-    for unreadable in ["", "x", "2,", "2,1", "2,1.x", "2,3.1", "2,1.1,1.2", "-1"] {
-        assert!(Mark::read(unreadable).is_err(), "{unreadable:?} was read as a mark");
-    }
-    let refused = |text: &str| h.d().attention(Some(&Mark::read(text).expect("the mark reads")));
-    assert_eq!(refused("3"), Err(Refused::NotOfTheseRecords { work: WorkNumber(3) }));
-    assert_eq!(
-        refused(&format!("2,2.{}", tick.0 + 1)),
-        Err(Refused::NotOfTheseRecords { work: wb })
-    );
-    // A work left out of a mark had ended, and the work b has not.
-    assert_eq!(refused("2"), Err(Refused::NotOfTheseRecords { work: wb }));
-    assert!(refused("1").is_ok(), "a mark from before the second item was added");
-}
-
 /// Makes the records of the work faulty behind the driver's back, an entry at the place of its first, and opens the
 /// driver again on them, the owner lifting at once the pause of everything it makes as it opens.
 fn at_fault(h: &mut H, work: WorkNumber) {
@@ -662,7 +634,12 @@ fn a_work_waiting_for_a_precondition_the_owner_makes_hold_is_a_line() {
 
 /// A flow whose check, a cell that reads main, writes `checked`, which the merge waits to be yes.
 fn checked() -> flow::Compiled {
-    let flow = r#"
+    checked_flow(false)
+}
+
+/// The same flow, its writer waiting for the items its item depends on to have merged where `after_items`.
+fn checked_flow(after_items: bool) -> flow::Compiled {
+    let mut flow = r#"
         name = "checked"
         order = ["write", "check", "merge"]
         [limits]
@@ -687,8 +664,9 @@ fn checked() -> flow::Compiled {
         kind = "all"
         reads = ["checked"]
         is = "yes"
-    "#;
-    let write = r#"
+    "#
+    .to_string();
+    let mut write = r#"
         title = "Write"
         kind = "agent"
         line = "main"
@@ -700,7 +678,27 @@ fn checked() -> flow::Compiled {
         [kinds]
         start = "last_and_latest"
         request = "last_and_latest"
-    "#;
+    "#
+    .to_string();
+    if after_items {
+        flow.push_str(
+            r#"
+        [blocks.deps]
+        values = ["waiting", "merged"]
+        outside = "dependencies"
+        writes = { merged = "Every item this one depends on has merged.", waiting = "Waits for the items {items} to merge.", between = ", " }
+        [tests.ready]
+        says = "Every item this one depends on has merged"
+        kind = "all"
+        reads = ["deps"]
+        is = "merged"
+    "#,
+        );
+        write = write.replace(
+            "effort = \"high\"",
+            "effort = \"high\"\n        requires = { test = \"ready\" }",
+        );
+    }
     let check = r#"
         title = "Check"
         kind = "agent"
@@ -722,7 +720,7 @@ fn checked() -> flow::Compiled {
         watches = ["text", "checked"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &[("write", write), ("check", check), ("merge", merge)])
+    compiled(&flow, &[("write", write.as_str()), ("check", check), ("merge", merge)])
 }
 
 // A work whose check says that what it wrote waits for main waits for main, no one's to answer, and is no line for
@@ -757,6 +755,202 @@ fn a_work_waiting_for_main_to_move_is_no_line_and_one_stalled_is() {
     }
 }
 
+/// What a run of the CI said of the test `carry`/`t`, which the check of a work asked for in its round.
+fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, commit: &str, passed: bool) {
+    let reading = work::timed::Reading {
+        asking: asking.to_string(),
+        source,
+        commit: commit.to_string(),
+        workflow: "ci.yml".to_string(),
+        jobs: Vec::new(),
+        tests: vec![work::timed::Test {
+            unit: "carry".to_string(),
+            name: "t".to_string(),
+            passed,
+            millis: 10,
+        }],
+    };
+    h.on(work, Event::Timed { reading });
+}
+
+/// The work, let on, writes its text, and its check begins.
+fn comes_to_its_check(h: &mut H, work: WorkNumber) {
+    h.let_on(work);
+    h.hands_in(work, &[("text", None)]);
+    assert_eq!(h.round(work).1, "check");
+}
+
+/// The check of the work, in its round asked as `asking`, finds the test failing on the commit `own`, and failing on the
+/// head of main `head` where `fails_on_main`, passing there where not; the work waits for main as the check says. Gives
+/// when the run on main was read.
+fn checks(h: &mut H, work: WorkNumber, asking: &str, own: &str, head: &str, fails_on_main: bool) -> Time {
+    read_test(h, work, asking, work::Source::Full, own, false);
+    read_test(h, work, asking, work::Source::Fast, own, false);
+    read_test(h, work, asking, work::Source::Fast, head, !fails_on_main);
+    let read = Time(h.clock);
+    let held = hands_in(&[("checked", Some("no"))]);
+    h.returns(
+        work,
+        Came {
+            waits_for: Some("main".into()),
+            ..held
+        },
+    );
+    read
+}
+
+/// The check of the work finds the test failing on the commit `own` and on the head of main `head`, so that the work
+/// waits for main; gives when the failure on main was read.
+fn finds_main_red(h: &mut H, work: WorkNumber, asking: &str, own: &str, head: &str) -> Time {
+    checks(h, work, asking, own, head, true)
+}
+
+fn red_tests(head: &str) -> Vec<driver::red_main::RedTest> {
+    vec![driver::red_main::RedTest {
+        unit: "carry".to_string(),
+        name: "t".to_string(),
+        head: head.to_string(),
+    }]
+}
+
+// The check before a merge found a test failing on the head of main: the project's main is red, a line since it came to
+// be so, at rank 0 ahead of every work, with the works that wait for it; main moving on makes it not known to be red,
+// and where the check finds it red on the new head too, with no pass between, that is the red already given, since the
+// same time; a pass on main ends it, and a failure after that is a new line. Under a second alone, a store on disk; no
+// other test holds the line and what makes it new.
+#[test]
+fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends_it() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    let first = since(&h, None);
+    assert_eq!(heeds(&first), vec![], "main is not red before a check reads it");
+    let read = finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    let answer = since(&h, Some(&first.mark));
+    assert_eq!(
+        answer.lines,
+        vec![Line {
+            heed: Heed::MainRed {
+                project: PROJECT.to_string(),
+                tests: red_tests("m1"),
+                works: vec![w],
+            },
+            since: read,
+        }]
+    );
+    assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![], "it is new once");
+    assert_eq!(
+        since(&h, None).lines,
+        answer.lines,
+        "with no mark, what stands now is given"
+    );
+    // Main moves on: what it is, is not known until a check reads it, so it is not said to be red.
+    h.outside("main", "Main is at m2.");
+    let moved = since(&h, Some(&answer.mark));
+    assert_eq!(heeds(&moved), vec![]);
+    assert_eq!(since(&h, None).lines, vec![], "main is not known to be red");
+    // The check reads the test failing on the new head as well: it is the red that was given, since the same time, and
+    // is not new.
+    assert_eq!(h.round(w).1, "check");
+    finds_main_red(&mut h, w, "run/1/round/2", "own2", "m2");
+    let again = since(&h, Some(&moved.mark));
+    assert_eq!(heeds(&again), vec![], "no test passed between, so it is the same red");
+    assert_eq!(since(&h, None).lines.first().map(|line| line.since), Some(read));
+    // The test passes on the next head of main: the red is over.
+    h.outside("main", "Main is at m3.");
+    assert_eq!(h.round(w).1, "check");
+    checks(&mut h, w, "run/1/round/3", "own3", "m3", false);
+    let over = since(&h, Some(&again.mark));
+    assert_eq!(heeds(&over), vec![]);
+    assert_eq!(since(&h, None).lines, vec![], "nothing is red now");
+    // It fails on the head after that: main is red again, which is told again, since the time it began.
+    h.outside("main", "Main is at m4.");
+    assert_eq!(h.round(w).1, "check");
+    let began = finds_main_red(&mut h, w, "run/1/round/4", "own4", "m4");
+    assert_eq!(
+        since(&h, Some(&over.mark)).lines,
+        vec![Line {
+            heed: Heed::MainRed {
+                project: PROJECT.to_string(),
+                tests: red_tests("m4"),
+                works: vec![w],
+            },
+            since: began,
+        }]
+    );
+}
+
+// A work that depends on one that waits for main is not idle: the work it waits for is going on, whoever is to mend
+// main, and a red main changes no work's standing. Well under a second alone; no other test holds a work that depends
+// on one waiting for main.
+#[test]
+fn a_work_that_depends_on_one_waiting_for_main_is_not_idle() {
+    let mut h = H::with(vec![checked_flow(true)]);
+    let (a, wa) = h.add(new_item("a", &[], "checked"));
+    let (_, wb) = h.add(new_item("b", &[a], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, wa);
+    finds_main_red(&mut h, wa, "run/1/round/1", "own1", "m1");
+    h.let_on(wb);
+    assert!(
+        matches!(h.decision(wb), Decision::Wait { .. }),
+        "the work waits for the item: {:?}",
+        h.decision(wb)
+    );
+    assert_eq!(
+        heeds(&since(&h, None)),
+        vec![Heed::MainRed {
+            project: PROJECT.to_string(),
+            tests: red_tests("m1"),
+            works: vec![wa],
+        }],
+        "no line says the work {wb:?} is idle, and it does not wait for main"
+    );
+}
+
+// A project's main is its own: each project whose main is red is a line of its own, naming the tests that failed on its
+// head and the works of that project alone that wait for it.
+#[test]
+fn a_red_main_is_the_projects_own() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    let (_, other) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("b", &[], "checked")
+    });
+    h.outside("main", "Main is at m1.");
+    h.outside_of("two", "main", "Main of two is at n1.");
+    comes_to_its_check(&mut h, w);
+    finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    assert_eq!(
+        heeds(&since(&h, None)),
+        vec![Heed::MainRed {
+            project: PROJECT.to_string(),
+            tests: red_tests("m1"),
+            works: vec![w],
+        }],
+        "the other project's work has read nothing"
+    );
+    comes_to_its_check(&mut h, other);
+    finds_main_red(&mut h, other, "run/2/round/1", "own2", "n1");
+    assert_eq!(
+        heeds(&since(&h, None)),
+        vec![
+            Heed::MainRed {
+                project: PROJECT.to_string(),
+                tests: red_tests("m1"),
+                works: vec![w],
+            },
+            Heed::MainRed {
+                project: "two".to_string(),
+                tests: red_tests("n1"),
+                works: vec![other],
+            },
+        ]
+    );
+}
+
 #[test]
 fn the_wait_every_work_shares_is_one_line_about_no_work_and_the_works_it_holds_go_on() {
     let mut h = H::new();
@@ -774,6 +968,7 @@ fn the_wait_every_work_shares_is_one_line_about_no_work_and_the_works_it_holds_g
             why: "the account's usage limit was reached".to_string(),
             failure: decide::run::Failure::UsageLimit,
             resets: None,
+            hindrance: None,
             spent,
         },
     );
@@ -786,7 +981,7 @@ fn the_wait_every_work_shares_is_one_line_about_no_work_and_the_works_it_holds_g
             since: Time(h.clock),
         }]
     );
-    assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![], "the wait is given once");
+    assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![], "the wait is new once");
 }
 
 #[test]
@@ -858,20 +1053,19 @@ fn the_owners_pause_of_everything_is_one_line_about_no_work_and_leaves_no_work_i
             since: paused,
         }]
     );
-    assert_eq!(Mark::read(&answer.mark.to_string()), Ok(answer.mark.clone()));
-    assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![], "the pause is given once");
+    assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![], "the pause is new once");
     h.pause_everything(false);
     h.pause_everything(true);
     assert_eq!(
         heeds(&since(&h, Some(&answer.mark))),
         vec![Heed::Everything { by: Pauser::Owner }],
-        "a later pause is given again"
+        "a later pause is new again"
     );
 }
 
 /// The heeds of the answer's lines that say a pause is over.
-fn over(attention: &Attention) -> Vec<Heed> {
-    (attention.lines.iter())
+fn over(answer: &Answer) -> Vec<Heed> {
+    (answer.lines.iter())
         .map(|line| line.heed.clone())
         .filter(|heed| matches!(heed, Heed::PauseOver { .. }))
         .collect()
@@ -913,7 +1107,7 @@ fn the_owners_pause_that_waited_for_items_is_a_line_once_each_has_ended_and_neve
         .iter()
         .find(|line| matches!(line.heed, Heed::PauseOver { .. }));
     assert_eq!(line.map(|line| line.since), Some(ended));
-    assert_eq!(over(&since(&h, Some(&both.mark))), vec![], "it is given once");
+    assert_eq!(over(&since(&h, Some(&both.mark))), vec![], "it is new once");
     assert_eq!(
         over(&since(&h, None)).len(),
         1,
@@ -923,13 +1117,13 @@ fn the_owners_pause_that_waited_for_items_is_a_line_once_each_has_ended_and_neve
     assert_eq!(over(&since(&h, None)), vec![], "let on, its pause waits for nothing");
 }
 
-// A pause that is over is given again to the same mark after the driver is opened again, and those past the most lines
-// of an answer come at the next mark, each work once: the line is read from the records, and the mark counts the records.
+// A pause that is over is given again to the same mark after the driver is opened again: the line is read from the
+// records, since the time the item it waited for was cancelled.
 #[test]
-fn a_pause_that_is_over_is_given_again_to_the_same_mark_after_a_restart_and_those_past_the_most_come_at_the_next() {
+fn a_pause_that_is_over_is_given_again_to_the_same_mark_after_a_restart() {
     let mut h = H::new();
     let (a, _) = h.add(new_item("a", &[], "plain"));
-    let waiting: Vec<WorkNumber> = (0..LINES + 2)
+    let waiting: Vec<WorkNumber> = (0..3)
         .map(|i| {
             let (_, work) = h.add(new_item(&format!("item {i}"), &[], "plain"));
             h.on(
@@ -945,8 +1139,8 @@ fn a_pause_that_is_over_is_given_again_to_the_same_mark_after_a_restart_and_thos
         .collect();
     let mark = since(&h, None).mark;
     h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
-    let works = |attention: &Attention| -> Vec<WorkNumber> {
-        over(attention)
+    let works = |answer: &Answer| -> Vec<WorkNumber> {
+        over(answer)
             .into_iter()
             .filter_map(|heed| match heed {
                 Heed::PauseOver { work, .. } => Some(work),
@@ -955,28 +1149,14 @@ fn a_pause_that_is_over_is_given_again_to_the_same_mark_after_a_restart_and_thos
             .collect()
     };
     let first = since(&h, Some(&mark));
-    // The cancelled item may be a line of its own beside the pauses that waited for it.
-    assert_eq!(first.lines.len(), LINES);
-    assert!(first.left_out >= 2, "{}", first.left_out);
+    assert_eq!(works(&first), waiting);
     h.restart();
     let again = since(&h, Some(&mark));
     assert_eq!(
-        works(&again),
-        works(&first),
+        again.lines, first.lines,
         "the same mark gives the same lines after a restart"
     );
-    assert_eq!(again.left_out, first.left_out);
-    assert_eq!(again.mark, first.mark);
-    let rest = since(&h, Some(&first.mark));
-    assert_eq!(rest.left_out, 0);
-    let mut every: Vec<WorkNumber> = works(&first);
-    every.extend(works(&rest));
-    every.sort();
-    assert_eq!(
-        every, waiting,
-        "each work is given once, those past the most at the next mark"
-    );
-    assert_eq!(over(&since(&h, Some(&rest.mark))), vec![]);
+    assert_eq!(over(&since(&h, Some(&first.mark))), vec![]);
 }
 
 // A pause for items that have ended already is over as it is made: it is a line at once, as is a pause that names none
@@ -1019,4 +1199,205 @@ fn a_pause_for_items_that_ended_already_is_a_line_at_once_and_one_that_waits_for
         .iter()
         .find(|line| matches!(line.heed, Heed::PauseOver { .. }));
     assert_eq!(line.map(|line| line.since), Some(paused));
+}
+
+/// What a run of the CI said of each of these tests, `carry`/the name, for the check of a work in its round.
+fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, commit: &str, tests: &[(&str, bool)]) {
+    let reading = work::timed::Reading {
+        asking: asking.to_string(),
+        source,
+        commit: commit.to_string(),
+        workflow: "ci.yml".to_string(),
+        jobs: Vec::new(),
+        tests: (tests.iter())
+            .map(|(name, passed)| work::timed::Test {
+                unit: "carry".to_string(),
+                name: name.to_string(),
+                passed: *passed,
+                millis: 10,
+            })
+            .collect(),
+    };
+    h.on(work, Event::Timed { reading });
+}
+
+/// The check of the work, in its round `asking`, reads `own_tests` on its commit `own` and `main_tests` on the head of
+/// main `head`, and the work waits for main; gives when the run on main was read.
+fn checks_tests(
+    h: &mut H,
+    work: WorkNumber,
+    asking: &str,
+    own: &str,
+    head: &str,
+    own_tests: &[(&str, bool)],
+    main_tests: &[(&str, bool)],
+) -> Time {
+    read_tests(h, work, asking, work::Source::Full, own, own_tests);
+    read_tests(h, work, asking, work::Source::Fast, own, own_tests);
+    read_tests(h, work, asking, work::Source::Fast, head, main_tests);
+    let read = Time(h.clock);
+    let held = hands_in(&[("checked", Some("no"))]);
+    h.returns(
+        work,
+        Came {
+            waits_for: Some("main".into()),
+            ..held
+        },
+    );
+    read
+}
+
+// What `run_tests` is told of a project's main comes from the driver as the tests red on the head of main of the project
+// of the work that asks, whichever work found it and whether that work has checked or not: a work of another project is
+// told nothing, and once main moved on, or a pass on main came, no test is said red. Reference: the documentation of
+// `Driver::red_tests` and acceptance 12 (the sentence is said only of what is red on the main of the work's project).
+// Under a second alone, a store on disk; no test of the driver holds the call `run_tests` makes of it.
+#[test]
+fn the_tests_run_tests_is_told_are_the_red_of_the_main_of_the_project_of_the_work_that_asks() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    let (_, same) = h.add(new_item("a2", &[], "checked"));
+    let (_, other) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("b", &[], "checked")
+    });
+    h.outside("main", "Main is at m1.");
+    h.outside_of("two", "main", "Main of two is at n1.");
+    assert_eq!(h.d().red_tests(w), vec![], "nothing is red before a check reads it");
+    comes_to_its_check(&mut h, w);
+    finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    assert_eq!(h.d().red_tests(w), red_tests("m1"), "the work that found it");
+    assert_eq!(
+        h.d().red_tests(same),
+        red_tests("m1"),
+        "another work of the project that has not checked"
+    );
+    assert_eq!(h.d().red_tests(other), vec![], "a work of another project");
+    // Main moves on: no run on the new head says whether the test is red, so none is said to be.
+    h.outside("main", "Main is at m2.");
+    assert_eq!(h.d().red_tests(same), vec![]);
+    // A run on the new head where it passes: still none.
+    assert_eq!(h.round(w).1, "check");
+    checks(&mut h, w, "run/1/round/2", "own2", "m2", false);
+    assert_eq!(h.d().red_tests(same), vec![]);
+}
+
+// The red of a project's main stands when the work that waits for it is paused by the owner and then cancelled, while
+// another work of the project has not ended: what is red on main does not depend on any work waiting for it. Reference:
+// acceptance 4 (the engineer's driver test of it has no real pause or cancel). Under a second alone, a store on disk.
+#[test]
+fn a_red_main_stands_when_the_work_waiting_for_it_is_paused_and_then_cancelled() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    let (_, other) = h.add(new_item("b", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    let is_red = |h: &H| -> bool {
+        (since(h, None).lines.iter()).any(|line| {
+            matches!(&line.heed, Heed::MainRed { project, tests, .. } if project == PROJECT && *tests == red_tests("m1"))
+        })
+    };
+    assert!(is_red(&h));
+    h.on(
+        w,
+        Event::Paused {
+            by: Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+        },
+    );
+    assert!(is_red(&h), "the work that waits for main is paused");
+    h.on(w, Event::Cancelled { why: None });
+    assert!(
+        is_red(&h),
+        "the work that found it is cancelled, and another of the project has not ended"
+    );
+    assert_eq!(h.d().red_tests(other), red_tests("m1"));
+}
+
+// While one test of a project's main stays red and another that was red passes, the project's main has been red the whole
+// time: it is not a red that came to be anew, and is not given again. Reference: acceptance 3 (the same red is given
+// once, and again only after a pass and a new failure) and the documentation of `Heed::MainRed` (once for each time it
+// came to be so). Under a second alone, a store on disk.
+#[test]
+fn a_red_main_is_not_given_again_when_one_of_its_failing_tests_passes_and_another_goes_on_failing() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    let first = since(&h, None);
+    // `a` fails on main's head m1: main is red since then.
+    checks_tests(
+        &mut h,
+        w,
+        "run/1/round/1",
+        "own1",
+        "m1",
+        &[("a", false)],
+        &[("a", false)],
+    );
+    let given = since(&h, Some(&first.mark));
+    assert_eq!(given.lines.len(), 1);
+    // `b` fails on the next head as well as `a`: the same red, which is no new line.
+    h.outside("main", "Main is at m2.");
+    checks_tests(
+        &mut h,
+        w,
+        "run/1/round/2",
+        "own2",
+        "m2",
+        &[("a", false), ("b", false)],
+        &[("a", false), ("b", false)],
+    );
+    let second = since(&h, Some(&given.mark));
+    assert_eq!(heeds(&second), vec![], "a second test failing is no new red");
+    // `a` passes on the next head, `b` still fails: main has not been green, and the red is not told again.
+    h.outside("main", "Main is at m3.");
+    checks_tests(
+        &mut h,
+        w,
+        "run/1/round/3",
+        "own3",
+        "m3",
+        &[("a", false), ("b", false)],
+        &[("a", true), ("b", false)],
+    );
+    let third = since(&h, Some(&second.mark));
+    assert_eq!(
+        heeds(&third),
+        vec![],
+        "main was red all along; one of its tests passing begins no new red"
+    );
+}
+
+// While no work of a project has not ended, nothing says whether its main is red: a work that comes to the same head
+// finds the same red, since the same time, which is not new. Reference:
+// acceptance 3 (the same red is given once) and acceptance 5 (no current fact where no work has not ended). Under a
+// second alone, a store on disk.
+#[test]
+fn a_red_main_is_not_given_again_when_its_works_end_and_another_comes_to_the_same_head() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    let first = since(&h, None);
+    finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    let given = since(&h, Some(&first.mark));
+    assert_eq!(given.lines.len(), 1);
+    h.on(w, Event::Cancelled { why: None });
+    let alone = since(&h, Some(&given.mark));
+    let reds = |answer: &Answer| {
+        (heeds(answer).into_iter())
+            .filter(|heed| matches!(heed, Heed::MainRed { .. }))
+            .count()
+    };
+    assert_eq!(reds(&alone), 0, "no work says what main is: there is no red to give");
+    h.add(new_item("b", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    assert_eq!(
+        reds(&since(&h, Some(&alone.mark))),
+        0,
+        "the same red, found again, is not new"
+    );
 }

@@ -159,6 +159,18 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
             },
         };
+        // What `wf-agents wait` goes by: the settings' table, or, for a script, which has no settings, what the
+        // settings take where the table is left out.
+        let (again, turn, queued, machine) = match &with {
+            Read::Script(_) => carry::Wait::default().ms(),
+            Read::Settings(settings, _) => settings.wait.ms(),
+        };
+        let times = web::attention::Times {
+            again,
+            turn,
+            queued,
+            machine,
+        };
         // The projects an item may be added to: the settings'; a script's one, named as its file is.
         let projects = match &with {
             Read::Script(_) => scripted,
@@ -193,7 +205,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                         }
                     }
                 }
-                match keeping(data, settings.backup.as_ref()) {
+                match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref()) {
                     Ok(keeping) => copies = Some(keeping),
                     Err(why) => {
                         eprintln!("{why}");
@@ -248,7 +260,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             about
         });
         let (levels_of_observations, projects_of_observations) = (levels.clone(), projects.clone());
-        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, about);
+        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, about);
         // The observations are read, added to, changed and marked read through connections of their own to the store's
         // file.
         let router = router.merge(web::observations::router(
@@ -356,9 +368,13 @@ enum Keeping {
     Off(backup::Plan<carry::GhOffsite>, backup::Disk),
 }
 
-/// What keeps the copies, with the engine's token for the place off the machine from its environment, and its own
-/// directory for `gh`'s configuration, apart from the host's.
-fn keeping(data: &Path, settings: Option<&carry::settings::Backup>) -> Result<Keeping, String> {
+/// What keeps the copies, the place off the machine reached as the engine's GitHub App the settings name (`app`), with
+/// its own directory for `gh`'s configuration, apart from the host's.
+fn keeping(
+    data: &Path,
+    settings: Option<&carry::settings::Backup>,
+    app: Option<&carry::settings::GitHubApp>,
+) -> Result<Keeping, String> {
     let (store, dir) = (data.join(store::FILE), data.join(COPIES));
     let ground = backup::Disk::open(&store, &dir)?;
     let Some(b) = settings else {
@@ -370,19 +386,21 @@ fn keeping(data: &Path, settings: Option<&carry::settings::Backup>) -> Result<Ke
         };
         return Ok(Keeping::Local(plan, ground));
     };
-    let token = (std::env::var(&b.token_env).ok().filter(|token| !token.is_empty())).ok_or_else(|| {
+    let app = app.ok_or_else(|| {
         format!(
-            "backup.token_env: the variable {} is not set: the engine needs its token for {}",
-            b.token_env, b.repository
+            "github_app: the copies are kept on GitHub, in {}, which the engine reaches as its GitHub App, and the \
+             settings name none",
+            b.repository
         )
     })?;
     let config = data.join("gh-backup");
     std::fs::create_dir_all(&config).map_err(|e| format!("{}: {e}", config.display()))?;
+    let offsite = carry::GhOffsite::new(b, app, &config, Arc::new(SystemClock))?;
     let plan = backup::Plan {
         store,
         dir,
         keep: b.keep,
-        offsite: Some(carry::GhOffsite::new(&b.gh, &b.repository, &token, &config)),
+        offsite: Some(offsite),
     };
     Ok(Keeping::Off(plan, ground))
 }
@@ -587,7 +605,8 @@ struct Start {
 
 /// What keeps the real carriers from carrying out the flows, every fault at once: what the acts need of a flow and of
 /// their words beside the flows; what every agent is refused whatever its project, beside the flows, and the program
-/// the installation names ([`carry::permissions::faults`]), the same for every project and said once; what the texts
+/// the installation names ([`carry::permissions::faults`]), and the variables the installation keeps for the agents
+/// where the flows give them ([`carry::cli::kept_faults`]), the same for every project and said once; what the texts
 /// sent to the agents name and hold where it is the flows', the same for every project; and two projects in one
 /// repository, each said with the projects' keys. Of each project, what is wrong with its declaration on its main, with the files it names, its heavy
 /// commands and the commands its host needs of it, is no fault of the engine's but holds that project alone
@@ -599,6 +618,10 @@ fn start(settings: &carry::Settings, beside: &flow::agents::Agents, flows: &[Com
     let words = carry::word_faults(&beside.acts.check).into_iter();
     faults.extend(words.map(|fault| format!("{}/{fault}", beside.root.display())));
     faults.extend(carry::permissions::faults(beside, &settings.agents.command));
+    faults.extend(carry::cli::kept_faults(
+        &settings.agents.env,
+        &beside.refused.environment,
+    ));
     let (declared, wrong) = carry::projects::declared(settings, beside, flows);
     faults.extend(wrong);
     let held = (declared.iter())
@@ -796,7 +819,8 @@ mod tests {
         let mut project = if github {
             let table = format!(
                 "\n[projects.{name}]\nrepo = \"/the/repository\"\nmain = \"main\"\n\n[projects.{name}.github]\n\
-                 repository = \"owner/{name}\"\n"
+                 repository = \"owner/{name}\"\n\n[github_app]\napp_id = 1\ninstallation_id = 2\n\
+                 private_key = \"/the/app.private-key.pem\"\n"
             );
             carry::Settings::read(&format!("{SAMPLE}{table}"))
                 .expect("it reads")
@@ -830,6 +854,26 @@ mod tests {
         kept.join("\n") + "\n"
     }
 
+    // A variable the flows give every agent's program that the installation's settings also keep of the engine's
+    // environment (`agents.env`) is a fault of the engine's, said as it starts, with the key that names it; without it
+    // the engine starts with no fault. Well under a millisecond: the one test that `start` asks for these faults, which
+    // the test of the function alone does not show.
+    #[test]
+    fn a_setting_that_keeps_a_variable_the_flows_give_every_agents_program_keeps_the_engine_from_starting() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let mut settings = settings(dir.path());
+        let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        assert_eq!(start(&settings, &beside, &[engineer()]).faults, Vec::<String>::new());
+        settings.agents.env = vec!["GIT_ALLOW_PROTOCOL".to_string()];
+        let started = start(&settings, &beside, &[engineer()]);
+        assert_eq!(started.faults.len(), 1, "{:?}", started.faults);
+        assert!(
+            started.faults[0].starts_with("agents.env: GIT_ALLOW_PROTOCOL"),
+            "{:?}",
+            started.faults
+        );
+    }
+
     // A project whose declaration cannot be used is held, and every one is said at once with its project's key and why,
     // whatever else is wrong: the declaration main does not hold, one that names no heavy commands, variables it names
     // for the agents' command line that the engine, the settings or the agents' program own, and time limits of its
@@ -855,10 +899,13 @@ mod tests {
         );
         assert_ne!(named, good, "the declaration names the variable that is replaced");
         with_project(&mut settings, dir.path(), "unsafe", Some(&named), false);
-        // The same declaration whose full and measure workflows' time limits are no times.
-        let slow = good
-            .replace("too_long = \"2h\"", "too_long = \"two hours\"")
-            .replace("too_long = \"30m\"", "too_long = \"30\"");
+        // The same declaration whose full workflow's time limit is no time, and with a measurement whose limit is none.
+        let slow = good.replace("too_long = \"2h\"", "too_long = \"two hours\"").replace(
+            "\n[pull_request]\n",
+            "\n[ci.measure.bench]\nabout = \"the commit\"\nworkflow = \"bench.yml\"\nrunner = \"14900k\"\n\
+             too_long = \"30\"\ninputs = { commit = \"{commit}\", call = \"{call}\" }\nartifact = \"measurement\"\n\
+             file = \"bench.csv\"\nmetrics = { seconds = \"s\" }\n\n[pull_request]\n",
+        );
         assert_ne!(slow, good, "the declaration names the limits that are replaced");
         with_project(&mut settings, dir.path(), "untimed", Some(&slow), false);
         let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
@@ -894,7 +941,7 @@ mod tests {
         let untimed = held("untimed");
         assert!(
             untimed.contains("ci.full.too_long: \"two hours\" is no time such as 90m or 2h")
-                && untimed.contains("ci.measure.too_long: \"30\" is no time such as 90m or 2h"),
+                && untimed.contains("ci.measure.bench.too_long: \"30\" is no time such as 90m or 2h"),
             "{untimed}"
         );
         // Two projects in one repository keep the engine from starting, and neither is held for it.
@@ -958,15 +1005,15 @@ mod tests {
         );
         with_project(&mut settings, dir.path(), "unprotected", Some(&unprotected), false);
         // A GitHub project that declares no workflows is carried.
-        let no_ci = without(&good, &["[ci.fast]", "[ci.full]", "[ci.measure]"]);
+        let no_ci = without(&good, &["[ci.fast]", "[ci.full]"]);
         assert!(!no_ci.contains("[ci."), "{no_ci}");
         with_project(&mut settings, dir.path(), "noci", Some(&no_ci), true);
         // A fast workflow given less time than the CI is given to start (the settings' `github.start_minutes`, 10 for a
         // project that names none) is held; one given exactly that time is carried. The first `too_long` of the
         // declaration is the fast workflow's.
-        let first = good.find("too_long = \"2h\"").expect("the declaration gives a time");
+        let first = good.find("too_long = \"25m\"").expect("the declaration gives a time");
         assert!(good.find("[ci.fast]").unwrap() < first && first < good.find("[ci.full]").unwrap());
-        let fast_limit = |limit: &str| good.replacen("too_long = \"2h\"", &format!("too_long = \"{limit}\""), 1);
+        let fast_limit = |limit: &str| good.replacen("too_long = \"25m\"", &format!("too_long = \"{limit}\""), 1);
         with_project(&mut settings, dir.path(), "short", Some(&fast_limit("5m")), true);
         with_project(&mut settings, dir.path(), "exact", Some(&fast_limit("10m")), true);
         let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");

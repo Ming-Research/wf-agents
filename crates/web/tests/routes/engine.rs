@@ -70,8 +70,10 @@ async fn the_pause_of_everything_holds_back_a_work_added_and_lifted_lets_it_on()
     add_let_on(router, "First", 1).await;
     assert_eq!(
         get_json(router, "/api/v1/works/1").await["summary"]["now"],
-        json!({ "kind": "everything", "at": "plan", "by": "owner" })
+        json!({ "kind": "everything", "at": "plan", "by": "owner", "ran": false })
     );
+    // The owner's own pause is the owner's to lift, and no wait of the installation's: it waits on the owner for nothing.
+    assert_eq!(get_json(router, "/api/v1/items").await["waits"], json!([]));
     pass(1000).await;
     assert_eq!(
         post(router, "/api/v1/engine/acts", &json!({ "kind": "resume" })).await,
@@ -148,7 +150,8 @@ async fn started_on_a_work_going_on_the_engine_says_it_holds_everything_until_th
         )
         .unwrap();
         let store = store::Store::open(&path).unwrap();
-        let (mut driver, _) = driver::Driver::open(Box::new(store), vec![flow], 2, None, work::Time(START)).unwrap();
+        let (mut driver, _) =
+            driver::Driver::open(Box::new(store), vec![flow], 2, None, None, work::Time(START)).unwrap();
         let new = driver::NewItem {
             title: "First".to_string(),
             level: "2".to_string(),
@@ -189,13 +192,29 @@ async fn started_on_a_work_going_on_the_engine_says_it_holds_everything_until_th
     let work = &get_json(router, "/api/v1/items").await["items"][0]["work"];
     assert_eq!(
         work["now"],
-        json!({ "kind": "everything", "at": "plan", "by": "engine" }),
+        json!({ "kind": "everything", "at": "plan", "by": "engine", "ran": true }),
         "{work}"
     );
+    // What the pause holds back is the round the engine sent back, which the cell says as one to be given again.
+    assert_eq!(work["cells"][0]["state"], "failed", "{work}");
     assert_eq!(work["waits"], json!([]), "{work}");
+    // The installation waits for the owner for it, once however many works it holds, and says so beside the works' own
+    // waits, since when, and what ends it.
+    let items = get_json(router, "/api/v1/items").await;
+    let installation = items["waits"].as_array().unwrap();
+    assert_eq!(installation.len(), 1, "{items}");
+    assert_eq!(installation[0]["key"], "everything", "{items}");
+    assert_eq!(installation[0]["since"], json!(START), "{items}");
+    assert_eq!(installation[0]["ends"], json!({ "kind": "resume" }), "{items}");
+    assert!(
+        installation[0]["why"].as_str().is_some_and(|why| !why.is_empty()),
+        "{items}"
+    );
     assert_eq!(
         post(router, "/api/v1/engine/acts", &json!({ "kind": "resume" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     assert_eq!(get_json(router, "/api/v1/engine").await["paused"], Value::Null);
+    // Lifted, nothing of it is left to wait for.
+    assert_eq!(get_json(router, "/api/v1/items").await["waits"], json!([]));
 }

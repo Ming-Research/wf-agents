@@ -3,7 +3,9 @@
 //!
 //! What the harness checks after every call that the driver took:
 //! - a store opened on the same file, apart from the driver's, holds every item and every work the driver shows,
-//!   exactly (principle `state-from-records`);
+//!   exactly (principle `state-from-records`), and the main dependencies the driver shows: one of each item some item
+//!   depends on, of an item that depends on it, and of a cancelled one only where every item that depends on it is
+//!   cancelled, and none of any other item;
 //! - what the driver gives to be done, that store already says is to be done;
 //! - no round and no call is given twice, and nothing answered is given again;
 //! - what was given and not yet answered is exactly what the driver says is pending;
@@ -247,6 +249,65 @@ pub fn plain() -> Compiled {
     compiled(&flow, &[("write", write), ("merge", merge)])
 }
 
+/// A writer, run by the owner's start and a request; a check of the text, which alone writes whether it passed, a choice
+/// that no block of its own would let the work go on beyond; and the merge, which waits for the check's yes. A work on
+/// it whose check hands in nothing is stalled at the merge, and the check's return is taken. It is not among
+/// [`flows`], and a test that needs it opens the driver on it.
+pub fn checked() -> Compiled {
+    let flow = format!(
+        r#"
+        name = "checked"
+        order = ["write", "check", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+        [lines.main]
+        [blocks.request]
+        people = true
+        [blocks.text]
+        [blocks.checked]
+        values = ["yes", "no"]
+        [blocks.merged]
+        shown = true
+        {START_BLOCK}"#
+    );
+    let write = r#"
+        title = "Write"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Write the text the request asks for."
+        watches = ["start", "request"]
+        outputs = ["text"]
+
+        [kinds]
+        start = "last_and_latest"
+        request = "last_and_latest"
+    "#;
+    let check = r#"
+        title = "Check"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Check the text."
+        watches = ["text"]
+        outputs = ["checked"]
+
+        [kinds]
+        text = "last_and_latest"
+    "#;
+    let merge = r#"
+        title = "Merge"
+        kind = "engine"
+        act = "merge"
+        requires = { checked = "yes" }
+        watches = ["checked"]
+        outputs = ["merged"]
+    "#;
+    compiled(&flow, &[("write", write), ("check", check), ("merge", merge)])
+}
+
 /// A flow whose first cell is the engine's act that starts a work, which makes the work's branch, and then the merge:
 /// the flow of a work whose item may continue a branch or a pull request. It is not among [`flows`], and a test that
 /// needs it opens the driver on it.
@@ -484,6 +545,10 @@ impl Storage for Failing {
         self.store.items()
     }
 
+    fn mains(&self) -> Result<store::Mains, store::Fault> {
+        self.store.mains()
+    }
+
     fn works(&self) -> Result<Vec<WorkHead>, store::Fault> {
         self.call(Op::Works)?;
         self.store.works()
@@ -545,6 +610,14 @@ impl Storage for Failing {
         self.store.keep_stop(record)
     }
 
+    fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
+        self.store.slots_set()
+    }
+
+    fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
+        self.store.keep_slots(record)
+    }
+
     fn keep_flow(&mut self, kept: &store::KeptFlow) -> Result<(), store::Fault> {
         self.store.keep_flow(kept)
     }
@@ -582,21 +655,26 @@ pub fn open_on_slots(
     slots: usize,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
-    open_with_policy(db, plan, flows, slots, None, now)
+    open_with_policy(db, plan, flows, slots, None, None, now)
 }
 
-/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions.
+/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions and how much of a result of
+/// `run_tests` is given.
 pub fn open_with_policy(
     db: &Db,
     plan: Plan,
     flows: Vec<Compiled>,
     slots: usize,
     policy: Option<driver::Policy>,
+    tests_given: Option<flow::agents::ResultGiven>,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
     let (store, calls) = Failing::new(db.open());
     calls.lock().expect("the calls are noted").plan = plan;
-    (Driver::open(Box::new(store), flows, slots, policy, now), calls)
+    (
+        Driver::open(Box::new(store), flows, slots, policy, tests_given, now),
+        calls,
+    )
 }
 
 /// The slots of the driver in the tests that do not count them: more than any of them has works.
@@ -687,6 +765,8 @@ pub struct H {
     pub begun: usize,
     /// What makes the policy of the lines' sessions the driver is opened with, each time; none for no policy.
     pub policy: Option<fn() -> driver::Policy>,
+    /// How much of a result of `run_tests` the driver is opened with as given, each time; none for a result whole.
+    pub tests_given: Option<flow::agents::ResultGiven>,
 }
 
 /// What the driver answered to a call that the store of the tests may have stopped.
@@ -718,7 +798,7 @@ impl H {
     pub fn with_policy(flows: Vec<Compiled>, slots: usize, policy: Option<fn() -> driver::Policy>) -> Self {
         let db = Db::new();
         let made = policy.map(|make| make());
-        let (opened, calls) = open_with_policy(&db, Plan::Never, flows.clone(), slots, made, Time(START));
+        let (opened, calls) = open_with_policy(&db, Plan::Never, flows.clone(), slots, made, None, Time(START));
         let (driver, todos) = opened.expect("the driver opens");
         assert_eq!(todos, vec![], "the driver has something to do on an empty store");
         let reader = db.open();
@@ -740,6 +820,7 @@ impl H {
             slots,
             begun: 0,
             policy,
+            tests_given: None,
         }
     }
 
@@ -1039,6 +1120,7 @@ impl H {
             self.flows.clone(),
             self.slots,
             policy,
+            self.tests_given.clone(),
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens on the flows installed");
@@ -1083,6 +1165,7 @@ impl H {
             self.flows.clone(),
             self.slots,
             policy,
+            self.tests_given.clone(),
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens again");
@@ -1171,8 +1254,20 @@ impl H {
         self.kept_pending(todo.work).contains(&todo.effect)
     }
 
-    /// What the event answers is answered: the round it ends, or the call it gives the result of.
+    /// What the event answers is answered: the round it ends, or the call it gives the result of. A call said to be
+    /// held is taken back, not answered: it has no result, and is given again, as once, after the wait the engine made
+    /// for it.
     fn answered(&mut self, work: WorkNumber, event: &Event) {
+        if let Event::Held { call, .. } = event {
+            let at = (self.outstanding.iter())
+                .position(|t| t.work == work && matches!(t.effect, Effect::Call { call: c, .. } if c == *call));
+            let todo = self
+                .outstanding
+                .remove(at.expect("a call held was given and not yet answered"));
+            let once = self.once(&todo);
+            assert!(self.ever.remove(&once), "a call held was given: {todo:?}");
+            return;
+        }
         let answers = |todo: &Todo| {
             todo.work == work
                 && match (event, &todo.effect) {
@@ -1312,6 +1407,40 @@ impl H {
                 (k.head.item, end)
             })
             .collect();
+        let mains = self.reader.mains().expect("the main dependencies are read");
+        assert_eq!(
+            &mains,
+            d.mains(),
+            "the store holds other main dependencies than the driver"
+        );
+        let mut dependents: BTreeMap<ItemNumber, Vec<ItemNumber>> = BTreeMap::new();
+        for item in &items {
+            for on in &item.depends_on {
+                dependents.entry(*on).or_default().push(item.number);
+            }
+        }
+        assert_eq!(
+            mains.keys().collect::<Vec<_>>(),
+            dependents.keys().collect::<Vec<_>>(),
+            "the items with a main dependency are not those some item depends on"
+        );
+        // An item is cancelled, for its main dependency, where a cancel of its work stands, as its records say.
+        let cancels: BTreeSet<ItemNumber> = (d.works())
+            .filter(|k| k.work.records.cancelled().is_some())
+            .map(|k| k.head.item)
+            .collect();
+        let cancelled = |item: &ItemNumber| cancels.contains(item);
+        for (of, by) in &dependents {
+            let main = &mains[of];
+            assert!(
+                by.contains(main),
+                "the main dependency of {of} is of {main}, which does not depend on it"
+            );
+            assert!(
+                !cancelled(main) || by.iter().all(cancelled),
+                "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it is not"
+            );
+        }
         for kept in d.works() {
             let number = kept.head.number;
             // What the store holds, read through the moves as the driver read the work.

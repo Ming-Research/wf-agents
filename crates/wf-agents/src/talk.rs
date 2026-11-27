@@ -6,7 +6,6 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 
-use driver::attention::Mark;
 use flow::agents::sentence;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
@@ -14,19 +13,19 @@ use hyper::{Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use web::attention::{Attention, Line, Stuck};
+use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck};
 use web::observations::{
     NewObservation, Observation, ObservationAdded, ObservationChangeAsked, ObservationChanges, ObservationsChanged,
     ObservationsPage, TagsPage,
 };
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing, Tags};
 use web::pulls::{OpenPull, Pulls};
-use web::system::{Figure, Going, LeftOf, Past, Rest, System, UnderWay};
+use web::system::{Figure, Going, LeftOf, Past, RedTest, Rest, System, UnderWay, WaitReason, WaitedFor};
 use web::works::{
-    Act, Added, Against, Back, Call, CellState, ChangeAsked, Checked, Continues, Engine, EngineAct, Failure, ForkAsked,
-    ForkInstead, ForkPage, Found, ItemChanged, ItemChanges, ItemHistory, Items, ItemsChanged, Limit, Maker, NewItem,
-    NewWrite, Now, Outage, Pauser, Person, QuestionPage, Refusal, Run, Said, SessionWhy, Spent, SpokenTo, Step, Until,
-    VersionPage, Waited, WorkPage, Writer,
+    Act, Added, Against, Back, Call, CellState, ChangeAsked, Checked, Continues, Dependency, Engine, EngineAct,
+    Failure, ForkAsked, ForkInstead, ForkPage, Found, ItemChanged, ItemChanges, ItemHistory, Items, ItemsChanged,
+    Limit, Maker, NewItem, NewWrite, Now, Outage, Pauser, Person, QuestionPage, Refusal, Run, Said, SessionWhy, Spent,
+    SpokenTo, Step, Until, VersionPage, Waited, WorkPage, Writer,
 };
 
 /// What a command asks of the engine.
@@ -325,7 +324,6 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 }
             }
             Asked::Wait { since, longest } => {
-                let marked = since.is_some();
                 // Read here, so that a mark that is none is refused in its own words and never put in a path.
                 let mut since = (since.as_deref().map(Mark::read).transpose())
                     .map_err(|unreadable| format!("{}.", unreadable.0))?;
@@ -336,7 +334,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     }
                     let answer: Attention = send(address, Method::GET, &path, None::<&()>).await?;
                     if longest.is_some() || !answer.lines.is_empty() {
-                        break Ok(attention(&answer, marked, clock()));
+                        break Ok(attention(&answer, clock()));
                     }
                     since = Some(Mark::read(&answer.mark).map_err(|_| {
                         format!(
@@ -455,8 +453,8 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
     let usage = |given: &str, why: &str| {
         format!(
             "{given:?} is no change: {why}. A change is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT, \
-             level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH, \
-             continue-pull=PULL, no-longer-continues, cancel and reopen"
+             level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, \
+             continue-branch=BRANCH, continue-pull=PULL, no-longer-continues, cancel and reopen"
         )
     };
     let mut changes = Vec::new();
@@ -496,6 +494,10 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
                 on: number(value)?,
             },
             "no-longer-depends-on" => ChangeAsked::NoLongerDependsOn {
+                item,
+                on: number(value)?,
+            },
+            "main" => ChangeAsked::Main {
                 item,
                 on: number(value)?,
             },
@@ -670,6 +672,7 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
             option,
             ..
         } => format!("Version {version} of the question {question} of work {work} is answered with option {option}."),
+        Act::Read { versions } => format!("{} versions of work {work} are read.", versions.len()),
         Act::Say { to, .. } => {
             let cell = said.map_or("the cell the engine chose", |s| s.reached.as_str());
             match to {
@@ -1108,8 +1111,8 @@ impl Part {
     }
 }
 
-/// One work: what it does now, when something last happened to it, its pull request, its cells and blocks and what it
-/// took; and of each part that grows with it, at most [`SHOWN`] entries, the latest, or of the questions those not
+/// One work: what it does now, when something last happened to it, its pull request, what its item depends on and what
+/// depends on it, its cells and blocks and what it took; and of each part that grows with it, at most [`SHOWN`] entries, the latest, or of the questions those not
 /// answered first, with how many more there are and the command that gives them. `now` is the time it is shown, to say
 /// how long ago that was.
 fn show(page: &WorkPage, now: u64) -> String {
@@ -1157,6 +1160,8 @@ fn show(page: &WorkPage, now: u64) -> String {
                 None => "none".to_string(),
             }
         ),
+        format!("Depends on: {}.", dependencies(&page.dependencies.on)),
+        format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
         format!("Item {named_item} {}", added(&page.history, happened.is_empty())),
     ];
     latest(&mut lines, &happened, work, Part::History);
@@ -1228,6 +1233,21 @@ fn show(page: &WorkPage, now: u64) -> String {
         latest(&mut lines, &sessions, work, Part::Sessions);
     }
     lines.join("\n")
+}
+
+/// The other item of each dependency, in their order, each that is the main dependency of the item depended on marked;
+/// `none` where there is no dependency.
+fn dependencies(with: &[Dependency]) -> String {
+    if with.is_empty() {
+        return "none".to_string();
+    }
+    let each: Vec<String> = (with.iter())
+        .map(|dependency| match dependency.main {
+            true => format!("{} (by the main dependency)", item_number(dependency.item)),
+            false => item_number(dependency.item),
+        })
+        .collect();
+    each.join(", ")
 }
 
 /// One part of a work alone: at most [`LISTED`] of its entries in their order, from the one at this place, the first
@@ -1421,6 +1441,7 @@ fn item_changed(what: &ItemChanged) -> String {
         ItemChanged::Level { level } => format!("put at level {level}"),
         ItemChanged::DependsOn { item } => format!("came to depend on {}", item_number(*item)),
         ItemChanged::NoLongerDependsOn { item } => format!("no longer depends on {}", item_number(*item)),
+        ItemChanged::Main { item } => format!("its dependency on {} made the main one", item_number(*item)),
         ItemChanged::Tagged { tag } => format!("tagged {tag}"),
         ItemChanged::Untagged { tag } => format!("no longer tagged {tag}"),
         ItemChanged::Continues {
@@ -1535,6 +1556,16 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
             ),
             (ChangeAsked::NoLongerDependsOn { item, on }, _) => format!(
                 "{item} no longer depends on {on}.",
+                item = item_number(*item),
+                on = item_number(*on)
+            ),
+            (ChangeAsked::Main { item, on }, true) => format!(
+                "{item} depends on {on} by its main dependency: the page draws {on} whole under {item}.",
+                item = item_number(*item),
+                on = item_number(*on)
+            ),
+            (ChangeAsked::Main { item, on }, false) => format!(
+                "{item} depended on {on} by its main dependency already.",
                 item = item_number(*item),
                 on = item_number(*on)
             ),
@@ -1793,7 +1824,11 @@ fn graph_nodes(lines: &mut Vec<String>, nodes: &[Node], indent: usize) {
             (false, 0) => String::new(),
             (false, n) => format!(", and {n} more past it"),
         };
-        lines.push(format!("{pad}{}{tail}", row(&node.row)));
+        let main = match node.main {
+            true => ", by the main dependency",
+            false => "",
+        };
+        lines.push(format!("{pad}{}{main}{tail}", row(&node.row)));
         graph_nodes(lines, &node.next, indent + 1);
     }
 }
@@ -1956,24 +1991,26 @@ fn short(text: &str) -> Short {
     Short { lines, cut }
 }
 
-/// What needs the planner, a line each, then how many more there are, and how to ask again from here.
-fn attention(answer: &Attention, marked: bool, now: u64) -> String {
+/// What needs the planner, a line each, then how many more there are, and how to ask again from here. An answer that
+/// gives what stands whole says so first, and when it gives it again.
+fn attention(answer: &Attention, now: u64) -> String {
     let mut lines = Vec::new();
-    if answer.lines.is_empty() {
-        lines.push(
-            if marked {
-                "Nothing for the owner since the mark."
-            } else {
-                "Nothing waits for the owner."
-            }
-            .to_string(),
-        );
+    let again = duration(answer.again);
+    match (answer.whole, answer.lines.is_empty()) {
+        (true, true) => lines.push(format!(
+            "Nothing stands to be handled; what comes is given as it comes, and what stands every {again}."
+        )),
+        (false, true) => lines.push("Nothing new since the mark.".to_string()),
+        (true, false) => lines.push(format!(
+            "Everything that stands to be handled, most pressing first, given again every {again} until it is gone:"
+        )),
+        (false, false) => {}
     }
     for line in &answer.lines {
         lines.push(heed(line, now));
     }
     if answer.left_out > 0 {
-        lines.push(format!("And {} more, given again from this mark.", answer.left_out));
+        lines.push(format!("And {} more, given at once from this mark.", answer.left_out));
     }
     lines.push(format!("Next: wf-agents wait --since {}", answer.mark));
     lines.join("\n")
@@ -1997,15 +2034,130 @@ fn heed(line: &Line, now: u64) -> String {
         } => {
             return format!("{STARTED_HELD}, for {}.", duration(now.saturating_sub(*since)));
         }
+        Line::MainRed {
+            since,
+            project,
+            tests,
+            works,
+        } => {
+            return main_red(project, tests, works, duration(now.saturating_sub(*since)));
+        }
         // The shared wait, and where the agents' command line cannot run, what the owner does, said here alone.
         Line::Agents { since, outage: o, mend } => {
             let held = duration(now.saturating_sub(*since));
             return shared_wait(o, Some(&held), mend.as_deref());
         }
         // How long first, as what a stall says ends as a sentence.
-        Line::Fault { of, since, now: is } | Line::Stalled { of, since, now: is } => (
+        Line::Fault { of, since, now: is }
+        | Line::Broken { of, since, now: is }
+        | Line::Stalled { of, since, now: is } => (
             of,
             format!("for {}, {}", duration(now.saturating_sub(*since)), self::now(is)),
+        ),
+        Line::Turn {
+            since,
+            project,
+            holder,
+            now: is,
+            waiting,
+        } => {
+            let project = project
+                .as_deref()
+                .map_or_else(String::new, |project| format!(" of {project}"));
+            let waiting: Vec<String> = waiting.iter().map(|of| work_number(of.work)).collect();
+            return format!(
+                "The turn{project} to check and merge is held by item {item} \"{title}\", work {work}, whose round or \
+                 call has been under way for {held}; now {is}. Waiting for the turn: {waiting}.",
+                item = item_number(holder.item),
+                title = cut_title(&holder.title),
+                work = work_number(holder.work),
+                held = duration(now.saturating_sub(*since)),
+                is = self::now(is),
+                waiting = waiting.join(", ")
+            );
+        }
+        Line::Queued {
+            of,
+            since,
+            runner,
+            now: is,
+        } => (
+            of,
+            format!(
+                "has waited for the runner {runner} for {}: {}",
+                duration(now.saturating_sub(*since)),
+                self::now(is)
+            ),
+        ),
+        Line::Machine {
+            of,
+            since,
+            machine,
+            behind,
+            now: is,
+        } => {
+            let behind = match behind {
+                Some(holder) => format!(
+                    "behind item {item} \"{title}\", work {work}",
+                    item = item_number(holder.item),
+                    title = cut_title(&holder.title),
+                    work = work_number(holder.work)
+                ),
+                None => "behind a run there the engine's turns do not hold".to_string(),
+            };
+            (
+                of,
+                format!(
+                    "its measurement has waited for its turn on the machine {machine} for {}, {behind}: {}",
+                    duration(now.saturating_sub(*since)),
+                    self::now(is)
+                ),
+            )
+        }
+        Line::Ahead { of, questions, .. } => {
+            let asked: Vec<String> = (questions.iter())
+                .map(|AskedAhead { name, since }| format!("{name} ({})", duration(now.saturating_sub(*since))))
+                .collect();
+            let them = if questions.len() == 1 {
+                "a question"
+            } else {
+                "questions"
+            };
+            (
+                of,
+                format!("has {them} the owner may answer ahead: {}", asked.join(", ")),
+            )
+        }
+        Line::Unexplained { of, since, now: is } => (
+            of,
+            format!(
+                "the owner paused it {} ago and said no reason: {}",
+                duration(now.saturating_sub(*since)),
+                self::now(is)
+            ),
+        ),
+        Line::Slots {
+            since,
+            slots,
+            free,
+            items,
+        } => {
+            let items = match *items {
+                1 => "1 item could".to_string(),
+                n => format!("{n} items could"),
+            };
+            return format!(
+                "{free} of {slots} slots are free while {items} be let on, the first of them for {} \
+                 (`wf-agents candidates` lists them).",
+                duration(now.saturating_sub(*since))
+            );
+        }
+        Line::Root { of, since } => (
+            of,
+            format!(
+                "stands at a root and is no deliverable: no item that has not ended depends on it, for {}",
+                duration(now.saturating_sub(*since))
+            ),
         ),
         // What it waits on the owner for, at the cell it stands at, each by why, a question by the first line of what
         // it asks, each a sentence. What the owner does about the agents' command line is said on the line of the wait
@@ -2079,6 +2231,41 @@ fn heed(line: &Line, now: u64) -> String {
         "Item {item} \"{}\", work {work}: {}",
         cut_title(&of.title),
         sentence(&said)
+    )
+}
+
+/// How many of the tests that are red on main a line of `wait` names.
+const RED_TESTS: usize = 5;
+
+/// That the main branch of a project fails these tests on its head, since when, and which works wait for it to pass.
+fn main_red(project: &str, tests: &[RedTest], works: &[Of], red_for: String) -> String {
+    let named: Vec<String> = (tests.iter().take(RED_TESTS))
+        .map(|test| format!("`{}`", test.name))
+        .collect();
+    let more = match tests.len().saturating_sub(RED_TESTS) {
+        0 => String::new(),
+        left => format!(" and {left} more"),
+    };
+    let mut heads: Vec<&str> = tests.iter().map(|test| test.head.as_str()).collect();
+    heads.sort_unstable();
+    heads.dedup();
+    let heads: Vec<String> = heads.iter().map(|head| head.chars().take(12).collect()).collect();
+    let waiting = if works.is_empty() {
+        "No work waits for it.".to_string()
+    } else {
+        let waiting: Vec<String> = (works.iter())
+            .map(|of| {
+                let (work, item) = (work_number(of.work), item_number(of.item));
+                format!("{work} for item {item}")
+            })
+            .collect();
+        format!("Waiting for it to pass: {}.", waiting.join(", "))
+    };
+    format!(
+        "The main branch of {project} is red: {}{more} fail{} on its head {}, for {red_for}. {waiting}",
+        named.join(", "),
+        if tests.len() == 1 { "s" } else { "" },
+        heads.join(", ")
     )
 }
 
@@ -2230,6 +2417,7 @@ fn run_or_none(run: Option<u64>) -> String {
 fn now(now: &Now) -> String {
     match now {
         Now::Fault { words } => format!("it cannot go on, for its records are not those of a work: {words}"),
+        Now::Broken { words } => format!("its state cannot be worked out: {words}"),
         Now::Merged => "merged".to_string(),
         Now::Cancelled => "cancelled".to_string(),
         Now::Round {
@@ -2246,6 +2434,7 @@ fn now(now: &Now) -> String {
             why,
             waits_for,
             open,
+            ..
         } => owner_paused(at, why.as_deref(), waits_for, open),
         Now::Paused {
             at,
@@ -2299,6 +2488,36 @@ fn waited(waited: &Waited) -> String {
             what,
             ..
         } => format!("the {} to answer call {call}: {}", person(*who), called(what)),
+        Waited::Call {
+            call,
+            who: None,
+            what,
+            held: Some(held),
+            ..
+        } => format!(
+            "call {call}, {}, held until {} ({} in a row): {}",
+            called(what),
+            utc(held.until),
+            held.failed,
+            obstacle(held.obstacle),
+        ),
+        Waited::Call {
+            call,
+            who: None,
+            what,
+            machine: Some(machine),
+            ..
+        } => format!(
+            "call {call}, {}, waiting since {} for its turn on the machine {}, where one measurement runs at a time, \
+             {}",
+            called(what),
+            utc(machine.since),
+            machine.machine,
+            match machine.behind {
+                Some(work) => format!("behind work {work}", work = work_number(work)),
+                None => "behind a run there the engine's turns do not hold".to_string(),
+            },
+        ),
         Waited::Call {
             call,
             who: None,
@@ -2513,6 +2732,16 @@ fn utc(ms: u64) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", rest / 3600, rest % 3600 / 60)
 }
 
+/// What kept the host from carrying a call out for now, as a clause.
+fn obstacle(obstacle: web::works::Obstacle) -> &'static str {
+    match obstacle {
+        web::works::Obstacle::Limit => "GitHub's limit on its requests",
+        web::works::Obstacle::Fault => "GitHub failed",
+        web::works::Obstacle::NoRunner => "no machine took the run",
+        web::works::Obstacle::Network => "the network failed",
+    }
+}
+
 /// What a call is, as a clause.
 fn called(call: &Call) -> String {
     match call {
@@ -2524,9 +2753,22 @@ fn called(call: &Call) -> String {
         Call::AtLimit {
             limit: Limit::Calls { made },
         } => format!("its run reached its limit, {made} calls having been made"),
-        Call::Wait { until, failed } => format!(
+        Call::Wait {
+            until,
+            failed,
+            obstacle: None,
+        } => format!(
             "the engine's wait until {}, before the round that failed in passing ({failed} in a row) is tried again",
             utc(*until)
+        ),
+        Call::Wait {
+            until,
+            failed,
+            obstacle: Some(why),
+        } => format!(
+            "the engine's wait until {}, before the round the host kept from running is tried again: {} ({failed} in a row)",
+            utc(*until),
+            obstacle(*why)
         ),
     }
 }
@@ -2663,6 +2905,86 @@ fn dollars(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1_000_000.0)
 }
 
+/// What the works waited for over the span, in at most ten lines whatever there is: for each cause how many stops ended
+/// and how long they took, with the median and the longest; how long the calls and rounds that waited for CI took and
+/// how long its jobs waited for a runner; how many works held a slot and ran; and what is not known, among it that the
+/// waits before a work's first round are in none of the counts, which the first line says. Nothing is judged:
+/// the lines of each history are the judgments' to say.
+fn waited_said(waited: &WaitedFor) -> Vec<String> {
+    if waited.by.is_empty() {
+        return Vec::new();
+    }
+    let many = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let ends = |stopped: &web::system::Stopped| match (stopped.median_ms, stopped.longest_ms) {
+        (Some(median), Some(longest)) => format!("median {}, longest {}", duration(median), duration(longest)),
+        _ => "none ended".to_string(),
+    };
+    let mut lines = vec![
+        "Waited (stops that ended, the time they took, and the median and longest of them; waits before a work's \
+         first round are in none of these):"
+            .to_string(),
+    ];
+    for by in &waited.by {
+        let cause = match by.reason {
+            WaitReason::Owner => "the owner",
+            WaitReason::Items => "the items its item depends on",
+            WaitReason::Slot => "a slot",
+            WaitReason::Turn => "the turn to check and merge",
+            WaitReason::Paused => "a pause",
+        };
+        lines.push(format!(
+            "  for {cause}: {}, {} in all; {}",
+            many(by.stopped.stops, "stop"),
+            duration(by.stopped.total_ms),
+            ends(&by.stopped)
+        ));
+    }
+    let ci = &waited.ci;
+    let queued = match (ci.queued_median_ms, ci.queued_longest_ms) {
+        (Some(median), Some(longest)) => format!(
+            "; {} said how long {} waited for a runner, median {}, longest {}",
+            many(ci.jobs, "job"),
+            if ci.jobs == 1 { "it" } else { "they" },
+            duration(median),
+            duration(longest)
+        ),
+        _ => "; no job said how long it waited for a runner".to_string(),
+    };
+    lines.push(format!(
+        "  for CI (a call or a round that waited for a run): {}, {} in all; {}{queued}",
+        many(ci.waited.stops, "wait"),
+        duration(ci.waited.total_ms),
+        ends(&ci.waited)
+    ));
+    let slots = &waited.occupancy;
+    let of = match (slots.slots, slots.recorded) {
+        (Some(most), true) => format!(", of {most} slots"),
+        (Some(most), false) => format!(", of {most} slots (the slots were kept only from part of the span)"),
+        (None, _) => ", the slots not having been kept".to_string(),
+    };
+    let thousandths = |n: u64| format!("{}.{:01}", n / 1000, n % 1000 / 100);
+    lines.push(format!(
+        "  slots: on average {} works held one, at most {}{of}; on average {} ran, at most {}",
+        thousandths(slots.taking_avg),
+        slots.taking_peak,
+        thousandths(slots.running_avg),
+        slots.running_peak
+    ));
+    if waited.unseparated.total_ms > 0 {
+        lines.push(format!(
+            "  {} in all, of works that ended before a wait for a slot was told apart, is in none of the causes above",
+            duration(waited.unseparated.total_ms)
+        ));
+    }
+    if waited.uncounted > 0 {
+        lines.push(format!(
+            "  works not counted, their flow's version not having been kept: {}",
+            waited.uncounted
+        ));
+    }
+    lines
+}
+
 /// How the system ran over the last `days`: what its rounds took, what ended past the lines of its history, the latest
 /// first, and what is under way against its own, the oldest first, each agent's round with what its calls have come to
 /// so far as `going` says it, at most `limit` of each, with how many more there are and how to see them.
@@ -2678,6 +3000,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
             limit + left
         )
     };
+    lines.extend(waited_said(&system.waited));
     if system.past.is_empty() {
         lines.push("Nothing ended past the lines of its history.".to_string());
     } else {
@@ -2861,6 +3184,27 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
     if system.left_behind.len() > limit {
         lines.push(more(system.left_behind.len() - limit));
     }
+    if !system.short_of_time.is_empty() {
+        lines.push(
+            "Calls of run_tests the fast check's budget kept tests of from their end, by day, the latest first:"
+                .to_string(),
+        );
+    }
+    for day in system.short_of_time.iter().take(limit) {
+        lines.push(format!(
+            "  {} on the day from {}: {} {}; tests stopped {}, not started {}, refused {}",
+            day.project.as_deref().unwrap_or("no project"),
+            utc(day.day),
+            day.calls,
+            if day.calls == 1 { "call" } else { "calls" },
+            day.stopped,
+            day.not_started,
+            day.refused
+        ));
+    }
+    if system.short_of_time.len() > limit {
+        lines.push(more(system.short_of_time.len() - limit));
+    }
     for tests in &system.tests {
         lines.extend(tests_said(tests, days, limit));
     }
@@ -2959,14 +3303,37 @@ fn spent(spent: &Spent) -> String {
     let micros = spent.usd_micros % 1_000_000;
     let seconds = spent.working_ms / 1000;
     let tenths = spent.working_ms % 1000 / 100;
-    format!("${dollars}.{micros:06} in {rounds}, under way for {seconds}.{tenths} s")
+    // Where some of it is not known, what is said is a part of it, and said so.
+    let unknown = match spent.unpriced {
+        0 => String::new(),
+        n => format!("; {n} of its rounds, pings and forks cost more than that, by how much is not known"),
+    };
+    format!("${dollars}.{micros:06} in {rounds}, under way for {seconds}.{tenths} s{unknown}")
 }
 
 #[cfg(test)]
 mod tests {
-    use web::works::{FirstItem, Item, ItemHistory, Summary};
+    use web::works::{FirstItem, Fresh, Item, ItemHistory, Summary};
 
     use super::*;
+
+    // What rounds took is said with the part of it that is not known, never as if what is known were all of it.
+    #[test]
+    fn a_spend_some_of_whose_cost_is_not_known_says_so() {
+        let known = Spent {
+            usd_micros: 1_500_000,
+            working_ms: 3_200,
+            rounds: 2,
+            ..Spent::default()
+        };
+        assert_eq!(spent(&known), "$1.500000 in 2 rounds, under way for 3.2 s");
+        let part = Spent { unpriced: 1, ..known };
+        assert_eq!(
+            spent(&part),
+            "$1.500000 in 2 rounds, under way for 3.2 s; 1 of its rounds, pings and forks cost more than that, by how \
+             much is not known"
+        );
+    }
 
     /// An item of the trial flow, merged where `merged`, depending on these, carrying these tags.
     fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str]) -> Item {
@@ -2977,6 +3344,7 @@ mod tests {
             project: Some("script".to_string()),
             added: 0,
             depends_on: depends_on.to_vec(),
+            main_dependent: None,
             tags: tags.iter().map(|t| t.to_string()).collect(),
             continues: None,
             history: ItemHistory {
@@ -3022,12 +3390,19 @@ mod tests {
                 held: None,
                 pull: None,
                 changed: None,
+                unread: false,
+                fresh: Fresh::None,
+                replies_unread: 0,
             },
         }
     }
 
     fn items(items: Vec<Item>) -> Items {
-        Items { items, outage: None }
+        Items {
+            items,
+            outage: None,
+            waits: Vec::new(),
+        }
     }
 
     /// An observation of the plan's first round of this work, kept at this time.
@@ -3143,6 +3518,33 @@ mod tests {
         assert!(lines[LISTED - 1].starts_with("b pull request 40 "), "{said}");
     }
 
+    // A work whose state the engine could not work out is said as that, with the engine's words, on its own line of the list,
+    // and the lines of the other items are as they are. Fails where the list says nothing of it or says it as a fault.
+    #[test]
+    fn a_list_says_a_state_that_cannot_be_worked_out_on_that_items_line_alone() {
+        let mut broken = item(2, false, &[], &[]);
+        broken.work.now = Now::Broken {
+            words: "the driver says neither whose turn the work waits for nor since when".to_string(),
+        };
+        broken.work.unread = true;
+        let others = [item(1, false, &[], &[]), item(3, true, &[], &[])];
+        let said = list(
+            &items(vec![others[0].clone(), broken, others[1].clone()]),
+            &Listing::default(),
+            0,
+        );
+        let alone = list(&items(others.to_vec()), &Listing::default(), 0);
+        let lines: Vec<&str> = said.lines().collect();
+        assert!(
+            lines[1].contains(
+                "its state cannot be worked out: the driver says neither whose turn the work waits for nor since when"
+            ),
+            "{said}"
+        );
+        assert!(!lines[1].contains("cannot go on"), "{said}");
+        assert_eq!(lines[0], alone.lines().next().unwrap(), "{said}");
+    }
+
     // The owner's pause is said with why, and with the items it waits for until each has merged or been cancelled, and that
     // what it waited for is over once each has; one with neither is said as it always was, and the engine's keeps its words.
     #[test]
@@ -3151,6 +3553,7 @@ mod tests {
             now(&Now::Paused {
                 at: "plan".to_string(),
                 by,
+                ran: true,
                 why: why.map(str::to_string),
                 waits_for: waits_for.to_vec(),
                 open: open.to_vec(),
@@ -3471,6 +3874,146 @@ mod tests {
         assert!(list(&waiting, &Listing::default(), 0).starts_with("#1 "));
     }
 
+    // The system view says, by project and day, the latest first and bounded as every list is, how many calls of
+    // run_tests the fast check's budget kept tests of from their end, and how many tests it stopped, did not start and
+    // refused. Microseconds.
+    #[test]
+    fn the_system_says_by_project_and_day_how_often_the_fast_budget_kept_tests_from_their_end() {
+        let day = |day: u64, calls: usize| web::system::ShortDay {
+            project: Some("Firn-wf".to_string()),
+            day,
+            calls,
+            stopped: 2,
+            not_started: 3,
+            refused: 0,
+        };
+        let system = System {
+            now: 0,
+            from: None,
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            weeks: Vec::new(),
+            by_project: Vec::new(),
+            by_cell: Vec::new(),
+            by_model: Vec::new(),
+            by_work: Vec::new(),
+            merged: Vec::new(),
+            cancelled: Vec::new(),
+            added: Vec::new(),
+            sent_back: Vec::new(),
+            failed: Vec::new(),
+            past: Vec::new(),
+            under_way: Vec::new(),
+            tests: Vec::new(),
+            left_behind: Vec::new(),
+            short_of_time: vec![day(2 * 86_400_000, 1), day(86_400_000, 4), day(0, 2)],
+            stopping: None,
+            red_main: Vec::new(),
+            waited: WaitedFor::default(),
+        };
+        let said = system_said(&system, &[], 7, 2);
+        assert!(
+            said.ends_with(
+                "Calls of run_tests the fast check's budget kept tests of from their end, by day, the latest first:\n  \
+                 Firn-wf on the day from 1970-01-03 00:00 UTC: 1 call; tests stopped 2, not started 3, refused 0\n  \
+                 Firn-wf on the day from 1970-01-02 00:00 UTC: 4 calls; tests stopped 2, not started 3, refused 0\n  \
+                 And 1 more: wf-agents system --days 7 --limit 3"
+            ),
+            "{said}"
+        );
+    }
+
+    // The system view says, for each cause, how many stops ended and how long they took with the median and the longest,
+    // what CI took, and the slots held; what it does not know it says so, never as nothing.
+    #[test]
+    fn the_system_says_what_the_works_waited_for_and_what_of_it_is_not_known() {
+        let stopped =
+            |stops: usize, total_ms: u64, median_ms: Option<u64>, longest_ms: Option<u64>| web::system::Stopped {
+                stops,
+                total_ms,
+                median_ms,
+                longest_ms,
+            };
+        let by = |reason: WaitReason, stopped: web::system::Stopped| web::system::WaitedBy { reason, stopped };
+        let system = System {
+            now: 0,
+            from: None,
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            weeks: Vec::new(),
+            by_project: Vec::new(),
+            by_cell: Vec::new(),
+            by_model: Vec::new(),
+            by_work: Vec::new(),
+            merged: Vec::new(),
+            cancelled: Vec::new(),
+            added: Vec::new(),
+            sent_back: Vec::new(),
+            failed: Vec::new(),
+            past: Vec::new(),
+            under_way: Vec::new(),
+            tests: Vec::new(),
+            left_behind: Vec::new(),
+            short_of_time: Vec::new(),
+            stopping: None,
+            red_main: Vec::new(),
+            waited: WaitedFor {
+                by: vec![
+                    by(
+                        WaitReason::Owner,
+                        stopped(3, 5_400_000, Some(1_800_000), Some(3_600_000)),
+                    ),
+                    by(WaitReason::Items, stopped(0, 0, None, None)),
+                    by(WaitReason::Slot, stopped(1, 90_000, None, None)),
+                    by(WaitReason::Turn, stopped(2, 20_000, Some(10_000), Some(15_000))),
+                    by(WaitReason::Paused, stopped(0, 0, None, None)),
+                ],
+                unseparated: stopped(0, 7_200_000, None, None),
+                ci: web::system::CiWaited {
+                    waited: stopped(4, 3_660_000, Some(900_000), Some(1_200_000)),
+                    jobs: 1,
+                    queued_median_ms: Some(5_000),
+                    queued_longest_ms: Some(5_000),
+                },
+                occupancy: web::system::Occupancy {
+                    taking_avg: 1_500,
+                    taking_peak: 3,
+                    running_avg: 1_250,
+                    running_peak: 2,
+                    slots: Some(4),
+                    recorded: false,
+                },
+                uncounted: 2,
+            },
+        };
+        let said = system_said(&system, &[], 7, 2);
+        let waited: Vec<&str> = said
+            .lines()
+            .skip_while(|line| !line.starts_with("Waited"))
+            .take_while(|line| line.starts_with("Waited") || line.starts_with("  "))
+            .collect();
+        assert_eq!(
+            waited,
+            [
+                "Waited (stops that ended, the time they took, and the median and longest of them; waits before a work's \
+                 first round are in none of these):",
+                "  for the owner: 3 stops, 1h 30m in all; median 30m 00s, longest 1h 00m",
+                "  for the items its item depends on: 0 stops, 0s in all; none ended",
+                "  for a slot: 1 stop, 1m 30s in all; none ended",
+                "  for the turn to check and merge: 2 stops, 20s in all; median 10s, longest 15s",
+                "  for a pause: 0 stops, 0s in all; none ended",
+                "  for CI (a call or a round that waited for a run): 4 waits, 1h 01m in all; median 15m 00s, longest \
+                 20m 00s; 1 job said how long it waited for a runner, median 5s, longest 5s",
+                "  slots: on average 1.5 works held one, at most 3, of 4 slots (the slots were kept only from part of \
+                 the span); on average 1.2 ran, at most 2",
+                "  2h 00m in all, of works that ended before a wait for a slot was told apart, is in none of the \
+                 causes above",
+                "  works not counted, their flow's version not having been kept: 2",
+            ],
+            "{said}"
+        );
+    }
+
     // The system view lists what each program run for a work left running and had stopped, the latest first, saying
     // which program it was: a try of a round, the check of an act's round or of a call, a keep-warm ping or a fork.
     // Microseconds.
@@ -3549,7 +4092,10 @@ mod tests {
                     1,
                 ),
             ],
+            short_of_time: Vec::new(),
             stopping: None,
+            red_main: Vec::new(),
+            waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
         assert!(
@@ -3674,6 +4220,45 @@ mod tests {
     }
 
     #[test]
+    fn wait_says_a_red_main_with_its_tests_the_head_and_the_works_that_wait_for_it() {
+        let hour = 3_600_000;
+        let test = |name: &str, head: &str| RedTest {
+            unit: "carry".to_string(),
+            name: name.to_string(),
+            head: head.to_string(),
+        };
+        let of = |work, item| Of {
+            work,
+            item,
+            title: "Greet".to_string(),
+        };
+        let line = |tests: Vec<RedTest>, works: Vec<Of>| Line::MainRed {
+            since: hour,
+            project: "Firn-wf".to_string(),
+            tests,
+            works,
+        };
+        assert_eq!(
+            heed(
+                &line(
+                    vec![test("tools::a", "0123456789abcdef0123")],
+                    vec![of(184, 90), of(185, 91)]
+                ),
+                3 * hour
+            ),
+            "The main branch of Firn-wf is red: `tools::a` fails on its head 0123456789ab, for 2h 00m. Waiting for it \
+             to pass: W184 for item #90, W185 for item #91."
+        );
+        // Many tests are named by the first few and counted; no work waiting is said so.
+        let many: Vec<RedTest> = (1..=7).map(|n| test(&format!("t{n}"), "abc")).collect();
+        assert_eq!(
+            heed(&line(many, vec![]), 2 * hour),
+            "The main branch of Firn-wf is red: `t1`, `t2`, `t3`, `t4`, `t5` and 2 more fail on its head abc, for 1h \
+             00m. No work waits for it."
+        );
+    }
+
+    #[test]
     fn wait_says_a_stalled_work_by_the_engines_sentence_after_how_long_it_stood_so() {
         let hour = 3_600_000;
         let stalled = item(2, false, &[], &[]);
@@ -3693,10 +4278,229 @@ mod tests {
         );
     }
 
+    // What holds work back with no one asked, what the owner may answer ahead, a pause with no reason and an item at a
+    // root are each said with how long they have stood; an answer that gives what stands whole says so first, with
+    // when it gives it again.
+    #[test]
+    fn wait_says_each_thing_that_stands_with_how_long_it_has_stood() {
+        let (minute, hour) = (60_000, 3_600_000);
+        let of = |work| web::attention::Of {
+            work,
+            item: work,
+            title: format!("item {work}"),
+        };
+        let round = Now::Round {
+            cell: "merge".to_string(),
+            run: 3,
+            round: 1,
+            since: hour,
+            at: Some("https://ci.example/runs/9".to_string()),
+            queued_for: Some("14900k".to_string()),
+        };
+        let turn = Line::Turn {
+            since: hour,
+            project: Some("Whitefoot".to_string()),
+            holder: of(7),
+            now: round.clone(),
+            waiting: vec![of(8), of(9)],
+        };
+        assert_eq!(
+            heed(&turn, 2 * hour),
+            "The turn of Whitefoot to check and merge is held by item #7 \"item 7\", work W7, whose round or call has \
+             been under way for 1h 00m; now a round of merge is under way, queued for 14900k, round 1 of run 3. Waiting \
+             for the turn: W8, W9."
+        );
+        let queued = Line::Queued {
+            of: of(7),
+            since: hour,
+            runner: "14900k".to_string(),
+            now: round,
+        };
+        assert_eq!(
+            heed(&queued, hour + 20 * minute),
+            "Item #7 \"item 7\", work W7: has waited for the runner 14900k for 20m 00s: a round of merge is under way, \
+             queued for 14900k, round 1 of run 3."
+        );
+        let machine = Line::Machine {
+            of: of(4),
+            since: hour,
+            machine: "14900k".to_string(),
+            behind: Some(of(7)),
+            now: Now::Merged,
+        };
+        assert_eq!(
+            heed(&machine, 2 * hour + 5 * minute),
+            "Item #4 \"item 4\", work W4: its measurement has waited for its turn on the machine 14900k for 1h 05m, \
+             behind item #7 \"item 7\", work W7: merged."
+        );
+        let ahead = Line::Ahead {
+            of: of(3),
+            since: hour,
+            questions: vec![
+                AskedAhead {
+                    name: "scope".to_string(),
+                    since: hour,
+                },
+                AskedAhead {
+                    name: "bench".to_string(),
+                    since: hour + 50 * minute,
+                },
+            ],
+        };
+        assert_eq!(
+            heed(&ahead, 2 * hour),
+            "Item #3 \"item 3\", work W3: has questions the owner may answer ahead: scope (1h 00m), bench (10m 00s)."
+        );
+        let paused = item(4, false, &[], &[]).work.now;
+        let unexplained = Line::Unexplained {
+            of: of(4),
+            since: hour,
+            now: paused,
+        };
+        assert!(
+            heed(&unexplained, 3 * hour)
+                .starts_with("Item #4 \"item 4\", work W4: the owner paused it 2h 00m ago and said no reason: "),
+            "{}",
+            heed(&unexplained, 3 * hour)
+        );
+        let slots = Line::Slots {
+            since: hour,
+            slots: 16,
+            free: 11,
+            items: 121,
+        };
+        assert_eq!(
+            heed(&slots, 2 * hour),
+            "11 of 16 slots are free while 121 items could be let on, the first of them for 1h 00m (`wf-agents \
+             candidates` lists them)."
+        );
+        let root = Line::Root { of: of(5), since: hour };
+        assert_eq!(
+            heed(&root, 26 * hour),
+            "Item #5 \"item 5\", work W5: stands at a root and is no deliverable: no item that has not ended depends on \
+             it, for 1d 01h."
+        );
+        let answer = Attention {
+            whole: true,
+            lines: vec![root],
+            left_out: 2,
+            mark: "1.2.1".to_string(),
+            again: 5 * minute,
+        };
+        let said = attention(&answer, 26 * hour);
+        assert_eq!(
+            said.lines().next(),
+            Some(
+                "Everything that stands to be handled, most pressing first, given again every 5m 00s until it is gone:"
+            )
+        );
+        assert!(
+            said.ends_with("And 2 more, given at once from this mark.\nNext: wf-agents wait --since 1.2.1"),
+            "{said}"
+        );
+    }
+
     #[test]
     fn a_work_waiting_for_items_is_said_to_wait_for_them_to_merge() {
         let items = Waited::Items { items: vec![5, 7] };
         assert_eq!(waited(&items), "the items it depends on to merge: #5 and #7");
+    }
+
+    // The engine's wait before a round is tried again is said with the time it is until and how many times in a row, and,
+    // where the host only kept the round's act from running for now, what kept it.
+    #[test]
+    fn the_engines_wait_before_a_round_is_said_with_what_kept_the_host_where_the_host_did() {
+        use web::works::Obstacle;
+        let wait = |obstacle| {
+            called(&Call::Wait {
+                until: 1_700_000_000_000,
+                failed: 3,
+                obstacle,
+            })
+        };
+        let until = utc(1_700_000_000_000);
+        assert_eq!(
+            wait(None),
+            format!(
+                "the engine's wait until {until}, before the round that failed in passing (3 in a row) is tried again"
+            )
+        );
+        for (obstacle, why) in [
+            (Obstacle::Limit, "GitHub's limit on its requests"),
+            (Obstacle::Fault, "GitHub failed"),
+            (Obstacle::NoRunner, "no machine took the run"),
+            (Obstacle::Network, "the network failed"),
+        ] {
+            assert_eq!(
+                wait(Some(obstacle)),
+                format!(
+                    "the engine's wait until {until}, before the round the host kept from running is tried again: {why} (3 in a row)"
+                )
+            );
+        }
+    }
+
+    // A call the host could not carry out for now is said with the time its wait is until, how many times in a row it
+    // was held and what kept the host, and a call not held as it was.
+    #[test]
+    fn a_call_held_is_said_with_the_time_of_its_wait_and_what_kept_the_host() {
+        let call = |held| Waited::Call {
+            call: 2,
+            who: None,
+            what: Call::Tool {
+                name: "run_tests".to_string(),
+                input: "x".to_string(),
+            },
+            made: 1,
+            at: None,
+            queued_for: None,
+            machine: None,
+            held,
+        };
+        let held = |obstacle| {
+            Some(web::works::HeldCall {
+                until: 1_700_000_000_000,
+                failed: 2,
+                obstacle,
+            })
+        };
+        let said = |obstacle| waited(&call(held(obstacle)));
+        let until = utc(1_700_000_000_000);
+        assert_eq!(
+            said(web::works::Obstacle::Limit),
+            format!(
+                "call 2, the tool run_tests on \"x\", held until {until} (2 in a row): GitHub's limit on its requests"
+            )
+        );
+        assert!(said(web::works::Obstacle::Fault).ends_with(": GitHub failed"));
+        assert!(said(web::works::Obstacle::NoRunner).ends_with(": no machine took the run"));
+        assert!(said(web::works::Obstacle::Network).ends_with(": the network failed"));
+        assert_eq!(waited(&call(None)), "call 2, the tool run_tests on \"x\"");
+        // A call that waits for its turn on a machine says which and since when.
+        let waits = Waited::Call {
+            call: 2,
+            who: None,
+            what: Call::Tool {
+                name: "run_tests".to_string(),
+                input: "x".to_string(),
+            },
+            made: 1,
+            at: None,
+            queued_for: None,
+            machine: Some(web::works::MachineWait {
+                machine: "14900k".to_string(),
+                since: 1_700_000_000_000,
+                behind: Some(33),
+            }),
+            held: None,
+        };
+        assert_eq!(
+            waited(&waits),
+            format!(
+                "call 2, the tool run_tests on \"x\", waiting since {until} for its turn on the machine 14900k, where \
+                 one measurement runs at a time, behind work W33"
+            )
+        );
     }
 
     // A dependency on a cancelled item holds nothing, and the words for it say so; one on an item that has not ended
@@ -3888,6 +4692,7 @@ mod tests {
             up: Vec::new(),
             down: vec![Node {
                 row: row(2, projects[1]),
+                main: true,
                 again: false,
                 next: Vec::new(),
                 beyond: 0,
@@ -4044,6 +4849,10 @@ mod tests {
             project: item.project,
             tags: Vec::new(),
             history,
+            dependencies: web::works::Dependencies {
+                on: Vec::new(),
+                by: Vec::new(),
+            },
             outline: web::view::OutlineView {
                 kept: true,
                 cells: Vec::new(),
@@ -4256,6 +5065,8 @@ mod tests {
                 said_to: None,
                 chars: 5,
                 empty: false,
+                reply: false,
+                read: false,
             }],
         };
         let mut page = work(0, 0, 0, 0, 0);
@@ -4457,7 +5268,10 @@ mod tests {
             under_way: Vec::new(),
             tests: Vec::new(),
             left_behind: Vec::new(),
+            short_of_time: Vec::new(),
             stopping: None,
+            red_main: Vec::new(),
+            waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
         let lines: Vec<&str> = said.lines().collect();
@@ -4594,7 +5408,10 @@ mod tests {
             under_way: vec![round(3), round(4)],
             tests: Vec::new(),
             left_behind: Vec::new(),
+            short_of_time: Vec::new(),
             stopping: None,
+            red_main: Vec::new(),
+            waited: WaitedFor::default(),
         };
         let going = [Going {
             work: 3,
@@ -4662,7 +5479,10 @@ mod tests {
             ],
             tests: Vec::new(),
             left_behind: Vec::new(),
+            short_of_time: Vec::new(),
             stopping: None,
+            red_main: Vec::new(),
+            waited: WaitedFor::default(),
         };
         let listed =
             "  W1 of #11 at I1: 10m 00s so far, about 2m 00s more\n  W2 of #12 at I1: 1m 00s so far, about 5m 00s more";
@@ -4762,7 +5582,10 @@ mod tests {
             under_way: Vec::new(),
             tests: Vec::new(),
             left_behind: Vec::new(),
+            short_of_time: Vec::new(),
             stopping: None,
+            red_main: Vec::new(),
+            waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
         let lines: Vec<&str> = said.lines().collect();
@@ -4864,6 +5687,10 @@ pub fn forked_said(page: &ForkPage) -> String {
         Some(ForkInstead::NoAccount) => out.push_str(&format!(
             "The session ran under no account: the fork ran under the account in use, {ran}, whose cache holds \
              nothing of the session.\n"
+        )),
+        Some(ForkInstead::AtLimit { account }) => out.push_str(&format!(
+            "The session ran under the account {account}, which is at its usage limit: the fork ran under the account \
+             in use, {ran}, whose cache holds nothing of the session.\n"
         )),
         None => {}
     }
@@ -4977,6 +5804,16 @@ mod fork_tests {
             forked_said(&none)
                 .contains("The session ran under no account: the fork ran under the account in use, work, whose cache")
         );
+        let limited = ForkPage {
+            instead: Some(ForkInstead::AtLimit {
+                account: "home".to_string(),
+            }),
+            ..page()
+        };
+        assert!(forked_said(&limited).contains(
+            "The session ran under the account home, which is at its usage limit: the fork ran under the account in \
+             use, work"
+        ));
         assert!(!forked_said(&page()).contains("the fork ran under the account in use"));
         // What its program left running, stopped as it ended, is said with its cost, and nothing where it left none.
         let left = ForkPage { left: 2, ..page() };

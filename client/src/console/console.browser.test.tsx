@@ -5,7 +5,9 @@
 // the item it points to, brought to the middle; the tree drawn again stands where it stood, the item selected kept; an
 // item revealed comes into the room the panel leaves, or to the middle when it is above or below what is seen; the
 // columns beside the one scrolled follow it, each where what joins it to the next near the middle of the screen is
-// level, only the way the one it follows moves and never faster than half again; the view stands through a change of height or theme; and
+// level, only the way the one it follows moves and never faster than half again; asked, as `o` and `O` ask, every
+// column glides to where a new column is placed, after the column of the roots, which keeps its place; the view stands
+// through a change of height or theme; and
 // once destroyed, the scene listens to nothing. The pointer and the wheel are events sent to the canvas at the points
 // the test works out from where the columns stand (`place`), so that each lands where the test means; the keys are the
 // browser's own. They pin as well: a click on an item's funnel folds what is under it
@@ -19,20 +21,28 @@ import '../styles/parts.css';
 
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { DEFAULT_ACCENT, pickAccent, PRESETS, tones } from '../accent';
 import { apart, lchOf } from '../colour';
 import { MARKS } from '../marks';
 import { useBarItems } from '../Engine';
-import { NO_LEVEL } from '../works/words';
-import type { Changed, Items, Now } from '../works-api';
+import { NO_LEVEL, STATE } from '../works/words';
+import type { CellNow, Changed, Items, Now } from '../works-api';
 import { FIXTURES, type Source as PageSource, SourceContext } from '../works/source';
 import { fixtureSource } from './fixtures';
 import { FIND_SAYS } from './find';
 import { CONSOLE_MARKS } from './help';
-import { ConsolePage } from './index';
-import type { Shown, ShownWork } from './items';
+import { ConsolePage, emptyWords } from './index';
+import {
+  foldable,
+  quietFolds,
+  shownTree,
+  STANDINGS,
+  type Shown,
+  type ShownWork,
+  standingOf,
+} from './items';
 import {
   DIM,
   DOT_AT,
@@ -57,14 +67,16 @@ const HEIGHT = 640;
 const card = (id: number, children: Shown[] = []): Shown => ({
   id,
   title: `Item ${id}`,
-  unseen: false,
-  unread: 0,
+  fresh: 'none',
+  repliesUnread: 0,
   standing: 'open',
   asks: 0,
   ahead: 0,
   deliver: false,
   begun: false,
+  underWay: false,
   shadow: false,
+  stands: null,
   work: null,
   children,
 });
@@ -236,6 +248,45 @@ describe('the tree in columns', () => {
     expect(said(worked(3, { level: '2', raise: 0, cellLevel: '2', held: null })).title).toBe('level 2');
     // A work whose engine gives no level: a dash, and why there is none.
     expect(said(worked(4, { level: null, raise: 0, cellLevel: null, held: null })).title).toBe(NO_LEVEL.level);
+  });
+
+  // A pause and a wait stand in one grey, neither needing the owner, so the card says which on pointing at it, in the
+  // engine's words for the state: the cell, and where a pause holds a round to be given again, that it is given once the
+  // pause is lifted. A work that has run no round is drawn as a plain card and says its state too.
+  it("says on pointing at a card how its work stands in the engine's words, and draws a pause and a wait in one grey", async () => {
+    const failed: CellNow = { cell: 'implement', state: 'failed', finished: 0, record: null, open: 1 };
+    const resting: CellNow = { ...failed, state: 'resting' };
+    const paused: Now = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null };
+    const waits: Now = { kind: 'waits', at: 'implement', on: [{ kind: 'items', items: [9] }] };
+    const never: Now = { kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null };
+    const standing = (id: number, now: Now, cells: CellNow[]): Shown => {
+      const work = { ...running(id), now, cells, paused: now.kind === 'paused' ? ('owner' as const) : null };
+      return { ...card(id), begun: true, stands: { now, cells, waits: [] }, work };
+    };
+    const left = () => scene.place().left;
+    const said = (item: Shown) => {
+      scene.show([item]);
+      settle(scene);
+      move(WIDTH - 10, HEIGHT - 10);
+      scene.step();
+      move(left() + 100, line);
+      scene.step();
+      return canvas().title;
+    };
+    expect(said(standing(1, paused, [failed]))).toBe('Paused · implement · its last round is to be given once the pause is lifted');
+    expect(said(standing(2, paused, [resting]))).toBe('Paused · implement');
+    expect(said(standing(3, waits, [resting]))).toBe(`${STATE.items} · implement`);
+    // Never run, it is a plain card of one row with no work drawn, and says Not started as the engine does.
+    expect(said({ ...card(4), stands: { now: never, cells: [], waits: [] } })).toBe('Not started · plan');
+    // A shadow, and an item with no work, say nothing.
+    expect(said(shadow(5))).toBe('');
+    expect(said(card(6))).toBe('');
+    // The pause and the wait are drawn on the map in one grey.
+    scene.show([standing(1, paused, [resting]), standing(3, waits, [resting])]);
+    settle(scene);
+    const colour = new Map(scene.drawnMap().pieces.map((p) => [p.id, p.colour]));
+    expect(colour.get(1)).toBe(themed().paused);
+    expect(colour.get(3)).toBe(themed().paused);
   });
 
   it("writes the number of each card, a shadow's and a deliverable's too, as #n, and starts every title past the widest number the whole tree holds, folded items included", () => {
@@ -547,7 +598,7 @@ describe('the tree in columns', () => {
       on: [{ kind: 'call', call: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
     };
     const asks = [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }];
-    const paused: Now = { kind: 'paused', at: 'implement', by: 'owner', why: null };
+    const paused: Now = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null };
     const items: Shown[] = [
       { ...card(1), begun: true, work: running(1) },
       { ...card(2), begun: true, work: { ...running(2), now: call } },
@@ -572,6 +623,48 @@ describe('the tree in columns', () => {
       p.hair,
       p.hair,
     ]);
+  });
+
+  it("draws the replies not read as a number on the card in the colour the map marks what is not read in, and marks on the map each item with something not read, a folded item for what is under it, whatever the item's `fresh` says", () => {
+    const unread = (id: number, fresh: Shown['fresh'], repliesUnread: number, children: Shown[] = []): Shown => ({
+      ...card(id, children),
+      fresh,
+      repliesUnread,
+    });
+    // 1 has two replies not read and is not new; 2 is new with none; 3 is changed with one; 4 is all read.
+    scene.show([unread(1, 'none', 2), unread(2, 'new', 0), unread(3, 'changed', 1), unread(4, 'none', 0)]);
+    settle(scene);
+    const { unseen } = themed();
+    expect([1, 2, 3, 4].map((id) => scene.drawnTags(id))).toEqual([
+      [{ text: '2', fill: unseen }],
+      [],
+      [{ text: '1', fill: unseen }],
+      [],
+    ]);
+    expect(scene.drawnMap().unread).toEqual([1, 2, 3]);
+    // A card with a reply not read among the tags of what waits on the owner draws it after them.
+    const waits = { ...running(5), waits: [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }] };
+    scene.show([{ ...unread(5, 'none', 3), begun: true, asks: 1, work: waits }]);
+    settle(scene);
+    expect(scene.drawnTags(5)).toEqual([
+      { text: '1', fill: themed().red },
+      { text: '3', fill: unseen },
+    ]);
+    // Folded away, what is not read under an item marks the item; shown, it marks the item it is of.
+    const under = { open: 1, done: 0, cancelled: 0, elsewhere: 0 };
+    const tree = (folded: boolean) => [{ ...card(6, [unread(7, 'none', 1)]), fold: { folded, under } }];
+    scene.show(tree(true));
+    for (let k = 0; k <= FOLD_MS / 16; k += 1) scene.step();
+    settle(scene);
+    expect(scene.drawnMap().unread).toEqual([6]);
+    scene.show(tree(false));
+    settle(scene);
+    expect(scene.drawnMap().unread).toEqual([7]);
+    expect(scene.drawnTags(7)).toEqual([{ text: '1', fill: unseen }]);
+    // Read, the card is made again without the number and the map has no mark.
+    scene.show(tree(false).map((root) => ({ ...root, children: [unread(7, 'none', 0)] })));
+    settle(scene);
+    expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
   });
 
   it("frames on the map the part of the tree the screen shows, round the middle where each column's place is, after a scroll and a pan", () => {
@@ -608,6 +701,37 @@ describe('the tree in columns', () => {
     holds(1, 2);
   });
 
+  it("makes the map as high as the page's `--map-high` says, and 72 pixels where the token is not in pixels", () => {
+    const root = document.documentElement;
+    let draws = 0;
+    /// The middle of the frame on the map, and how tall the first item's piece is, as drawn once the map is made again:
+    /// the same thirty roots under new numbers each time, as a tree the scene shows again to the same items makes
+    /// nothing again, and the map is made as the tree is.
+    const drawn = (value: string) => {
+      root.style.setProperty('--map-high', value);
+      draws += 100;
+      scene.show(Array.from({ length: 30 }, (_, k) => card(draws + k + 1)));
+      settle(scene);
+      const { frame, pieces } = scene.drawnMap();
+      if (frame === null) throw new Error('no frame on the map');
+      return { middle: frame.y + frame.height / 2, tall: pieces[0].height };
+    };
+    try {
+      const page = drawn('72px');
+      const high = drawn('90px');
+      expect(high.middle).toBeCloseTo(90 / 2, 6);
+      // A piece is as tall as its rows of the map's height less the 8 pixels of room on each side.
+      expect(high.tall / page.tall).toBeCloseTo((90 - 2 * 8) / (72 - 2 * 8), 6);
+      for (const value of ['3em', 'tall']) {
+        const fallen = drawn(value);
+        expect(fallen.middle, value).toBeCloseTo(72 / 2, 6);
+        expect(fallen.tall, value).toBeCloseTo(page.tall, 6);
+      }
+    } finally {
+      root.style.removeProperty('--map-high');
+    }
+  });
+
   it('draws a card whose work halted before its first round in red, as one that halted after it, with no second row', () => {
     const fault: Now = { kind: 'fault', words: 'No session' };
     const halted = (k: number, from: number | null): Shown => ({ ...card(k), work: { ...running(k), now: fault, from } });
@@ -622,13 +746,25 @@ describe('the tree in columns', () => {
     expect(scene.drawnStrip(2)).not.toBeNull();
   });
 
+  it('draws a card whose state the engine could not work out in the red of a halt, among plain cards', () => {
+    const fault: Now = { kind: 'fault', words: 'No session' };
+    const broken: Now = { kind: 'broken', words: 'the driver names no turn' };
+    const stopped = (k: number, now: Now): Shown => ({ ...card(k), work: { ...running(k), now, from: null } });
+    scene.show([stopped(1, fault), stopped(2, broken), card(3)]);
+    const [halted, unworked, plain] = [1, 2, 3].map((id) => scene.cardLook(id));
+    expect([unworked?.fill, unworked?.edge]).toEqual([halted?.fill, halted?.edge]);
+    expect(unworked?.fill).not.toBe(plain?.fill);
+    expect(unworked?.edge).not.toBe(plain?.edge);
+    expect(unworked?.rows).toBe(1);
+  });
+
   it('lights the way to a work the engine runs a call for, as to one whose round runs, and to no work that waits for the owner or is paused', () => {
     const call: Now = {
       kind: 'waits',
       at: 'implement',
       on: [{ kind: 'call', call: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
     };
-    const paused: Now = { kind: 'paused', at: 'implement', by: 'owner', why: null };
+    const paused: Now = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null };
     const asks = [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }];
     const under = (k: number, work: ShownWork) => ({ ...card(k), begun: true, work });
     // Under 1: 2 runs a round, 3 waits for the engine's call, 4 waits for the owner, and 5 is paused.
@@ -807,6 +943,83 @@ describe('the tree in columns', () => {
     expect(p.columns[0].at).toBe(4.5);
     expect(p.columns[1].at).toBeGreaterThanOrEqual(slot1(8) - 1e-9);
     expect(p.columns[1].at).toBeLessThanOrEqual(slot1(9) + 1 + 1e-9);
+  });
+
+  it('brings every column back to where its links put it when asked, as a new column is placed, after the column of the roots, which keeps its place', async () => {
+    // Ten roots, each with two items under it and two under each of those; all but the first folded, or none.
+    const under = { open: 6, done: 0, cancelled: 0, elsewhere: 0 };
+    const tree = (folded: boolean) =>
+      Array.from({ length: 10 }, (_, k) => ({
+        ...card(
+          k + 1,
+          [0, 1].map((j) => card(100 + 2 * k + j, [0, 1].map((i) => card(1000 + 4 * k + 2 * j + i)))),
+        ),
+        fold: { folded: folded && k > 0, under },
+      }));
+    /// The columns of a scene of its own, made for the tree `roots` and drawn once: each placed as a column new to
+    /// the tree is.
+    const placedNew = async (roots: Shown[]) => {
+      const other = document.createElement('div');
+      other.style.cssText = host.style.cssText;
+      document.body.append(other);
+      const fresh = new SnapScene();
+      await fresh.mount(other);
+      fresh.show(roots);
+      const columns = fresh.place().columns.map((c) => c.at);
+      fresh.destroy();
+      other.remove();
+      return columns;
+    };
+    const ats = () => scene.place().columns.map((c) => c.at);
+    const onScreen = (id: number) => {
+      const y = scene.cardAt(id)?.y;
+      return y !== undefined && y > 0 && y < HEIGHT;
+    };
+    scene.show(tree(false));
+    settle(scene);
+    const start = ats();
+    // Root 5 stands in the middle. Folded, the items under it are gone, and the columns beside it stand where they
+    // stood, past the ends of what they now hold: none of what stands under root 1 is on the screen.
+    expect(start[0]).toBe(4.5);
+    scene.show(tree(true));
+    settle(scene);
+    expect([100, 101, 1000, 1001, 1002, 1003].some(onScreen)).toBe(false);
+    // Asked, they glide over frames to where a new column is placed, the column of the roots staying where it is.
+    const was = ats();
+    scene.realign();
+    scene.step();
+    const first = ats();
+    settle(scene);
+    const folded = ats();
+    expect(folded).toEqual((await placedNew(tree(true))).map((at) => expect.closeTo(at, 9)));
+    expect(folded[0]).toBe(4.5);
+    for (const d of [1, 2]) {
+      expect(Math.sign(first[d] - was[d])).toBe(Math.sign(folded[d] - was[d]));
+      expect(Math.abs(first[d] - was[d])).toBeLessThan(Math.abs(folded[d] - was[d]));
+    }
+    expect([100, 101, 1000, 1001, 1002, 1003].every(onScreen)).toBe(true);
+    // Unfolded and asked at once, as the console asks, they follow the folds as they turn, and come back to where the
+    // tree first placed them, the column of the roots never moving.
+    scene.show(tree(false));
+    scene.realign();
+    for (let k = 0; k < 90; k += 1) {
+      scene.step();
+      expect(scene.place().columns[0].at).toBe(4.5);
+    }
+    expect(scene.place().turns).toBe(0);
+    expect(ats()).toEqual(start.map((at) => expect.closeTo(at, 9)));
+    // A scroll ends it where the columns then stand, the column scrolled the one the others follow.
+    scene.scroll(2, 5 * ROW);
+    settle(scene);
+    const scrolled = ats();
+    scene.realign();
+    scene.step();
+    const stopped = ats();
+    expect(stopped).not.toEqual(scrolled);
+    scene.scroll(2, 0);
+    for (let k = 0; k < 20; k += 1) scene.step();
+    expect(scene.place().driver).toBe(2);
+    expect(ats()).toEqual(stopped);
   });
 
   it('leaves the column beside the one scrolled where it is while every want is met, and an item far out wants little', async () => {
@@ -1094,7 +1307,7 @@ describe('the console page', () => {
     expect(container.querySelector('.console-shows')?.getAttribute('aria-label')).toBe('Which items the tree shows');
     expect(boxes().map((l) => l.textContent)).toEqual(['Open', 'Done', 'Cancelled']);
     expect(boxes().map((l) => l.title)).toEqual([
-      'The items not done or cancelled: running, paused or waiting',
+      'The items not done or cancelled: running, paused, waiting or not started',
       'The items whose work merged',
       'The items whose work was cancelled',
     ]);
@@ -1206,6 +1419,64 @@ describe('the console page', () => {
     await drew();
     expect(turnedItems()).toBe(30);
     expect(JSON.parse(kept() ?? '')).toEqual({ 27: 'folded' });
+  });
+
+  it('unfolds every item of the tree at `O`, folds at `o` those under which no work is under way, keeps both, brings the columns back after the column of the roots once the folds are drawn, and does neither while the owner types in a field or with Ctrl held', async () => {
+    const scene = await drawn();
+    const done = [...container.querySelectorAll<HTMLLabelElement>('.console-shows label')]
+      .find((l) => l.textContent === 'Done')
+      ?.querySelector('input') as HTMLInputElement;
+    done.click();
+    await expect.poll(() => scene.stats.items).toBe(30);
+    // The tree shown, of the project first in the list.
+    const tree = shownTree(await fixtureSource().items.loadItems(), new Set(['open', 'done']), new Map(), 'wf-agents');
+    const all = foldable(tree);
+    const quiet = new Set(quietFolds(tree));
+    // The made-up items hold both kinds, so that `o` is seen to leave the folds over a work under way as they are.
+    expect(quiet.size).toBeGreaterThan(0);
+    expect(quiet.size).toBeLessThan(all.length);
+    const press = (key: string, on: Element = document.body, keys: KeyboardEventInit = {}) =>
+      on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...keys }));
+    const kept = () => JSON.parse(localStorage.getItem('wf-agents.console-folds') ?? '{}') as Record<string, string>;
+    const turnedItems = () => {
+      settle(scene);
+      return scene.stats.items;
+    };
+    press('O', document.body, { shiftKey: true });
+    await expect.poll(() => kept()).toEqual(Object.fromEntries(all.map((id) => [id, 'unfolded'])));
+    await expect.poll(turnedItems).toBeGreaterThan(30);
+    const unfolded = turnedItems();
+    // The deepest column scrolled away, it is the one the others follow; once `o` has drawn its folds, every column
+    // comes back after the column of the roots, which stays where it stood.
+    const deepest = scene.place().columns.length - 1;
+    expect(deepest).toBeGreaterThan(0);
+    scene.scroll(deepest, 40 * ROW);
+    settle(scene);
+    expect(scene.place().driver).toBe(deepest);
+    const roots = scene.place().columns[0].at;
+    const realigned: number[] = [];
+    const realign = scene.realign.bind(scene);
+    vi.spyOn(scene, 'realign').mockImplementation(() => {
+      realigned.push(scene.place().turns);
+      realign();
+    });
+    press('o');
+    const after = Object.fromEntries(all.map((id) => [id, quiet.has(id) ? 'folded' : 'unfolded']));
+    await expect.poll(() => kept()).toEqual(after);
+    await expect.poll(turnedItems).toBeLessThan(unfolded);
+    // Asked once, as the folds began to turn.
+    expect(realigned).toHaveLength(1);
+    expect(realigned[0]).toBeGreaterThan(0);
+    expect(scene.place().driver).toBe(0);
+    expect(scene.place().columns[0].at).toBeCloseTo(roots, 9);
+    // With Ctrl held, or while the owner types in a field, neither key changes a fold.
+    press('O', document.body, { shiftKey: true, ctrlKey: true });
+    const field = container.appendChild(document.createElement('input'));
+    field.focus();
+    press('O', field, { shiftKey: true });
+    field.remove();
+    await drew();
+    expect(kept()).toEqual(after);
   });
 
   /// The search's field, while the search is open, and the numbers of the rows it finds.
@@ -1336,7 +1607,10 @@ describe('the console page', () => {
     expect(listed("The console's keys")).toEqual([
       '/ search',
       'e fold or unfold the card under the pointer',
+      'o fold every card with no work under way under it',
+      'O unfold every card',
       'n / N next / previous question',
+      'm / M next / previous reply you have not read',
       '1 – 9 the tree of the project of that place in the list',
       "Space every project's tree at once",
       'Esc close',
@@ -1358,6 +1632,41 @@ describe('the console page', () => {
     expect(look().pointerEvents).toBe('none');
     await expect.poll(() => look().visibility).toBe('hidden');
     await expect.poll(() => look().opacity).toBe('0');
+  });
+
+  it('lays the legend out across, and keeps it inside the window at every size', async () => {
+    await drawn();
+    const mark = container.querySelector('.console-help-mark') as HTMLElement;
+    const panel = container.querySelector('.console-help-panel') as HTMLElement;
+    await userEvent.hover(mark);
+    await expect.poll(() => panel.classList.contains('shown')).toBe(true);
+    const inside = () => {
+      const r = panel.getBoundingClientRect();
+      return [r.left >= 0, r.top >= 0, r.right <= window.innerWidth, r.bottom <= window.innerHeight];
+    };
+    try {
+      for (const [width, height] of [
+        [1920, 1080],
+        [1280, 800],
+        [640, 480],
+        [400, 300],
+      ]) {
+        await browserPage.viewport(width, height);
+        await expect.poll(() => window.innerWidth).toBe(width);
+        expect(inside(), `${width} by ${height}`).toEqual([true, true, true, true]);
+      }
+      // In a window of the usual size, the marks stand in several columns side by side, and the legend is read whole
+      // with no scrolling.
+      await browserPage.viewport(1280, 800);
+      await expect.poll(() => window.innerWidth).toBe(1280);
+      const lefts = [...panel.querySelectorAll('ul[aria-label="The console\'s marks"] > li')].map(
+        (li) => li.getBoundingClientRect().left,
+      );
+      expect(new Set(lefts).size).toBeGreaterThan(1);
+      expect(panel.scrollHeight).toBeLessThanOrEqual(panel.clientHeight);
+    } finally {
+      await browserPage.viewport(1280, 800);
+    }
   });
 
   it('writes the item selected into the address, so that the tab of the console leads back to it', async () => {
@@ -1605,18 +1914,48 @@ describe('the console page, with several projects', () => {
     // Of the made-up items of wf-agents, 26 are open or stand over an open one.
     await expect.poll(() => shown()?.stats.items).toBe(26);
     expect(localStorage.getItem('wf-agents.console-project')).toBe('wf-agents');
+    // A tree that draws items says nothing of an empty one. With Open unticked the boxes hide every item of the project,
+    // and the page says how many and which boxes to tick, each of the kinds the project has; ticked again, it says
+    // nothing.
+    const said = () => container.querySelector('.console-empty')?.textContent ?? null;
+    const box = (name: string) =>
+      [...container.querySelectorAll<HTMLLabelElement>('.console-shows label')]
+        .find((l) => l.textContent === name)
+        ?.querySelector('input') as HTMLInputElement;
+    expect(said()).toBeNull();
+    const own = (await fixtureSource(Date.now(), 4).items.loadItems()).items.filter((i) => i.project === 'wf-agents');
+    const kinds = STANDINGS.filter((s) => own.some((i) => standingOf(i) === s));
+    box('Open').click();
+    await expect.poll(said).toBe(emptyWords({ kind: 'hidden', count: own.length, unticked: kinds }));
+    expect(said()).toMatch(/^All \d+ items are hidden by the boxes: tick Open/);
+    box('Open').click();
+    await expect.poll(() => shown()?.stats.items).toBe(26);
+    expect(said()).toBeNull();
     rows()[names().indexOf('Whitefoot')].click();
     await expect.poll(current).toBe('Whitefoot');
     await expect.poll(() => shown()?.stats.items).toBe(3);
-    // The tree of a project with no item yet is empty.
+    // The tree of a project with no item yet is empty, and says so.
     key('2');
     await expect.poll(current).toBe('Birch');
     await expect.poll(() => shown()?.stats.items).toBe(0);
+    await expect.poll(said).toBe('No items in this project yet');
     // Kept, the project shown is shown again on the next page.
     unmount();
     container.remove();
     open();
     await expect.poll(current).toBe('Birch');
+  });
+
+  it('says in words, which the empty tree draws, that no item is there, or that all of them, or the one, are hidden by boxes to tick', () => {
+    expect(emptyWords({ kind: 'none' })).toBe('No items in this project yet');
+    expect(emptyWords({ kind: 'hidden', count: 3, unticked: ['done', 'cancelled'] })).toBe(
+      'All 3 items are hidden by the boxes: tick Done or Cancelled',
+    );
+    expect(emptyWords({ kind: 'hidden', count: 7, unticked: ['open'] })).toBe('All 7 items are hidden by the boxes: tick Open');
+    expect(emptyWords({ kind: 'hidden', count: 4, unticked: ['open', 'done', 'cancelled'] })).toBe(
+      'All 4 items are hidden by the boxes: tick Open, Done or Cancelled',
+    );
+    expect(emptyWords({ kind: 'hidden', count: 1, unticked: ['done'] })).toBe('The item is hidden by the boxes: tick Done');
   });
 
   it('puts the list in the order a name is dragged into, keeps that order, and gives the keys by it', async () => {

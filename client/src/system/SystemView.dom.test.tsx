@@ -252,6 +252,34 @@ describe('the System view', () => {
     expect(rests.slice(1)).toEqual(running.slice(1).map(() => 'longer than any before'));
   });
 
+  it('says, of a project whose main is red, the tests, the head and the works that wait, in red; of one whose main is not, nothing', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => ({
+      ...fixtureSystem(weeks),
+      redMain: [
+        {
+          project: 'Firn-wf',
+          since: Date.now() - 3_600_000,
+          tests: [{ unit: 'firn', name: 'firn_runs_scripts', head: 'f4e3d6c0123456789' }],
+          waiting: [184, 190],
+        },
+      ],
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const now = part(container, 'Now');
+    const heading = [...now.querySelectorAll('dt')].find((dt) => dt.textContent === 'Main of Firn-wf');
+    expect(heading).toBeDefined();
+    const said = heading?.nextElementSibling;
+    expect(said?.className).toBe('failed');
+    expect(said?.textContent).toContain('firn_runs_scripts fails on its head f4e3d6c01234');
+    expect(said?.textContent).toContain('2 works wait for it to pass');
+
+    const quiet = draw(<SystemView period="week" />, sources());
+    await settle();
+    expect(texts(part(quiet.container, 'Now'), 'dt').filter((dt) => dt.startsWith('Main of'))).toEqual([]);
+  });
+
   it('says no rest of a round, and nothing of a stop, while no stop stands', async () => {
     const s = sources();
     const { container } = draw(<SystemView period="week" />, s);
@@ -259,6 +287,36 @@ describe('the System view', () => {
     const now = part(container, 'Now');
     expect(texts(now, 'dd')[0]).toBe('Every work goes on');
     expect(texts(now.querySelectorAll('table')[0], 'thead th')).toEqual(['Work', 'Item', 'Project', 'Cell', 'Since', ...CALLS]);
+  });
+
+  it('counts a work whose state could not be worked out in a tile of its own and lists it there, not among the halted', async () => {
+    const s = sources();
+    const items = fixtureItems();
+    const first = items.items.find((i) => standingOf(i.work) === 'due' || standingOf(i.work) === 'paused') as Item;
+    const broken: Items = {
+      ...items,
+      items: items.items.map((i) =>
+        i === first
+          ? { ...i, work: { ...i.work, waits: [], now: { kind: 'broken', words: 'the driver names no turn' } as const } }
+          : i,
+      ),
+    };
+    s.works.loadItems = async () => broken;
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const now = part(container, 'Now');
+    const count = (name: string) =>
+      [...now.querySelectorAll('.tile')]
+        .find((t) => t.querySelector('.label')?.textContent === name)
+        ?.querySelector('.tile-value')?.textContent;
+    const among = (standing: string) => broken.items.filter((i) => standingOf(i.work) === standing).length;
+    expect(among('broken')).toBe(1);
+    expect(count(STANDING_WORDS.broken.name)).toBe('1');
+    expect(count(STANDING_WORDS.halted.name)).toBe(String(among('halted')));
+    const tile = [...now.querySelectorAll('button.tile')].find((t) => t.textContent?.includes('Broken')) as HTMLElement;
+    act(() => tile.click());
+    const list = now.querySelector('table[aria-label="Broken"]');
+    expect(texts(list!, 'tbody td:first-child')).toEqual([`W${first.work.number}`]);
   });
 
   it('counts what waits for the owner by the one count, the things that wait, as the bar says it', async () => {
@@ -560,6 +618,131 @@ describe('the System view', () => {
     await settle();
     const empty = tileOf(none.container);
     expect(empty.querySelector('.tile-value')?.textContent).toBe('none');
+  });
+
+  it('says what the works waited for after Produced: each cause with how long, how often and the median, what CI took, the slots held, and each week by itself', async () => {
+    const s = sources();
+    const { container } = draw(<SystemView period="4w" />, s);
+    await settle();
+    const labels = [...container.querySelectorAll('section.panel-part .panel-part-label')].map((l) => l.textContent?.trim());
+    const at = (label: string) => labels.findIndex((l) => l?.startsWith(label));
+    expect(at('Waited')).toBe(at('Produced') + 1);
+    expect(at('Spent')).toBe(at('Waited') + 1);
+    const waited = part(container, 'Waited');
+    const tiles = [...waited.querySelectorAll('.tile')].map((t) => ({
+      label: t.querySelector('.label')?.textContent,
+      value: t.querySelector('.tile-value')?.firstChild?.textContent,
+      more: t.querySelector('.tile-more')?.textContent?.trim(),
+    }));
+    expect(tiles).toEqual([
+      { label: 'For you', value: '2h 0m', more: '6 stops · median 20m 0s, longest 50m 0s' },
+      { label: 'For items', value: '30m 0s', more: '2 stops · median 15m 0s, longest 20m 0s' },
+      { label: 'For a slot', value: '15m 0s', more: '9 stops · median 1m 0s, longest 5m 0s' },
+      { label: 'For its turn', value: '10m 0s', more: '1 stop · median 10m 0s, longest 10m 0s' },
+      { label: 'Paused', value: '1h 0m', more: '3 stops · median 20m 0s, longest 40m 0s' },
+      { label: 'For CI', value: '25m 0s', more: '5 calls · median 4m 0s, longest 9m 0s' },
+      { label: 'Job in the queue', value: '20s', more: 'longest 3m 0s · 12 jobs' },
+      { label: 'Slots taken', value: '2.4', more: '3 at most, of 3' },
+      { label: 'Works running', value: '2.9', more: '4 at most' },
+    ]);
+    // What the engine does not know is said, never shown as nothing: the works whose waits are not known, and the waits
+    // that were kept before a wait for a slot was told apart, after the one thing that holds of every span: waits before a first round are not counted.
+    const notes = texts(waited, 'p.small');
+    expect(notes).toEqual([
+      "Waits before a work's first round, for you to let it go on or for the items it depends on, are in none of these: the engine keeps a work's time from its first round.",
+      '20m 0s Waits of works that ended before a wait for a slot was told apart are in none of these: they are kept as anything else.',
+      '1 works are not counted: their flow was not kept.',
+    ]);
+    // Over more than one week, each week has a row: how long each cause held the works, CI, and the slots taken.
+    const week = tableUnder(waited, 'Week by week');
+    expect(texts(week, 'th')).toEqual([
+      'Week of',
+      'For you',
+      'For items',
+      'For a slot',
+      'For its turn',
+      'Paused',
+      'For CI',
+      'Slots taken',
+      'Works running',
+    ]);
+    const rows = [...week.querySelectorAll('tbody tr')];
+    expect(rows).toHaveLength(4);
+    expect(texts(rows[0], 'td').slice(1)).toEqual([
+      '2h 0m',
+      '30m 0s',
+      '15m 0s',
+      '10m 0s',
+      '1h 0m',
+      '25m 0s',
+      '2.4 avg, 3 at most, of 3',
+      '2.9 avg, 4 at most',
+    ]);
+    expect(texts(rows[1], 'td').slice(1, 7)).toEqual(['none', 'none', 'none', 'none', 'none', 'none']);
+  });
+
+  it('says that no slots were kept where the engine kept none, and that no job said how long it waited, never as nothing', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => {
+      const system = fixtureSystem(weeks);
+      const waited = system.waited!;
+      return {
+        ...system,
+        waited: {
+          ...waited,
+          unseparated: { stops: 0, totalMs: 0, medianMs: null, longestMs: null },
+          uncounted: 0,
+          ci: { ...waited.ci, jobs: 0, queuedMedianMs: null, queuedLongestMs: null },
+          occupancy: { ...waited.occupancy, slots: null, recorded: false },
+        },
+      };
+    };
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const waited = part(container, 'Waited');
+    const tile = (label: string) =>
+      [...waited.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === label) as HTMLElement;
+    expect(tile('Job in the queue').querySelector('.tile-value')?.textContent?.trim()).toBe('not kept');
+    expect(tile('Slots taken').querySelector('.tile-more')?.textContent?.trim()).toBe('3 at most, of not kept');
+    expect(tile('Slots taken').getAttribute('title')).toContain('only from the time it began to');
+    // Only what holds for every span is said: the waits before a work's first round are not counted.
+    expect(texts(waited, 'p.small')).toEqual([
+      "Waits before a work's first round, for you to let it go on or for the items it depends on, are in none of these: the engine keeps a work's time from its first round.",
+    ]);
+  });
+
+  it('says of a week that the slots were kept for only part of it, and counts a single job as one job', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => {
+      const system = fixtureSystem(weeks);
+      const waited = system.waited!;
+      return {
+        ...system,
+        // The weeks are given latest first: the oldest week of the span began before the engine kept the slots.
+        weeks: system.weeks.map((w, i) =>
+          i === system.weeks.length - 1 && w.waited
+            ? { ...w, waited: { ...w.waited, occupancy: { ...w.waited.occupancy, slots: 3, recorded: false } } }
+            : w,
+        ),
+        waited: { ...waited, ci: { ...waited.ci, jobs: 1 } },
+      };
+    };
+    const { container } = draw(<SystemView period="4w" />, s);
+    await settle();
+    const waited = part(container, 'Waited');
+    const rows = [...tableUnder(waited, 'Week by week').querySelectorAll('tbody tr')];
+    const taking = (row: Element) => row.querySelectorAll('td')[7] as HTMLElement;
+    // Slots taken is the eighth cell of a row, after the week, the five causes and CI.
+    const [latest, oldest] = [rows[0], rows[rows.length - 1]];
+    expect(rows).toHaveLength(4);
+    expect(taking(oldest).textContent?.trim()).toBe('0.0 avg, 3 at most, of 3 (kept in part)');
+    expect(taking(oldest).getAttribute('title')).toContain('only from the time it began to');
+    expect(taking(latest).textContent?.trim()).toBe('2.4 avg, 3 at most, of 3');
+    expect(taking(latest).getAttribute('title')).not.toContain('only from the time it began to');
+    const queue = [...waited.querySelectorAll('.tile')].find(
+      (t) => t.querySelector('.label')?.textContent === 'Job in the queue',
+    ) as HTMLElement;
+    expect(queue.querySelector('.tile-more')?.textContent?.trim()).toBe('longest 3m 0s · 1 job');
   });
 
   it("shows what each project spent before the cells and the models, the costliest first as given, each project's share of the totals, which count every project", async () => {

@@ -37,19 +37,23 @@ import { fakeShown } from './fake';
 import { Find } from './find';
 import { ConsoleHelp } from './help';
 import {
+  type Empty,
   type ItemStanding,
   STANDINGS,
   NO_PROJECT,
   type Shown,
   projectOf,
   projectsIn,
+  emptyOf,
+  foldable,
+  quietFolds,
   shownTree,
   standingOf,
   walkOrder,
 } from './items';
 import { ItemPanel, type PageState } from './ItemWindow';
 import { SnapScene } from './snap';
-import { aheadCount, waitingCount } from '../works/waiting';
+import { aheadCount, repliesUnreadCount, waitingCount } from '../works/waiting';
 import { ProjectList } from './projects';
 import { type Heard, type Source, inOrder, pageSource } from './source';
 
@@ -100,10 +104,19 @@ function listedIn(
 
 /// Each kind of item as its box over the tree names it, and what pointing at the box says.
 const SHOWS: Record<ItemStanding, { name: string; title: string }> = {
-  open: { name: 'Open', title: 'The items not done or cancelled: running, paused or waiting' },
+  open: { name: 'Open', title: 'The items not done or cancelled: running, paused, waiting or not started' },
   done: { name: 'Done', title: 'The items whose work merged' },
   cancelled: { name: 'Cancelled', title: 'The items whose work was cancelled' },
 };
+
+/// What the console says where the tree of the project shown has no item to draw: that the project has none, or that
+/// the boxes hide them all, and which boxes to tick to see them.
+export function emptyWords(empty: Empty): string {
+  if (empty.kind === 'none') return 'No items in this project yet';
+  const names = empty.unticked.map((s) => SHOWS[s].name);
+  const boxes = names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+  return `${empty.count === 1 ? 'The item is' : `All ${empty.count} items are`} hidden by the boxes: tick ${boxes}`;
+}
 
 export function ConsolePage({
   source: given,
@@ -143,12 +156,17 @@ export function ConsolePage({
     tickNow.current = tick;
   }, [tick]);
   // Which items the owner folded and which he unfolded, as he last chose: the others fold as the tree's rule says.
-  const [folds, turnFold] = useKeptFolds(CHOICE_KEYS.consoleFolds);
+  const [folds, turnFold, turnFolds] = useKeptFolds(CHOICE_KEYS.consoleFolds);
   const foldsNow = useRef(folds);
   const turnFoldNow = useRef(turnFold);
+  const turnFoldsNow = useRef(turnFolds);
+  // The projects whose trees `o` or `O` turned, each tree to be brought back to where its links put it once it is drawn
+  // with those folds.
+  const realignAsked = useRef(new Set<string>());
   useEffect(() => {
     turnFoldNow.current = turnFold;
-  }, [turnFold]);
+    turnFoldsNow.current = turnFolds;
+  }, [turnFold, turnFolds]);
   // The projects in the order the owner put them in, dragging them in the list under the map, and the one whose tree
   // the console shows, each kept in the browser: the keys 1 to 9 show the project of that place in the list.
   const [order, setOrder] = useState<string[]>(keptOrder);
@@ -178,6 +196,11 @@ export function ConsolePage({
   );
   const project = kept !== null && projects.includes(kept) ? kept : (projects[0] ?? null);
   const projectNow = useRef<string | null>(null);
+  // Why the tree of the project shown has nothing to draw, where it has not.
+  const empty = useMemo(
+    () => (data === undefined || project === null ? null : emptyOf(data, shows, project)),
+    [data, shows, project],
+  );
   // Whether the overview Space opens is open: every project's tree on the screen at once.
   const [overview, setOverview] = useState(false);
   const overviewNow = useRef(false);
@@ -487,8 +510,10 @@ export function ConsolePage({
       for (const [name, s] of scenes.current)
         if (ready.current.has(name)) {
           s.show(treeOf(data, name));
+          if (realignAsked.current.has(name)) s.realign();
           if (name !== projectNow.current) stale.current.add(name);
         }
+    realignAsked.current.clear();
     paintStale();
     selectNamed();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -517,12 +542,13 @@ export function ConsolePage({
   // overview is open, every tree stands small in a grid as near square as lets each be as large as can be, filled a
   // row at a time in the list's order, with a gap between, the grid in the room's middle; as it opens and closes, the
   // trees fade where they go rather than move there (`fade`).
-  // What waits for the owner in each project, counted as the bar counts it over every project.
+  // What waits for the owner in each project, and the replies of its works not read, counted as the bar counts them
+  // over every project.
   const counts = useMemo(() => {
-    const of = new Map<string, { waiting: number; ahead: number }>();
+    const of = new Map<string, { waiting: number; ahead: number; unread: number }>();
     for (const name of projects) {
       const works = (data?.items ?? []).filter((i) => projectOf(i) === name).map((i) => i.work);
-      of.set(name, { waiting: waitingCount(works), ahead: aheadCount(works) });
+      of.set(name, { waiting: waitingCount(works), ahead: aheadCount(works), unread: repliesUnreadCount(works) });
     }
     return of;
   }, [data, projects]);
@@ -652,6 +678,61 @@ export function ConsolePage({
     walkOnNow.current = walkOn;
   });
 
+  // The walk of the replies not read by m and M: the item it last went to, and the item and the way of the window's
+  // latest ask to bring one into view. The window decides which reply of an item is next, as it draws them and knows which
+  // are read; an item where it finds none sends the walk on to the next item that has any, in the tree's order, round from
+  // the end to the start. `hops` bounds how far one press goes on, so that counts that run ahead of what the window draws
+  // do not walk on for ever.
+  const replyWalk = useRef<number | null>(null);
+  const hops = useRef(0);
+  const [replyAsked, setReplyAsked] = useState<{ item: number; way: 1 | -1; begin: boolean; seq: number } | null>(null);
+  const goReply = (item: number, way: 1 | -1, begin: boolean) => {
+    replyWalk.current = item;
+    setReplyAsked((was) => ({ item, way, begin, seq: (was?.seq ?? 0) + 1 }));
+    if (item !== selectedNow()) pick(item);
+  };
+  // The items in the tree's order with how many replies each has not read, over every project.
+  const replyOrder = () => {
+    const d = latestData.current;
+    if (d === undefined) return [];
+    return projectsIn(d, orderNow.current, installedNow.current).flatMap((p) =>
+      walkOrder(shownTree(d, new Set(STANDINGS), foldsNow.current, p), (s) => s.repliesUnread),
+    );
+  };
+  // The next item with replies not read from the item `from`, `way` on, round from the end to the start.
+  const replyAfter = (order: { id: number; stops: number }[], from: number | null, way: 1 | -1): number | null => {
+    const at = order.findIndex((o) => o.id === from);
+    const start = at < 0 ? (way > 0 ? -1 : order.length) : at;
+    for (let k = 1; k <= order.length; k += 1) {
+      const o = order[(((start + way * k) % order.length) + order.length) % order.length];
+      if (o.stops > 0) return o.id;
+    }
+    return null;
+  };
+  const replyWalkOn = (way: 1 | -1) => {
+    const order = replyOrder();
+    const sel = selectedNow();
+    hops.current = 0;
+    // The walk goes on in the item it is in: the window brings its next reply not read, or says it has none.
+    if (sel !== null && replyWalk.current === sel) return goReply(sel, way, false);
+    // A walk begins at the item selected where it has replies not read, else at the next item that has.
+    if (sel !== null && (order.find((o) => o.id === sel)?.stops ?? 0) > 0) return goReply(sel, way, true);
+    const next = replyAfter(order, sel, way);
+    if (next !== null) goReply(next, way, true);
+  };
+  const replyWalkOnNow = useRef(replyWalkOn);
+  const repliesAsked = (found: boolean) => {
+    if (found || replyAsked === null) return;
+    hops.current += 1;
+    const order = replyOrder();
+    if (hops.current > order.length) return;
+    const next = replyAfter(order, replyAsked.item, replyAsked.way);
+    if (next !== null) goReply(next, replyAsked.way, true);
+  };
+  useEffect(() => {
+    replyWalkOnNow.current = replyWalkOn;
+  });
+
   /// The width of the tree that the window leaves to be seen: all of it while the window is in.
   const room = (out: boolean) => {
     const tree = host.current?.clientWidth ?? 0;
@@ -701,10 +782,38 @@ export function ConsolePage({
         setOverviewNow.current(false);
         return;
       }
+      // `o` folds every item of the trees shown under which no work is under way, at every level (`quietFolds`), and
+      // leaves every other fold as it is; `O` unfolds every item of them. The trees shown are the project's, or every
+      // project's in the overview. Each keeps its choices as the owner's own, at once for them all; as the other keys,
+      // not while the owner types in a field, nor with Ctrl, Alt or Meta held. Each tree, drawn with its folds, then
+      // comes back to where its links put it from the column of its roots, so that no column stays off the screen
+      // where it had been scrolled (`realign`); a tree with nothing to turn comes back at once.
+      if (e.key === 'o' || e.key === 'O') {
+        const to = e.target as HTMLElement | null;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (to && (to.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(to.tagName))) return;
+        const d = latestData.current;
+        if (d === undefined) return;
+        e.preventDefault();
+        const names = overviewNow.current
+          ? listedIn(d, orderNow.current, installedNow.current, showsNow.current)
+          : projectNow.current === null
+            ? []
+            : [projectNow.current];
+        const roots = names.flatMap((name) => shownTree(d, showsNow.current, foldsNow.current, name));
+        const fold = e.key === 'o';
+        const ids = fold ? quietFolds(roots) : foldable(roots);
+        if (ids.length > 0) {
+          for (const name of names) realignAsked.current.add(name);
+          turnFoldsNow.current(new Map(ids.map((id): [number, boolean] => [id, fold])));
+        } else for (const name of names) scenes.current.get(name)?.realign();
+        return;
+      }
       // `e` folds the items under the card the pointer is over away, or shows them again, as a click on its funnel or
-      // its dot does; `/` opens the search; `n` goes to the next stop and `N` to the one before. None while
-      // the owner types in a field, nor with Ctrl, Alt or Meta held.
-      if (e.key === 'e' || e.key === '/' || e.key === 'n' || e.key === 'N') {
+      // its dot does; `/` opens the search; `n` goes to the next stop and `N` to the one before; `m` goes to the next
+      // reply not read and `M` to the one before. None while the owner types in a field, nor with Ctrl, Alt or Meta
+      // held.
+      if (e.key === 'e' || e.key === '/' || e.key === 'n' || e.key === 'N' || e.key === 'm' || e.key === 'M') {
         const to = e.target as HTMLElement | null;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (to && (to.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(to.tagName))) return;
@@ -714,6 +823,9 @@ export function ConsolePage({
         } else if (e.key === 'n' || e.key === 'N') {
           e.preventDefault();
           walkOnNow.current(e.key === 'n' ? 1 : -1);
+        } else if (e.key === 'm' || e.key === 'M') {
+          e.preventDefault();
+          replyWalkOnNow.current(e.key === 'm' ? 1 : -1);
         } else if (scene.current?.foldPointedCard() === true) e.preventDefault();
         return;
       }
@@ -831,6 +943,7 @@ export function ConsolePage({
                 </label>
               ))}
             </div>
+            {empty !== null && <p className="console-empty">{emptyWords(empty)}</p>}
             {failed !== null && <p className="console-message">The page could not read the items: {failed}</p>}
             {undrawn !== null && <p className="console-message">The browser could not draw the tree: {undrawn}</p>}
           </div>
@@ -867,6 +980,8 @@ export function ConsolePage({
               scene.current?.flash(item.number);
             }}
             stop={stopAsked !== null && stopAsked.item === item.number ? stopAsked : undefined}
+            reply={replyAsked !== null && replyAsked.item === item.number ? replyAsked : undefined}
+            onReply={repliesAsked}
             onStopChosen={(at) => {
               walk.current = { item: item.number, at };
             }}

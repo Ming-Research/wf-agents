@@ -234,6 +234,7 @@ impl Scene {
                 "head",
                 "head",
                 "test_times",
+                "test_runs",
                 "plan_ok",
                 "tree_ok",
                 "review_ok",
@@ -1602,6 +1603,10 @@ impl History {
         for line in stood(cell, &entered.situation) {
             let example = format!("round {}, {:?}", round.number, entered.situation);
             reached.examples.entry(line.clone()).or_insert(example);
+            if !reached.real.contains(&line) {
+                let trail = self.trace.iter().rev().take(60).rev().cloned().collect::<Vec<_>>();
+                reached.trails.insert(line.clone(), trail.join(" | "));
+            }
             reached.real.insert(line);
         }
         // What the page shows for the situation, its places open, is what the engine sends in it.
@@ -1669,6 +1674,18 @@ fn given(sim: &Sim, cell: &CellSpec) -> Vec<Datum> {
     }
     data
 }
+
+/// What bounds the search that is held to the small flow's real rounds: the tool's rounds, no end for a stretch of rounds
+/// without a new line, and an archive four times as large. On the small flow the tool's own bounds end the search at
+/// 11136 rounds with 118 lines, 5500 rounds after its last, and one line its histories reach is left out; with the
+/// plateau lifted it takes all 22000 rounds and still leaves it out, and with this archive it finds it by about 15000
+/// rounds and no line after it (research/situations-search-measured.md, section 9).
+const SMALL_FLOW_BOUNDS: witness::Bounds = witness::Bounds {
+    rounds: witness::BOUNDS.rounds,
+    plateau: witness::BOUNDS.rounds,
+    archive: 4 * witness::BOUNDS.archive,
+    draws: witness::BOUNDS.draws,
+};
 
 #[test]
 fn every_round_is_filled_with_what_its_session_lacks_by_the_kinds_of_its_cell() {
@@ -1740,9 +1757,11 @@ fn every_round_is_filled_with_what_its_session_lacks_by_the_kinds_of_its_cell() 
     // What the tool writes is held to real rounds: the search carries works of the flow out and keeps, for each line a
     // round stood in, a script that carries such a round out, and each situation written is one of them, which its script,
     // run again, carries out. The histories above choose what they do apart from the search, so that every line a round
-    // of theirs stood in is one the search found, or the search leaves out what a work can reach.
+    // of theirs stood in is one the search found, or the search leaves out what a work can reach. The bounds are those
+    // of [`SMALL_FLOW_BOUNDS`], not the tool's, since the tool's end the search on the small flow before it has found
+    // all that its histories reach.
     let sim = support::sim_of(support::limited(), support::words());
-    let found = witness::search(&sim.flow, &sim.words, &sim.compared, None, &witness::BOUNDS);
+    let found = witness::search(&sim.flow, &sim.words, &sim.compared, None, &SMALL_FLOW_BOUNDS);
     let spent = witness::spent();
     let written = support::written(&sim, &found);
     let gaps = missing(&reached.real, &written.lines);
@@ -1813,7 +1832,7 @@ type Directed = fn(&mut Reached, History) -> Result<(), String>;
 
 /// The blocks the implementation hands in as changing nothing in meaning, so that no review that watches the change is
 /// run.
-const UNCHANGED: [&str; 5] = ["code", "title", "decisions", "evidence", "acceptance"];
+const UNCHANGED: [&str; 4] = ["code", "title", "decisions", "evidence"];
 
 /// The owner and the outside write, the owner speaks to the cells that wrote the plan and the change and answers what
 /// they asked, and the plan is written anew, which the implementation then answers, in what it hands in with `changed`
@@ -1916,7 +1935,7 @@ fn the_tests_written_between(reached: &mut Reached, mut history: History) -> Res
         history.says.insert(
             "I1".to_string(),
             vec![Say::with(
-                &["acceptance", "testing", "i1_words"],
+                &["testing", "i1_words"],
                 &["code", "title", "decisions", "evidence"],
             )],
         );
@@ -1928,7 +1947,7 @@ fn the_tests_written_between(reached: &mut Reached, mut history: History) -> Res
             "I1".to_string(),
             vec![Say::with(
                 &["testing", dialogue],
-                &["code", "title", "decisions", "evidence", "acceptance"],
+                &["code", "title", "decisions", "evidence"],
             )],
         );
         history.carry_next(reached, cell)?;

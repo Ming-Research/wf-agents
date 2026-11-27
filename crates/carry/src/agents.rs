@@ -33,9 +33,11 @@
 //! keeps the tokens gives it as the round begins; a token it cannot give, or none where the round was handed out with
 //! no account, fails the round as a command line that cannot run, in its words, nothing being run (decision
 //! no-default-credential). A keep-warm ping runs under the account it is handed out with, which its session's last call
-//! ran under, and a fork under its session's account, or under the one in use where that one was removed or the session
-//! ran under none, which it says. What the program's stream says of the usage of the account a round, a ping or a fork
-//! runs under is said to the loop under that account, a round's as each rate limit event comes. Which of its line's
+//! ran under, and a fork under its session's account, or under the one in use where that one was removed, the session
+//! ran under none, or that one is at its usage limit, which it says; a fork that meets the usage limit of its session's
+//! account, which the engine did not know of, is asked once more under the one in use, saying so. What the program's
+//! stream says of the usage of the account a round, a ping or a fork runs under is said to the loop under that account,
+//! a round's as each rate limit event comes. Which of its line's
 //! sessions a round runs in, and whether it begins it, is counted from the work's records (`cli::in_session`); what it
 //! is sent is what the context manager fills into that session (crate `context`): what the session lacks, or, where the
 //! program begins the session under its id, everything from the top, and what each try's message fills is said to the
@@ -45,6 +47,9 @@
 //! says to the loop as the session reopened, and gives the session the round's whole message again, as a session that
 //! holds nothing is sent it. After each use of a tool another hook gives the session what the owner said to the round
 //! while it runs, where the runner put it in the round's files (`cli::Words`).
+//!
+//! The program's environment ends with the variables the flows give every agent's program (`agents/refused.toml`), so
+//! that each start of it has them, whichever way it is started (decision agents-cannot-push-however-it-is-written).
 //!
 //! A round given again after the process of the engine that gave it ended while a try of it ran goes on from that
 //! try, where its program said it began, reached the service or printed its result: what the try kept of its stream is
@@ -114,7 +119,7 @@ use std::sync::Arc;
 
 use decide::run::{Failure, Unmet};
 use decide::{BlockId, CellId, Pauser, RunId, Seq};
-use driver::{Going, Policy};
+use driver::{Going, Instead, Policy};
 use engine::Came;
 use flow::agents::Declaration;
 use serde::{Deserialize, Serialize};
@@ -398,7 +403,7 @@ impl Rounds for Agents {
                                     format!("{}{between}{over}", flow::agents::fill(&failed, &[("why", &cause)]));
                                 reply.failed_and_paused(failure, resets, why, spent, pause);
                             }
-                            None => reply.failed_as(failure, resets, why, spent),
+                            None => reply.failed_as(failure, resets, None, why, spent),
                         }
                     }
                     Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), spent),
@@ -736,7 +741,7 @@ impl Inner {
                     let before = before_messages(&on, round.account.as_deref(), &system, &form);
                     let command = self.command(
                         &dir,
-                        &of.declaration.environment,
+                        of,
                         &on,
                         &system,
                         &permissions,
@@ -759,6 +764,9 @@ impl Inner {
                     // the run guard judges each call as the stream tells it, halting the program at a signal past its
                     // lines.
                     let mut kept = Keeping::to(&stream_at)?;
+                    // A call the program reports no cost of is priced at what its earlier reports of the work's calls
+                    // on the model tell.
+                    kept.stream.learned = driver::prices::learned_all(&round.flow, &round.kept);
                     // What the engine gave the round in its session: its message, and the return before it, which the
                     // session has held only since its last call, so that a short message after a long return is no
                     // jump.
@@ -797,8 +805,10 @@ impl Inner {
                             // of the calls.
                             if changed {
                                 let calls = kept.calls();
-                                let going =
-                                    Going::of(&round.lines, calls.count, calls.last, calls.added, kept.stream.cost().0);
+                                // What the calls cost so far is not known where some are of a model no earlier
+                                // report prices.
+                                let usd = (!kept.stream.unpriced()).then(|| kept.stream.cost().0);
+                                let going = Going::of(&round.lines, calls.count, calls.last, calls.added, usd);
                                 if going != told_going {
                                     told_going = going;
                                     teller.going(round.number, going);
@@ -952,7 +962,9 @@ impl Inner {
                 came.read = committed;
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong, which the look at the protected paths and the tree check hold what it says to as well as what
-                // it says itself (`decide::run::carried`). A return that asks for calls completes nothing.
+                // it says itself (`decide::run::carried`). A return that asks for calls completes nothing and is held to
+                // none of it: what stood before it is kept by the deciding code, without what the faults name
+                // (`decide::run::together`).
                 let carried = if came.asks.is_empty() {
                     engine::carried(flow, work, round.run)
                 } else {
@@ -974,16 +986,23 @@ impl Inner {
                 // round, as the look at the tests does, rather than take the change as holding them.
                 let tree_block =
                     |block: &decide::BlockId| flow.blocks.get(block).is_some_and(|b| b.answers_in_the_tree);
-                let with_the_tree = (came.writes.iter()).any(|h| tree_block(&h.block))
-                    || (carried.writes.iter()).any(|w| tree_block(&w.block));
-                if with_the_tree {
+                let mut tree_blocks: Vec<decide::BlockId> = Vec::new();
+                for block in (came.writes.iter().map(|h| &h.block)).chain(carried.writes.iter().map(|w| &w.block)) {
+                    if tree_block(block) && !tree_blocks.contains(block) {
+                        tree_blocks.push(block.clone());
+                    }
+                }
+                if !tree_blocks.is_empty() {
                     let (project, tree) = (&of.project, of.project.tree.as_str());
                     let rewritten: Vec<String> = (came.said.questions.iter())
                         .map(|q| q.name().to_string())
                         .chain(carried.questions.iter().map(|q| q.name.clone()))
                         .collect();
                     match crate::tree::unwritten(project, &place, &of.main, tree, &round.kept, &rewritten).await {
-                        Ok(names) => (came.found).extend(names.into_iter().map(|name| Unmet::TreeUnchanged { name })),
+                        Ok(names) => (came.found).extend(names.into_iter().map(|name| Unmet::TreeUnchanged {
+                            name,
+                            blocks: tree_blocks.clone(),
+                        })),
                         Err(why) => {
                             return Ok(Carried::Failed(
                                 why,
@@ -997,16 +1016,19 @@ impl Inner {
                 // A return that writes a block whose lines name entries of the design tree is held to lines that each
                 // name an entry the tree holds at the head of the work's branch, as the tree's format finds it. A look
                 // that cannot be made fails the round.
-                let naming: Vec<String> = (came.writes.iter())
+                let naming: Vec<(decide::BlockId, String)> = (came.writes.iter())
                     .filter(|h| (flow.blocks.get(&h.block)).is_some_and(|b| b.names_tree_entries))
-                    .map(|h| h.content.clone())
+                    .map(|h| (h.block.clone(), h.content.clone()))
                     .collect();
-                for names in &naming {
+                for (block, names) in &naming {
                     let (tree, head) = (of.project.tree.as_str(), place.reference());
                     let looked =
                         crate::tree::unknown(&place.dir, tree, &of.beside.acts.tree.format, &head, names).await;
                     match looked {
-                        Ok(lines) => (came.found).extend(lines.into_iter().map(|line| Unmet::NotAnEntry { line })),
+                        Ok(lines) => (came.found).extend(lines.into_iter().map(|line| Unmet::NotAnEntry {
+                            block: Some(block.clone()),
+                            line,
+                        })),
                         Err(why) => {
                             return Ok(Carried::Failed(
                                 why,
@@ -1125,15 +1147,15 @@ impl Inner {
     /// The program's command line for a round on what it runs on, with its line's system prompt, of a line with these
     /// permissions, given the form of return of its flow, in the session, begun or gone on in, in the worktree, which
     /// the program compacts at the installation's `sessions.compact_at`, given the program's directory and the token of
-    /// the account it runs under and the variables its project's declaration names; where `refusing` says so, with every
-    /// use of a tool refused but the return's ([`cli::refusing`]), as a keep-warm ping runs; and with `lines` added to
-    /// its environment, which give its git the hook that ends each commit with the item and the work
-    /// ([`commit_lines::environment`]).
+    /// the account it runs under, the variables its project's declaration names and those every agent's program has
+    /// beside the flows ([`cli::environment`]); where `refusing` says so, with every use of a tool refused but the
+    /// return's ([`cli::refusing`]), as a keep-warm ping runs; and with `lines` added to its environment, which give
+    /// its git the hook that ends each commit with the item and the work ([`commit_lines::environment`]).
     #[allow(clippy::too_many_arguments)]
     fn command(
         &self,
         dir: &Path,
-        declared: &BTreeMap<String, String>,
+        of: &Of,
         on: &RanOn,
         system: &str,
         permissions: &Permissions,
@@ -1158,7 +1180,8 @@ impl Inner {
                 agents,
                 &profile,
                 crate::programs::engine().iter().cloned(),
-                declared,
+                &of.declaration.environment,
+                &of.beside.refused.environment,
                 token,
             ))
             .current_dir(dir);
@@ -1212,9 +1235,10 @@ impl Inner {
     async fn left(&self, round: &Round, teller: Option<&Teller>) -> Result<Option<Left>, String> {
         let (flow, work) = (&*round.flow, &*round.kept);
         let base = self.kept(round);
-        let Some((n, stream)) = left_try(&base).await else {
+        let Some((n, mut stream)) = left_try(&base).await else {
             return Ok(None);
         };
+        stream.learned = driver::prices::learned_all(flow, work);
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
         let of = crate::projects::of(&self.projects, &round.item).ok();
         // What the try ran on, as the records say it began on it or else as the try kept it, and the account it ran
@@ -1404,11 +1428,11 @@ impl Inner {
         }
     }
 
-    /// Why the work is to wait for the owner as the round ends, where it does: the round took it over its budget, or
-    /// its spend or time since it last waited for the owner is past what the flow's other works explain; both where
-    /// both hold.
+    /// Why the work is to wait for the owner as the round ends, where it does: the round took it over its budget, what
+    /// some of its spend cost is not known, or its spend or time since it last waited for the owner is past what the
+    /// flow's other works explain; each that holds.
     fn to_wait(&self, round: &Round, spent: &Spent) -> Option<String> {
-        let reasons: Vec<String> = [self.over_budget(round, spent)]
+        let reasons: Vec<String> = [self.over_budget(round, spent), self.unpriced(round, spent)]
             .into_iter()
             .chain(self.past_history(round, spent))
             .flatten()
@@ -1479,6 +1503,22 @@ impl Inner {
         vec![spent_past, time_past]
     }
 
+    /// Why the work is to wait for the owner, where what some of what it spent since it started, or was last let on
+    /// after the engine paused it, cost is not known: of the round, or of a keep-warm ping or fork that ended since,
+    /// calls the program reported no cost of, of a model no earlier report of the work prices. What the work has spent
+    /// then cannot be held to its budget or its history, so it goes on only where the owner lets it; in the project's
+    /// words, which a work whose project the settings no longer have, and whose rounds do not run, has none of.
+    fn unpriced(&self, round: &Round, spent: &Spent) -> Option<String> {
+        let work = &round.kept;
+        let since = stretch(work);
+        let beside = (work.spent_beside_rounds().iter()).any(|call| call.at > since && call.spent.unpriced);
+        if !spent.unpriced && !beside {
+            return None;
+        }
+        let of = crate::projects::of(&self.projects, &round.item).ok()?;
+        Some(of.beside.cost.work.unpriced.clone())
+    }
+
     /// Why the work is to wait for the owner, where the round took it over what it may spend: everything its rounds
     /// have spent, this one with them, is more than the bar its budget sets it, which each letting-on after a pause
     /// for the budget raises (`driver::budget`); in the project's words, which a work whose project the settings no
@@ -1490,7 +1530,7 @@ impl Inner {
         let bar = budget.bar(&round.kept);
         // No other round of the work ended while this one was under way: a work has one round under way at a time. The
         // pings of its other lines that ended meanwhile are not in what the round was given, and count at the next
-        // round's judgment: at most each other session's `warm.most` pings.
+        // round's judgment: at most as many as a wait of each other session is worth.
         let beside = (round.kept.spent_beside_rounds().iter())
             .map(|call| call.spent.usd_micros)
             .sum::<u64>();
@@ -1613,7 +1653,7 @@ impl Inner {
         write(&compacted.again, b"").await.map_err(failed)?;
         let command = self.command(
             &dir,
-            &of.declaration.environment,
+            of,
             &on,
             &system,
             &permissions,
@@ -1636,6 +1676,7 @@ impl Inner {
             let _ = halt.send(());
         });
         let mut stream = cli::Stream::default();
+        stream.learned = driver::prices::learned_all(flow, work);
         let mut lines = Vec::new();
         let mut each = |line: &[u8]| {
             stream.line(line);
@@ -1664,7 +1705,7 @@ impl Inner {
             return Err((fill(&said.stopped, &[("minutes", &minutes)]), priced()));
         };
         *left_running = stopped;
-        let spent = cli::took(&lines).unwrap_or_else(priced);
+        let spent = cli::took(&lines, stream.learned.clone()).unwrap_or_else(priced);
         let spent = Spent {
             compactions: marks,
             ..spent
@@ -1834,9 +1875,12 @@ impl Inner {
             }
         };
         // The account the session's last try ran under, whose cache holds it; else the one in use, which it says: that
-        // one was removed, or the try ran under none. With none in use, no token can be given and nothing is run.
-        let (account, instead) = fork.accounts.of_session(made.on.account.as_deref());
-        let token = account::token_of(&self.tokens, account.as_deref(), &of.beside.cost.check.no_account).await?;
+        // one was removed, the try ran under none, or that one is at its usage limit, which has not reset. With none in
+        // use, no token can be given and nothing is run.
+        let now = (self.clock.now()).map_err(|why| format!("The time cannot be read: {why}."))?;
+        let (mut account, mut instead) = fork.accounts.of_session(made.on.account.as_deref(), &fork.limits, now);
+        let no_account = &of.beside.cost.check.no_account;
+        let token = account::token_of(&self.tokens, account.as_deref(), no_account).await?;
         let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
         if !place.dir.exists() && !fork.ended {
             return Err(format!("{} has not ended, and its worktree is not there.", fork.work).into());
@@ -1868,11 +1912,42 @@ impl Inner {
             .await;
             added.map_err(|why| format!("The work's worktree is gone, and its branch could not stand in: {why}"))?;
         }
-        let asked = self.forked(fork, &made, begins.as_deref(), (&place.dir, &token)).await;
+        let mut asked = self.forked(fork, &made, begins.as_deref(), (&place.dir, &token)).await;
+        // Its session's account at a usage limit the engine did not know of: once more under the one in use, which it
+        // says, what the first cost and left counted with what the second does.
+        let in_use = fork.accounts.in_use().map(str::to_string);
+        let again = matches!(&asked, Err(Unforked { limited: true, .. }))
+            && instead.is_none()
+            && in_use.is_some()
+            && in_use != account;
+        if again && let Err(Unforked { failed: first, .. }) = asked {
+            let token = account::token_of(&self.tokens, in_use.as_deref(), no_account).await;
+            instead = account.take().map(Instead::AtLimit);
+            account = in_use;
+            asked = match token {
+                Ok(token) => self.forked(fork, &made, begins.as_deref(), (&place.dir, &token)).await,
+                Err(why) => Err(Unforked::from(why)),
+            };
+            asked = match asked {
+                Ok(mut forking) => {
+                    forking.2 = plus(first.spent.unwrap_or_default(), forking.2);
+                    forking.6 += first.left;
+                    Ok(forking)
+                }
+                Err(mut second) => {
+                    second.failed.spent = match (first.spent, second.failed.spent) {
+                        (Some(a), Some(b)) => Some(plus(a, b)),
+                        (a, b) => a.or(b),
+                    };
+                    second.failed.left += first.left;
+                    Err(second)
+                }
+            };
+        }
         if let Some(stand_in) = stand_in.as_mut() {
             stand_in.take_away().await;
         }
-        let (answer, text, spent, read, kept, usage, left) = asked?;
+        let (answer, text, spent, read, kept, usage, left) = asked.map_err(|unforked| unforked.failed)?;
         let last = match until {
             Some(_) => (fork.run, fork.round),
             None => (made.run, made.number),
@@ -1939,7 +2014,7 @@ impl Inner {
         made: &SessionLine,
         begins: Option<&str>,
         (dir, token): (&Path, &Token),
-    ) -> Result<Forking, ForkFailed> {
+    ) -> Result<Forking, Unforked> {
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
         let name = base.file_name().unwrap_or_default().to_string_lossy().to_string();
         let n = (1..)
@@ -1985,6 +2060,7 @@ impl Inner {
                 &profile,
                 crate::programs::engine().iter().cloned(),
                 &of.declaration.environment,
+                &of.beside.refused.environment,
                 token,
             ))
             .current_dir(dir);
@@ -2017,7 +2093,13 @@ impl Inner {
                 why: "The fork's program was stopped before it ended.".to_string(),
                 spent: stream.took(),
                 left: 0,
-            });
+            }
+            .into());
+        };
+        let limited = || {
+            let report =
+                (!stream.has_result()).then(|| process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes()));
+            limit_met(&lines, report, &of.beside.cost.program)
         };
         // The question is the second message: a stream that holds one result holds only the first message's return,
         // which is no answer to it.
@@ -2031,10 +2113,13 @@ impl Inner {
                 let ended = process::ended(&of.beside.cost.program, &self.settings.agents.command, status, &end);
                 why = format!("{why}; {ended}");
             }
-            return Err(ForkFailed {
-                why: format!("{why}."),
-                spent: stream.took(),
-                left,
+            return Err(Unforked {
+                limited: limited(),
+                failed: ForkFailed {
+                    why: format!("{why}."),
+                    spent: stream.took(),
+                    left,
+                },
             });
         }
         let read = stream.own.first.map(|(read, _)| read);
@@ -2057,10 +2142,13 @@ impl Inner {
                     let ended = process::ended(&of.beside.cost.program, &self.settings.agents.command, status, &end);
                     why = format!("{why}; {ended}");
                 }
-                return Err(ForkFailed {
-                    why: flow::agents::sentence(&format!("The fork wrote no answer: {why}")),
-                    spent: no.spent.or_else(|| stream.took()),
-                    left,
+                return Err(Unforked {
+                    limited: limited(),
+                    failed: ForkFailed {
+                        why: flow::agents::sentence(&format!("The fork wrote no answer: {why}")),
+                        spent: no.spent.or_else(|| stream.took()),
+                        left,
+                    },
                 });
             }
             Err(no) => (None, no.spent.unwrap_or_else(|| stream.took().unwrap_or_default())),
@@ -2068,6 +2156,56 @@ impl Inner {
         let kept = answer.clone().unwrap_or_else(|| text.clone());
         write(&at("answer"), kept.as_bytes()).await?;
         Ok((answer, text, spent, read, at("answer"), stream.usage().cloned(), left))
+    }
+}
+
+/// Why a fork's program gave no answer, and whether it met the usage limit of the account it ran under.
+struct Unforked {
+    failed: ForkFailed,
+    limited: bool,
+}
+
+impl From<String> for Unforked {
+    fn from(why: String) -> Self {
+        Unforked {
+            failed: ForkFailed::from(why),
+            limited: false,
+        }
+    }
+}
+
+impl From<ForkFailed> for Unforked {
+    fn from(failed: ForkFailed) -> Self {
+        Unforked { failed, limited: false }
+    }
+}
+
+/// Whether a fork's program that gave no answer met the usage limit of the account it ran under, as the kind of a
+/// round's failure is told ([`failure::of`]): by what its stream says, and by what it reported, its result's words, or,
+/// where it printed no result, `report`, what it wrote of itself.
+fn limit_met(lines: &[u8], report: Option<String>, words: &flow::agents::ProgramWords) -> bool {
+    let Err(no) = cli::read(lines, words) else {
+        return false;
+    };
+    let report = report.unwrap_or(no.report);
+    failure::of(&report, &no.said, no.spent.as_ref()) == Failure::UsageLimit
+}
+
+/// What two calls of a program took together: their costs and tokens added, some of the cost not known where some of
+/// either's is, and the context the second ended with.
+fn plus(first: Spent, second: Spent) -> Spent {
+    Spent {
+        usd_micros: first.usd_micros + second.usd_micros,
+        unpriced: first.unpriced || second.unpriced,
+        uncached_tokens: first.uncached_tokens + second.uncached_tokens,
+        cache_written_tokens: match (first.cache_written_tokens, second.cache_written_tokens) {
+            (Some(a), Some(b)) => Some(a + b),
+            _ => None,
+        },
+        cached_tokens: first.cached_tokens + second.cached_tokens,
+        output_tokens: first.output_tokens + second.output_tokens,
+        context_tokens: second.context_tokens,
+        compactions: first.compactions + second.compactions,
     }
 }
 
@@ -2604,7 +2742,6 @@ async fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use decide::{Pause, Returned, Round as Began, Seq};
-    use driver::Instead;
     use store::AccountAct;
     use work::Back;
 
@@ -2679,6 +2816,7 @@ mod tests {
                     why: "it failed".to_string(),
                     failure: *failure,
                     resets: None,
+                    hindrance: None,
                 },
                 None => Back::HandedIn(Vec::new()),
             };
@@ -2734,6 +2872,7 @@ mod tests {
             why: "the program crashed".to_string(),
             failure: Failure::Passing,
             resets: None,
+            hindrance: None,
         };
         assert_eq!(chars_of(&failed), 0);
     }
@@ -2775,6 +2914,7 @@ mod tests {
                 "start",
                 "head",
                 "test_times",
+                "test_runs",
                 "tree",
                 "words",
             ]),
@@ -2849,14 +2989,16 @@ mod tests {
     ];
 
     /// The stand-in program of the fork tests in this directory: it keeps its arguments, where it ran and what it found
-    /// there, the token and the directory it was given, and what it was sent on its input, and prints `stream`.
+    /// there, the token, the directory and the git transports' variable it was given, and what it was sent on its
+    /// input, and prints `stream`.
     fn write_program(data: &Path, stream: &[&str]) -> PathBuf {
         let program = data.join("program.sh");
         let printed: String = stream.iter().map(|line| format!("printf '%s\\n' '{line}'\n")).collect();
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}/args'\npwd > '{0}/cwd'\nls > '{0}/listed'\n\
              printf '%s' \"${{CLAUDE_CODE_OAUTH_TOKEN:-none}}\" > '{0}/token'\n\
-             printf '%s' \"$CLAUDE_CONFIG_DIR\" > '{0}/directory'\ncat > '{0}/input'\n\
+             printf '%s' \"$CLAUDE_CONFIG_DIR\" > '{0}/directory'\n\
+             printf '%s' \"${{GIT_ALLOW_PROTOCOL-unset}}\" > '{0}/protocol'\ncat > '{0}/input'\n\
              if [ -f '{0}/leave' ]; then sleep 30 >/dev/null 2>&1 & echo $! > '{0}/left'; fi\n{printed}",
             data.display()
         );
@@ -2869,7 +3011,7 @@ mod tests {
     /// the work as [`ran_once`] keeps it: the program a stand-in ([`write_program`]) that prints [`FORK_STREAM`].
     /// The engineer's line's first session began as kept, the work's worktree is there, its project's repository
     /// beside, and the time now is ten thousand seconds in; the cache keeps a session an hour after its last call. The
-    /// accounts `work` and `home` are added, and `work` is in use.
+    /// accounts `work` and `home` are added, and `work` is in use; no usage limit stands.
     fn forking(data: &Path) -> (Agents, git::tests::Repo, Fork) {
         let program = write_program(data, &FORK_STREAM);
         let mut settings = Settings::read(include_str!("../install.sample.toml")).expect("the sample reads");
@@ -2936,6 +3078,7 @@ mod tests {
                 ("home", AccountAct::Added),
                 ("work", AccountAct::Taken),
             ])),
+            limits: BTreeMap::new(),
         };
         (agents, repo, fork)
     }
@@ -2955,10 +3098,11 @@ mod tests {
     }
 
     // A fork runs under the account its session's last try ran under, whose cache holds the session, given its token
-    // and the engine's directory; where that account was removed, or the try ran under none, under the account in use,
-    // and it says why; with none in use, such a fork runs nothing and fails, saying none is. What its stream says of
-    // the usage of the account it ran under comes with it. Three forks of a stand-in program: a few tens of
-    // milliseconds.
+    // and the engine's directory; where that account was removed, the try ran under none, or that account is at its
+    // usage limit until a time to come, under the account in use, and it says why; with none in use, such a fork runs
+    // nothing and fails, saying none is. What its stream says of the usage of the account it ran under comes with it;
+    // it is given the variable the flows give every agent's program, as a round is. Five forks of a stand-in program:
+    // a few tens of milliseconds.
     #[tokio::test]
     async fn a_fork_runs_under_its_sessions_account_or_the_one_in_use_saying_why_and_none_with_none_in_use() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -2973,6 +3117,11 @@ mod tests {
         );
         let profile = std::fs::read_to_string(data.join("directory")).expect("its directory");
         assert_eq!(profile, data.join("profile").display().to_string());
+        // It is given the variable the flows give every agent's program, which has git refuse every transport.
+        assert_eq!(
+            std::fs::read_to_string(data.join("protocol")).expect("what it was given"),
+            "none"
+        );
         assert_eq!(
             forked.usage,
             Some(driver::Said::Windows(vec![driver::Window {
@@ -2999,6 +3148,36 @@ mod tests {
             (forked.account.as_str(), forked.instead, given()),
             ("home", None, "sk-ant-oat01-home".to_string())
         );
+        // The session's account is at its usage limit, which resets after now, ten thousand seconds in: under the one
+        // in use. Once the limit has reset, under the session's own again.
+        let limited = |resets: u64| Fork {
+            limits: BTreeMap::from([(
+                "home".to_string(),
+                driver::Limit {
+                    since: work::Time(9_000_000),
+                    resets: Some(work::Time(resets)),
+                },
+            )]),
+            ..under(&done)
+        };
+        let forked = agents
+            .inner
+            .fork(&limited(20_000_000))
+            .await
+            .expect("the fork is asked");
+        assert_eq!(
+            (forked.account.as_str(), forked.instead, given()),
+            (
+                "work",
+                Some(Instead::AtLimit("home".to_string())),
+                "sk-ant-oat01-work".to_string()
+            )
+        );
+        let forked = agents.inner.fork(&limited(9_500_000)).await.expect("the fork is asked");
+        assert_eq!(
+            (forked.account.as_str(), forked.instead, given()),
+            ("home", None, "sk-ant-oat01-home".to_string())
+        );
         done.push(("home", AccountAct::Removed));
         let forked = agents.inner.fork(&under(&done)).await.expect("the fork is asked");
         assert_eq!(
@@ -3019,6 +3198,81 @@ mod tests {
         assert_eq!(refused.why, "No account is in use: choose one on the Settings view.");
         assert_eq!(refused.spent, None, "nothing was run, and nothing cost");
         assert!(!data.join("token").exists(), "nothing was run");
+    }
+
+    // A fork that meets the usage limit of its session's account, which no limit standing told of, is asked once more
+    // under the account in use, saying so, what both cost counted; where the session's account is the one in use, it
+    // is asked no more, and fails. Three forks of a stand-in program that refuses one token as at its weekly limit: a
+    // few tens of milliseconds.
+    #[tokio::test]
+    async fn a_fork_that_meets_its_sessions_account_at_its_limit_is_asked_once_more_under_the_one_in_use() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let limit = [
+            r#"{"type":"system","subtype":"init","claude_code_version":"9.9.9"}"#,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795129200,"rateLimitType":"seven_day"}}"#,
+            r#"{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","total_cost_usd":0}"#,
+        ];
+        let printed =
+            |stream: &[&str]| -> String { stream.iter().map(|line| format!("printf '%s\\n' '{line}'\n")).collect() };
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$CLAUDE_CODE_OAUTH_TOKEN\" >> '{0}/tokens'\ncat > /dev/null\n\
+             if [ \"$CLAUDE_CODE_OAUTH_TOKEN\" = 'sk-ant-oat01-home' ]; then\n{1}exit 1\nfi\n{2}",
+            data.display(),
+            printed(&limit),
+            printed(&FORK_STREAM),
+        );
+        std::fs::write(data.join("program.sh"), script).expect("written");
+        let tokens = || {
+            let given = std::fs::read_to_string(data.join("tokens")).unwrap_or_default();
+            std::fs::remove_file(data.join("tokens")).expect("taken away");
+            given.lines().map(str::to_string).collect::<Vec<_>>()
+        };
+        let mut kept = (*fork.kept).clone();
+        kept.ran[0].on.account = Some("home".to_string());
+        let under = |done: &[(&str, AccountAct)]| Fork {
+            kept: Arc::new(kept.clone()),
+            accounts: driver::Accounts::new(accounts(done)),
+            ..fork.clone()
+        };
+        let work_in_use = [
+            ("work", AccountAct::Added),
+            ("home", AccountAct::Added),
+            ("work", AccountAct::Taken),
+        ];
+        let forked = agents.inner.fork(&under(&work_in_use)).await.expect("asked again");
+        assert_eq!(tokens(), ["sk-ant-oat01-home", "sk-ant-oat01-work"]);
+        assert_eq!(
+            (forked.account.as_str(), forked.instead),
+            ("work", Some(Instead::AtLimit("home".to_string())))
+        );
+        assert_eq!(forked.spent.usd_micros, 500_000, "the refused one cost nothing");
+        let answer: serde_json::Value =
+            serde_json::from_str(forked.answer.as_deref().expect("a return")).expect("JSON");
+        assert_eq!(answer["outcome"]["observations"][0], "The task reads two ways.");
+        // A fork already under the one in use, its session's account removed, is asked no more.
+        let mut removed = work_in_use.to_vec();
+        removed.push(("work", AccountAct::Removed));
+        removed.push(("home", AccountAct::Taken));
+        let mut gone = kept.clone();
+        gone.ran[0].on.account = Some("work".to_string());
+        let gone = Fork {
+            kept: Arc::new(gone),
+            ..under(&removed)
+        };
+        let refused = agents.inner.fork(&gone).await.expect_err("at its limit");
+        assert_eq!(tokens(), ["sk-ant-oat01-home"]);
+        assert!(refused.why.contains("was not answered"), "{}", refused.why);
+        // The session's account is the one in use: no other would serve.
+        let home_in_use = [
+            ("work", AccountAct::Added),
+            ("home", AccountAct::Added),
+            ("home", AccountAct::Taken),
+        ];
+        let refused = agents.inner.fork(&under(&home_in_use)).await.expect_err("at its limit");
+        assert_eq!(tokens(), ["sk-ant-oat01-home"]);
+        assert!(refused.why.contains("was not answered"), "{}", refused.why);
     }
 
     #[tokio::test]
@@ -3247,6 +3501,7 @@ mod tests {
             failed.spent,
             Some(Spent {
                 usd_micros: 400_000,
+                unpriced: false,
                 uncached_tokens: 120,
                 cache_written_tokens: Some(0),
                 cached_tokens: 18_100,
@@ -3643,6 +3898,11 @@ mod tests {
         assert_eq!(given().as_deref(), Some("sk-ant-oat01-work"));
         let profile = std::fs::read_to_string(data.join("directory")).expect("its directory");
         assert_eq!(profile, data.join("profile").display().to_string());
+        // The ping is given the variable the flows give every agent's program, as a round is.
+        assert_eq!(
+            std::fs::read_to_string(data.join("protocol")).expect("what it was given"),
+            "none"
+        );
         assert!(
             matches!(&usage, Some(driver::Said::Windows(windows)) if windows.len() == 1),
             "the week's window: {usage:?}"
@@ -3829,6 +4089,7 @@ mod tests {
             run: RunId(7),
             round: 1,
             usd_micros: 6_000_000,
+            unpriced: false,
             uncached_tokens: 0,
             cache_written_tokens: None,
             cached_tokens: 0,
@@ -3870,6 +4131,7 @@ mod tests {
                     run: RunId(7),
                     round: 1,
                     usd_micros: 3_000_000,
+                    unpriced: false,
                     uncached_tokens: 0,
                     cache_written_tokens: None,
                     cached_tokens: 0,
@@ -4047,10 +4309,10 @@ mod tests {
         let Carried::Failed(_, failure, _, spent) = carried else {
             panic!("the round did not fail");
         };
-        // Opus 5.5: 100 × 4 + 1,000 × 0.2 + 10 × 20 millionths of a dollar.
+        // No report of the work prices its call's model: what the call cost is not known, and said so, never nothing.
         assert_eq!(
-            (failure, spent.usd_micros, spent.compactions),
-            (Failure::Passing, 800, 2)
+            (failure, spent.usd_micros, spent.unpriced, spent.compactions),
+            (Failure::Passing, 0, true, 2)
         );
     }
 
@@ -4115,7 +4377,11 @@ mod tests {
         let Carried::Failed(_, _, _, spent) = carried else {
             panic!("the round did not fail");
         };
-        assert_eq!(spent.usd_micros, 800);
+        assert_eq!(
+            (spent.usd_micros, spent.unpriced),
+            (0, true),
+            "no report prices its call's model"
+        );
     }
 
     // A round stopped after the process of the engine that gave it ended takes what the try that process left took,
@@ -4148,7 +4414,11 @@ mod tests {
             }
         };
         assert!(measured, "its measures are told");
-        assert_eq!(spent.usd_micros, 800);
+        assert_eq!(
+            (spent.usd_micros, spent.unpriced),
+            (0, true),
+            "no report prices its call's model"
+        );
     }
 
     // A round this process gave, whose carrying ended and told what came of its try while its reply still waits, is
@@ -4185,7 +4455,7 @@ mod tests {
             }
         };
         assert_eq!(told, 0, "what came of its try was told again");
-        assert_eq!((spent.usd_micros, spent.compactions), (800, 1));
+        assert_eq!((spent.usd_micros, spent.unpriced, spent.compactions), (0, true, 1));
     }
 
     /// What the loop is told of the round, until it is told one of these.
@@ -4223,8 +4493,8 @@ mod tests {
             _ => None,
         })
         .await;
-        // What the result says it spent, $0.03, whatever the session cost in all; its call at its price is 800.
-        assert_eq!(spent.usd_micros, 30_000);
+        // What the result says it spent, $0.03, whatever the session cost in all, and all of it known.
+        assert_eq!((spent.usd_micros, spent.unpriced), (30_000, false));
     }
 
     // The kind of a failed round and when its usage limit resets are told by what the program reported, and no word of

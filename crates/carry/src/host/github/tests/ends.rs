@@ -4,6 +4,7 @@
 
 use super::super::api::{Check, Outcome};
 use super::*;
+use crate::host::Named;
 
 /// A check of a GitHub Actions job of this id, at its own link.
 fn job(name: &str, id: u64, outcome: Outcome) -> Check {
@@ -140,6 +141,7 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
     let job = |name: &str| work::timed::Job {
         name: name.to_string(),
         millis: 60_000,
+        queued_millis: Some(5_000),
     };
     assert_eq!(
         timed(&mut said),
@@ -422,10 +424,11 @@ async fn two_rounds_of_the_check_at_once_go_through_one_pull_request() {
     assert_eq!(hub.opened(), 1);
 }
 
-// A call of `run_tests` that the engine stopped before it read the result left a branch of its own on GitHub: it is the
-// work's, and goes when the work ends, merged or not, whatever other works have left.
+// The work's branches on GitHub under `wf-try/` go when the work ends, merged or not, whatever other works have left: the
+// branch a call of `run_tests` that the engine stopped before it read the result left, and the commit the work published
+// there on purpose, which stays until then.
 #[tokio::test]
-async fn a_work_that_ended_has_the_branches_its_calls_of_run_tests_left_deleted_merged_or_not() {
+async fn a_work_that_ended_has_the_branches_it_left_on_github_deleted_merged_or_not() {
     for merged in [true, false] {
         let hub = Hub::new();
         let head = hub.committed().await;
@@ -438,11 +441,28 @@ async fn a_work_that_ended_has_the_branches_its_calls_of_run_tests_left_deleted_
                 &["push", "-q", &bare, &format!("{head}:refs/heads/{name}")],
             );
         }
+        let published = format!("wf-try/{}/commit/{head}", place.branch);
+        let asked = Named {
+            publish: true,
+            ..Named::default()
+        };
+        hub.named_check(&asked).await.unwrap().expect("it publishes");
+        assert!(
+            hub.trials().contains(&published),
+            "merged: {merged}: {:?}",
+            hub.trials()
+        );
         hub.host.end(&branch(&place), merged).await.expect("it ends");
-        let deleted: Vec<Asked> = (hub.github().asked().into_iter())
+        let mut deleted: Vec<Asked> = (hub.github().asked().into_iter())
             .filter(|a| matches!(a, Asked::Delete(_)))
             .collect();
-        assert_eq!(deleted, [Asked::Delete(left)], "merged: {merged}");
+        deleted.sort_by_key(|a| format!("{a:?}"));
+        assert_eq!(
+            deleted,
+            [Asked::Delete(left), Asked::Delete(published)],
+            "merged: {merged}"
+        );
+        assert_eq!(hub.trials(), ["wf-try/another-work/call/1"], "merged: {merged}");
     }
 }
 
@@ -455,7 +475,8 @@ async fn a_work_whose_left_branches_cannot_be_listed_has_its_pull_request_closed
     hub.green(&head);
     hub.verdict(&head).await.unwrap().unwrap();
     let place = hub.place();
-    hub.host.config.url = hub.repo.data.join("no-such-repository.git").display().to_string();
+    let url = hub.repo.data.join("no-such-repository.git").display().to_string();
+    hub.config_mut().url = url;
     let why = hub
         .host
         .end(&branch(&place), false)
@@ -520,7 +541,7 @@ async fn a_pull_request_merged_or_none_at_all_is_not_closed() {
 /// is marked, so that what the host writes is told from what it has no words for.
 fn hub_with_other_words() -> Hub {
     let mut hub = Hub::new();
-    hub.host.config.words = flow::agents::PullRequest {
+    hub.config_mut().words = flow::agents::PullRequest {
         about: "ABOUT\n{about}\nEND\n".to_string(),
         body: "BODY {work}.".to_string(),
         cut: "CUT".to_string(),
@@ -534,7 +555,8 @@ fn hub_with_other_words() -> Hub {
         },
     };
     let words = hub.host.config.words.withheld.clone();
-    hub.host.config.withheld = withheld(&hub.repo.data, &hub.repo.project.repo, None, &words);
+    let kept = withheld(&hub.repo.data, &hub.repo.project.repo, None, &words);
+    hub.config_mut().withheld = kept;
     hub
 }
 

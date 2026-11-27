@@ -150,6 +150,8 @@ fn call(item: Item) -> ToolCall {
         item,
         kept: Arc::new(Work::default()),
         test_time: None,
+        fast_medians: Arc::default(),
+        red_on_main: Vec::new(),
     }
 }
 

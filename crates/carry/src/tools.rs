@@ -3,11 +3,13 @@
 //! names, as the host runs them ([`Host::run_tests`]): the project's check command in the work's worktree where the
 //! local repository is the host, the fast workflow of the project's CI, on the commit the request names or else the
 //! last commit of the work's branch, where GitHub is; a request that names neither a test nor a check runs nothing on
-//! GitHub. A tool's result is all an agent learns of it, so what goes wrong in running it is said in its result,
-//! once: it is not tried again here, and the agent may ask again. Withdrawn, what runs it is stopped. A `run_tests` of
+//! GitHub. A tool's result is all an agent learns of it, so what goes wrong in running it is said in its result, once:
+//! it is not tried again here, and the agent may ask again. What only keeps the host from running it for now, GitHub's
+//! limit or fault, a run no machine takes or a fault of the network ([`Failed::held`]), is no result: the call is said
+//! to be held, the engine waits, and the same call is given again. Withdrawn, what runs it is stopped. A `run_tests` of
 //! a branch that does not merge into main's head is answered at once with the files in conflict (the module
-//! `conflict`). The result is kept whole in the records, and a result too long for a message in a file of the
-//! temporary directory ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words say
+//! `conflict`). The result is kept whole in the records, and a result too long for a message in a file of the temporary
+//! directory ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words say
 //! ([`given`]).
 
 mod conflict;
@@ -25,7 +27,7 @@ use store::WorkNumber;
 
 use crate::git;
 use crate::held::{Held, Stop};
-use crate::host::{Asking, Branch, Host, Named};
+use crate::host::{Asking, Branch, Failed, Host, Measure, Named};
 use crate::settings::Project;
 
 pub use query::{Limits, QUERY, Querying};
@@ -46,7 +48,9 @@ struct Inner<H> {
     tag: String,
     /// What the tools say in the words beside the flows.
     said: Said,
-    held: Held<(WorkNumber, CallId), CallReply>,
+    /// The calls given, by the work, the call and how many times the call was held in the records it was given with: a
+    /// call given again after its wait is another to carry out.
+    held: Held<(WorkNumber, CallId, usize), CallReply>,
     /// The tool `query`, closed until the settings open it.
     query: Querying,
 }
@@ -55,6 +59,8 @@ struct Inner<H> {
 enum Answer {
     Result(String),
     Withdrawn,
+    /// The host could not carry it out for now: it is held, and asked again after a wait.
+    Held(decide::Hindrance),
 }
 
 /// What the tools say in the words beside the flows, beside what each tool's own file says.
@@ -113,13 +119,16 @@ impl<H: Host> Tools<H> {
 impl<H: Host> ToolsTrait for Tools<H> {
     fn call(&self, call: ToolCall, reply: CallReply) {
         self.prune(&call);
-        let key = (call.work, call.call);
+        let key = (call.work, call.call, call.kept.records.holds(call.call));
         let saying = reply.saying();
         let hosting = reply.hosting();
         let Some(stop) = self.inner.held.hold(key, reply) else {
             return;
         };
-        let mut stop = stop.saying(saying).hosting(hosting).test_time(call.test_time);
+        let mut stop = (stop.saying(saying).hosting(hosting))
+            .test_time(call.test_time)
+            .fast_medians(call.fast_medians.clone())
+            .red_on_main(call.red_on_main.clone());
         let inner = self.inner.clone();
         tokio::spawn(async move {
             let answered = if call.name == QUERY {
@@ -165,6 +174,13 @@ impl<H: Host> ToolsTrait for Tools<H> {
             let result = match answered {
                 Answer::Result(result) => result,
                 Answer::Withdrawn => inner.said.withdrawn.clone(),
+                // Held, the call has no result: the engine waits and asks again.
+                Answer::Held(held) => {
+                    if let Some(reply) = inner.held.take(key) {
+                        reply.held(held.obstacle, held.retry);
+                    }
+                    return;
+                }
             };
             if let Some(reply) = inner.held.take(key) {
                 reply.done(result);
@@ -174,7 +190,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
 
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         self.prune(&call);
-        if let Some(reply) = self.inner.held.stop((call.work, call.call), reply) {
+        let key = (call.work, call.call, call.kept.records.holds(call.call));
+        if let Some(reply) = self.inner.held.stop(key, reply) {
             reply.done(self.inner.said.withdrawn.clone());
         }
     }
@@ -183,8 +200,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
 impl<H> Tools<H> {
     /// Forgets the calls of the work whose result the loop has taken, as its records show them.
     fn prune(&self, call: &ToolCall) {
-        let done = &call.kept.records.done;
-        (self.inner.held).prune(|(work, id)| *work == call.work && done.iter().any(|d| d.call == *id));
+        let records = &call.kept.records;
+        (self.inner.held).prune(|(work, id, _)| *work == call.work && records.done.iter().any(|d| d.call == *id));
     }
 }
 
@@ -292,16 +309,12 @@ pub async fn sweep(root: &Path, now: std::time::SystemTime) {
 /// whole character, with the words that follow a cut one saying how much was given, how many bytes the record holds,
 /// and the `file` that holds it whole; as it is where they allow it all.
 fn cut(result: &str, given: Option<&ResultGiven>, file: &str) -> String {
-    let Some(given) = given.filter(|g| result.len() > g.bound) else {
+    let Some(given) = given else {
         return result.trim_end().to_string();
     };
-    let mut at = given.bound;
-    while !result.is_char_boundary(at) {
-        at -= 1;
-    }
-    let (kept, size) = (at.to_string(), result.len().to_string());
-    let words = fill(&given.cut, &[("given", &kept), ("size", &size), ("file", file)]);
-    format!("{}\n\n{words}", &result[..at])
+    given.cut_with(result, |kept, size| {
+        fill(&given.cut, &[("given", kept), ("size", size), ("file", file)])
+    })
 }
 
 /// What a result of `answer` says that is the flow's: the words the tools say, and the tools the flow gives its agents.
@@ -339,10 +352,14 @@ async fn answer(
                 .as_deref()
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
-        Ok(named) => {
-            let could_not = &told.said.could_not;
-            run_tests(host, project, branch, &named, Asking::Call(call.id), stop, could_not).await
-        }
+        Ok(named) => match run_tests(host, project, branch, &named, Asking::Call(call.id), stop).await {
+            Err(Failed {
+                hindrance: Some(hindrance),
+                ..
+            }) => return Answer::Held(hindrance),
+            Err(failed) => Err(fill(&told.said.could_not, &[("why", &failed.why)])),
+            Ok(found) => Ok(found),
+        },
     };
     match checked {
         Ok(Some(said)) | Err(said) => Answer::Result(said),
@@ -351,7 +368,8 @@ async fn answer(
 }
 
 /// Runs the tests and checks as the host does, unless the work's branch does not merge into main's head as the host
-/// last gave it, which is said at once; an `Err` says why it could not.
+/// last gave it, which is said at once; an `Err` says why it could not, and where the host only could not for now, that
+/// it holds the call ([`Failed::held`]).
 async fn run_tests(
     host: &impl Host,
     project: &Project,
@@ -359,18 +377,17 @@ async fn run_tests(
     named: &Named,
     asking: Asking,
     stop: &mut Stop,
-    could_not: &str,
-) -> Result<Option<String>, String> {
-    let could_not = |why: String| fill(could_not, &[("why", &why)]);
+) -> Result<Option<String>, Failed> {
     let found = conflict::found(project, branch.place, &host.kept_main()).await;
-    if let Some(said) = found.map_err(could_not)? {
+    if let Some(said) = found? {
         return Ok(Some(said));
     }
-    host.run_tests(branch, named, asking, stop).await.map_err(could_not)
+    host.run_tests(branch, named, asking, stop).await
 }
 
 /// A request of `run_tests`: the tests, the checks and the measurements it names, each list left out where it names none,
-/// and the commit to run them on, left out for the last commit of the work's branch.
+/// the commit to run them on, left out for the last commit of the work's branch, and `publish`, left out for no
+/// publishing of that commit.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -379,13 +396,25 @@ struct Request {
     #[serde(default)]
     checks: Vec<String>,
     #[serde(default)]
-    measure: Vec<String>,
+    measure: Vec<MeasureAsked>,
     #[serde(default)]
     commit: Option<String>,
+    #[serde(default)]
+    publish: bool,
 }
 
-/// What a request names, each name trimmed and taken once, a blank one left out; an input with nothing in it names
-/// nothing. Or why the input is not a request, as the reading says it.
+/// A measurement a request names: its name, and the inputs of its workflow it sets, left out where it sets none.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeasureAsked {
+    name: String,
+    #[serde(default)]
+    inputs: BTreeMap<String, String>,
+}
+
+/// What a request names, each test and check trimmed and taken once, a blank one left out, and each measurement in the
+/// order named, its name and its inputs' names trimmed; an input with nothing in it names nothing. Or why the input is
+/// not a request, as the reading says it.
 fn asked(input: &str) -> Result<Named, String> {
     if input.trim().is_empty() {
         return Ok(Named::default());
@@ -400,25 +429,47 @@ fn asked(input: &str) -> Result<Named, String> {
         }
         taken
     };
-    let measure = once(request.measure);
-    // A measurement is named, never written as a command: a name is data to the workflow that times it (principle
-    // agent-writing-is-data), so none holds a character a shell would treat specially.
-    if let Some(wrong) = measure.iter().find(|name| !name.chars().all(measurement_character)) {
-        return Err(format!(
-            "the measurement {wrong:?} holds a character that is none of a letter, a digit, and `_-./:`"
-        ));
+    // A measurement and an input are named, and an input's value is data to the workflow that measures (principle
+    // agent-writing-is-data): none holds a character a shell would treat specially.
+    let mut measure = Vec::new();
+    for asked in request.measure {
+        let name = asked.name.trim().to_string();
+        if !flow::agents::is_a_name(&name) {
+            return Err(format!(
+                "the measurement {name:?} is no name: a name holds letters, digits, `_` and `-`"
+            ));
+        }
+        let mut inputs = BTreeMap::new();
+        for (input, value) in asked.inputs {
+            let input = input.trim().to_string();
+            if !flow::agents::is_a_name(&input) {
+                return Err(format!(
+                    "the input {input:?} of the measurement {name} is no name: a name holds letters, digits, `_` \
+                     and `-`"
+                ));
+            }
+            if !value.chars().all(value_character) {
+                return Err(format!(
+                    "the value {value:?} of the input {input} of the measurement {name} holds a character that is none \
+                     of a letter, a digit, a space and `_-.,/:=+`"
+                ));
+            }
+            inputs.insert(input, value);
+        }
+        measure.push(Measure { name, inputs });
     }
     Ok(Named {
         tests: once(request.tests),
         checks: once(request.checks),
         measure,
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
+        publish: request.publish,
     })
 }
 
-/// Whether a character may be in the name of a measurement.
-fn measurement_character(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':')
+/// Whether a character may be in the value an agent gives an input of a measurement's workflow.
+fn value_character(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | ',' | '/' | ':' | '=' | '+')
 }
 
 #[cfg(test)]
@@ -476,6 +527,7 @@ mod tests {
         match answer(host, &repo.project, &branch, &told, &call, &mut Stop::never()).await {
             Answer::Result(result) => result,
             Answer::Withdrawn => panic!("nothing withdrew it"),
+            Answer::Held(_) => panic!("nothing held it"),
         }
     }
 
@@ -798,6 +850,8 @@ mod tests {
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             kept: Arc::new(work::Work::default()),
             test_time: None,
+            fast_medians: Arc::default(),
+            red_on_main: Vec::new(),
         }
     }
 
@@ -825,6 +879,76 @@ mod tests {
         said.recv().await.expect("the call is answered");
         assert_eq!(tools.inner.host.titles(), ["Work W1"]);
         assert_eq!(tools.inner.host.askings(), [Asking::Call(CallId(2))]);
+    }
+
+    // A call the host could not carry out for now is not answered with the failure: it is said to be held, with why and
+    // when it may be asked again. Given again once the records hold it, it is carried out again, as another call, and
+    // answered.
+    #[tokio::test]
+    async fn a_call_the_host_could_not_carry_out_for_now_is_held_and_carried_out_again_when_given_again() {
+        use decide::{Held, Obstacle, Retry};
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let limit = Failed::held(
+            "HTTP 403: API rate limit exceeded",
+            Obstacle::Limit,
+            Some(Retry::In(60)),
+        );
+        let host = Fake::new("unused").runs("The tests passed.").fails(limit);
+        let tools = Tools::new(
+            host,
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Querying::new(Limits::FIXED, None, &repo.data, ""),
+            said(),
+        );
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        tools.call(run_tests_call(), CallReply::new(WORK, CallId(2), to.clone()));
+        let Some(service::Message::Happened { event, .. }) = came.recv().await else {
+            panic!("the call is said to be held");
+        };
+        assert_eq!(
+            event,
+            engine::Event::Held {
+                call: CallId(2),
+                obstacle: Obstacle::Limit,
+                retry: Some(Retry::In(60)),
+            }
+        );
+        // The records now hold the call as held, until a wait of the engine's.
+        let mut records = work::Work::default();
+        let called = |call, at| decide::Called {
+            call: CallId(call),
+            run: decide::RunId(1),
+            on: None,
+            at: decide::Seq(at),
+        };
+        records.records.called = vec![called(2, 1), called(3, 3)];
+        records.records.held = vec![Held {
+            call: CallId(2),
+            wait: CallId(3),
+            at: decide::Seq(4),
+            obstacle: Obstacle::Limit,
+        }];
+        let mut again = run_tests_call();
+        again.kept = Arc::new(records);
+        tools.call(again, CallReply::new(WORK, CallId(2), to));
+        let carried_out = tokio::time::timeout(std::time::Duration::from_secs(10), came.recv()).await;
+        let Ok(Some(service::Message::Happened { event, .. })) = carried_out else {
+            panic!("the call is carried out again and answered");
+        };
+        let engine::Event::Done { call, result } = event else {
+            panic!("the call has its result: {event:?}");
+        };
+        assert_eq!(call, CallId(2));
+        assert!(result.contains("The tests passed."), "{result}");
+        assert_eq!(
+            tools.inner.host.askings(),
+            [Asking::Call(CallId(2)), Asking::Call(CallId(2))]
+        );
     }
 
     // The local host runs the project's check command and reads no JUnit: a call that runs it says the host gives no
@@ -934,21 +1058,66 @@ mod tests {
         }
     }
 
-    // The measurements a request names are names, each once and trimmed, and a name is data: one that holds a character a
-    // shell would treat specially, or white space inside it, is refused saying which, and nothing is named. Well under
-    // a millisecond alone; no other test holds what a measurement's name may hold.
+    // `publish` asks for the commit to be left on the host, and by itself it is a request to do that: only a boolean is
+    // read. Well under a millisecond alone; no other test reads this field.
     #[test]
-    fn a_request_names_measurements_each_once_and_none_that_a_shell_would_read_as_more_than_a_name() {
-        let named = asked(r#"{"measure": ["design-lint", " design-lint ", "", "a/b.c:d_e"]}"#).expect("read");
-        assert_eq!(named.measure, ["design-lint", "a/b.c:d_e"]);
+    fn a_request_to_publish_a_commit_is_a_request_by_itself_and_only_a_boolean_asks_for_it() {
+        let named = asked(r#"{"publish": true, "commit": "HEAD~1"}"#).expect("read");
+        assert!(named.publish && !named.is_empty() && named.commit.as_deref() == Some("HEAD~1"));
+        assert!(!asked(r#"{"publish": false}"#).expect("read").publish);
+        assert!(asked(r#"{"publish": false}"#).expect("read").is_empty());
+        for wrong in [r#"{"publish": "yes"}"#, r#"{"publish": 1}"#, r#"{"publish": ["a"]}"#] {
+            assert!(asked(wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    // The measurements a request names are names, in the order named, with the inputs each sets, and both are data: a
+    // name that holds a character a shell would treat specially, or white space inside it, is refused saying which, and
+    // so is an input's value with such a character, though a value may hold spaces; nothing is named then. A
+    // measurement named twice runs twice, as with other inputs it measures something else. Well under a millisecond
+    // alone; no other test holds what a measurement's name and its inputs may hold.
+    #[test]
+    fn a_request_names_measurements_with_their_inputs_and_none_that_a_shell_would_read_as_more_than_data() {
+        let input = r#"{"measure": [{"name": " compare ", "inputs": {"tests": "set get", "cpus": "0-15,16"}},
+            {"name": "compare"}]}"#;
+        let named = asked(input).expect("read");
+        let set = BTreeMap::from([
+            ("cpus".to_string(), "0-15,16".to_string()),
+            ("tests".to_string(), "set get".to_string()),
+        ]);
+        assert_eq!(
+            named.measure,
+            [
+                Measure {
+                    name: "compare".to_string(),
+                    inputs: set
+                },
+                Measure {
+                    name: "compare".to_string(),
+                    inputs: BTreeMap::new()
+                },
+            ]
+        );
         assert!(named.tests.is_empty() && named.checks.is_empty() && !named.is_empty());
         for wrong in [
-            "a b", "a;b", "$HOME", "a`b`", "a\"b", "a'b", "a|b", "a&b", "a>b", "(a)", "a*",
+            "a b", "a;b", "$HOME", "a`b`", "a\"b", "a'b", "a|b", "a&b", "a>b", "(a)", "a*", "a/b", "",
         ] {
-            let input = serde_json::json!({ "measure": [wrong] }).to_string();
+            let input = serde_json::json!({ "measure": [{ "name": wrong }] }).to_string();
+            let said = asked(&input).expect_err(wrong);
+            assert!(said.contains(&format!("{wrong:?}")), "{wrong}: {said}");
+            let input = serde_json::json!({ "measure": [{ "name": "m", "inputs": { wrong: "1" } }] }).to_string();
             let said = asked(&input).expect_err(wrong);
             assert!(said.contains(&format!("{wrong:?}")), "{wrong}: {said}");
         }
+        for wrong in [
+            "a;b", "$HOME", "a`b`", "a\"b", "a'b", "a|b", "a&b", "a>b", "(a)", "a*", "{commit}", "a\nb",
+        ] {
+            let input = serde_json::json!({ "measure": [{ "name": "m", "inputs": { "tests": wrong } }] }).to_string();
+            let said = asked(&input).expect_err(wrong);
+            assert!(said.contains(&format!("{wrong:?}")), "{wrong}: {said}");
+        }
+        // A list of bare names is the form of an earlier engine, and no request now.
+        assert!(asked(r#"{"measure": ["design-lint"]}"#).is_err());
     }
 
     #[tokio::test]
@@ -1023,7 +1192,13 @@ mod tests {
         git::start(&repo.project, &repo.place(WORK), "main", "main")
             .await
             .unwrap();
-        let said = answered_with(&repo, RUN_TESTS, r#"{"tests": ["a"], "measure": ["design-lint"]}"#, &[]).await;
+        let said = answered_with(
+            &repo,
+            RUN_TESTS,
+            r#"{"tests": ["a"], "measure": [{"name": "scripts"}]}"#,
+            &[],
+        )
+        .await;
         assert_eq!(
             said,
             "Nothing was run: the check runs the project's tests alone, so no measurement can be named."
@@ -1034,6 +1209,22 @@ mod tests {
         ));
         let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
         assert!(!tool.words_local.expect("words for the local host").contains("measure"));
+    }
+
+    // Where the host is the local repository there is no host to leave a commit on: a request to publish is refused and
+    // the command is not run. Milliseconds alone, as the tests beside it; the one test of the local host's refusal of
+    // publishing.
+    #[tokio::test]
+    async fn a_commit_to_publish_where_the_host_is_the_local_repository_is_refused_and_the_command_is_not_run() {
+        let repo = Repo::new("echo all is well");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let said = answered_with(&repo, RUN_TESTS, r#"{"publish": true}"#, &[]).await;
+        assert_eq!(
+            said,
+            "Nothing was run: this repository has no host to leave a commit on, so none can be published."
+        );
     }
 
     #[tokio::test]

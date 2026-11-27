@@ -81,7 +81,7 @@ pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, UPLOAD_RATE};
 pub use process::{STOP_WAIT, TAIL};
-pub use settings::Settings;
+pub use settings::{Settings, Wait};
 pub use tools::{QUERY, Querying, RUN_TESTS};
 
 /// The carriers of these settings, keeping what they keep in the data directory: the installation's id, the works'
@@ -91,7 +91,7 @@ pub use tools::{QUERY, Querying, RUN_TESTS};
 /// carried out in no way but a failed round that says why ([`projects::declared`]).
 ///
 /// Each project's acts and tools are carried out on the host its settings say: GitHub where they have a table for it,
-/// with the engine's token from its environment, and its local repository where they have none. The tokens of the
+/// as the engine's GitHub App the settings name, and its local repository where they have none. The tokens of the
 /// accounts the agents run under are kept in the login keychain ([`keychain`]).
 pub fn carriers(
     settings: Settings,
@@ -174,6 +174,10 @@ fn carry_keeping(
     let mut declarations = projects::Declarations::new();
     // The network reaches a project's host on GitHub, one look for every such project, and no network a local one.
     let mut host_look: Option<Arc<dyn service::Network>> = None;
+    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires.
+    let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
+    // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
+    let machines = Arc::new(host::github::Machines::new(clock.clone()));
     let (declared, faults) = projects::declared(&settings, &beside, flows);
     if !faults.is_empty() {
         return Err(faults.join("; "));
@@ -227,9 +231,13 @@ fn carry_keeping(
                 let merging = (declaration.pull_request.as_ref())
                     .ok_or_else(|| format!("projects.{name}: {} has no [pull_request]", flow::agents::DECLARATION))?;
                 let hosting = (tool.clone(), Some(words.check.clone()), beside.pull_request.clone());
+                let ids = (installation, machines.clone(), clock.clone());
+                let app = settings.github_app.as_ref();
                 let host =
-                    host::GitHub::from_settings(github, &project, &data, installation, env, (ci, merging), hosting)
+                    host::GitHub::from_settings((github, app), &project, &data, ids, env, (ci, merging), hosting)
                         .map_err(|why| format!("projects.{name}: {why}"))?;
+                let host = Arc::new(host);
+                host::GitHub::share_machines(&host);
                 let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
                     .clone();
                 on(
@@ -253,7 +261,7 @@ fn carry_keeping(
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
     }
     let slots = settings.agents.slots;
-    let outside = outside::Check::of(&settings, &beside.cost, tokens.clone(), &profile)?;
+    let outside = outside::Check::of(&settings, &beside, tokens.clone(), &profile)?;
     let carriers = Carriers {
         slots,
         agents: Arc::new(Agents::new(settings, data.clone(), installation, of, tokens.clone())),
@@ -271,6 +279,7 @@ fn carry_keeping(
         host: host_look,
         tokens,
         calls: beside.calls.clone(),
+        tests_given: beside.tools.get(tools::RUN_TESTS).and_then(|tool| tool.given.clone()),
     };
     Ok((carriers, watches, declarations))
 }
@@ -346,7 +355,7 @@ mod tests {
         let ci = project.ci.expect("it declares its workflows");
         assert_eq!(
             (ci.fast.workflow.as_str(), ci.fast.too_long.as_str()),
-            ("fast.yml", "2h")
+            ("fast.yml", "25m")
         );
         let full = ci.full;
         assert_eq!(

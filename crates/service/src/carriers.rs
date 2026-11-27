@@ -22,9 +22,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use decide::run::Failure;
-use decide::{BlockId, CallId, End, Outsider, Pauser, RunId};
+use decide::{BlockId, CallId, End, Hindrance, Outsider, Pauser, RunId};
 use driver::history::Lines;
-use driver::{Accounts, Along, Found, Going, Instead, Policy, Said, Under};
+use driver::{Accounts, Along, Found, Going, Instead, Limit, Policy, Said, Under};
 use engine::{Came, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{Item, WorkNumber};
@@ -163,9 +163,9 @@ pub trait Rounds: Send + Sync {
 
 /// A fork of a round's session, asked a question: the work as it is kept, the outline of the version of its flow it is
 /// on, by which its rounds are placed in their sessions whichever version is installed, its item, the run and the round
-/// of it whose session is forked, the question, whether the work has ended, and the accounts as they stand, by which
-/// the fork runs under its session's account, or the one in use where that one was removed or the session ran under
-/// none ([`Accounts::of_session`]).
+/// of it whose session is forked, the question, whether the work has ended, and the accounts and the usage limits that
+/// stand as they are, by which the fork runs under its session's account, or the one in use where that one was removed,
+/// the session ran under none, or that one is at its usage limit ([`Accounts::of_session`]).
 #[derive(Clone, Debug)]
 pub struct Fork {
     pub work: WorkNumber,
@@ -177,6 +177,7 @@ pub struct Fork {
     pub question: String,
     pub ended: bool,
     pub accounts: Accounts,
+    pub limits: BTreeMap<String, Limit>,
 }
 
 /// Why a fork could not be asked or gave no answer, what its program cost where it ran, and how many processes it
@@ -210,6 +211,11 @@ impl std::fmt::Display for ForkFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.why)?;
         match &self.spent {
+            Some(spent) if spent.unpriced => write!(
+                f,
+                " It cost more than ${:.4}: what some of its calls cost is not known.",
+                spent.usd_micros as f64 / 1e6
+            ),
             Some(spent) => write!(f, " It cost ${:.4}.", spent.usd_micros as f64 / 1e6),
             None => Ok(()),
         }
@@ -750,6 +756,9 @@ pub struct Carriers {
     /// The result a call has where the engine ends it itself, in the words beside the flows: the loop gives it to a
     /// run at its limit and to the engine's wait, and the tools give it to a tool's call they stop.
     pub calls: flow::agents::Calls,
+    /// How much of a result of the tool `run_tests` a round is given, in the words beside the flows: the datum of the
+    /// calls of that tool gives a result cut there too. With none, a result is given whole.
+    pub tests_given: Option<flow::agents::ResultGiven>,
 }
 
 impl Carriers {
@@ -873,6 +882,13 @@ pub struct ToolCall {
     /// For a call of the tool that runs the project's tests: how long one test may run before it is stopped, in
     /// milliseconds, as the history of the project's merged checks says it (crate `driver`, module `timed`).
     pub test_time: Option<f64>,
+    /// For a call of the tool that runs the project's tests: the median of each test's times in the project's earlier
+    /// fast runs, in milliseconds, by the name a request asks for it by (crate `driver`, module `timed`); empty for
+    /// any other call.
+    pub fast_medians: Arc<BTreeMap<String, f64>>,
+    /// For a call of the tool that runs the project's tests: the tests that are red on the main of the work's project,
+    /// which a failed test of the result is said to be among (crate `driver`, module `red_main`).
+    pub red_on_main: Vec<driver::red_main::RedTest>,
 }
 
 /// The way to say once that a round ended, or that it failed.
@@ -960,7 +976,7 @@ impl RoundReply {
     /// engine pauses the work with the reason as it takes this; once the owner lets the work on, the run's next round
     /// is given what this one was.
     pub fn failed(self, why: String, spent: Spent) {
-        self.failed_as(Failure::Other, None, why, spent);
+        self.failed_as(Failure::Other, None, None, why, spent);
     }
 
     /// The round failed as [`RoundReply::failed_as`] says, and its work is to wait for the owner, for this reason, as
@@ -976,18 +992,27 @@ impl RoundReply {
             work: self.work,
             event: paused,
         });
-        self.failed_as(failure, resets, why, spent);
+        self.failed_as(failure, resets, None, why, spent);
     }
 
     /// The round failed, for this reason, having taken this, for a cause of this kind, as the carrier told it apart;
-    /// `resets` says when the account's usage limit resets, where that is the cause and its report says when. The
-    /// engine handles the failure as its kind says.
-    pub fn failed_as(self, failure: Failure, resets: Option<Time>, why: String, spent: Spent) {
+    /// `resets` says when the account's usage limit resets, where that is the cause and its report says when, and
+    /// `hindrance` what kept the host from running the engine's act and when it may be asked again, where the cause is
+    /// [`Failure::Held`]. The engine handles the failure as its kind says.
+    pub fn failed_as(
+        self,
+        failure: Failure,
+        resets: Option<Time>,
+        hindrance: Option<Hindrance>,
+        why: String,
+        spent: Spent,
+    ) {
         let event = Event::Failed {
             run: self.run,
             why,
             failure,
             resets,
+            hindrance,
             spent,
         };
         // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
@@ -1036,6 +1061,15 @@ impl Hosting {
     pub fn timed(&self, reading: work::Reading) {
         let event = Event::Timed { reading };
         // Where the loop has ended, the process is stopping: what is given again reads the run again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
+    /// The call of `run_tests`, of this budget in whole seconds, had these of its tests kept from their end by the
+    /// budget: refused before anything ran, or stopped or not started by the run; said before the call's result, and
+    /// kept once.
+    pub fn short_of_time(&self, call: CallId, budget: u64, tests: Vec<work::Short>) {
+        let event = Event::ShortOfTime { call, budget, tests };
+        // Where the loop has ended, the process is stopping: what is given again says it again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
@@ -1198,6 +1232,18 @@ impl CallReply {
         }
     }
 
+    /// The host could not carry the call out for now, for this reason, and may be asked again after `retry` where it
+    /// says when: the call has no result yet, and the engine holds it until a wait of its own has.
+    pub fn held(self, obstacle: decide::Obstacle, retry: Option<decide::Retry>) {
+        let event = Event::Held {
+            call: self.call,
+            obstacle,
+            retry,
+        };
+        // Where the loop has ended, the process is stopping: the call is handed out again when it starts again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
     /// The call has this result.
     pub fn done(self, result: String) {
         let event = Event::Done {
@@ -1264,6 +1310,7 @@ mod tests {
             host: None,
             tokens: Arc::new(KeptTokens::new()),
             calls: crate::Scripted::calls(),
+            tests_given: None,
         }
     }
 

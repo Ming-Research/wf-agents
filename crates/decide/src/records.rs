@@ -41,6 +41,10 @@ pub struct Records {
     pub called: Vec<Called>,
     /// Each call that has its result.
     pub done: Vec<Done>,
+    /// Each time a call the host could not carry out for now was held, to be asked again once a wait of the engine's
+    /// had its result. Records kept before calls were held so have none, and read so.
+    #[serde(default)]
+    pub held: Vec<Held>,
     /// Each run that handed in its return and passed everything the flow requires of it, with the blocks it wrote.
     pub finished: Vec<Finished>,
     /// Each run that was abandoned, leaving no record.
@@ -78,6 +82,11 @@ pub struct Records {
     /// have none, and read so. What was let go since the work's latest reopen is [`Records::released`].
     #[serde(default)]
     pub releases: Vec<Seq>,
+    /// Each time the owner read versions of the work's blocks, or the engine counted versions as read as it brought the
+    /// store up to date: what the owner has read is what these name. Records kept before the engine kept what the owner
+    /// read have none, and read so.
+    #[serde(default)]
+    pub owner_reads: Vec<OwnerRead>,
 }
 
 impl Records {
@@ -138,6 +147,7 @@ impl Records {
             returned: kept(&self.returned, |e| e.at, place),
             called: kept(&self.called, |e| e.at, place),
             done: kept(&self.done, |e| e.at, place),
+            held: kept(&self.held, |e| e.at, place),
             finished: kept(&self.finished, |e| e.at, place),
             abandoned: kept(&self.abandoned, |e| e.at, place),
             put_in: kept(&self.put_in, |e| e.at, place),
@@ -150,7 +160,50 @@ impl Records {
             cancels: kept(&self.cancels, |at| *at, place),
             reopens: kept(&self.reopens, |at| *at, place),
             releases: kept(&self.releases, |at| *at, place),
+            owner_reads: kept(&self.owner_reads, |e| e.at, place),
         }
+    }
+
+    /// How many times the call was held.
+    pub fn holds(&self, call: CallId) -> usize {
+        self.held.iter().filter(|h| h.call == call).count()
+    }
+
+    /// Whether the call is held now: it has no result, and the wait its latest holding made has none either, so the
+    /// call is not asked again yet.
+    pub fn is_held(&self, call: CallId) -> bool {
+        let Some(held) = self.held.iter().rev().find(|h| h.call == call) else {
+            return false;
+        };
+        !self.done.iter().any(|d| d.call == call) && !self.done.iter().any(|d| d.call == held.wait)
+    }
+
+    /// The place of every entry of the records, in no order: each entry takes a place of its own.
+    pub(crate) fn entry_places(&self) -> impl Iterator<Item = Seq> + '_ {
+        (self.started.iter().map(|e| e.at))
+            .chain(self.rounds.iter().map(|e| e.at))
+            .chain(self.returned.iter().map(|e| e.at))
+            .chain(self.called.iter().map(|e| e.at))
+            .chain(self.done.iter().map(|e| e.at))
+            .chain(self.held.iter().map(|e| e.at))
+            .chain(self.finished.iter().map(|e| e.at))
+            .chain(self.abandoned.iter().map(|e| e.at))
+            .chain(self.put_in.iter().map(|e| e.at))
+            .chain(self.hurried.iter().map(|e| e.at))
+            .chain(self.written.iter().map(|e| e.at))
+            .chain(self.questions.iter().map(|e| e.at))
+            .chain(self.answers.iter().map(|e| e.at))
+            .chain(self.let_go.iter().map(|e| e.at))
+            .chain(self.pauses.iter().map(|e| e.at))
+            .chain(self.owner_reads.iter().map(|e| e.at))
+            .chain(self.cancels.iter().copied())
+            .chain(self.reopens.iter().copied())
+            .chain(self.releases.iter().copied())
+    }
+
+    /// The place the next entry would take: one after the latest of every entry's.
+    pub fn next_place(&self) -> Seq {
+        Seq(self.entry_places().map(|at| at.0 + 1).max().unwrap_or(0))
     }
 
     /// The cancel that stands: the latest cancel, where no reopen came after it.
@@ -207,6 +260,45 @@ pub struct Called {
     /// The person who gives the result; `None` when the engine makes the call itself, as it does a tool.
     pub on: Option<Who>,
     pub at: Seq,
+}
+
+/// What kept the host from carrying out a call for now, though it will let the call be carried out once it has passed:
+/// GitHub's limit on its requests, a fault of GitHub's own, no machine of the project's CI taking the run asked for, or
+/// a fault of the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Obstacle {
+    Limit,
+    Fault,
+    NoRunner,
+    Network,
+}
+
+/// When the host said a call may be asked for again, as it said it: in this many seconds, or at this time in seconds
+/// since 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Retry {
+    In(u64),
+    At(u64),
+}
+
+/// What keeps the host from carrying out what it was asked for now, and when it may be asked again where it says: the
+/// host's refusal of a call or of an act's round that passes by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hindrance {
+    pub obstacle: Obstacle,
+    pub retry: Option<Retry>,
+}
+
+/// A call was held: the host could not carry it out for now, for this reason, and the engine made the call `wait`,
+/// which has its result once the time has come. The call is asked for again once it has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    pub call: CallId,
+    /// The engine's wait the call is held until.
+    pub wait: CallId,
+    pub at: Seq,
+    pub obstacle: Obstacle,
 }
 
 /// A call has its result.
@@ -363,6 +455,14 @@ pub struct LetGo {
     pub at: Seq,
 }
 
+/// The owner read these versions of the work's blocks, each named by its block and the place of the entry that wrote
+/// it (design decision the-engine-keeps-what-the-owner-read).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerRead {
+    pub versions: Vec<(BlockId, Seq)>,
+    pub at: Seq,
+}
+
 /// The work was paused, or let on again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pause {
@@ -461,7 +561,8 @@ pub enum RecordFault {
     DealtWithUnknown(RunId),
     /// The run's return names one block twice as dealt with.
     DealtWithTwice(RunId),
-    /// The call was made after its run had finished or was abandoned: a run makes its calls before it ends.
+    /// The call was made after its run had finished or was abandoned: a run makes its calls before it ends, but for the
+    /// engine's wait for a call of the run that was held, which is made when the call is held.
     CalledAfterEnd(CallId),
     /// The answer at this place names no version of its question, asking it, written before it.
     AnswerNoVersion(Seq),

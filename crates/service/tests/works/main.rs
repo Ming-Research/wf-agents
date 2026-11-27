@@ -606,6 +606,7 @@ fn open(
         slots: SLOTS,
         tokens: Arc::new(service::KeptTokens::new()),
         calls: calls.clone(),
+        tests_given: None,
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     Service::open(Box::new(store), vec![trial_flow()], carriers, clock).expect("the loop opens")
@@ -658,7 +659,7 @@ impl Rounds for Warm {
             warm: Some(driver::Warm {
                 life_ms: 3_600_000,
                 after_ms: 3_300_000,
-                most: [(MODEL.to_string(), 2)].into(),
+                unmeasured_pings: 2,
                 budget: None,
             }),
         })
