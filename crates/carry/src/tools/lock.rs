@@ -10,10 +10,12 @@
 //! one stopped after it leaves a commit that the same request, asked again, finds its files already in. Every refusal is
 //! said before a command is run.
 
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as Plain, PoisonError, Weak};
 
 use flow::agents::{Lock, LockWords, fill};
+use store::WorkNumber;
 use tokio::sync::Mutex;
 
 use crate::commit_lines::Whose;
@@ -36,6 +38,28 @@ pub struct Locking {
     pub named: Vec<String>,
     /// The lock the acts hold while they work in the project's repository, held to make and to take away the checkout.
     pub repository: Arc<Mutex<()>>,
+    /// The turns of the works' steps: the steps of one work follow one another.
+    pub turns: Arc<Turns>,
+}
+
+/// The turn of each work that has a step under way or waiting. The steps of one work make their checkout at one place and
+/// take its branch on from where they saw it, so two of them at once, as two requests of one return are, would take each
+/// other's checkout away; the steps of different works go on together.
+#[derive(Debug, Default)]
+pub struct Turns(Plain<BTreeMap<WorkNumber, Weak<Mutex<()>>>>);
+
+impl Turns {
+    /// The turn of this work, the same one for as long as a step holds or waits for it.
+    fn of(&self, work: WorkNumber) -> Arc<Mutex<()>> {
+        let mut turns = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.retain(|_, turn| turn.strong_count() > 0);
+        if let Some(turn) = turns.get(&work).and_then(Weak::upgrade) {
+            return turn;
+        }
+        let turn = Arc::new(Mutex::new(()));
+        turns.insert(work, Arc::downgrade(&turn));
+        turn
+    }
 }
 
 impl Locking {
@@ -46,6 +70,7 @@ impl Locking {
             given: Vec::new(),
             named: Vec::new(),
             repository: Arc::new(Mutex::new(())),
+            turns: Arc::default(),
         }
     }
 
@@ -62,6 +87,7 @@ impl Locking {
                 .collect(),
             named: settings.agents.env.clone(),
             repository: Arc::new(Mutex::new(())),
+            turns: Arc::default(),
         }
     }
 
@@ -102,6 +128,12 @@ pub(crate) async fn update(
     stop: &mut Stop,
 ) -> Result<Updated, Failed> {
     let words = request.words;
+    // Waiting for the work's turn is told to stop as a step is: the worktree is as it was.
+    let turn = locking.turns.of(request.branch.work);
+    let _turn = tokio::select! {
+        held = turn.lock_owned() => held,
+        () = stop.told() => return Ok(Updated::Withdrawn),
+    };
     if let Some(said) = refusal(locking, request, named).await? {
         return Ok(Updated::Said(said));
     }
@@ -728,6 +760,27 @@ mod tests {
             }
         }
         assert!(faults.is_empty(), "{faults:#?}");
+    }
+
+    // Two requests for the lock files of one work at once, as two requests of one return are, follow one another: each
+    // makes its checkout alone, and the second finds the lock files as the first left them and makes no commit of its own.
+    // Each command waits 0.2 s, the time the other's checkout would be taken away in.
+    #[tokio::test]
+    async fn two_requests_at_once_for_the_lock_files_of_a_work_follow_one_another_and_make_one_commit() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let locking = locking(vec![entry("sleep 0.2; echo one > a.lock", &["a.lock"])]);
+        let named = asking_for_the_lock();
+        let (first, second) = tokio::join!(
+            updated(&repo, &place, &locking, &named, true),
+            updated(&repo, &place, &locking, &named, true)
+        );
+        for said in [first.unwrap(), second.unwrap()] {
+            assert!(matches!(said, Updated::Standing(_)), "{said:?}");
+        }
+        assert_eq!(commits_since(&place, &before), 1);
+        assert!(!a_checkout_is_left(&repo, &place));
     }
 
     // The engine may stop after the commit is made in the checkout and before the worktree takes it: then the worktree
