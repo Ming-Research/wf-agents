@@ -13,6 +13,7 @@
 //! ([`given`]).
 
 mod conflict;
+mod lock;
 mod query;
 
 use std::collections::BTreeMap;
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use decide::CallId;
-use flow::agents::{ResultGiven, Tool, fill};
+use flow::agents::{LockWords, ResultGiven, Tool, fill};
 use serde::Deserialize;
 use service::{CallReply, ToolCall, Tools as ToolsTrait};
 use store::WorkNumber;
@@ -30,6 +31,7 @@ use crate::held::{Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, Measure, Named};
 use crate::settings::Project;
 
+pub use lock::Locking;
 pub use query::{Limits, QUERY, Querying};
 
 /// The name of the tool that runs the work's tests and checks.
@@ -53,6 +55,8 @@ struct Inner<H> {
     held: Held<(WorkNumber, CallId, usize), CallReply>,
     /// The tool `query`, closed until the settings open it.
     query: Querying,
+    /// What a request for the lock files runs: the project's lock commands, and with what.
+    locking: Locking,
 }
 
 /// What came of a call.
@@ -76,6 +80,8 @@ pub struct Said {
     /// What it is told of a tool the engine does not have, from `agents/calls.toml`: `{name}` the name, `{tools}` the
     /// tools there are.
     pub no_such_tool: String,
+    /// What it says of a request for the lock files, from `agents/tools/run_tests.toml`.
+    pub lock: LockWords,
 }
 
 impl Said {
@@ -89,7 +95,12 @@ impl Said {
             let file = beside.root.join("agents/tools").join(format!("{RUN_TESTS}.toml"));
             format!("{}: could_not_check must not be missing or empty", file.display())
         })?;
+        let lock = tool.and_then(|tool| tool.lock.clone()).ok_or_else(|| {
+            let file = beside.root.join("agents/tools").join(format!("{RUN_TESTS}.toml"));
+            format!("{}: [lock] must not be missing", file.display())
+        })?;
         Ok(Said {
+            lock,
             unread: tool.and_then(|tool| tool.unread.clone()),
             could_not,
             withdrawn: beside.calls.withdrawn.clone(),
@@ -111,8 +122,16 @@ impl<H: Host> Tools<H> {
                 said,
                 held: Held::new(),
                 query,
+                locking: Locking::none(),
             }),
         }
+    }
+
+    /// The same tools, a request for the lock files running these commands: those of the project's declaration.
+    pub fn locking(self, locking: Locking) -> Self {
+        let mut inner = Arc::into_inner(self.inner).expect("the tools are not shared yet");
+        inner.locking = locking;
+        Tools { inner: Arc::new(inner) }
     }
 }
 
@@ -168,6 +187,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
                     id: call.call,
                     name: &call.name,
                     input: &call.input,
+                    locking: &inner.locking,
+                    may_change: may_change(&call),
                 };
                 answer(&inner.host, &inner.project, &branch, &told, &asked, &mut stop).await
             };
@@ -323,11 +344,23 @@ struct Told<'a> {
     tools: &'a [&'a str],
 }
 
-/// A call of a tool, other than `query`, as it is run: which call of the work it is, the tool, and what it is run on.
+/// A call of a tool, other than `query`, as it is run: which call of the work it is, the tool, what it is run on, what a
+/// request for the lock files runs, and whether the cell that asks may change the work's branch.
 struct Call<'a> {
     id: CallId,
     name: &'a str,
     input: &'a str,
+    locking: &'a Locking,
+    may_change: bool,
+}
+
+/// Whether the cell whose run makes the call may change the work's branch: the cell of its run is found in the work's
+/// records and in the flow. A cell whose agents only read, or change only the project's tests, may not; nor may a call
+/// whose run or cell is not found, which is never taken for one that may.
+fn may_change(call: &ToolCall) -> bool {
+    let started = call.kept.records.started.iter().find(|started| started.run == call.run);
+    let cell = started.and_then(|started| call.flow.cells.iter().find(|cell| cell.id == started.cell));
+    cell.is_some_and(|cell| !cell.reads_only && !cell.tests_only)
 }
 
 /// Runs the tool the call names on the work's branch, with the call's input, and gives its result.
@@ -345,6 +378,7 @@ async fn answer(
         let places = [("name", name), ("tools", tools.as_str())];
         return Answer::Result(fill(&told.said.no_such_tool, &places));
     }
+    let asking = Asking::Call(call.id);
     let checked = match asked(call.input) {
         Err(why) => Ok(Some(
             told.said
@@ -352,14 +386,39 @@ async fn answer(
                 .as_deref()
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
-        Ok(named) => match run_tests(host, project, branch, &named, Asking::Call(call.id), stop).await {
-            Err(Failed {
-                hindrance: Some(hindrance),
-                ..
-            }) => return Answer::Held(hindrance),
-            Err(failed) => Err(fill(&told.said.could_not, &[("why", &failed.why)])),
-            Ok(found) => Ok(found),
-        },
+        Ok(named) => {
+            // The lock files come first, so that what else is named runs on the commit that holds them.
+            let mut standing = None;
+            if named.lock {
+                let update = lock::Update {
+                    project,
+                    branch,
+                    words: &told.said.lock,
+                    may_change: call.may_change,
+                    asking,
+                };
+                match lock::update(call.locking, &update, &named, stop).await {
+                    Err(failed) => return Answer::Result(fill(&told.said.could_not, &[("why", &failed.why)])),
+                    Ok(lock::Updated::Said(said)) => return Answer::Result(said),
+                    Ok(lock::Updated::Withdrawn) => return Answer::Withdrawn,
+                    Ok(lock::Updated::Standing(said)) => standing = Some(said),
+                }
+            }
+            match standing {
+                Some(said) if named.asks_only_lock() => Ok(Some(said)),
+                standing => match run_tests(host, project, branch, &named, asking, stop).await {
+                    Err(Failed {
+                        hindrance: Some(hindrance),
+                        ..
+                    }) => return Answer::Held(hindrance),
+                    Err(failed) => Err(fill(&told.said.could_not, &[("why", &failed.why)])),
+                    Ok(found) => Ok(match (standing, found) {
+                        (Some(standing), Some(found)) => Some(format!("{standing}\n\n{found}")),
+                        (_, found) => found,
+                    }),
+                },
+            }
+        }
     };
     match checked {
         Ok(Some(said)) | Err(said) => Answer::Result(said),
@@ -401,6 +460,8 @@ struct Request {
     commit: Option<String>,
     #[serde(default)]
     publish: bool,
+    #[serde(default)]
+    lock: bool,
 }
 
 /// A measurement a request names: its name, and the inputs of its workflow it sets, left out where it sets none.
@@ -464,6 +525,7 @@ fn asked(input: &str) -> Result<Named, String> {
         measure,
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
         publish: request.publish,
+        lock: request.lock,
     })
 }
 
@@ -505,6 +567,19 @@ mod tests {
 
     /// The tool's answer to this input on this host.
     async fn answered_on(host: &impl Host, repo: &Repo, name: &str, input: &str) -> String {
+        answered_locking(host, repo, name, input, &Locking::none(), true).await
+    }
+
+    /// The tool's answer to this input on this host, a request for the lock files running these commands, from a cell
+    /// that may change the branch where `may_change` says it may.
+    async fn answered_locking(
+        host: &impl Host,
+        repo: &Repo,
+        name: &str,
+        input: &str,
+        locking: &Locking,
+        may_change: bool,
+    ) -> String {
         let place = repo.place(WORK);
         let branch = Branch {
             work: WORK,
@@ -518,6 +593,8 @@ mod tests {
             id: CallId(1),
             name,
             input,
+            locking,
+            may_change,
         };
         let said = said();
         let told = Told {
@@ -656,6 +733,26 @@ mod tests {
             could_not: "No check ran ({why}).".to_string(),
             withdrawn: "Dropped, no answer came.".to_string(),
             no_such_tool: "{name} is no tool here; the tools are {tools}.".to_string(),
+            lock: lock_said(),
+        }
+    }
+
+    /// What the tools say of a request for the lock files, in words that are the files' own in no place but the ones
+    /// they fill, so that a result in them is read from them.
+    pub(super) fn lock_said() -> LockWords {
+        let words = |text: &str| text.to_string();
+        LockWords {
+            not_its_to_change: words("LOCK-NOT-ITS-TO-CHANGE"),
+            none_declared: words("LOCK-NONE-DECLARED"),
+            commit_named: words("LOCK-COMMIT-NAMED"),
+            not_on_branch: words("LOCK-NOT-ON-BRANCH {why}"),
+            merging: words("LOCK-MERGING"),
+            uncommitted: words("LOCK-UNCOMMITTED\n{changes}"),
+            declared_changed: words("LOCK-DECLARED-CHANGED\n{files}"),
+            failed: words("LOCK-FAILED {command} ({status}) {said}"),
+            could_not: words("LOCK-COULD-NOT {command} {why}"),
+            standing: words("LOCK-STANDING {commit}"),
+            untracked: words("LOCK-UNTRACKED\n{files}"),
         }
     }
 
@@ -807,10 +904,13 @@ mod tests {
             place: &place,
             continues: None,
         };
+        let locking = Locking::none();
         let call = Call {
             id: CallId(1),
             name: RUN_TESTS,
             input: "",
+            locking: &locking,
+            may_change: true,
         };
         let said = said();
         let told = Told {
@@ -1235,5 +1335,169 @@ mod tests {
         let why = crate::host::fake::NO_TOOLS;
         assert_eq!(said, format!("No check ran ({why})."));
         assert_eq!(host.asked(), [Asked::RunTests(Named::default())]);
+    }
+
+    // A request asks for the lock files with a boolean alone: it names nothing to run, and a word in its place is no
+    // request.
+    #[test]
+    fn a_request_for_the_lock_files_is_a_boolean_and_asks_nothing_else_of_the_host() {
+        let named = asked(r#"{"lock": true}"#).expect("read");
+        assert!(named.lock && named.is_empty() && named.asks_only_lock(), "{named:?}");
+        let with_tests = asked(r#"{"lock": true, "tests": ["a"]}"#).expect("read");
+        assert!(with_tests.lock && !with_tests.asks_only_lock(), "{with_tests:?}");
+        assert!(!asked(r#"{"lock": false}"#).expect("read").lock);
+        assert!(asked(r#"{"lock": "yes"}"#).is_err());
+    }
+
+    /// The commands of a project that keeps two lock files, each written by a command of its own.
+    fn two_lock_files() -> Locking {
+        let entry = |command: &str, file: &str| flow::agents::Lock {
+            command: command.to_string(),
+            files: vec![file.to_string()],
+        };
+        Locking {
+            entries: vec![
+                entry("echo one > a.lock", "a.lock"),
+                entry("echo two > b.lock", "b.lock"),
+            ],
+            ..Locking::none()
+        }
+    }
+
+    // A request for the lock files and the tests: the lock files are made and committed first, so that the host runs the
+    // tests on the commit that holds them. Here the host is the local repository, whose check reads the worktree.
+    #[tokio::test]
+    async fn the_tests_named_with_the_lock_files_run_after_them_on_the_commit_that_holds_them() {
+        let repo = Repo::new("cat a.lock b.lock");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let host = local(&repo);
+        let said = answered_locking(
+            &host,
+            &repo,
+            RUN_TESTS,
+            r#"{"lock": true, "checks": ["x"]}"#,
+            &two_lock_files(),
+            true,
+        )
+        .await;
+        let head = git::git(&repo.place(WORK).dir, &["rev-parse", "HEAD"]).await.unwrap();
+        let (standing, tests) = said
+            .split_once("\n\n")
+            .expect("the lock text, a blank line, the tests' result");
+        assert_eq!(standing, format!("LOCK-STANDING {head}"));
+        assert!(tests.contains("passed") && tests.contains("one\ntwo"), "{tests}");
+    }
+
+    // On the other host the lock step is the same and asks the host nothing where nothing else is named; with tests it
+    // asks the host once, after the lock files.
+    #[tokio::test]
+    async fn the_lock_step_is_the_same_on_a_host_that_runs_the_tests_elsewhere_and_asks_it_only_for_what_else_is_named()
+    {
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let host = Fake::new("main").runs("The tests passed.");
+        let alone = answered_locking(&host, &repo, RUN_TESTS, r#"{"lock": true}"#, &two_lock_files(), true).await;
+        assert!(alone.starts_with("LOCK-STANDING "), "{alone}");
+        assert!(
+            host.asked().is_empty(),
+            "nothing was asked of the host: {:?}",
+            host.asked()
+        );
+        let with = answered_locking(
+            &host,
+            &repo,
+            RUN_TESTS,
+            r#"{"lock": true, "tests": ["a"]}"#,
+            &two_lock_files(),
+            true,
+        )
+        .await;
+        assert!(
+            with.starts_with("LOCK-STANDING ") && with.ends_with("\n\nThe tests passed."),
+            "{with}"
+        );
+        assert_eq!(host.asked().len(), 1);
+    }
+
+    // A request whose lock commands fail asks the host for nothing else, and says the failure.
+    #[tokio::test]
+    async fn a_request_whose_lock_command_fails_runs_no_test() {
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let host = Fake::new("main").runs("The tests passed.");
+        let failing = Locking {
+            entries: vec![flow::agents::Lock {
+                command: "exit 4".to_string(),
+                files: vec!["a.lock".to_string()],
+            }],
+            ..Locking::none()
+        };
+        let said = answered_locking(
+            &host,
+            &repo,
+            RUN_TESTS,
+            r#"{"lock": true, "tests": ["a"]}"#,
+            &failing,
+            true,
+        )
+        .await;
+        assert!(said.starts_with("LOCK-FAILED exit 4 (exit status: 4)"), "{said}");
+        assert!(host.asked().is_empty());
+    }
+
+    // A cell that only reads, or only changes tests, is refused the lock files whatever the request names, before any
+    // command runs.
+    #[tokio::test]
+    async fn a_request_from_a_cell_that_may_not_change_the_branch_is_refused_and_runs_nothing() {
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let host = Fake::new("main").runs("The tests passed.");
+        let said = answered_locking(
+            &host,
+            &repo,
+            RUN_TESTS,
+            r#"{"lock": true, "tests": ["a"]}"#,
+            &two_lock_files(),
+            false,
+        )
+        .await;
+        assert_eq!(said, "LOCK-NOT-ITS-TO-CHANGE");
+        assert!(host.asked().is_empty());
+        assert!(!repo.place(WORK).dir.join("a.lock").exists());
+    }
+
+    // The cell that makes a call is found from the run the call is made in, in the work's records and in the flow: a cell
+    // whose agents only read, or only change the tests, may not change the branch, nor may a call whose run is unknown.
+    #[test]
+    fn the_cell_of_a_call_may_change_the_branch_unless_its_agents_only_read_or_only_change_tests() {
+        let mut call = run_tests_call();
+        let id = call.flow.cells[0].id.clone();
+        let mut work = work::Work::default();
+        work.records.started.push(decide::records::Started {
+            run: decide::RunId(1),
+            cell: id.clone(),
+            at: decide::Seq(1),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        call.kept = Arc::new(work);
+        assert!(!may_change(&call), "the call's run is not the one started");
+        call.run = decide::RunId(1);
+        assert!(may_change(&call));
+        for (reads, tests) in [(true, false), (false, true)] {
+            let mut flow = (*call.flow).clone();
+            flow.cells[0].reads_only = reads;
+            flow.cells[0].tests_only = tests;
+            call.flow = Arc::new(flow);
+            assert!(!may_change(&call), "reads_only {reads}, tests_only {tests}");
+        }
     }
 }

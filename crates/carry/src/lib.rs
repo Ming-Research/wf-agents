@@ -207,6 +207,14 @@ fn carry_keeping(
             paths: declaration.protected.paths.clone(),
             words: Some(beside.asks.protected.clone()),
         };
+        let lock = LockCommands {
+            entries: declaration.lock.clone(),
+            given: (declaration.environment.iter())
+                .chain(beside.refused.environment.iter())
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+            named: settings.agents.env.clone(),
+        };
         let (rounds, answers, watch, main) = match &project.github {
             None => {
                 let check = (declaration.local.as_ref())
@@ -223,6 +231,7 @@ fn carry_keeping(
                     (words.clone(), protecting, None),
                     query.clone(),
                     said,
+                    lock,
                 )
             }
             Some(github) => {
@@ -248,6 +257,7 @@ fn carry_keeping(
                     (words.clone(), protecting, Some(look)),
                     query.clone(),
                     said,
+                    lock,
                 )
             }
         };
@@ -297,6 +307,16 @@ pub fn store(beside: &flow::agents::Agents) -> String {
     querying(beside, Path::new("")).store()
 }
 
+/// What a project's request for the lock files runs, as its declaration and the files beside the flows give it: its
+/// `[[lock]]` entries, the variables the commands are given beside the engine's kept ones (the declaration's
+/// `[environment]`, then every agent's program's `refused` variables) and the names of the engine's variables the
+/// installation keeps for the agents.
+struct LockCommands {
+    entries: Vec<flow::agents::Lock>,
+    given: Vec<(String, String)>,
+    named: Vec<String>,
+}
+
 /// The acts, with their words and what their check holds to the owner's yes, the tools and the watch of main, on one
 /// host they share, and the reference that holds main's head as the host last gave it.
 fn on<H: Host>(
@@ -307,6 +327,7 @@ fn on<H: Host>(
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     query: Querying,
     said: tools::Said,
+    lock: LockCommands,
 ) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
@@ -323,7 +344,13 @@ fn on<H: Host>(
         None => acts,
     };
     let watch = acts.watch(WATCH);
-    let tools = Tools::new(host, project.clone(), data.to_path_buf(), tag.to_string(), query, said);
+    let locking = tools::Locking {
+        entries: lock.entries,
+        given: lock.given,
+        named: lock.named,
+        repository: acts.repository(),
+    };
+    let tools = Tools::new(host, project.clone(), data.to_path_buf(), tag.to_string(), query, said).locking(locking);
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
 

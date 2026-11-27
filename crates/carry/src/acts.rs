@@ -114,7 +114,7 @@ struct Inner<H> {
     /// The installation's part of the names of the works' branches and worktrees.
     tag: String,
     /// Held while an act or the watch of main works in the repository.
-    repository: Mutex<()>,
+    repository: Arc<Mutex<()>>,
     held: Held<(WorkNumber, RunId, usize), RoundReply>,
     /// Told after each merge, so that the watch of main looks at once.
     merged: Notify,
@@ -143,7 +143,7 @@ impl<H: Host> Acts<H> {
                 words,
                 data,
                 tag,
-                repository: Mutex::new(()),
+                repository: Arc::new(Mutex::new(())),
                 held: Held::new(),
                 merged: Notify::new(),
                 protecting: Protecting::default(),
@@ -151,6 +151,12 @@ impl<H: Host> Acts<H> {
                 known: changed::Known::default(),
             }),
         }
+    }
+
+    /// The lock the acts hold while they work in the project's repository, which the tools take as they make and take
+    /// away a checkout there.
+    pub fn repository(&self) -> Arc<Mutex<()>> {
+        self.inner.repository.clone()
     }
 
     /// The same acts, the check holding a change to these paths until the owner lets it merge.
