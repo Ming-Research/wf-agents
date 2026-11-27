@@ -1,1 +1,255 @@
-//! The agents' program `claude`, Claude Code's command line, behind the interface of the crate `program`.
+//! The agents' program `claude`, Claude Code's command line, behind the interface of the crate `program`: each start of
+//! it ([`start`]), its stream read into facts ([`read`]) and read back for the page ([`shown`]), what it says of a
+//! failure ([`failure`]) and of the account it runs under ([`account`]), and what the agents may do as its flags say it
+//! ([`permissions`]).
+//!
+//! An agent's round is one run of its print mode, `claude -p` (decision agents-run-by-their-programs-print-mode), in a
+//! session the engine names: begun under the id the engine works out for it (`--session-id`) and gone on in under it
+//! (`--resume`).
+
+use std::path::Path;
+
+use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceShape, Reader, RoundStart, Shown, Start};
+
+pub mod account;
+pub mod failure;
+pub mod permissions;
+pub mod read;
+pub mod shown;
+pub mod start;
+
+/// The name the installation's settings and the records give the program.
+pub const NAME: &str = "claude";
+
+/// The families of models the command line knows, each also its alias for the family's latest model.
+const FAMILIES: [&str; 5] = ["haiku", "sonnet", "opus", "fable", "mythos"];
+
+/// What the program writes after a model's name to run it with its larger context window.
+const WINDOW: &str = "[1m]";
+
+/// How long the program keeps a session in its prompt cache after its last call: an hour, as its usage says each write
+/// to the cache is kept.
+const CACHE_MS: u64 = 60 * 60 * 1000;
+
+/// The least and the most context, in tokens, the program takes as where it compacts a session (`--autocompact`).
+const COMPACT_RANGE: (u64, u64) = (100_000, 1_000_000);
+
+/// Claude Code's command line.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Claude;
+
+/// Whether the command line takes a model by this name, in the forms its `--model` takes: the alias of a family's
+/// latest model (`opus`) or a model's full name (`claude-opus-5-5`, `claude-3-5-sonnet-20241022`), each with `[1m]`
+/// after it or not; a family it does not know, or a name in no such form, it does not take.
+pub fn knows_model(model: &str) -> bool {
+    let name = model.strip_suffix(WINDOW).unwrap_or(model);
+    if FAMILIES.contains(&name) {
+        return true;
+    }
+    let Some(rest) = name.strip_prefix("claude-") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('-').collect();
+    let numbers = (parts.iter())
+        .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        .count();
+    let families = parts.iter().filter(|p| FAMILIES.contains(p)).count();
+    families == 1 && numbers > 0 && numbers + 1 == parts.len()
+}
+
+/// The host and port a look at the network connects to, from the service's address where one is given: the host of
+/// `ANTHROPIC_BASE_URL`, or else Anthropic's API.
+pub fn host(base: Option<&str>) -> String {
+    let named = base.and_then(|url| {
+        let rest = url.split_once("://").map_or(url, |(_, r)| r);
+        rest.split('/').next().filter(|h| !h.is_empty()).map(str::to_string)
+    });
+    let host = named.unwrap_or_else(|| "api.anthropic.com".to_string());
+    if host.contains(':') {
+        host
+    } else {
+        format!("{host}:443")
+    }
+}
+
+impl program::Program for Claude {
+    fn name(&self) -> &str {
+        NAME
+    }
+
+    fn naming(&self) -> Naming {
+        Naming::Engine
+    }
+
+    fn forks_at_earlier_round(&self) -> bool {
+        true
+    }
+
+    fn round(&self, round: &RoundStart) -> Start {
+        Start {
+            args: start::arguments(round),
+            stdin: start::stdin(round.message),
+        }
+    }
+
+    fn fork(&self, round: &RoundStart, begins: Option<&str>, first: &str, question: &str) -> Start {
+        let resumed = RoundStart {
+            begin: Begin::Resume,
+            ..round.clone()
+        };
+        Start {
+            args: start::forked(start::arguments(&resumed), begins),
+            stdin: start::fork_stdin(first, question),
+        }
+    }
+
+    fn ping(&self, round: &RoundStart) -> Start {
+        Start {
+            args: start::refusing(start::arguments(round)),
+            stdin: start::stdin(round.message),
+        }
+    }
+
+    fn check(&self, check: &CheckStart) -> Start {
+        start::check(check)
+    }
+
+    fn reader(&self) -> Box<dyn Reader> {
+        Box::new(read::Read::default())
+    }
+
+    fn last_message(&self, stream: &[u8]) -> Option<String> {
+        read::last_message(stream)
+    }
+
+    fn ending(&self, line: &[u8]) -> Ending {
+        shown::ending(line)
+    }
+
+    fn shown(&self, result: &[u8]) -> Result<Shown, String> {
+        shown::shown(result)
+    }
+
+    fn done(&self, line: &[u8]) -> Vec<Done> {
+        shown::done(line)
+    }
+
+    fn refuses(&self, begin: Begin, said: &str) -> bool {
+        read::refuses(begin, said)
+    }
+
+    fn words(&self, report: &str) -> Option<Failure> {
+        failure::words(report)
+    }
+
+    fn gave_up(&self, report: &str, fields: &Fields) -> bool {
+        failure::gave_up(report, fields)
+    }
+
+    fn resets_at(&self, report: &str, now: u64, offset: &dyn Fn(Option<&str>) -> Option<i64>) -> Option<u64> {
+        failure::resets_at(report, now, offset)
+    }
+
+    fn words_given(&self, context: &str) -> String {
+        start::words_given(context)
+    }
+
+    fn words_of(&self, given: &str) -> Option<String> {
+        start::words_of(given)
+    }
+
+    fn variables(&self) -> Vec<(String, String)> {
+        start::environment()
+    }
+
+    fn directory(&self) -> Option<&str> {
+        Some(account::VARIABLE)
+    }
+
+    fn token(&self) -> &str {
+        account::TOKEN
+    }
+
+    fn owns(&self, variable: &str) -> bool {
+        start::PROGRAM.iter().any(|prefix| variable.starts_with(prefix))
+    }
+
+    fn credential(&self, variable: &str) -> bool {
+        account::ABOVE_TOKEN.contains(&variable)
+    }
+
+    fn directory_faults(&self, directory: &Path) -> Vec<String> {
+        account::settings_file_faults(directory)
+    }
+
+    fn making_token(&self, command: &str) -> String {
+        format!("{command} {}", account::MAKE_TOKEN)
+    }
+
+    fn token_life_ms(&self) -> u64 {
+        account::LIFE_MS
+    }
+
+    fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String {
+        host(env("ANTHROPIC_BASE_URL").as_deref())
+    }
+
+    fn knows_model(&self, model: &str) -> bool {
+        knows_model(model)
+    }
+
+    fn model_of<'a>(&self, name: &'a str) -> &'a str {
+        name.split('[').next().unwrap_or(name)
+    }
+
+    fn cache_ms(&self) -> Option<u64> {
+        Some(CACHE_MS)
+    }
+
+    fn compact_range(&self) -> (u64, u64) {
+        COMPACT_RANGE
+    }
+
+    fn price_shape(&self) -> PriceShape {
+        PriceShape {
+            written_short: 1.25,
+            written_long: 2.0,
+            output: 5.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_network_is_looked_at_on_the_services_host() {
+        assert_eq!(host(None), "api.anthropic.com:443");
+        assert_eq!(host(Some("https://proxy.example:8443/v1")), "proxy.example:8443");
+        assert_eq!(host(Some("http://gateway.example")), "gateway.example:443");
+    }
+
+    #[test]
+    fn the_models_the_command_line_takes_are_known_and_others_are_not() {
+        for model in [
+            "opus",
+            "fable",
+            "claude-opus-5-5",
+            "claude-haiku-5-5[1m]",
+            "claude-3-5-sonnet-20241022",
+        ] {
+            assert!(knows_model(model), "{model}");
+        }
+        for model in [
+            "gpt-5",
+            "claude-opus",
+            "claude-poem-5",
+            "Opus",
+            "claude-opus-sonnet-5",
+            "",
+        ] {
+            assert!(!knows_model(model), "{model}");
+        }
+    }
+}

@@ -212,7 +212,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                         return ExitCode::FAILURE;
                     }
                 }
-                match carry::carry(*settings, data, *beside, &flows) {
+                match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
                     Ok((carriers, watches, declarations)) => {
                         // The page shows each project's declaration as the carriers read it, or why it is held.
                         if let Some(install) = install.as_mut() {
@@ -332,7 +332,7 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
     Ok(web::settings::Install {
         file,
         read: Box::new(|text| {
-            let settings = carry::Settings::read(text)?;
+            let settings = carry::Settings::read(text, &crate::programs())?;
             settings.levels()?;
             serde_json::to_value(&settings).map_err(|e| e.to_string())
         }),
@@ -564,7 +564,10 @@ fn read(dirs: &[PathBuf], with: &With) -> Option<(Vec<Compiled>, Read)> {
     }
     let read = match with {
         With::Script(script) => read_script(script, &flows, compiled_all, &mut wrong).map(Read::Script),
-        With::Settings(settings) => match (carry::Settings::load(settings), beside(dirs, &flows)) {
+        With::Settings(settings) => match (
+            carry::Settings::load(settings, &crate::programs()),
+            beside(dirs, &flows),
+        ) {
             (Ok(settings), Ok(beside)) => {
                 // What the real acts need of a flow and of their words, checked once the flows compiled; what the
                 // system prompts of its lines are made of, its texts' settings with their values and its places
@@ -604,8 +607,8 @@ struct Start {
 }
 
 /// What keeps the real carriers from carrying out the flows, every fault at once: what the acts need of a flow and of
-/// their words beside the flows; what every agent is refused whatever its project, beside the flows, and the program
-/// the installation names ([`carry::permissions::faults`]), and the variables the installation keeps for the agents
+/// their words beside the flows; what every agent is refused whatever its project, beside the flows, and the command of
+/// each program the installation names ([`carry::permissions::faults`]), and the variables the installation keeps for the agents
 /// where the flows give them ([`carry::cli::kept_faults`]), the same for every project and said once; what the texts
 /// sent to the agents name and hold where it is the flows', the same for every project; and two projects in one
 /// repository, each said with the projects' keys. Of each project, what is wrong with its declaration on its main, with the files it names, its heavy
@@ -617,12 +620,15 @@ fn start(settings: &carry::Settings, beside: &flow::agents::Agents, flows: &[Com
         .collect();
     let words = carry::word_faults(&beside.acts.check).into_iter();
     faults.extend(words.map(|fault| format!("{}/{fault}", beside.root.display())));
-    faults.extend(carry::permissions::faults(beside, &settings.agents.command));
+    let commands: Vec<(String, String)> = (settings.agents.programs.iter())
+        .map(|(name, program)| (name.clone(), program.command.clone()))
+        .collect();
+    faults.extend(carry::permissions::faults(beside, &commands));
     faults.extend(carry::cli::kept_faults(
         &settings.agents.env,
         &beside.refused.environment,
     ));
-    let (declared, wrong) = carry::projects::declared(settings, beside, flows);
+    let (declared, wrong) = carry::projects::declared(settings, &crate::programs(), beside, flows);
     faults.extend(wrong);
     let held = (declared.iter())
         .filter_map(|(name, declared)| {
@@ -806,7 +812,7 @@ mod tests {
     /// The sample's settings, on a repository of their own whose main holds the files its declaration names, and the
     /// declaration at its root.
     fn settings(dir: &Path) -> carry::Settings {
-        let mut settings = carry::Settings::read(SAMPLE).expect("it reads");
+        let mut settings = carry::Settings::read(SAMPLE, &crate::programs()).expect("it reads");
         let repo = dir.join("repo");
         repository(&repo, Some(&declaration()));
         settings.projects.get_mut("example").expect("the sample's project").repo = repo;
@@ -822,7 +828,7 @@ mod tests {
                  repository = \"owner/{name}\"\n\n[github_app]\napp_id = 1\ninstallation_id = 2\n\
                  private_key = \"/the/app.private-key.pem\"\n"
             );
-            carry::Settings::read(&format!("{SAMPLE}{table}"))
+            carry::Settings::read(&format!("{SAMPLE}{table}"), &crate::programs())
                 .expect("it reads")
                 .projects[name]
                 .clone()
@@ -961,7 +967,7 @@ mod tests {
     #[test]
     fn the_engine_starts_with_its_only_project_held_and_says_why() {
         let dir = tempfile::tempdir().expect("a directory");
-        let mut settings = carry::Settings::read(SAMPLE).expect("it reads");
+        let mut settings = carry::Settings::read(SAMPLE, &crate::programs()).expect("it reads");
         let repo = dir.path().join("repo");
         repository(&repo, None);
         settings.projects.get_mut("example").expect("the sample's project").repo = repo;
@@ -1085,11 +1091,11 @@ mod tests {
         // The program the installation names is refused as an entry is, so that one holding a `*` would refuse more than
         // it names: the start is kept from going on, and says the setting.
         let mut starred = settings.clone();
-        starred.agents.command = "co*dex".to_string();
+        (starred.agents.programs.get_mut("claude").expect("the sample's program")).command = "co*dex".to_string();
         let started = start(&starred, &beside, &compiled);
         assert_eq!(started.faults.len(), 1, "{:?}", started.faults);
         assert!(
-            started.faults[0].starts_with("agents.command: "),
+            started.faults[0].starts_with("agents.programs.claude.command: "),
             "{:?}",
             started.faults
         );
@@ -1127,7 +1133,7 @@ mod tests {
     #[test]
     fn the_page_reads_the_settings_as_the_engine_reads_them() {
         let sample = include_str!("../../carry/install.sample.toml");
-        let settings = carry::Settings::read(sample).expect("the sample reads");
+        let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
         let install = installed(PathBuf::from("install.toml"), &settings).expect("it is made");
         assert_eq!((install.read)(sample), Ok(install.running.clone()));
         assert_eq!(install.running["agents"]["slots"], 2);
@@ -1156,7 +1162,7 @@ mod tests {
             sample.contains("\nsubagents = {}"),
             "the sample's table of subagents is written in part"
         );
-        let settings = carry::Settings::read(&sample).expect("it reads");
+        let settings = carry::Settings::read(&sample, &crate::programs()).expect("it reads");
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, &sample).unwrap();

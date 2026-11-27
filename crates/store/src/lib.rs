@@ -68,7 +68,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 38;
+pub const SCHEMA_VERSION: u32 = 39;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -202,6 +202,9 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../../db/migrations/202611261700-keep-the-main-dependency-of-each-item.sql"),
         then: Some(mains::mark),
     },
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611261800-keep-the-program-of-each-try-and-the-session-it-said.sql"
+    )),
 ];
 
 // The migrations bring a database of every earlier version to this one.

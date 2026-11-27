@@ -40,6 +40,21 @@ pub struct Ran {
     pub on: RanOn,
 }
 
+/// The program of a try of an agent's round said the session it ran in, by the program's own id: a program that names
+/// the sessions it begins says so, and the line's next round goes on in the session under that id ([`said_id`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaidSession {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    pub run: RunId,
+    /// The round's number in its run, the first being one.
+    pub round: usize,
+    /// The try's number in its round, the first being one, as [`Ran`] numbers it.
+    pub attempt: usize,
+    /// The session's id, as the program said it.
+    pub id: String,
+}
+
 /// A program the engine ran for the work ended by itself and left processes running in its process group, which its
 /// carrier stopped before it gave the program's end (decision `what-a-program-leaves-is-stopped`): which program, and
 /// how many it stopped. No one read what they would have printed, and what they took is counted nowhere else.
@@ -70,11 +85,14 @@ pub enum Left {
     Fork { run: RunId, round: usize },
 }
 
-/// What a try of an agent's round ran on, as its carrier chose it as the try began: the level, the model of that
-/// level, the reasoning effort, the directory of the program's settings and sessions it ran with, and the account it
-/// made its calls under.
+/// What a try of an agent's round ran on, as its carrier chose it as the try began: the agents' program, the level, the
+/// model of that level, the reasoning effort, the directory of the program's settings and sessions it ran with, and the
+/// account it made its calls under.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RanOn {
+    /// The agents' program, by the name the engine's binary registers it under; a try recorded before tries recorded
+    /// their program ran on the one that ran every try then, which its store records it as.
+    pub program: String,
     pub level: String,
     pub model: String,
     /// None where the cell sets none, and the program ran at its own.
@@ -213,6 +231,14 @@ pub fn of_round(work: &Work, line: &str, on_line: impl Fn(RunId) -> bool, run: R
     (session, !went_on)
 }
 
+/// The id the program of the line's session of this number said it by, as the latest try of a round of the line in that
+/// session that said one recorded it; none where none said one. `on_line` says whether a run is of the line.
+pub fn said_id<'a>(work: &'a Work, line: &str, on_line: impl Fn(RunId) -> bool, session: u32) -> Option<&'a str> {
+    (work.said_sessions.iter().rev())
+        .find(|said| on_line(said.run) && number_at(work, line, start(work, said.run, said.round)) == session)
+        .map(|said| said.id.as_str())
+}
+
 /// What the line's session of this number was begun on: what the first try of its first round recorded ran on; none
 /// where none of its rounds recorded it.
 pub fn began_on<'a>(work: &'a Work, line: &str, on_line: impl Fn(RunId) -> bool, session: u32) -> Option<&'a RanOn> {
@@ -270,6 +296,7 @@ mod tests {
             round,
             attempt: 1,
             on: RanOn {
+                program: "claude".to_string(),
                 level: "1".to_string(),
                 model: "a".to_string(),
                 effort: None,
@@ -376,6 +403,7 @@ mod tests {
         let limit = Why::Limit { context: 9, limit: 5 };
         let mut w = work(&[(1, 10), (4, 10), (7, 10)], &[(3, limit)]);
         let on = |model: &str| RanOn {
+            program: "claude".to_string(),
             level: "1".to_string(),
             model: model.to_string(),
             effort: None,

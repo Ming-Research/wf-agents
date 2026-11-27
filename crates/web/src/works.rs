@@ -4880,6 +4880,7 @@ pub(crate) mod tests {
             round: 1,
             attempt: 1,
             on: RanOn {
+                program: "claude".to_string(),
                 level: "2".to_string(),
                 model: "a-model".to_string(),
                 effort: None,

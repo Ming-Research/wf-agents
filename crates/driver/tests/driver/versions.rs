@@ -255,6 +255,7 @@ fn handing_renumbered() -> Compiled {
 fn measured(h: &mut H, work: WorkNumber, blocks: &[(&str, Option<&str>)]) {
     let (run, ..) = h.round(work);
     let on = engine::RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: "opus".to_string(),
         effort: None,

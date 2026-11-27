@@ -1,13 +1,13 @@
 //! What is kept of each round of an agent in the data directory, where it is and how it is read back for the page.
 //!
-//! Each try of a round keeps the message it was told and what the command line printed, in `rounds/<work>` in the
-//! data directory: `<run>-<round>.message.md` and `.stream.jsonl` for its first try, `.message.2.md` and
-//! `.stream.2.jsonl` for the next, and so on. A try told what an earlier try of its round was told keeps its message
-//! as a second name of that try's file, read as any is; a message file is therefore never written over, which would
-//! change the other try's too. The result is the stream's last line but for the command line's own
-//! `system` lines, such as a `task_summary`, once it printed one. A try kept before the command line was run with a
-//! stream kept its result alone, in `.result.json` (`.result.2.json` for the next try, and so on), which is read for
-//! it. Other files there are not read here. What a try ran on is in the work's records, not here; a try kept before
+//! Each try of a round keeps the message it was told and what its program printed, in `rounds/<work>` in the data
+//! directory: `<run>-<round>.message.md` and `.stream.jsonl` for its first try, `.message.2.md` and `.stream.2.jsonl`
+//! for the next, and so on. A try told what an earlier try of its round was told keeps its message as a second name of
+//! that try's file, read as any is; a message file is therefore never written over, which would change the other try's
+//! too. The result is the stream's last line but for the lines of the program's own that may follow it, once it printed
+//! one, each line read by the program the try ran with, as the try kept what it ran on ([`program::Program::ending`],
+//! [`program::Program::shown`]). A try kept before the command line was run with a stream kept its result alone, in
+//! `.result.json` (`.result.2.json` for the next try, and so on), which is read for it. Other files there are not read here. What a try ran on is in the work's records, not here; a try kept before
 //! tries were recorded kept it here, in `.ran.json` (`.ran.2.json` for the next try, and so on), which is read for it.
 //! Read back, a try is what it was told, and of what it printed only what the page shows: the agent's closing words
 //! where they are not the structured return itself, the structured return, how many turns it took, how long, by
@@ -21,14 +21,15 @@
 //! its bound is not read and said to be so, and once a round's tries come to its bound, the later ones are counted and
 //! left out.
 
-use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+
 use decide::RunId;
 use flow::agents::{ProgramWords, fill};
+use program::{Done, Ending, Program, Registry, Shown};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use service::{Back, Doing, Doings, Mark, Returned, Told, Try};
 use store::WorkNumber;
 use work::RanOn;
@@ -95,7 +96,8 @@ fn ran_at(base: &Path, n: usize) -> PathBuf {
     }
 }
 
-/// What a try ran on, as a try kept before tries were recorded kept it, with no account.
+/// What a try ran on, as a try kept before tries were recorded kept it, with no account: on the program that ran every
+/// try then.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RanOnFile {
@@ -104,12 +106,22 @@ struct RanOnFile {
     effort: Option<String>,
 }
 
+/// The program the try of this number of a round ran with, as what it entered names it ([`entered_at`]), of those
+/// registered; the one that ran every try kept before tries kept their program, where it names none, its file cannot be
+/// read, or the program it names is no longer registered, as no other reads its stream.
+pub(crate) fn program_of_try(base: &Path, n: usize, programs: &Registry) -> Arc<dyn Program> {
+    let named = (std::fs::read(entered_at(base, n)).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|entered| entered["on"]["program"].as_str().map(str::to_string));
+    (named.and_then(|name| programs.get(&name).cloned())).unwrap_or_else(|| programs.earlier().clone())
+}
+
 /// The longest file of what a try ran on that is read, in bytes: one longer was never written.
 const RAN_BOUND: u64 = 4096;
 
 /// What the try whose file this is ran on; none where it kept no such file, or one that is not what a try ran on,
 /// which the page then shows as it shows a try that kept nothing of it. Where the file cannot be read at all, why.
-fn ran(path: &Path) -> Result<Option<RanOn>, String> {
+fn ran(path: &Path, earlier: &str) -> Result<Option<RanOn>, String> {
     match length(path).map_err(|e| e.to_string())? {
         None => Ok(None),
         Some(long) if long > RAN_BOUND => Ok(None),
@@ -117,6 +129,7 @@ fn ran(path: &Path) -> Result<Option<RanOn>, String> {
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             let file = serde_json::from_slice::<RanOnFile>(&bytes).ok();
             Ok(file.map(|file| RanOn {
+                program: earlier.to_string(),
                 level: file.level,
                 model: file.model,
                 effort: file.effort,
@@ -128,18 +141,26 @@ fn ran(path: &Path) -> Result<Option<RanOn>, String> {
 }
 
 /// What the round of this number of the run of the work, kept in the data directory, was told and what came back of
-/// it, each try in order; no try where it kept nothing. A file that cannot be read is named from the data directory.
+/// it, each try in order, read by the program it ran with of those registered; no try where it kept nothing. A file
+/// that cannot be read is named from the data directory.
 pub(crate) fn told(
     data: &Path,
     work: WorkNumber,
     run: RunId,
     number: usize,
     words: &ProgramWords,
+    programs: &Registry,
 ) -> Result<Told, String> {
-    told_within(data, &base(data, work, run, number), &BOUNDS, words)
+    told_within(data, &base(data, work, run, number), &BOUNDS, words, programs)
 }
 
-fn told_within(data: &Path, base: &Path, bounds: &Bounds, words: &ProgramWords) -> Result<Told, String> {
+fn told_within(
+    data: &Path,
+    base: &Path,
+    bounds: &Bounds,
+    words: &ProgramWords,
+    programs: &Registry,
+) -> Result<Told, String> {
     let named = |path: &Path| path.strip_prefix(data).unwrap_or(path).display().to_string();
     let mut told = Told::default();
     let mut read_so_far = 0;
@@ -154,12 +175,12 @@ fn told_within(data: &Path, base: &Path, bounds: &Bounds, words: &ProgramWords) 
         }
         let shown = read_up_to(&message, bounds.message).map_err(|e| format!("{}: {e}", named(&message)))?;
         let message = text_of(&shown, whole > bounds.message);
+        let program = program_of_try(base, n, programs);
         let stream = stream_at(base, n);
         let streamed = length(&stream).map_err(|e| format!("{}: {e}", named(&stream)))?;
         let back = match streamed {
-            Some(long) => {
-                result_of_stream(&stream, long, bounds.result, words).map_err(|e| format!("{}: {e}", named(&stream)))?
-            }
+            Some(long) => result_of_stream(program.as_ref(), &stream, long, bounds.result, words)
+                .map_err(|e| format!("{}: {e}", named(&stream)))?,
             None => match length(&result).map_err(|e| format!("{}: {e}", named(&result)))? {
                 None | Some(0) => Back::Nothing,
                 Some(long) if long > bounds.result => Back::Unreadable(fill(
@@ -168,13 +189,13 @@ fn told_within(data: &Path, base: &Path, bounds: &Bounds, words: &ProgramWords) 
                 )),
                 Some(_) => {
                     let printed = std::fs::read(&result).map_err(|e| format!("{}: {e}", named(&result)))?;
-                    back(&printed, words)
+                    back(program.as_ref(), &printed, words)
                 }
             },
         };
         read_so_far += message.len() as u64 + size(&back);
         let on = ran_at(base, n);
-        let ran = ran(&on).map_err(|e| format!("{}: {e}", named(&on)))?;
+        let ran = ran(&on, programs.earlier().name()).map_err(|e| format!("{}: {e}", named(&on)))?;
         told.tries.push(Try {
             message,
             cut: (whole > bounds.message).then_some(whole),
@@ -185,10 +206,16 @@ fn told_within(data: &Path, base: &Path, bounds: &Bounds, words: &ProgramWords) 
     Ok(told)
 }
 
-/// What came back, read from a stream this long: its result, the last line of it but for the command line's own
-/// `system` lines, which may follow the result. No more than `bound` bytes are read, from its end. A stream whose last
-/// line but for those is no result, as one under way or stopped, gave nothing back yet.
-fn result_of_stream(path: &Path, long: u64, bound: u64, words: &ProgramWords) -> std::io::Result<Back> {
+/// What came back, read from a stream of the program this long: its result, the last line of it but for the program's
+/// own lines that may follow the result. No more than `bound` bytes are read, from its end. A stream whose last line
+/// but for those is no result, as one under way or stopped, gave nothing back yet.
+fn result_of_stream(
+    program: &dyn Program,
+    path: &Path,
+    long: u64,
+    bound: u64,
+    words: &ProgramWords,
+) -> std::io::Result<Back> {
     let mut file = std::fs::File::open(path)?;
     // One byte more than the bound, so that the newline before a line of the bound's length is read.
     let from = long.saturating_sub(bound + 1);
@@ -204,13 +231,10 @@ fn result_of_stream(path: &Path, long: u64, bound: u64, words: &ProgramWords) ->
                 &[("most", &bound.to_string())],
             )));
         }
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else {
-            return Ok(Back::Nothing);
-        };
-        match value["type"].as_str() {
-            Some("result") => return Ok(back(line, words)),
-            Some("system") => continue,
-            _ => return Ok(Back::Nothing),
+        match program.ending(line) {
+            Ending::Result => return Ok(back(program, line, words)),
+            Ending::After => continue,
+            Ending::Other => return Ok(Back::Nothing),
         }
     }
     Ok(Back::Nothing)
@@ -251,60 +275,34 @@ fn size(back: &Back) -> u64 {
     }
 }
 
-/// What the command line printed, as much of it as the page is given.
-#[derive(Deserialize)]
-struct Printed {
-    #[serde(default)]
-    is_error: bool,
-    subtype: Option<String>,
-    result: Option<String>,
-    structured_output: Option<serde_json::Value>,
-    num_turns: Option<u64>,
-    duration_ms: Option<u64>,
-    #[serde(rename = "modelUsage", default)]
-    model_usage: BTreeMap<String, IgnoredAny>,
-    #[serde(default)]
-    usage: Option<PrintedUsage>,
-}
-
-/// Of the tokens the command line printed, what the records do not keep apart.
-#[derive(Deserialize)]
-struct PrintedUsage {
-    cache_creation_input_tokens: Option<u64>,
-}
-
-/// What came back, read from what the command line printed: what it returned, or that it failed and why; or why it
-/// could not be read.
-fn back(printed: &[u8], words: &ProgramWords) -> Back {
-    let printed: Printed = match serde_json::from_slice(printed) {
-        Ok(printed) => printed,
-        Err(e) => return Back::Unreadable(fill(&words.not_a_result, &[("why", &e.to_string())])),
-    };
-    let subtype = printed.subtype.filter(|s| s != "success");
-    if printed.is_error || subtype.as_deref().is_some_and(|s| s.starts_with("error")) {
-        let result = printed.result.filter(|r| !r.trim().is_empty());
-        let why: Vec<String> = subtype.into_iter().chain(result).collect();
-        return Back::Failed(match why.is_empty() {
-            true => words.no_reason.clone(),
-            false => why.join(": "),
-        });
+/// What came back, read from what the program printed: what it returned, or that it failed and why; or why it could
+/// not be read.
+fn back(program: &dyn Program, printed: &[u8], words: &ProgramWords) -> Back {
+    match program.shown(printed) {
+        Err(why) => Back::Unreadable(fill(&words.not_a_result, &[("why", &why)])),
+        Ok(Shown::Failed(why)) => Back::Failed(why.unwrap_or_else(|| words.no_reason.clone())),
+        Ok(Shown::Returned {
+            text,
+            structured,
+            turns,
+            duration_ms,
+            models,
+            written,
+        }) => {
+            let structured = match structured.map(|value| serde_json::to_string_pretty(&value)).transpose() {
+                Ok(structured) => structured,
+                Err(e) => return Back::Unreadable(e.to_string()),
+            };
+            Back::Returned(Returned {
+                text,
+                structured,
+                turns,
+                duration_ms,
+                models,
+                cache_creation_input_tokens: written,
+            })
+        }
     }
-    let structured = printed.structured_output.filter(|value| !value.is_null());
-    // The closing words of a round that returned in its form are the structured return itself, written compactly.
-    let same = |text: &String| serde_json::from_str::<serde_json::Value>(text).ok() == structured;
-    let text = printed.result.filter(|text| structured.is_none() || !same(text));
-    let structured = match structured.map(|value| serde_json::to_string_pretty(&value)).transpose() {
-        Ok(structured) => structured,
-        Err(e) => return Back::Unreadable(e.to_string()),
-    };
-    Back::Returned(Returned {
-        text,
-        structured,
-        turns: printed.num_turns,
-        duration_ms: printed.duration_ms,
-        models: printed.model_usage.into_keys().collect(),
-        cache_creation_input_tokens: printed.usage.and_then(|usage| usage.cache_creation_input_tokens),
-    })
 }
 
 /// What the agent of the round of this number of the run of the work did from the mark on, as the stream of each of
@@ -313,7 +311,14 @@ fn back(printed: &[u8], words: &ProgramWords) -> Back {
 /// being left for a later read; once a later try has begun, the try before it has ended, and the read goes on into the
 /// later one. Nothing is given where no try of the round was kept, or its stream says nothing yet. A file that cannot
 /// be read is named from the data directory.
-pub(crate) fn doing(data: &Path, work: WorkNumber, run: RunId, number: usize, from: Mark) -> Result<Doings, String> {
+pub(crate) fn doing(
+    data: &Path,
+    work: WorkNumber,
+    run: RunId,
+    number: usize,
+    from: Mark,
+    programs: &Registry,
+) -> Result<Doings, String> {
     let base = base(data, work, run, number);
     let named = |path: &Path| path.strip_prefix(data).unwrap_or(path).display().to_string();
     let kept = |path: &Path| length(path).map_err(|e| format!("{}: {e}", named(path)));
@@ -328,7 +333,9 @@ pub(crate) fn doing(data: &Path, work: WorkNumber, run: RunId, number: usize, fr
         let later = kept(&at(&base, attempt + 1).0)?.is_some();
         let stream = stream_at(&base, attempt);
         if kept(&stream)?.is_some() {
-            let (things, upto) = done_from(&stream, read, later).map_err(|e| format!("{}: {e}", named(&stream)))?;
+            let program = program_of_try(&base, attempt, programs);
+            let (things, upto) =
+                done_from(program.as_ref(), &stream, read, later).map_err(|e| format!("{}: {e}", named(&stream)))?;
             doings.done.extend(things.into_iter().map(|thing| (attempt, thing)));
             doings.next.at = upto;
         }
@@ -345,7 +352,7 @@ pub(crate) fn doing(data: &Path, work: WorkNumber, run: RunId, number: usize, fr
 
 /// What the lines of the stream from the byte `from` on say the agent did, and how far they were read: to the end of
 /// the last whole line, or, where `ended`, as its try has, to the end of the file.
-fn done_from(path: &Path, from: u64, ended: bool) -> std::io::Result<(Vec<Doing>, u64)> {
+fn done_from(program: &dyn Program, path: &Path, from: u64, ended: bool) -> std::io::Result<(Vec<Doing>, u64)> {
     let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
     file.seek(SeekFrom::Start(from))?;
     let (mut done, mut upto, mut line) = (Vec::new(), from, Vec::new());
@@ -355,52 +362,25 @@ fn done_from(path: &Path, from: u64, ended: bool) -> std::io::Result<(Vec<Doing>
         if read == 0 || (line.last() != Some(&b'\n') && !ended) {
             break;
         }
-        done.extend(things_done(&line));
+        done.extend(things_done(program, &line));
         upto += read as u64;
     }
     Ok((done, upto))
 }
 
-/// How much of the start of a line is looked at for its type, in bytes: the program writes the type first.
-const TYPE_AT: usize = 64;
-
-/// The type of a line of what a tool or the owner gave the agent, as the program writes it.
-const GIVEN: &[u8] = br#""type":"user""#;
-
-/// What a line of the command line's stream says the agent did: each tool it used, with what its input names, and
-/// what it said; or that its session was compacted. Anything else says nothing. A line that begins as what a tool or
-/// the owner gave the agent, as a tool's long result, is not read further.
-fn things_done(line: &[u8]) -> Vec<Doing> {
-    let start = &line[..line.len().min(TYPE_AT)];
-    if start.windows(GIVEN.len()).any(|w| w == GIVEN) {
-        return Vec::new();
-    }
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else {
-        return Vec::new();
-    };
-    match value["type"].as_str() {
-        Some("assistant") => (value["message"]["content"].as_array().into_iter().flatten())
-            .filter_map(|content| match content["type"].as_str()? {
-                "tool_use" => Some(Doing::Tool {
-                    name: content["name"].as_str().unwrap_or_default().to_string(),
-                    on: subject(&content["input"]).map(one_line),
-                }),
-                "text" => (content["text"].as_str())
-                    .filter(|text| !text.trim().is_empty())
-                    .map(|text| Doing::Said(one_line(text))),
-                _ => None,
-            })
-            .collect(),
-        Some("system") if value["subtype"] == "compact_boundary" => vec![Doing::Compacting],
-        _ => Vec::new(),
-    }
-}
-
-/// What a tool's input says it is used on: the first of the keys that name it that the input has.
-fn subject(input: &serde_json::Value) -> Option<&str> {
-    ["command", "file_path", "path", "pattern", "description", "url", "query"]
-        .iter()
-        .find_map(|key| input[*key].as_str())
+/// What a line of the program's stream says the agent did, as the program reads it ([`program::Program::done`]), each
+/// said on one line.
+fn things_done(program: &dyn Program, line: &[u8]) -> Vec<Doing> {
+    (program.done(line).into_iter())
+        .map(|done| match done {
+            Done::Tool { name, on } => Doing::Tool {
+                name,
+                on: on.as_deref().map(one_line),
+            },
+            Done::Said(text) => Doing::Said(one_line(&text)),
+            Done::Compacting => Doing::Compacting,
+        })
+        .collect()
 }
 
 /// The longest a thing done is said, in characters: the start of a longer one is said.
@@ -418,6 +398,11 @@ fn one_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The programs the engine's binary registers: Claude's command line, which ran every try these tests keep.
+    fn programs() -> Registry {
+        Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program")
+    }
 
     /// A result the command line printed, with what is not for the page beside what is: its closing words are its
     /// structured return.
@@ -451,7 +436,7 @@ mod tests {
     }
 
     fn told_at(dir: &tempfile::TempDir) -> Told {
-        told(dir.path(), WorkNumber(3), RunId(7), 2, &program()).unwrap()
+        told(dir.path(), WorkNumber(3), RunId(7), 2, &program(), &programs()).unwrap()
     }
 
     /// What came back of [`RESULT`]: its structured return pretty-printed, its closing words, which are the same,
@@ -536,7 +521,7 @@ mod tests {
 
     /// What the round kept in the directory did from the mark on.
     fn doing_from(dir: &tempfile::TempDir, from: Mark) -> Doings {
-        doing(dir.path(), WorkNumber(3), RunId(7), 2, from).unwrap()
+        doing(dir.path(), WorkNumber(3), RunId(7), 2, from, &programs()).unwrap()
     }
 
     fn mark(attempt: usize, at: usize) -> Mark {
@@ -668,7 +653,7 @@ mod tests {
         std::fs::write(at(&base, 2).0, "Second.").unwrap();
         let short = format!("{}\n{{\"type\":\"result\",\"result\":\"ok\"}}\n", "x".repeat(100));
         std::fs::write(stream_at(&base, 2), short).unwrap();
-        let told = told_within(dir.path(), &base, &bounds, &program()).unwrap();
+        let told = told_within(dir.path(), &base, &bounds, &program(), &programs()).unwrap();
         let unread = fill(&program().lines_too_long, &[("most", "40")]);
         let ok = Back::Returned(Returned {
             text: Some("ok".to_string()),
@@ -715,6 +700,7 @@ mod tests {
         std::fs::write(ran_at(&base, 2), r#"{"level": "3", "mo"#).unwrap();
         let ran: Vec<Option<RanOn>> = told_at(&dir).tries.into_iter().map(|t| t.ran).collect();
         let first = RanOn {
+            program: "claude".to_string(),
             level: "2".to_string(),
             model: "claude-sonnet-5-5".to_string(),
             effort: None,
@@ -788,7 +774,7 @@ mod tests {
         let (dir, base) = kept();
         // A directory where the message is: it is there, and cannot be read as a file.
         std::fs::create_dir(at(&base, 1).0).unwrap();
-        let why = told(dir.path(), WorkNumber(3), RunId(7), 2, &program()).unwrap_err();
+        let why = told(dir.path(), WorkNumber(3), RunId(7), 2, &program(), &programs()).unwrap_err();
         assert!(why.starts_with("rounds/3/7-2.message.md: "), "{why}");
         assert!(!why.contains(&dir.path().display().to_string()), "{why}");
     }
@@ -806,7 +792,7 @@ mod tests {
         keep(&base, 2, "Again.", Some(r#"{"result":"ok"}"#));
         keep(&base, 3, "And more.", Some(r#"{"result":"ok"}"#));
         keep(&base, 4, "Once more.", None);
-        let told = told_within(dir.path(), &base, &bounds, &program()).unwrap();
+        let told = told_within(dir.path(), &base, &bounds, &program(), &programs()).unwrap();
         let ok = || {
             Back::Returned(Returned {
                 text: Some("ok".to_string()),

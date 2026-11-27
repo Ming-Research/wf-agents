@@ -21,6 +21,7 @@ fn policy() -> driver::Policy {
 /// What every agent's round runs on.
 fn on() -> RanOn {
     RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: "opus".to_string(),
         effort: None,

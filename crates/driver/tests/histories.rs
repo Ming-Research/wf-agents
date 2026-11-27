@@ -626,6 +626,7 @@ impl History {
                     .any(|c| c.id.as_str() == cell.as_str() && c.kind == flow::Kind::Agent);
                 if agent && self.warming {
                     let on = engine::RanOn {
+                        program: "claude".to_string(),
                         level: "1".to_string(),
                         model: MODEL.to_string(),
                         effort: None,

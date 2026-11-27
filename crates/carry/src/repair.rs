@@ -12,8 +12,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use decide::RunId;
+use program::{Program, Registry};
 use store::repair::{ForkCorrection, RoundCorrection, Rows};
 use store::{Store, WorkNumber};
 
@@ -63,9 +65,10 @@ struct Seen<'a> {
     cost: (u64, bool),
 }
 
-fn read(path: &Path) -> Option<Stream> {
+/// The stream kept at the path, read by the program it is of.
+fn read(path: &Path, program: &Arc<dyn Program>) -> Option<Stream> {
     let bytes = std::fs::read(path).ok()?;
-    let mut stream = Stream::default();
+    let mut stream = Stream::of(program);
     for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
         stream.line(line);
     }
@@ -82,7 +85,7 @@ fn dollars(micros: u64) -> String {
 }
 
 /// What the repair would change in the costs the store holds, from the streams kept in this data directory.
-pub fn costs(data: &Path, rows: &Rows) -> Report {
+pub fn costs(data: &Path, rows: &Rows, programs: &Registry) -> Report {
     let mut report = Report::default();
     let mut works: BTreeMap<u64, Vec<&store::repair::RoundCost>> = BTreeMap::new();
     for row in &rows.rounds {
@@ -94,7 +97,8 @@ pub fn costs(data: &Path, rows: &Rows) -> Report {
             .copied()
             .map(|row| {
                 let base = kept::base(data, WorkNumber(*work), RunId(row.run), row.round);
-                match read(&kept::stream_at(&base, row.attempt)) {
+                let program = kept::program_of_try(&base, row.attempt, programs);
+                match read(&kept::stream_at(&base, row.attempt), &program) {
                     Some(stream) => Seen {
                         row,
                         kept: true,
@@ -196,13 +200,15 @@ pub fn costs(data: &Path, rows: &Rows) -> Report {
             }
         }
     }
-    forks(data, rows, &mut report);
+    forks(data, rows, programs.earlier(), &mut report);
     report
 }
 
 /// The forks of each round, whose streams are kept as `<run>-<round>.fork.<n>.stream.jsonl`, the first being one, in
-/// the order the forks were recorded: kept as many as recorded, each costs what its results say it spent.
-fn forks(data: &Path, rows: &Rows, report: &mut Report) {
+/// the order the forks were recorded: kept as many as recorded, each costs what its results say it spent, read by the
+/// program that ran every fork kept before tries kept their program, `program`, as the forks whose costs are repaired
+/// were.
+fn forks(data: &Path, rows: &Rows, program: &Arc<dyn Program>, report: &mut Report) {
     let mut of_round: BTreeMap<(u64, u64, usize), Vec<&store::repair::ForkCost>> = BTreeMap::new();
     for fork in &rows.forks {
         of_round
@@ -230,7 +236,7 @@ fn forks(data: &Path, rows: &Rows, report: &mut Report) {
             continue;
         }
         for (fork, path) in recorded.iter().zip(&streams) {
-            let told = read(path).map(|stream| (stream.told(), stream.cost()));
+            let told = read(path, program).map(|stream| (stream.told(), stream.cost()));
             let Some((told, (usd, estimated))) = told else {
                 report.listed.push(format!("{name}: a fork's stream cannot be read"));
                 continue;
@@ -255,17 +261,18 @@ fn forks(data: &Path, rows: &Rows, report: &mut Report) {
 
 /// Repairs the costs the store holds from the streams kept in this data directory: takes a copy of the database,
 /// rewrites what the streams say, and says what it did, with how many rounds record a cost other than what their
-/// results say once it has. Writes nothing where the copy cannot be taken.
-pub fn repair(data: &Path, store: &mut Store, limit: usize) -> Result<Vec<String>, String> {
+/// results say once it has, each stream read by the program it is of, of those registered. Writes nothing where the
+/// copy cannot be taken.
+pub fn repair(data: &Path, store: &mut Store, limit: usize, programs: &Registry) -> Result<Vec<String>, String> {
     store
         .copy_before_repair()
         .map_err(|e| format!("the copy of the database before the repair could not be taken: {e:?}"))?;
     let rows = store.cost_rows().map_err(|e| format!("{e:?}"))?;
-    let report = costs(data, &rows);
+    let report = costs(data, &rows, programs);
     store
         .correct_costs(&report.rounds, &report.forks)
         .map_err(|e| format!("{e:?}"))?;
-    let after = costs(data, &store.cost_rows().map_err(|e| format!("{e:?}"))?);
+    let after = costs(data, &store.cost_rows().map_err(|e| format!("{e:?}"))?, programs);
     let mut said = report.said(limit);
     said.push(format!(
         "{} rounds that kept their results record a cost other than what those say.",
@@ -280,6 +287,11 @@ mod tests {
     use store::repair::{ForkCost, RoundCost};
 
     use super::*;
+
+    /// The programs the engine's binary registers: Claude's command line, which kept every stream these tests keep.
+    fn programs() -> Registry {
+        Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program")
+    }
 
     /// A stream the command line printed for a session's first round: its program's first line, two calls and their
     /// ends, and a result that says it spent $0.002614, the session $0.00261438 in all.
@@ -341,7 +353,7 @@ mod tests {
             rounds: vec![wrong, right],
             ..Rows::default()
         };
-        let report = costs(data.path(), &rows);
+        let report = costs(data.path(), &rows, &programs());
         assert_eq!(report.rounds, [(1, 11, 1, 183_200)]);
         assert_eq!(report.differing, 1, "only the wrong one differs");
         assert!(report.listed.is_empty(), "{:?}", report.listed);
@@ -350,7 +362,7 @@ mod tests {
             rounds: vec![round(11, 10, 183_200), round(12, 20, 2_614)],
             ..Rows::default()
         };
-        assert_eq!(costs(data.path(), &corrected).differing, 0);
+        assert_eq!(costs(data.path(), &corrected, &programs()).differing, 0);
     }
 
     // The round a restart cut off was priced at its calls, and the round after it was charged the rest of the session's
@@ -367,7 +379,7 @@ mod tests {
             rounds: vec![before, cut, after],
             ..Rows::default()
         };
-        let report = costs(data.path(), &rows);
+        let report = costs(data.path(), &rows, &programs());
         assert_eq!(report.rounds, [(1, 10, 1, 1_500_000)]);
         assert!(report.listed.is_empty(), "{:?}", report.listed);
     }
@@ -387,31 +399,31 @@ mod tests {
             pings: vec![(1, 25)],
             ..Rows::default()
         };
-        let report = costs(data.path(), &rows);
+        let report = costs(data.path(), &rows, &programs());
         assert!(report.rounds.is_empty(), "{:?}", report.rounds);
         assert_eq!(report.listed.len(), 1);
         assert!(report.listed[0].contains("ping"), "{:?}", report.listed);
         // A ping of another work does not count.
         rows.pings = vec![(2, 25)];
-        assert_eq!(costs(data.path(), &rows).rounds, [(1, 10, 1, 1_500_000)]);
+        assert_eq!(costs(data.path(), &rows, &programs()).rounds, [(1, 10, 1, 1_500_000)]);
         // A round of the work with no stream kept, made between them, may have spent in the session: the same.
         rows.pings.clear();
         rows.rounds.push(round(13, 25, 5));
-        let report = costs(data.path(), &rows);
+        let report = costs(data.path(), &rows, &programs());
         assert!(report.rounds.is_empty(), "{:?}", report.rounds);
         assert_eq!(report.listed.len(), 2, "{:?}", report.listed);
         rows.rounds.pop();
         // The first round of its session has no result before it.
         rows.pings.clear();
         rows.rounds.remove(0);
-        let report = costs(data.path(), &rows);
+        let report = costs(data.path(), &rows, &programs());
         assert_eq!((report.rounds.len(), report.listed.len()), (0, 1));
         // No stream is kept of it.
         let lone = Rows {
             rounds: vec![round(12, 40, 5)],
             ..Rows::default()
         };
-        assert!(costs(data.path(), &lone).listed[0].contains("no stream is kept"));
+        assert!(costs(data.path(), &lone, &programs()).listed[0].contains("no stream is kept"));
     }
 
     // A fork costs what the results of its two messages say they spent, found by the order the forks of a round were
@@ -442,13 +454,13 @@ mod tests {
             ..Rows::default()
         };
         // The fixture's result says $0.002614, twice.
-        let report = costs(data.path(), &rows);
+        let report = costs(data.path(), &rows, &programs());
         assert_eq!(report.forks, [(1, 12, 5_228)]);
         let more = Rows {
             forks: vec![fork, ForkCost { at: 13, ..fork }],
             ..rows
         };
-        let report = costs(data.path(), &more);
+        let report = costs(data.path(), &more, &programs());
         assert!(report.forks.is_empty());
         assert!(
             report.listed[0].contains("2 forks are recorded and 1 streams kept"),

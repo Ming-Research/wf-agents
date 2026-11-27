@@ -621,6 +621,7 @@ const ACCOUNT: &str = "work";
 /// What a round runs on where the agents' sessions are kept warm, under the account it was handed out with.
 fn ran_on(account: Option<String>) -> RanOn {
     RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: MODEL.to_string(),
         effort: None,

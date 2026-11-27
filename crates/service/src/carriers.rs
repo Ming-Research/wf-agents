@@ -1136,6 +1136,16 @@ impl Teller {
         });
     }
 
+    /// The program of the try of this number of the round said the session it runs in by this id, its own: said before
+    /// the round's end, so that the line's next round goes on in the session under it.
+    pub fn said_session(&self, attempt: usize, id: String) {
+        self.tell(Event::SaidSession {
+            run: self.run,
+            attempt,
+            id,
+        });
+    }
+
     /// The program of the try of this number of the round of this number ended by itself and left these many
     /// processes running in its group, which the carrier stopped: said before the round's end, so that it is in the
     /// records with the round.

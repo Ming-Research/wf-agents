@@ -160,6 +160,7 @@ async fn a_round_that_failed_is_given_with_its_cause() {
 /// What every agent's round runs on, in the history below.
 fn opus() -> work::RanOn {
     work::RanOn {
+        program: "claude".to_string(),
         level: "2".to_string(),
         model: "opus".to_string(),
         effort: None,

@@ -1,4 +1,5 @@
-//! The agents' rounds, run with the `claude` command line: each round one run of the program, in the work's worktree,
+//! The agents' rounds, run with the agents' program the installation names (crate `program`): each round one run of
+//! the program, in the work's worktree,
 //! in the session of the cell's line, told its message on its standard input, with the form of return of its line,
 //! made of the flow and the files beside the flows and so the same for every round of every cell of the line
 //! ([`flow::form`]), and the same system prompt for every round of a line ([`system`](crate::system)), made from the
@@ -17,8 +18,8 @@
 //! settings name, or whose project is held for its declaration, fails, saying so.
 //!
 //! A round fails, handing in nothing, where the worktree is not there, the program cannot be started, or its stream
-//! holds no return of the form: neither one the command line took, nor, where it gave up on the return, its last
-//! attempt at one, rebuilt from the stream (`cli::Stream`); a return the stream holds is read however the program
+//! holds no return of the form: neither one the program took, nor, where it gave up on the return, its last attempt at
+//! one, as its reader rebuilds it from the stream (`cli::Stream`); a return the stream holds is read however the program
 //! exited. The kind of its cause is told apart from what the program reported ([`failure`](crate::failure)): a
 //! program that cannot be started cannot run, a return not of the form could not be read, and a round that failed
 //! before its program ran failed for a cause no kind tells apart. It is not tried again here: the engine handles it as
@@ -134,7 +135,7 @@ use uuid::Uuid;
 use work::{Back, Fill, Measures, RanOn, Spent, Why, Work};
 
 use crate::catch_up::{self, CaughtUp};
-use crate::cli::{self, Begin, Calls, Compacted, InSession, Words};
+use crate::cli::{self, Calls, Compacted, InSession, Words};
 use crate::commit_lines::{self, Whose};
 use crate::guard::{Crossing, Guard};
 use crate::held::{Failing, Held, Stop};
@@ -142,6 +143,7 @@ use crate::permissions::{self, Permissions};
 use crate::process::{self, Ran};
 use crate::settings::{Project, Settings};
 use crate::{account, acts, branch, failure, git, kept, protected, returns, session, system, tests_only, tools};
+use program::{Begin, Program, Registry, RoundStart};
 
 /// What is written beside the flows, which every flow shares: the words the agents are sent, and the definitions the
 /// form of a return is made of.
@@ -158,6 +160,10 @@ pub struct Agents {
 
 struct Inner {
     settings: Settings,
+    /// The agents' programs the engine's binary registers, by which each try is read with the program it ran with.
+    programs: Registry,
+    /// The agents' program the installation names, which every round, fork and ping runs with.
+    in_use: Arc<dyn Program>,
     data: PathBuf,
     installation: Uuid,
     /// Each project's, by its name, for the rounds of the works of its items.
@@ -306,27 +312,37 @@ enum Carried {
     Came(Came, Spent),
     /// It failed, for this reason, of this kind of cause, with what its stream said of the service's errors, having
     /// taken this, as the result it printed says, or nothing where it printed none.
-    Failed(String, Failure, failure::Said, Spent),
+    Failed(String, Failure, program::Fields, Spent),
     Stopped,
 }
 
 impl Agents {
-    /// The agents of these settings, with this data directory, which is an absolute path, the installation's id, what
-    /// the rounds of each project's works are run with, by the project's name, and what keeps the tokens of the
-    /// accounts they run under.
+    /// The agents of these settings, run with the program they name of those the engine's binary registers, with this
+    /// data directory, which is an absolute path, the installation's id, what the rounds of each project's works are
+    /// run with, by the project's name, and what keeps the tokens of the accounts they run under.
     pub fn new(
         settings: Settings,
+        programs: Registry,
         data: PathBuf,
         installation: Uuid,
         projects: BTreeMap<String, Result<Of, String>>,
         tokens: Arc<dyn Tokens>,
     ) -> Self {
-        Self::with_clock(settings, data, installation, projects, tokens, Arc::new(SystemClock))
+        Self::with_clock(
+            settings,
+            programs,
+            data,
+            installation,
+            projects,
+            tokens,
+            Arc::new(SystemClock),
+        )
     }
 
     /// The agents as [`Agents::new`] gives them, reading the time by this clock.
     pub fn with_clock(
         settings: Settings,
+        programs: Registry,
         data: PathBuf,
         installation: Uuid,
         projects: BTreeMap<String, Result<Of, String>>,
@@ -336,9 +352,13 @@ impl Agents {
         // The words are beside the flows, the same for every project: those of any project that is carried. A held
         // project runs no program.
         let program = (projects.values().find_map(|of| of.as_ref().ok())).map(|of| of.beside.cost.program.clone());
+        // Settings that were read name a program the binary registers.
+        let in_use = (programs.get(&settings.agents.program).cloned()).unwrap_or_else(|| programs.earlier().clone());
         Agents {
             inner: Arc::new(Inner {
                 settings,
+                programs,
+                in_use,
                 data,
                 installation,
                 program: program.unwrap_or_default(),
@@ -451,7 +471,14 @@ impl Rounds for Agents {
     }
 
     fn told(&self, work: WorkNumber, run: RunId, round: usize) -> Result<Told, String> {
-        kept::told(&self.inner.data, work, run, round, &self.inner.program)
+        kept::told(
+            &self.inner.data,
+            work,
+            run,
+            round,
+            &self.inner.program,
+            &self.inner.programs,
+        )
     }
 
     fn system(&self, work: WorkNumber, line: &str, number: u32) -> Result<Option<String>, String> {
@@ -468,11 +495,11 @@ impl Rounds for Agents {
     }
 
     fn doing(&self, work: WorkNumber, run: RunId, round: usize, from: Mark) -> Result<Doings, String> {
-        kept::doing(&self.inner.data, work, run, round, from)
+        kept::doing(&self.inner.data, work, run, round, from, &self.inner.programs)
     }
 
     fn policy(&self) -> Option<Policy> {
-        let mut policy = self.inner.settings.policy();
+        let mut policy = self.inner.settings.policy(self.inner.in_use.as_ref());
         let inner = self.inner.clone();
         let changed = move |flow: &flow::Compiled, work, item: &store::Item, cell: &flow::CellSpec, session| {
             inner.changed(flow, work, item, cell, session)
@@ -511,9 +538,16 @@ impl Rounds for Agents {
 }
 
 impl Inner {
+    /// The command of each agents' program the settings name, every one of which an agent is refused.
+    fn commands(&self) -> Vec<String> {
+        (self.settings.agents.programs.values())
+            .map(|program| program.command.clone())
+            .collect()
+    }
+
     /// What the program is let run for a round of the cell, of the project.
     fn permissions(&self, of: &Of, cell: &flow::CellSpec, worktree: &Path) -> Permissions {
-        let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.settings.agents.command);
+        let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.commands());
         Permissions::of(
             cell.reads_only,
             &of.beside.allowed.may,
@@ -603,7 +637,7 @@ impl Inner {
                         return Ok(Carried::Failed(
                             why,
                             Failure::CannotRun,
-                            failure::Said::default(),
+                            program::Fields::default(),
                             Spent::default(),
                         ));
                     }
@@ -739,18 +773,24 @@ impl Inner {
                     keep_told(&base, n, &told_at, told).await?;
                     let (system, form) = begun_with()?;
                     let before = before_messages(&on, round.account.as_deref(), &system, &form);
-                    let command = self.command(
+                    let id = self.session_id(work, line, cli::on_line(flow, work, line), number, session);
+                    let start = self.in_use.round(&RoundStart {
+                        model: &on.model,
+                        effort: on.effort.as_deref(),
+                        system: &system,
+                        form: &form,
+                        permissions: &permissions,
+                        hooks: &cli::hooks(&compacted, &words),
+                        compact_at: self.settings.program().compact_at,
+                        session: id.as_deref(),
+                        begin,
+                        message: told,
+                    });
+                    let command = self.started(
+                        &start,
                         &dir,
                         of,
-                        &on,
-                        &system,
-                        &permissions,
-                        &form,
-                        &compacted,
-                        &words,
-                        (session, begin),
                         &token,
-                        false,
                         &commit_lines::environment(
                             &self.data,
                             &of.project.commits,
@@ -763,7 +803,7 @@ impl Inner {
                     // The stream is kept as it comes, so that what the agent is doing can be read while it does it; and
                     // the run guard judges each call as the stream tells it, halting the program at a signal past its
                     // lines.
-                    let mut kept = Keeping::to(&stream_at)?;
+                    let mut kept = Keeping::to(&stream_at, &self.in_use)?;
                     // A call the program reports no cost of is priced at what its earlier reports of the work's calls
                     // on the model tell.
                     kept.stream.learned = driver::prices::learned_all(&round.flow, &round.kept);
@@ -827,7 +867,7 @@ impl Inner {
                         };
                         // A program that cannot be started printed no result and never began: it is the command line
                         // failing to run, which holds every work, whatever its words say of why.
-                        let stdin = Some(cli::stdin(told));
+                        let stdin = Some(start.stdin);
                         process::streamed(command, stdin, Some(&group), stop, Some(halted), &mut each).await
                     };
                     // Each compaction of the try is a reopening of the session, told while the round is still under
@@ -840,6 +880,11 @@ impl Inner {
                     let priced = halted || (ended && kept.stream.estimated());
                     let measures = kept.measures(given, before, crossed.is_some(), priced);
                     tell_try(teller, line, n, compactions, measures);
+                    // The session the program said it runs in, by its own id, which a program that names its sessions
+                    // is gone on in under at the line's next round.
+                    if let Some(id) = kept.stream.session() {
+                        teller.said_session(n, id.to_string());
+                    }
                     // What the program left running in its group, stopped as it ended, is counted with the try, before
                     // its round ends.
                     if let Ok(Ran::Ended { left, .. }) = &ran
@@ -850,8 +895,8 @@ impl Inner {
                     let ran = match ran {
                         Ok(ran) => ran,
                         Err(why) => {
-                            let said = failure::Said::default();
-                            let kind = failure::of(&why, &said, None);
+                            let said = program::Fields::default();
+                            let kind = failure::of(&why, &said, None, self.in_use.as_ref());
                             return Ok(Carried::Failed(why, kind, said, Spent::default()));
                         }
                     };
@@ -919,10 +964,17 @@ impl Inner {
         // told by what the program's stream said of the service's errors, what it reported and what it took. A return
         // the stream holds is read however the program exited: the one the command line took, or the last attempt of
         // one it gave up on, after which it exits with an error.
-        let failed = |why: String, report: &str, said: failure::Said, spent: Option<Spent>| {
-            Ok(failed_round(why, report, said, spent, &*self.clock))
+        let failed = |why: String, report: &str, said: program::Fields, spent: Option<Spent>| {
+            Ok(failed_round(
+                why,
+                report,
+                said,
+                spent,
+                &*self.clock,
+                self.in_use.as_ref(),
+            ))
         };
-        let command = &self.settings.agents.command;
+        let command = &self.settings.program().command;
         let read = match (read, status) {
             (Ok(read), _) => read,
             (Err(no), Some(status)) if status.success() => {
@@ -1007,7 +1059,7 @@ impl Inner {
                             return Ok(Carried::Failed(
                                 why,
                                 Failure::Other,
-                                failure::Said::default(),
+                                program::Fields::default(),
                                 read.spent,
                             ));
                         }
@@ -1033,7 +1085,7 @@ impl Inner {
                             return Ok(Carried::Failed(
                                 why,
                                 Failure::Other,
-                                failure::Said::default(),
+                                program::Fields::default(),
                                 read.spent,
                             ));
                         }
@@ -1055,7 +1107,7 @@ impl Inner {
                             return Ok(Carried::Failed(
                                 why,
                                 Failure::Other,
-                                failure::Said::default(),
+                                program::Fields::default(),
                                 read.spent,
                             ));
                         }
@@ -1082,7 +1134,7 @@ impl Inner {
                             return Ok(Carried::Failed(
                                 why,
                                 Failure::Other,
-                                failure::Said::default(),
+                                program::Fields::default(),
                                 read.spent,
                             ));
                         }
@@ -1099,7 +1151,7 @@ impl Inner {
                             return Ok(Carried::Failed(
                                 why,
                                 Failure::Other,
-                                failure::Said::default(),
+                                program::Fields::default(),
                                 read.spent,
                             ));
                         }
@@ -1110,7 +1162,7 @@ impl Inner {
             Err(why) => Ok(Carried::Failed(
                 why,
                 Failure::Unread,
-                failure::Said::default(),
+                program::Fields::default(),
                 read.spent,
             )),
         }
@@ -1144,40 +1196,27 @@ impl Inner {
         }
     }
 
-    /// The program's command line for a round on what it runs on, with its line's system prompt, of a line with these
-    /// permissions, given the form of return of its flow, in the session, begun or gone on in, in the worktree, which
-    /// the program compacts at the installation's `sessions.compact_at`, given the program's directory and the token of
-    /// the account it runs under, the variables its project's declaration names and those every agent's program has
-    /// beside the flows ([`cli::environment`]); where `refusing` says so, with every use of a tool refused but the
-    /// return's ([`cli::refusing`]), as a keep-warm ping runs; and with `lines` added to its environment, which give
-    /// its git the hook that ends each commit with the item and the work ([`commit_lines::environment`]).
-    #[allow(clippy::too_many_arguments)]
-    fn command(
+    /// The program's command line for a start of it, `start`, as the program in use makes it, in the worktree `dir`,
+    /// given the environment every start of every program is given ([`cli::environment`]): the program's own variables,
+    /// its directory, the token of the account it runs under, the variables its project's declaration names and those
+    /// every agent's program has beside the flows; and `lines` added to it, which give its git the hook that ends each
+    /// commit with the item and the work ([`commit_lines::environment`]).
+    fn started(
         &self,
+        start: &program::Start,
         dir: &Path,
         of: &Of,
-        on: &RanOn,
-        system: &str,
-        permissions: &Permissions,
-        form: &str,
-        compacted: &Compacted,
-        words: &Words,
-        (session, begin): (Uuid, Begin),
         token: &Token,
-        refusing: bool,
         lines: &[(String, String)],
     ) -> Command {
-        let agents = &self.settings.agents;
-        let mut command = crate::programs::command(&agents.command);
-        let compact = self.settings.sessions.compact_at;
-        let args = cli::arguments(on, system, form, permissions, compacted, words, compact, session, begin);
-        let args = if refusing { cli::refusing(args) } else { args };
+        let mut command = crate::programs::command(&self.settings.program().command);
         let profile = account::profile(&self.data);
         command
-            .args(args)
+            .args(&start.args)
             .env_clear()
             .envs(cli::environment(
-                agents,
+                &self.settings.agents,
+                self.in_use.as_ref(),
                 &profile,
                 crate::programs::engine().iter().cloned(),
                 &of.declaration.environment,
@@ -1187,6 +1226,23 @@ impl Inner {
             .current_dir(dir);
         command.envs(lines.iter().cloned());
         command
+    }
+
+    /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
+    /// one it works out for it, `session`; where the program does, the one its tries said, as the work's records keep
+    /// it, `on_line` saying whether a run is of the line; none of a session it has said none of.
+    fn session_id(
+        &self,
+        work: &Work,
+        line: &str,
+        on_line: impl Fn(RunId) -> bool,
+        number: u32,
+        session: Uuid,
+    ) -> Option<String> {
+        match self.in_use.naming() {
+            program::Naming::Engine => Some(session.to_string()),
+            program::Naming::Program => work::sessions::said_id(work, line, on_line, number).map(str::to_string),
+        }
     }
 
     /// What came of taking main in as the round's run started, as it was kept; taken in and kept first at the run's
@@ -1235,7 +1291,7 @@ impl Inner {
     async fn left(&self, round: &Round, teller: Option<&Teller>) -> Result<Option<Left>, String> {
         let (flow, work) = (&*round.flow, &*round.kept);
         let base = self.kept(round);
-        let Some((n, mut stream)) = left_try(&base).await else {
+        let Some((n, mut stream)) = left_try(&base, &self.programs).await else {
             return Ok(None);
         };
         stream.learned = driver::prices::learned_all(flow, work);
@@ -1245,7 +1301,7 @@ impl Inner {
         // under; and what its message filled, which the records lack where the process of the engine that began it
         // ended before it recorded it.
         let ran = (work.ran.iter()).rfind(|r| r.run == round.run && r.round == round.number && r.attempt == n);
-        let entered = entered_of(&kept::entered_at(&base, n)).await;
+        let entered = entered_of(&kept::entered_at(&base, n), self.programs.earlier().name()).await;
         let ran_on = ran.map(|ran| &ran.on).or(entered.as_ref().map(|e| &e.on));
         let account = match ran_on {
             Some(on) => on.account.clone(),
@@ -1322,6 +1378,11 @@ impl Inner {
                 }
             }
             tell_try(teller, line, n, more, measures);
+            let said =
+                (work.said_sessions.iter()).any(|s| s.run == round.run && s.round == round.number && s.attempt == n);
+            if !said && let Some(id) = stream.session() {
+                teller.said_session(n, id.to_string());
+            }
             if stream.answered() {
                 teller.answered();
             }
@@ -1624,13 +1685,14 @@ impl Inner {
                 NoLine::System(why) => failed(fill(&said.no_system, &[("why", &why)])),
             })?;
         let SessionLine {
-            session,
+            id,
             run,
             number,
             on,
             system,
             form,
             permissions,
+            ..
         } = made;
         // The account it was handed out with, which its session's last call ran under, whose cache holds the session.
         let token = account::token_of(&self.tokens, ping.account.as_deref(), &of.beside.cost.check.no_account)
@@ -1651,31 +1713,31 @@ impl Inner {
         let _ = tokio::fs::remove_file(&compacted.marks).await;
         // A ping's compaction gives the session nothing again: its next round is filled from the top.
         write(&compacted.again, b"").await.map_err(failed)?;
-        let command = self.command(
-            &dir,
-            of,
-            &on,
-            &system,
-            &permissions,
-            &form,
-            &compacted,
-            &words,
-            (session, Begin::Resume),
-            &token,
-            true,
-            &[],
-        );
-        let message = cli::stdin(&said.message);
+        let start = self.in_use.ping(&RoundStart {
+            model: &on.model,
+            effort: on.effort.as_deref(),
+            system: &system,
+            form: &form,
+            permissions: &permissions,
+            hooks: &cli::hooks(&compacted, &words),
+            compact_at: self.settings.program().compact_at,
+            session: id.as_deref(),
+            begin: Begin::Resume,
+            message: &said.message,
+        });
+        let command = self.started(&start, &dir, of, &token, &[]);
+        let message = start.stdin;
         // The ping is given what is left of the cache's life after it was due.
-        let left = (self.settings.cache_ms())
-            .map(|life| life.saturating_sub(self.settings.sessions.warm_minutes.saturating_mul(60_000)))
+        let warm_ms = self.settings.program().warm_minutes.saturating_mul(60_000);
+        let left = (self.in_use.cache_ms())
+            .map(|life| life.saturating_sub(warm_ms))
             .unwrap_or(0);
         let (halt, halted) = oneshot::channel();
         let timer = tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(left)).await;
             let _ = halt.send(());
         });
-        let mut stream = cli::Stream::default();
+        let mut stream = cli::Stream::of(&self.in_use);
         stream.learned = driver::prices::learned_all(flow, work);
         let mut lines = Vec::new();
         let mut each = |line: &[u8]| {
@@ -1705,7 +1767,7 @@ impl Inner {
             return Err((fill(&said.stopped, &[("minutes", &minutes)]), priced()));
         };
         *left_running = stopped;
-        let spent = cli::took(&lines, stream.learned.clone()).unwrap_or_else(priced);
+        let spent = cli::took(&self.in_use, &lines, stream.learned.clone()).unwrap_or_else(priced);
         let spent = Spent {
             compactions: marks,
             ..spent
@@ -1715,7 +1777,7 @@ impl Inner {
             return Ok(spent);
         }
         let end = process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes());
-        let why = process::ended(&of.beside.cost.program, &self.settings.agents.command, status, &end);
+        let why = process::ended(&of.beside.cost.program, &self.settings.program().command, status, &end);
         Err((why, spent))
     }
 }
@@ -1725,6 +1787,8 @@ impl Inner {
 /// given it, and the permissions of the round's line.
 struct SessionLine {
     session: Uuid,
+    /// The id the program in use knows the session by, where it knows one ([`Inner::session_id`]).
+    id: Option<String>,
     run: RunId,
     number: usize,
     on: RanOn,
@@ -1768,10 +1832,17 @@ impl Inner {
             std::fs::read_to_string(&at)
                 .map_err(|e| NoLine::System(format!("{}: {e}", at.file_name().unwrap_or_default().to_string_lossy())))
         };
-        let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.settings.agents.command);
+        let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.commands());
         let worktree = git::place(&self.data, &git::tag(&self.installation), number).dir;
         Ok(SessionLine {
             session,
+            id: self.session_id(
+                work,
+                line,
+                |run| line_of_run(run).as_deref() == Some(line),
+                of_session,
+                session,
+            ),
             run: last.run,
             number: last.round,
             on: last.on.clone(),
@@ -1821,6 +1892,16 @@ impl Inner {
                 NoLine::Round => "No round of the session ran.".to_string(),
                 NoLine::System(why) => format!("What the session began with was not kept: {why}."),
             })?;
+        // A session another program made is that program's: the one in use can neither read it nor go on in it.
+        if made.on.program != self.in_use.name() {
+            return Err(format!(
+                "The session was made by the agents' program {}, and the installation runs its rounds with {} now: no \
+                 fork of it can be run.",
+                made.on.program,
+                self.in_use.name()
+            )
+            .into());
+        }
         // The later rounds of the session, which the fork leaves out, beginning at the end of the round asked of.
         let asked_at = work::sessions::start(work, fork.run, fork.round);
         let mut later: Vec<(RunId, usize)> = Vec::new();
@@ -1850,6 +1931,16 @@ impl Inner {
         // that is found before anything is written.
         let begins = match until {
             None => None,
+            Some(_) if !self.in_use.forks_at_earlier_round() => {
+                return Err(format!(
+                    "The session went on past run {} round {}, and the agents' program {} can fork a session only at \
+                     its end: no fork can begin at that round's end.",
+                    fork.run.0,
+                    fork.round,
+                    self.in_use.name()
+                )
+                .into());
+            }
             Some(_) => {
                 let after = asked_end.unwrap_or(asked_at);
                 let reopened = (work::sessions::of_line(work, &line))
@@ -1868,7 +1959,7 @@ impl Inner {
                     return Err(format!("The session was {how}: no fork can begin at that round's end.").into());
                 }
                 let base = kept::base(&self.data, fork.work, fork.run, fork.round);
-                Some(last_message_of(&base).await?.ok_or(
+                Some(last_message_of(&base, self.in_use.as_ref()).await?.ok_or(
                     "The session went on past the round, and no stream of the round's tries names a message of it: no \
                      fork can begin at its end.",
                 )?)
@@ -1959,7 +2050,7 @@ impl Inner {
         // on past it, so that no later call read that again; where that call came after the cache had let it go, the
         // round's end.
         let time = |at: Seq| work.time_of(at).map(|t| t.0);
-        let life = self.settings.cache_ms();
+        let life = self.in_use.cache_ms();
         let pings: Vec<Seq> = (work.pinged.iter())
             .filter(|p| p.line == line && p.session == of_session && p.failed.is_none())
             .map(|p| p.at)
@@ -2037,34 +2128,22 @@ impl Inner {
         // A fork's compaction gives the session nothing again.
         write(&compacted.again, b"").await?;
         write(&at("message.md"), fork.question.as_bytes()).await?;
-        let agents = &self.settings.agents;
-        let round = cli::arguments(
-            &made.on,
-            &made.system,
-            &made.form,
-            &made.permissions,
-            &compacted,
-            &words,
-            self.settings.sessions.compact_at,
-            made.session,
-            Begin::Resume,
-        );
         let of = crate::projects::of(&self.projects, &fork.item)?;
-        let mut command = crate::programs::command(&agents.command);
-        let profile = account::profile(&self.data);
-        command
-            .args(cli::forked(round, begins))
-            .env_clear()
-            .envs(cli::environment(
-                agents,
-                &profile,
-                crate::programs::engine().iter().cloned(),
-                &of.declaration.environment,
-                &of.beside.refused.environment,
-                token,
-            ))
-            .current_dir(dir);
-        let mut stream = cli::Stream::default();
+        let round = RoundStart {
+            model: &made.on.model,
+            effort: made.on.effort.as_deref(),
+            system: &made.system,
+            form: &made.form,
+            permissions: &made.permissions,
+            hooks: &cli::hooks(&compacted, &words),
+            compact_at: self.settings.program().compact_at,
+            session: made.id.as_deref(),
+            begin: Begin::Resume,
+            message: "",
+        };
+        let start = (self.in_use).fork(&round, begins, &of.beside.cost.fork.first, &fork.question);
+        let command = self.started(&start, dir, of, token, &[]);
+        let mut stream = cli::Stream::of(&self.in_use);
         let mut lines = Vec::new();
         let mut each = |line: &[u8]| {
             stream.line(line);
@@ -2072,15 +2151,7 @@ impl Inner {
             lines.push(b'\n');
         };
         let mut never = crate::held::Stop::never();
-        let ran = process::streamed(
-            command,
-            Some(cli::fork_stdin(&of.beside.cost.fork.first, &fork.question)),
-            None,
-            &mut never,
-            None,
-            &mut each,
-        )
-        .await;
+        let ran = process::streamed(command, Some(start.stdin), None, &mut never, None, &mut each).await;
         for file in [&compacted.marks, &compacted.again, &words.waiting] {
             let _ = tokio::fs::remove_file(file).await;
         }
@@ -2099,7 +2170,7 @@ impl Inner {
         let limited = || {
             let report =
                 (!stream.has_result()).then(|| process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes()));
-            limit_met(&lines, report, &of.beside.cost.program)
+            limit_met(&self.in_use, &lines, report, &of.beside.cost.program)
         };
         // The question is the second message: a stream that holds one result holds only the first message's return,
         // which is no answer to it.
@@ -2110,7 +2181,7 @@ impl Inner {
             );
             if !status.success() {
                 let end = process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes());
-                let ended = process::ended(&of.beside.cost.program, &self.settings.agents.command, status, &end);
+                let ended = process::ended(&of.beside.cost.program, &self.settings.program().command, status, &end);
                 why = format!("{why}; {ended}");
             }
             return Err(Unforked {
@@ -2123,14 +2194,8 @@ impl Inner {
             });
         }
         let read = stream.own.first.map(|(read, _)| read);
-        let text = (String::from_utf8_lossy(&lines).lines())
-            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-            .rev()
-            .find(|v| v["type"] == "result")
-            .and_then(|v| v["result"].as_str().map(str::to_string))
-            .unwrap_or_default();
-        let of = crate::projects::of(&self.projects, &fork.item)?;
-        let (answer, spent) = match cli::read(&lines, &of.beside.cost.program) {
+        let text = stream.answer().unwrap_or_default();
+        let (answer, spent) = match cli::read(&self.in_use, &lines, &of.beside.cost.program) {
             Ok(read) => (Some(read.structured.to_string()), read.spent),
             // Neither a return nor words: why is what the stream and the program's end say.
             Err(no) if text.is_empty() => {
@@ -2139,7 +2204,7 @@ impl Inner {
                 let mut why = no.why.trim_end_matches('.').to_string();
                 if !status.success() {
                     let end = process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes());
-                    let ended = process::ended(&of.beside.cost.program, &self.settings.agents.command, status, &end);
+                    let ended = process::ended(&of.beside.cost.program, &self.settings.program().command, status, &end);
                     why = format!("{why}; {ended}");
                 }
                 return Err(Unforked {
@@ -2183,12 +2248,17 @@ impl From<ForkFailed> for Unforked {
 /// Whether a fork's program that gave no answer met the usage limit of the account it ran under, as the kind of a
 /// round's failure is told ([`failure::of`]): by what its stream says, and by what it reported, its result's words, or,
 /// where it printed no result, `report`, what it wrote of itself.
-fn limit_met(lines: &[u8], report: Option<String>, words: &flow::agents::ProgramWords) -> bool {
-    let Err(no) = cli::read(lines, words) else {
+fn limit_met(
+    program: &Arc<dyn Program>,
+    lines: &[u8],
+    report: Option<String>,
+    words: &flow::agents::ProgramWords,
+) -> bool {
+    let Err(no) = cli::read(program, lines, words) else {
         return false;
     };
     let report = report.unwrap_or(no.report);
-    failure::of(&report, &no.said, no.spent.as_ref()) == Failure::UsageLimit
+    failure::of(&report, &no.said, no.spent.as_ref(), program.as_ref()) == Failure::UsageLimit
 }
 
 /// What two calls of a program took together: their costs and tokens added, some of the cost not known where some of
@@ -2346,12 +2416,18 @@ fn let_run(work: &Work, run: RunId, number: usize, kind: Failure) -> bool {
 
 /// When the account's usage limit resets, where the failure is that limit and the program's stream or its report says
 /// when, the time now read by the clock.
-fn resets(failure: Failure, report: &str, said: &failure::Said, clock: &dyn Clock) -> Option<work::Time> {
+fn resets(
+    failure: Failure,
+    report: &str,
+    said: &program::Fields,
+    clock: &dyn Clock,
+    program: &dyn Program,
+) -> Option<work::Time> {
     if failure != Failure::UsageLimit {
         return None;
     }
     let now = clock.now().ok()?;
-    failure::resets(report, said, now.0, &failure::zone_offset).map(work::Time)
+    failure::resets(report, said, now.0, &failure::zone_offset, program).map(work::Time)
 }
 
 /// A round that failed, with the reason in the engine's words, `why`, and what the program itself reported of it,
@@ -2361,13 +2437,14 @@ fn resets(failure: Failure, report: &str, said: &failure::Said, clock: &dyn Cloc
 fn failed_round(
     why: String,
     report: &str,
-    mut said: failure::Said,
+    mut said: program::Fields,
     spent: Option<Spent>,
     clock: &dyn Clock,
+    program: &dyn Program,
 ) -> Carried {
-    let kind = failure::of(report, &said, spent.as_ref());
+    let kind = failure::of(report, &said, spent.as_ref(), program);
     if kind == Failure::UsageLimit {
-        said.resets = resets(kind, report, &said, clock).map(|time| time.0);
+        said.resets = resets(kind, report, &said, clock, program).map(|time| time.0);
     }
     Carried::Failed(why, kind, said, spent.unwrap_or_default())
 }
@@ -2410,8 +2487,9 @@ async fn keep_entered(at: &Path, entered: &Entered) -> Result<(), String> {
 }
 
 /// What the try whose file this is kept of what it ran on and filled; none where it kept none, as a try kept before
-/// tries kept it. A file that cannot be read is said on the standard error, and taken as none.
-async fn entered_of(at: &Path) -> Option<Entered> {
+/// tries kept it. A file kept before tries kept their program ran on the program that ran every try then, `earlier`. A
+/// file that cannot be read is said on the standard error, and taken as none.
+async fn entered_of(at: &Path, earlier: &str) -> Option<Entered> {
     let bytes = match tokio::fs::read(at).await {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
@@ -2420,7 +2498,17 @@ async fn entered_of(at: &Path) -> Option<Entered> {
             return None;
         }
     };
-    match serde_json::from_slice(&bytes) {
+    let mut kept: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(kept) => kept,
+        Err(e) => {
+            eprintln!("{} is not what a try entered: {e}", at.display());
+            return None;
+        }
+    };
+    if let Some(on) = kept.get_mut("on").and_then(|on| on.as_object_mut()) {
+        on.entry("program").or_insert_with(|| earlier.into());
+    }
+    match serde_json::from_value(kept) {
         Ok(entered) => Some(entered),
         Err(e) => {
             eprintln!("{} is not what a try entered: {e}", at.display());
@@ -2478,11 +2566,11 @@ struct Keeping {
 }
 
 impl Keeping {
-    /// Keeping a stream in the file, which is made anew.
-    fn to(path: &Path) -> Result<Keeping, String> {
+    /// Keeping a stream of the program in the file, which is made anew.
+    fn to(path: &Path, program: &Arc<dyn Program>) -> Result<Keeping, String> {
         let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Keeping {
-            stream: cli::Stream::default(),
+            stream: cli::Stream::of(program),
             file,
             path: path.to_path_buf(),
             fault: None,
@@ -2533,14 +2621,15 @@ fn measures(
     if stream.is_empty() {
         return None;
     }
-    if let Some(program) = &stream.program {
-        before.insert("program".to_string(), program.clone());
+    let begun = stream.begun();
+    if let Some(version) = begun.and_then(|begun| begun.version.as_ref()) {
+        before.insert("program".to_string(), version.clone());
     }
     // What the program says it gave the model, which it may change with the engine's arguments the same: the cache
     // reads the tools before anything else in the prompt, in the order given.
     for (part, names) in [
-        ("program_tools", &stream.program_tools),
-        ("program_agents", &stream.program_agents),
+        ("program_tools", begun.and_then(|begun| begun.tools.as_ref())),
+        ("program_agents", begun.and_then(|begun| begun.agents.as_ref())),
     ] {
         if let Some(names) = names {
             before.insert(part.to_string(), work::digest(&names.join("\n")));
@@ -2622,7 +2711,7 @@ fn guarded(
         compactions,
         ..stream.took().unwrap_or_default()
     };
-    Carried::Failed(why, Failure::Guarded, failure::Said::default(), spent)
+    Carried::Failed(why, Failure::Guarded, program::Fields::default(), spent)
 }
 
 /// What a try the process of the engine that gave it left took, as what it kept of its stream says: what its result
@@ -2644,7 +2733,7 @@ fn failed_before(left: Option<Left>, why: String) -> Result<Carried, String> {
         Some(left) => Ok(Carried::Failed(
             why,
             Failure::Other,
-            failure::Said::default(),
+            program::Fields::default(),
             spent_of(left),
         )),
     }
@@ -2658,15 +2747,18 @@ fn lost_in(work: &Work, line: &str, round: &Round) -> bool {
 }
 
 /// Of a round given again after the process of the engine that gave it ended while a try of it ran: that try's number
-/// and its program's stream, read from what the try kept of it, where the program said it began, reached the service
-/// or printed its result. None where the round has kept no try, or its last try's program said none of these, as one
-/// the engine ended before it read its message, or one the command line refused to begin or to go on in, on its
-/// standard error or in a result that is all its stream holds, which is given again.
-async fn left_try(base: &Path) -> Option<(usize, cli::Stream)> {
+/// and its program's stream, read from what the try kept of it by the program it ran with, as it kept what it ran on,
+/// of those registered, where the program said it began, reached the service or printed its result. None where the
+/// round has kept no try, or its last try's program said none of these, as one the engine ended before it read its
+/// message, or one the program refused to begin or to go on in, on its standard error or in a result that is all its
+/// stream holds, which is given again.
+async fn left_try(base: &Path, programs: &Registry) -> Option<(usize, cli::Stream)> {
     let (next, ..) = attempt(base).await;
     let last = next.checked_sub(1).filter(|n| *n > 0)?;
     let printed = tokio::fs::read(kept::stream_at(base, last)).await.ok()?;
-    let mut stream = cli::Stream::default();
+    let entered = entered_of(&kept::entered_at(base, last), programs.earlier().name()).await;
+    let program = program_of(programs, entered.as_ref().map(|entered| &entered.on));
+    let mut stream = cli::Stream::of(&program);
     for line in printed.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
         stream.line(line);
     }
@@ -2674,16 +2766,26 @@ async fn left_try(base: &Path) -> Option<(usize, cli::Stream)> {
     (said && stream.refusal().is_none()).then_some((last, stream))
 }
 
-/// The last message of the round of this base in its session, as its tries' streams name it ([`cli::last_message`]):
-/// the latest try's that names one, since a try that ended naming none, as one that found its session lost or in use,
-/// left the session as the try before it did. None where no try's stream names one; why, where one cannot be read.
-async fn last_message_of(base: &Path) -> Result<Option<String>, String> {
+/// The program a try ran with, as what it ran on says, of those registered; where it says none, the one that ran
+/// every try kept before tries kept what they ran on, and where it names one no longer registered, the same, as no
+/// other reads its stream.
+fn program_of(programs: &Registry, on: Option<&RanOn>) -> Arc<dyn Program> {
+    (on.and_then(|on| programs.get(&on.program)))
+        .unwrap_or_else(|| programs.earlier())
+        .clone()
+}
+
+/// The last message of the round of this base in its session, as its tries' streams name it, read by the session's
+/// program ([`Program::last_message`]): the latest try's that names one, since a try that ended naming none, as one
+/// that found its session lost or in use, left the session as the try before it did. None where no try's stream names
+/// one; why, where one cannot be read.
+async fn last_message_of(base: &Path, program: &dyn Program) -> Result<Option<String>, String> {
     let (next, ..) = attempt(base).await;
     for n in (1..next).rev() {
         let at = kept::stream_at(base, n);
         match tokio::fs::read(&at).await {
             Ok(stream) => {
-                if let Some(id) = cli::last_message(&stream) {
+                if let Some(id) = program.last_message(&stream) {
                     return Ok(Some(id));
                 }
             }
@@ -2746,6 +2848,11 @@ mod tests {
     use work::Back;
 
     use super::*;
+
+    /// The programs the engine's binary registers: Claude's command line.
+    fn programs() -> Registry {
+        Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program")
+    }
 
     fn pause(at: u64, paused: bool, by: Pauser) -> Pause {
         Pause {
@@ -2968,6 +3075,7 @@ mod tests {
     /// What the rounds of the fork tests ran on.
     fn sonnet() -> RanOn {
         RanOn {
+            program: "claude".to_string(),
             level: "2".to_string(),
             model: "claude-sonnet-5-5".to_string(),
             effort: Some("high".to_string()),
@@ -3014,8 +3122,14 @@ mod tests {
     /// accounts `work` and `home` are added, and `work` is in use; no usage limit stands.
     fn forking(data: &Path) -> (Agents, git::tests::Repo, Fork) {
         let program = write_program(data, &FORK_STREAM);
-        let mut settings = Settings::read(include_str!("../install.sample.toml")).expect("the sample reads");
-        settings.agents.command = program.display().to_string();
+        let mut settings =
+            Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        settings
+            .agents
+            .programs
+            .get_mut("claude")
+            .expect("claude's table")
+            .command = program.display().to_string();
         let repo = git::tests::Repo::new("true");
         let project = repo.project.clone();
         let (flow, beside) = engineer();
@@ -3028,6 +3142,7 @@ mod tests {
         }
         let agents = Agents::with_clock(
             settings,
+            programs(),
             data.to_path_buf(),
             Uuid::nil(),
             [("example".to_string(), Ok(of))].into(),
@@ -3704,7 +3819,7 @@ mod tests {
     /// The carrier of the engineer's flow's rounds, its data in this directory, and R2's first round of run 7 of work
     /// 3, as its `give` keeps it, the work as kept being this one and the round judged by these lines.
     fn given_round_of(dir: &Path, kept: Work, lines: driver::history::Lines) -> (Agents, Round) {
-        let settings = Settings::read(include_str!("../install.sample.toml")).expect("the sample reads");
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
         let project = settings.projects["example"].clone();
         let (flow, beside) = engineer();
         let declaration = declared(&beside);
@@ -3712,6 +3827,7 @@ mod tests {
         let projects = [("example".to_string(), Ok(of))].into();
         let agents = Agents::new(
             settings,
+            programs(),
             dir.to_path_buf(),
             Uuid::nil(),
             projects,
@@ -3922,7 +4038,7 @@ mod tests {
         assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], "*", "{settings}");
         assert_eq!(
             hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
-            cli::refusal(),
+            claude::start::refusal(),
             "{settings}"
         );
         // A program that leaves a process running in its group as it ends has it stopped, and counted for the ping's
@@ -4215,6 +4331,7 @@ mod tests {
             round: 1,
             attempt: 1,
             on: RanOn {
+                program: "claude".to_string(),
                 level: "1".to_string(),
                 model: "claude-opus-5-5".to_string(),
                 effort: None,
@@ -4509,13 +4626,14 @@ mod tests {
             }
         }
         let reason = "The command line's result is an error.".to_string();
-        let said = failure::Said::default();
+        let said = program::Fields::default();
         let limit = failed_round(
             reason.clone(),
             "Claude AI usage limit reached|1792962000",
             said,
             None,
             &At,
+            &claude::Claude,
         );
         let Carried::Failed(why, kind, said, _) = limit else {
             panic!("a failed round")
@@ -4525,9 +4643,10 @@ mod tests {
         let other = failed_round(
             reason,
             "API Error: 529 Overloaded resets 5pm",
-            failure::Said::default(),
+            program::Fields::default(),
             None,
             &At,
+            &claude::Claude,
         );
         let Carried::Failed(_, kind, ..) = other else {
             panic!("a failed round")

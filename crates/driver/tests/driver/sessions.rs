@@ -210,6 +210,7 @@ fn remarks() -> Compiled {
 /// What a round runs on where the installation's model is this one.
 fn on(model: &str) -> RanOn {
     RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: model.to_string(),
         effort: None,

@@ -28,17 +28,21 @@ pub struct Keychain {
     program: PathBuf,
     /// The service every item of the installation is kept under.
     service: String,
-    /// The command that makes a token, as the settings name the agents' program.
+    /// The command that makes a token, as the agents' program in use says it.
     making: String,
+    /// How long a token it makes lasts from when it is made, in milliseconds, as the program says.
+    life_ms: u64,
 }
 
 impl Keychain {
-    /// The keychain of the installation of this id, through this program, a token made by this command.
-    pub fn new(program: &Path, installation: &uuid::Uuid, making: String) -> Keychain {
+    /// The keychain of the installation of this id, through this program, a token made by this command and lasting
+    /// this long, in milliseconds.
+    pub fn new(program: &Path, installation: &uuid::Uuid, making: String, life_ms: u64) -> Keychain {
         Keychain {
             program: program.to_path_buf(),
             service: format!("wf-agents.{installation}"),
             making,
+            life_ms,
         }
     }
 
@@ -180,7 +184,7 @@ impl Tokens for Keychain {
     }
 
     fn life_ms(&self) -> u64 {
-        crate::account::LIFE_MS
+        self.life_ms
     }
 }
 
@@ -256,7 +260,12 @@ esac
     #[test]
     fn a_token_is_kept_given_on_the_standard_input_read_back_and_let_go_of() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         let token = Token::new("sk-ant-oat01-secret_token-1".to_string());
         assert_eq!(keychain.closed(), None);
         keychain.keep("work", &token).expect("the token is kept");
@@ -285,7 +294,12 @@ esac
     #[test]
     fn a_token_the_keychain_does_not_keep_is_said_so_in_its_words_without_the_token() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         std::fs::write(dir.path().join("locked"), "").unwrap();
         let token = Token::new("sk-ant-oat01-secret".to_string());
         let refused = keychain.keep("work", &token).expect_err("the keychain is locked");
@@ -303,13 +317,23 @@ esac
     #[test]
     fn a_token_that_cannot_stand_as_one_word_is_refused_without_its_words_and_a_missing_program_closes_the_accounts() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         for secret in ["sk-ant oat01", "sk-\"ant", "sk-ant\n"] {
             let refused = keychain.keep("work", &Token::new(secret.to_string())).unwrap_err();
             assert!(!refused.contains("sk-"), "{refused}");
         }
         assert_eq!(read(dir.path(), "args"), "", "nothing was run");
-        let missing = Keychain::new(&dir.path().join("missing"), &uuid::Uuid::nil(), String::new());
+        let missing = Keychain::new(
+            &dir.path().join("missing"),
+            &uuid::Uuid::nil(),
+            String::new(),
+            service::YEAR_MS,
+        );
         assert!(
             missing
                 .closed()
@@ -320,7 +344,12 @@ esac
     #[test]
     fn a_name_that_cannot_stand_as_one_word_is_refused_and_nothing_is_run() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         let token = Token::new("sk-ant-oat01-secret".to_string());
         for name in ["", "two words", "quo\"te", "it's", "back\\slash", "line\nbreak"] {
             let refused = keychain.keep(name, &token).unwrap_err();
@@ -337,7 +366,12 @@ esac
     #[test]
     fn a_token_read_back_empty_or_not_text_and_a_let_go_that_fails_are_errors() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         std::fs::write(dir.path().join("item-empty"), "").unwrap();
         assert_eq!(keychain.token("empty"), Err("the token kept is empty".to_string()));
         std::fs::write(dir.path().join("item-binary"), [0xff, 0xfe, 0x80]).unwrap();

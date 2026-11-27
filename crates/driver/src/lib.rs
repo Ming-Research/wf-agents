@@ -3385,6 +3385,7 @@ mod tests {
         let run = round_of(driver, work);
         if block == "text" {
             let on = engine::RanOn {
+                program: "claude".to_string(),
                 level: "1".to_string(),
                 model: "opus".to_string(),
                 effort: None,

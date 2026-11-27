@@ -914,8 +914,8 @@ fn open(
 ) -> (Service, Inbox) {
     let kept: Arc<dyn service::Tokens> = tokens.clone();
     let flows = std::slice::from_ref(flow);
-    let mut carriers =
-        carry::carriers_keeping(settings.clone(), data, beside(), flows, kept).expect("the carriers are made");
+    let mut carriers = carry::carriers_keeping(settings.clone(), programs(), data, beside(), flows, kept)
+        .expect("the carriers are made");
     if deaf {
         carriers.agents = Arc::new(Deaf(carriers.agents));
     }
@@ -977,6 +977,25 @@ pub const PROJECT_FILES: [(&str, &str); 2] = [
     ("design/constitution.md", "# Its constitution\n"),
 ];
 
+/// The table of the program `claude` that the tests run, by the fake at `command`: the model of each level, and the
+/// numbers the sample gives where it names none.
+fn program(command: &Path) -> carry::settings::Program {
+    let mut sample = (Settings::read(include_str!("../../install.sample.toml"), &programs()))
+        .expect("the sample reads")
+        .program()
+        .clone();
+    sample.command = command.display().to_string();
+    sample.models = [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
+        .map(|(level, model)| (level.to_string(), model.to_string()))
+        .into();
+    sample
+}
+
+/// The agents' programs the engine's binary registers: `claude`, the one the tests' fake stands for.
+pub fn programs() -> carry::Registry {
+    carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("one program")
+}
+
 /// A project in the repository at `repo`, hosted in its local repository.
 fn project(repo: &Path) -> Project {
     Project {
@@ -1026,12 +1045,12 @@ impl Real {
             },
             projects: [(PROJECT.to_string(), project(&repo))].into(),
             agents: Agents {
-                command: command.display().to_string(),
-                levels: [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
-                    .map(|(name, model)| {
+                program: claude::NAME.to_string(),
+                programs: [(claude::NAME.to_string(), program(&command))].into(),
+                levels: ["1", "2"]
+                    .map(|name| {
                         let level = Level {
                             desc: format!("Work of level {name}"),
-                            model: model.to_string(),
                         };
                         (name.to_string(), level)
                     })
@@ -1052,7 +1071,6 @@ impl Real {
             },
             backup: None,
             github_app: None,
-            sessions: Default::default(),
             wait: Default::default(),
         };
         let flow = compiled(on);

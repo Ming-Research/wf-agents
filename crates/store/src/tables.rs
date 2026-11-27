@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
     Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn,
-    Session, Spent, Time, Timed, Work,
+    SaidSession, Session, Spent, Time, Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber};
@@ -440,7 +440,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     .collect::<Result<_, Fault>>()?;
     out.ran = rows(
         db,
-        "SELECT at, run, round, attempt, level, model, effort, directory, account FROM ran WHERE work = ?1 ORDER BY at",
+        "SELECT at, run, round, attempt, level, model, effort, directory, account, program FROM ran WHERE work = ?1 \
+         ORDER BY at",
         w,
         |row| {
             Ok(Ran {
@@ -449,6 +450,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 round: row.get(2)?,
                 attempt: row.get(3)?,
                 on: RanOn {
+                    program: row.get(9)?,
                     level: row.get(4)?,
                     model: row.get(5)?,
                     effort: row.get(6)?,
@@ -495,6 +497,20 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         measured.measures.before = parse("measured", &before)?;
         out.measured.push(measured);
     }
+    out.said_sessions = rows(
+        db,
+        "SELECT at, run, round, attempt, id FROM said_sessions WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(SaidSession {
+                at: Seq(row.get(0)?),
+                run: RunId(row.get(1)?),
+                round: row.get(2)?,
+                attempt: row.get(3)?,
+                id: row.get(4)?,
+            })
+        },
+    )?;
     for (at, of, processes) in rows(
         db,
         "SELECT at, of, processes FROM left_behind WHERE work = ?1 ORDER BY at",
@@ -788,6 +804,9 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let left_behind = grown("left_behind", &held.left_behind, &given.left_behind, |l| {
         Entry::At(l.at)
     })?;
+    let said_sessions = grown("said_sessions", &held.said_sessions, &given.said_sessions, |s| {
+        Entry::At(s.at)
+    })?;
     let pinged = grown("pinged", &held.pinged, &given.pinged, |p| Entry::At(p.at))?;
     let forked = grown("forked", &held.forked, &given.forked, |f| Entry::At(f.at))?;
     let pulls = grown("pulls", &held.pulls, &given.pulls, |p| Entry::At(p.at))?;
@@ -1027,8 +1046,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     for r in ran {
         db.execute(
-            "INSERT INTO ran (work, at, run, round, attempt, level, model, effort, directory, account) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO ran (work, at, run, round, attempt, level, model, effort, directory, account, program) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 w,
                 r.at.0,
@@ -1039,7 +1058,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 r.on.model,
                 r.on.effort,
                 r.on.directory,
-                r.on.account
+                r.on.account,
+                r.on.program,
             ],
         )?;
     }
@@ -1071,6 +1091,12 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 n.crossed,
                 n.priced
             ],
+        )?;
+    }
+    for s in said_sessions {
+        db.execute(
+            "INSERT INTO said_sessions (work, at, run, round, attempt, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, s.at.0, s.run.0, s.round, s.attempt, s.id],
         )?;
     }
     for l in left_behind {
