@@ -665,6 +665,8 @@ mod tests {
                 "LOCK-DECLARED-CHANGED\n?? a.lock",
             ),
         ];
+        // Every case is tried, so that a refusal that is missing shows with the others that are.
+        let mut faults: Vec<String> = Vec::new();
         for Case {
             what,
             may_change,
@@ -689,17 +691,22 @@ mod tests {
                 commit: commit_named.map(str::to_string),
                 ..Named::default()
             };
-            let said = updated(&repo, &place, &locking(entries), &named, may_change)
-                .await
-                .unwrap();
-            let Updated::Said(said) = said else {
-                panic!("{what}: {said:?}");
-            };
-            assert!(said.starts_with(expected), "{what}: {said}");
-            assert!(!marker.exists(), "{what}: a command was run");
-            assert_eq!(head(&place), before, "{what}");
-            assert!(!a_checkout_is_left(&repo, &place), "{what}");
+            match updated(&repo, &place, &locking(entries), &named, may_change).await {
+                Ok(Updated::Said(said)) if said.starts_with(expected) => {}
+                Ok(Updated::Said(said)) => faults.push(format!("{what}: refused with {said:?}")),
+                other => faults.push(format!("{what}: not refused: {other:?}")),
+            }
+            if marker.exists() {
+                faults.push(format!("{what}: a command was run"));
+            }
+            if head(&place) != before {
+                faults.push(format!("{what}: the branch moved"));
+            }
+            if a_checkout_is_left(&repo, &place) {
+                faults.push(format!("{what}: a checkout was left"));
+            }
         }
+        assert!(faults.is_empty(), "{faults:#?}");
     }
 
     // The engine may stop after the commit is made in the checkout and before the worktree takes it: then the worktree
