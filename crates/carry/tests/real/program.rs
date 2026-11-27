@@ -827,13 +827,15 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     real.restart();
     real.answer(work);
     let_on_until_finished(&mut real, work, "build").await;
-    let build = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Build"));
-    let given = Given::of(&real, build);
-    assert_eq!(given.after("--resume"), None, "{:?}", given.args);
-    let denied = given.all("--deny");
-    assert!(denied.contains(&claude_command.as_str()), "{denied:?}");
-    assert!(denied.contains(&stand_in.as_str()), "{denied:?}");
     let kept = real.work(work);
+    // Each try records the program it ran with: the build's first round Claude's, its second the stand-in's, which
+    // said the session it began.
+    let build_run = real.run_of(work, "build");
+    let programs: Vec<(usize, &str)> = (kept.ran.iter())
+        .filter(|ran| ran.run == build_run)
+        .map(|ran| (ran.round, ran.on.program.as_str()))
+        .collect();
+    assert_eq!(programs, [(1, claude::NAME), (2, NAME)]);
     let anew: Vec<&work::Why> = (kept.sessions.iter())
         .filter(|s| s.line == "engineer")
         .map(|s| &s.why)
@@ -844,14 +846,28 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
         }),
         "{anew:?}"
     );
-    // Each try records the program it ran with: the build's first round Claude's, its second the stand-in's, which
-    // said the session it began.
-    let build_run = real.run_of(work, "build");
-    let programs: Vec<(usize, &str)> = (kept.ran.iter())
-        .filter(|ran| ran.run == build_run)
-        .map(|ran| (ran.round, ran.on.program.as_str()))
+    // The build's second round is the stand-in's one start of the engineer's line: the review is another line's.
+    let builds: Vec<usize> = (1..=starts(&real))
+        .filter(|n| !Given::of(&real, *n).stdin.lines().any(|line| line == "# Review"))
         .collect();
-    assert_eq!(programs, [(1, claude::NAME), (2, NAME)]);
+    let [build] = builds[..] else {
+        let heads: Vec<String> = (1..=starts(&real))
+            .map(|n| {
+                Given::of(&real, n)
+                    .stdin
+                    .lines()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            })
+            .collect();
+        panic!("{} starts of the build, not one: {heads:?}", builds.len())
+    };
+    let given = Given::of(&real, build);
+    assert_eq!(given.after("--resume"), None, "{:?}", given.args);
+    let denied = given.all("--deny");
+    assert!(denied.contains(&claude_command.as_str()), "{denied:?}");
+    assert!(denied.contains(&stand_in.as_str()), "{denied:?}");
     let said = (kept.said_sessions.iter().rev())
         .find(|said| said.run == build_run)
         .map(|said| said.id.clone());
