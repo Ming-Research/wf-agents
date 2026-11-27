@@ -61,7 +61,7 @@ pub struct Policy {
 }
 
 /// How the sessions of lines that wait for their next round are kept warm ([`crate::warm`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Warm {
     /// How long the agents' program's prompt cache keeps a session after its last call, in milliseconds.
     pub life_ms: u64,
