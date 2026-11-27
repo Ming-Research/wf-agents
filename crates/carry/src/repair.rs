@@ -57,8 +57,8 @@ impl Report {
 /// A round's stream as the repair reads it.
 struct Seen<'a> {
     row: &'a store::repair::RoundCost,
-    /// Whether the round kept its stream.
-    kept: bool,
+    /// Why the round's stream is not read, where it is not: none is kept, or no program of those registered reads it.
+    unread: Option<String>,
     told: Vec<Told>,
     session: Option<String>,
     /// What the stream cost, and whether any of it is priced from its calls.
@@ -73,6 +73,19 @@ fn read(path: &Path, program: &Arc<dyn Program>) -> Option<Stream> {
         stream.line(line);
     }
     Some(stream)
+}
+
+/// What the repair says of a round whose stream is not kept.
+const NOT_KEPT: &str = "no stream is kept of it";
+
+/// Why no program of those registered reads a stream, as the repair lists it.
+fn said(no: &kept::NoProgram) -> String {
+    match no {
+        kept::NoProgram::Unregistered(program) => {
+            format!("it ran with the agents' program {program:?}, which this build does not register")
+        }
+        kept::NoProgram::Unread(at, why) => format!("{}: {why}", at.display()),
+    }
 }
 
 /// Lists a round that could not be told, with why.
@@ -97,22 +110,30 @@ pub fn costs(data: &Path, rows: &Rows, programs: &Registry) -> Report {
             .copied()
             .map(|row| {
                 let base = kept::base(data, WorkNumber(*work), RunId(row.run), row.round);
-                let program = kept::program_of_try(&base, row.attempt, programs);
-                match read(&kept::stream_at(&base, row.attempt), &program) {
+                let unread = |why: String| Seen {
+                    row,
+                    unread: Some(why),
+                    told: Vec::new(),
+                    session: None,
+                    cost: (0, false),
+                };
+                let path = kept::stream_at(&base, row.attempt);
+                if !path.is_file() {
+                    return unread(NOT_KEPT.to_string());
+                }
+                let program = match kept::program_of_try(&base, row.attempt, programs) {
+                    Ok(program) => program,
+                    Err(no) => return unread(said(&no)),
+                };
+                match read(&path, &program) {
                     Some(stream) => Seen {
                         row,
-                        kept: true,
+                        unread: None,
                         told: stream.told(),
                         session: stream.session().map(str::to_string),
                         cost: stream.cost(),
                     },
-                    None => Seen {
-                        row,
-                        kept: false,
-                        told: Vec::new(),
-                        session: None,
-                        cost: (0, false),
-                    },
+                    None => unread(NOT_KEPT.to_string()),
                 }
             })
             .collect();
@@ -121,13 +142,15 @@ pub fn costs(data: &Path, rows: &Rows, programs: &Registry) -> Report {
         let between = |from: u64, to: u64| {
             (rows.pings.iter()).any(|(w, at)| w == work && *at > from && *at < to)
                 || (rows.forks.iter()).any(|f| f.work == *work && f.at > from && f.at < to)
-                || seen.iter().any(|s| !s.kept && s.row.at > from && s.row.at < to)
+                || seen
+                    .iter()
+                    .any(|s| s.unread.is_some() && s.row.at > from && s.row.at < to)
         };
         for now in &seen {
             let row = now.row;
             let name = format!("{} run {} round {}", WorkNumber(*work), row.run, row.round);
-            if !now.kept {
-                list(&mut report, &name, "no stream is kept of it");
+            if let Some(why) = &now.unread {
+                list(&mut report, &name, why);
                 continue;
             }
             let new = if !now.told.is_empty() && !now.cost.1 {
@@ -200,15 +223,15 @@ pub fn costs(data: &Path, rows: &Rows, programs: &Registry) -> Report {
             }
         }
     }
-    forks(data, rows, programs.earlier(), &mut report);
+    forks(data, rows, programs, &mut report);
     report
 }
 
 /// The forks of each round, whose streams are kept as `<run>-<round>.fork.<n>.stream.jsonl`, the first being one, in
 /// the order the forks were recorded: kept as many as recorded, each costs what its results say it spent, read by the
-/// program that ran every fork kept before tries kept their program, `program`, as the forks whose costs are repaired
-/// were.
-fn forks(data: &Path, rows: &Rows, program: &Arc<dyn Program>, report: &mut Report) {
+/// program of the session it forked, which the round's last try ran with, of those registered; listed where none of
+/// them is.
+fn forks(data: &Path, rows: &Rows, programs: &Registry, report: &mut Report) {
     let mut of_round: BTreeMap<(u64, u64, usize), Vec<&store::repair::ForkCost>> = BTreeMap::new();
     for fork in &rows.forks {
         of_round
@@ -235,8 +258,22 @@ fn forks(data: &Path, rows: &Rows, program: &Arc<dyn Program>, report: &mut Repo
             ));
             continue;
         }
+        // A fork runs in the session as the round's last try left it, with the program that try ran with.
+        let last = (1..)
+            .take_while(|n| kept::at(&base, *n).0.is_file())
+            .last()
+            .unwrap_or(1);
+        let program = match kept::program_of_try(&base, last, programs) {
+            Ok(program) => program,
+            Err(no) => {
+                report
+                    .listed
+                    .push(format!("{name}: its forks are not read: {}", said(&no)));
+                continue;
+            }
+        };
         for (fork, path) in recorded.iter().zip(&streams) {
-            let told = read(path, program).map(|stream| (stream.told(), stream.cost()));
+            let told = read(path, &program).map(|stream| (stream.told(), stream.cost()));
             let Some((told, (usd, estimated))) = told else {
                 report.listed.push(format!("{name}: a fork's stream cannot be read"));
                 continue;

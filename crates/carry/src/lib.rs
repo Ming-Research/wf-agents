@@ -83,7 +83,7 @@ pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, UPLOAD_RATE};
 pub use process::{STOP_WAIT, TAIL};
-pub use settings::{Settings, Wait};
+pub use settings::{Programs, Settings, Wait};
 pub use tools::{QUERY, Querying, RUN_TESTS};
 
 /// The carriers of these settings, keeping what they keep in the data directory: the installation's id, the works'
@@ -151,13 +151,8 @@ fn carry_keeping(
     flows: &[flow::Compiled],
     tokens: Option<Arc<dyn service::Tokens>>,
 ) -> Result<(Carriers, Vec<ProjectWatch>, projects::Declarations), String> {
-    // Settings that were read name a program the binary registers.
-    let program = (programs.get(&settings.agents.program).cloned()).ok_or_else(|| {
-        format!(
-            "agents.program: there is no agents' program named {:?}",
-            settings.agents.program
-        )
-    })?;
+    let programs = settings.in_use(programs)?;
+    let program = programs.in_use().clone();
     let words = beside.acts.clone();
     // The worktrees are given to git by their path, which git would read against the repository's directory were it
     // relative.
@@ -193,7 +188,7 @@ fn carry_keeping(
     let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
     // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
     let machines = Arc::new(host::github::Machines::new(clock.clone()));
-    let (declared, faults) = projects::declared(&settings, &programs, &beside, flows);
+    let (declared, faults) = projects::declared(&settings, programs.registered(), &beside, flows);
     if !faults.is_empty() {
         return Err(faults.join("; "));
     }

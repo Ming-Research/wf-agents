@@ -6,9 +6,11 @@
 //! that try's file, read as any is; a message file is therefore never written over, which would change the other try's
 //! too. The result is the stream's last line but for the lines of the program's own that may follow it, once it printed
 //! one, each line read by the program the try ran with, as the try kept what it ran on ([`program::Program::ending`],
-//! [`program::Program::shown`]). A try kept before the command line was run with a stream kept its result alone, in
-//! `.result.json` (`.result.2.json` for the next try, and so on), which is read for it. Other files there are not read here. What a try ran on is in the work's records, not here; a try kept before
-//! tries were recorded kept it here, in `.ran.json` (`.ran.2.json` for the next try, and so on), which is read for it.
+//! [`program::Program::shown`]); a try that ran with a program this build does not register is said to be unreadable
+//! for that ([`program_of_try`]). A try kept before the command line was run with a stream kept its result alone, in
+//! `.result.json` (`.result.2.json` for the next try, and so on), which is read for it. Other files there are not read
+//! here. What a try ran on is in the work's records, not here; a try kept before tries were recorded kept it here, in
+//! `.ran.json` (`.ran.2.json` for the next try, and so on), which is read for it.
 //! Read back, a try is what it was told, and of what it printed only what the page shows: the agent's closing words
 //! where they are not the structured return itself, the structured return, how many turns it took, how long, by
 //! which models and how many tokens it wrote to the prompt cache; or, where the program said the try failed, why. The
@@ -106,14 +108,56 @@ struct RanOnFile {
     effort: Option<String>,
 }
 
-/// The program the try of this number of a round ran with, as what it entered names it ([`entered_at`]), of those
-/// registered; the one that ran every try kept before tries kept their program, where it names none, its file cannot be
-/// read, or the program it names is no longer registered, as no other reads its stream.
-pub(crate) fn program_of_try(base: &Path, n: usize, programs: &Registry) -> Arc<dyn Program> {
-    let named = (std::fs::read(entered_at(base, n)).ok())
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|entered| entered["on"]["program"].as_str().map(str::to_string));
-    (named.and_then(|name| programs.get(&name).cloned())).unwrap_or_else(|| programs.earlier().clone())
+/// Of what a try entered ([`entered_at`]), only the program it ran on: none in a file kept before tries kept their
+/// program.
+#[derive(Deserialize)]
+struct EnteredOn {
+    on: ProgramOn,
+}
+
+#[derive(Deserialize)]
+struct ProgramOn {
+    program: Option<String>,
+}
+
+/// Why no program of those registered reads what a try printed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoProgram {
+    /// What the try entered names a program this build of the engine does not register: its name.
+    Unregistered(String),
+    /// What the try entered cannot be read, at this path, for this reason.
+    Unread(PathBuf, String),
+}
+
+impl NoProgram {
+    /// Why what the try printed cannot be read, in the words beside the flows where its program is not registered;
+    /// the file it entered named as `named` names it where that cannot be read.
+    pub(crate) fn said(&self, words: &ProgramWords, named: impl Fn(&Path) -> String) -> String {
+        match self {
+            NoProgram::Unregistered(program) => fill(&words.unregistered, &[("program", program.as_str())]),
+            NoProgram::Unread(at, why) => format!("{}: {why}", named(at)),
+        }
+    }
+}
+
+/// The program the try of this number of a round ran with, of those registered, as what it entered names it
+/// ([`entered_at`]); the one that ran every try kept before tries kept their program, where it kept no such file or
+/// one that names none. Where it names a program this build does not register, or its file cannot be read, no program
+/// is taken for it, since none other reads what it printed.
+pub(crate) fn program_of_try(base: &Path, n: usize, programs: &Registry) -> Result<Arc<dyn Program>, NoProgram> {
+    let at = entered_at(base, n);
+    let named = match std::fs::read(&at) {
+        Ok(bytes) => match serde_json::from_slice::<EnteredOn>(&bytes) {
+            Ok(entered) => entered.on.program,
+            Err(e) => return Err(NoProgram::Unread(at, e.to_string())),
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(NoProgram::Unread(at, e.to_string())),
+    };
+    match named {
+        None => Ok(programs.earlier().clone()),
+        Some(name) => (programs.get(&name).cloned()).ok_or(NoProgram::Unregistered(name)),
+    }
 }
 
 /// The longest file of what a try ran on that is read, in bytes: one longer was never written.
@@ -175,12 +219,16 @@ fn told_within(
         }
         let shown = read_up_to(&message, bounds.message).map_err(|e| format!("{}: {e}", named(&message)))?;
         let message = text_of(&shown, whole > bounds.message);
-        let program = program_of_try(base, n, programs);
+        // What the try printed is read by the program it ran with; where none of those registered is, why.
+        let program = || program_of_try(base, n, programs).map_err(|no| Back::Unreadable(no.said(words, named)));
         let stream = stream_at(base, n);
         let streamed = length(&stream).map_err(|e| format!("{}: {e}", named(&stream)))?;
         let back = match streamed {
-            Some(long) => result_of_stream(program.as_ref(), &stream, long, bounds.result, words)
-                .map_err(|e| format!("{}: {e}", named(&stream)))?,
+            Some(long) => match program() {
+                Ok(program) => result_of_stream(program.as_ref(), &stream, long, bounds.result, words)
+                    .map_err(|e| format!("{}: {e}", named(&stream)))?,
+                Err(unread) => unread,
+            },
             None => match length(&result).map_err(|e| format!("{}: {e}", named(&result)))? {
                 None | Some(0) => Back::Nothing,
                 Some(long) if long > bounds.result => Back::Unreadable(fill(
@@ -189,7 +237,10 @@ fn told_within(
                 )),
                 Some(_) => {
                     let printed = std::fs::read(&result).map_err(|e| format!("{}: {e}", named(&result)))?;
-                    back(program.as_ref(), &printed, words)
+                    match program() {
+                        Ok(program) => back(program.as_ref(), &printed, words),
+                        Err(unread) => unread,
+                    }
                 }
             },
         };
@@ -310,13 +361,15 @@ fn back(program: &dyn Program, printed: &[u8], words: &ProgramWords) -> Back {
 /// done; and the mark a later read goes on from. A line is taken once it is whole, one the program is still writing
 /// being left for a later read; once a later try has begun, the try before it has ended, and the read goes on into the
 /// later one. Nothing is given where no try of the round was kept, or its stream says nothing yet. A file that cannot
-/// be read is named from the data directory.
+/// be read is named from the data directory; a stream that no program of those registered reads is said to be so, in
+/// the words beside the flows.
 pub(crate) fn doing(
     data: &Path,
     work: WorkNumber,
     run: RunId,
     number: usize,
     from: Mark,
+    words: &ProgramWords,
     programs: &Registry,
 ) -> Result<Doings, String> {
     let base = base(data, work, run, number);
@@ -333,7 +386,7 @@ pub(crate) fn doing(
         let later = kept(&at(&base, attempt + 1).0)?.is_some();
         let stream = stream_at(&base, attempt);
         if kept(&stream)?.is_some() {
-            let program = program_of_try(&base, attempt, programs);
+            let program = program_of_try(&base, attempt, programs).map_err(|no| no.said(words, named))?;
             let (things, upto) =
                 done_from(program.as_ref(), &stream, read, later).map_err(|e| format!("{}: {e}", named(&stream)))?;
             doings.done.extend(things.into_iter().map(|thing| (attempt, thing)));
@@ -521,7 +574,7 @@ mod tests {
 
     /// What the round kept in the directory did from the mark on.
     fn doing_from(dir: &tempfile::TempDir, from: Mark) -> Doings {
-        doing(dir.path(), WorkNumber(3), RunId(7), 2, from, &programs()).unwrap()
+        doing(dir.path(), WorkNumber(3), RunId(7), 2, from, &program(), &programs()).unwrap()
     }
 
     fn mark(attempt: usize, at: usize) -> Mark {
@@ -792,7 +845,15 @@ mod tests {
             told_at(&dir).tries,
             [tried("Greet the user.", Back::Unreadable(why.clone()))]
         );
-        let done = doing(dir.path(), WorkNumber(3), RunId(7), 2, Mark::default(), &programs());
+        let done = doing(
+            dir.path(),
+            WorkNumber(3),
+            RunId(7),
+            2,
+            Mark::default(),
+            &program(),
+            &programs(),
+        );
         assert_eq!(done, Err(why));
         // A second try, whose file of what it entered is torn, beside a stream Claude's command line printed.
         std::fs::write(at(&base, 2).0, "Again.").unwrap();

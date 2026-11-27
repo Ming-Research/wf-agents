@@ -535,6 +535,27 @@ pub fn model_id(programs: &Registry, program: &str, model: &str) -> String {
     }
 }
 
+/// The agents' programs the rounds are run with: every one the engine's binary registers, by which each try is read
+/// with the program it ran with, and the one the installation names, which every round, fork and ping runs with, found
+/// among them once ([`Settings::in_use`]).
+#[derive(Clone)]
+pub struct Programs {
+    registered: Registry,
+    in_use: Arc<dyn program::Program>,
+}
+
+impl Programs {
+    /// Every program the engine's binary registers.
+    pub fn registered(&self) -> &Registry {
+        &self.registered
+    }
+
+    /// The program the installation names.
+    pub fn in_use(&self) -> &Arc<dyn program::Program> {
+        &self.in_use
+    }
+}
+
 /// How the service a program calls prices a model's tokens, as the driver judges the work's reports by.
 pub fn shape(shape: program::PriceShape) -> driver::prices::Shape {
     driver::prices::Shape {
@@ -793,6 +814,19 @@ impl Settings {
         &self.agents.programs[&self.agents.program]
     }
 
+    /// The agents' programs the engine's binary registers, with the one these settings name in use found among them;
+    /// why not, where the binary registers no program of that name, which settings read with these programs never
+    /// name.
+    pub fn in_use(&self, registered: Registry) -> Result<Programs, String> {
+        let in_use = (registered.get(&self.agents.program).cloned()).ok_or_else(|| {
+            format!(
+                "agents.program: there is no agents' program named {:?}",
+                self.agents.program
+            )
+        })?;
+        Ok(Programs { registered, in_use })
+    }
+
     /// Each agents' program these settings name a table of that the engine's binary registers, in the order of their
     /// names.
     pub fn programs(&self, registered: &Registry) -> Vec<Arc<dyn program::Program>> {
@@ -871,29 +905,28 @@ impl Settings {
     }
 
     /// When a line begins a new session, where the program or the model its session's rounds ran on is not the one
-    /// its rounds run on now; the model a try ran on, as its program among those registered, `programs`, names it; and
-    /// how its sessions are kept warm while it waits, as long as the program in use keeps a session in its prompt
-    /// cache, in the shape its service prices tokens in. A session past the installation's context is compacted by the
-    /// agents' program, not replaced, so the number is no part of the policy. Whether a new session would begin with
-    /// another system prompt or form is what the agents that keep the sessions say ([`crate::Agents`]): none here.
-    /// Settings that were read name a program in use that is registered.
-    pub fn policy(&self, programs: &Registry) -> Policy {
+    /// its rounds run on now; the model a try ran on, as its program among those registered names it; and how its
+    /// sessions are kept warm while it waits, as long as the program in use keeps a session in its prompt cache, in the
+    /// shape its service prices tokens in. A session past the installation's context is compacted by the agents'
+    /// program, not replaced, so the number is no part of the policy. Whether a new session would begin with another
+    /// system prompt or form is what the agents that keep the sessions say ([`crate::Agents`]): none here.
+    pub fn policy(&self, programs: &Programs) -> Policy {
         let settings = self.clone();
-        let in_use = programs.get(&self.agents.program);
-        let shape = in_use.map(|program| shape(program.price_shape()));
-        let warm = (in_use.and_then(|program| program.cache_ms()))
-            .zip(shape)
-            .map(|(life_ms, shape)| Warm {
+        let in_use = programs.in_use();
+        let warm = in_use.cache_ms().map(|life_ms| {
+            let shape = shape(in_use.price_shape());
+            Warm {
                 life_ms,
                 after_ms: self.program().warm_minutes.saturating_mul(MINUTE),
                 unmeasured_pings: shape.unmeasured_pings(),
                 shape,
                 budget: self.budget(),
-            });
-        let registered = programs.clone();
+            }
+        });
+        let registered = programs.registered().clone();
         Policy {
             samples: driver::HISTORY_SAMPLES,
-            program: self.agents.program.clone(),
+            program: in_use.name().to_string(),
             model_of: Box::new(move |program, model| model_id(&registered, program, model)),
             model: Box::new(move |item, cell| {
                 settings
@@ -1076,7 +1109,7 @@ mod tests {
             "the sample sets each at its default"
         );
         assert_eq!(
-            settings.policy(&programs()).samples,
+            settings.policy(&settings.in_use(programs()).unwrap()).samples,
             19,
             "the history needs 19 values, whatever the file says"
         );
@@ -1092,7 +1125,7 @@ mod tests {
         let without = SAMPLE.replace("warm_minutes = 55\n", "");
         assert_ne!(without, SAMPLE, "the sample sets it");
         let settings = Settings::read(&without, &programs()).expect("it reads without");
-        let warm = settings.policy(&programs()).warm.expect("kept warm");
+        let warm = (settings.policy(&settings.in_use(programs()).unwrap()).warm).expect("kept warm");
         let budget = Budget {
             work: 5_000_000,
             let_on: 2_000_000,
@@ -1965,7 +1998,11 @@ mod tests {
         );
         let read = Settings::read(&table(5), &both).expect("a program that keeps no cache pings at no time");
         assert_eq!(read.program().compact_at, 5);
-        assert_eq!(read.policy(&both).warm, None, "a program that keeps no cache");
+        assert_eq!(
+            read.policy(&read.in_use(both).unwrap()).warm,
+            None,
+            "a program that keeps no cache"
+        );
         assert_eq!(
             read.agents.programs["claude"].compact_at, 500_000,
             "Claude's own number"
