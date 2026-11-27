@@ -447,11 +447,6 @@ impl Stream {
         }
     }
 
-    /// The program the stream is of.
-    pub fn program(&self) -> &Arc<dyn Program> {
-        &self.program
-    }
-
     /// Takes one line of the stream, without its newline, and says whether the line is kept with the round, as the
     /// program's reader says: a line that is not changes nothing of what the stream holds, calls and cost included.
     pub fn line(&mut self, line: &[u8]) -> bool {

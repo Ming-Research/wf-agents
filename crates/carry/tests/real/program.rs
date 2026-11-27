@@ -757,8 +757,8 @@ fn a_declared_git_protocol_does_not_change_what_every_program_has_beside_the_flo
 // The command the owner runs to make an account's token, as the Settings view shows it, is the program in use's, made
 // from its command, and not Claude's. Fails where the carriers make the tokens' command Claude's whatever the program.
 // Milliseconds.
-#[test]
-fn the_command_that_makes_an_accounts_token_is_the_program_in_uses() {
+#[tokio::test]
+async fn the_command_that_makes_an_accounts_token_is_the_program_in_uses() {
     let dir = tempfile::tempdir().expect("a directory");
     let mut settings =
         carry::Settings::read(include_str!("../../install.sample.toml"), &crate::programs()).expect("the sample reads");
