@@ -1,0 +1,19 @@
+[package]
+name = "program"
+description = "The agents' program as the carrier reaches it: one interface, which each program the agents may run with implements"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The kinds a failed round is told apart by, which a program's reading of its failures gives.
+decide = { path = "../decide" }
+# The words of what agents may do, which each program turns into its own arguments.
+flow = { path = "../flow" }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
