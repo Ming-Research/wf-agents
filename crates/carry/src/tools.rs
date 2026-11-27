@@ -1550,10 +1550,14 @@ pub(crate) mod tests {
             ..Locking::none()
         });
         let file = repo.place(WORK).dir.join("a.lock");
-        for (reads_only, tests_only, may_change) in [(true, false, false), (false, true, false), (false, false, true)] {
+        let cells = [(true, false, false), (false, true, false), (false, false, true)];
+        for (n, (reads_only, tests_only, may_change)) in cells.into_iter().enumerate() {
+            // Each is a call of its own: the tools take a call they were given again for the one they have answered.
+            let id = CallId(2 + n as u64);
             let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-            let call = lock_call(r#"{"lock": true}"#, reads_only, tests_only);
-            tools.call(call, CallReply::new(WORK, CallId(2), to));
+            let mut call = lock_call(r#"{"lock": true}"#, reads_only, tests_only);
+            call.call = id;
+            tools.call(call, CallReply::new(WORK, id, to));
             let Some(service::Message::Happened {
                 event: engine::Event::Done { result, .. },
                 ..
