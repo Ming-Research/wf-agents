@@ -20,8 +20,10 @@ fn the_cells_run_in_their_order_each_for_what_is_new_to_it_and_a_work_ends_when_
     assert_eq!(w.decide(), runs("b", first(&["p"]), &[("p", Some(p)), ("q", None)]));
     let q = w.run("b", &[("q", Matters)]);
     assert_eq!(w.decide(), runs("merge", first(&["q"]), &[("q", Some(q))]));
-    w.run("merge", &[]);
+    let merged = w.run("merge", &[]);
     assert_eq!(w.decide(), Decision::Ended(End::Merged));
+    // It merged where the merge finished, the last finish of all.
+    assert_eq!(decide::ended_at(End::Merged, &w.records), Some(merged));
 }
 
 #[test]
@@ -55,8 +57,17 @@ fn a_merge_waits_for_its_precondition() {
 fn a_cancelled_work_has_ended() {
     let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
     w.person_writes("brief");
+    // Before its cancel, a work holds no place where it ended either way.
+    assert_eq!(decide::ended_at(End::Cancelled, &w.records), None);
+    assert_eq!(decide::ended_at(End::Merged, &w.records), None);
     w.cancel();
     assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
+    // It was cancelled where its cancel stands.
+    assert_eq!(
+        decide::ended_at(End::Cancelled, &w.records),
+        w.records.cancels.last().copied()
+    );
+    assert!(decide::ended_at(End::Cancelled, &w.records).is_some());
 }
 
 #[test]

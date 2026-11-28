@@ -3659,7 +3659,7 @@ mod tests {
                 added: 0,
                 paused: None,
                 now: if merged {
-                    Now::Merged { time: 0 }
+                    Now::Merged { time: None }
                 } else {
                     Now::Stalled {
                         at: "merge".to_string(),
@@ -3756,7 +3756,7 @@ mod tests {
         let kept = web::pulls::PullWork {
             work: 5,
             item: 40,
-            now: Now::Cancelled { time: hour },
+            now: Now::Cancelled { time: Some(hour) },
             last: Some(2 * hour),
         };
         let pulls = Pulls {
@@ -4621,7 +4621,7 @@ mod tests {
             since: hour,
             machine: "14900k".to_string(),
             behind: Some(of(7)),
-            now: Now::Merged { time: hour },
+            now: Now::Merged { time: Some(hour) },
         };
         assert_eq!(
             heed(&machine, 2 * hour + 5 * minute),
@@ -4803,7 +4803,7 @@ mod tests {
     #[test]
     fn an_item_that_comes_to_depend_on_a_cancelled_one_is_said_not_to_wait_for_it() {
         let mut cancelled = item(1, false, &[], &[]);
-        cancelled.work.now = Now::Cancelled { time: 0 };
+        cancelled.work.now = Now::Cancelled { time: None };
         let some = items(vec![cancelled, item(2, false, &[], &[]), item(3, false, &[1, 2], &[])]);
         let asked = [
             ChangeAsked::DependsOn { item: 3, on: 1 },
