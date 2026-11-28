@@ -1439,6 +1439,7 @@ fn show(page: &WorkPage, now: u64) -> String {
         format!("Depends on: {}.", dependencies(&page.dependencies.on)),
         format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
     ];
+    lines.extend(whole_pause_reason(&summary.now));
     // What is new to the owner comes before the item's own line, which ends where its history begins.
     lines.extend(news_said(summary));
     lines.push(format!(
@@ -2485,7 +2486,12 @@ fn heed(line: &Line, now: u64) -> String {
                 format!("waits{at} for {items}, {none} ({}), for {waited}", why.join(", ")),
             )
         }
-        Line::PauseOver { of, since, items } => {
+        Line::PauseOver {
+            of,
+            since,
+            items,
+            now: is,
+        } => {
             let has = if items.len() == 1 {
                 "which has"
             } else {
@@ -2495,10 +2501,11 @@ fn heed(line: &Line, now: u64) -> String {
                 of,
                 format!(
                     "its pause waited for {}, {has} merged or been cancelled, {} ago: it is paused still, and only \
-                     `wf-agents resume {}` lets it on",
+                     `wf-agents resume {}` lets it on{}",
                     numbers(items),
                     duration(now.saturating_sub(*since)),
-                    of.work
+                    of.work,
+                    pause_reason(is, of.work)
                 ),
             )
         }
@@ -2750,6 +2757,42 @@ fn now(now: &Now) -> String {
         Now::Next { cell } => format!("about to go on at {cell}"),
         Now::Stalled { at, why, .. } => format!("stalled at {at}. {why}"),
     }
+}
+
+/// The reason the owner paused a work for, where it gave one, as the end of a line that says the pause: its first line,
+/// and where more of it is left out, that and where the whole is, which is `wf-agents show` of the work.
+fn pause_reason(pause: &Now, work: u64) -> String {
+    match pause {
+        Now::Paused {
+            by: Pauser::Owner,
+            why: Some(why),
+            ..
+        } if !why.trim().is_empty() => match reason_cut(why) {
+            true => format!(
+                "; its reason (cut; the whole is in `wf-agents show {work}`): {}",
+                first_line(why)
+            ),
+            false => format!("; its reason: {}", first_line(why)),
+        },
+        _ => String::new(),
+    }
+}
+
+/// The whole reason of the owner's pause, where the line that says the pause leaves some of it out.
+fn whole_pause_reason(pause: &Now) -> Option<String> {
+    match pause {
+        Now::Paused {
+            by: Pauser::Owner,
+            why: Some(why),
+            ..
+        } if reason_cut(why) => Some(format!("Reason for the pause: {}", why.trim())),
+        _ => None,
+    }
+}
+
+/// Whether [`first_line`] leaves out some of a reason: a second line, or the end of a first line over a paragraph.
+fn reason_cut(why: &str) -> bool {
+    first_line(why) != why.trim()
 }
 
 /// The owner's pause, as a clause: where it is, until which items have merged or been cancelled where it waits for
@@ -3882,6 +3925,78 @@ mod tests {
         );
     }
 
+    /// The owner's pause of a work at its first cell, with this reason.
+    fn paused_for(why: Option<&str>) -> Now {
+        Now::Paused {
+            at: "S1".to_string(),
+            by: Pauser::Owner,
+            ran: false,
+            why: why.map(str::to_string),
+            waits_for: vec![12],
+            open: Vec::new(),
+        }
+    }
+
+    // A pause that is over says the reason it was made for, so that whoever lets the work on reads it first: its first
+    // line, and where more is left out, that and where the whole is; with no reason it says none.
+    #[test]
+    fn a_pause_that_is_over_says_its_reason_and_that_it_was_cut_and_where_the_whole_is() {
+        let said = |why: Option<&str>| {
+            let line = Line::PauseOver {
+                of: web::attention::Of {
+                    work: 5,
+                    item: 40,
+                    title: "Greet".to_string(),
+                },
+                since: 0,
+                items: vec![12],
+                now: paused_for(why),
+            };
+            heed(&line, 3_600_000)
+        };
+        let head = "Item #40 \"Greet\", work W5: its pause waited for #12, which has merged or been cancelled, 1h 00m ago: \
+                    it is paused still, and only `wf-agents resume 5` lets it on";
+        assert_eq!(said(None), format!("{head}."));
+        assert_eq!(said(Some("  ")), format!("{head}."));
+        assert_eq!(
+            said(Some("Built in the session, after #553.")),
+            format!("{head}; its reason: Built in the session, after #553.")
+        );
+        assert_eq!(
+            said(Some("Built in the session.\nThen the page is tuned.")),
+            format!("{head}; its reason (cut; the whole is in `wf-agents show 5`): Built in the session.")
+        );
+        let long = "x".repeat(PARAGRAPH + 1);
+        assert_eq!(
+            said(Some(&long)),
+            format!(
+                "{head}; its reason (cut; the whole is in `wf-agents show 5`): {}….",
+                "x".repeat(PARAGRAPH)
+            )
+        );
+    }
+
+    // `show` prints the whole reason of the owner's pause where the line that says the pause leaves some of it out.
+    #[test]
+    fn show_prints_the_whole_reason_of_the_owners_pause_where_the_pause_is_said_cut() {
+        let reason = |why: Option<&str>| {
+            let mut page = work(0, 0, 0, 0, 0);
+            page.summary.now = paused_for(why);
+            show(&page, 0)
+                .lines()
+                .skip_while(|line| !line.starts_with("Reason for the pause:"))
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        assert_eq!(
+            reason(Some("Built in the session.\nThen the page is tuned.")),
+            "Reason for the pause: Built in the session.|Then the page is tuned."
+        );
+        assert_eq!(reason(Some("Built in the session.")), "");
+        assert_eq!(reason(None), "");
+    }
+
     // A pause whose items have all ended is a line for the planner, which says whom it waited for, since when, and how to
     // let the work on; the candidates say how many paused items are none yet because their pause still waits.
     #[test]
@@ -3895,6 +4010,7 @@ mod tests {
             },
             since: hour,
             items: vec![12, 14],
+            now: paused_for(None),
         };
         assert_eq!(
             heed(&line, 3 * hour),

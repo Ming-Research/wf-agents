@@ -424,6 +424,29 @@ fn a_work_let_on_begins_on_what_people_wrote_for_it_as_it_was_added() {
     assert_eq!(rounds(&h.d().pending()), [(work, "draft".to_string(), 1)]);
 }
 
+// A pause that waited for an item is not lifted by the item's end: the work begins nothing, whatever a person writes to
+// it since, until the owner lets it on.
+#[test]
+fn a_work_whose_pause_waited_for_an_item_that_ended_begins_nothing_until_it_is_let_on() {
+    let mut h = H::with_slots(flows(), 2);
+    let (base, _) = h.add(new_item("base", &[], "short"));
+    let (_, after) = h.add(NewItem {
+        why: Some("Built in the session once the base is in.".to_string()),
+        waits_for: vec![base],
+        ..new_item("after", &[], "short")
+    });
+    h.changes(vec![(base, Asked::Cancel)]).expect("the base is cancelled");
+    assert_eq!(rounds(&h.d().pending()), []);
+    h.on(after, wrote("request", Outsider::Person, None));
+    assert_eq!(rounds(&h.d().pending()), []);
+    assert!(
+        matches!(h.decision(after), Decision::Paused { .. }),
+        "{:?}",
+        h.decision(after)
+    );
+    assert_eq!(rounds(&h.let_on(after)), [(after, "draft".to_string(), 1)]);
+}
+
 #[test]
 fn the_pause_of_everything_holds_back_every_work_and_lifted_lets_on_all_but_those_paused_themselves() {
     let mut h = H::with_slots(flows(), 2);
