@@ -654,7 +654,9 @@ async fn act(State(handle): State<Handle>, path: Result<Path<u64>, PathRejection
     }
     match handle.act(number, act.taken()).await {
         // Words said answer with the cell the engine gave them to; every other act with nothing.
-        Ok(service::Acted { reached: Some(cell) }) => Json(Said {
+        Ok(service::Acted {
+            reached: Some(cell), ..
+        }) => Json(Said {
             reached: cell.to_string(),
         })
         .into_response(),

@@ -1,9 +1,10 @@
 //! The talk between the owner and the architect in each item, as the commands `wf-agents talks`, `wf-agents talk` and
 //! `wf-agents talk-say` ask for it, and as the owner's page will:
 //!
-//! - `GET /api/v1/talks`: each item that has a talk, with its title, project and how its talk stands, the items whose
-//!   owner's words the architect has not answered first, the one that waited longest first, then the others, the
-//!   newest talk first; with `?project=`, those of that project ([`TalksPage`]).
+//! - `GET /api/v1/talks`: each item the owner follows that has a talk, with its title, project and how its talk
+//!   stands, the items whose owner's words the architect has not answered first, the one that waited longest first,
+//!   then the others, the newest talk first; with `?project=`, those of that project ([`TalksPage`]). An item that is
+//!   not followed is left out of it, though it has a talk.
 //! - `GET /api/v1/items/{item}/talk`: one item's talk, whole ([`TalkPage`]); 404 where there is no such item.
 //! - `POST /api/v1/items/{item}/talk`: the owner or the architect says something in the item's talk, as having read it
 //!   up to a message ([`NewTalkMessage`]): answers with the message's number ([`TalkAdded`]); 404 where there is no
@@ -12,14 +13,15 @@
 //! The talk is the owner's and the architect's alone: it is in no cell's input and no run's return, and the agents'
 //! queries do not read its table. It needs no work that goes on: an item has a talk whether or not its work runs.
 //!
-//! What stands of each talk is worked out of the file each time it is asked for ([`Talks::standing`]), and kept nowhere
-//! else; the engine's `wait` learns of a message through the notice the same place sends as it keeps one
-//! ([`Talks::listen`]). Messages are kept through connections of their own to the store's file, beside the engine's
-//! loop, as the observations are; the time of each is the one the loop's clock gives, since the loop alone reads the
-//! clock. No notice of the engine's changes is sent for a message: nothing the page draws from the items changes with
-//! it.
+//! A message is said through the engine's loop, as an act on the item's work, and is an entry of that work at a place of
+//! its own (crate `work`, module `talk`): the loop keeps it, follows the item where the owner said it, and tells whoever
+//! listens to the engine's changes that the work changed, as it tells of every entry. So the page learns of it as it
+//! learns of any change of an item, and what is new in the item counts the architect's messages ([`driver::unread`]);
+//! the engine's `wait` learns of it from the same notice. What stands of each talk is worked out of the store's file
+//! each time it is asked for ([`store::Talks`]), through connections of its own, beside the engine's loop, as the
+//! observations are read.
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -28,53 +30,40 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
+use driver::Failed;
+use engine::Refused;
 use serde::{Deserialize, Serialize};
-use service::Handle;
-use store::{ItemNumber, TalkListed, TalkRefusal, TalkStanding, Who};
-use tokio::sync::watch;
-use work::Time;
+use service::{Act, Handle, Refusal};
+use store::{ItemNumber, TalkListed, TalkStanding, Who};
 
 use crate::fail;
+use crate::interface::refused;
 
-/// The talks of the store's file, and the means to tell of a message kept: one is made for the engine as it runs, and
-/// every holder of a clone reads and listens to the same.
+/// The talks of the store's file: one is made for the engine as it runs, and every holder of a clone reads the same.
 #[derive(Clone)]
 pub struct Talks {
-    shared: Arc<Shared>,
-}
-
-struct Shared {
     /// The store's file for the talks; none where the engine runs with none to keep them in.
     kept: Option<store::Talks>,
-    /// Counts the messages kept since the engine started; whoever waits for one listens to it.
-    told: watch::Sender<u64>,
 }
 
 impl Talks {
     /// The talks of the store's file at this path. A file that is not the store's, at its version of the schema, is
     /// refused.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Talks, store::Fault> {
-        Ok(Talks::made(Some(store::Talks::open(path)?)))
+        Ok(Talks {
+            kept: Some(store::Talks::open(path)?),
+        })
     }
 
-    /// Talks with no file to keep them in: none stands, and none can be said.
+    /// Talks with no file to read them from: none stands, and none can be said.
     pub fn none() -> Talks {
-        Talks::made(None)
-    }
-
-    fn made(kept: Option<store::Talks>) -> Talks {
-        Talks {
-            shared: Arc::new(Shared {
-                kept,
-                told: watch::channel(0).0,
-            }),
-        }
+        Talks { kept: None }
     }
 
     /// How each item's talk stands now, for the items that have one, worked out of the file off the loop's thread; in
     /// words, why not where it cannot be read.
     pub async fn standing(&self) -> Result<Vec<TalkStanding>, String> {
-        let Some(kept) = self.shared.kept.clone() else {
+        let Some(kept) = self.kept.clone() else {
             return Ok(Vec::new());
         };
         match tokio::task::spawn_blocking(move || kept.standing()).await {
@@ -83,36 +72,9 @@ impl Talks {
         }
     }
 
-    /// A receiver that learns of each message kept from now on.
-    pub fn listen(&self) -> watch::Receiver<u64> {
-        self.shared.told.subscribe()
-    }
-
-    /// Keeps a message and tells whoever listens, in this order. A fault is said in words.
-    fn say(
-        &self,
-        item: ItemNumber,
-        who: Who,
-        after: u64,
-        text: &str,
-        at: Time,
-    ) -> Result<Result<u64, TalkRefusal>, String> {
-        let Some(kept) = &self.shared.kept else {
-            return Err("the engine keeps no talks".to_string());
-        };
-        let said = kept
-            .say(item, who, after, text, at)
-            .map_err(|fault| service::store_fault_words(&fault))?;
-        if said.is_ok() {
-            self.shared.told.send_modify(|told| *told += 1);
-        }
-        Ok(said)
-    }
-
     /// The talks' file, where the engine has one.
     fn file(&self) -> Result<&store::Talks, String> {
-        self.shared
-            .kept
+        self.kept
             .as_ref()
             .ok_or_else(|| "the engine keeps no talks".to_string())
     }
@@ -162,8 +124,8 @@ impl Pending {
     }
 }
 
-/// Each item that has a talk, in the order the architect reads them: the items whose owner's words are unanswered
-/// first, the one that waited longest first, then the others, the newest talk first.
+/// Each item the owner follows that has a talk, in the order the architect reads them: the items whose owner's words are
+/// unanswered first, the one that waited longest first, then the others, the newest talk first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TalksPage {
     pub talks: Vec<TalkRow>,
@@ -259,8 +221,8 @@ struct Inner {
     talks: Talks,
 }
 
-/// The routes of the talks, over the engine's loop, which gives the time, and these talks, which the engine's `wait`
-/// reads too.
+/// The routes of the talks, over the engine's loop, which keeps each message and says which items are followed, and
+/// these talks, which the engine's `wait` reads too.
 pub fn router(handle: Handle, talks: Talks) -> Router {
     Router::new()
         .route("/api/v1/talks", get(all))
@@ -300,6 +262,18 @@ async fn all(State(inner): State<Inner>, asked: Result<Query<Listed>, QueryRejec
             );
         }
     };
+    // The items followed, as their works' records say, read before the talks: an item followed between the two reads is
+    // listed at the next.
+    let followed = inner.handle.read(|driver| {
+        (driver.works())
+            .filter(|kept| kept.work.records.followed())
+            .map(|kept| kept.head.item)
+            .collect::<BTreeSet<ItemNumber>>()
+    });
+    let followed = match followed.await {
+        Ok(followed) => followed,
+        Err(refusal) => return refused(&refusal),
+    };
     let listed = on_file(&inner, |talks| {
         talks
             .file()?
@@ -310,6 +284,7 @@ async fn all(State(inner): State<Inner>, asked: Result<Query<Listed>, QueryRejec
     match listed {
         Ok(listed) => {
             let rows: Vec<TalkRow> = (listed.iter())
+                .filter(|listed| followed.contains(&listed.standing.item))
                 .map(TalkRow::of)
                 .filter(|row| asked.project.is_none() || row.project == asked.project)
                 .collect();
@@ -392,25 +367,43 @@ async fn say(State(inner): State<Inner>, path: Result<Path<String>, PathRejectio
         Ok(new) => new,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The message cannot be read: {e}.")),
     };
-    let Ok(now) = inner.handle.now().await else {
-        return fail(StatusCode::SERVICE_UNAVAILABLE, "The engine has stopped.".to_string());
+    // An engine with no file to read the talks from takes no message: nothing could read it back.
+    if let Err(words) = inner.talks.file() {
+        return fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The message cannot be kept: {words}."),
+        );
+    }
+    // The item's one work, whose entry the message is.
+    let work = inner.handle.read(move |driver| {
+        (driver.works())
+            .find(|kept| kept.head.item == item)
+            .map(|kept| kept.head.number)
+    });
+    let work = match work.await {
+        Ok(Some(work)) => work,
+        Ok(None) => return fail(StatusCode::NOT_FOUND, format!("There is no item {item}.")),
+        Err(refusal) => return refused(&refusal),
     };
-    let (who, after, text) = (new.from.taken(), new.after, new.text);
-    let said = on_file(&inner, move |talks| talks.say(item, who, after, &text, now)).await;
-    match said {
-        Ok(Ok(n)) => Json(TalkAdded { n }).into_response(),
-        Ok(Err(TalkRefusal::NoSuchItem(_))) => fail(StatusCode::NOT_FOUND, format!("There is no item {item}.")),
-        Ok(Err(TalkRefusal::Blank)) => fail(
+    let act = Act::Talk {
+        who: new.from.taken(),
+        after: new.after,
+        text: new.text,
+    };
+    match inner.handle.act(work, act).await {
+        Ok(service::Acted { said: Some(n), .. }) => Json(TalkAdded { n }).into_response(),
+        Ok(_) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The engine took the message and gave it no number in the talk of item {item}."),
+        ),
+        Err(Refusal::Failed(Failed::Refused(Refused::SaysNothing))) => fail(
             StatusCode::UNPROCESSABLE_ENTITY,
             "A message says something: give it words.".to_string(),
         ),
-        Ok(Err(TalkRefusal::ReadTooFar { after, latest })) => fail(
+        Err(Refusal::Failed(Failed::Refused(Refused::ReadTooFar { after, latest }))) => fail(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("The message says it read up to message {after}, and the talk of item {item} holds {latest}."),
         ),
-        Err(words) => fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("The message cannot be kept: {words}."),
-        ),
+        Err(refusal) => refused(&refusal),
     }
 }

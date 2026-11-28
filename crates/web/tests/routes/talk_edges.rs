@@ -32,12 +32,21 @@ fn talk_lines(answer: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// What the item's summary says of what its work waits on the owner for, which the page counts in red, and of what is
+/// new in it, which the page counts in blue.
+async fn counted(router: &axum::Router) -> (Value, Value, Value) {
+    let items = get_json(router, "/api/v1/items").await;
+    let work = &items["items"][0]["work"];
+    (work["waits"].clone(), work["ahead"].clone(), work["news"].clone())
+}
+
 // Reference: decision an-architects-unanswered-words-are-not-counted-as-waiting-on-the-owner (design/decisions/architect/
 // talk.md) and the owner's background, item 3: what the architect says to the owner and the owner has not answered is no
-// wait of the owner's, so `wait` gives no line for it and the item's summary, which the page counts waits from, does not
-// change with it. Fails where the architect's words make a `talk` line or change what an item says of what it waits for.
+// wait of the owner's, so `wait` gives no line for it and the item's summary does not count it among what waits on the
+// owner; of an item the owner does not follow, nothing is new for it either. Fails where the architect's words make a
+// `talk` line, change what an item says it waits for, or are new in an item that is not followed.
 #[tokio::test(start_paused = true)]
-async fn what_the_architect_said_alone_is_given_to_no_one_and_leaves_the_items_summary_as_it_was() {
+async fn what_the_architect_said_alone_is_given_to_no_one_and_is_counted_as_no_wait() {
     let running = running();
     let router = &running.router;
     assert_eq!(
@@ -45,7 +54,8 @@ async fn what_the_architect_said_alone_is_given_to_no_one_and_leaves_the_items_s
         StatusCode::OK
     );
     pass(1000).await;
-    let before = get_json(router, "/api/v1/items").await;
+    let before = counted(router).await;
+    assert_eq!(before.2, json!([]), "an item the owner does not follow has news");
     let wait_before = get_json(router, "/api/v1/attention").await;
     assert_eq!(
         says(router, 1, "architect", 0, "Which of the two should go first?").await,
@@ -55,7 +65,7 @@ async fn what_the_architect_said_alone_is_given_to_no_one_and_leaves_the_items_s
         says(router, 1, "architect", 0, "And one more question.").await,
         (StatusCode::OK, json!({ "n": 2 }))
     );
-    assert_eq!(get_json(router, "/api/v1/items").await, before);
+    assert_eq!(counted(router).await, before);
     let after = get_json(router, "/api/v1/attention").await;
     assert_eq!(talk_lines(&after), Vec::<Value>::new(), "{after}");
     assert_eq!(after["lines"], wait_before["lines"], "{after}");

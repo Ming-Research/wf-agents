@@ -11,6 +11,17 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     let mut d = Driver::saved();
     // The driver saves and loads back after each event, and compares.
     reopened_after(&mut d);
+    // The owner and the architect say something in the item's talk.
+    for (who, after, text) in [
+        (store::Who::Owner, 0, "Why was it cancelled?"),
+        (store::Who::Architect, 1, "It was joined into another."),
+    ] {
+        d.on(Event::Talked {
+            who,
+            after,
+            text: text.to_string(),
+        });
+    }
     let w = &d.work;
     let r = &w.records;
 
@@ -125,6 +136,7 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         (1, 1),
         "the owner's follow and clear of the text"
     );
+    assert_eq!(w.talked.len(), 2, "the owner's message and the architect's answer");
     // The last pause is the reopen's: a work reopened is paused until it is let on.
     assert_eq!(
         r.pauses.iter().map(|p| p.paused).collect::<Vec<_>>(),

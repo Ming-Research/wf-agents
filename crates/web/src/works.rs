@@ -425,11 +425,12 @@ pub struct Summary {
     #[serde(default)]
     pub followed: bool,
     /// What is new to the owner in the item, by area, as the one definition of it says ([`driver::unread`]): each section
-    /// of its card with a new version and each new reply of a cell. Empty for an item that is not followed.
+    /// of its card with a new version, each new reply of a cell and each new message of the architect in the item's
+    /// talk. Empty for an item that is not followed.
     #[serde(default)]
     pub news: Vec<Region>,
-    /// The latest place the work has: the owner clears what is new up to it, and what is written after they looked stays
-    /// new.
+    /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
+    /// it, and what is written after they looked stays new.
     #[serde(default)]
     pub seen: u64,
     /// The level its rounds run at, by the rule that gives a round its level ([`Levels::of_round`]): its item's, or
@@ -534,6 +535,8 @@ pub enum Region {
     Section { block: String },
     /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
     Reply { block: String, at: u64 },
+    /// A message the architect said in the item's talk, by its number in the talk.
+    Talk { n: u64 },
 }
 
 impl Region {
@@ -546,6 +549,7 @@ impl Region {
                 block: block.to_string(),
                 at: version.0,
             },
+            driver::unread::Region::Talk { n } => Region::Talk { n: *n },
         }
     }
 }

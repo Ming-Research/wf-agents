@@ -56,6 +56,17 @@ pub enum Event {
     /// work has reached is refused ([`Refused::NoSuchPlace`]); one not later than the latest clear adds nothing. A work
     /// that has ended takes it too.
     Cleared { upto: Seq },
+    /// The owner or the architect said this in the work's item's talk, as having read it up to the message numbered
+    /// `after` (none, 0): the message is the talk's next, at a place of its own ([`work::talk`]). Where the owner said it
+    /// and the item is not followed, the item comes to be followed from then on, so that what the architect answers is
+    /// new to the owner (decision an-item-is-followed-until-the-owner-says-not). A message that says nothing is refused
+    /// ([`Refused::SaysNothing`]), and so is one said as having read more than the talk holds ([`Refused::ReadTooFar`]).
+    /// A work that has ended takes it too.
+    Talked {
+        who: work::talk::Who,
+        after: u64,
+        text: String,
+    },
     /// The work was let on again.
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
@@ -386,6 +397,11 @@ pub enum Refused {
     NotAnOption { question: String, option: u64 },
     /// The work has no entry at or after this place: a clear cannot reach what is not written yet.
     NoSuchPlace { upto: u64 },
+    /// A message of the item's talk says nothing.
+    SaysNothing,
+    /// A message of the item's talk says it was said as having read up to the message numbered `after`, and the talk
+    /// holds only `latest`.
+    ReadTooFar { after: u64, latest: u64 },
     /// The work's item is not cancelled: there is no cancel to reopen.
     NotCancelled,
     /// The work is stopped already, by a cancel or by a merge outside the engine, or has ended: it takes no merge
