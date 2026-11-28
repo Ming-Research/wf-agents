@@ -1,6 +1,6 @@
 //! The commands that manage items, against a running engine.
 
-use crate::{Engine, Place, SCRIPT, plain, plain_line, run_on, trial};
+use crate::{Engine, Place, SCRIPT, plain, plain_line};
 
 #[test]
 fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
@@ -203,25 +203,14 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
     );
 }
 
-// An item added from the command line is followed, the text it was added with new to the owner, and follow, unfollow and
-// clear are commands of their own: a clear lowers what is new, an unfollow leaves nothing followed, and an item that
-// merged stays followed in the list of what is followed, its merge no area. The trial flow's card shows nothing, so the
-// flow here is a copy of it whose card shows the request.
+// An item added from the command line is followed, and follow, unfollow and clear are commands of their own: a clear
+// of an item with nothing new says so, an unfollow leaves nothing followed, and an item that merged stays followed in
+// the list of what is followed. What is new in an item and how `show` words it are held by the engine's and the command
+// line's unit tests: the trial flow's card shows nothing, so nothing here is new.
 #[test]
-fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_a_clear_lowers_what_is_new() {
+fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_when_it_ends() {
     let place = Place::new(SCRIPT);
-    let flow = place.dir.path().join("flow");
-    std::fs::create_dir(&flow).unwrap();
-    for entry in std::fs::read_dir(trial()).unwrap() {
-        let path = entry.unwrap().path();
-        std::fs::copy(&path, flow.join(path.file_name().unwrap())).unwrap();
-    }
-    let flow_file = flow.join("flow.toml");
-    let text = std::fs::read_to_string(&flow_file).unwrap();
-    let carded = text.replacen("order = [", "card = [\"request\"]\norder = [", 1);
-    assert_ne!(text, carded, "the card was not put in");
-    std::fs::write(&flow_file, carded).unwrap();
-    let engine = Engine::start_with(run_on(&place.data(), &flow, &place.script(), 0));
+    let engine = Engine::start(&place);
     engine.says(&[
         "add",
         "--title",
@@ -234,21 +223,19 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_a_clear_l
         "request=Greet the user, please.",
     ]);
     let shown = engine.says(&["show", "1"]);
-    assert!(
-        shown.contains("\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  section request\n"),
-        "{shown}"
-    );
+    assert!(shown.contains("\nFollowed: yes, and nothing is new.\n"), "{shown}");
     assert_eq!(
         plain(&engine.says(&["list", "--followed"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial, followed \
-         with 1 new: paused at plan\n"
+        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial, followed: \
+         paused at plan\n"
     );
     // A clear up to a place the work has not reached is refused, and nothing is cleared.
     let refused = engine.refuses(&["clear", "1", "--upto", "99999"]);
     assert!(refused.contains("has not reached place 99999"), "{refused}");
     let cleared = engine.says(&["clear", "1"]);
     assert!(
-        cleared.starts_with("Cleared what was new in work W1 up to place ") && cleared.ends_with(": 1 area was new.\n"),
+        cleared.starts_with("Cleared what was new in work W1 up to place ")
+            && cleared.ends_with(": 0 areas were new.\n"),
         "{cleared}"
     );
     assert!(
@@ -272,7 +259,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_a_clear_l
             .says(&["show", "1"])
             .contains("\nFollowed: yes, and nothing is new.\n")
     );
-    // Ended, the item stays followed, and its merge is no area: a list of what is followed gives it, and a list of what is
+    // Ended, the item stays followed: a list of what is followed gives it, and a list of what is
     // not ended does not.
     engine.says(&["resume", "1"]);
     engine.until(&["show", "1"], |line| line.starts_with("Now: waits"));

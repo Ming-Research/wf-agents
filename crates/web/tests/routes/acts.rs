@@ -353,9 +353,21 @@ fn trial_with_words() -> (flow::Compiled, service::Script) {
 
 /// The kinds of the areas the summary of the first item says are new, in order.
 fn news_kinds(work: &Value) -> Vec<String> {
-    (work["news"].as_array().unwrap().iter())
+    (work["news"].as_array().into_iter().flatten())
         .map(|region| region["kind"].as_str().unwrap().to_string())
         .collect()
+}
+
+/// The summary of the work of the first item, once the items give one.
+async fn first_work(router: &axum::Router) -> Value {
+    for _ in 0..100 {
+        let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
+        if work["followed"].is_boolean() {
+            return work;
+        }
+        pass(250).await;
+    }
+    panic!("the items gave no work");
 }
 
 /// An item added followed, whose card shows the plan, with its work paused: the command line's way of adding it, which the
@@ -393,7 +405,7 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     let router = &running.router;
     let done = (StatusCode::NO_CONTENT, Value::Null);
     added_followed(router).await;
-    let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
+    let work = first_work(router).await;
     assert_eq!(
         (work["followed"].clone(), news_kinds(&work)),
         (json!(true), Vec::<String>::new()),

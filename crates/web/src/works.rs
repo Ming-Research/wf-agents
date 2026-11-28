@@ -3324,7 +3324,8 @@ impl WorkPage {
                         at: version.at.0,
                         number: numbered(records, block, version.at)?,
                         time: time(work, version.at)?,
-                        read: version.empty || !driver::unread::is_new(work, version.at, matches!(by, Writer::Outside)),
+                        read: version.empty
+                            || !driver::unread::is_new(work, version.at, version.by == decide::Writer::Outside),
                         by,
                         meaning: (version.meaning).map(|m| numbered(records, block, m)).transpose()?,
                         value: version.value.clone(),
