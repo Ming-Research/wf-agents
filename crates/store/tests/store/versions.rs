@@ -514,3 +514,98 @@ fn a_file_of_version_40_is_migrated_with_a_work_followed_only_for_the_replies_th
         .expect("the tables are counted");
     assert_eq!(tables, 0, "the table of reads was left");
 }
+
+/// A version of the judged flow whose outline says that the cell `write` has this block as its words, and that the cell
+/// writes an answer of its own as `An agent:` and a blank line before it: what the item window leaves out of the talk
+/// is an answer of this form that says nothing.
+fn declaring_words_answered_as_an_agent(version: &str, block: &str) -> KeptFlow {
+    KeptFlow {
+        outline: format!(
+            r#"{{"name": "judged", "cells": [{{"id": "write", "words": {{"block": "{block}", "writes": [["reply", "An agent:\n\n{{reply}}"]]}}}}, {{"id": "judge"}}]}}"#
+        ),
+        ..kept(version, &[("flow.toml", version)])
+    }
+}
+
+// Reference: the item window and the card's count of replies the owner had not read, as they stood in the code before the
+// follows (crates/driver/src/unread.rs at 259bec390, `replies_of`): a cell's version is a reply to the owner only where
+// the answer it holds says something, and the decision `the-upgrade-follows-what-had-a-reply-unread` follows an item for
+// a reply the owner had not read. So the migration follows no work whose only replies not read say nothing, and for one
+// whose first replies say nothing, and who has read none else, it begins just before the earliest reply that says
+// something. A reply the owner had read does not count either, however many replies stand after it: of two replies,
+// the first read, the follow begins just before the second.
+#[test]
+fn a_file_of_version_40_is_migrated_with_a_work_followed_for_the_earliest_reply_not_read_that_says_something() {
+    let flow = declaring_words_answered_as_an_agent("b", "text");
+    let made = || {
+        let mut d = Driver::new();
+        d.work.onto(Time(START), Some("b".to_string()), Reading::default());
+        history(&mut d);
+        d.work
+    };
+    // The first work has read the first of its replies; the second has none that says something; the third has a first
+    // reply that says nothing and a second that does.
+    let (partly_read, silent, silent_first) = (made(), made(), made());
+    let (old, _) = super::opening::kept_in_flows(40, &[&partly_read, &silent, &silent_first], &[flow]);
+    let file = Connection::open(&old.path).expect("the database opens");
+    let replies: Vec<i64> = {
+        let mut query = file
+            .prepare(
+                "SELECT f.at FROM writes w JOIN finished f ON f.work = w.work AND f.run = w.run \
+                 WHERE w.work = 1 AND w.block = 'text' AND w.empty = 0 ORDER BY f.at",
+            )
+            .expect("the replies are asked for");
+        query
+            .query_map([], |row| row.get(0))
+            .expect("the replies are read")
+            .collect::<Result<_, _>>()
+            .expect("the replies are read")
+    };
+    assert!(
+        replies.len() >= 2,
+        "the history has fewer than two runs that wrote the text"
+    );
+    // Someone spoke to the block before any of its replies, in each work.
+    for work in 1..=3 {
+        file.execute(
+            "INSERT INTO written (work, at, block, writer, matters, value, said_to, empty) \
+             VALUES (?1, 0, 'text', 'Outside', 1, NULL, NULL, 0)",
+            [work],
+        )
+        .expect("the owner's words are kept");
+    }
+    file.execute(
+        "INSERT INTO owner_read (work, at, block, version) VALUES (1, ?1, 'text', ?2)",
+        [replies[0] + 1, replies[0]],
+    )
+    .expect("the read is kept");
+    for (work, said_nothing) in [(2, &replies[..]), (3, &replies[..1])] {
+        for at in said_nothing {
+            file.execute(
+                "UPDATE contents SET content = 'An agent:\n\n' WHERE work = ?1 AND block = 'text' AND version = ?2",
+                [work, *at],
+            )
+            .expect("the answer is made to say nothing");
+        }
+    }
+    drop(file);
+    let _store = old.open();
+    let file = Connection::open(&old.path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT work, followed, cause, baseline FROM follows ORDER BY work")
+        .expect("the follows are asked for");
+    let follows: Vec<(i64, bool, String, i64)> = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+        .expect("the follows are read")
+        .collect::<Result<_, _>>()
+        .expect("the follows are read");
+    let begin = replies[1] - 1;
+    assert_eq!(
+        follows,
+        [
+            (1, true, "upgraded".to_string(), begin),
+            (3, true, "upgraded".to_string(), begin)
+        ],
+        "work 2, whose replies not read all say nothing, is followed"
+    );
+}

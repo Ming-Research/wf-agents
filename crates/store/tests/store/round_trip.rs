@@ -524,3 +524,59 @@ fn a_call_short_of_time_loads_back_with_its_budget_and_each_test_in_the_order_na
         "in the order named"
     );
 }
+
+// Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records), so a
+// follow of each cause and each reason, with its baseline or none, an unfollow with a reason and one with none, and the
+// clears, load back as they were: the driver saves after each event and compares what it loads.
+#[test]
+fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    // Added with the follow option: no baseline, no reason. Then an unfollow with a reason that is not plain text.
+    d.on(Event::Followed {
+        added: true,
+        why: Some("not kept for an item added followed".to_string()),
+    });
+    d.on(Event::Unfollowed {
+        why: Some("It's done, \"mostly\"; see 'ü' and\nthe next line.".to_string()),
+    });
+    // Asked for, with a reason, and unfollowed with none, and asked for with none.
+    d.on(Event::Followed {
+        added: false,
+        why: Some("Look again.".to_string()),
+    });
+    d.on(Event::Unfollowed { why: None });
+    d.on(Event::Followed {
+        added: false,
+        why: None,
+    });
+    d.wrote("request", Outsider::Person, None);
+    let upto = Seq(d.work.tick().0 - 1);
+    d.on(Event::Cleared { upto });
+    let follows: Vec<_> = (d.work.records.follows.iter())
+        .map(|f| (f.followed, f.cause.clone(), f.baseline.is_some()))
+        .collect();
+    assert_eq!(
+        follows,
+        [
+            (true, decide::FollowCause::Added, false),
+            (
+                false,
+                decide::FollowCause::Asked {
+                    why: Some("It's done, \"mostly\"; see 'ü' and\nthe next line.".to_string())
+                },
+                false
+            ),
+            (
+                true,
+                decide::FollowCause::Asked {
+                    why: Some("Look again.".to_string())
+                },
+                true
+            ),
+            (false, decide::FollowCause::Asked { why: None }, false),
+            (true, decide::FollowCause::Asked { why: None }, true),
+        ]
+    );
+    assert_eq!(d.work.records.clears.len(), 1);
+}
