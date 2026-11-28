@@ -166,6 +166,9 @@ describe('the replies the owner has not read, in the console', () => {
     const p = (pane() as HTMLElement).getBoundingClientRect();
     return r.bottom <= p.bottom + 1 && r.bottom > p.top + 1;
   };
+  /// The window's size changes while a reply stands in view: a page that watches where its replies stand is made to look
+  /// again, which nothing else does once the replies are drawn and the pane has stopped moving.
+  const looked = () => window.dispatchEvent(new Event('resize'));
   /// How long a reply stands in view, once it does, with the page seen: a fifth of a second longer than the second a
   /// reply once had to, so that a reply read by its being in view, as it was, is found.
   const LONG_IN_VIEW_MS = 1200;
@@ -180,6 +183,7 @@ describe('the replies the owner has not read, in the console', () => {
     // The page being seen, and the first reply short enough to stand whole in the window, it stays new for as long as it
     // is in view, and nothing is told to the engine; the second is longer than the window, with its end out of view.
     await expect.poll(() => whole(unread()[0])).toBe(true);
+    looked();
     await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
     expect(acts).toEqual([]);
@@ -188,6 +192,7 @@ describe('the replies the owner has not read, in the console', () => {
     await expect.poll(() => Math.abs(below(unread()[1]))).toBeLessThan(4);
     (pane() as HTMLElement).scrollTop = (pane() as HTMLElement).scrollHeight;
     await expect.poll(() => endInView(unread()[1])).toBe(true);
+    looked();
     await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
     expect(acts).toEqual([]);
