@@ -252,6 +252,8 @@ function draw(
         onTitle={() => undefined}
         wait={opens}
         loadVersion={read.load}
+        loadTalk={(n) => Promise.resolve({ item: n, title: item.title, project: item.project, messages: [] })}
+        sayInTalk={() => Promise.reject(new Error('not said here'))}
       />,
     ),
   );

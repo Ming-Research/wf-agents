@@ -2,7 +2,8 @@
 // thirty items, each with its one work, depending on each other in four layers, their works in every state a work can
 // be in, on one made-up flow of an engineer's work; most of the project `wf-agents`, two of another, and one, added
 // before items had projects, of none. What the owner does to a work changes it here, following its item, letting it go
-// and clearing what is new in it too, and the console is told as the interface's stream of changes would tell it.
+// and clearing what is new in it too, and so does what the owner says in an item's talk with the architect, which is
+// kept here too; the console is told as the interface's stream of changes would tell it.
 
 import type { Block, Cell, Flow, Limits, Test } from '../api';
 import type {
@@ -20,12 +21,15 @@ import type {
   Region,
   Spent,
   Summary,
+  TalkMessage,
+  TalkPage,
+  TalkSide,
   Wait,
   Waited,
   WorkPage,
 } from '../works-api';
 import { outlineOf } from '../testing';
-import { workName } from '../works/words';
+import { itemName, workName } from '../works/words';
 import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
 
@@ -637,11 +641,16 @@ export function fixtureItems(start = Date.now()): Items {
   };
 }
 
+/// A message said in an item's talk, as the made-up items keep it: whether the other side answered it is worked out as
+/// the talk is read, from how far each side had read, as the engine works it out.
+type TalkSaid = Omit<TalkMessage, 'answered'>;
+
 /// The made-up project of every state a work can stand in (`?fixtures&states`): the items numbered from 3000 and their
 /// works from 30000, each titled by the state it stands in, so that how each is drawn can be looked at side by side;
 /// groups of an item over items in mixed states, to look at what an item over others takes from them; and a larger
-/// tree of a hundred or so items in states drawn at random, the same each time, to look at the tree as a whole.
-export function stateItems(start = Date.now()): Item[] {
+/// tree of a hundred or so items in states drawn at random, the same each time, to look at the tree as a whole. With
+/// them, what was said in the talks of some of them, by the item.
+export function stateItems(start = Date.now()): { items: Item[]; talks: Map<number, TalkSaid[]> } {
   const project = 'States';
   let number = 3000;
   let workNumber = 30000;
@@ -862,13 +871,40 @@ export function stateItems(start = Date.now()): Item[] {
   // What the owner follows, each with a star on its card, as the page is looked at with the mocks, whose made-up body
   // the areas new name (`MOCK_SECTIONS`, `MOCK_REPLY`): a work under way with a section and a reply new, counted on its
   // card and drawn new in its window; one merged with a section new and one cancelled, which stand whatever the boxes
-  // tick; and under one item that does not move a followed item that does not either, which keeps `o` from folding it,
-  // beside one with nothing followed under it, which `o` folds.
+  // tick; the two items with a talk; and under one item that does not move a followed item that does not either, which
+  // keeps `o` from folding it, beside one with nothing followed under it, which `o` folds.
   const follow = (n: number, news: Region[] = []): number => {
     const w = (items.find((i) => i.number === n) as Item).work;
     Object.assign(w, { followed: true, news, seen: FOLLOWED_SEEN });
     return n;
   };
+  // Two talks with the architect, each in an item the owner spoke in, which follows it: in one the owner asked and the
+  // architect's answer is new, counted on the card; in the other the owner's last words wait for the architect's
+  // answer, and nothing is new. Every other item has no talk.
+  const talks = new Map<number, TalkSaid[]>();
+  const ago = (minutes: number) => start - minutes * MINUTE;
+  const answered = follow(add('架构师回答了你的问题', states['代理这一轮在跑']), [{ kind: 'talk', n: 2 }]);
+  talks.set(answered, [
+    { n: 1, at: ago(50), from: 'owner', after: 0, text: '这个条目为什么又回到了实现？' },
+    {
+      n: 2,
+      at: ago(5),
+      from: 'architect',
+      after: 1,
+      text: '评审要它把旧的计数一起改掉，实现在做第二轮。改动不大，预计一小时内能合并。',
+    },
+  ]);
+  const waiting = follow(add('你的话架构师还没回答', states['做到一半被你暂停']));
+  talks.set(waiting, [
+    {
+      n: 1,
+      at: ago(180),
+      from: 'architect',
+      after: 0,
+      text: '这个条目和另一个条目改同一个文件，我先暂停了它，等那个合并以后再放行。',
+    },
+    { n: 2, at: ago(20), from: 'owner', after: 1, text: '那个已经合并了，可以放行了吗？' },
+  ]);
   const [, , plan] = MOCK_SECTIONS;
   over('跟进的条目', [
     follow(s('代理这一轮在跑'), [
@@ -877,10 +913,12 @@ export function stateItems(start = Date.now()): Item[] {
     ]),
     follow(s('合并了'), [{ kind: 'section', block: plan }]),
     follow(s('取消了')),
+    answered,
+    waiting,
     over('下面有跟进的条目，都不动', [follow(s('做到一半被你暂停')), s('还没开始')]),
     over('下面没有跟进的条目，都不动', [s('做到一半被你暂停'), s('还没开始')]),
   ]);
-  return items;
+  return { items, talks };
 }
 
 /// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
@@ -1008,7 +1046,27 @@ function pageOf(item: Item, summary: Summary, questions: Record<number, Question
 /// The made-up items as a source the console reads: what the owner does changes them, and the console is told.
 export function fixtureSource(start = Date.now(), projects = 1, states = false): Source {
   const made = withProjects(fixtureItems(start), projects);
-  const data = states ? { items: withMains([...made.items, ...stateItems(start)]) } : made;
+  const stated = states ? stateItems(start) : { items: [], talks: new Map<number, TalkSaid[]>() };
+  const data = states ? { items: withMains([...made.items, ...stated.items]) } : made;
+  // What was said in each item's talk, by the item; what the owner says from the page is kept here too.
+  const talks = stated.talks;
+  const itemFound = (item: number) => {
+    const found = data.items.find((i) => i.number === item);
+    if (found !== undefined) return found;
+    throw new Error(`There is no item ${itemName(item)}.`);
+  };
+  // The talk of an item whole, each message answered where the other side has said something since, having read it.
+  const talkOf = (item: number): TalkPage => {
+    const found = itemFound(item);
+    const said = talks.get(item) ?? [];
+    const read = (side: TalkSide) => Math.max(0, ...said.filter((m) => m.from === side).map((m) => m.after));
+    return {
+      item,
+      title: found.title,
+      project: found.project,
+      messages: said.map((m) => ({ ...m, answered: m.n <= read(m.from === 'owner' ? 'architect' : 'owner') })),
+    };
+  };
   // The projects named: those of the items, and with more than one asked, one more that has no item yet.
   const named = [...new Set(data.items.flatMap((i) => (i.project === null ? [] : [i.project])))];
   const empty = MORE_PROJECTS.find((p) => !named.includes(p));
@@ -1114,6 +1172,41 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
         summary.last = Date.now();
         told(work);
         return Promise.resolve(null);
+      } catch (e) {
+        return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+    loadTalk: (item) => {
+      try {
+        return Promise.resolve(talkOf(item));
+      } catch (e) {
+        return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+    // What is said is refused as the engine refuses it, and else kept as an entry of the item's work at its next place.
+    // The owner's words follow an item not followed, from there on, so that nothing said before them is new; the
+    // architect's are new in an item followed.
+    sayInTalk: (item, said) => {
+      try {
+        const s = itemFound(item).work;
+        const kept = talks.get(item) ?? [];
+        if (said.text.trim() === '') throw new Error('A message says something: give it words.');
+        if (said.after > kept.length)
+          throw new Error(
+            `The message says it read up to message ${said.after}, and the talk of item ${itemName(item)} holds ${kept.length}.`,
+          );
+        const n = kept.length + 1;
+        talks.set(item, [...kept, { n, at: Date.now(), from: said.from, after: said.after, text: said.text }]);
+        s.seen = (s.seen ?? 0) + 1;
+        if (said.from === 'owner' && s.followed !== true) {
+          s.followed = true;
+          s.news = [];
+          s.seen += 1;
+        }
+        if (said.from === 'architect' && s.followed === true) s.news = [...(s.news ?? []), { kind: 'talk', n }];
+        s.last = Date.now();
+        told(s.number);
+        return Promise.resolve({ n });
       } catch (e) {
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }

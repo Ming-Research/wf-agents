@@ -10,6 +10,9 @@
 // - `POST /api/v1/items`: adds an item with its work (`NewItem`), and gives their numbers (`Added`).
 // - `POST /api/v1/items/changes`: changes items, several at once for one reason, all or none (`ItemChanges`), and says
 //   whether each changed its item (`ItemsChanged`).
+// - `GET  /api/v1/items/{item}/talk`: the item's talk between the owner and the architect, whole (`TalkPage`).
+// - `POST /api/v1/items/{item}/talk`: says something in the item's talk (`NewTalkMessage`), and gives the number it was
+//   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/levels`: the levels an item may be given, with what each is for (`Levels`).
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
 // - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
@@ -1066,6 +1069,43 @@ export interface Said {
   reached: string;
 }
 
+/// Who says something in an item's talk between the owner and the architect.
+export type TalkSide = 'owner' | 'architect';
+
+/// An item's talk between the owner and the architect, whole: its messages in the order they were said, none where
+/// nothing was said in it yet. No agent is given it.
+export interface TalkPage {
+  item: number;
+  title: string;
+  project: string | null;
+  messages: TalkMessage[];
+}
+
+/// A message of an item's talk: its number there, the first being 1; when it was said; who said it; how far into the
+/// talk they had read, the other side's messages up to this number being what it answers; its words; and whether the
+/// other side has answered it.
+export interface TalkMessage {
+  n: number;
+  at: number;
+  from: TalkSide;
+  after: number;
+  text: string;
+  answered: boolean;
+}
+
+/// What is said in an item's talk: by whom, as having read the talk up to the message of this number, none being 0,
+/// and what.
+export interface NewTalkMessage {
+  from: TalkSide;
+  after: number;
+  text: string;
+}
+
+/// The number a message was given in its item's talk.
+export interface TalkAdded {
+  n: number;
+}
+
 export interface NewItem {
   title: string;
   /// The level it is given; with none, the level the installation adds an item at where it is given none.
@@ -1222,6 +1262,8 @@ export const loadCall = (work: number, call: number) => read<CallPage>(`/api/v1/
 export const loadLevels = () => read<Levels>('/api/v1/levels');
 export const loadProjects = () => read<Projects>('/api/v1/projects');
 export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
+export const loadTalk = (item: number) => read<TalkPage>(`/api/v1/items/${item}/talk`);
+export const sayInTalk = (item: number, said: NewTalkMessage) => send<TalkAdded>(`/api/v1/items/${item}/talk`, said);
 export const addItem = (item: NewItem) => send<Added>('/api/v1/items', item);
 export const changeItems = (changes: ItemChanges) => send<ItemsChanged>('/api/v1/items/changes', changes);
 export const loadEngine = () => read<Engine>('/api/v1/engine');

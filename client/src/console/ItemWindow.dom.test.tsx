@@ -10,16 +10,30 @@ import { levelWords } from '../marks';
 import { outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
 import { cellRunState, pulses } from '../works/state-marks';
-import { NEW_WORD, NO_LEVEL, REPLY_READ, newCount, stateOf, stoppedAt, waitsItsTurn } from '../works/words';
+import {
+  NEW_WORD,
+  NO_LEVEL,
+  REPLY_READ,
+  TALK_WORDS,
+  WINDOW_SECTIONS,
+  newCount,
+  stateOf,
+  stoppedAt,
+  waitsItsTurn,
+} from '../works/words';
 import type {
   Act,
   CellNow,
   Item,
   Items,
+  NewTalkMessage,
   Now,
   Question,
   Region,
   Speaking,
+  TalkAdded,
+  TalkMessage,
+  TalkPage,
   Version,
   VersionPage,
   Wait,
@@ -83,8 +97,8 @@ const pageOf = (i: Item, speaking: Speaking[] = SPEAKING): PageState => ({
   } satisfies WorkPage,
 });
 
-/// The same, with the engineer's flow's own cell ids (R1, D1, I1) in place of the made-up ones, which the discussion
-/// writes to by those ids.
+/// The same, with the engineer's flow's own cell ids (R1, D1, I1) in place of the made-up ones, which Agents writes to
+/// by those ids.
 const ENGINEER: Record<string, string> = { research: 'R1', deep_research: 'D1', implement: 'I1' };
 const engineer = <T,>(x: T): T =>
   JSON.parse(JSON.stringify(x).replace(/"(research|deep_research|implement)"/g, (_, id: string) => `"${ENGINEER[id]}"`)) as T;
@@ -108,6 +122,27 @@ const answered =
     sent.push([work, what]);
     return Promise.resolve(answer);
   };
+
+/// An item's talk with the architect that holds these messages, as the engine gives it; what the owner says in it is
+/// kept in `said`, each answered with the number after the last, or held until the test lets it go where `held`.
+function talking(messages: TalkMessage[] = [], held = false) {
+  const said: [number, NewTalkMessage][] = [];
+  const answers: { yes: () => void; no: (why: string) => void }[] = [];
+  return {
+    said,
+    answers,
+    loadTalk: (item: number): Promise<TalkPage> => Promise.resolve({ item, title: '', project: null, messages }),
+    sayInTalk: (item: number, m: NewTalkMessage): Promise<TalkAdded> => {
+      said.push([item, m]);
+      const n = { n: messages.length + said.length };
+      if (!held) return Promise.resolve(n);
+      return new Promise((yes, no) => answers.push({ yes: () => yes(n), no: (why) => no(new Error(why)) }));
+    },
+  };
+}
+
+/// A talk in which nothing was said, for the panels whose talk the test does not look at.
+const SILENT = talking();
 
 /// Draws the panel of item `n`, or of this item, as the console does, in the same root as the panel drawn before it, if
 /// any; `asEngineer` draws item `n` with the engineer's flow's cell ids, and `read` is the items the page has read,
@@ -133,6 +168,8 @@ function draw(
           item={item}
           page={page === undefined ? (asEngineer ? engineer(pageOf(item)) : pageOf(item)) : page}
           act={send}
+          loadTalk={SILENT.loadTalk}
+          sayInTalk={SILENT.sayInTalk}
           onTitle={() => undefined}
         />
       </ItemTitlesProvider>,
@@ -174,11 +211,14 @@ function type(box: HTMLTextAreaElement, words: string) {
   });
 }
 
-/// The section of the discussion.
-const discussion = (el: HTMLElement) =>
+/// The section of the window of this name: Agents, what the owner says to the cells and their answers, or Architect, the
+/// talk with the architect.
+const sectionNamed = (el: HTMLElement, name: string) =>
   [...el.querySelectorAll<HTMLElement>('.cw-fold')].find((f) =>
-    f.querySelector('.cw-fold-head')?.textContent?.includes('Discussion'),
+    f.querySelector('.cw-fold-head')?.textContent?.startsWith(name),
   ) as HTMLElement;
+const agents = (el: HTMLElement) => sectionNamed(el, WINDOW_SECTIONS.agents);
+const architect = (el: HTMLElement) => sectionNamed(el, WINDOW_SECTIONS.talk);
 
 /// Sends the test answers when it likes.
 function held() {
@@ -313,15 +353,15 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'D1').title).toBe(`No cell takes the words: ${SPEAKING[1].refused}`);
     expect(button(el, 'D1').disabled).toBe(true);
     expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · I1']);
-    expect(text(el, '.write-readers')).toEqual(['Goes to Implement']);
+    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Implement']);
     act(() => button(el, 'builder · I1').click());
-    expect(text(el, '.write-readers')).toEqual(['Goes to Implement']);
-    expect(button(el, 'Send').disabled).toBe(true);
-    type(el.querySelector('textarea') as HTMLTextAreaElement, '  Keep it to one table  ');
-    expect(button(el, 'Send').disabled).toBe(false);
-    await act(async () => button(el, 'Send').click());
+    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Implement']);
+    expect(button(agents(el), 'Send').disabled).toBe(true);
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, '  Keep it to one table  ');
+    expect(button(agents(el), 'Send').disabled).toBe(false);
+    await act(async () => button(agents(el), 'Send').click());
     expect(sent).toEqual([[12, { kind: 'say', to: { kind: 'line', line: 'builder' }, words: 'Keep it to one table' }]]);
-    expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    expect((agents(el).querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
     // What was said stands as the owner's message, marked as not yet taken by the cell; no line under the box says it.
     expect(text(el, '.cw-done')).toEqual([]);
     const mine = [...el.querySelectorAll('.cw-message-owner')].at(-1);
@@ -342,14 +382,14 @@ describe('the panel of the item selected', () => {
       { to: { kind: 'cell', cell: 'research' }, cell: 'research', refused: null },
     ];
     const el = draw(waits, answered(sent, { reached: 'R1' }), engineer(pageOf(i, speaking)));
-    expect(text(el, '.write-readers')).toEqual(['Goes to Initial research']);
-    type(el.querySelector('textarea') as HTMLTextAreaElement, 'Why two tables?');
-    await act(async () => button(el, 'Send').click());
+    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Initial research']);
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Why two tables?');
+    await act(async () => button(agents(el), 'Send').click());
     expect(sent).toEqual([[12, { kind: 'say', to: { kind: 'line', line: 'builder' }, words: 'Why two tables?' }]]);
     // Another line, which the engine says no cell of can take them, cannot be picked.
     act(() => button(el, 'D1').click());
     expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · R1']);
-    expect(text(el, '.write-readers')).toEqual(['Goes to Initial research']);
+    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Initial research']);
   });
 
   it('shows a button for each line that can ask the owner a question and none for one that cannot, and says words to the line of the button chosen', async () => {
@@ -365,9 +405,9 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.cw-to .switch-choice')).toEqual(['builder · implement', 'deep_research · deep_research']);
     expect([...el.querySelectorAll('.cw-to .switch-choice')].map((b) => b.getAttribute('title'))).toEqual([null, null]);
     act(() => button(el, 'deep_research · deep_research').click());
-    expect(text(el, '.write-readers')).toEqual(['Goes to Deep research']);
-    type(el.querySelector('textarea') as HTMLTextAreaElement, 'Look at the second table');
-    await act(async () => button(el, 'Send').click());
+    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Deep research']);
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Look at the second table');
+    await act(async () => button(agents(el), 'Send').click());
     expect(sent).toEqual([
       [12, { kind: 'say', to: { kind: 'line', line: 'deep_research' }, words: 'Look at the second table' }],
     ]);
@@ -381,7 +421,7 @@ describe('the panel of the item selected', () => {
     const i = itemOf(12);
     const el = draw(i, answered([]), pageOf(i, speaking));
     act(() => button(el, 'deep_research · deep_research').click());
-    type(el.querySelector('textarea') as HTMLTextAreaElement, 'Look at @');
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Look at @');
     expect(text(el, '.cw-names .button')).toEqual(['@deep_research', '@architect · Architect', '@assistant · Assistant']);
   });
 
@@ -399,7 +439,7 @@ describe('the panel of the item selected', () => {
     ]);
   });
 
-  it('takes a question a cell asked to the discussion, quoted, about that question, on the line of the cell that asked it', async () => {
+  it('takes a question a cell asked to Agents, quoted, about that question, on the line of the cell that asked it', async () => {
     const sent: Sent = [];
     const speaking: Speaking[] = [
       { to: { kind: 'line', line: 'builder' }, cell: 'research', refused: null },
@@ -419,10 +459,10 @@ describe('the panel of the item selected', () => {
     await act(async () => undefined);
     await act(async () => button(el, 'Discuss').click());
     expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · R1']);
-    expect(text(el, '.write-readers')).toEqual(['Goes to Initial research']);
-    // The discussion's box, not the one the question is answered in.
-    type(discussion(el).querySelector('textarea') as HTMLTextAreaElement, 'Kept a day: say why not.');
-    await act(async () => button(el, 'Send').click());
+    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Initial research']);
+    // The box of Agents, not the one the question is answered in.
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Kept a day: say why not.');
+    await act(async () => button(agents(el), 'Send').click());
     expect(sent).toEqual([
       [
         1,
@@ -442,21 +482,21 @@ describe('the panel of the item selected', () => {
     const el = draw(12, answered(sent), engineer(pageOf(itemOf(12), speaking)), true);
     // Where no line takes the words, none is picked, no box is drawn, and why is said once, under the lines.
     // Each reason once: the engine's of the builder's line, and that it says nothing of the deep research's.
-    expect(text(el, '.cw-compose > p.muted')).toEqual([
+    expect(text(agents(el), '.cw-compose > p.muted')).toEqual([
       `No cell takes the words: ${refused}; the engine does not say which cell the words would reach`,
     ]);
     expect(text(el, '.cw-to [aria-checked="true"]')).toEqual([]);
-    expect(discussion(el).querySelector('textarea')).toBeNull();
-    expect(button(el, 'Send')).toBeUndefined();
+    expect(agents(el).querySelector('textarea')).toBeNull();
+    expect(button(agents(el), 'Send')).toBeUndefined();
     expect(sent).toEqual([]);
   });
 
   it('keeps what is typed for a block of a work, so that it stands when the panel shows it again', () => {
     const el = draw(12, answered([]), undefined, true);
-    type(el.querySelector('textarea') as HTMLTextAreaElement, 'Half a thought');
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Half a thought');
     draw(2, answered([]), undefined, true);
     draw(12, answered([]), undefined, true);
-    expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Half a thought');
+    expect((agents(el).querySelector('textarea') as HTMLTextAreaElement).value).toBe('Half a thought');
   });
 
   it('pauses a work that goes on, starts one that is paused, and cancels one once the owner confirms and says why', async () => {
@@ -499,13 +539,13 @@ describe('the panel of the item selected', () => {
   it('sends a message once: Send waits while it is under way', async () => {
     const { sent, answers, send } = held();
     const el = draw(12, send, undefined, true);
-    type(el.querySelector('textarea') as HTMLTextAreaElement, 'Once');
-    act(() => button(el, 'Send').click());
-    act(() => button(el, 'Send').click());
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Once');
+    act(() => button(agents(el), 'Send').click());
+    act(() => button(agents(el), 'Send').click());
     expect(sent).toHaveLength(1);
-    expect(button(el, 'Send').disabled).toBe(true);
+    expect(button(agents(el), 'Send').disabled).toBe(true);
     await act(async () => answers[0].yes());
-    expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    expect((agents(el).querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
   });
 
   it('says why what the owner did was refused, under the item it was for and only there', async () => {
@@ -520,8 +560,8 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.failed')).toEqual([]);
     // A message refused, then another item.
     draw(12, send, undefined, true);
-    type(el.querySelector('textarea') as HTMLTextAreaElement, 'No');
-    act(() => button(el, 'Send').click());
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'No');
+    act(() => button(agents(el), 'Send').click());
     await act(async () => answers[1].no('People do not write it'));
     expect(text(el, '.failed')).toEqual(['People do not write it']);
     draw(20, send);
@@ -588,10 +628,10 @@ describe('the panel of the item selected', () => {
 
   it('waits for the work to be read before it offers the blocks to write in, and says so when it could not be', () => {
     const el = draw(12, answered([]), null);
-    expect(el.querySelector('textarea')).toBeNull();
-    expect(text(discussion(el), 'p')).toEqual(["Reading the work's flow"]);
+    expect(agents(el).querySelector('textarea')).toBeNull();
+    expect(text(agents(el), 'p')).toEqual(["Reading the work's flow"]);
     draw(12, answered([]), { failed: '/api/v1/works/12 answered 500' });
-    expect(text(discussion(el), 'p')).toEqual(['The page could not read the work: /api/v1/works/12 answered 500']);
+    expect(text(agents(el), 'p')).toEqual(['The page could not read the work: /api/v1/works/12 answered 500']);
   });
 });
 
@@ -641,6 +681,8 @@ function drawAsking(
         item={item}
         page={{ page: { ...page.page, questions } }}
         act={send}
+        loadTalk={SILENT.loadTalk}
+        sayInTalk={SILENT.sayInTalk}
         onTitle={() => undefined}
       />,
     ),
@@ -1201,6 +1243,8 @@ describe('what is new to the owner, in the window', () => {
               page={page}
               act={answered(sent)}
               loadVersion={load}
+              loadTalk={SILENT.loadTalk}
+              sayInTalk={SILENT.sayInTalk}
               area={area}
               onArea={(found) => told.push(found)}
               onFollow={(on) => follows.push(on)}
@@ -1300,7 +1344,7 @@ describe('what is new to the owner, in the window', () => {
     key('r', { ctrlKey: true });
     key('r', { metaKey: true });
     key('r', { altKey: true });
-    const box = el.querySelector('textarea') as HTMLTextAreaElement;
+    const box = agents(el).querySelector('textarea') as HTMLTextAreaElement;
     key('r', {}, box);
     expect(sent).toEqual([]);
     key('r');
@@ -1314,7 +1358,7 @@ describe('what is new to the owner, in the window', () => {
     key('f', { ctrlKey: true });
     key('f', { metaKey: true });
     key('f', { altKey: true });
-    key('f', {}, el.querySelector('textarea') as HTMLTextAreaElement);
+    key('f', {}, agents(el).querySelector('textarea') as HTMLTextAreaElement);
     expect([sent, follows]).toEqual([[], []]);
     key('f');
     await act(async () => undefined);
@@ -1343,7 +1387,15 @@ describe('what is new to the owner, in the window', () => {
     act(() =>
       r.render(
         <ItemTitlesProvider items={null}>
-          <ItemPanel item={item} page={page} act={refuse} loadVersion={load} onFollow={(on) => follows.push(on)} />
+          <ItemPanel
+            item={item}
+            page={page}
+            act={refuse}
+            loadVersion={load}
+            loadTalk={SILENT.loadTalk}
+            sayInTalk={SILENT.sayInTalk}
+            onFollow={(on) => follows.push(on)}
+          />
         </ItemTitlesProvider>,
       ),
     );
@@ -1377,5 +1429,281 @@ describe('what is new to the owner, in the window', () => {
     // The same ask drawn again goes nowhere.
     render({ way: -1, begin: false, seq: 6 });
     expect(scrolled).toHaveLength(5);
+  });
+});
+
+// Reference: #556 as the owner settled it, and decision the-talk-with-the-architect-stands-before-agents
+// (design/decisions/frontend/item-window.md): the item's talk with the architect is a section of its own, Architect,
+// before Agents, its messages drawn with the parts of Agents' messages, a new message of the architect as a new reply is
+// and counted among the areas new; the owner's words go at once, follow the item, and the box keeps what was not taken.
+describe('the talk with the architect in the window', () => {
+  const MIN = 60_000;
+  /// The talk of an item: the owner asked, the architect answered, and the owner's last words wait for an answer.
+  const TALK: TalkMessage[] = [
+    { n: 1, at: Date.now() - 50 * MIN, from: 'owner', after: 0, text: 'Why is it back at the implementation?', answered: true },
+    { n: 2, at: Date.now() - 30 * MIN, from: 'architect', after: 1, text: 'The review asked for the old counts too.', answered: true },
+    { n: 3, at: Date.now() - 10 * MIN, from: 'owner', after: 2, text: 'Then merge it today.', answered: false },
+  ];
+  type Talking = Pick<ReturnType<typeof talking>, 'loadTalk' | 'sayInTalk'>;
+  type Ask = { way: 1 | -1; begin: boolean; seq: number };
+
+  /// Draws, in a root of its own, the window of item `item` (2, whose work runs and waits on the owner for nothing),
+  /// followed as `followed` says, with these areas new, this talk and the card `card`; gives what it told the console of
+  /// following the item and how to draw it again, as the item read again or another area asked for.
+  async function talkPanel(
+    o: { news?: Region[]; followed?: boolean; talk?: Talking; item?: number; card?: string[]; told?: boolean[] } = {},
+  ) {
+    const i = itemOf(o.item ?? 2);
+    const item: Item = { ...i, work: { ...i.work, followed: o.followed ?? true, seen: 30, news: o.news ?? [] } };
+    const base = pageOf(item);
+    if (base === null || !('page' in base)) throw new Error('no page');
+    const page: PageState = { page: { ...base.page, outline: { ...base.page.outline, card: o.card ?? [] } } };
+    const t = o.talk ?? talking(TALK);
+    const follows: boolean[] = [];
+    const sent: Sent = [];
+    if (root !== undefined) act(() => root?.unmount());
+    document.body.innerHTML = '';
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    const render = (shown: Item = item, area?: Ask) =>
+      act(() =>
+        r.render(
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={shown}
+              page={page}
+              act={answered(sent)}
+              loadTalk={t.loadTalk}
+              sayInTalk={t.sayInTalk}
+              area={area}
+              onArea={(found) => o.told?.push(found)}
+              onFollow={(on) => follows.push(on)}
+            />
+          </ItemTitlesProvider>,
+        ),
+      );
+    render();
+    await act(async () => undefined);
+    return { el: container, follows, sent, render, item };
+  }
+  /// The messages of the talk as the window draws them.
+  const talkMessages = (el: HTMLElement) => [...architect(el).querySelectorAll<HTMLElement>('.cw-message')];
+  /// What pointing at the mark of each message of the talk says.
+  const marks = (el: HTMLElement) => talkMessages(el).map((m) => m.querySelector('svg')?.getAttribute('aria-label'));
+
+  it('stands as a section named Architect before Agents, which was the discussion, and holds the talk in order, each message drawn as a message of Agents', async () => {
+    const { el } = await talkPanel();
+    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')).toEqual(['Architect 3', 'Agents 0']);
+    expect(
+      talkMessages(el).map((m) => [
+        m.className,
+        m.querySelector('.status-word')?.textContent,
+        m.querySelector('.cw-md')?.textContent,
+        m.getAttribute('data-talk'),
+      ]),
+    ).toEqual([
+      ['cw-message cw-message-owner', 'You', TALK[0].text, '1'],
+      ['cw-message', 'Architect', TALK[1].text, '2'],
+      ['cw-message cw-message-owner', 'You', TALK[2].text, '3'],
+    ]);
+    // Each mark says whether the one the message is for has taken it in: the architect answered the owner's first words
+    // and not the last, and the owner has read the architect's, which is not new.
+    expect(marks(el)).toEqual([TALK_WORDS.answered, REPLY_READ.read, TALK_WORDS.waiting]);
+    expect(talkMessages(el).map((m) => m.querySelector('svg')?.getAttribute('class'))).toEqual([
+      'cw-taken',
+      'cw-taken',
+      'cw-waiting',
+    ]);
+    // The talk is no message of the cells: nothing of it is drawn in Agents.
+    expect(agents(el).querySelectorAll('.cw-message')).toHaveLength(0);
+  });
+
+  it("draws a new message of the architect as a new reply is, and counts it with the item's areas new", async () => {
+    const { el } = await talkPanel({ news: [{ kind: 'talk', n: 2 }] });
+    expect(
+      talkMessages(el).map((m) => [
+        m.classList.contains('cw-message-new'),
+        m.hasAttribute('data-new'),
+        m.querySelector('.new-mark')?.textContent ?? null,
+      ]),
+    ).toEqual([
+      [false, false, null],
+      [true, true, NEW_WORD],
+      [false, false, null],
+    ]);
+    expect(marks(el)[1]).toBe(REPLY_READ.unread);
+    expect(text(el, '.cw-fresh span')).toEqual([newCount(1)]);
+    // The section itself is not drawn as new: its head stands as every section's does.
+    expect(architect(el).classList.contains('cw-fold-new')).toBe(false);
+  });
+
+  it('sends what the owner types to the architect once, as having read the talk to its last message, shows it at once and follows the item, telling the console and sending no act', async () => {
+    const t = talking(TALK, true);
+    const { el, follows, sent } = await talkPanel({ followed: false, talk: t });
+    const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
+    expect(box.getAttribute('aria-label')).toBe(TALK_WORDS.box);
+    expect(text(architect(el), '.write-readers')).toEqual([TALK_WORDS.goes]);
+    expect(button(architect(el), 'Send').disabled).toBe(true);
+    type(box, '  Merge it after the review.  ');
+    act(() => button(architect(el), 'Send').click());
+    act(() => button(architect(el), 'Send').click());
+    expect(t.said).toEqual([[2, { from: 'owner', after: 3, text: 'Merge it after the review.' }]]);
+    expect(button(architect(el), 'Send').disabled).toBe(true);
+    await act(async () => t.answers[0].yes());
+    const last = talkMessages(el).at(-1) as HTMLElement;
+    expect([last.className, last.getAttribute('data-talk'), last.querySelector('.cw-md')?.textContent]).toEqual([
+      'cw-message cw-message-owner',
+      '4',
+      'Merge it after the review.',
+    ]);
+    expect(marks(el).at(-1)).toBe(TALK_WORDS.waiting);
+    expect(box.value).toBe('');
+    expect(follows).toEqual([true]);
+    expect(sent).toEqual([]);
+    // In an item followed already, the console is told nothing.
+    const followed = await talkPanel({ talk: talking(TALK) });
+    type(architect(followed.el).querySelector('textarea') as HTMLTextAreaElement, 'And the tests?');
+    await act(async () => button(architect(followed.el), 'Send').click());
+    expect(followed.follows).toEqual([]);
+  });
+
+  it("keeps what is typed in the talk's box by the item, and gives it up only once the engine has taken it, saying why where it did not", async () => {
+    const refusing: Talking = { ...talking(TALK), sayInTalk: () => Promise.reject(new Error('The engine keeps no talks')) };
+    const box = (el: HTMLElement) => architect(el).querySelector('textarea') as HTMLTextAreaElement;
+    const first = await talkPanel({ talk: refusing });
+    type(box(first.el), 'Half a question');
+    // Another item's box is its own.
+    const other = await talkPanel({ talk: refusing, item: 3 });
+    expect(box(other.el).value).toBe('');
+    const again = await talkPanel({ talk: refusing });
+    expect(box(again.el).value).toBe('Half a question');
+    await act(async () => button(architect(again.el), 'Send').click());
+    expect(box(again.el).value).toBe('Half a question');
+    expect(text(architect(again.el), '.failed')).toEqual(['The engine keeps no talks']);
+    const later = await talkPanel({ talk: refusing });
+    expect(box(later.el).value).toBe('Half a question');
+  });
+
+  it('says while the talk is read and where it could not be, and takes what the owner says all the same', async () => {
+    const reading = await talkPanel({ talk: { ...talking(), loadTalk: () => new Promise<TalkPage>(() => undefined) } });
+    expect(text(architect(reading.el), 'p')).toEqual([TALK_WORDS.reading]);
+    const why = '/api/v1/items/2/talk answered 500';
+    const failed = await talkPanel({ talk: { ...talking(), loadTalk: () => Promise.reject(new Error(why)) } });
+    expect(text(architect(failed.el), 'p.failed')).toEqual([TALK_WORDS.unread(why)]);
+    expect(architect(failed.el).querySelector('textarea')).not.toBeNull();
+  });
+
+  it('reads the talk again each time the work has a new latest place, as each message said in it is, and not otherwise', async () => {
+    let reads = 0;
+    const counting: Talking = {
+      ...talking(TALK),
+      loadTalk: (item) => {
+        reads += 1;
+        return talking(reads === 1 ? TALK.slice(0, 2) : TALK).loadTalk(item);
+      },
+    };
+    const { el, render, item } = await talkPanel({ talk: counting });
+    expect(talkMessages(el)).toHaveLength(2);
+    render(item);
+    await act(async () => undefined);
+    expect(reads).toBe(1);
+    render({ ...item, work: { ...item.work, seen: 31 } });
+    await act(async () => undefined);
+    expect(reads).toBe(2);
+    expect(talkMessages(el)).toHaveLength(3);
+  });
+
+  it('brings a new message of the architect into view as m walks, opening the section where the owner folded it', async () => {
+    localStorage.setItem('console-window-folded', JSON.stringify([WINDOW_SECTIONS.talk]));
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this.getAttribute('data-talk') ?? '');
+    });
+    const told: boolean[] = [];
+    const { el, render, item } = await talkPanel({ news: [{ kind: 'talk', n: 2 }], told });
+    expect(architect(el).querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('false');
+    render(item, { way: 1, begin: true, seq: 1 });
+    await act(async () => undefined);
+    expect(architect(el).querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('true');
+    expect(scrolled).toEqual(['2']);
+    expect(told).toEqual([true]);
+  });
+});
+
+// Reference: decision what-holds-nothing-new-starts-folded (design/decisions/frontend/item-window.md).
+describe('what the window folds as it opens an item', () => {
+  /// Each section of the Item tab by its head's words, with whether it is open.
+  const heads = (el: HTMLElement) =>
+    [...el.querySelectorAll<HTMLElement>('.cw-fold-head')].map((h) => [
+      h.textContent?.replace(/\s+/g, ' ').trim(),
+      h.getAttribute('aria-expanded'),
+    ]);
+  /// Draws item `n` with the card's request and solution, followed, these areas new, and nothing said in its talk.
+  function opened(n: number, news: Region[]) {
+    const i = itemOf(n);
+    const item: Item = { ...i, work: { ...i.work, followed: true, seen: 30, news } };
+    const base = pageOf(item);
+    if (base === null || !('page' in base)) throw new Error('no page');
+    const page: PageState = { page: { ...base.page, outline: { ...base.page.outline, card: ['request', 'solution'] } } };
+    return draw(item, answered([]), page);
+  }
+
+  it('folds each section that holds nothing new where something is new and nothing waits on the owner, and keeps open what the owner opens from tab to tab', async () => {
+    const el = opened(2, [
+      { kind: 'section', block: 'solution' },
+      { kind: 'reply', block: 'implement_words', at: 9 },
+    ]);
+    await act(async () => undefined);
+    expect(heads(el)).toEqual([
+      ['request', 'false'],
+      ['solution New', 'true'],
+      ['Architect 0', 'false'],
+      ['Agents 0', 'true'],
+    ]);
+    act(() => (el.querySelector('.cw-fold-head') as HTMLButtonElement).click());
+    act(() => button(el, 'Work').click());
+    act(() => button(el, 'Item').click());
+    expect(heads(el).slice(0, 3)).toEqual([
+      ['request', 'true'],
+      ['solution New', 'true'],
+      ['Architect 0', 'false'],
+    ]);
+    // What starts folded is not kept as the owner's own fold: the next item opens as its own news say.
+    const next = opened(3, []);
+    expect(heads(next).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+  });
+
+  it('folds nothing where something waits on the owner, whose questions are not folded away, nor where nothing is new', () => {
+    // Item 12 waits on the owner, for the cell at its limit.
+    const waiting = opened(12, [{ kind: 'talk', n: 1 }]);
+    expect(heads(waiting).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+    const quiet = opened(2, []);
+    expect(heads(quiet).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+  });
+
+  it('opens Agents where it is folded when a question is taken to it, and brings its box into view with the question quoted', async () => {
+    localStorage.setItem('console-window-folded', JSON.stringify([WINDOW_SECTIONS.agents]));
+    const speaking: Speaking[] = [
+      { to: { kind: 'line', line: 'builder' }, cell: 'research', refused: null },
+      { to: { kind: 'cell', cell: 'research' }, cell: 'research', refused: null },
+    ];
+    const stale = question('stale-runs', {
+      waits: true,
+      ask: 'Should a stale run be abandoned at once or kept a day?',
+      options: [{ does: 'Abandon it at once', follows: 'Its round is stopped and its cell runs again' }],
+    });
+    const page = pageOf(itemOf(1), speaking);
+    if (page === null || !('page' in page)) throw new Error('no page');
+    const el = draw(1, answered([], { reached: 'R1' }), engineer({ page: { ...page.page, questions: [stale] } }), true);
+    await act(async () => undefined);
+    expect(agents(el).querySelector('textarea')).toBeNull();
+    await act(async () => button(el, 'Discuss').click());
+    await act(async () => undefined);
+    expect(agents(el).querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('true');
+    expect(text(agents(el), '.cw-quoted .cw-quote')).toEqual([
+      'Should a stale run be abandoned at once or kept a day? Abandon it at once',
+    ]);
   });
 });
