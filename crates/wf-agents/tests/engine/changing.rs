@@ -1,7 +1,7 @@
 //! The commands that change items after they were added, against a running engine: each change saying why, several at
-//! once all or none, tags, a cancel that keeps the dependencies on the item, and a reopen; and the commands whoever
-//! plans the work reads the plan with: what changed since a mark, the candidates, a search, a walk of dependencies, the
-//! tags and the text of an item in short.
+//! once all or none, tags, a cancel that keeps the dependencies on the item, a reopen, and an end as merged outside the
+//! engine; and the commands whoever plans the work reads the plan with: what changed since a mark, the candidates, a
+//! search, a walk of dependencies, the tags and the text of an item in short.
 
 use crate::{Engine, Place, SCRIPT, plain_line};
 
@@ -122,6 +122,48 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
     assert_eq!(
         engine.refuses(&["reopen", "2", "--why", "Again."]),
         "#2 is not cancelled: only a cancelled item is reopened.\n"
+    );
+}
+
+#[test]
+fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_command_line() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.says(&add("Tune the page", "request=Please."));
+    engine.says(&add("Use the page", "request=Please."));
+    engine.says(&["add-dependency", "2", "1", "--why", "It uses what is tuned."]);
+    // The pull request that merged it is named by its number: a change that names none, or something else, is refused
+    // saying how, and the item is as it was.
+    for wrong in ["1:merged-outside", "1:merged-outside=x"] {
+        let parse = engine.refuses(&["change", "--why", "Tuned in a session.", wrong]);
+        assert!(parse.contains("the number of the pull request"), "{wrong}: {parse}");
+    }
+    assert_eq!(
+        engine.says(&["change", "--why", "Tuned in a session.", "1:merged-outside=559"]),
+        "#1 is ended as merged by pull request 559, outside the engine.\n"
+    );
+    // It is said among what happened to the item, with why, as what it ended as; it is no cancel.
+    let shown = engine.until(&["show", "1"], |line| {
+        line.contains(": merged outside the engine, because ")
+    });
+    assert!(
+        shown.ends_with(": merged outside the engine, because \"Tuned in a session.\""),
+        "{shown}"
+    );
+    assert!(!shown.contains("cancelled"), "{shown}");
+    // An item that has ended as that takes no change, no cancel and no reopen: a cancel is said as the work's page
+    // reads the work, which has merged.
+    assert_eq!(
+        engine.refuses(&["set-title", "1", "Other", "--why", "Clearer."]),
+        "#1 was ended as merged outside the engine: an item that has ended takes no change, and is what it ended as.\n"
+    );
+    assert_eq!(
+        engine.refuses(&["cancel", "1", "--why", "Again."]),
+        "Work W1 is not cancelled: it has merged.\n"
+    );
+    assert_eq!(
+        engine.refuses(&["reopen", "1", "--why", "Again."]),
+        "#1 is not cancelled: only a cancelled item is reopened.\n"
     );
 }
 

@@ -978,10 +978,16 @@ impl H {
                 let works_after: Vec<Work> = (self.reader.works().expect("the works are read").iter())
                     .map(|head| self.reader.load(head.number).expect("the work loads"))
                     .collect();
-                let ends = |works: &[Work]| -> Vec<(usize, usize)> {
+                let ends = |works: &[Work]| -> Vec<(usize, usize, usize)> {
                     works
                         .iter()
-                        .map(|w| (w.records.cancels.len(), w.records.reopens.len()))
+                        .map(|w| {
+                            (
+                                w.records.cancels.len(),
+                                w.records.reopens.len(),
+                                w.records.outside_merges.len(),
+                            )
+                        })
                         .collect()
                 };
                 let changed = after != items || ends(&works_after) != ends(&works);
@@ -2077,7 +2083,8 @@ pub fn named(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Where the work ended in the order of its records: as it was cancelled, or as its last cell finished.
+/// Where the work ended in the order of its records: as it was cancelled or merged outside the engine, or as its last
+/// cell finished.
 pub fn end_at(flow: &Compiled, work: &Work) -> Option<Seq> {
     let r = &work.records;
     let last = flow.flow.cells().last().map(|c| c.id.clone());
@@ -2089,7 +2096,10 @@ pub fn end_at(flow: &Compiled, work: &Work) -> Option<Seq> {
         })
         .map(|f| f.at)
         .min();
-    [merged, r.cancelled()].into_iter().flatten().min()
+    [merged, r.cancelled(), r.merged_outside().map(|merge| merge.at)]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// Whether the cell is the engine's own.

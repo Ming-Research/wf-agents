@@ -108,6 +108,7 @@ impl Work {
             .chain(r.pauses.iter().map(|e| e.at))
             .chain(r.cancels.iter().copied())
             .chain(r.reopens.iter().copied())
+            .chain(r.outside_merges.iter().map(|e| e.at))
             .chain(r.releases.iter().copied())
             .chain(r.follows.iter().map(|e| e.at))
             .chain(r.clears.iter().map(|e| e.at))
