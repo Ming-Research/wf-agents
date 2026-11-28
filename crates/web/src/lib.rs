@@ -35,6 +35,7 @@ pub mod plan;
 pub mod pulls;
 pub mod settings;
 pub mod system;
+pub mod talks;
 pub mod view;
 pub mod works;
 
@@ -144,15 +145,16 @@ impl Flows {
 }
 
 /// The interface and the page, over these definitions, with the items and the works of the engine's loop, whose items
-/// are added at these levels, to these projects, and what needs whoever plans the work, by these times.
+/// are added at these levels, to these projects, and what needs whoever plans the work, by these times and these talks.
 pub fn with_works(
     flows: Flows,
     handle: service::Handle,
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
+    talks: talks::Talks,
 ) -> Router {
-    router(flows).merge(interface::router(handle, levels, projects, times))
+    router(flows).merge(interface::router(handle, levels, projects, times, talks))
 }
 
 /// [`with_works`], reading the items through this cache, which the caller keeps to see what it has worked out.
@@ -163,8 +165,9 @@ pub fn with_works_over(
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
+    talks: talks::Talks,
 ) -> Router {
-    router(flows).merge(interface::router_over(cache, handle, levels, projects, times))
+    router(flows).merge(interface::router_over(cache, handle, levels, projects, times, talks))
 }
 
 /// The same, with the route of how the copies of the database stand: of those the engine keeps, or of none.
@@ -174,9 +177,10 @@ pub fn with_works_and_copies(
     levels: service::Levels,
     projects: service::Projects,
     times: attention::Times,
+    talks: talks::Talks,
     copies: Option<Copies>,
 ) -> Router {
-    with_works(flows, handle.clone(), levels, projects, times).merge(copies::router(handle, copies))
+    with_works(flows, handle.clone(), levels, projects, times, talks).merge(copies::router(handle, copies))
 }
 
 /// The interface and the page, over these definitions.

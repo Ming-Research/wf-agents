@@ -29,6 +29,8 @@ mod slots;
 mod stopped;
 mod stream;
 mod system;
+mod talk_edges;
+mod talks;
 mod told;
 mod versions;
 mod works;
@@ -403,8 +405,14 @@ pub fn running_compiled(
         levels.clone(),
         bound,
     ));
+    // The talks are read from the store's file too, where the store has one.
+    let file = dir.path().join("store.sqlite");
+    let talks = match file.exists() {
+        true => web::talks::Talks::open(&file).expect("the talks open"),
+        false => web::talks::Talks::none(),
+    };
     let running = Running {
-        router: web::with_works_over(flows, cache.clone(), handle.clone(), levels, projects(), times())
+        router: web::with_works_over(flows, cache.clone(), handle.clone(), levels, projects(), times(), talks)
             .merge(observations),
         _dir: dir,
     };
