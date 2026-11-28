@@ -396,7 +396,7 @@ fn replies_in(work: &Work, block: &str) -> Vec<Seq> {
         .collect()
 }
 
-/// The work as a file of the version before follows holds it, with the follow the migration to version 40 gives it for
+/// The work as a file of the version before follows holds it, with the follow the migration to version 41 gives it for
 /// the reply at this place that is the earliest the owner has not read: an entry at the first place after the work's
 /// latest, just before that reply.
 fn followed_for_a_reply(work: &Work, earliest: Seq) -> Work {
@@ -411,7 +411,7 @@ fn followed_for_a_reply(work: &Work, earliest: Seq) -> Work {
     work
 }
 
-// The migration to version 40 follows a work that has a reply the owner had not read, from just before the earliest such
+// The migration to version 41 follows a work that has a reply the owner had not read, from just before the earliest such
 // reply; a work with none is not followed. A block is a cell's words by the outline of a version of the flow the work
 // ran on, whatever its name, a work having the words of every version it ran on; a reply is what a run wrote there after
 // the first version written from outside with something in it, so what a run wrote to a block nobody spoke to is no
@@ -473,10 +473,10 @@ fn a_file_of_version_36_is_migrated_with_a_work_followed_for_the_replies_its_out
     assert_eq!(count(&old.path, "clears"), 0);
 }
 
-// A reply the owner had read in a file of version 39 is no reply the owner has not read: the work is followed for the
+// A reply the owner had read in a file of version 40 is no reply the owner has not read: the work is followed for the
 // earliest it has not, and not at all where it has none.
 #[test]
-fn a_file_of_version_39_is_migrated_with_a_work_followed_only_for_the_replies_the_owner_had_not_read() {
+fn a_file_of_version_40_is_migrated_with_a_work_followed_only_for_the_replies_the_owner_had_not_read() {
     let flow = declaring_words("b", "verdict");
     let mut unread = Driver::new();
     unread.work.onto(Time(START), Some("b".to_string()), Reading::default());
@@ -487,7 +487,7 @@ fn a_file_of_version_39_is_migrated_with_a_work_followed_only_for_the_replies_th
         !replies.is_empty(),
         "the history has no run that replied in the verdict"
     );
-    let (old, _) = super::opening::kept_in_flows(39, &[&unread.work, &read], &[flow]);
+    let (old, _) = super::opening::kept_in_flows(40, &[&unread.work, &read], &[flow]);
     // The owner had read every reply of the second work, as the page marked each version it showed.
     {
         let file = Connection::open(&old.path).expect("the database opens");

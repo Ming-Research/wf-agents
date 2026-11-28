@@ -34,6 +34,12 @@ unfollowing is the owner's alone, though the engine would not refuse it. `wf-age
 are followed, ended ones too, and how much is new in each, and `wf-agents show` says it of one. Clearing what is new is
 the owner's, and the architect does not do it.
 
+Each item has a talk between the owner and the architect, kept by the engine, that no agent is given: the owner asks
+about an item there and goes on to the next, and the architect answers there. A session starts by reading
+`wf-agents talks`, which lists the items that have a talk, those whose owner's words are unanswered first; the architect
+answers each of those, reading the talk first (`wf-agents talk`) and saying the answer as having read up to the latest
+message it read (`wf-agents talk-say`), so that what the owner said in the meantime stays unanswered.
+
 The architect talks with the owner about one matter at a time. The architect raises the next matter only after the
 owner has settled the current one. While the current matter is open, the architect brings up nothing else: no news and
 no choice. Anything that happens in the meantime, the architect either handles alone, where the rules allow, or adds to
@@ -67,6 +73,8 @@ reports (`wf-agents wait`):
   only where it uses its result. Then the architect answers the question, and the work goes on.
 - **An engineer reports an observation**: the observations not yet read are looked at each time the architect is
   woken, by section 7.
+- **The owner said something in an item's talk**: read the talk, answer it, and change the item where the answer needs
+  it. `wait` gives it until it is answered.
 - **The owner gives a new direction, or asks for a thing**: write it into the deliver items it concerns, and go through
   the unfinished items it touches: cancel, join, pause or start each, with a sentence saying why.
 - **A slot is free**: choose the next item by section 9 and let it start, saying why it was chosen among those that can

@@ -818,6 +818,21 @@ CREATE TABLE observation_changes (
     PRIMARY KEY (observation, n)
 );
 
+-- A message in the talk between the owner and the architect in an item, its nth counting from one within the item, said
+-- at `at` by `who`, who had read the item's talk up to the message numbered `after` (none, 0) when they said it: it
+-- answers the other's messages numbered `after` or lower, and those of the other's numbered higher stay unanswered.
+-- Hidden from agents: the talk is no cell's input and no agent's to read. The rows are only added to; an item has a
+-- talk once it has a message, with or without a work that goes on.
+CREATE TABLE item_talk (
+    item INTEGER NOT NULL REFERENCES items (number),
+    n INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    who TEXT NOT NULL CHECK (who IN ('Owner', 'Architect')),
+    after INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (item, n)
+);
+
 -- A copy of the database was taken, under this name, at `taken`. `seq` is the order the copies were recorded in, which
 -- a clock that jumped cannot change: the copies kept are the newest by it. The rows are only added, so the number of a
 -- row is one more than the newest's. A copy belongs to no work.

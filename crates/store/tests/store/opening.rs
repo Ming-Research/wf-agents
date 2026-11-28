@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 69);
+    assert_eq!(tables.len(), 70);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -190,7 +190,7 @@ pub(crate) fn before_jobs_said_how_long_they_queued(work: &mut Work) {
     }
 }
 
-/// A work as a file migrated from before version 40 holds it: such a file kept no follow or clear, whatever
+/// A work as a file migrated from before version 41 holds it: such a file kept no follow or clear, whatever
 /// the history the work was made from has, and the migration follows a work only for a reply the owner had not read,
 /// which the flows of these works declare no cell's words block for.
 pub(crate) fn before_follows_were_kept(mut work: Work) -> Work {
@@ -246,8 +246,8 @@ pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptF
         file.execute("ATTACH DATABASE ?1 AS new", [path])
             .expect("the new file is attached");
         for table in dump(&old.path).into_keys().filter(|t| t != "schema_version") {
-            // A table a new file no longer has holds no row of it: `owner_read` of versions 37 to 39 is replaced by what
-            // version 40 keeps, and a file made with it keeps no reads.
+            // A table a new file no longer has holds no row of it: `owner_read` of versions 37 to 40 is replaced by what
+            // version 41 keeps, and a file made with it keeps no reads.
             let kept_in_new: bool = file
                 .query_row(
                     "SELECT count(*) > 0 FROM new.sqlite_master WHERE type = 'table' AND name = ?1",

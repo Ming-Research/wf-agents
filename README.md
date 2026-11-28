@@ -40,7 +40,11 @@ wf-agents runs coding agents through a defined flow.
   observations with `wf-agents observations`, the newest first, which leaves out those an item took in unless given
   `--all` and takes `--tag` and `--project`; they add one with `add-observation`, naming the project it is of and the
   project that reported it, and give each a title and tags, delete it or have an item take it in with
-  `change-observations --why <sentence> <observation>:<kind>[=<value>]...`, all or none. They read the plan
+  `change-observations --why <sentence> <observation>:<kind>[=<value>]...`, all or none. Each item has a talk between
+  the owner and the architect that no agent is given: `wf-agents talks` lists the items that have one, the items whose
+  owner's words are unanswered first (`--project`, `--from`, `--limit`), `wf-agents talk <item>` reads one and
+  `wf-agents talk-say <item> --after <message> --text <words>` says something in it as having read up to that message;
+  `wf-agents wait` gives the owner's unanswered words until they are answered. They read the plan
   with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on and
   down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
   requests open on each project's host, each with the work that keeps it) and `list`, which leaves out what merged or

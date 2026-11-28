@@ -1402,8 +1402,8 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
     Ok(())
 }
 
-/// The step of migration 40: follows each work with a reply the owner had not read, as of the table `owner_read` the
-/// SQL put aside as `owner_read_before_40`, and takes the table out. A reply is a version a run wrote with something in
+/// The step of migration 41: follows each work with a reply the owner had not read, as of the table `owner_read` the
+/// SQL put aside as `owner_read_before_41`, and takes the table out. A reply is a version a run wrote with something in
 /// it to a cell's words block after the first version written there from outside with something in it, a block being a
 /// cell's words by the outline of a version of the flow the work ran on, as the engine reads them. The follow is an entry
 /// at the first place after the work's latest, `upgraded`, with its baseline just before the earliest reply unread, so
@@ -1432,7 +1432,7 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
             .query_map([work], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
             .collect::<Result<_, _>>()?;
         drop(query);
-        let mut query = db.prepare("SELECT block, version FROM owner_read_before_40 WHERE work = ?1")?;
+        let mut query = db.prepare("SELECT block, version FROM owner_read_before_41 WHERE work = ?1")?;
         let read: BTreeSet<(String, i64)> = query
             .query_map([work], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
             .collect::<Result<_, _>>()?;
@@ -1471,7 +1471,7 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
              SELECT at FROM left_behind WHERE work = ?1 UNION ALL SELECT at FROM pinged WHERE work = ?1 UNION ALL \
              SELECT at FROM forked WHERE work = ?1 UNION ALL SELECT at FROM pulls WHERE work = ?1 UNION ALL \
              SELECT at FROM timed WHERE work = ?1 UNION ALL SELECT at FROM short_of_time WHERE work = ?1 UNION ALL \
-             SELECT at FROM owner_read_before_40 WHERE work = ?1)",
+             SELECT at FROM owner_read_before_41 WHERE work = ?1)",
             [work],
             |row| row.get(0),
         )?;
@@ -1480,6 +1480,6 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
             params![work, latest + 1, earliest - 1],
         )?;
     }
-    db.execute_batch("DROP TABLE owner_read_before_40;")?;
+    db.execute_batch("DROP TABLE owner_read_before_41;")?;
     Ok(())
 }
