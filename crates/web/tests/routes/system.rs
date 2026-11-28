@@ -1018,6 +1018,60 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
 }
 
+// An item ended as merged outside the engine is counted as neither a merge of the engine's nor a cancel, over all time and
+// in the week it ended in, while what its work spent stays in the span's spending and the work stays among those added.
+// Fails where it is read as merged, as the latest run it finished then dates a merge that did not happen.
+#[test]
+fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_and_what_its_work_spent_stays() {
+    const S: u64 = 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::trial_dir().join("flow")).unwrap(),
+        &crate::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        model: Box::new(|_, _| Some(opus().model)),
+        changed: None,
+        warm: None,
+    };
+    let (mut driver, _) =
+        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    // The work has finished its plan and is at its build when the item is ended; the round under way is stopped and
+    // returns, and the work has ended.
+    let work = planned(&mut driver, START, 10 * S, 1_000);
+    let item = driver.work(work).unwrap().item.number;
+    let run = driver.work(work).unwrap().work.records.rounds.last().unwrap().run;
+    let ended = vec![(item, driver::Asked::MergedOutside(559))];
+    (driver.change(work::Time(START + 100 * S), Some("Done in a session."), ended)).unwrap();
+    let returned = engine::Event::Returned {
+        run,
+        came: engine::Came::default(),
+        spent: engine::Spent::default(),
+    };
+    happened(&mut driver, START + 110 * S, work, returned);
+    let at = work::Time(START + 200 * S);
+    let over = |span: &[u64]| serde_json::to_value(web::system::System::of(&driver, at, span).unwrap()).unwrap();
+    let all = over(&[]);
+    assert_eq!(all["merged"], json!([]), "{all}");
+    assert_eq!(all["cancelled"], json!([]), "{all}");
+    assert_eq!(all["added"].as_array().map(Vec::len), Some(1), "{all}");
+    assert_eq!(
+        all["byWork"].as_array().map(Vec::len),
+        Some(1),
+        "what the work spent stays: {all}"
+    );
+    let weekly = over(&[START - DAY]);
+    let week = &weekly["weeks"][0];
+    assert_eq!(
+        (&week["merged"], &week["cancelled"], &week["added"]),
+        (&json!(0), &json!(0), &json!(1)),
+        "{weekly}"
+    );
+}
+
 // How often the budget of a project's fast workflow kept the tests of a call of run_tests from their end is given by
 // project and by day, the latest day first: how many such calls, and how many tests were stopped, not started and
 // refused. A day runs 24 hours from the start of its week of the span, or from midnight UTC over all time.
