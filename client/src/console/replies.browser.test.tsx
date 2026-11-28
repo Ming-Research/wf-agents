@@ -171,8 +171,8 @@ describe('the replies the owner has not read, in the console', () => {
   /// again, which nothing else does once the replies are drawn and the pane has stopped moving.
   const looked = () => window.dispatchEvent(new Event('resize'));
   /// How long a reply stands in view, once it does, with the page seen: twice the second a reply once had to. The page's
-  /// timers run late in the browser, and a read by a reply's being in view, a second's timer and the send after it, came
-  /// from 1.2 to 1.6 seconds after the reply stood in view, so a wait just past the second would not find it.
+  /// timers run late in the browser: a read by a reply's being in view, a second's timer and the send after it, came 1.2
+  /// seconds or more after the reply stood in view, so a wait just past the second would not find it.
   const LONG_IN_VIEW_MS = 2000;
 
   it('does not read a reply for its standing in view, however long, and reads every reply of an item once it is cleared, told as a clear up to the place the page saw', async () => {
