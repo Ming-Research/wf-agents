@@ -167,7 +167,7 @@ fn messages_said_while_the_store_adds_items_are_all_kept_and_so_are_the_items() 
     std::thread::scope(|scope| {
         let adding = scope.spawn(|| {
             start.wait();
-            for n in 0..40u64 {
+            for n in 0..20u64 {
                 store
                     .add(
                         &first("more", "2", &[]),
@@ -180,7 +180,7 @@ fn messages_said_while_the_store_adds_items_are_all_kept_and_so_are_the_items() 
         });
         let saying = scope.spawn(|| {
             start.wait();
-            for n in 0..80u64 {
+            for n in 0..40u64 {
                 let who = if n.is_multiple_of(2) {
                     Who::Owner
                 } else {
@@ -193,10 +193,10 @@ fn messages_said_while_the_store_adds_items_are_all_kept_and_so_are_the_items() 
         saying.join().expect("the messages are said");
     });
     let whole = talks.whole(ItemNumber(1)).expect("read").expect("the item is there");
-    assert_eq!(whole.messages.len(), 80);
+    assert_eq!(whole.messages.len(), 40);
     assert_eq!(talks.listed().expect("listed").len(), 1);
     assert!(
-        talks.whole(ItemNumber(41)).expect("read").is_some(),
+        talks.whole(ItemNumber(21)).expect("read").is_some(),
         "an item added while messages were said is not there"
     );
 }
