@@ -707,27 +707,31 @@ describe('the tree', () => {
   });
 
   it("draws a star at the top left corner of the card of each item the owner follows, and of no other, as large on the screen however small the tree is drawn", () => {
-    const followed = (id: number, children: Shown[] = []): Shown => ({ ...card(id, children), followed: true });
-    // Sixty roots, so that the tree can be drawn smaller: 1 and 3 followed, 2 not, and 3's shadow under 4.
-    const rest = Array.from({ length: 56 }, (_, k) => card(k + 10));
-    const roots = [followed(1), card(2), followed(3), card(4, [shadow(3)]), ...rest];
-    scene.show(roots);
+    // Sixty roots, so that the tree can be drawn smaller, the middle one standing in the middle of the screen: 30 and
+    // 32 followed, 31 not, and a shadow of 32 under 33.
+    const roots = (follows: number[]) =>
+      Array.from({ length: 60 }, (_, k): Shown => {
+        const id = k + 1;
+        const made = id === 33 ? card(id, [shadow(32)]) : card(id);
+        return follows.includes(id) ? { ...made, followed: true } : made;
+      });
+    scene.show(roots([30, 32]));
     settle(scene);
     const stars = () => scene.drawnStars();
-    expect([...stars().keys()].sort((a, b) => a - b)).toEqual([1, 3]);
+    expect([...stars().keys()].sort((a, b) => a - b)).toEqual([30, 32]);
     // At the tree's full size, as far out as the star is on the screen.
     expect(scene.place().zoom).toBe(1);
-    expect(stars().get(1)?.r).toBe(FOLLOW_STAR);
+    expect(stars().get(30)?.r).toBe(FOLLOW_STAR);
     // Drawn at a third of its size, the star is as large on the screen: three times as large in the tree's own measure.
-    scene.zoomAt(1 / 3, 0, 0);
+    scene.zoomAt(1 / 3, WIDTH / 2, line);
     settle(scene);
     const z = scene.place().zoom;
     expect(z).toBeLessThan(1);
-    expect((stars().get(1)?.r ?? 0) * z).toBeCloseTo(FOLLOW_STAR, 6);
+    expect((stars().get(30)?.r ?? 0) * z).toBeCloseTo(FOLLOW_STAR, 6);
     // Let go, the item's card has no star.
-    scene.show([card(1), card(2), followed(3), card(4, [shadow(3)]), ...rest]);
+    scene.show(roots([32]));
     settle(scene);
-    expect([...stars().keys()]).toEqual([3]);
+    expect([...stars().keys()]).toEqual([32]);
   });
 
   it('frames on the map the part of the tree the screen shows, the shape of the screen, after a scroll, a pan and a zoom', () => {
