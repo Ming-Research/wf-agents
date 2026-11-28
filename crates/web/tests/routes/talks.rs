@@ -1,5 +1,6 @@
 //! The talk between the owner and the architect in each item: said and read through the routes, listed with what is
-//! unanswered first, refused where a message cannot be kept, and told to no one else.
+//! unanswered first among the items the owner follows, refused where a message cannot be kept, new to the owner where
+//! the architect said it, and told to the pages as a change of the item's work.
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -35,6 +36,17 @@ async fn added(router: &Router, title: &str, project: &str) -> u64 {
 async fn says(router: &Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
     let body = json!({ "from": from, "after": after, "text": text });
     post(router, &format!("/api/v1/items/{item}/talk"), &body).await
+}
+
+/// The owner follows the item of this work, as the page asks it.
+async fn follows(router: &Router, work: u64) {
+    let (status, body) = post(
+        router,
+        &format!("/api/v1/works/{work}/acts"),
+        &json!({ "kind": "follow" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
 
 /// The items the list gives, in its order.
@@ -110,19 +122,25 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_w
 }
 
 // The list is read in the order the architect reads it: the items whose owner's words are unanswered first, the one that
-// waited longest first, then the others, the newest talk first; and with a project, only its items. Fails where an item
-// with unanswered words stands behind one with none, where they are not oldest first, or where another project's item is
-// given.
+// waited longest first, then the others, the newest talk first; with a project, only its items; and only the items the
+// owner follows, an item where the owner spoke being followed for it (#556). Fails where an item with unanswered words
+// stands behind one with none, where they are not oldest first, where another project's item is given, or where an item
+// the owner does not follow is given.
 #[tokio::test(start_paused = true)]
 async fn the_list_gives_what_the_owner_said_unanswered_first_the_oldest_first_and_only_a_projects_with_one_named() {
     let running = running();
     let router = &running.router;
-    let (one, two, three, four) = (
+    let (one, two, three, four, five) = (
         added(router, "One", "trial").await,
         added(router, "Two", "other").await,
         added(router, "Three", "trial").await,
         added(router, "Four", "trial").await,
+        added(router, "Five", "trial").await,
     );
+    // The items the owner does not speak in are followed as the architect follows them; the fifth is not.
+    follows(router, two).await;
+    follows(router, four).await;
+    says(router, five, "architect", 0, "Five, not followed.").await;
     pass(1000).await;
     says(router, three, "owner", 0, "Three first.").await;
     pass(1000).await;
@@ -195,10 +213,11 @@ async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept()
     assert_eq!(get_json(router, "/api/v1/items/1/talk").await["messages"], json!([]));
 }
 
-// Saying something in a talk tells the engine's changes nothing: the page reads nothing for it, and what the page draws
-// from the items does not change with it. Fails where a message sends a notice of the items' or the works' change.
+// Reference: #556 as the owner settled it: the page learns of a new message as it learns of other changes, so that its
+// counts move without a reload. A message is an entry of the item's work, so saying it sends the notice of a change of
+// that work, and of no other. Fails where a message sends no notice, or one that does not name the item's work.
 #[tokio::test(start_paused = true)]
-async fn a_message_sends_no_notice_of_the_engines_changes() {
+async fn a_message_sends_the_notice_of_a_change_of_its_items_work() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let (running, _, handle) = running_kept(
@@ -212,11 +231,79 @@ async fn a_message_sends_no_notice_of_the_engines_changes() {
     let router = &running.router;
     added(router, "Greet the user", "trial").await;
     pass(2000).await;
+    added(router, "Say goodbye", "trial").await;
+    pass(2000).await;
     let mut changes = handle.changes();
     while changes.try_recv().is_ok() {}
-    assert_eq!(says(router, 1, "owner", 0, "A question.").await.0, StatusCode::OK);
+    assert_eq!(says(router, 1, "architect", 0, "A question.").await.0, StatusCode::OK);
     pass(1000).await;
-    assert_eq!(changes.try_recv().unwrap_err(), TryRecvError::Empty);
+    let mut named = Vec::new();
+    loop {
+        match changes.try_recv() {
+            Ok(changed) => named.extend(changed.works.iter().map(|work| work.0)),
+            Err(TryRecvError::Empty) => break,
+            Err(e) => panic!("the changes cannot be read: {e:?}"),
+        }
+    }
+    assert_eq!(named, [1], "the notices name other than the item's work");
+}
+
+// Reference: #556 as the owner settled it, and decision an-architects-unanswered-words-are-not-counted-as-waiting-on-the-
+// owner: a new message of the architect, an answer or a question alike, is one area of what is new in an item the owner
+// follows, counted where the page counts the card's blue count, and not among what waits on the owner; the owner's clear
+// up to what was seen clears it; and the items page gives the item again, on the cursor the page keeps, as the message
+// is said and as it is cleared. Fails where the message is not an area, is counted as a wait, stays new after the clear,
+// or leaves the item off the page's next read.
+#[tokio::test(start_paused = true)]
+async fn the_architects_message_is_new_in_a_followed_item_and_the_owners_clear_clears_it() {
+    let running = running();
+    let router = &running.router;
+    let item = added(router, "Greet the user", "trial").await;
+    pass(1000).await;
+    assert_eq!(
+        says(router, item, "owner", 0, "Why is it paused?").await.0,
+        StatusCode::OK
+    );
+    pass(1000).await;
+    // The items give the work once they have looked at it.
+    let mut first = Value::Null;
+    for _ in 0..100 {
+        first = get_json(router, "/api/v1/items").await;
+        if first["items"][0]["work"]["followed"].is_boolean() {
+            break;
+        }
+        pass(250).await;
+    }
+    let work = &first["items"][0]["work"];
+    assert_eq!(
+        work["followed"],
+        json!(true),
+        "the owner's word did not follow the item"
+    );
+    assert_eq!(work["news"], json!([]), "the owner's own word is new: {work}");
+    let waits = work["waits"].clone();
+    let cursor = first["cursor"].as_str().unwrap().to_string();
+    assert_eq!(
+        says(router, item, "architect", 1, "It waits for item 4.").await.0,
+        StatusCode::OK
+    );
+    pass(1000).await;
+    let since = get_json(router, &format!("/api/v1/items?since={cursor}")).await;
+    let given: Vec<u64> = (since["items"].as_array().unwrap().iter())
+        .map(|i| i["number"].as_u64().unwrap())
+        .collect();
+    assert_eq!(given, [item], "the page's next read leaves the item out: {since}");
+    let work = &since["items"][0]["work"];
+    assert_eq!(work["news"], json!([{ "kind": "talk", "n": 2 }]), "{work}");
+    assert_eq!(work["waits"], waits, "the architect's words wait on the owner: {work}");
+    let cursor = since["cursor"].as_str().unwrap().to_string();
+    let clear = json!({ "kind": "clear", "upto": work["seen"] });
+    let (status, body) = post(router, &format!("/api/v1/works/{item}/acts"), &clear).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    pass(1000).await;
+    let since = get_json(router, &format!("/api/v1/items?since={cursor}")).await;
+    assert_eq!(since["items"][0]["number"], json!(item), "{since}");
+    assert_eq!(since["items"][0]["work"]["news"], json!([]), "{since}");
 }
 
 // What the owner said before the engine was started again is given as the talks are opened again on the same file: a

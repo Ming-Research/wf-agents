@@ -381,8 +381,8 @@
   background-color: var(--ground);
 }
 
-/* Where the work was paused, let on again, cancelled or reopened, between two runs: a row half as high, a dashed line
-   in the accent across the cells, and what was done and when, small, at the right. */
+/* Where the work was paused, let on again, cancelled, merged outside the engine or reopened, between two runs: a row
+   half as high, a dashed line in the accent across the cells, and what was done and when, small, at the right. */
 .history .divider-row > th,
 .history .divider-row > td {
   height: calc(var(--row) / 2);

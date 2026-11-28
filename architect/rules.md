@@ -28,15 +28,17 @@ and waiting for the engine with `wf-agents wait` is its work. It works the items
 `wf-agents help` says every one of them and how it is used.
 
 The items the architect adds with `wf-agents add` are followed for the owner on their own: what is written to them after
-that is new to the owner, counted by area (a section of the card with a new version, a reply of a cell), until the owner
-clears it. The architect follows another item the owner should look at with `wf-agents follow`, and never unfollows:
+that is new to the owner, counted by area (a section of the card with a new version, a reply of a cell, a message of the
+architect in its talk), until the owner clears it. The architect follows another item the owner should look at with
+`wf-agents follow`, and never unfollows:
 unfollowing is the owner's alone, though the engine would not refuse it. `wf-agents list --followed` says which items
 are followed, ended ones too, and how much is new in each, and `wf-agents show` says it of one. Clearing what is new is
 the owner's, and the architect does not do it.
 
 Each item has a talk between the owner and the architect, kept by the engine, that no agent is given: the owner asks
 about an item there and goes on to the next, and the architect answers there. A session starts by reading
-`wf-agents talks`, which lists the items that have a talk, those whose owner's words are unanswered first; the architect
+`wf-agents talks`, which lists the items the owner follows that have a talk, those whose owner's words are unanswered
+first; the architect
 answers each of those, reading the talk first (`wf-agents talk`) and saying the answer as having read up to the latest
 message it read (`wf-agents talk-say`), so that what the owner said in the meantime stays unanswered.
 
@@ -61,11 +63,11 @@ reports (`wf-agents wait`):
 - **A study ended**: read its conclusion (`wf-agents text <item> conclusion`), add under the item that was paused for it
   the parts it says, each with what it says of that part, and give the owner the choices it leaves to the owner. The
   pause of that item is over then, as the next event says.
-- **A pause is over**: each item a pause waited for (`--waits-for`) has merged or been cancelled, or, being a study,
-  ended. The work is paused still: read the reason the line gives (`wf-agents show` of the work gives all of it) and
-  look at its item, whose title and background may have changed with what merged. Let it on with `wf-agents resume`,
-  unless its reason, or section 4, says it is built in the session: then it is not let on, and the owner and the
-  architect build it.
+- **A pause is over**: each item a pause waited for (`--waits-for`) has merged, merged outside the engine or been
+  cancelled, or, being a study, ended. The work is paused still: read the reason the line gives (`wf-agents show` of
+  the work gives all of it) and look at its item, whose title and background may have changed with what merged. Let it
+  on with `wf-agents resume`, unless its reason, or section 9, says it is built in the session: then it is not let on,
+  and the owner and the architect build it.
 - **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list`
   and `wf-agents show` say when something last happened to a work): find where it is stuck. Where the item is at fault
   (too large, the wrong scope, a wrong dependency), change the item; otherwise tell the owner.
@@ -237,6 +239,8 @@ reports (`wf-agents wait`):
 - A paused item is one that will be done. An item that will not be done is cancelled, saying why, never left paused.
 - An item that changes what the owner's page shows or how it looks is paused and never let on where a work cannot find
   in the code where it goes and what it shows, and the owner tunes it as he sees it. The owner and the architect talk
-  it through and build it in their session, one at a time; once it merges, the item is cancelled, its reason naming
-  the pull request that did it. Where a design document, the owner's word or the item itself already says where it
-  goes and what it shows, it needs no talk and runs in the engine as any other item.
+  it through and build it in their session, one at a time; once its pull request has merged, the item is ended with
+  `wf-agents change <item>:merged-outside=<number of the pull request>`, with `--why` saying what was done. The owner's
+  page then shows it as merged, and what waits for it goes on, as for a merge of the engine's; it is never cancelled
+  for this. Where a design document, the owner's word or the item itself already says where it goes and what it shows,
+  it needs no talk and runs in the engine as any other item.

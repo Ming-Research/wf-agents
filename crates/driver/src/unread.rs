@@ -5,11 +5,14 @@
 //!
 //! Only an item the owner follows has news. What is new in it stands after the later of the latest place the owner
 //! cleared and the baseline of the follow that stands, and is counted by area: each section of the item's card that a
-//! new version of it changed, and each new reply of a cell. The item's standing (opened, done, cancelled, reopened or
-//! merged) is no area. Several new versions of one section are one area. A version with something in it is new
-//! whoever wrote it, a run or a person, the owner's page or the command line alike: what is new is not told apart by who
-//! did it (decision what-is-new-in-an-item-is-not-told-apart-by-who-did-it). What the outside wrote is not new: it is
-//! the engine's own record of something that came from elsewhere.
+//! new version of it changed, each new reply of a cell, and each new message of the architect in the item's talk, an
+//! answer or a question alike. The item's standing (opened, done, cancelled, reopened or merged) is no area. Several new
+//! versions of one section are one area. A version with something in it is new whoever wrote it, a run or a person, the
+//! owner's page or the command line alike: what is new is not told apart by who did it (decision
+//! what-is-new-in-an-item-is-not-told-apart-by-who-did-it). What the outside wrote is not new: it is the engine's own
+//! record of something that came from elsewhere. Nor is what the owner said in the talk, as the owner's words to a cell
+//! are not: they are the owner's own. A message of the talk stands at a place in the order of what happened to the work
+//! as every other entry does (crate `work`, module `talk`), so that the one place the owner clears up to covers it.
 
 use decide::{BlockId, Records, Seq};
 use work::Work;
@@ -23,6 +26,8 @@ pub enum Region {
     Section { block: BlockId },
     /// A cell's reply to the owner, by its words block and the place of the entry that wrote it.
     Reply { block: BlockId, version: Seq },
+    /// A message the architect said in the item's talk, by its number in the talk.
+    Talk { n: u64 },
 }
 
 /// What is new to the owner in a work's item.
@@ -30,7 +35,8 @@ pub enum Region {
 pub struct News {
     /// Whether the item is followed: of one that is not, nothing is new.
     pub followed: bool,
-    /// Each area that is new, the item's sections first, then its replies in order.
+    /// Each area that is new, the item's sections first, then its replies in order, then the architect's messages in
+    /// the order they were said.
     pub regions: Vec<Region>,
     /// The latest place the work has: clearing up to it clears what is new now, and leaves what is written after the
     /// owner looked.
@@ -137,6 +143,11 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
                 block: block.clone(),
                 version: *at,
             }),
+    );
+    regions.extend(
+        (work.talked.iter())
+            .filter(|message| message.who == work::talk::Who::Architect && after(message.at))
+            .map(|message| Region::Talk { n: message.n }),
     );
     News {
         followed: true,
@@ -276,6 +287,18 @@ mod tests {
         work.records.clears.push(Cleared {
             at: Seq(at),
             upto: Seq(upto),
+        });
+    }
+
+    /// The talk's next message, said at this place by this side.
+    fn talked(work: &mut Work, at: u64, who: work::talk::Who) {
+        let n = work::talk::latest(work) + 1;
+        work.talked.push(work::Talked {
+            at: Seq(at),
+            n,
+            who,
+            after: 0,
+            text: format!("message {n}"),
         });
     }
 
@@ -426,6 +449,50 @@ mod tests {
         );
         run(&mut work, "r1_words", 9, false);
         assert_eq!(news_of(&work).regions, [reply(7), reply(9)]);
+    }
+
+    // Reference: #556 as the owner settled it: a new message of the architect in the item's talk, an answer or a question
+    // alike, is one area of what is new in a followed item, and the owner's clear clears it with the rest; what the owner
+    // said there is not new to them. Fails where the owner's own message counts, where two of the architect's are one
+    // area, where a message the owner cleared or one before the follow counts, or where an item not followed has any.
+    #[test]
+    fn each_new_message_of_the_architect_in_the_talk_is_an_area_and_the_owners_own_is_none() {
+        use work::talk::Who as Side;
+        let mut work = Work::default();
+        talked(&mut work, 1, Side::Architect);
+        assert!(news_of(&work).regions.is_empty(), "an item not followed has news");
+        follow(&mut work, 2, true, FollowCause::Asked { why: None }, Some(2));
+        talked(&mut work, 3, Side::Owner);
+        assert!(
+            news_of(&work).regions.is_empty(),
+            "the owner's own words, or the architect's before the follow, are new"
+        );
+        talked(&mut work, 4, Side::Architect);
+        talked(&mut work, 5, Side::Architect);
+        assert_eq!(news_of(&work).regions, [Region::Talk { n: 3 }, Region::Talk { n: 4 }]);
+        // The owner clears what the page showed, which the message said after the page looked stands past.
+        let seen = news_of(&work).seen;
+        assert_eq!(seen, Seq(5), "the latest place is the talk's latest message");
+        talked(&mut work, 6, Side::Architect);
+        clear(&mut work, 7, seen.0);
+        assert_eq!(news_of(&work).regions, [Region::Talk { n: 5 }]);
+        // Beside a section and a reply, the talk's messages come last.
+        spoken(&mut work, "r1_words", 8, false);
+        run(&mut work, "r1_words", 9, false);
+        run(&mut work, "plan_owner", 10, false);
+        assert_eq!(
+            news_of(&work).regions,
+            [
+                Region::Section {
+                    block: block("plan_owner")
+                },
+                Region::Reply {
+                    block: block("r1_words"),
+                    version: Seq(9)
+                },
+                Region::Talk { n: 5 },
+            ]
+        );
     }
 
     #[test]

@@ -71,6 +71,42 @@ fn a_cancelled_work_has_ended() {
 }
 
 #[test]
+fn a_work_merged_outside_the_engine_has_ended_as_that_and_not_as_cancelled_or_merged() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    assert_eq!(decide::ended_at(End::MergedOutside, &w.records), None);
+    w.merge_outside(559);
+    assert_eq!(w.decide(), Decision::Ended(End::MergedOutside));
+    // It ended where it was ended as merged outside, which the page says the time of.
+    assert_eq!(
+        decide::ended_at(End::MergedOutside, &w.records),
+        w.records.merged_outside().map(|outside| outside.at)
+    );
+    assert!(decide::ended_at(End::MergedOutside, &w.records).is_some());
+}
+
+#[test]
+fn a_work_merged_outside_the_engine_abandons_each_open_run_before_it_has_ended() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[]), cell("b", &["brief"], &[])]);
+    w.person_writes("brief");
+    let a = w.start("a");
+    w.returns("a");
+    w.merge_outside(559);
+    assert_eq!(w.decide(), abandon("a", a, Abandoning::MergedOutside));
+    w.abandon();
+    assert_eq!(w.decide(), Decision::Ended(End::MergedOutside));
+}
+
+#[test]
+fn a_work_with_no_run_that_is_merged_outside_the_engine_has_ended() {
+    // A work added paused and never let on, as the owner's own session items are: it has no run and no pause lifted,
+    // and ends all the same, with nothing of it to stop.
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.merge_outside(7);
+    assert_eq!(w.decide(), Decision::Ended(End::MergedOutside));
+}
+
+#[test]
 fn a_cancelled_work_abandons_its_run_at_rest_and_then_has_ended() {
     let mut w = World::with_gate(vec![cell("a", &["brief"], &[]), cell("b", &["brief"], &[])]);
     w.person_writes("brief");

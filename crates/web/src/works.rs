@@ -425,11 +425,12 @@ pub struct Summary {
     #[serde(default)]
     pub followed: bool,
     /// What is new to the owner in the item, by area, as the one definition of it says ([`driver::unread`]): each section
-    /// of its card with a new version and each new reply of a cell. Empty for an item that is not followed.
+    /// of its card with a new version, each new reply of a cell and each new message of the architect in the item's
+    /// talk. Empty for an item that is not followed.
     #[serde(default)]
     pub news: Vec<Region>,
-    /// The latest place the work has: the owner clears what is new up to it, and what is written after they looked stays
-    /// new.
+    /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
+    /// it, and what is written after they looked stays new.
     #[serde(default)]
     pub seen: u64,
     /// The level its rounds run at, by the rule that gives a round its level ([`Levels::of_round`]): its item's, or
@@ -452,8 +453,10 @@ pub struct Summary {
     #[serde(default)]
     pub held: Option<Held>,
     /// The pull request the host of its repository checks it through: the latest the host found, as the work keeps
-    /// it; of a work that merged before works kept theirs, the one the title of the commit its merge made names. None
-    /// where it has none, as on a host with no pull requests.
+    /// it; of a work that merged before works kept theirs, the one the title of the commit its merge made names; of a
+    /// work whose item was ended as merged outside the engine, the one that merged it, by the number kept of it, which
+    /// the work's own pull request, closed by the engine, is not. None where it has none, as on a host with no pull
+    /// requests.
     #[serde(default)]
     pub pull: Option<Pull>,
     /// What it changed: the files touched and the lines added and removed between where its branch left main and its
@@ -532,6 +535,8 @@ pub enum Region {
     Section { block: String },
     /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
     Reply { block: String, at: u64 },
+    /// A message the architect said in the item's talk, by its number in the talk.
+    Talk { n: u64 },
 }
 
 impl Region {
@@ -544,6 +549,7 @@ impl Region {
                 block: block.to_string(),
                 at: version.0,
             },
+            driver::unread::Region::Talk { n } => Region::Talk { n: *n },
         }
     }
 }
@@ -618,9 +624,10 @@ pub enum Now {
     /// The engine could not work out what the work does now, and says why in the words of what it could not read; the
     /// engine goes on with the work, and the rest of the summary is as worked out.
     Broken { words: String },
-    /// It has ended: its last cell, the merge, has a record; at this time, the merge's finish
-    /// ([`decide::ended_at`]), none where its records hold no finish, as of a work that ended before the engine kept
-    /// its versions and kept no run.
+    /// It has ended: its last cell, the merge, has a record; or its item was ended as merged by a pull request outside
+    /// the engine, which is said by a step of the history ([`Step::MergedOutside`]). At this time, the merge's finish or
+    /// the end outside ([`decide::ended_at`]); none where its records hold no such entry, as of a work that ended before
+    /// the engine kept its versions and kept no run.
     Merged { time: Option<u64> },
     /// It has ended: its item was cancelled, at this time, the cancel's that stands; none where its records hold no
     /// cancel.
@@ -1316,6 +1323,9 @@ pub enum Step {
     Resumed { at: u64, time: u64 },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { at: u64, time: u64, why: Option<String> },
+    /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
+    /// gave one. The pull request is shown once, as the work's own (`Summary::pull`).
+    MergedOutside { at: u64, time: u64, why: Option<String> },
     /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
     Reopened { at: u64, time: u64, why: String },
     /// A new session of the line began, or begins with the line's next round, for this reason.
@@ -1827,6 +1837,9 @@ pub enum ChangeAsked {
     Continues { item: u64, continues: Option<Continues> },
     /// The item is cancelled: nothing of its work goes on.
     Cancel { item: u64 },
+    /// The item is ended as merged by this pull request, which was merged outside the engine: nothing of its work goes
+    /// on, and the item is never reopened.
+    MergedOutside { item: u64, pull: u64 },
     /// The item, cancelled, is reopened: its work is paused, and goes on from its records once it is let on.
     Reopen { item: u64 },
 }
@@ -1852,6 +1865,7 @@ impl ChangeAsked {
             | ChangeAsked::Untag { item, .. }
             | ChangeAsked::Continues { item, .. }
             | ChangeAsked::Cancel { item }
+            | ChangeAsked::MergedOutside { item, .. }
             | ChangeAsked::Reopen { item } => *item,
         }
     }
@@ -1880,6 +1894,7 @@ impl ChangeAsked {
             ChangeAsked::Untag { tag, .. } => Asked::Item(C::Untagged(tag)),
             ChangeAsked::Continues { continues, .. } => Asked::Item(C::Continues(continues.map(Continues::kept))),
             ChangeAsked::Cancel { .. } => Asked::Cancel,
+            ChangeAsked::MergedOutside { pull, .. } => Asked::MergedOutside(pull),
             ChangeAsked::Reopen { .. } => Asked::Reopen,
         };
         Ok((item, asked))
@@ -2504,10 +2519,7 @@ impl Summary {
                 .collect(),
         };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
-        let pull = (work.pulls.last()).map(|pulled| Pull {
-            number: pulled.number,
-            url: pulled.url.clone(),
-        });
+        let pull = own_pull(work);
         let waits: Vec<Wait> = (driver.waits_on_owner_at(number, view, held, &every.at_once).into_iter())
             .map(Wait::of)
             .collect();
@@ -2583,10 +2595,7 @@ impl Summary {
             cell_level,
             raise,
             held: capped,
-            pull: (work.pulls.last()).map(|pulled| Pull {
-                number: pulled.number,
-                url: pulled.url.clone(),
-            }),
+            pull: own_pull(work),
             changed: None,
         }
     }
@@ -2608,6 +2617,19 @@ impl Summary {
     }
 }
 
+/// The pull request the work made itself, the latest: none for a work whose item was ended as merged outside the
+/// engine, whose own pull request the engine closed, and whose pull request is the one that merged it, read from the
+/// host ([`Summary::saw`]).
+fn own_pull(work: &Work) -> Option<Pull> {
+    if work.records.merged_outside().is_some() {
+        return None;
+    }
+    (work.pulls.last()).map(|pulled| Pull {
+        number: pulled.number,
+        url: pulled.url.clone(),
+    })
+}
+
 /// The work of this summary as the carrier of its project's repository is asked of it for what the summary shows
 /// beside the records ([`Summary::saw`]): with what its merge wrote, where it merged and keeps no pull request. None
 /// where the driver has no such work.
@@ -2615,7 +2637,8 @@ pub fn asked(driver: &Driver, summary: &Summary) -> Option<service::OfWork> {
     let number = WorkNumber(summary.number);
     let kept = driver.work(number)?;
     let merged = match (&summary.pull, &summary.now) {
-        (None, Now::Merged { .. }) => merge_wrote(&kept),
+        // What the run that merged the work wrote tells the pull request only of a work the engine merged.
+        (None, Now::Merged { .. }) if kept.work.records.merged_outside().is_none() => merge_wrote(&kept),
         _ => None,
     };
     Some(service::OfWork::of(&kept, merged))
@@ -2950,7 +2973,7 @@ impl Now {
                     None => None,
                 };
                 match end {
-                    End::Merged => Now::Merged { time },
+                    End::Merged | End::MergedOutside => Now::Merged { time },
                     End::Cancelled => Now::Cancelled { time },
                 }
             }
@@ -3425,6 +3448,13 @@ impl WorkPage {
                 why: work.why_cancelled.get(at).cloned(),
             });
         }
+        for merge in &work.records.outside_merges {
+            steps.push(Step::MergedOutside {
+                at: merge.at.0,
+                time: time(work, merge.at)?,
+                why: merge.why.clone(),
+            });
+        }
         for at in &work.records.reopens {
             steps.push(Step::Reopened {
                 at: at.0,
@@ -3475,6 +3505,7 @@ impl Step {
             | Step::Paused { at, .. }
             | Step::Resumed { at, .. }
             | Step::Cancelled { at, .. }
+            | Step::MergedOutside { at, .. }
             | Step::Reopened { at, .. }
             | Step::Session { at, .. } => *at,
         }
