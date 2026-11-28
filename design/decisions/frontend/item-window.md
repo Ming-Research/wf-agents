@@ -96,7 +96,7 @@ A cell's reply counts as read only when the owner clears its item, with r or Mar
 - rejected: an agent proposed that opening the Item tab read everything new in the item and all its replies at once; the owner rejected it, because a reply far down the window would count as read unseen, and the owner could not find it again.
 
 ### decision what-is-new-stands-on-a-ground-of-its-own
-What a section the engine says is new holds, and a new reply, stand across the window on a ground of the accent, stronger than its tint, a bold New by the name; the strip counts them as the card does.
+What a new section holds stands across the window, and a new reply as wide as every message, on a ground of the accent stronger than its tint, a bold New by the name; the strip counts them.
 - replaced: A thin bar in the accent at the left of each passage the page found changed since the owner last read the item was on main; the owner changed it, because the bar was far too faint.
 
 ### decision the-owners-words-go-to-a-line
