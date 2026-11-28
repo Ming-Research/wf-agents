@@ -126,8 +126,7 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
 }
 
 #[test]
-fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_command_line_and_is_neither_cancelled_nor_reopened()
- {
+fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_command_line() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     engine.says(&add("Tune the page", "request=Please."));
