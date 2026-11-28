@@ -54,7 +54,7 @@ export interface HistoryRow {
   /// What woke the run, named at its left; none of a line between runs.
   names: Named[];
   /// Of a line between runs, what was done to the work there; none of a run.
-  divider: 'paused' | 'resumed' | 'cancelled' | 'reopened' | null;
+  divider: 'paused' | 'resumed' | 'cancelled' | 'merged outside' | 'reopened' | null;
   /// Of a run of a cell the flow has, its cell's column and how it ended or stands.
   run: { column: number; state: RunState; words: string } | null;
   /// Of a run woken by what a run of another cell the flow has wrote, that cell's column, where the arrow starts, and
@@ -254,7 +254,8 @@ function answers(page: Pick<WorkPage, 'steps' | 'questions'>): Map<number, { que
   return out;
 }
 
-/// A line between runs, where the work was paused, let on again, cancelled or reopened, and what was done there.
+/// A line between runs, where the work was paused, let on again, cancelled, merged outside the engine or reopened, and
+/// what was done there.
 const divide = (
   divider: NonNullable<HistoryRow['divider']>,
   did: Part[],
@@ -287,6 +288,8 @@ export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' |
         return divide('resumed', ['let on again']);
       case 'cancelled':
         return divide('cancelled', [step.why ? `cancelled: ${step.why}` : 'cancelled']);
+      case 'mergedOutside':
+        return divide('merged outside', [step.why ? `merged outside the engine: ${step.why}` : 'merged outside the engine']);
       case 'reopened':
         return divide('reopened', [`reopened: ${step.why}`]);
       case 'wrote':

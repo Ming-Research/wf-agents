@@ -61,8 +61,8 @@ reports (`wf-agents wait`):
 - **A study ended**: read its conclusion (`wf-agents text <item> conclusion`), add under the item that was paused for it
   the parts it says, each with what it says of that part, and give the owner the choices it leaves to the owner. The
   pause of that item is over then, as the next event says.
-- **A pause is over**: each item a pause waited for (`--waits-for`) has merged or been cancelled, or, being a study,
-  ended. The work is paused still: look at its item, whose title and background may have changed with what merged, and
+- **A pause is over**: each item a pause waited for (`--waits-for`) has merged, merged outside the engine or been
+  cancelled, or, being a study, ended. The work is paused still: look at its item, whose title and background may have changed with what merged, and
   let it on with `wf-agents resume`.
 - **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list`
   and `wf-agents show` say when something last happened to a work): find where it is stuck. Where the item is at fault
@@ -235,6 +235,8 @@ reports (`wf-agents wait`):
 - A paused item is one that will be done. An item that will not be done is cancelled, saying why, never left paused.
 - An item that changes what the owner's page shows or how it looks is paused and never let on where a work cannot find
   in the code where it goes and what it shows, and the owner tunes it as he sees it. The owner and the architect talk
-  it through and build it in their session, one at a time; once it merges, the item is cancelled, its reason naming
-  the pull request that did it. Where a design document, the owner's word or the item itself already says where it
-  goes and what it shows, it needs no talk and runs in the engine as any other item.
+  it through and build it in their session, one at a time; once its pull request has merged, the item is ended with
+  `wf-agents change <item>:merged-outside=<number of the pull request>`, with `--why` saying what was done. The owner's
+  page then shows it as merged, and what waits for it goes on, as for a merge of the engine's; it is never cancelled
+  for this. Where a design document, the owner's word or the item itself already says where it goes and what it shows,
+  it needs no talk and runs in the engine as any other item.

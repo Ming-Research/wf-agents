@@ -328,7 +328,8 @@ fn cells(compiled: Option<&Compiled>, reading: Option<&Reading>, work: &Work) ->
 }
 
 /// Whether the call was withdrawn, as the records tell: its run was abandoned, or its work's item cancelled and not
-/// reopened since, before it had its result, or by now where it has none. Whatever it then had came of the withdrawal.
+/// reopened since, or ended as merged outside the engine, before it had its result, or by now where it has none.
+/// Whatever it then had came of the withdrawal.
 pub fn withdrawn(work: &Work, call: CallId) -> bool {
     let r = &work.records;
     let Some(called) = r.called.iter().find(|called| called.call == call) else {
@@ -340,7 +341,8 @@ pub fn withdrawn(work: &Work, call: CallId) -> bool {
     let cancelled = (r.cancels.iter())
         .filter(|cancel| before(**cancel))
         .any(|cancel| !r.reopens.iter().any(|reopen| reopen > cancel && before(*reopen)));
-    abandoned || cancelled
+    let merged_outside = (r.outside_merges.iter()).any(|merge| before(merge.at));
+    abandoned || cancelled || merged_outside
 }
 
 /// The tool a call runs, where it is a call of a tool.

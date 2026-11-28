@@ -60,6 +60,9 @@ pub enum Event {
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
+    /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever ended
+    /// it gave one. A work that is stopped already, cancelled or ended, takes no such end ([`Refused::AlreadyStopped`]).
+    MergedOutside { pull: u64, why: Option<String> },
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.
     Reopened { why: String },
@@ -384,6 +387,9 @@ pub enum Refused {
     NoSuchPlace { upto: u64 },
     /// The work's item is not cancelled: there is no cancel to reopen.
     NotCancelled,
+    /// The work is stopped already, by a cancel or by a merge outside the engine, or has ended: it takes no merge
+    /// outside the engine, and a cancel is taken no more once one stands.
+    AlreadyStopped,
     /// No cell can take the owner's words, for this reason: they go to no other.
     NoOneSpokenTo(NoOne),
     /// The work ended on a version of its flow that is not installed, or on none that was kept, and no flow decides it

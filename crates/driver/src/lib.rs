@@ -1171,6 +1171,10 @@ impl Driver {
                 Asked::Cancel => Event::Cancelled {
                     why: why.map(str::to_string),
                 },
+                Asked::MergedOutside(pull) => Event::MergedOutside {
+                    pull,
+                    why: why.map(str::to_string),
+                },
                 Asked::Reopen => Event::Reopened {
                     why: why.unwrap_or_default().to_string(),
                 },

@@ -294,6 +294,7 @@ fn of_work(item: Item) -> OfWork {
         work: WORK,
         item,
         merged: None,
+        outside: None,
     }
 }
 
@@ -378,6 +379,7 @@ async fn the_page_is_told_why_a_held_projects_work_cannot_be_read_and_nothing_wh
         work: WORK,
         item: item(5, project),
         merged: None,
+        outside: None,
     };
     let said = |why: Result<(), String>| why.expect_err("it is said why");
     let held = of(Some("held"));

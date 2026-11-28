@@ -147,6 +147,8 @@ pub enum End {
     Merged,
     /// Its item was cancelled.
     Cancelled,
+    /// Its item was ended as merged by a pull request outside the engine.
+    MergedOutside,
 }
 
 /// Why a run is abandoned.
@@ -154,6 +156,8 @@ pub enum End {
 pub enum Abandoning {
     /// Its work was cancelled.
     Cancelled,
+    /// Its item was ended as merged by a pull request outside the engine.
+    MergedOutside,
     /// Its cell is skipped now, or is no longer in the flow.
     NoLongerApplies,
     /// The owner turned to this cell before it, by a new version of this block, and the cell is to run first: the
@@ -208,8 +212,8 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
 }
 
 /// How a work on these records ended, as the walk reads an end, by the last cell of its flow alone: merged, where that
-/// cell has a run that finished; else cancelled, where a cancel stands and no run of the work is open; none where it
-/// has not ended. So a work that ended is read as ended from its records and its flow's last cell, whatever else that
+/// cell has a run that finished; else cancelled or merged outside the engine, whichever stands, where no run of the
+/// work is open; none where it has not ended. So a work that ended is read as ended from its records and its flow's last cell, whatever else that
 /// flow holds (decision a-work-that-ended-stays-on-its-version).
 pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     let finished = |run| records.finished.iter().any(|f| f.run == run);
@@ -218,7 +222,15 @@ pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     }
     let abandoned = |run| records.abandoned.iter().any(|a| a.run == run);
     let open = (records.started.iter()).any(|s| !finished(s.run) && !abandoned(s.run));
-    (records.cancelled().is_some() && !open).then_some(End::Cancelled)
+    if open {
+        return None;
+    }
+    // A cancel stands only where no merge outside the engine came after it, and none is made after one.
+    match (records.cancelled(), records.merged_outside()) {
+        (_, Some(outside)) if records.cancelled().is_none_or(|cancel| cancel < outside.at) => Some(End::MergedOutside),
+        (Some(_), _) => Some(End::Cancelled),
+        _ => None,
+    }
 }
 
 /// What the work does next, in the room the engine leaves it: under the owner's pause of everything it begins what it
@@ -233,14 +245,19 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     if let Some(end) = ended(&cells[cells.len() - 1].id, records) {
         return Decision::Ended(end);
     }
-    if records.cancelled().is_some()
+    if let Some(stopped) = records.stopped()
         && let Some(run) = walk.runs.values().find(|r| r.open())
     {
-        // Nothing of a cancelled work goes on: each run that is still open is abandoned, whatever it is doing.
+        // Nothing of a stopped work goes on: each run that is still open is abandoned, whatever it is doing.
+        let outside = records.merged_outside().is_some_and(|outside| outside.at == stopped);
         return Decision::Abandon {
             cell: run.started.cell.clone(),
             run: run.started.run,
-            because: Abandoning::Cancelled,
+            because: if outside {
+                Abandoning::MergedOutside
+            } else {
+                Abandoning::Cancelled
+            },
         };
     }
     // One round of a work at a time: a round being stopped is under way until it has ended, and nothing else begins.

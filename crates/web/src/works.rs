@@ -618,7 +618,8 @@ pub enum Now {
     /// The engine could not work out what the work does now, and says why in the words of what it could not read; the
     /// engine goes on with the work, and the rest of the summary is as worked out.
     Broken { words: String },
-    /// It has ended: its last cell, the merge, has a record.
+    /// It has ended: its last cell, the merge, has a record; or its item was ended as merged by a pull request outside
+    /// the engine, which is said by a step of the history ([`Step::MergedOutside`]).
     Merged,
     /// It has ended: its item was cancelled.
     Cancelled,
@@ -1313,6 +1314,9 @@ pub enum Step {
     Resumed { at: u64, time: u64 },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { at: u64, time: u64, why: Option<String> },
+    /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
+    /// gave one. The pull request is shown once, as the work's own (`Summary::pull`).
+    MergedOutside { at: u64, time: u64, why: Option<String> },
     /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
     Reopened { at: u64, time: u64, why: String },
     /// A new session of the line began, or begins with the line's next round, for this reason.
@@ -1824,6 +1828,9 @@ pub enum ChangeAsked {
     Continues { item: u64, continues: Option<Continues> },
     /// The item is cancelled: nothing of its work goes on.
     Cancel { item: u64 },
+    /// The item is ended as merged by this pull request, which was merged outside the engine: nothing of its work goes
+    /// on, and the item is never reopened.
+    MergedOutside { item: u64, pull: u64 },
     /// The item, cancelled, is reopened: its work is paused, and goes on from its records once it is let on.
     Reopen { item: u64 },
 }
@@ -1849,6 +1856,7 @@ impl ChangeAsked {
             | ChangeAsked::Untag { item, .. }
             | ChangeAsked::Continues { item, .. }
             | ChangeAsked::Cancel { item }
+            | ChangeAsked::MergedOutside { item, .. }
             | ChangeAsked::Reopen { item } => *item,
         }
     }
@@ -1877,6 +1885,7 @@ impl ChangeAsked {
             ChangeAsked::Untag { tag, .. } => Asked::Item(C::Untagged(tag)),
             ChangeAsked::Continues { continues, .. } => Asked::Item(C::Continues(continues.map(Continues::kept))),
             ChangeAsked::Cancel { .. } => Asked::Cancel,
+            ChangeAsked::MergedOutside { pull, .. } => Asked::MergedOutside(pull),
             ChangeAsked::Reopen { .. } => Asked::Reopen,
         };
         Ok((item, asked))
@@ -2580,10 +2589,15 @@ impl Summary {
             cell_level,
             raise,
             held: capped,
-            pull: (work.pulls.last()).map(|pulled| Pull {
-                number: pulled.number,
-                url: pulled.url.clone(),
-            }),
+            // The pull request that ended its item as merged outside the engine is read from the host (`saw`), not the one
+            // the work made itself, which was closed.
+            pull: match work.records.merged_outside() {
+                Some(_) => None,
+                None => (work.pulls.last()).map(|pulled| Pull {
+                    number: pulled.number,
+                    url: pulled.url.clone(),
+                }),
+            },
             changed: None,
         }
     }
@@ -2612,7 +2626,8 @@ pub fn asked(driver: &Driver, summary: &Summary) -> Option<service::OfWork> {
     let number = WorkNumber(summary.number);
     let kept = driver.work(number)?;
     let merged = match (&summary.pull, &summary.now) {
-        (None, Now::Merged) => merge_wrote(&kept),
+        // What the run that merged the work wrote tells the pull request only of a work the engine merged.
+        (None, Now::Merged) if kept.work.records.merged_outside().is_none() => merge_wrote(&kept),
         _ => None,
     };
     Some(service::OfWork::of(&kept, merged))
@@ -2941,7 +2956,7 @@ impl Now {
             Decision::Fault(fault) => Now::Fault {
                 words: service::record_fault_words(fault),
             },
-            Decision::Ended(End::Merged) => Now::Merged,
+            Decision::Ended(End::Merged | End::MergedOutside) => Now::Merged,
             Decision::Ended(End::Cancelled) => Now::Cancelled,
             Decision::Busy { cell, run } => {
                 let began: Vec<Seq> = (work.records.rounds.iter())
@@ -3414,6 +3429,13 @@ impl WorkPage {
                 why: work.why_cancelled.get(at).cloned(),
             });
         }
+        for merge in &work.records.outside_merges {
+            steps.push(Step::MergedOutside {
+                at: merge.at.0,
+                time: time(work, merge.at)?,
+                why: merge.why.clone(),
+            });
+        }
         for at in &work.records.reopens {
             steps.push(Step::Reopened {
                 at: at.0,
@@ -3464,6 +3486,7 @@ impl Step {
             | Step::Paused { at, .. }
             | Step::Resumed { at, .. }
             | Step::Cancelled { at, .. }
+            | Step::MergedOutside { at, .. }
             | Step::Reopened { at, .. }
             | Step::Session { at, .. } => *at,
         }

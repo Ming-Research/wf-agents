@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
     Abandoned, Answered, BlockId, CallId, Called, CellId, Cleared, Done, Finished, Follow, FollowCause, Held, Hurried,
-    LetGo, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::{Connection, Row, params};
 use serde::Serialize;
@@ -361,6 +361,18 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             out.why_cancelled.insert(at, why);
         }
     }
+    r.outside_merges = rows(
+        db,
+        "SELECT at, pull, why FROM merged_outside WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(OutsideMerge {
+                at: Seq(row.get(0)?),
+                pull: row.get(1)?,
+                why: row.get(2)?,
+            })
+        },
+    )?;
     let reopens = rows(
         db,
         "SELECT at, why FROM reopened WHERE work = ?1 ORDER BY at",
@@ -782,6 +794,9 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let pauses = grown("pauses", &h.pauses, &g.pauses, |e| Entry::At(e.at))?;
     let follows = grown("follows", &h.follows, &g.follows, |e| Entry::At(e.at))?;
     let clears = grown("clears", &h.clears, &g.clears, |e| Entry::At(e.at))?;
+    let outside_merges = grown("merged_outside", &h.outside_merges, &g.outside_merges, |e| {
+        Entry::At(e.at)
+    })?;
     // A cancel and a reopen are kept with why, which is theirs as much as their place.
     let with_why = |places: &[Seq], why: &BTreeMap<Seq, String>| -> Vec<(Seq, Option<String>)> {
         places.iter().map(|at| (*at, why.get(at).cloned())).collect()
@@ -967,6 +982,12 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         db.execute(
             "INSERT INTO clears (work, at, upto) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.upto.0],
+        )?;
+    }
+    for e in outside_merges {
+        db.execute(
+            "INSERT INTO merged_outside (work, at, pull, why) VALUES (?1, ?2, ?3, ?4)",
+            params![w, e.at.0, e.pull, e.why],
         )?;
     }
     for e in pauses {
