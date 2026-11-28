@@ -332,28 +332,6 @@ describe('what the owner has not read, read from what the engine says of each ve
       { title: 'why', parts: [{ kind: 'text', text: 'Because.' }] },
     ]);
   });
-
-  it('names the versions that reading the item reads: the latest a run wrote of each datum the card names, where not read', async () => {
-    const by = { kind: 'run', run: 1, cell: 'research' } as const;
-    const page = pageOf(
-      12,
-      [
-        { name: 'how', versions: [version(3, 1, by, 16, null, { read: true }), version(6, 2, by, 20)] },
-        { name: 'why', versions: [version(4, 1, by, 8, null, { read: true })] },
-        { name: 'plan', versions: [version(5, 1, by, 8), version(7, 2, { kind: 'owner' }, 8)] },
-        // A run's latest version holds only whitespace, which is more than no characters and still nothing: the engine
-        // counts the one before it, which has something in it.
-        { name: 'last', versions: [version(8, 1, by, 10), { ...version(9, 2, by, 3), empty: true }] },
-      ],
-      ['how', 'why', 'plan', 'last', 'later'],
-    );
-    const body = await readBody(page, loading({}));
-    expect(body.toRead).toEqual([
-      { block: 'how', version: 2 },
-      { block: 'plan', version: 1 },
-      { block: 'last', version: 1 },
-    ]);
-  });
 });
 
 describe('what the owner may rule of a precondition the work waits for', () => {

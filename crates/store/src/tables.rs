@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
-    Abandoned, Answered, BlockId, CallId, Called, CellId, Done, Finished, Held, Hurried, LetGo, OwnerRead, Pause,
-    PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Abandoned, Answered, BlockId, CallId, Called, CellId, Cleared, Done, Finished, Follow, FollowCause, Held, Hurried,
+    LetGo, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::{Connection, Row, params};
 use serde::Serialize;
@@ -275,21 +275,49 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
-    let read = rows(
+    let follows = rows(
         db,
-        "SELECT at, block, version FROM owner_read WHERE work = ?1 ORDER BY at, block, version",
+        "SELECT at, followed, cause, why, baseline FROM follows WHERE work = ?1 ORDER BY at",
         w,
-        |row| Ok((Seq(row.get(0)?), BlockId(row.get(1)?), Seq(row.get(2)?))),
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                row.get::<_, bool>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<u64>>(4)?.map(Seq),
+            ))
+        },
     )?;
-    for (at, block, version) in read {
-        match r.owner_reads.last_mut() {
-            Some(last) if last.at == at => last.versions.push((block, version)),
-            _ => r.owner_reads.push(OwnerRead {
-                versions: vec![(block, version)],
-                at,
-            }),
-        }
+    for (at, followed, cause, why, baseline) in follows {
+        r.follows.push(Follow {
+            at,
+            followed,
+            cause: match cause.as_str() {
+                "added" => FollowCause::Added,
+                "asked" => FollowCause::Asked { why },
+                "upgraded" => FollowCause::Upgraded,
+                other => {
+                    return Err(Fault::Value {
+                        table: "follows",
+                        message: format!("not a cause: {other}"),
+                    });
+                }
+            },
+            baseline,
+        });
     }
+    r.clears = rows(
+        db,
+        "SELECT at, upto FROM clears WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(Cleared {
+                at: Seq(row.get(0)?),
+                upto: Seq(row.get(1)?),
+            })
+        },
+    )?;
     let pauses = rows(
         db,
         "SELECT at, paused, pauser, why FROM pauses WHERE work = ?1 ORDER BY at",
@@ -752,7 +780,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let answers = grown("answers", &h.answers, &g.answers, |e| Entry::At(e.at))?;
     let let_go = grown("let_go", &h.let_go, &g.let_go, |e| Entry::At(e.at))?;
     let pauses = grown("pauses", &h.pauses, &g.pauses, |e| Entry::At(e.at))?;
-    let owner_reads = grown("owner_read", &h.owner_reads, &g.owner_reads, |e| Entry::At(e.at))?;
+    let follows = grown("follows", &h.follows, &g.follows, |e| Entry::At(e.at))?;
+    let clears = grown("clears", &h.clears, &g.clears, |e| Entry::At(e.at))?;
     // A cancel and a reopen are kept with why, which is theirs as much as their place.
     let with_why = |places: &[Seq], why: &BTreeMap<Seq, String>| -> Vec<(Seq, Option<String>)> {
         places.iter().map(|at| (*at, why.get(at).cloned())).collect()
@@ -923,13 +952,22 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             params![w, e.at.0, e.cell.0],
         )?;
     }
-    for e in owner_reads {
-        for (block, version) in &e.versions {
-            db.execute(
-                "INSERT INTO owner_read (work, at, block, version) VALUES (?1, ?2, ?3, ?4)",
-                params![w, e.at.0, block.0, version.0],
-            )?;
-        }
+    for e in follows {
+        let (cause, why) = match &e.cause {
+            FollowCause::Added => ("added", None),
+            FollowCause::Asked { why } => ("asked", why.as_deref()),
+            FollowCause::Upgraded => ("upgraded", None),
+        };
+        db.execute(
+            "INSERT INTO follows (work, at, followed, cause, why, baseline) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, e.at.0, e.followed, cause, why, e.baseline.map(|b| b.0)],
+        )?;
+    }
+    for e in clears {
+        db.execute(
+            "INSERT INTO clears (work, at, upto) VALUES (?1, ?2, ?3)",
+            params![w, e.at.0, e.upto.0],
+        )?;
     }
     for e in pauses {
         let pauser = name("pauses", &e.by)?;
@@ -1364,77 +1402,124 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
     Ok(())
 }
 
-/// The step of migration 37: gives each work kept before the engine kept what the owner read its one place of reads, at
-/// the first place after its latest entry, holding every version it has but each that a run wrote to a block that a
-/// cell of a version of the flow the work ran on declares as the cell's words (`words.block` of the version's outline):
-/// those are the cells' replies, which stay unread. A work that ran on no version that was kept has no outline and no
-/// reply is found in it, so everything it has is read. Which of the versions left unread are replies is not decided
-/// here: the engine decides that from the records, in one place.
-pub(crate) fn fill_owner_read(db: &Connection) -> Result<(), Fault> {
-    // The blocks the outlines of the versions of each work declare as words.
+/// The step of migration 41: follows each work with a reply the owner had not read, as of the table `owner_read` the
+/// SQL put aside as `owner_read_before_41`, and takes the table out. A reply is a version a run wrote with something in
+/// it to a cell's words block after the first version written there from outside with something in it, a block being a
+/// cell's words by the outline of a version of the flow the work ran on, as the engine reads them, and leaving out a
+/// version whose answer says nothing, as the item window left it out of the talk. The follow is an entry at the first
+/// place after the work's latest, `upgraded`, with its baseline just before the earliest reply unread, so that this
+/// reply and what follows it are new. A work with no such reply is not followed, and what it holds is read.
+pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Fault> {
+    // The blocks the outlines of the versions of each work declare as words, and the text each cell puts its answer in
+    // (`reply`) where its outline says one, that of the version the work was on last first.
     let mut words: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
-    let mut query =
-        db.prepare("SELECT DISTINCT o.work, f.outline FROM on_flow o JOIN flows f ON f.version = o.version")?;
+    let mut templates: BTreeMap<(i64, String), String> = BTreeMap::new();
+    let mut query = db.prepare(
+        "SELECT o.work, f.outline FROM on_flow o JOIN flows f ON f.version = o.version ORDER BY o.work, o.at DESC",
+    )?;
     let mut found = query.query([])?;
     while let Some(row) = found.next()? {
         let (work, outline): (i64, String) = (row.get(0)?, row.get(1)?);
         let outline: serde_json::Value = parse("flows", &outline)?;
-        let blocks = (outline["cells"].as_array().into_iter().flatten())
-            .filter_map(|cell| cell["words"]["block"].as_str())
-            .map(str::to_string);
-        words.entry(work).or_default().extend(blocks);
+        for cell in outline["cells"].as_array().into_iter().flatten() {
+            let Some(block) = cell["words"]["block"].as_str() else {
+                continue;
+            };
+            words.entry(work).or_default().insert(block.to_string());
+            let reply = (cell["words"]["writes"].as_array().into_iter().flatten())
+                .find(|write| write[0].as_str() == Some("reply"))
+                .and_then(|write| write[1].as_str());
+            if let Some(text) = reply {
+                templates
+                    .entry((work, block.to_string()))
+                    .or_insert_with(|| text.to_string());
+            }
+        }
     }
     drop(found);
     drop(query);
-    // The place after the latest entry of each work, over the tables of version 37 that hold a place.
-    let mut query = db.prepare(
-        "SELECT work, max(at) FROM (\
-         SELECT work, at FROM on_flow UNION ALL SELECT work, at FROM kept_time UNION ALL \
-         SELECT work, at FROM started UNION ALL SELECT work, at FROM rounds UNION ALL \
-         SELECT work, at FROM returned UNION ALL SELECT work, at FROM called UNION ALL \
-         SELECT work, at FROM done UNION ALL SELECT work, at FROM held UNION ALL \
-         SELECT work, at FROM finished UNION ALL SELECT work, at FROM abandoned UNION ALL \
-         SELECT work, at FROM put_in UNION ALL SELECT work, at FROM hurried UNION ALL \
-         SELECT work, at FROM written UNION ALL SELECT work, at FROM questions UNION ALL \
-         SELECT work, at FROM answers UNION ALL SELECT work, at FROM let_go UNION ALL \
-         SELECT work, at FROM pauses UNION ALL SELECT work, at FROM cancelled UNION ALL \
-         SELECT work, at FROM reopened UNION ALL SELECT work, at FROM released UNION ALL \
-         SELECT work, at FROM filled UNION ALL SELECT work, at FROM sessions UNION ALL \
-         SELECT work, at FROM ran UNION ALL SELECT work, at FROM measured UNION ALL \
-         SELECT work, at FROM left_behind UNION ALL SELECT work, at FROM pinged UNION ALL \
-         SELECT work, at FROM forked UNION ALL SELECT work, at FROM pulls UNION ALL \
-         SELECT work, at FROM timed UNION ALL SELECT work, at FROM short_of_time) GROUP BY work",
-    )?;
-    let places: Vec<(i64, i64)> = query
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    drop(query);
-    for (work, latest) in places {
-        let none = BTreeSet::new();
-        let replies = words.get(&work).unwrap_or(&none);
-        // What a run wrote to a words block, by block and version.
-        let mut written: BTreeSet<(String, i64)> = BTreeSet::new();
-        let mut query = db.prepare(
-            "SELECT w.block, f.at FROM writes w JOIN finished f ON f.work = w.work AND f.run = w.run WHERE w.work = ?1",
-        )?;
-        for kept in query.query_map([work], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))? {
-            let (block, at) = kept?;
-            if replies.contains(&block) {
-                written.insert((block, at));
-            }
-        }
-        drop(query);
-        let mut query = db.prepare("SELECT block, version FROM contents WHERE work = ?1")?;
-        let versions: Vec<(String, i64)> = query
-            .query_map([work], |row| Ok((row.get(0)?, row.get(1)?)))?
+    for (work, blocks) in words {
+        // The first version of each block written from outside with something in it: the owner's speaking to the cell.
+        let mut query =
+            db.prepare("SELECT block, min(at) FROM written WHERE work = ?1 AND empty = 0 GROUP BY block")?;
+        let spoken: BTreeMap<String, i64> = query
+            .query_map([work], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
             .collect::<Result<_, _>>()?;
         drop(query);
-        for (block, version) in versions.into_iter().filter(|kept| !written.contains(kept)) {
-            db.execute(
-                "INSERT INTO owner_read (work, at, block, version) VALUES (?1, ?2, ?3, ?4)",
-                params![work, latest + 1, block, version],
-            )?;
-        }
+        let mut query = db.prepare("SELECT block, version FROM owner_read_before_41 WHERE work = ?1")?;
+        let read: BTreeSet<(String, i64)> = query
+            .query_map([work], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+            .collect::<Result<_, _>>()?;
+        drop(query);
+        let mut query = db.prepare(
+            "SELECT w.block, f.at, c.content FROM writes w JOIN finished f ON f.work = w.work AND f.run = w.run \
+             LEFT JOIN contents c ON c.work = w.work AND c.block = w.block AND c.version = f.at \
+             WHERE w.work = ?1 AND w.empty = 0",
+        )?;
+        let unread = query
+            .query_map([work], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|(block, at, _)| blocks.contains(block) && spoken.get(block).is_some_and(|spoken| at > spoken))
+            .filter(|(block, at, content)| {
+                let template = templates.get(&(work, block.clone())).map(String::as_str);
+                content
+                    .as_deref()
+                    .is_some_and(|content| !answer_of(template, content).trim().is_empty())
+                    && !read.contains(&(block.clone(), *at))
+            })
+            .map(|(_, at, _)| at)
+            .min();
+        drop(query);
+        let Some(earliest) = unread else {
+            continue;
+        };
+        // The place after the latest entry of the work, over the tables of version 39 that hold a place.
+        let latest: i64 = db.query_row(
+            "SELECT max(at) FROM (\
+             SELECT at FROM on_flow WHERE work = ?1 UNION ALL SELECT at FROM kept_time WHERE work = ?1 UNION ALL \
+             SELECT at FROM started WHERE work = ?1 UNION ALL SELECT at FROM rounds WHERE work = ?1 UNION ALL \
+             SELECT at FROM returned WHERE work = ?1 UNION ALL SELECT at FROM called WHERE work = ?1 UNION ALL \
+             SELECT at FROM done WHERE work = ?1 UNION ALL SELECT at FROM held WHERE work = ?1 UNION ALL \
+             SELECT at FROM finished WHERE work = ?1 UNION ALL SELECT at FROM abandoned WHERE work = ?1 UNION ALL \
+             SELECT at FROM put_in WHERE work = ?1 UNION ALL SELECT at FROM hurried WHERE work = ?1 UNION ALL \
+             SELECT at FROM written WHERE work = ?1 UNION ALL SELECT at FROM questions WHERE work = ?1 UNION ALL \
+             SELECT at FROM answers WHERE work = ?1 UNION ALL SELECT at FROM let_go WHERE work = ?1 UNION ALL \
+             SELECT at FROM pauses WHERE work = ?1 UNION ALL SELECT at FROM cancelled WHERE work = ?1 UNION ALL \
+             SELECT at FROM reopened WHERE work = ?1 UNION ALL SELECT at FROM released WHERE work = ?1 UNION ALL \
+             SELECT at FROM filled WHERE work = ?1 UNION ALL SELECT at FROM sessions WHERE work = ?1 UNION ALL \
+             SELECT at FROM ran WHERE work = ?1 UNION ALL SELECT at FROM measured WHERE work = ?1 UNION ALL \
+             SELECT at FROM left_behind WHERE work = ?1 UNION ALL SELECT at FROM pinged WHERE work = ?1 UNION ALL \
+             SELECT at FROM forked WHERE work = ?1 UNION ALL SELECT at FROM pulls WHERE work = ?1 UNION ALL \
+             SELECT at FROM timed WHERE work = ?1 UNION ALL SELECT at FROM short_of_time WHERE work = ?1 UNION ALL \
+             SELECT at FROM owner_read_before_41 WHERE work = ?1)",
+            [work],
+            |row| row.get(0),
+        )?;
+        db.execute(
+            "INSERT INTO follows (work, at, followed, cause, why, baseline) VALUES (?1, ?2, 1, 'upgraded', NULL, ?3)",
+            params![work, latest + 1, earliest - 1],
+        )?;
     }
+    db.execute_batch("DROP TABLE owner_read_before_41;")?;
     Ok(())
+}
+
+/// What a cell's answer says, out of the content the engine wrote of it as a version of the cell's words: the content is
+/// the answer put in the cell's `reply` text, `{reply}` standing where the answer does, and a content that does not read
+/// so is the answer whole. This is the rule the page applied when the migration was written (`driver::unread`), kept
+/// here as it was: a step of a migration is fixed to the rules of its time.
+fn answer_of<'a>(template: Option<&str>, content: &'a str) -> &'a str {
+    let Some((before, after)) = template.and_then(|text| text.split_once("{reply}")) else {
+        return content;
+    };
+    (content.strip_prefix(before))
+        .and_then(|rest| rest.strip_suffix(after))
+        .unwrap_or(content)
 }

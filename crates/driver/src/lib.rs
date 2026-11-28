@@ -667,6 +667,8 @@ pub struct NewItem {
     pub why: Option<String>,
     /// The items its work's pause waits for, to merge or be cancelled, where whoever adds it says.
     pub waits_for: Vec<ItemNumber>,
+    /// Whether the owner follows it from the start (decision the-items-the-architect-adds-are-followed).
+    pub follow: bool,
 }
 
 /// A block people write as an item is added.
@@ -1009,6 +1011,9 @@ impl Driver {
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
+    ///
+    /// An item added with `follow` set is followed from its first entry, after its pause (decision
+    /// an-item-is-followed-until-the-owner-says-not).
     pub fn add(&mut self, now: Time, new: NewItem) -> Result<(ItemNumber, WorkNumber, Vec<Todo>), Failed> {
         self.going()?;
         if new.title.trim().is_empty() {
@@ -1047,6 +1052,9 @@ impl Driver {
             why: new.why,
             waits_for,
         }];
+        if new.follow {
+            first.push(Event::Followed { added: true, why: None });
+        }
         first.extend(self.block(&flow, &depends_on, &work));
         first.extend(new.writes.into_iter().map(|write| Event::Wrote {
             block: write.block,
@@ -3397,6 +3405,7 @@ mod tests {
                 writes: Vec::new(),
                 why: None,
                 waits_for: Vec::new(),
+                follow: false,
             };
             let (_, work, _) = driver.add(now, new).expect("the item is added");
             (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
@@ -3488,6 +3497,7 @@ mod tests {
             writes: Vec::new(),
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = driver.add(*now, new).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");

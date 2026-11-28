@@ -68,9 +68,6 @@ export type Body = {
   /// Whether the choices of the last section wait for the owner to confirm them.
   choicesWait: boolean;
   messages: Message[];
-  /// The versions the owner reads in reading the item's body: the latest version a run wrote of each datum the card
-  /// names, where the owner has not read it. None where the body is made up.
-  toRead?: ReadVersion[];
 };
 
 /// A text's paragraphs: the runs of lines between blank lines, a fenced block kept whole with the blank lines in it.
@@ -107,19 +104,6 @@ export function passagesOf(text: string, read: string | null): Passage[] {
     else passages.push({ kind: 'text', text: paragraph, ...(changed ? { changed } : {}) });
   }
   return changes === 0 ? [{ kind: 'text', text }] : passages;
-}
-
-/// Whether a reply drawn in the box `reply` is in view of the pane `pane`: all of it where it fits in the pane, and, where
-/// it is taller than the pane, its end, which is where the owner has read it to. A box with no height is not drawn.
-export function replySeen(
-  reply: { top: number; bottom: number },
-  pane: { top: number; bottom: number },
-  slack = 1,
-): boolean {
-  const height = reply.bottom - reply.top;
-  if (height <= 0) return false;
-  if (height <= pane.bottom - pane.top) return reply.top >= pane.top - slack && reply.bottom <= pane.bottom + slack;
-  return reply.bottom <= pane.bottom + slack && reply.bottom > pane.top + slack;
 }
 
 /// How many parts of the body changed since the owner last read the item.

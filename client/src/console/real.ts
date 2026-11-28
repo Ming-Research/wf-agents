@@ -14,13 +14,13 @@
 // - A ruling: for each block the engine's list of what waits on the owner says the owner may write, its latest version's
 //   content (`readRulings`).
 // Nothing, with the mocks off: an item's open questions, tier and verdicts; a work's tier. What the owner has not read of
-// an item is the engine's (`Summary.fresh`, `Summary.repliesUnread`).
+// an item is the engine's (`Summary.news`).
 
 import { mocksShown } from '../mock-data';
 import type { SentPiece } from '../api';
 import type { Item, Version, VersionPage, Wait, WorkPage } from '../works-api';
 import { bodyMock, type ItemMock, itemMock, workTierMock } from './mock';
-import { type Body, type Message, type Part, type ReadVersion, passagesOf } from './window';
+import { type Body, type Message, type Part, passagesOf } from './window';
 
 /// Reads the content of a version of a block, by its number among the block's versions.
 export type LoadVersion = (work: number, block: string, number: number) => Promise<VersionPage>;
@@ -29,9 +29,12 @@ export type LoadVersion = (work: number, block: string, number: number) => Promi
 /// read, and none of what it does not give.
 export function itemOf(item: Item): ItemMock {
   if (mocksShown()) return itemMock(item);
+  // The areas new to the owner are what the card counts (`areasNew`); the item is `changed` where some area is new, and
+  // none where none is. The page's drawing of the news is #555's.
+  const news = item.work.news?.length ?? 0;
   return {
-    fresh: item.work.fresh ?? 'none',
-    repliesUnread: item.work.repliesUnread ?? 0,
+    fresh: news > 0 ? 'changed' : 'none',
+    areasNew: news,
     tier: null,
     verdicts: [],
   };
@@ -110,14 +113,6 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
   };
   // A section for each datum the card of the version the work runs on names, in its order and by its name.
   const sections = await Promise.all(page.outline.card.map(async (title) => ({ title, parts: await current(title) })));
-  // What reading the item marks read: the latest version with something in it that a run wrote of each datum the card
-  // names, where it is not read, as the engine counts what is new.
-  const toRead = page.outline.card.flatMap((block): ReadVersion[] => {
-    const latest = versionsOf(page, block)
-      .filter((v) => v.by.kind === 'run' && !v.empty)
-      .at(-1);
-    return latest === undefined || latest.read === true ? [] : [{ block, version: latest.number }];
-  });
   // Each cell's own words, as that version names them: the owner's versions, to the cell, and the cell's answers, to
   // the owner.
   const words = page.outline.cells.flatMap((c) => {
@@ -158,7 +153,7 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
       ...(taken === undefined ? {} : { taken }),
       ...(reply === undefined ? {} : { reply }),
     }));
-  return { sections, choicesWait: false, messages, toRead };
+  return { sections, choicesWait: false, messages };
 }
 
 /// A block the owner may write that keeps a precondition the work waits for from holding, as the engine's list of what

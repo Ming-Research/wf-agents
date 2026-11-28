@@ -516,7 +516,7 @@ export function freshWords(fresh: Fresh, changes: number, replies: number): stri
 /// What pointing at the mark of a cell's reply says: whether the owner read it, in the words that say whether the one a
 /// message is for has taken it in.
 export const REPLY_READ = {
-  unread: 'Not read yet: it is read once it has been in view in this window for a moment',
+  unread: 'New to you: it stays new until you mark the item as read',
   read: 'You have read this reply',
 } as const;
 

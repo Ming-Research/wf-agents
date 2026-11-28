@@ -1,61 +1,67 @@
-//! What the owner has not read of a work (decision the-engine-keeps-what-the-owner-read), defined once: the item card's
-//! count of replies, each reply's mark in the item window, the place `m` goes to, and whether the item is new or has
-//! changed are all read from here, from the work's records alone (principle decide-purely).
+//! What is new to the owner in a work's item (decisions an-item-is-followed-until-the-owner-says-not and
+//! what-is-new-in-an-item-is-counted-by-area), defined once: the item card's count, each version's mark in the item
+//! window and the place the owner clears up to are all read from here, from the work's records alone (principle
+//! decide-purely).
 //!
-//! A reply is a version a cell's run wrote to the cell's own words block after the owner had spoken to that cell, with
-//! something in it. What the owner wrote, a cell's words to nobody who asked, and a version with nothing in it are no
-//! reply. An item is new or has changed where a cell's run wrote a version of a block the item's card shows that the
-//! owner has not read: new where the owner has read no version of any such block, changed where they have read one.
-//! What a person wrote, the owner's own text of the item among it, is never new to the owner.
-
-use std::collections::BTreeSet;
+//! Only an item the owner follows has news. What is new in it stands after the later of the latest place the owner
+//! cleared and the baseline of the follow that stands, and is counted by area: each section of the item's card that a
+//! new version of it changed, and each new reply of a cell. The item's standing (opened, done, cancelled, reopened or
+//! merged) is no area. Several new versions of one section are one area. A version with something in it is new
+//! whoever wrote it, a run or a person, the owner's page or the command line alike: what is new is not told apart by who
+//! did it (decision what-is-new-in-an-item-is-not-told-apart-by-who-did-it). What the outside wrote is not new: it is
+//! the engine's own record of something that came from elsewhere.
 
 use decide::{BlockId, Records, Seq};
+use work::Work;
 
 use crate::Kept;
 
-/// Whether the item is new to the owner, or has changed since they read it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Fresh {
-    /// Nothing a cell wrote for the card is unread.
-    #[default]
-    None,
-    /// A cell wrote what the card shows, and the owner has read none of it.
-    New,
-    /// The owner has read some of what the card shows, and a cell wrote a later version they have not.
-    Changed,
+/// One area of what is new in an item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Region {
+    /// A section of the item's card: a block that has a new version.
+    Section { block: BlockId },
+    /// A cell's reply to the owner, by its words block and the place of the entry that wrote it.
+    Reply { block: BlockId, version: Seq },
 }
 
-/// What the owner has not read of a work.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Unread {
-    pub fresh: Fresh,
-    /// How many replies the owner has not read.
-    pub replies_unread: u32,
+/// What is new to the owner in a work's item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct News {
+    /// Whether the item is followed: of one that is not, nothing is new.
+    pub followed: bool,
+    /// Each area that is new, the item's sections first, then its replies in order.
+    pub regions: Vec<Region>,
+    /// The latest place the work has: clearing up to it clears what is new now, and leaves what is written after the
+    /// owner looked.
+    pub seen: Seq,
 }
 
-/// Every version of the work the owner has read, each by its block and the place of the entry that wrote it.
-pub fn read(records: &Records) -> BTreeSet<(BlockId, Seq)> {
-    (records.owner_reads.iter())
-        .flat_map(|read| read.versions.iter().cloned())
-        .collect()
+/// Who wrote a version of a block, as far as whether it is new goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    Run,
+    Person,
+    Outside,
 }
 
-/// A version of a block, as far as what the owner has not read is concerned: the place that wrote it, whether a run did
-/// and not a person or the outside, and whether it holds nothing.
+/// A version of a block, as far as what is new goes: the place that wrote it, who did, and whether it holds nothing.
 struct Version {
     at: Seq,
-    run: bool,
+    by: By,
     empty: bool,
 }
 
 /// The versions of the block, in the order they were written.
 fn versions(records: &Records, block: &BlockId) -> Vec<Version> {
-    let people = (records.written.iter())
+    let written = (records.written.iter())
         .filter(|written| &written.block == block)
         .map(|written| Version {
             at: written.at,
-            run: false,
+            by: match written.by {
+                decide::Outsider::Person => By::Person,
+                decide::Outsider::Outside => By::Outside,
+            },
             empty: written.empty,
         });
     let runs = (records.finished.iter()).flat_map(|finished| {
@@ -63,13 +69,20 @@ fn versions(records: &Records, block: &BlockId) -> Vec<Version> {
             .filter(|write| &write.block == block)
             .map(|write| Version {
                 at: finished.at,
-                run: true,
+                by: By::Run,
                 empty: write.empty,
             })
     });
-    let mut all: Vec<Version> = people.chain(runs).collect();
+    let mut all: Vec<Version> = written.chain(runs).collect();
     all.sort_by_key(|version| version.at);
     all
+}
+
+/// Whether the version written at this place is new to the owner, `outside` saying that it was written from outside the
+/// work: the item is followed, the version stands after what the owner has read, and it is not the outside's. The item
+/// window marks a version that is not as read.
+pub fn is_new(work: &Work, at: Seq, outside: bool) -> bool {
+    work.records.followed() && work.records.is_after_baseline(at) && !outside
 }
 
 /// The replies of the work, each by its block and version: of each of these cells' words blocks, a version a run wrote
@@ -77,7 +90,7 @@ fn versions(records: &Records, block: &BlockId) -> Vec<Version> {
 /// speaking to the cell: the engine writes the owner's words to a words block as the outside, whoever said them.
 pub fn replies(records: &Records, words: &[BlockId]) -> Vec<(BlockId, Seq)> {
     let mut found = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
     for block in words.iter().filter(|block| seen.insert(*block)) {
         let spoken = (records.written.iter())
             .filter(|written| &written.block == block && !written.empty)
@@ -88,35 +101,47 @@ pub fn replies(records: &Records, words: &[BlockId]) -> Vec<(BlockId, Seq)> {
         };
         found.extend(
             (versions(records, block).into_iter())
-                .filter(|version| version.run && !version.empty && version.at > spoken)
+                .filter(|version| version.by == By::Run && !version.empty && version.at > spoken)
                 .map(|version| (block.clone(), version.at)),
         );
     }
     found
 }
 
-/// What the owner has not read: `card` is what the item's card shows of the work, `replies` the replies the work has
+/// What is new to the owner: `card` is what the item's card shows of the work, `replies` the replies the work has
 /// ([`replies`], or [`replies_of`] where the work's contents are known).
-pub fn unread(records: &Records, card: &[BlockId], replies: &[(BlockId, Seq)]) -> Unread {
-    let read = read(records);
-    let mut some_read = false;
-    let mut some_unread = false;
-    for block in card {
-        some_read |= read.iter().any(|(read, _)| read == block);
-        let latest = (versions(records, block).into_iter())
-            .rev()
-            .find(|version| version.run && !version.empty);
-        some_unread |= latest.is_some_and(|version| !read.contains(&(block.clone(), version.at)));
+pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
+    let records = &work.records;
+    let seen = Seq(work.tick().0.saturating_sub(1));
+    if !records.followed() {
+        return News {
+            followed: false,
+            regions: Vec::new(),
+            seen,
+        };
     }
-    let fresh = match (some_unread, some_read) {
-        (false, _) => Fresh::None,
-        (true, false) => Fresh::New,
-        (true, true) => Fresh::Changed,
-    };
-    let replies_unread = replies.iter().filter(|reply| !read.contains(*reply)).count();
-    Unread {
-        fresh,
-        replies_unread: u32::try_from(replies_unread).unwrap_or(u32::MAX),
+    let after = |at: Seq| records.is_after_baseline(at);
+    let mut regions = Vec::new();
+    for block in card {
+        let region = Region::Section { block: block.clone() };
+        let new = (versions(records, block).iter())
+            .any(|version| !version.empty && after(version.at) && version.by != By::Outside);
+        if new && !regions.contains(&region) {
+            regions.push(region);
+        }
+    }
+    regions.extend(
+        (replies.iter())
+            .filter(|(_, at)| after(*at))
+            .map(|(block, at)| Region::Reply {
+                block: block.clone(),
+                version: *at,
+            }),
+    );
+    News {
+        followed: true,
+        regions,
+        seen,
     }
 }
 
@@ -175,20 +200,20 @@ pub fn replies_of(kept: &Kept<'_>) -> Vec<(BlockId, Seq)> {
         .collect()
 }
 
-/// What the owner has not read of the work.
-pub fn of_work(kept: &Kept<'_>) -> Unread {
-    unread(&kept.work.records, &card_of(kept), &replies_of(kept))
+/// What is new to the owner in the work's item.
+pub fn of_work(kept: &Kept<'_>) -> News {
+    news(kept.work, &card_of(kept), &replies_of(kept))
 }
 
 #[cfg(test)]
 mod tests {
-    //! The owner's reading of a work, on histories made by hand: what is new, what has changed, what is a reply and what
-    //! is read. Each case would give another count were the rule it names broken.
+    //! What is new to the owner in a work's item, on histories made by hand: who follows, what a change counts as, what
+    //! an area is and what a clear leaves. Each case would give another list of areas were the rule it names broken.
 
-    use decide::{Finished, Outsider, OwnerRead, RunId, Write, Written};
+    use decide::{Cleared, Finished, Follow, FollowCause, Outsider, RunId, Write, Written};
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
-    use work::{Time, Work};
+    use work::Time;
 
     use super::*;
 
@@ -196,9 +221,9 @@ mod tests {
         BlockId::from(name)
     }
 
-    /// A person wrote the block, with this much in it.
-    fn person(records: &mut Records, name: &str, at: u64, empty: bool) {
-        records.written.push(Written {
+    /// A person wrote the block at this place, with this much in it.
+    fn person(work: &mut Work, name: &str, at: u64, empty: bool) {
+        work.records.written.push(Written {
             block: block(name),
             by: Outsider::Person,
             matters: true,
@@ -210,8 +235,8 @@ mod tests {
     }
 
     /// The owner's words to a cell, as the engine writes them: to the cell's words block, from outside the work.
-    fn spoken(records: &mut Records, name: &str, at: u64, empty: bool) {
-        records.written.push(Written {
+    fn spoken(work: &mut Work, name: &str, at: u64, empty: bool) {
+        work.records.written.push(Written {
             block: block(name),
             by: Outsider::Outside,
             matters: true,
@@ -223,8 +248,8 @@ mod tests {
     }
 
     /// A run wrote the block, with this much in it.
-    fn run(records: &mut Records, name: &str, at: u64, empty: bool) {
-        records.finished.push(Finished {
+    fn run(work: &mut Work, name: &str, at: u64, empty: bool) {
+        work.records.finished.push(Finished {
             run: RunId(at),
             at: Seq(at),
             writes: vec![Write {
@@ -238,10 +263,19 @@ mod tests {
         });
     }
 
-    fn read_at(records: &mut Records, at: u64, versions: &[(&str, u64)]) {
-        records.owner_reads.push(OwnerRead {
-            versions: (versions.iter()).map(|(name, at)| (block(name), Seq(*at))).collect(),
+    fn follow(work: &mut Work, at: u64, followed: bool, cause: FollowCause, baseline: Option<u64>) {
+        work.records.follows.push(Follow {
             at: Seq(at),
+            followed,
+            cause,
+            baseline: baseline.map(Seq),
+        });
+    }
+
+    fn clear(work: &mut Work, at: u64, upto: u64) {
+        work.records.clears.push(Cleared {
+            at: Seq(at),
+            upto: Seq(upto),
         });
     }
 
@@ -253,87 +287,211 @@ mod tests {
         vec![block("r1_words")]
     }
 
-    /// What the owner has not read of these records, the replies being those the records say.
-    fn unread_of(records: &Records) -> Unread {
-        unread(records, &card(), &replies(records, &words()))
+    /// What is new in these records, the replies being those the records say and the work not ended.
+    fn news_of(work: &Work) -> News {
+        news(work, &card(), &replies(&work.records, &words()))
+    }
+
+    fn sections(news: &News) -> Vec<&str> {
+        (news.regions.iter())
+            .filter_map(|region| match region {
+                Region::Section { block } => Some(block.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
-    fn an_item_is_new_until_the_owner_reads_what_a_cell_wrote_for_its_card() {
-        let mut records = Records::default();
-        person(&mut records, "background", 1, false);
-        assert_eq!(unread_of(&records).fresh, Fresh::None, "only the owner's text");
-        run(&mut records, "plan_owner", 5, false);
-        assert_eq!(unread_of(&records).fresh, Fresh::New);
-        read_at(&mut records, 6, &[("background", 1), ("plan_owner", 5)]);
-        assert_eq!(unread_of(&records).fresh, Fresh::None);
+    fn an_item_that_is_not_followed_has_no_news_however_much_a_run_wrote() {
+        let mut work = Work::default();
+        run(&mut work, "plan_owner", 5, false);
+        let news = news_of(&work);
+        assert_eq!(
+            news,
+            News {
+                followed: false,
+                regions: Vec::new(),
+                seen: Seq(5)
+            }
+        );
+        assert!(
+            !is_new(&work, Seq(5), false),
+            "a version of an item not followed is new"
+        );
+        // Followed, the same version is new, and unfollowed again the item shows nothing.
+        follow(&mut work, 6, true, FollowCause::Asked { why: None }, None);
+        assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
+        follow(&mut work, 7, false, FollowCause::Asked { why: None }, None);
+        assert!(news_of(&work).regions.is_empty());
     }
 
     #[test]
-    fn an_item_has_changed_when_a_later_version_than_the_one_read_is_written() {
-        let mut records = Records::default();
-        person(&mut records, "background", 1, false);
-        run(&mut records, "plan_owner", 5, false);
-        read_at(&mut records, 6, &[("plan_owner", 5)]);
-        run(&mut records, "plan_owner", 7, false);
-        assert_eq!(unread_of(&records).fresh, Fresh::Changed);
-        read_at(&mut records, 8, &[("plan_owner", 7)]);
-        assert_eq!(unread_of(&records).fresh, Fresh::None);
+    fn an_item_added_followed_is_all_new_and_a_later_follow_starts_from_itself() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        person(&mut work, "background", 2, false);
+        run(&mut work, "plan_owner", 5, false);
+        assert_eq!(
+            news_of(&work).regions,
+            [
+                Region::Section {
+                    block: block("background")
+                },
+                Region::Section {
+                    block: block("plan_owner")
+                },
+            ],
+            "the background a person wrote and what a run wrote"
+        );
+        // Unfollowed and followed again by someone's asking, what stands before it is read: the follow's baseline is its
+        // own place.
+        follow(&mut work, 6, false, FollowCause::Asked { why: None }, None);
+        follow(&mut work, 7, true, FollowCause::Asked { why: None }, Some(7));
+        assert!(news_of(&work).regions.is_empty());
+        run(&mut work, "plan_owner", 8, false);
+        assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
     }
 
     #[test]
-    fn a_version_with_nothing_in_it_does_not_make_an_item_new_and_one_a_person_wrote_is_never_new() {
-        let mut records = Records::default();
-        run(&mut records, "plan_owner", 5, true);
-        person(&mut records, "plan_owner", 6, false);
-        assert_eq!(unread_of(&records), Unread::default());
+    fn a_version_a_run_or_a_person_wrote_is_new_and_one_the_outside_wrote_is_not() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        // What the outside wrote is not new, as the engine's own record of something that came from elsewhere.
+        spoken(&mut work, "plan_owner", 4, false);
+        assert!(news_of(&work).regions.is_empty());
+        assert!(!is_new(&work, Seq(4), true));
+        // A person's version is new, the owner's own page's and the command line's alike: who wrote it is not told apart.
+        person(&mut work, "background", 5, false);
+        assert_eq!(sections(&news_of(&work)), ["background"]);
+        assert!(is_new(&work, Seq(5), false));
+        assert!(!is_new(&work, Seq(1), false), "a version before the baseline is read");
+        assert!(is_new(&work, Seq(6), false));
+    }
+
+    #[test]
+    fn several_new_versions_of_a_section_are_one_area_and_a_version_with_nothing_in_it_is_none() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        run(&mut work, "plan_owner", 3, true);
+        person(&mut work, "plan_owner", 4, false);
+        assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
+        run(&mut work, "plan_owner", 5, false);
+        run(&mut work, "plan_owner", 6, false);
+        assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
+        let mut empty = Work::default();
+        follow(&mut empty, 1, true, FollowCause::Asked { why: None }, Some(1));
+        run(&mut empty, "plan_owner", 3, true);
+        assert!(news_of(&empty).regions.is_empty());
+    }
+
+    #[test]
+    fn a_block_the_card_does_not_show_is_no_section() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        run(&mut work, "other", 3, false);
+        assert!(news_of(&work).regions.is_empty());
     }
 
     #[test]
     fn a_reply_is_a_cells_version_with_something_in_it_after_the_owner_spoke_to_the_cell() {
-        let mut records = Records::default();
+        let mut work = Work::default();
         // A version the cell wrote before the owner spoke is no reply to anything.
-        run(&mut records, "r1_words", 2, false);
-        assert!(replies(&records, &words()).is_empty());
-        spoken(&mut records, "r1_words", 3, false);
+        run(&mut work, "r1_words", 2, false);
+        assert!(replies(&work.records, &words()).is_empty());
+        spoken(&mut work, "r1_words", 3, false);
         // The owner's own words are no reply, and a reply with nothing in it is none.
-        run(&mut records, "r1_words", 4, true);
-        assert!(replies(&records, &words()).is_empty());
-        run(&mut records, "r1_words", 5, false);
-        assert_eq!(replies(&records, &words()), vec![(block("r1_words"), Seq(5))]);
-        assert_eq!(unread_of(&records).replies_unread, 1);
-        read_at(&mut records, 6, &[("r1_words", 5)]);
-        assert_eq!(unread_of(&records).replies_unread, 0);
-        // A reply written after is another.
-        run(&mut records, "r1_words", 7, false);
-        assert_eq!(unread_of(&records).replies_unread, 1);
+        run(&mut work, "r1_words", 4, true);
+        assert!(replies(&work.records, &words()).is_empty());
+        run(&mut work, "r1_words", 5, false);
+        assert_eq!(replies(&work.records, &words()), vec![(block("r1_words"), Seq(5))]);
     }
 
     #[test]
-    fn what_a_cell_answers_is_what_stands_where_its_reply_text_has_the_answer() {
-        let template = Some("An agent:\n\n{reply}");
-        assert_eq!(answer(template, "An agent:\n\nIt is done."), "It is done.");
-        assert_eq!(answer(template, "An agent:\n\n").trim(), "");
-        assert_eq!(answer(template, "No template in it."), "No template in it.");
-        assert_eq!(answer(None, "As it is."), "As it is.");
-        assert_eq!(answer(Some("{reply}!"), "Done!"), "Done");
+    fn each_new_reply_is_an_area_and_what_the_owner_cleared_is_not() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        spoken(&mut work, "r1_words", 3, false);
+        run(&mut work, "r1_words", 5, false);
+        run(&mut work, "r1_words", 7, false);
+        let reply = |at| Region::Reply {
+            block: block("r1_words"),
+            version: Seq(at),
+        };
+        assert_eq!(news_of(&work).regions, [reply(5), reply(7)]);
+        clear(&mut work, 8, 5);
+        assert_eq!(
+            news_of(&work).regions,
+            [reply(7)],
+            "a clear to a reply leaves the one after it"
+        );
+        run(&mut work, "r1_words", 9, false);
+        assert_eq!(news_of(&work).regions, [reply(7), reply(9)]);
     }
 
     #[test]
-    fn words_the_owner_wrote_with_nothing_in_them_are_not_the_owner_speaking() {
-        let mut records = Records::default();
-        spoken(&mut records, "r1_words", 3, true);
-        run(&mut records, "r1_words", 5, false);
-        assert!(replies(&records, &words()).is_empty());
+    fn a_clear_to_what_was_seen_leaves_what_was_written_after_it_new() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 5, false);
+        let seen = news_of(&work).seen;
+        assert_eq!(seen, Seq(5), "the latest place the work has");
+        run(&mut work, "plan_owner", 6, false);
+        // The owner clears what the page showed, which stands before the version written since.
+        clear(&mut work, 7, seen.0);
+        assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
+        let seen = news_of(&work).seen;
+        clear(&mut work, 8, seen.0);
+        assert!(news_of(&work).regions.is_empty());
     }
 
     #[test]
-    fn a_block_no_cell_declares_as_its_words_has_no_replies() {
-        let mut records = Records::default();
-        person(&mut records, "other", 3, false);
-        run(&mut records, "other", 5, false);
-        assert!(replies(&records, &words()).is_empty());
-        assert_eq!(unread(&records, &[], &[]), Unread::default());
+    fn the_standing_of_an_item_is_no_area_whether_it_is_opened_cancelled_reopened_or_merged() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        // A cancel that stands, and then the reopen of it.
+        work.records.cancels.push(Seq(3));
+        assert!(work.records.cancelled().is_some(), "the cancel stands");
+        let cancelled = news_of(&work);
+        assert!(cancelled.followed, "ending does not unfollow");
+        assert!(
+            cancelled.regions.is_empty(),
+            "a cancel is an area: {:?}",
+            cancelled.regions
+        );
+        work.records.reopens.push(Seq(4));
+        assert!(work.records.cancelled().is_none(), "the reopen ends the cancel");
+        assert!(news_of(&work).regions.is_empty(), "a reopen is an area");
+        // A merge is marked by the run that ended the work, which wrote no block of the card.
+        run(&mut work, "merged", 6, false);
+        let news = news_of(&work);
+        assert!(news.followed, "ending does not unfollow");
+        assert!(news.regions.is_empty(), "{:?}", news.regions);
+        // What is written to the card after them is an area, as it is without them.
+        run(&mut work, "plan_owner", 7, false);
+        assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
+    }
+
+    #[test]
+    fn an_upgraded_follow_shows_what_stands_after_its_baseline_and_not_what_stands_before_it() {
+        let mut work = Work::default();
+        person(&mut work, "background", 1, false);
+        spoken(&mut work, "r1_words", 2, false);
+        run(&mut work, "r1_words", 4, false);
+        person(&mut work, "plan_owner", 5, false);
+        follow(&mut work, 9, true, FollowCause::Upgraded, Some(3));
+        assert_eq!(
+            news_of(&work).regions,
+            [
+                Region::Section {
+                    block: block("plan_owner")
+                },
+                Region::Reply {
+                    block: block("r1_words"),
+                    version: Seq(4)
+                }
+            ],
+            "the reply the owner had not read and the section written after the baseline, not the background before it"
+        );
     }
 
     /// A writer that may be spoken to, whose words say how the engine writes its answers, and the merge; the card shows
@@ -408,11 +566,11 @@ mod tests {
         flow
     }
 
-    // The flow says which block is a cell's words and which blocks its card shows, and the owner's reading follows it: a
-    // cell's answer that says nothing is no reply, a block named like words that no cell declares has none, and what the
-    // owner has read is not counted again.
+    // The flow says which block is a cell's words and which blocks its card shows, and what is new follows it: a cell's
+    // answer that says nothing is no reply, a block named like words that no cell declares has none, and what the owner
+    // has cleared is not counted again.
     #[test]
-    fn what_the_owner_has_not_read_of_a_work_follows_what_its_flow_declares() {
+    fn what_is_new_in_a_work_follows_what_its_flow_declares() {
         let flow = asking();
         let head = WorkHead {
             number: WorkNumber(1),
@@ -431,14 +589,15 @@ mod tests {
         let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
         let on = crate::On::installed_flow(&flow);
         let mut work = Work::default();
-        person(&mut work.records, "request", 1, false);
-        spoken(&mut work.records, "write_words", 3, false);
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        person(&mut work, "request", 2, false);
+        spoken(&mut work, "write_words", 3, false);
         // A run answers the owner and writes the text; a later run answers with nothing but the engine's own words; and
         // another writes a block that is no cell's words.
-        run(&mut work.records, "text", 5, false);
-        run(&mut work.records, "write_words", 5, false);
-        run(&mut work.records, "write_words", 7, false);
-        run(&mut work.records, "notes", 9, false);
+        run(&mut work, "text", 5, false);
+        run(&mut work, "write_words", 5, false);
+        run(&mut work, "write_words", 7, false);
+        run(&mut work, "notes", 9, false);
         for (name, at, content) in [
             ("text", 5, "The text."),
             ("write_words", 5, "An agent:\n\nIt is done."),
@@ -448,7 +607,7 @@ mod tests {
             work.contents
                 .insert((BlockId::from(name), Seq(at)), content.to_string());
         }
-        let kept = |work: &Work| -> Unread {
+        let kept = |work: &Work| -> News {
             let kept = Kept {
                 head: &head,
                 item: &item,
@@ -462,21 +621,19 @@ mod tests {
             of_work(&kept)
         };
         assert_eq!(
-            kept(&work),
-            Unread {
-                fresh: Fresh::New,
-                replies_unread: 1
-            }
+            kept(&work).regions,
+            [
+                Region::Section { block: block("text") },
+                Region::Reply {
+                    block: block("write_words"),
+                    version: Seq(5)
+                }
+            ]
         );
-        read_at(&mut work.records, 10, &[("write_words", 5)]);
-        assert_eq!(
-            kept(&work),
-            Unread {
-                fresh: Fresh::New,
-                replies_unread: 0
-            }
+        clear(&mut work, 10, 5);
+        assert!(
+            kept(&work).regions.is_empty(),
+            "what stands at or before the clear is read"
         );
-        read_at(&mut work.records, 11, &[("text", 5)]);
-        assert_eq!(kept(&work), Unread::default());
     }
 }

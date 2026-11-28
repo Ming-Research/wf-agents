@@ -69,7 +69,7 @@ const card = (id: number, children: Shown[] = []): Shown => ({
   id,
   title: `Item ${id}`,
   fresh: 'none',
-  repliesUnread: 0,
+  areasNew: 0,
   standing: 'open',
   asks: 0,
   ahead: 0,
@@ -663,10 +663,10 @@ describe('the tree', () => {
   });
 
   it("draws the replies not read as a number on the card in the colour the map marks what is not read in, and marks on the map each item with something not read, a folded item for what is under it, whatever the item's `fresh` says", () => {
-    const unread = (id: number, fresh: Shown['fresh'], repliesUnread: number, children: Shown[] = []): Shown => ({
+    const unread = (id: number, fresh: Shown['fresh'], areasNew: number, children: Shown[] = []): Shown => ({
       ...card(id, children),
       fresh,
-      repliesUnread,
+      areasNew,
     });
     // 1 has two replies not read and is not new; 2 is new with none; 3 is changed with one; 4 is all read.
     scene.show([unread(1, 'none', 2), unread(2, 'new', 0), unread(3, 'changed', 1), unread(4, 'none', 0)]);

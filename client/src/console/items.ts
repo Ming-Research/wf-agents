@@ -82,11 +82,11 @@ export type Shown = {
   /// It is a deliverable: an item that says what is to be delivered and is made of the items under it, with no work
   /// of its own to show. Its flow says so (`deliver`); until the engine has that flow, the page's rule above does.
   deliver: boolean;
-  /// New to the owner, or changed since they last read it, as the engine's one definition of what the owner has not
-  /// read says (`Summary.fresh`; made up with the mocks, `mock.ts`).
+  /// Whether an area is new to the owner in it (`Summary.news` is not empty, which is `changed`; made up with the mocks,
+  /// `mock.ts`, where an item may be `new` too).
   fresh: Fresh;
-  /// How many replies of the cells the owner has not read (`Summary.repliesUnread`; made up with the mocks).
-  repliesUnread: number;
+  /// How many areas are new to the owner in it (`Summary.news`; made up with the mocks).
+  areasNew: number;
   /// Whether its work has begun, which is whether it has run a round ([`started`]).
   begun: boolean;
   /// Whether its work is under way: it has begun, has not ended, and is not paused ([`underWay`]). Never of a shadow.
@@ -107,11 +107,10 @@ export type Shown = {
   fold?: Fold | null;
 };
 
-/// Whether the owner has something to read of an item: it is new or has changed, or a reply is not read. The one test of
-/// what the map marks of an item, and of a folded item for what is under it; the card says only how many replies are not
-/// read.
-export const somethingUnread = (s: Pick<Shown, 'fresh' | 'repliesUnread'>): boolean =>
-  s.fresh !== 'none' || s.repliesUnread > 0;
+/// Whether the owner has something to read of an item: an area is new in it. The one test of what the map marks of an
+/// item, and of a folded item for what is under it; the card says only how many areas are new.
+export const somethingNew = (s: Pick<Shown, 'fresh' | 'areasNew'>): boolean =>
+  s.fresh !== 'none' || s.areasNew > 0;
 
 /// What an item's work makes of it.
 export function standingOf(i: Item | undefined): ItemStanding {
@@ -269,7 +268,7 @@ export function shownTree(
       ahead: w === undefined ? 0 : aheadOf(w),
       deliver: deliverable || w?.delivers === true,
       fresh: mock?.fresh ?? 'none',
-      repliesUnread: mock?.repliesUnread ?? 0,
+      areasNew: mock?.areasNew ?? 0,
       begun: w !== undefined && started(w),
       underWay: w !== undefined && underWay(w),
       shadow: false,
@@ -310,7 +309,7 @@ export function shownTree(
     ahead: 0,
     deliver: false,
     fresh: 'none',
-    repliesUnread: 0,
+    areasNew: 0,
     begun: false,
     underWay: false,
     shadow: true,

@@ -326,6 +326,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, before, _) = driver.add(Time(START), earlier).unwrap();
         let todos = driver.happened(Time(START), before, Event::Resumed).unwrap();
@@ -380,6 +381,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = driver.add(Time(START), new).unwrap();
         driver.happened(Time(START), work, Event::Resumed).unwrap();
@@ -417,6 +419,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         self.clock += 1000;
         let (_, work, _) = self.driver.add(Time(self.clock), new).expect("the work is added");
@@ -1200,6 +1203,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = s.driver.add(Time(s.clock), new).expect("added");
         s.driver.happened(Time(s.clock), work, Event::Resumed).expect("let on");

@@ -29,7 +29,7 @@ function toneOf(stands: NonNullable<Shown['stands']>) {
     ahead: 0,
     deliver: false,
     fresh: 'none',
-    repliesUnread: 0,
+    areasNew: 0,
     begun: true,
     underWay: false,
     shadow: false,

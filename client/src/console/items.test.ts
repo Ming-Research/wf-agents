@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { CellNow, Item, Items, Now, Summary, Wait } from '../works-api';
+import type { CellNow, Item, Items, Now, Region, Summary, Wait } from '../works-api';
 import {
   asksOf,
   emptyOf,
@@ -10,7 +10,7 @@ import {
   NO_PROJECT,
   projectsIn,
   shownTree,
-  somethingUnread,
+  somethingNew,
   STANDINGS,
   type ItemStanding,
   type Shown,
@@ -570,27 +570,31 @@ describe('what a card shows of an item', () => {
   });
 });
 
-describe('what the owner has not read of an item', () => {
-  /// An open item whose work the engine says this of.
-  const unread = (number: number, fresh: 'none' | 'new' | 'changed', repliesUnread: number): Item => ({
+describe('what is new to the owner in an item', () => {
+  /// An open item whose work the engine says this many areas are new in, of an item it follows.
+  const unread = (number: number, areas: number): Item => ({
     ...item(number, 'open'),
-    work: { ...work(number, NOW.open), fresh, repliesUnread },
+    work: {
+      ...work(number, NOW.open),
+      followed: true,
+      news: Array.from({ length: areas }, (_, at): Region => ({ kind: 'section', block: `section_${at}` })),
+    },
   });
-  const items = [unread(1, 'none', 0), unread(2, 'new', 0), unread(3, 'changed', 2), unread(4, 'none', 3), item(5, 'open')];
+  const items = [unread(1, 0), unread(2, 1), unread(3, 2), unread(4, 3), item(5, 'open')];
 
-  it("is the engine's word, as the card shows it: new or changed, and how many replies are not read, none where it says nothing", () => {
+  it("is the engine's word, as the card shows it: whether any area is new, and how many are, none where it says nothing", () => {
     const shown = markedTree({ items });
-    expect(shown.map((s) => [s.id, s.fresh, s.repliesUnread])).toEqual([
+    expect(shown.map((s) => [s.id, s.fresh, s.areasNew])).toEqual([
       [1, 'none', 0],
-      [2, 'new', 0],
+      [2, 'changed', 1],
       [3, 'changed', 2],
-      [4, 'none', 3],
+      [4, 'changed', 3],
       [5, 'none', 0],
     ]);
   });
 
-  it('has something unread where the item is new or changed, or any reply is not read, and not where both are read', () => {
-    expect(markedTree({ items }).map((s) => [s.id, somethingUnread(s)])).toEqual([
+  it('has something unread where an area is new, and not where none is', () => {
+    expect(markedTree({ items }).map((s) => [s.id, somethingNew(s)])).toEqual([
       [1, false],
       [2, true],
       [3, true],
@@ -599,12 +603,12 @@ describe('what the owner has not read of an item', () => {
     ]);
   });
 
-  it('walks the items by how many replies each has not read, in the order of the tree, as it walks the stops', () => {
+  it('walks the items by how many areas each has new, in the order of the tree, as it walks the stops', () => {
     const tree = markedTree({ items });
     expect(walkOrder(tree).map((o) => [o.id, o.stops])).toEqual([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]);
-    expect(walkOrder(tree, (s) => s.repliesUnread).map((o) => [o.id, o.stops])).toEqual([
+    expect(walkOrder(tree, (s) => s.areasNew).map((o) => [o.id, o.stops])).toEqual([
       [1, 0],
-      [2, 0],
+      [2, 1],
       [3, 2],
       [4, 3],
       [5, 0],

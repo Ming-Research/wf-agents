@@ -53,7 +53,7 @@ import {
 } from './items';
 import { ItemPanel, type PageState } from './ItemWindow';
 import { SnapScene } from './snap';
-import { aheadCount, repliesUnreadCount, waitingCount } from '../works/waiting';
+import { aheadCount, areasNewCount, waitingCount } from '../works/waiting';
 import { ProjectList } from './projects';
 import { type Heard, type Source, inOrder, pageSource } from './source';
 
@@ -552,7 +552,7 @@ export function ConsolePage({
     const of = new Map<string, { waiting: number; ahead: number; unread: number }>();
     for (const name of projects) {
       const works = (data?.items ?? []).filter((i) => projectOf(i) === name).map((i) => i.work);
-      of.set(name, { waiting: waitingCount(works), ahead: aheadCount(works), unread: repliesUnreadCount(works) });
+      of.set(name, { waiting: waitingCount(works), ahead: aheadCount(works), unread: areasNewCount(works) });
     }
     return of;
   }, [data, projects]);
@@ -700,7 +700,7 @@ export function ConsolePage({
     const d = latestData.current;
     if (d === undefined) return [];
     return projectsIn(d, orderNow.current, installedNow.current).flatMap((p) =>
-      walkOrder(shownTree(d, new Set(STANDINGS), foldsNow.current, p), (s) => s.repliesUnread),
+      walkOrder(shownTree(d, new Set(STANDINGS), foldsNow.current, p), (s) => s.areasNew),
     );
   };
   // The next item with replies not read from the item `from`, `way` on, round from the end to the start.

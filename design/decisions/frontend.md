@@ -8,9 +8,10 @@ The bar's tabs are Console, Works, Flow, Observations, System and Settings, in t
 - replaced: Eight tabs, with Messages first, the architect second and Items among them, was on main; the owner changed it, because the console is the centre of the page, and the observations, the system and the settings each need a view.
 
 ### decision the-console-tab-counts-as-the-cards-do
-Beside Console the bar shows, as a card's tags do, replies not read in the accent, questions to answer ahead in orange, and in red what waits, the engine's pause of all works too; each above nought.
+Beside Console the bar shows, as a card's tags do, areas new in followed items in the accent, questions to answer ahead in orange, and in red what waits, the pause of all works too; each above nought.
 - replaced: The red count alone beside Console was on main; the owner changed it, because an item's card showed an orange count that nothing beside Console said, and the bar and the cards should agree.
 - replaced: Counting the replies the owner had not read nowhere, with only the orange and the red counts beside Console, was on main; the owner changed it, because the owner wanted them counted on the cards and beside Console in the page's accent, shaped as the red and the orange are.
+- replaced: Counting the replies the owner had not read, in the accent, was on main; the owner changed it, because the owner wanted the blue count to be the total of the areas that are new in the items followed.
 
 ### decision what-stands-at-the-bars-right
 The right end of the bar shows the engine's state, Pause all or Start all with no confirmation, the switch that keeps waiting sessions warm, the slots in use, and the light and dark switch.
