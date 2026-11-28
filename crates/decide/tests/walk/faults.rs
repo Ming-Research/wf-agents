@@ -107,33 +107,35 @@ fn two_entries_at_one_place_are_a_fault() {
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(at)));
 }
 
-// What the owner read takes a place of its own like every other entry of the records.
+// What the owner cleared and whether they follow take a place of their own like every other entry of the records.
 #[test]
-fn a_read_at_the_place_of_another_entry_or_of_another_read_is_a_fault() {
+fn a_clear_or_a_follow_at_the_place_of_another_entry_or_of_another_clear_is_a_fault() {
     let mut w = World::with_gate(vec![cell("a", &["p"], &[])]);
     let at = w.person_writes("p");
-    w.records.owner_reads.push(decide::OwnerRead {
-        versions: vec![("p".into(), at)],
-        at,
-    });
+    w.records.clears.push(decide::Cleared { at, upto: at });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(at)));
     let moved = w.tick();
-    w.records.owner_reads[0].at = moved;
-    let again = w.records.owner_reads[0].clone();
-    w.records.owner_reads.push(again);
-    let twice = w.records.owner_reads[0].at;
+    w.records.clears[0].at = moved;
+    let again = w.records.clears[0].clone();
+    w.records.clears.push(again);
+    let twice = w.records.clears[0].at;
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(twice)));
+    w.records.clears.truncate(1);
+    w.records.follows.push(decide::Follow {
+        at: moved,
+        followed: true,
+        cause: decide::FollowCause::Added,
+        baseline: None,
+    });
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(moved)));
 }
 
 #[test]
-fn the_place_after_the_last_read_is_the_next_place() {
+fn the_place_after_the_last_clear_is_the_next_place() {
     let mut w = World::with_gate(vec![cell("a", &["p"], &[])]);
     let version = w.person_writes("p");
     let at = w.tick();
-    w.records.owner_reads.push(decide::OwnerRead {
-        versions: vec![("p".into(), version)],
-        at,
-    });
+    w.records.clears.push(decide::Cleared { at, upto: version });
     assert_eq!(w.records.next_place(), Seq(at.0 + 1));
 }
 

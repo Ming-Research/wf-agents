@@ -129,7 +129,7 @@ export function fakeShown(count: number): Shown[] {
     title: i.title,
     standing: i.state === 'done' ? 'done' : 'open',
     fresh: i.id % 7 === 0 ? 'new' : 'none',
-    repliesUnread: i.id % 11 === 0 ? 1 : 0,
+    areasNew: i.id % 11 === 0 ? 1 : 0,
     asks: i.state === 'waiting' ? 1 : 0,
     ahead: 0,
     deliver: false,

@@ -717,6 +717,7 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
         writes: Vec::new(),
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     }
 }
 

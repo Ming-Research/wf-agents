@@ -122,7 +122,6 @@ import {
   type Pointing,
   quoteOf,
   type ReadVersion,
-  replySeen,
   type Who,
 } from './window';
 
@@ -349,9 +348,6 @@ export type ItemPanelProps = {
   onReply?: (found: boolean) => void;
 };
 
-/// How long a reply stays in full view of the window, while the page is seen, before it counts as read.
-export const READ_AFTER_MS = 1000;
-
 /// What names a reply among the item's, as the engine does: its block and the number of its version.
 const replyKey = (r: { block: string; version: number }): string => `${r.block}/${r.version}`;
 
@@ -369,12 +365,6 @@ function viewOf(el: HTMLElement): { top: number; bottom: number } {
   }
   return screen;
 }
-
-/// The block and the version a reply's key names.
-const replyOf = (key: string): ReadVersion => ({
-  block: key.slice(0, key.lastIndexOf('/')),
-  version: Number(key.slice(key.lastIndexOf('/') + 1)),
-});
 
 /// The stops of a work as the window draws them, in its order from the top: each card of what the work waits on the
 /// owner for, and each question to answer, whether or not it holds the work; not a question answered. They are what
@@ -604,24 +594,18 @@ function ItemView({
       ),
     [body.messages, said, isRead],
   );
-  // Tells the engine the owner read these versions, and takes them as read here at once.
-  const sendRead = useCallback(
-    (versions: ReadVersion[]) => {
-      if (versions.length === 0) return;
-      setMarked((was) => new Set([...was, ...versions.map(replyKey)]));
-      if (!mocksShown()) void act(work.number, { kind: 'read', versions });
-    },
-    [act, work.number],
-  );
-  const toRead = body.toRead;
+  // Clears what is new in the item up to the latest place the page saw, which the engine keeps, and takes the replies and
+  // the passages as read here at once. Nothing else reads an item: not its being in view.
+  const seen = read?.summary.seen ?? work.seen;
   const markAsRead = useCallback(() => {
     const clear = (ps: Part[]) => ps.map((p) => ({ ...p, changed: false }));
     markRead(item.number);
     setCleared(true);
     setBody((was) => ({ ...was, sections: was.sections.map((s) => ({ ...s, parts: clear(s.parts) })) }));
-    sendRead([...(toRead ?? []), ...unreadReplies]);
+    setMarked((was) => new Set([...was, ...unreadReplies.map(replyKey)]));
+    if (!mocksShown() && seen !== undefined) void act(work.number, { kind: 'clear', upto: seen });
     onRead?.();
-  }, [item.number, onRead, sendRead, toRead, unreadReplies]);
+  }, [act, item.number, onRead, seen, unreadReplies, work.number]);
   const changes = changedIn(body);
   const shownFresh = cleared ? 'none' : mock.fresh;
   const fresh = shownFresh !== 'none' || changes > 0 || unreadReplies.length > 0;
@@ -637,59 +621,7 @@ function ItemView({
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [open, fresh, markAsRead]);
-  // A reply that has stood in full view of the window for a moment while the page is seen is read, with no press: where
-  // each reply not read is drawn is looked at as the window scrolls, is resized, changes what it draws and is shown again
-  // (`replySeen`); one that leaves the view, or a page that is hidden, begins its moment again.
   const discussion = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const root = inner.current;
-    if (!open || tab !== 'item' || root === null) return;
-    const timers = new Map<HTMLElement, number>();
-    const gathered: ReadVersion[] = [];
-    let flush: number | undefined;
-    const done = (el: HTMLElement) => {
-      timers.delete(el);
-      if (el.dataset.reply === undefined || el.dataset.unread === undefined) return;
-      gathered.push(replyOf(el.dataset.reply));
-      flush ??= window.setTimeout(() => {
-        flush = undefined;
-        sendRead(gathered.splice(0));
-      }, 0);
-    };
-    const check = () => {
-      const looked = document.visibilityState === 'visible';
-      for (const el of root.querySelectorAll<HTMLElement>('[data-reply][data-unread]')) {
-        const seen = looked && replySeen(el.getBoundingClientRect(), viewOf(el));
-        const timer = timers.get(el);
-        if (seen && timer === undefined) timers.set(el, window.setTimeout(() => done(el), READ_AFTER_MS));
-        else if (!seen && timer !== undefined) {
-          window.clearTimeout(timer);
-          timers.delete(el);
-        }
-      }
-      for (const [el, timer] of timers) {
-        if (!el.isConnected) {
-          window.clearTimeout(timer);
-          timers.delete(el);
-        }
-      }
-    };
-    const drawing = new MutationObserver(check);
-    drawing.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-unread'] });
-    // A scroll does not bubble, and what scrolls the window is not the same element everywhere.
-    document.addEventListener('scroll', check, { capture: true, passive: true });
-    window.addEventListener('resize', check);
-    document.addEventListener('visibilitychange', check);
-    check();
-    return () => {
-      drawing.disconnect();
-      document.removeEventListener('scroll', check, { capture: true });
-      window.removeEventListener('resize', check);
-      document.removeEventListener('visibilitychange', check);
-      timers.forEach((timer) => window.clearTimeout(timer));
-      if (flush !== undefined) window.clearTimeout(flush);
-    };
-  }, [open, tab, sendRead]);
   // The reply not read that the page asks for, as m and M walk, is brought into view: the first or the last of the item's,
   // or the next one after the one brought last, once the replies are drawn, once each time it is asked. Where the
   // discussion is folded away it is opened, which draws them.

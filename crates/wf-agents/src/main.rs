@@ -256,6 +256,10 @@ enum Command {
         /// The items that ended, merged or cancelled, as well.
         #[arg(long)]
         all: bool,
+        /// Only the items the owner follows, those that ended among them: each says how many areas are new to the
+        /// owner in it.
+        #[arg(long)]
+        followed: bool,
         #[command(flatten)]
         at: At,
     },
@@ -512,6 +516,37 @@ enum Command {
         /// Why it is cancelled, in a sentence, such as the item it was joined into; kept with the cancel.
         #[arg(long)]
         why: String,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Follows a work's item for the owner: what is written to it from now on is new to them, counted by area, and stays
+    /// new until it is cleared. An item added with `wf-agents add` is followed already. Follow what the owner should
+    /// look at; an item that is followed already is left as it is.
+    Follow {
+        work: u64,
+        /// Why it is followed, in a sentence: kept with the follow.
+        #[arg(long)]
+        why: Option<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Stops following a work's item: nothing in it is new to the owner any more. Unfollowing is the owner's alone: the
+    /// architect never does it, and the owner's assistant does it on the owner's word.
+    Unfollow {
+        work: u64,
+        /// Why it is not followed any more, in a sentence: kept with the unfollow.
+        #[arg(long)]
+        why: Option<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Clears what is new in a work's item: everything written up to the place given, or up to what the work holds now
+    /// where none is, is read. What is written after stays new.
+    Clear {
+        work: u64,
+        /// The place to clear up to, as `wf-agents show` says the work's latest.
+        #[arg(long, value_name = "PLACE")]
+        upto: Option<u64>,
         #[command(flatten)]
         at: At,
     },
@@ -835,7 +870,21 @@ fn main() -> ExitCode {
         Command::Tag { item, tag, why, at } => one(at, why, ChangeAsked::Tag { item, tag }),
         Command::Untag { item, tag, why, at } => one(at, why, ChangeAsked::Untag { item, tag }),
         Command::Reopen { item, why, at } => one(at, why, ChangeAsked::Reopen { item }),
-        Command::List { tag, from, all, at } => talk::ask(at.port, Asked::List(talk::Listing { tag, from, all })),
+        Command::List {
+            tag,
+            from,
+            all,
+            followed,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::List(talk::Listing {
+                tag,
+                from,
+                all,
+                followed,
+            }),
+        ),
         Command::Changes { since, at } => talk::ask(at.port, Asked::Changes { since }),
         Command::Pulls { project, from, at } => talk::ask(at.port, Asked::Pulls { project, from }),
         Command::Candidates { at } => talk::ask(at.port, Asked::Candidates),
@@ -926,6 +975,9 @@ fn main() -> ExitCode {
         },
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),
+        Command::Follow { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Follow { why })),
+        Command::Unfollow { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Unfollow { why })),
+        Command::Clear { work, upto, at } => talk::ask(at.port, Asked::Clear { work, upto }),
         Command::Write {
             work,
             block,

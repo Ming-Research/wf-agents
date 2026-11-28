@@ -58,7 +58,7 @@ mod words;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId};
+use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
 use driver::{Asked, Driver, Failed, Found, NewItem, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
@@ -257,10 +257,18 @@ pub enum Act {
         version: u64,
         option: u64,
     },
-    /// Says the owner read these versions of the work's blocks, each by its block and its number among the block's
-    /// versions. A version the work has not is refused, and none of them is kept.
-    Read {
-        versions: Vec<(BlockId, u64)>,
+    /// Follows the work's item, for this reason where one is given; one followed already is left as it is.
+    Follow {
+        why: Option<String>,
+    },
+    /// Stops following the work's item, for this reason where one is given.
+    Unfollow {
+        why: Option<String>,
+    },
+    /// Clears what is new in the work's item: all that was written up to this place is read. A place the work has not
+    /// reached is refused.
+    Clear {
+        upto: u64,
     },
 }
 
@@ -921,7 +929,9 @@ impl Service {
                 version,
                 option,
             },
-            Act::Read { versions } => Event::Read { versions },
+            Act::Follow { why } => Event::Followed { added: false, why },
+            Act::Unfollow { why } => Event::Unfollowed { why },
+            Act::Clear { upto } => Event::Cleared { upto: Seq(upto) },
             Act::Result { call, result } => {
                 // A call the engine makes has its result from what makes it: a person's answer to it would be a
                 // second one.

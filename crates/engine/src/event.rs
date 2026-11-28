@@ -46,10 +46,16 @@ pub enum Event {
         /// The items, by their numbers, that the pause waits for ([`decide::Pause::waits_for`]).
         waits_for: Vec<u64>,
     },
-    /// The owner read these versions of the work's blocks, each named by its block and its number among the block's
-    /// versions, as the owner and the agents name a version. Anywhere a version is not one of the work's it is refused
-    /// ([`Refused::NoSuchBlockVersion`]), and nothing of it is kept. A work that has ended takes it too.
-    Read { versions: Vec<(BlockId, u64)> },
+    /// The work's item came to be followed: by the command line as it was added (`added`), or because someone asked,
+    /// who may say why. One already followed adds nothing. A work that has ended takes it too.
+    Followed { added: bool, why: Option<String> },
+    /// The work's item ceased to be followed, for this reason where one is given. One not followed adds nothing. A work
+    /// that has ended takes it too.
+    Unfollowed { why: Option<String> },
+    /// The owner cleared what was new in the work's item: all written up to this place is read. A place no entry of the
+    /// work has reached is refused ([`Refused::NoSuchPlace`]); one not later than the latest clear adds nothing. A work
+    /// that has ended takes it too.
+    Cleared { upto: Seq },
     /// The work was let on again.
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
@@ -374,8 +380,8 @@ pub enum Refused {
     NoSuchVersion { question: String, version: u64 },
     /// The version of the question has no option of this number.
     NotAnOption { question: String, option: u64 },
-    /// The block has no version of this number, among the versions the work has of it.
-    NoSuchBlockVersion { block: BlockId, version: u64 },
+    /// The work has no entry at or after this place: a clear cannot reach what is not written yet.
+    NoSuchPlace { upto: u64 },
     /// The work's item is not cancelled: there is no cancel to reopen.
     NotCancelled,
     /// No cell can take the owner's words, for this reason: they go to no other.

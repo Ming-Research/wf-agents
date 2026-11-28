@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { paragraphsOf, passagesOf, replySeen } from './window';
+import { paragraphsOf, passagesOf } from './window';
 
 describe('the paragraphs of a text', () => {
   it('are the runs of lines between blank lines, however many blank lines part them', () => {
@@ -41,26 +41,5 @@ describe('a text as the passages the owner has not read', () => {
       { kind: 'text', text: 'The problem.' },
       { kind: 'text', text: 'The last word!', changed: true },
     ]);
-  });
-});
-
-describe('a reply in view of the window', () => {
-  const pane = { top: 100, bottom: 500 };
-
-  it('is seen where all of it is within the pane, and not where any of it is out', () => {
-    expect(replySeen({ top: 120, bottom: 300 }, pane)).toBe(true);
-    expect(replySeen({ top: 50, bottom: 300 }, pane)).toBe(false);
-    expect(replySeen({ top: 400, bottom: 560 }, pane)).toBe(false);
-  });
-
-  it('is seen, where it is taller than the pane, once its end is in view, and not before', () => {
-    expect(replySeen({ top: 100, bottom: 900 }, pane)).toBe(false);
-    expect(replySeen({ top: -300, bottom: 500 }, pane)).toBe(true);
-    // Its end has gone above the pane.
-    expect(replySeen({ top: -900, bottom: 100 }, pane)).toBe(false);
-  });
-
-  it('is not seen where it has no height, as one not drawn has none', () => {
-    expect(replySeen({ top: 0, bottom: 0 }, pane)).toBe(false);
   });
 });

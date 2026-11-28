@@ -1125,6 +1125,8 @@ describe('what the owner has not read, in the window', () => {
     read: false,
     ...extra,
   });
+  /// The latest place the made-up work has, which the page clears up to.
+  const SEEN = 41;
   const CONTENTS: Record<number, string> = { 1: 'Please check.', 2: 'First reply.', 3: 'Second reply.', 4: 'Third reply.' };
   const load = (_: number, block: string, number: number): Promise<VersionPage> =>
     Promise.resolve({ block, number, content: CONTENTS[number] ?? '' });
@@ -1133,7 +1135,11 @@ describe('what the owner has not read, in the window', () => {
     const i = itemOf(12);
     const base = pageOf(i);
     return {
-      item: { ...i, work: { ...i.work, fresh } },
+      item: {
+        ...i,
+        // What the engine says is new: some area where the item is not fresh of none, and the place the page saw.
+        work: { ...i.work, followed: true, seen: SEEN, news: fresh === 'none' ? [] : [{ kind: 'section', block: 'plan' }] },
+      },
       page: base !== null && 'page' in base ? { page: { ...base.page, blocks: [{ name: 'research_words', versions }] } } : base,
     };
   };
@@ -1205,28 +1211,18 @@ describe('what the owner has not read, in the window', () => {
     const read = [said(5, 1, { kind: 'owner' }), said(9, 2, run, { read: true })];
     const none = await panel([], read);
     expect(none.el.querySelector('.cw-fresh')).toBeNull();
+    // The engine says only that some area is new: the strip says the item changed, not whether it is new as a whole.
     const fresh = await panel([], read, 'new');
-    expect(text(fresh.el, '.cw-fresh span')).toEqual(['New to you']);
+    expect(text(fresh.el, '.cw-fresh span')).toEqual(['Changed since you last read it']);
     const both = await panel([], VERSIONS, 'changed');
     expect(text(both.el, '.cw-fresh span')).toEqual(['Changed since you last read it · 2 replies you have not read']);
   });
 
-  it('tells the engine which replies were read when the owner marks the item read, and shows them read and the strip gone at once', async () => {
+  it('tells the engine to clear the item up to the place the page saw when the owner marks it read, and shows its replies read and the strip gone at once', async () => {
     const sent: Sent = [];
     const { el } = await panel(sent);
     await act(async () => button(el, 'Mark as read').click());
-    expect(sent).toEqual([
-      [
-        12,
-        {
-          kind: 'read',
-          versions: [
-            { block: 'research_words', version: 3 },
-            { block: 'research_words', version: 4 },
-          ],
-        },
-      ],
-    ]);
+    expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
     expect(el.querySelector('.cw-fresh')).toBeNull();
     expect(el.querySelectorAll('.cw-message[data-unread]')).toHaveLength(0);
     expect(
