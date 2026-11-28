@@ -581,11 +581,13 @@ fn a_file_of_version_40_is_migrated_with_a_work_followed_for_the_earliest_reply_
     .expect("the read is kept");
     for (work, said_nothing) in [(2, &replies[..]), (3, &replies[..1])] {
         for at in said_nothing {
-            file.execute(
-                "UPDATE contents SET content = 'An agent:\n\n' WHERE work = ?1 AND block = 'text' AND version = ?2",
-                [work, *at],
-            )
-            .expect("the answer is made to say nothing");
+            let changed = file
+                .execute(
+                    "UPDATE contents SET content = 'An agent:\n\n' WHERE work = ?1 AND block = 'text' AND version = ?2",
+                    [work, *at],
+                )
+                .expect("the answer is made to say nothing");
+            assert_eq!(changed, 1, "the work {work} has no content of the reply at {at}");
         }
     }
     drop(file);
