@@ -1235,9 +1235,13 @@ fn show(page: &WorkPage, now: u64) -> String {
         ),
         format!("Depends on: {}.", dependencies(&page.dependencies.on)),
         format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
-        format!("Item {named_item} {}", added(&page.history, happened.is_empty())),
     ];
+    // What is new to the owner comes before the item's own line, which ends where its history begins.
     lines.extend(news_said(summary));
+    lines.push(format!(
+        "Item {named_item} {}",
+        added(&page.history, happened.is_empty())
+    ));
     latest(&mut lines, &happened, work, Part::History);
     lines.push("Cells:".to_string());
     for cell in &summary.cells {
@@ -5176,7 +5180,7 @@ mod tests {
         ];
         assert_eq!(said, lines.join("\n"));
         assert!(show(&page, 0).contains("; changed since:\n"));
-        assert!(show(&work(0, 0, 0, 0, 0), 0).contains(", and has not changed.\nFollowed: no.\nCells:\n"));
+        assert!(show(&work(0, 0, 0, 0, 0), 0).contains(", and has not changed.\nCells:\n"));
     }
 
     // The item's own text is what the owner wrote in a block people write, as the flow declares them: never the owner's
