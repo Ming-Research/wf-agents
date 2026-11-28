@@ -10,7 +10,7 @@ import {
   NO_PROJECT,
   projectsIn,
   shownTree,
-  somethingUnread,
+  somethingNew,
   STANDINGS,
   type ItemStanding,
   type Shown,
@@ -584,7 +584,7 @@ describe('what is new to the owner in an item', () => {
 
   it("is the engine's word, as the card shows it: whether any area is new, and how many are, none where it says nothing", () => {
     const shown = markedTree({ items });
-    expect(shown.map((s) => [s.id, s.fresh, s.repliesUnread])).toEqual([
+    expect(shown.map((s) => [s.id, s.fresh, s.areasNew])).toEqual([
       [1, 'none', 0],
       [2, 'changed', 1],
       [3, 'changed', 2],
@@ -594,7 +594,7 @@ describe('what is new to the owner in an item', () => {
   });
 
   it('has something unread where an area is new, and not where none is', () => {
-    expect(markedTree({ items }).map((s) => [s.id, somethingUnread(s)])).toEqual([
+    expect(markedTree({ items }).map((s) => [s.id, somethingNew(s)])).toEqual([
       [1, false],
       [2, true],
       [3, true],
@@ -606,7 +606,7 @@ describe('what is new to the owner in an item', () => {
   it('walks the items by how many areas each has new, in the order of the tree, as it walks the stops', () => {
     const tree = markedTree({ items });
     expect(walkOrder(tree).map((o) => [o.id, o.stops])).toEqual([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]);
-    expect(walkOrder(tree, (s) => s.repliesUnread).map((o) => [o.id, o.stops])).toEqual([
+    expect(walkOrder(tree, (s) => s.areasNew).map((o) => [o.id, o.stops])).toEqual([
       [1, 0],
       [2, 1],
       [3, 2],

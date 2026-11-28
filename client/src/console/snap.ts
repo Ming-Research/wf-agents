@@ -44,8 +44,8 @@
 // frame where it has none. Nothing is drawn while the page or the console's view is hidden.
 //
 // A card's second row draws the level the work's cell runs at, the works page's strip of the work's cells, and the
-// lines the work changed; an ended item's one row, the lines its work changed. What the owner has not read of an item
-// (new or changed, and its replies) is the engine's word (`Summary.fresh`, `Summary.repliesUnread`); what the interface
+// lines the work changed; an ended item's one row, the lines its work changed. What is new to the owner in an item
+// is the engine's word (`Summary.news`, the areas new in it); what the interface
 // has nothing for yet is read from the console's made-up data (`mock.ts`). The colours are read
 // from the page's tokens, so that the canvas follows light and dark; the canvas follows the size of what holds it,
 // besides the window's; the links dim with the items they join while an item is lit (`DIM_LINKS`); and the way from
@@ -76,7 +76,7 @@ import {
   stoppedAt,
   waitsItsTurn,
 } from '../works/words';
-import { type Fold, STANDINGS, type Shown, age, somethingUnread } from './items';
+import { type Fold, STANDINGS, type Shown, age, somethingNew } from './items';
 import { indexTree, type Tree } from './tree';
 
 // A font the canvas builds as it meets each new character measures, unless told not to, the kerning of that character
@@ -1896,7 +1896,7 @@ export class SnapScene {
     );
     this.shape();
     this.fresh = tree.columns.map((col) =>
-      col.flatMap((i, r) => (somethingUnread(items[i]) || hides(i, somethingUnread) ? [r] : [])),
+      col.flatMap((i, r) => (somethingNew(items[i]) || hides(i, somethingNew) ? [r] : [])),
     );
     // Each item's tone, and whether its own work moves.
     this.toneAt = items.map((i) => this.tones.tone.get(i) ?? 'grey');
@@ -2299,7 +2299,7 @@ export class SnapScene {
     // not read, in the colour the map marks what is not read in.
     if (item.asks > 0) tag(String(item.asks), PALETTE.red);
     if (item.ahead > 0) tag(String(item.ahead), PALETTE.orange);
-    if (item.repliesUnread > 0) tag(String(item.repliesUnread), PALETTE.unseen);
+    if (item.areasNew > 0) tag(String(item.areasNew), PALETTE.unseen);
     this.tagsDrawn.set(item.id, tags);
     // Of an item whose work has ended, the lines that work added and removed, at the right of its one row, each in its
     // colour (`LINES_LOOKS`), as the item's window says them.

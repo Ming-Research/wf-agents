@@ -38,7 +38,7 @@ const working = (id: number, cells: CellNow[]): Shown => ({
   ahead: 0,
   deliver: false,
   fresh: 'none',
-  repliesUnread: 0,
+  areasNew: 0,
   begun: true,
   underWay: true,
   shadow: false,

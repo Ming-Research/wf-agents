@@ -29,12 +29,12 @@ export type LoadVersion = (work: number, block: string, number: number) => Promi
 /// read, and none of what it does not give.
 export function itemOf(item: Item): ItemMock {
   if (mocksShown()) return itemMock(item);
-  // The areas new to the owner are what the card counts; the page's old words for a new or changed item are one: some
-  // area is new. The page's drawing of the news is #555's.
+  // The areas new to the owner are what the card counts (`areasNew`); the item is `changed` where some area is new, and
+  // none where none is. The page's drawing of the news is #555's.
   const news = item.work.news?.length ?? 0;
   return {
     fresh: news > 0 ? 'changed' : 'none',
-    repliesUnread: news,
+    areasNew: news,
     tier: null,
     verdicts: [],
   };

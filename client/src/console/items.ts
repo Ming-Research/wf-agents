@@ -86,7 +86,7 @@ export type Shown = {
   /// `mock.ts`, where an item may be `new` too).
   fresh: Fresh;
   /// How many areas are new to the owner in it (`Summary.news`; made up with the mocks).
-  repliesUnread: number;
+  areasNew: number;
   /// Whether its work has begun, which is whether it has run a round ([`started`]).
   begun: boolean;
   /// Whether its work is under way: it has begun, has not ended, and is not paused ([`underWay`]). Never of a shadow.
@@ -109,8 +109,8 @@ export type Shown = {
 
 /// Whether the owner has something to read of an item: an area is new in it. The one test of what the map marks of an
 /// item, and of a folded item for what is under it; the card says only how many areas are new.
-export const somethingUnread = (s: Pick<Shown, 'fresh' | 'repliesUnread'>): boolean =>
-  s.fresh !== 'none' || s.repliesUnread > 0;
+export const somethingNew = (s: Pick<Shown, 'fresh' | 'areasNew'>): boolean =>
+  s.fresh !== 'none' || s.areasNew > 0;
 
 /// What an item's work makes of it.
 export function standingOf(i: Item | undefined): ItemStanding {
@@ -268,7 +268,7 @@ export function shownTree(
       ahead: w === undefined ? 0 : aheadOf(w),
       deliver: deliverable || w?.delivers === true,
       fresh: mock?.fresh ?? 'none',
-      repliesUnread: mock?.repliesUnread ?? 0,
+      areasNew: mock?.areasNew ?? 0,
       begun: w !== undefined && started(w),
       underWay: w !== undefined && underWay(w),
       shadow: false,
@@ -309,7 +309,7 @@ export function shownTree(
     ahead: 0,
     deliver: false,
     fresh: 'none',
-    repliesUnread: 0,
+    areasNew: 0,
     begun: false,
     underWay: false,
     shadow: true,

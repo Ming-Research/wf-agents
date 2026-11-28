@@ -3,7 +3,7 @@
 //
 // Mock, field by field:
 // - On a card and in the window: `fresh` (the item is new to the owner, and the passages changed since they read it),
-//   `repliesUnread` (the areas new to the owner), and marking the item read (kept in this page only).
+//   `areasNew` (the areas new to the owner), and marking the item read (kept in this page only).
 //   With the mocks off the engine gives the areas that are new (`Summary.news`).
 // - In the window's item line: the item's `tier`, and whether it is a `goal`.
 // - In the window's work tab: the work's `tier`, and the `verdicts` of its judges (item 262 only).
@@ -496,7 +496,7 @@ export type ItemMock = {
   /// New to the owner, or changed since they last read it.
   fresh: Fresh;
   /// The areas new to the owner in it.
-  repliesUnread: number;
+  areasNew: number;
   /// Its tier, none where it has none.
   tier: string | null;
   /// The verdicts of its work's judges so far, each a row of the work's facts: the judge, and what it said.
@@ -508,9 +508,9 @@ export function itemMock(item: Item): ItemMock {
   const unread = open && item.number % 4 === 1 && !read.has(item.number);
   return {
     fresh: unread ? 'changed' : 'none',
-    // How many replies are new: some wherever the item is new to the owner, none elsewhere, so that the line and the
+    // How many areas are new: some wherever the item is new to the owner, none elsewhere, so that the line and the
     // number always go together.
-    repliesUnread: unread ? 1 + (item.number % 3) : 0,
+    areasNew: unread ? 1 + (item.number % 3) : 0,
     tier: '2',
     verdicts: is262(item) ? VERDICTS_262 : [],
   };

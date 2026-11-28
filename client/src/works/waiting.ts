@@ -23,13 +23,12 @@ export const waitingCount = (summaries: Pick<Summary, 'waits'>[]): number =>
 export const installationWaits = (items: Pick<Items, 'waits'> | null): InstallationWait[] => items?.waits ?? [];
 
 /// How many areas are new to the owner in a work's item, as the engine's one definition of it says (`Summary.news`): each
-/// section of the card with a new version and each new reply count one. An item the owner does not follow has none. The
-/// name is the count's old one, of replies not read, which the areas replaced.
-export const repliesUnreadOf = (s: Pick<Summary, 'news'>): number => s.news?.length ?? 0;
+/// section of the card with a new version and each new reply count one. An item the owner does not follow has none.
+export const areasNewOf = (s: Pick<Summary, 'news'>): number => s.news?.length ?? 0;
 
 /// How many areas are new to the owner over every work: the number of the bar's count in the accent.
-export const repliesUnreadCount = (summaries: Pick<Summary, 'news'>[]): number =>
-  summaries.reduce((n, s) => n + repliesUnreadOf(s), 0);
+export const areasNewCount = (summaries: Pick<Summary, 'news'>[]): number =>
+  summaries.reduce((n, s) => n + areasNewOf(s), 0);
 
 /// How many of a work's questions the owner may answer ahead, which hold it at nothing yet, as the engine counts them
 /// (`Summary.ahead`): only while the work goes on. A card's orange tag and the bar's count beside Console read it here.
