@@ -190,13 +190,12 @@ pub(crate) fn before_jobs_said_how_long_they_queued(work: &mut Work) {
     }
 }
 
-/// A work as a file migrated from before version 40 holds it: such a file kept no follow, clear or channel, whatever
+/// A work as a file migrated from before version 40 holds it: such a file kept no follow or clear, whatever
 /// the history the work was made from has, and the migration follows a work only for a reply the owner had not read,
 /// which the flows of these works declare no cell's words block for.
 pub(crate) fn before_follows_were_kept(mut work: Work) -> Work {
     work.records.follows.clear();
     work.records.clears.clear();
-    work.channels.clear();
     work
 }
 
@@ -541,7 +540,6 @@ fn kept_at_17(inverse: bool) -> Work {
     let content = |empty: bool| if nothing(empty) { " \t\n" } else { "words" }.to_string();
     let mut d = Driver::new();
     d.on(Event::Wrote {
-        channel: None,
         block: "request".into(),
         by: Outsider::Person,
         content: content(true),
@@ -549,7 +547,6 @@ fn kept_at_17(inverse: bool) -> Work {
         value: None,
     });
     d.on(Event::Wrote {
-        channel: None,
         block: "opinions".into(),
         by: Outsider::Person,
         content: "words".to_string(),
@@ -557,7 +554,6 @@ fn kept_at_17(inverse: bool) -> Work {
         value: None,
     });
     d.on(Event::Wrote {
-        channel: None,
         block: "main".into(),
         by: Outsider::Outside,
         content: content(false),
@@ -565,7 +561,6 @@ fn kept_at_17(inverse: bool) -> Work {
         value: None,
     });
     d.on(Event::Wrote {
-        channel: None,
         block: "checks".into(),
         by: Outsider::Outside,
         content: String::new(),

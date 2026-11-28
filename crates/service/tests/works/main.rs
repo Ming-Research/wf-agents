@@ -60,6 +60,7 @@ pub fn new_item(title: &str, depends_on: &[u64]) -> NewItem {
         }],
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     }
 }
 
@@ -70,25 +71,14 @@ pub fn act_on(
     act: Act,
 ) -> (Result<Acted, Refusal>, Result<(), service::Fault>) {
     let (reply, mut answer) = oneshot::channel();
-    let taken = service.take(Message::Act {
-        work,
-        act,
-        channel: None,
-        reply,
-    });
+    let taken = service.take(Message::Act { work, act, reply });
     (answer.try_recv().expect("the loop answers at once"), taken)
 }
 
 /// Adds the item through the loop, which must take it.
 pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
     let (reply, mut answer) = oneshot::channel();
-    service
-        .take(Message::Add {
-            item,
-            channel: None,
-            reply,
-        })
-        .expect("the loop takes it");
+    service.take(Message::Add { item, reply }).expect("the loop takes it");
     answer
         .try_recv()
         .expect("the loop answers at once")
@@ -408,7 +398,6 @@ impl Trial {
         let (reply, mut answer) = oneshot::channel();
         self.take(Message::Add {
             item: new_item(title, depends_on),
-            channel: None,
             reply,
         });
         answer
@@ -420,12 +409,7 @@ impl Trial {
     /// Does what the owner does to the work.
     pub fn act(&mut self, work: WorkNumber, act: Act) -> Result<Acted, Refusal> {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Act {
-            work,
-            act,
-            channel: None,
-            reply,
-        });
+        self.take(Message::Act { work, act, reply });
         self.steps += 1;
         answer.try_recv().expect("the loop answers at once")
     }

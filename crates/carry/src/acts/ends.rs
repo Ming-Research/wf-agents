@@ -627,7 +627,6 @@ fn written_from_outside(told: &mut tokio::sync::mpsc::UnboundedReceiver<service:
         if let service::Message::Happened {
             event:
                 engine::Event::Wrote {
-                    channel: None,
                     block,
                     by: Outsider::Outside,
                     content,

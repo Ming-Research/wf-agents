@@ -387,6 +387,7 @@ impl History {
             writes,
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let let_on = self.room.chance(33);
         self.act(Act::Add(new));
@@ -791,13 +792,7 @@ impl History {
                     self.pick(&under_way)
                 };
                 self.seen.cancels += 1;
-                self.act(Act::On(
-                    work,
-                    Event::Cancelled {
-                        why: None,
-                        channel: None,
-                    },
-                ));
+                self.act(Act::On(work, Event::Cancelled { why: None }));
                 return;
             }
             33..=41 => match self.h.decision(work) {

@@ -1137,10 +1137,9 @@ export interface Changed {
 
 /// Sends something to the interface; gives why where it is refused.
 export async function send<T>(path: string, body: unknown): Promise<T | null> {
-  // The engine keeps what a request asks to keep with where it came from: this is the owner's page.
   const response = await fetch(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', channel: 'page' },
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(body),
   });
   if (!response.ok) {

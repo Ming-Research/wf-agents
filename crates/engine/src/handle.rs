@@ -342,7 +342,6 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             content,
             matters,
             value,
-            channel,
         } => {
             let Some(declared) = flow.blocks.get(&block) else {
                 return Err(Refused::NoSuchBlock(block));
@@ -375,9 +374,6 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 said_to: None,
                 at,
             });
-            if let (Outsider::Person, Some(channel)) = (by, channel) {
-                work.channels.insert(at, channel);
-            }
         }
         Event::WroteForRound { run, block, content } => {
             if began(work, run) == ended(work, run) {
@@ -393,7 +389,6 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         content,
                         matters: true,
                         value: None,
-                        channel: None,
                     };
                     take(flow, work, now, wrote, effects)?;
                     (work.records.written.last())
@@ -431,19 +426,16 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             let at = work.tick();
             work.records.let_go.push(LetGo { cell, at });
         }
-        Event::Cancelled { why, channel } => {
+        Event::Cancelled { why } => {
             if work.records.cancelled().is_none() {
                 let at = work.tick();
                 work.records.cancels.push(at);
                 if let Some(why) = why {
                     work.why_cancelled.insert(at, why);
                 }
-                if let Some(channel) = channel {
-                    work.channels.insert(at, channel);
-                }
             }
         }
-        Event::Reopened { why, channel } => {
+        Event::Reopened { why } => {
             if work.records.cancelled().is_none() {
                 return Err(Refused::NotCancelled);
             }
@@ -451,9 +443,6 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             let at = work.tick();
             work.records.reopens.push(at);
             work.why_reopened.insert(at, why);
-            if let Some(channel) = channel {
-                work.channels.insert(at, channel);
-            }
             let at = work.tick();
             work.records.pauses.push(Pause {
                 paused: true,
@@ -658,7 +647,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             // One followed already adds nothing: the entry that stands keeps its baseline.
             if !work.records.followed() {
                 let at = work.tick();
-                // What is added by the command line is wholly new to the owner; what someone asks to follow later is
+                // What is added with the follow option is wholly new to the owner; what someone asks to follow later is
                 // new from the moment it is followed.
                 let (cause, baseline) = match added {
                     true => (FollowCause::Added, None),

@@ -303,7 +303,6 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
 fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     let mut work = Work::default();
     let written = |block: &str| Event::Wrote {
-        channel: None,
         block: block.into(),
         by: Outsider::Person,
         content: "Greet the user.".to_string(),

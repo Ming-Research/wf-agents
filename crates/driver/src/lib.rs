@@ -141,9 +141,7 @@ pub mod outage;
 pub use accounts::{Accounts, Instead, Live, Moved};
 pub use along::{Along, Figure, Going, Under};
 use decide::run::Failure;
-use decide::{
-    BlockId, CellId, Channel, Decision, End, Holder, Outsider, Pauser, Room, View, begun, decide, taking_slot,
-};
+use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, View, begun, decide, taking_slot};
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{ResultGiven, fill};
@@ -669,6 +667,8 @@ pub struct NewItem {
     pub why: Option<String>,
     /// The items its work's pause waits for, to merge or be cancelled, where whoever adds it says.
     pub waits_for: Vec<ItemNumber>,
+    /// Whether the owner follows it from the start (decision the-items-the-architect-adds-are-followed).
+    pub follow: bool,
 }
 
 /// A block people write as an item is added.
@@ -1011,19 +1011,10 @@ impl Driver {
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
+    ///
+    /// An item added with `follow` set is followed from its first entry, after its pause (decision
+    /// an-item-is-followed-until-the-owner-says-not).
     pub fn add(&mut self, now: Time, new: NewItem) -> Result<(ItemNumber, WorkNumber, Vec<Todo>), Failed> {
-        self.add_by(now, new, None)
-    }
-
-    /// Adds an item as [`Driver::add`] does, for a request that came by this channel, where it says: what the owner's
-    /// page wrote is not new to them, and an item added by the command line, which the architect uses, is followed
-    /// (decision an-item-is-followed-until-the-owner-says-not). A request that names no channel follows nothing.
-    pub fn add_by(
-        &mut self,
-        now: Time,
-        new: NewItem,
-        channel: Option<Channel>,
-    ) -> Result<(ItemNumber, WorkNumber, Vec<Todo>), Failed> {
         self.going()?;
         if new.title.trim().is_empty() {
             return Err(Failed::BlankTitle);
@@ -1061,12 +1052,11 @@ impl Driver {
             why: new.why,
             waits_for,
         }];
-        if channel == Some(Channel::CommandLine) {
+        if new.follow {
             first.push(Event::Followed { added: true, why: None });
         }
         first.extend(self.block(&flow, &depends_on, &work));
         first.extend(new.writes.into_iter().map(|write| Event::Wrote {
-            channel,
             block: write.block,
             by: Outsider::Person,
             content: write.content,
@@ -1141,18 +1131,6 @@ impl Driver {
         why: Option<&str>,
         asked: Vec<(ItemNumber, Asked)>,
     ) -> Result<(Vec<bool>, Vec<Todo>), Failed> {
-        self.change_by(now, why, asked, None)
-    }
-
-    /// Makes changes as [`Driver::change`] does, for a request that came by this channel, where it says: a cancel or a
-    /// reopen it makes is kept with it, so that what the owner did on their page is not new to them.
-    pub fn change_by(
-        &mut self,
-        now: Time,
-        why: Option<&str>,
-        asked: Vec<(ItemNumber, Asked)>,
-        channel: Option<Channel>,
-    ) -> Result<(Vec<bool>, Vec<Todo>), Failed> {
         self.going()?;
         let planned: BTreeMap<ItemNumber, Planned> = (self.works.values())
             .map(|held| {
@@ -1192,11 +1170,9 @@ impl Driver {
                 }
                 Asked::Cancel => Event::Cancelled {
                     why: why.map(str::to_string),
-                    channel,
                 },
                 Asked::Reopen => Event::Reopened {
                     why: why.unwrap_or_default().to_string(),
-                    channel,
                 },
             };
             let (room, gate) = (self.room(Some(work), true), self.gate_of(work));
@@ -1386,7 +1362,6 @@ impl Driver {
             return Ok(());
         }
         let event = Event::Wrote {
-            channel: None,
             block,
             by: Outsider::Outside,
             content,
@@ -1415,7 +1390,6 @@ impl Driver {
             .collect();
         for content in missing {
             let event = Event::Wrote {
-                channel: None,
                 block: block.clone(),
                 by: Outsider::Outside,
                 content,
@@ -2498,7 +2472,6 @@ impl Driver {
                 continue;
             }
             let event = Event::Wrote {
-                channel: None,
                 block,
                 by: Outsider::Outside,
                 content: content.to_string(),
@@ -3043,7 +3016,6 @@ impl Driver {
             return None;
         }
         Some(Event::Wrote {
-            channel: None,
             block: block.clone(),
             by: Outsider::Outside,
             content,
@@ -3283,7 +3255,6 @@ fn start(flow: &Compiled, work: &Work) -> Option<Event> {
         Some(last) => r.reopens.iter().any(|at| *at > last),
     };
     (started && fresh).then(|| Event::Wrote {
-        channel: None,
         block: block.clone(),
         by: Outsider::Outside,
         content: declared.writes.get("text").unwrap_or_default().to_string(),
@@ -3434,6 +3405,7 @@ mod tests {
                 writes: Vec::new(),
                 why: None,
                 waits_for: Vec::new(),
+                follow: false,
             };
             let (_, work, _) = driver.add(now, new).expect("the item is added");
             (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
@@ -3525,6 +3497,7 @@ mod tests {
             writes: Vec::new(),
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = driver.add(*now, new).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");

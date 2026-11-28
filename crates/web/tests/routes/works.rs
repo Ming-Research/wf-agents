@@ -117,8 +117,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 "waits": [{ "key": "limit", "why": WHY, "ends": { "kind": "goOn", "call": 2 } }],
                 // The call holds the work, and no question of its own stands to be answered ahead.
                 "ahead": 0,
-                // The item was added from the owner's page, which follows nothing, and it has no news. The place its news is
-                // cleared up to is the latest the work has.
+                // The item was added without follow, so it is not followed and has no news. The place its news is cleared up
+                // to is the latest the work has.
                 "followed": false,
                 "news": [],
                 "seen": seen,

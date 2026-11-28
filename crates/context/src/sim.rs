@@ -94,7 +94,6 @@ impl Sim {
     /// The block is written so, with this value where it is a choice.
     pub fn wrote(&mut self, block: &str, content: &str, value: Option<&str>, by: Outsider) {
         self.take(Event::Wrote {
-            channel: None,
             block: block.into(),
             by,
             content: content.to_string(),
@@ -106,7 +105,6 @@ impl Sim {
     /// A person writes the block.
     pub fn writes(&mut self, block: &str, content: &str) {
         self.take(Event::Wrote {
-            channel: None,
             block: block.into(),
             by: Outsider::Person,
             content: content.to_string(),

@@ -1,17 +1,17 @@
 //! What is new to the owner in a work's item (decisions an-item-is-followed-until-the-owner-says-not and
 //! what-is-new-in-an-item-is-counted-by-area), defined once: the item card's count, each version's mark in the item
-//! window and the place the owner clears up to are all read from here, from the work's records and the channels its
-//! entries came by alone (principle decide-purely).
+//! window and the place the owner clears up to are all read from here, from the work's records alone (principle
+//! decide-purely).
 //!
 //! Only an item the owner follows has news. What is new in it stands after the later of the latest place the owner
 //! cleared and the baseline of the follow that stands, and is counted by area: each section of the item's card that a
 //! new version of it changed, each new reply of a cell, and one for the item's standing (opened, done, cancelled,
-//! reopened or merged). Several new versions of one section are one area. A version a run wrote, with something in it,
-//! is new; one a person wrote is new only where it came by the command line, which the architect uses; what the
-//! owner's page wrote, and what the outside wrote, is not, nor is a person's entry that names no channel, which is
-//! kept before the channel was: an unknown doer is not taken for another's.
+//! reopened or merged). Several new versions of one section are one area. A version with something in it is new
+//! whoever wrote it, a run or a person, the owner's page or the command line alike: what is new is not told apart by who
+//! did it (decision what-is-new-in-an-item-is-not-told-apart-by-who-did-it). What the outside wrote is not new: it is
+//! the engine's own record of something that came from elsewhere.
 
-use decide::{BlockId, Channel, End, FollowCause, Records, Seq};
+use decide::{BlockId, End, FollowCause, Records, Seq};
 use work::Work;
 
 use crate::Kept;
@@ -80,23 +80,11 @@ fn versions(records: &Records, block: &BlockId) -> Vec<Version> {
     all
 }
 
-/// Whether what the entry at this place says counts as new to the owner, whoever it is of: a run's always, a person's
-/// where it came by the command line, the outside's never.
-fn counts(work: &Work, at: Seq, by: By) -> bool {
-    match by {
-        By::Run => true,
-        By::Person => work.channels.get(&at) == Some(&Channel::CommandLine),
-        By::Outside => false,
-    }
-}
-
-/// Whether the version written at this place is new to the owner, who wrote it being a run or not: the item is followed,
-/// the version stands after what the owner has read, and it counts as another's doing. The item window marks a version
-/// that is not as read.
-pub fn is_new(work: &Work, at: Seq, run: bool) -> bool {
-    work.records.followed()
-        && work.records.is_after_baseline(at)
-        && counts(work, at, if run { By::Run } else { By::Person })
+/// Whether the version written at this place is new to the owner, `outside` saying that it was written from outside the
+/// work: the item is followed, the version stands after what the owner has read, and it is not the outside's. The item
+/// window marks a version that is not as read.
+pub fn is_new(work: &Work, at: Seq, outside: bool) -> bool {
+    work.records.followed() && work.records.is_after_baseline(at) && !outside
 }
 
 /// The replies of the work, each by its block and version: of each of these cells' words blocks, a version a run wrote
@@ -139,7 +127,7 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)], end: Opti
     for block in card {
         let region = Region::Section { block: block.clone() };
         let new = (versions(records, block).iter())
-            .any(|version| !version.empty && after(version.at) && counts(work, version.at, version.by));
+            .any(|version| !version.empty && after(version.at) && version.by != By::Outside);
         if new && !regions.contains(&region) {
             regions.push(region);
         }
@@ -155,10 +143,9 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)], end: Opti
     let opened = records
         .follow()
         .is_some_and(|follow| follow.cause == FollowCause::Added && after(follow.at));
-    let commanded =
-        (records.cancels.iter().chain(&records.reopens)).any(|at| after(*at) && counts(work, *at, By::Person));
+    let changed = (records.cancels.iter().chain(&records.reopens)).any(|at| after(*at));
     let merged = end == Some(End::Merged) && crate::owner::ended_at(records, End::Merged).is_some_and(after);
-    if opened || commanded || merged {
+    if opened || changed || merged {
         regions.push(Region::Status);
     }
     News {
@@ -244,8 +231,8 @@ mod tests {
         BlockId::from(name)
     }
 
-    /// A person wrote the block at this place, with this much in it, the request coming by this channel.
-    fn person(work: &mut Work, name: &str, at: u64, empty: bool, channel: Option<Channel>) {
+    /// A person wrote the block at this place, with this much in it.
+    fn person(work: &mut Work, name: &str, at: u64, empty: bool) {
         work.records.written.push(Written {
             block: block(name),
             by: Outsider::Person,
@@ -255,9 +242,6 @@ mod tests {
             said_to: None,
             at: Seq(at),
         });
-        if let Some(channel) = channel {
-            work.channels.insert(Seq(at), channel);
-        }
     }
 
     /// The owner's words to a cell, as the engine writes them: to the cell's words block, from outside the work.
@@ -340,7 +324,10 @@ mod tests {
                 seen: Seq(5)
             }
         );
-        assert!(!is_new(&work, Seq(5), true), "a version of an item not followed is new");
+        assert!(
+            !is_new(&work, Seq(5), false),
+            "a version of an item not followed is new"
+        );
         // Followed, the same version is new, and unfollowed again the item shows nothing.
         follow(&mut work, 6, true, FollowCause::Asked { why: None }, None);
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
@@ -349,10 +336,10 @@ mod tests {
     }
 
     #[test]
-    fn an_item_added_by_the_command_line_is_all_new_and_a_later_follow_starts_from_itself() {
+    fn an_item_added_followed_is_all_new_and_a_later_follow_starts_from_itself() {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Added, None);
-        person(&mut work, "background", 2, false, Some(Channel::CommandLine));
+        person(&mut work, "background", 2, false);
         run(&mut work, "plan_owner", 5, false);
         assert_eq!(
             news_of(&work).regions,
@@ -365,7 +352,7 @@ mod tests {
                 },
                 Region::Status
             ],
-            "the opening, the background the command line wrote and what a run wrote"
+            "the opening, the background a person wrote and what a run wrote"
         );
         // Unfollowed and followed again by someone's asking, what stands before it is read: the follow's baseline is its
         // own place, and the item is no longer opened.
@@ -377,22 +364,19 @@ mod tests {
     }
 
     #[test]
-    fn a_version_a_run_wrote_is_new_and_one_a_person_wrote_only_where_it_came_by_the_command_line() {
+    fn a_version_a_run_or_a_person_wrote_is_new_and_one_the_outside_wrote_is_not() {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
-        // The owner's own page wrote the background, and an entry that names no channel was kept before the channel was:
-        // neither is another's doing, and the outside's is none either.
-        person(&mut work, "background", 2, false, Some(Channel::Page));
-        person(&mut work, "background", 3, false, None);
+        // What the outside wrote is not new, as the engine's own record of something that came from elsewhere.
         spoken(&mut work, "plan_owner", 4, false);
         assert!(news_of(&work).regions.is_empty());
-        assert!(!is_new(&work, Seq(2), false) && !is_new(&work, Seq(3), false) && !is_new(&work, Seq(4), false));
-        // The command line's is, which is where the architect edits a background.
-        person(&mut work, "background", 5, false, Some(Channel::CommandLine));
+        assert!(!is_new(&work, Seq(4), true));
+        // A person's version is new, the owner's own page's and the command line's alike: who wrote it is not told apart.
+        person(&mut work, "background", 5, false);
         assert_eq!(sections(&news_of(&work)), ["background"]);
         assert!(is_new(&work, Seq(5), false));
-        assert!(!is_new(&work, Seq(1), true), "a version before the baseline is read");
-        assert!(is_new(&work, Seq(6), true));
+        assert!(!is_new(&work, Seq(1), false), "a version before the baseline is read");
+        assert!(is_new(&work, Seq(6), false));
     }
 
     #[test]
@@ -400,7 +384,7 @@ mod tests {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
         run(&mut work, "plan_owner", 3, true);
-        person(&mut work, "plan_owner", 4, false, Some(Channel::CommandLine));
+        person(&mut work, "plan_owner", 4, false);
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
         run(&mut work, "plan_owner", 5, false);
         run(&mut work, "plan_owner", 6, false);
@@ -466,38 +450,22 @@ mod tests {
         // The owner clears what the page showed, which stands before the version written since.
         clear(&mut work, 7, seen.0);
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
-        clear(&mut work, 8, news_of(&work).seen.0);
+        let seen = news_of(&work).seen;
+        clear(&mut work, 8, seen.0);
         assert!(news_of(&work).regions.is_empty());
     }
 
     #[test]
-    fn a_cancel_or_a_reopen_is_the_status_where_it_came_by_the_command_line_and_not_otherwise() {
-        for (channel, new) in [
-            (Some(Channel::CommandLine), true),
-            (Some(Channel::Page), false),
-            (None, false),
-        ] {
-            let mut work = Work::default();
-            follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
-            work.records.cancels.push(Seq(3));
-            if let Some(channel) = channel {
-                work.channels.insert(Seq(3), channel);
-            }
-            assert_eq!(
-                news_of(&work).regions == [Region::Status],
-                new,
-                "a cancel by {channel:?}"
-            );
-            work.records.reopens.push(Seq(4));
-            if let Some(channel) = channel {
-                work.channels.insert(Seq(4), channel);
-            }
-            assert_eq!(
-                news_of(&work).regions == [Region::Status],
-                new,
-                "a reopen by {channel:?}"
-            );
-        }
+    fn a_cancel_or_a_reopen_after_the_baseline_is_the_status() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        assert!(news_of(&work).regions.is_empty());
+        work.records.cancels.push(Seq(3));
+        assert_eq!(news_of(&work).regions, [Region::Status], "a cancel");
+        clear(&mut work, 4, 3);
+        assert!(news_of(&work).regions.is_empty(), "a cancel the owner cleared");
+        work.records.reopens.push(Seq(5));
+        assert_eq!(news_of(&work).regions, [Region::Status], "a reopen");
     }
 
     #[test]
@@ -506,14 +474,12 @@ mod tests {
         follow(&mut work, 1, true, FollowCause::Added, None);
         work.records.cancels.push(Seq(3));
         work.records.reopens.push(Seq(4));
-        work.channels.insert(Seq(3), Channel::CommandLine);
-        work.channels.insert(Seq(4), Channel::CommandLine);
         assert_eq!(
             news_of(&work).regions,
             [Region::Status],
             "opened, cancelled and reopened are one area"
         );
-        // A merge needs no channel: a run's finish is its mark.
+        // A merge is marked by the run that ended the work.
         let mut merged = Work::default();
         follow(&mut merged, 1, true, FollowCause::Asked { why: None }, Some(1));
         run(&mut merged, "merged", 6, false);
@@ -529,21 +495,25 @@ mod tests {
     }
 
     #[test]
-    fn an_upgraded_follow_shows_the_replies_after_its_baseline_and_nothing_a_person_wrote_before_it() {
+    fn an_upgraded_follow_shows_what_stands_after_its_baseline_and_not_what_stands_before_it() {
         let mut work = Work::default();
-        // The owner's own text and an entry of a person that names no channel stand before the baseline and after it.
-        person(&mut work, "background", 1, false, None);
+        person(&mut work, "background", 1, false);
         spoken(&mut work, "r1_words", 2, false);
         run(&mut work, "r1_words", 4, false);
-        person(&mut work, "background", 5, false, None);
+        person(&mut work, "plan_owner", 5, false);
         follow(&mut work, 9, true, FollowCause::Upgraded, Some(3));
         assert_eq!(
             news_of(&work).regions,
-            [Region::Reply {
-                block: block("r1_words"),
-                version: Seq(4)
-            }],
-            "the reply the owner had not read, and no write of a person that names no channel"
+            [
+                Region::Section {
+                    block: block("plan_owner")
+                },
+                Region::Reply {
+                    block: block("r1_words"),
+                    version: Seq(4)
+                }
+            ],
+            "the reply the owner had not read and the section written after the baseline, not the background before it"
         );
     }
 
@@ -643,7 +613,7 @@ mod tests {
         let on = crate::On::installed_flow(&flow);
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
-        person(&mut work, "request", 2, false, Some(Channel::Page));
+        person(&mut work, "request", 2, false);
         spoken(&mut work, "write_words", 3, false);
         // A run answers the owner and writes the text; a later run answers with nothing but the engine's own words; and
         // another writes a block that is no cell's words.

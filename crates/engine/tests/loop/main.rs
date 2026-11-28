@@ -253,7 +253,6 @@ fn spent(n: u64) -> Spent {
 /// A write by a person or the outside, its content saying what was written.
 fn wrote(block: &str, by: Outsider, matters: bool, value: Option<&str>) -> Event {
     Event::Wrote {
-        channel: None,
         block: block.into(),
         by,
         content: format!("{block}, as written by {by:?}"),

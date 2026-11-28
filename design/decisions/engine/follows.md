@@ -1,6 +1,6 @@
 # What the owner follows
 
-What the engine keeps of the items the owner follows and of what the owner cleared, how it counts what is new in them, and how it knows where a request came from.
+What the engine keeps of the items the owner follows and of what the owner cleared, and how it counts what is new in them.
 
 ### decision an-item-is-followed-until-the-owner-says-not
 An item is followed when the command line adds it or someone asks, and stays followed, ended ones too, until someone asks otherwise; the engine keeps each follow and unfollow in the work's records.
@@ -17,11 +17,9 @@ What is new in a followed item is counted by area: each section of its card with
 - replaced: Counting the replies the owner had not read, and marking an item new or changed, was on main; the owner changed it, because the states of an item were too many and unread overlapped with following, so the count became the areas new in the items followed.
 - rejected: an agent proposed counting only the sections and the replies, and not the item's standing; the owner rejected it, because the owner would have to go and look at an item to see that it was done or cancelled.
 
-### decision what-the-owner-did-on-their-page-is-not-new-to-them
-A request names the channel it came by, page or command line, or is refused; a person's write, a cancel or a reopen is new to the owner only where it came by the command line, a cell's write always.
-- replaced: Counting no write by a person as new, the architect's edits of a background among them, was on main; the owner changed it, because what is new to the owner is what others did, the architect's writes among them, and not what the owner did.
-- rejected: an agent proposed writing who made a request in the body of each kind of request; the owner rejected it, because every kind of request would need a field, and the page and the command line would change each of them.
-- rejected: an agent proposed separate paths for the page and the command line over one handling; the owner rejected it, because every address would stand twice, and both sides would change every address.
+### decision what-is-new-in-an-item-is-not-told-apart-by-who-did-it
+What is new in a followed item is not told apart by who did it: a cell's write, a person's write from the page or the command line, a cancel and a reopen all count; what the outside wrote does not.
+- rejected: an agent proposed marking each request as from the page or the command line, to leave the owner's own acts out of what is new; the owner rejected it, because the page changes an item only by a cancel and a yes or no on an approval card, and a mark on every request is not worth that.
 
 ### decision the-upgrade-follows-what-had-a-reply-unread
 The upgrade that brought in follows followed each item that had a reply the owner had not read, from just before its earliest, and no other; the old record of the versions read was dropped.

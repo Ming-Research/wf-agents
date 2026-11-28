@@ -1159,7 +1159,6 @@ impl Teller {
     /// version of the block, while the round is under way.
     pub fn outside_wrote(&self, block: BlockId, content: String) {
         self.tell(Event::Wrote {
-            channel: None,
             block,
             by: Outsider::Outside,
             content,

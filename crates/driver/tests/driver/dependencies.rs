@@ -219,13 +219,7 @@ fn a_cancelled_dependency_lets_the_item_start_in_the_very_call_in_which_it_is_ca
     h.let_on(wa);
     assert_eq!(h.decision(wb), waits_for_dependencies("write"));
     let (run, ..) = h.round(wa);
-    let todos = h.on(
-        wa,
-        Event::Cancelled {
-            why: None,
-            channel: None,
-        },
-    );
+    let todos = h.on(wa, Event::Cancelled { why: None });
     // The round of the cancelled work is stopped, and the work that depends on it begins.
     let stop = Todo {
         work: wa,
@@ -374,13 +368,7 @@ fn the_blocks_text_says_which_items_are_still_waited_for_and_a_cancelled_one_is_
     assert_eq!(h.d().items_waited_for(wc), [b]);
     // The other is cancelled: the block says it waits for nothing, and the work starts.
     let (run, ..) = h.round(wb);
-    let todos = h.on(
-        wb,
-        Event::Cancelled {
-            why: None,
-            channel: None,
-        },
-    );
+    let todos = h.on(wb, Event::Cancelled { why: None });
     let stop = Todo {
         work: wb,
         effect: Effect::Stop { run },
@@ -408,13 +396,7 @@ fn a_cancelled_dependency_is_waited_for_no_more_beside_one_still_going() {
     let (a, wa) = h.add(new_item("a", &[], "plain"));
     let (b, _) = h.add(new_item("b", &[], "short"));
     let (_, wc) = h.add(new_item("c", &[b, a], "short"));
-    h.on(
-        wa,
-        Event::Cancelled {
-            why: None,
-            channel: None,
-        },
-    );
+    h.on(wa, Event::Cancelled { why: None });
     assert_eq!(
         versions_of(&h, wc),
         [
@@ -432,13 +414,7 @@ fn a_cancelled_dependency_is_waited_for_no_more_beside_one_still_going() {
 fn an_item_added_on_a_cancelled_item_waits_for_nothing_and_starts_when_let_on() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "plain"));
-    h.on(
-        wa,
-        Event::Cancelled {
-            why: None,
-            channel: None,
-        },
-    );
+    h.on(wa, Event::Cancelled { why: None });
     let (_, wb) = h.add(new_item("b", &[a], "short"));
     assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
     assert_eq!(h.d().work(wb).expect("the work is there").item.depends_on, [a]);

@@ -121,6 +121,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
         writes: Vec::<FirstWrite>::new(),
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     };
     let (number, work) = add_to(&mut service, item);
 
@@ -140,7 +141,6 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
         .take(Message::Change {
             why: "The branch is called right".to_string(),
             changes: vec![(number, Asked::Item(ItemChange::Continues(branch("right"))))],
-            channel: None,
             reply,
         })
         .expect("the loop takes it");

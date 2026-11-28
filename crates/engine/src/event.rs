@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CallId, CellId, Channel, End, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
+use decide::{BlockId, CallId, CellId, End, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
 use flow::{Compiled, Kind};
 
 use work::{Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Why};
@@ -23,8 +23,6 @@ pub enum Event {
         /// Whether what the outside wrote changes the block's meaning; not read for a person's prose or a choice.
         matters: bool,
         value: Option<String>,
-        /// The channel the request that wrote it came by; none where no request did. Kept for a person's write alone.
-        channel: Option<Channel>,
     },
     /// The outside wrote a block while the round of this run was under way, as its carrier's own doing for that round,
     /// as taking main in is: the version is written and put into the round, so that the round is told of it and the
@@ -61,18 +59,10 @@ pub enum Event {
     /// The work was let on again.
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
-    Cancelled {
-        why: Option<String>,
-        /// The channel the request came by.
-        channel: Option<Channel>,
-    },
+    Cancelled { why: Option<String> },
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.
-    Reopened {
-        why: String,
-        /// The channel the request came by.
-        channel: Option<Channel>,
-    },
+    Reopened { why: String },
     /// The round of the run that was under way ended, having taken this.
     Returned { run: RunId, came: Came, spent: Spent },
     /// The round of the run that was under way failed, for this reason, having taken this: nothing came back. The

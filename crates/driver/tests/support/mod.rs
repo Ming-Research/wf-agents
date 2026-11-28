@@ -717,6 +717,7 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
         writes: Vec::new(),
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     }
 }
 
@@ -2177,7 +2178,6 @@ pub fn for_a_note(flow: &Compiled, work: &Work, run: RunId) -> bool {
 /// A write by a person or the outside, its content saying what was written.
 pub fn wrote(block: &str, by: Outsider, value: Option<&str>) -> Event {
     Event::Wrote {
-        channel: None,
         block: block.into(),
         by,
         content: format!("{block}, as written by {by:?}"),

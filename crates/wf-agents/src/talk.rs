@@ -442,6 +442,7 @@ pub fn new_item(
         writes,
         why: paused.why,
         waits_for: paused.waits_for,
+        follow: true,
     })
 }
 
@@ -606,9 +607,6 @@ async fn send<T: DeserializeOwned, B: Serialize>(
         .uri(path)
         .header(header::HOST, address.to_string())
         .header(header::CONTENT_TYPE, "application/json")
-        // Every request of the command line says so, whichever it is: what it asks to keep is kept with where it came
-        // from (decision what-the-owner-did-on-their-page-is-not-new-to-them).
-        .header("channel", "command-line")
         .body(Full::new(Bytes::from(body)))
         .map_err(|e| format!("the request cannot be made: {e}"))?;
     let response = sender.send_request(request).await.map_err(|e| lost(&e))?;

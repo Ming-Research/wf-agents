@@ -326,11 +326,12 @@ CREATE TABLE let_go (
     PRIMARY KEY (work, at)
 );
 
--- The work's item came to be followed (1) or ceased to be (0), as of this place in the work's order; the latest row says
--- which it is, and none that it is not followed. `cause` is why it came to be followed: `added` (it was added by the
--- command line), `asked` (someone asked for it, with `why` where they gave a reason) or `upgraded` (it was followed as
--- the store was brought to this version, for a reply the owner had not read). `baseline` is the place after which what
--- is written is new to the owner while the row stands, if no clear is later; NULL where nothing is read.
+-- The work's item came to be followed (1) or ceased to be (0), as of this place in the work's order; the latest row
+-- says which it is, and none that it is not followed. `cause` is why it came to be followed: `added` (it was added
+-- with the follow option, which the command line sets), `asked` (someone asked for it, with `why` where they gave a
+-- reason) or `upgraded` (it was followed as the store was brought to this version, for a reply the owner had not
+-- read). `baseline` is the place after which what is written is new to the owner while the row stands, if no clear is
+-- later; NULL where nothing is read.
 CREATE TABLE follows (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -348,16 +349,6 @@ CREATE TABLE clears (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     upto INTEGER NOT NULL,
-    PRIMARY KEY (work, at)
-);
-
--- The channel the request came by that made the entry at this place of the work: `Page`, the owner's page, or
--- `CommandLine`, which the architect and the owner's assistant use. Kept for a person's write, a cancel and a reopen,
--- which are new to the owner only where they came by the command line. An entry of another kind has no row.
-CREATE TABLE channels (
-    work INTEGER NOT NULL REFERENCES works (number),
-    at INTEGER NOT NULL,
-    channel TEXT NOT NULL CHECK (channel IN ('Page', 'CommandLine')),
     PRIMARY KEY (work, at)
 );
 

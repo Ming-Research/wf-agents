@@ -66,7 +66,6 @@ impl W {
                 continue;
             }
             effects.extend(self.on(Event::Wrote {
-                channel: None,
                 block: (*block).into(),
                 by: Outsider::Person,
                 content: format!("the {block}"),

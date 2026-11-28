@@ -326,6 +326,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, before, _) = driver.add(Time(START), earlier).unwrap();
         let todos = driver.happened(Time(START), before, Event::Resumed).unwrap();
@@ -380,6 +381,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = driver.add(Time(START), new).unwrap();
         driver.happened(Time(START), work, Event::Resumed).unwrap();
@@ -417,6 +419,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         self.clock += 1000;
         let (_, work, _) = self.driver.add(Time(self.clock), new).expect("the work is added");
@@ -1023,7 +1026,6 @@ fn no_session_is_kept_warm_while_no_account_is_in_use() {
 /// The version of the tree a carrier says the work's branch has now.
 fn tree_is(content: &str) -> Event {
     Event::Wrote {
-        channel: None,
         block: "tree".into(),
         by: Outsider::Outside,
         content: content.to_string(),
@@ -1201,6 +1203,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = s.driver.add(Time(s.clock), new).expect("added");
         s.driver.happened(Time(s.clock), work, Event::Resumed).expect("let on");
@@ -1906,7 +1909,6 @@ fn only_the_lines_the_work_can_come_back_to_and_none_while_a_round_of_its_own_li
 /// The owner's remarks, which run the review's `look` cell of [`remarks`].
 fn remark(text: &str) -> Event {
     Event::Wrote {
-        channel: None,
         block: "remarks".into(),
         by: Outsider::Person,
         content: text.to_string(),
@@ -2209,7 +2211,6 @@ fn a_ping_that_compacted_the_session_while_the_work_rests_runs_no_cell() {
     // A person stops the build while the load runs: once the load has handed in, the work rests, its last round the
     // load's.
     s.on(Event::Wrote {
-        channel: None,
         block: "stop".into(),
         by: Outsider::Person,
         content: "Stop.".to_string(),
@@ -2408,10 +2409,7 @@ fn no_session_of_a_cancelled_work_is_pinged_though_another_lines_round_was_under
     let (mut s, build_ended) = awaiting_a_tool();
     s.on(remark("a remark"));
     s.began();
-    s.on(Event::Cancelled {
-        why: None,
-        channel: None,
-    });
+    s.on(Event::Cancelled { why: None });
     let at = build_ended + 3_300_000;
     assert!(lines_kept(&s).is_empty(), "a session of a cancelled work is kept warm");
     let todos = s.driver.tick(Time(at), None, None).unwrap();

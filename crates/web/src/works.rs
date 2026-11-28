@@ -2230,6 +2230,10 @@ pub struct NewItem {
     /// The items its work's pause waits for to merge or be cancelled, where whoever adds it says.
     #[serde(default)]
     pub waits_for: Vec<u64>,
+    /// Whether the owner follows it from the start: the command line sets it, so that what the architect adds is in the
+    /// items the owner follows; the owner's page does not (decision the-items-the-architect-adds-are-followed).
+    #[serde(default)]
+    pub follow: bool,
 }
 
 /// The engine as a whole: its slots, the pause of everything, and the stop it was asked for.
@@ -3328,8 +3332,7 @@ impl WorkPage {
                         at: version.at.0,
                         number: numbered(records, block, version.at)?,
                         time: time(work, version.at)?,
-                        read: version.empty
-                            || !driver::unread::is_new(work, version.at, matches!(by, Writer::Run { .. })),
+                        read: version.empty || !driver::unread::is_new(work, version.at, matches!(by, Writer::Outside)),
                         by,
                         meaning: (version.meaning).map(|m| numbered(records, block, m)).transpose()?,
                         value: version.value.clone(),
@@ -3668,6 +3671,7 @@ impl NewItem {
                 .collect(),
             why: self.why,
             waits_for: self.waits_for.into_iter().map(ItemNumber).collect(),
+            follow: self.follow,
         })
     }
 }
@@ -5196,7 +5200,6 @@ pub(crate) mod tests {
         let flow = flow();
         let mut work = Work::default();
         let wrote = Event::Wrote {
-            channel: None,
             block: "request".into(),
             by: Outsider::Person,
             content: "Greet.".to_string(),
@@ -5281,7 +5284,6 @@ pub(crate) mod tests {
         let flow = flow_with("");
         let mut work = Work::default();
         let wrote = Event::Wrote {
-            channel: None,
             block: "request".into(),
             by: Outsider::Person,
             content: "Greet.".to_string(),
@@ -5352,7 +5354,6 @@ pub(crate) mod tests {
         let flow = flow_with("takes_turn = true\n");
         let mut work = Work::default();
         let wrote = Event::Wrote {
-            channel: None,
             block: "request".into(),
             by: Outsider::Person,
             content: "Greet.".to_string(),
@@ -5593,6 +5594,7 @@ pub(crate) mod tests {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, number, _) = driver.add(Time(1000), new).expect("the item is added");
         let levels = Levels::new(

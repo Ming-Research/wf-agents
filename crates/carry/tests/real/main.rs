@@ -1212,14 +1212,11 @@ impl Real {
             writes: request.into_iter().collect(),
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Add {
-                item,
-                channel: None,
-                reply,
-            })
+            .take(Message::Add { item, reply })
             .expect("the loop takes it");
         let (_, work) = answer.try_recv().expect("answered").expect("the item is added");
         let starts = (self.flow.cells.iter()).any(|cell| cell.act.as_deref() == Some("start"));
@@ -1249,12 +1246,7 @@ impl Real {
     pub fn act(&mut self, work: WorkNumber, act: Act) {
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Act {
-                work,
-                act,
-                channel: None,
-                reply,
-            })
+            .take(Message::Act { work, act, reply })
             .expect("the loop takes it");
         answer.try_recv().expect("answered").expect("the act is taken");
     }

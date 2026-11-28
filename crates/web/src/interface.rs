@@ -13,13 +13,12 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{FromRequestParts, Path, Query, State};
-use axum::http::request::Parts;
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use decide::{Channel, RunId};
+use decide::RunId;
 use driver::Failed;
 use serde::{Deserialize, Serialize};
 use service::{Handle, Levels, Mark, Projects};
@@ -75,9 +74,8 @@ pub fn router_over(
     let work = move |handle: State<Handle>, path: Result<Path<u64>, PathRejection>| {
         work(handle, cache.clone(), to_show.clone(), path)
     };
-    let add =
-        move |handle: State<Handle>, via: Via, body: Bytes| add(handle, via, to_add.clone(), projects.clone(), body);
-    let change = move |handle: State<Handle>, via: Via, body: Bytes| change(handle, via, levels.clone(), body);
+    let add = move |handle: State<Handle>, body: Bytes| add(handle, to_add.clone(), projects.clone(), body);
+    let change = move |handle: State<Handle>, body: Bytes| change(handle, levels.clone(), body);
     let parts = std::sync::Arc::new(std::sync::Mutex::new(crate::system::Parts::default()));
     let system_now = move |handle: State<Handle>, span: Result<Query<crate::system::Span>, QueryRejection>| {
         crate::system::system(handle, parts.clone(), span)
@@ -118,37 +116,6 @@ pub fn router_over(
         .route("/api/v1/engine/acts", post(engine_act))
         .route("/api/v1/changes", get(changes))
         .with_state(handle)
-}
-
-/// The channel a request that adds, changes or acts came by, as its `channel` header names it: `page` for the owner's
-/// page, `command-line` for the command line, which the architect and the owner's assistant use. What is kept of the
-/// request says where it came from, so that what the owner did on their page is not news to them
-/// (decision what-the-owner-did-on-their-page-is-not-new-to-them). A request that names none, or another, is refused with the reason:
-/// the engine does not guess where a request came from.
-struct Via(Channel);
-
-/// The name of the header that says which channel a request came by.
-const CHANNEL: &str = "channel";
-
-impl<S: Send + Sync> FromRequestParts<S> for Via {
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Response> {
-        let named = |why: String| fail(StatusCode::BAD_REQUEST, why);
-        match parts.headers.get(CHANNEL).map(|value| value.to_str()) {
-            Some(Ok("page")) => Ok(Via(Channel::Page)),
-            Some(Ok("command-line")) => Ok(Via(Channel::CommandLine)),
-            Some(Ok(other)) => Err(named(format!(
-                "The channel `{other}` is none of `page` and `command-line`: name the one the request comes by in the `{CHANNEL}` header."
-            ))),
-            Some(Err(_)) => Err(named(format!(
-                "The `{CHANNEL}` header is not text: name `page` or `command-line`."
-            ))),
-            None => Err(named(format!(
-                "The request names no channel: say whether it comes from the owner's page or from the command line in the `{CHANNEL}` header, `page` or `command-line`."
-            ))),
-        }
-    }
 }
 
 async fn engine(State(handle): State<Handle>) -> Response {
@@ -238,7 +205,6 @@ async fn pulls(
 
 async fn add(
     State(handle): State<Handle>,
-    Via(channel): Via,
     levels: std::sync::Arc<Levels>,
     projects: std::sync::Arc<Projects>,
     body: Bytes,
@@ -251,7 +217,7 @@ async fn add(
         Ok(item) => item,
         Err(why) => return fail(StatusCode::UNPROCESSABLE_ENTITY, format!("{why}.")),
     };
-    match handle.add_by(item, Some(channel)).await {
+    match handle.add(item).await {
         Ok((item, work)) => Json(Added {
             item: item.0,
             work: work.0,
@@ -264,12 +230,7 @@ async fn add(
 /// Changes items, as whoever plans the work asks, for the one reason given, all of the changes or none: a level is
 /// one of the levels, at most the highest an item may be at. Answers whether each changed its item, or why they were
 /// refused, each change refused named by its place among them.
-async fn change(
-    State(handle): State<Handle>,
-    Via(channel): Via,
-    levels: std::sync::Arc<Levels>,
-    body: Bytes,
-) -> Response {
+async fn change(State(handle): State<Handle>, levels: std::sync::Arc<Levels>, body: Bytes) -> Response {
     let asked: ItemChanges = match serde_json::from_slice(&body) {
         Ok(asked) => asked,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The changes cannot be read: {e}.")),
@@ -308,7 +269,7 @@ async fn change(
             ),
         );
     }
-    match handle.change_by(asked.why, changes, Some(channel)).await {
+    match handle.change(asked.why, changes).await {
         Ok(changed) => Json(ItemsChanged { changed }).into_response(),
         Err(refusal) => refused(&refusal),
     }
@@ -670,12 +631,7 @@ async fn call(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
     found(page.await, number, missing)
 }
 
-async fn act(
-    State(handle): State<Handle>,
-    Via(channel): Via,
-    path: Result<Path<u64>, PathRejection>,
-    body: Bytes,
-) -> Response {
+async fn act(State(handle): State<Handle>, path: Result<Path<u64>, PathRejection>, body: Bytes) -> Response {
     let number = match path {
         Ok(Path(number)) => WorkNumber(number),
         Err(rejection) => return unreadable(&rejection),
@@ -692,7 +648,7 @@ async fn act(
             "A cancel's reason says nothing: give one that says why, or none.".to_string(),
         );
     }
-    match handle.act_by(number, act.taken(), Some(channel)).await {
+    match handle.act(number, act.taken()).await {
         // Words said answer with the cell the engine gave them to; every other act with nothing.
         Ok(service::Acted { reached: Some(cell) }) => Json(Said {
             reached: cell.to_string(),

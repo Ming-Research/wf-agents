@@ -105,7 +105,6 @@ fn round(effects: &[Effect]) -> (decide::RunId, String, Given) {
 fn a_work_goes_from_cell_to_cell_as_each_hands_in_and_rests_at_the_merge_for_the_owner() {
     let (flow, mut work) = (small(), Work::default());
     let request = Event::Wrote {
-        channel: None,
         block: "request".into(),
         by: Outsider::Person,
         content: "do it".to_string(),
@@ -172,7 +171,6 @@ fn what_is_handed_in_that_the_flow_does_not_allow_is_sent_back_with_why() {
     // Nothing runs the writer until the request is written.
     assert_eq!(handle(&flow, &mut work, Time(3), Event::Look).unwrap(), vec![]);
     let request = Event::Wrote {
-        channel: None,
         block: "request".into(),
         by: Outsider::Person,
         content: "do it".to_string(),

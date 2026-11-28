@@ -51,13 +51,7 @@ fn act(h: &H, s: usize) -> Option<Act> {
         7 => Act::On(w(2), Event::Resumed),
         8 => Act::On(w(4), Event::Resumed),
         9 => Act::On(w(5), Event::Resumed),
-        10 => Act::On(
-            w(5),
-            Event::Cancelled {
-                why: None,
-                channel: None,
-            },
-        ),
+        10 => Act::On(w(5), Event::Cancelled { why: None }),
         11 => Act::On(w(6), Event::Resumed),
         12 => {
             let (run, ..) = h.round(w(6));
@@ -104,13 +98,7 @@ fn act(h: &H, s: usize) -> Option<Act> {
                 },
             )
         }
-        19 => Act::On(
-            w(7),
-            Event::Cancelled {
-                why: None,
-                channel: None,
-            },
-        ),
+        19 => Act::On(w(7), Event::Cancelled { why: None }),
         20 => Act::On(w(3), Event::Resumed),
         _ => return answer(h, s),
     };

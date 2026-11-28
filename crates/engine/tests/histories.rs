@@ -253,10 +253,7 @@ impl Part for Shape {
     /// A person or the outside acts.
     fn acts(&mut self, d: &mut Driver) -> Event {
         match d.rng.below(100) {
-            0..=1 => Event::Cancelled {
-                why: None,
-                channel: None,
-            },
+            0..=1 => Event::Cancelled { why: None },
             2..=13 => {
                 let block = ["request", "opinions", "choice"][d.rng.below(3)];
                 let value = (block == "choice").then(|| if d.rng.chance(50) { "yes" } else { "no" }.to_string());
@@ -352,7 +349,6 @@ fn bound(flow: &Compiled) -> u64 {
 
 fn wrote(block: &str, by: Outsider, matters: bool, value: Option<String>) -> Event {
     Event::Wrote {
-        channel: None,
         block: block.into(),
         by,
         content: format!("{block} by {by:?}"),

@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
-    Abandoned, Answered, BlockId, CallId, Called, CellId, Channel, Cleared, Done, Finished, Follow, FollowCause, Held,
-    Hurried, LetGo, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Abandoned, Answered, BlockId, CallId, Called, CellId, Cleared, Done, Finished, Follow, FollowCause, Held, Hurried,
+    LetGo, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::{Connection, Row, params};
 use serde::Serialize;
@@ -318,14 +318,6 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
-    for (at, channel) in rows(
-        db,
-        "SELECT at, channel FROM channels WHERE work = ?1 ORDER BY at",
-        w,
-        |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?)),
-    )? {
-        out.channels.insert(at, from_name("channels", channel)?);
-    }
     let pauses = rows(
         db,
         "SELECT at, paused, pauser, why FROM pauses WHERE work = ?1 ORDER BY at",
@@ -790,7 +782,6 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let pauses = grown("pauses", &h.pauses, &g.pauses, |e| Entry::At(e.at))?;
     let follows = grown("follows", &h.follows, &g.follows, |e| Entry::At(e.at))?;
     let clears = grown("clears", &h.clears, &g.clears, |e| Entry::At(e.at))?;
-    let channels = gained("channels", &held.channels, &given.channels, |at| Entry::At(*at))?;
     // A cancel and a reopen are kept with why, which is theirs as much as their place.
     let with_why = |places: &[Seq], why: &BTreeMap<Seq, String>| -> Vec<(Seq, Option<String>)> {
         places.iter().map(|at| (*at, why.get(at).cloned())).collect()
@@ -976,12 +967,6 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         db.execute(
             "INSERT INTO clears (work, at, upto) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.upto.0],
-        )?;
-    }
-    for (at, channel) in channels {
-        db.execute(
-            "INSERT INTO channels (work, at, channel) VALUES (?1, ?2, ?3)",
-            params![w, at.0, name::<Channel>("channels", channel)?],
         )?;
     }
     for e in pauses {

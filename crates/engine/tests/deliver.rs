@@ -84,7 +84,6 @@ fn wanted(flow: &Compiled) -> String {
 
 fn wrote(block: &BlockId, by: Outsider, value: Option<&str>) -> Event {
     Event::Wrote {
-        channel: None,
         block: block.clone(),
         by,
         content: format!("{block} by {by:?}"),
@@ -255,10 +254,7 @@ impl Part for Deliverable {
                 }
             }
             57..=64 => Event::LetGo { cell: "V1".into() },
-            65..=66 => Event::Cancelled {
-                why: None,
-                channel: None,
-            },
+            65..=66 => Event::Cancelled { why: None },
             _ => Event::Look,
         }
     }

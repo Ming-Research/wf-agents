@@ -473,7 +473,6 @@ fn a_file_of_version_36_is_migrated_with_a_work_followed_for_the_replies_its_out
     );
     assert_eq!(count(&old.path, "follows"), 1);
     assert_eq!(count(&old.path, "clears"), 0);
-    assert_eq!(count(&old.path, "channels"), 0);
 }
 
 // A reply the owner had read in a file of version 39 is no reply the owner has not read: the work is followed for the

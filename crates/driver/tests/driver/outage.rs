@@ -326,13 +326,7 @@ fn the_acts_wait_is_over_once_the_host_answers_the_act_that_goes_first() {
 #[test]
 fn a_shared_failure_of_a_round_whose_work_was_cancelled_begins_no_wait() {
     let (mut h, a, b) = two();
-    let todos = h.on(
-        a,
-        Event::Cancelled {
-            why: None,
-            channel: None,
-        },
-    );
+    let todos = h.on(a, Event::Cancelled { why: None });
     assert!(
         matches!(
             &todos[..],

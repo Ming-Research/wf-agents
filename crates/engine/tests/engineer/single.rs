@@ -195,7 +195,6 @@ fn writes(blocks: &[(&str, Option<&str>)]) -> Vec<Handed> {
 /// A write by a person or the outside, its content naming it.
 pub(super) fn wrote(block: &str, by: Outsider, value: Option<&str>) -> Event {
     Event::Wrote {
-        channel: None,
         block: block.into(),
         by,
         content: format!("the {block}"),

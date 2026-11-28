@@ -122,10 +122,7 @@ fn the_owner_pausing_resuming_and_cancelling_are_each_recorded() {
         waits_for: Vec::new(),
     });
     w.on(Event::Resumed);
-    w.on(Event::Cancelled {
-        why: None,
-        channel: None,
-    });
+    w.on(Event::Cancelled { why: None });
     let r = &w.work.records;
     assert_eq!(r.pauses.iter().map(|p| p.paused).collect::<Vec<_>>(), vec![true, false]);
     assert!(r.cancelled().is_some());
@@ -239,10 +236,7 @@ fn a_write_for_a_round_of_what_the_block_says_already_puts_that_version_in_and_w
 #[test]
 fn a_write_for_the_round_of_a_run_abandoned_is_written_and_put_in_nowhere() {
     let (mut w, write, _) = W::requested();
-    w.on(Event::Cancelled {
-        why: None,
-        channel: None,
-    });
+    w.on(Event::Cancelled { why: None });
     w.on(main_for(write, "Main is at c0ffee."));
     let main = w.last_written();
     assert_eq!(
@@ -335,10 +329,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
     );
     assert_eq!(w.work, before);
 
-    w.on(Event::Cancelled {
-        why: None,
-        channel: None,
-    });
+    w.on(Event::Cancelled { why: None });
     w.on(fork(write, 1));
     let kept = &w.work.forked;
     assert_eq!(kept.len(), 2, "kept for a work that has ended too");

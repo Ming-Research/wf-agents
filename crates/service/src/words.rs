@@ -440,7 +440,7 @@ mod tests {
 
     use std::collections::BTreeSet;
 
-    use decide::{BlockId, CellId};
+    use decide::CellId;
     use store::WorkNumber;
 
     use super::*;

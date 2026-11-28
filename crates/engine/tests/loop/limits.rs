@@ -158,11 +158,5 @@ fn the_owners_call_at_a_limit_is_withdrawn_when_its_run_is_abandoned() {
     // A new request leaves the run at rest at the owner's call: what it was not told of stays new.
     let (effects, _) = w.person_writes("request");
     assert_eq!(effects, vec![]);
-    assert_eq!(
-        w.on(Event::Cancelled {
-            why: None,
-            channel: None
-        }),
-        vec![Effect::Withdraw { call }]
-    );
+    assert_eq!(w.on(Event::Cancelled { why: None }), vec![Effect::Withdraw { call }]);
 }

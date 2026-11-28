@@ -6,8 +6,8 @@ use service::Scripted;
 use store::Store;
 
 use crate::{
-    edit, get_json, greeted, pass, post, post_as, post_by, post_text, running, running_compiled, running_scripted,
-    trial_flow, trial_has_with_words, trial_script,
+    edit, get_json, greeted, pass, post, post_text, running, running_compiled, running_scripted, trial_flow,
+    trial_has_with_words, trial_script,
 };
 
 const ACTS: &str = "/api/v1/works/1/acts";
@@ -240,8 +240,7 @@ async fn words_said_and_an_answer_given_are_taken_as_acts_and_refused_naming_wha
 // What is new to the owner in a work is kept by acts of the route as the others are: following an item, no longer
 // following it, and clearing what is new in it up to a place, which a place the work has not reached is refused for. The
 // page of the work marks each version as read or not by the same rule: of an item that is not followed every version is
-// read, and of one that is, a version another wrote after what the owner cleared is not. What came by the owner's own
-// page is no other's doing.
+// read, and of one that is, a version written after what the owner cleared is not, whoever wrote it.
 #[tokio::test(start_paused = true)]
 async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_new_of_a_followed_item_only() {
     let running = running();
@@ -259,19 +258,16 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
             .map(|v| v["read"].clone())
             .collect()
     };
-    // Written from the command line and not followed: it is read.
-    assert_eq!(
-        post_by(router, ACTS, &opinion("Keep it short."), "command-line").await,
-        done
-    );
+    // Written and not followed: it is read.
+    assert_eq!(post(router, ACTS, &opinion("Keep it short.")).await, done);
     assert_eq!(reads(&get_json(router, "/api/v1/works/1").await), [json!(true)]);
-    // Followed, what the owner's page writes is still no news, and what the command line writes is.
+    // Followed, what stands before the follow is read and what is written after it is new.
     let follow = json!({ "kind": "follow", "why": "I want to watch it." });
     assert_eq!(post(router, ACTS, &follow).await, done);
-    assert_eq!(post(router, ACTS, &opinion("From the page.")).await, done);
-    assert_eq!(post_by(router, ACTS, &opinion("Shorter."), "command-line").await, done);
+    assert_eq!(post(router, ACTS, &opinion("Shorter.")).await, done);
+    assert_eq!(post(router, ACTS, &opinion("Shorter still.")).await, done);
     let page = get_json(router, "/api/v1/works/1").await;
-    assert_eq!(reads(&page), [json!(true), json!(true), json!(false)]);
+    assert_eq!(reads(&page), [json!(true), json!(false), json!(false)]);
     assert_eq!(page["summary"]["followed"], json!(true));
     // Followed again it changes nothing, and is no refusal.
     assert_eq!(post(router, ACTS, &follow).await, done);
@@ -289,8 +285,8 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
         post(router, ACTS, &json!({ "kind": "clear", "upto": seen })).await,
         done
     );
-    assert_eq!(reads(&get_json(router, "/api/v1/works/1").await), [json!(true); 3]);
-    assert_eq!(post_by(router, ACTS, &opinion("Again."), "command-line").await, done);
+    assert_eq!(reads(&get_json(router, "/api/v1/works/1").await), vec![json!(true); 3]);
+    assert_eq!(post(router, ACTS, &opinion("Again.")).await, done);
     assert_eq!(
         reads(&get_json(router, "/api/v1/works/1").await),
         [json!(true), json!(true), json!(true), json!(false)]
@@ -300,61 +296,13 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
     assert_eq!(post(router, ACTS, &unfollow).await, done);
     assert_eq!(post(router, ACTS, &unfollow).await, done);
     let page = get_json(router, "/api/v1/works/1").await;
-    assert_eq!(reads(&page), [json!(true); 4]);
+    assert_eq!(reads(&page), vec![json!(true); 4]);
     assert_eq!(page["summary"]["followed"], json!(false));
     // A follow or a clear of a work there is not is refused as every act is.
     for act in [follow, json!({ "kind": "clear", "upto": 1 })] {
         let (status, json) = post(router, "/api/v1/works/9/acts", &act).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
     }
-}
-
-// A request that adds, changes or acts says which channel it came by, as the page and the command line do: a request
-// that names none, or one that is none of the two, is refused with why and changes nothing, since the engine does not
-// guess where a request came from.
-#[tokio::test(start_paused = true)]
-async fn a_request_that_names_no_channel_or_an_unknown_one_is_refused_with_why() {
-    let running = running();
-    let router = &running.router;
-    greeted(router).await;
-    let item = json!({
-        "title": "Another",
-        "dependsOn": [],
-        "project": "trial",
-        "flow": "trial",
-        "writes": [{ "block": "request", "content": "Another.", "value": null }],
-    });
-    let change = json!({ "why": "Not needed.", "changes": [{ "item": 1, "kind": "cancel" }] });
-    for (path, body) in [
-        (ACTS, json!({ "kind": "pause" })),
-        ("/api/v1/items", item),
-        ("/api/v1/items/changes", change),
-    ] {
-        let (status, json) = post_as(router, path, &body.to_string(), None).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {json}");
-        assert!(
-            json["error"].as_str().unwrap().contains("names no channel"),
-            "{path}: {json}"
-        );
-        let (status, json) = post_as(router, path, &body.to_string(), Some("telephone")).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {json}");
-        assert!(
-            json["error"].as_str().unwrap().contains("`telephone` is none of"),
-            "{path}: {json}"
-        );
-    }
-    assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["paused"],
-        Value::Null,
-        "a refused request paused the work"
-    );
-    assert_eq!(
-        get_json(router, "/api/v1/items").await["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
 }
 
 /// The trial flow with a cell of words of its own: the plan has `plan_words`, and its first round hands in the plan and
@@ -410,24 +358,23 @@ fn news_kinds(work: &Value) -> Vec<String> {
         .collect()
 }
 
-/// An item added by the command line, whose card shows the plan, with its work paused: the architect's way of adding it.
-async fn added_by_the_command_line(router: &axum::Router) {
+/// An item added followed, whose card shows the plan, with its work paused: the command line's way of adding it, which the
+/// architect uses.
+async fn added_followed(router: &axum::Router) {
     let item = json!({
         "title": "Greet the user",
         "dependsOn": [],
         "project": "trial",
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
+        "follow": true,
     });
-    assert_eq!(
-        post_by(router, "/api/v1/items", &item, "command-line").await.0,
-        StatusCode::OK
-    );
+    assert_eq!(post(router, "/api/v1/items", &item).await.0, StatusCode::OK);
     pass(1000).await;
 }
 
-// What is new to the owner lowers what the items say of the work, as the page reads them: of an item added by the command
-// line, the opening, the plan the card shows and the reply to the owner's words are each an area, and the item is given
+// What is new to the owner lowers what the items say of the work, as the page reads them: of an item added followed, the
+// opening, the plan the card shows and the reply to the owner's words are each an area, and the item is given
 // again, on the cursor of the page, once a clear of it is kept; a clear that is refused or repeated changes nothing the
 // page is given.
 #[tokio::test(start_paused = true)]
@@ -445,7 +392,7 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     );
     let router = &running.router;
     let done = (StatusCode::NO_CONTENT, Value::Null);
-    added_by_the_command_line(router).await;
+    added_followed(router).await;
     let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
     assert_eq!(
         (work["followed"].clone(), news_kinds(&work)),
@@ -506,29 +453,37 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     assert_eq!((given, followed), (vec![1], json!(false)));
 }
 
-// An item added from the owner's page is not followed, and one added by the command line is, whichever acts follow: its
-// opening is news to the owner and a follow of the page's own is not.
+// An item added with `follow` set is followed and its opening is news to the owner, and one added without it is not
+// followed: the command line sets it for the items the architect adds, and the owner's page does not.
 #[tokio::test(start_paused = true)]
-async fn an_item_added_by_the_command_line_is_followed_and_one_added_from_the_page_is_not() {
+async fn an_item_added_followed_is_followed_and_one_added_without_it_is_not() {
     let running = running();
     let router = &running.router;
-    let item = |title: &str| {
-        json!({
+    let item = |title: &str, follow: Option<bool>| {
+        let mut item = json!({
             "title": title,
             "dependsOn": [],
             "project": "trial",
             "flow": "trial",
             "writes": [{ "block": "request", "content": "Do it.", "value": null }],
-        })
+        });
+        if let Some(follow) = follow {
+            item["follow"] = json!(follow);
+        }
+        item
     };
     assert_eq!(
-        post_by(router, "/api/v1/items", &item("From the page"), "page").await.0,
+        post(router, "/api/v1/items", &item("Without follow", None)).await.0,
         StatusCode::OK
     );
     assert_eq!(
-        post_by(router, "/api/v1/items", &item("From the command line"), "command-line")
+        post(router, "/api/v1/items", &item("Not followed", Some(false)))
             .await
             .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(router, "/api/v1/items", &item("Followed", Some(true))).await.0,
         StatusCode::OK
     );
     let items = get_json(router, "/api/v1/items").await;
@@ -544,8 +499,9 @@ async fn an_item_added_by_the_command_line_is_followed_and_one_added_from_the_pa
     assert_eq!(
         followed,
         [
-            ("From the page".to_string(), false, Vec::new()),
-            ("From the command line".to_string(), true, vec!["status".to_string()]),
+            ("Without follow".to_string(), false, Vec::new()),
+            ("Not followed".to_string(), false, Vec::new()),
+            ("Followed".to_string(), true, vec!["status".to_string()]),
         ]
     );
 }
@@ -582,7 +538,7 @@ async fn a_reply_to_later_words_is_news_again_for_what_was_cleared_before_and_th
     );
     let router = &running.router;
     let done = (StatusCode::NO_CONTENT, Value::Null);
-    added_by_the_command_line(router).await;
+    added_followed(router).await;
     let say = |words: &str| json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": words });
     let new_replies = || async {
         let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();

@@ -335,11 +335,9 @@ fn one_sequence(seed: u64, reached: &mut Reached) {
                 d.on(match write {
                     Write::Cancel(_) => Event::Cancelled {
                         why: Some("no longer wanted".into()),
-                        channel: None,
                     },
                     _ => Event::Reopened {
                         why: "wanted again".into(),
-                        channel: None,
                     },
                 });
                 store.change(Time(at), Some("as the owner said"), &[], &[(*work, &d.work)])

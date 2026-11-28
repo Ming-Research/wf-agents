@@ -172,7 +172,6 @@ mod tests {
         let flow = flow();
         let mut work = Work::default();
         let wrote = Event::Wrote {
-            channel: None,
             block: "request".into(),
             by: Outsider::Person,
             content: "Greet.".to_string(),

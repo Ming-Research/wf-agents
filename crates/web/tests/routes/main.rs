@@ -444,34 +444,19 @@ pub fn projects() -> service::Projects {
     service::Projects::new(["trial".to_string(), "other".to_string()])
 }
 
-/// The answer to a POST of this JSON, sent as the owner's page sends it: its status, and its body as JSON, or null where
-/// it has none.
+/// The answer to a POST of this JSON: its status, and its body as JSON, or null where it has none.
 pub async fn post(router: &Router, path: &str, body: &Value) -> (StatusCode, Value) {
     post_text(router, path, &body.to_string()).await
 }
 
-/// The answer to a POST of this JSON that names this channel, `page` or `command-line`.
-pub async fn post_by(router: &Router, path: &str, body: &Value, channel: &str) -> (StatusCode, Value) {
-    post_as(router, path, &body.to_string(), Some(channel)).await
-}
-
-/// The answer to a POST of this text, sent as the owner's page sends it: its status, and its body as JSON, or null where
-/// it has none.
+/// The answer to a POST of this text: its status, and its body as JSON, or null where it has none.
 pub async fn post_text(router: &Router, path: &str, body: &str) -> (StatusCode, Value) {
-    post_as(router, path, body, Some("page")).await
-}
-
-/// The answer to a POST of this text, naming this channel where one is given: its status, and its body as JSON, or null
-/// where it has none.
-pub async fn post_as(router: &Router, path: &str, body: &str, channel: Option<&str>) -> (StatusCode, Value) {
-    let mut request = Request::builder()
+    let request = Request::builder()
         .method(Method::POST)
         .uri(path)
-        .header(header::CONTENT_TYPE, "application/json");
-    if let Some(channel) = channel {
-        request = request.header("channel", channel);
-    }
-    let request = request.body(Body::from(body.to_string())).unwrap();
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let body = response.into_body().collect().await.unwrap().to_bytes();

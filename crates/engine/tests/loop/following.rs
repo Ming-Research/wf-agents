@@ -1,8 +1,8 @@
 //! Whether the owner follows the work's item, and what they have cleared of it, are kept in the records (decisions
 //! an-item-is-followed-until-the-owner-says-not and the-engine-keeps-what-the-owner-cleared): each is an entry of its own,
-//! once, and changes nothing the work is to do. Which channel a request came by is kept beside the entry it made.
+//! once, and changes nothing the work is to do.
 
-use decide::{Channel, FollowCause};
+use decide::FollowCause;
 
 use super::*;
 
@@ -132,10 +132,7 @@ fn a_clear_of_a_place_the_work_has_not_reached_is_refused_and_keeps_nothing() {
 fn the_owner_follows_unfollows_and_clears_a_work_that_has_ended_too() {
     let (mut w, write, _) = W::requested();
     w.returns(write, hands_in(&[("text", None)]));
-    w.on(Event::Cancelled {
-        why: None,
-        channel: None,
-    });
+    w.on(Event::Cancelled { why: None });
     assert!(w.work.records.cancelled().is_some());
     w.on(Event::Followed {
         added: false,
@@ -156,48 +153,6 @@ fn ending_a_work_does_not_unfollow_it() {
         added: false,
         why: None,
     });
-    w.on(Event::Cancelled {
-        why: None,
-        channel: None,
-    });
+    w.on(Event::Cancelled { why: None });
     assert!(w.work.records.followed());
-}
-
-#[test]
-fn the_channel_a_request_came_by_is_kept_with_the_entry_it_made_and_with_no_entry_where_it_names_none() {
-    let (mut w, ..) = W::requested();
-    let from_the_page = wrote_by("request", Some(Channel::Page));
-    w.on(from_the_page);
-    let page = w.last_written();
-    w.on(wrote_by("request", Some(Channel::CommandLine)));
-    let command = w.last_written();
-    w.on(wrote_by("request", None));
-    let unknown = w.last_written();
-    assert_eq!(w.work.channels.get(&page), Some(&Channel::Page));
-    assert_eq!(w.work.channels.get(&command), Some(&Channel::CommandLine));
-    assert_eq!(w.work.channels.get(&unknown), None, "a write with no channel kept one");
-    w.on(Event::Cancelled {
-        why: None,
-        channel: Some(Channel::Page),
-    });
-    let cancel = w.work.records.cancelled().expect("a cancel stands");
-    assert_eq!(w.work.channels.get(&cancel), Some(&Channel::Page));
-    w.on(Event::Reopened {
-        why: "Wanted again.".into(),
-        channel: Some(Channel::CommandLine),
-    });
-    let reopen = *w.work.records.reopens.last().expect("a reopen");
-    assert_eq!(w.work.channels.get(&reopen), Some(&Channel::CommandLine));
-}
-
-/// A person's write of a block, which came by this channel.
-fn wrote_by(block: &str, channel: Option<Channel>) -> Event {
-    Event::Wrote {
-        channel,
-        block: block.into(),
-        by: Outsider::Person,
-        content: "Another request.".into(),
-        matters: true,
-        value: None,
-    }
 }

@@ -484,20 +484,12 @@ pub struct LetGo {
     pub at: Seq,
 }
 
-/// Where a request came from: the owner's page, or the command line, which the architect and the owner's assistant
-/// use. What the owner did on the page is not new to them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum Channel {
-    Page,
-    CommandLine,
-}
-
 /// Why the work's item came to be followed, or ceased to be. Data only: the page says it in words.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FollowCause {
-    /// It was added by the command line, which the architect uses.
+    /// It was added with the follow option, which the command line sets.
     Added,
-    /// Someone asked for it, from the page or the command line, and said why where they gave a reason; every unfollow.
+    /// Someone asked for it, and said why where they gave a reason; every unfollow.
     Asked { why: Option<String> },
     /// It was followed as the store was brought up to date, for a reply the owner had not read.
     Upgraded,
@@ -510,7 +502,7 @@ pub struct Follow {
     pub followed: bool,
     pub cause: FollowCause,
     /// The place after which what is written is new to the owner while this entry stands, if no clear is later: none
-    /// where nothing is read, as of an item added by the command line, whose whole text is new.
+    /// where nothing is read, as of an item added with the follow option, whose whole text is new.
     pub baseline: Option<Seq>,
 }
 
