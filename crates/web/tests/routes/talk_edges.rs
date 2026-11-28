@@ -269,7 +269,7 @@ async fn messages_said_at_once_through_the_routes_are_each_kept_and_numbered_wit
         .map(|n| {
             let router = router.clone();
             tokio::spawn(async move {
-                let from = if n % 2 == 0 { "owner" } else { "architect" };
+                let from = if n.is_multiple_of(2) { "owner" } else { "architect" };
                 says(&router, 1, from, 0, &format!("message {n}")).await
             })
         })

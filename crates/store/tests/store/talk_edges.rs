@@ -95,7 +95,7 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
     let mut random = 7u64;
     for step in 0..90u64 {
         let item = (next(&mut random) % 3) as usize;
-        let who = if next(&mut random) % 2 == 0 {
+        let who = if next(&mut random).is_multiple_of(2) {
             Who::Owner
         } else {
             Who::Architect
@@ -181,7 +181,11 @@ fn messages_said_while_the_store_adds_items_are_all_kept_and_so_are_the_items() 
         let saying = scope.spawn(|| {
             start.wait();
             for n in 0..80u64 {
-                let who = if n % 2 == 0 { Who::Owner } else { Who::Architect };
+                let who = if n.is_multiple_of(2) {
+                    Who::Owner
+                } else {
+                    Who::Architect
+                };
                 said(&talks, 1, who, 0, &format!("{n}"), 10 + n);
             }
         });

@@ -13,8 +13,9 @@ use crate::{Engine, Place, SCRIPT};
 fn post(engine: &Engine, path: &str, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, engine.port)).expect("the engine is there");
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nConnection: close\r\n\
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n{body}",
+        engine.port,
         body.len()
     );
     stream.write_all(request.as_bytes()).expect("the request is sent");
