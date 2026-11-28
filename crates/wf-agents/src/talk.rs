@@ -21,6 +21,7 @@ use web::observations::{
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing, Tags};
 use web::pulls::{OpenPull, Pulls};
 use web::system::{Figure, Going, LeftOf, Past, RedTest, Rest, System, UnderWay, WaitReason, WaitedFor};
+use web::talks::{NewTalkMessage, Side, TalkAdded, TalkPage, TalksPage};
 use web::works::{
     Act, Added, Against, Back, Call, CellState, ChangeAsked, Checked, Continues, Dependency, Engine, EngineAct,
     Failure, ForkAsked, ForkInstead, ForkPage, Found, ItemChanged, ItemChanges, ItemHistory, Items, ItemsChanged,
@@ -104,6 +105,25 @@ pub enum Asked {
         from: Option<u64>,
         limit: usize,
         showing: Showing,
+    },
+    /// The items that have a talk between the owner and the architect, unanswered first, from this number of the list,
+    /// at most this many.
+    Talks {
+        from: Option<usize>,
+        limit: usize,
+        project: Option<String>,
+    },
+    /// An item's talk, from this message on where one is named, else its latest messages, at most this many.
+    Talk {
+        item: u64,
+        from: Option<u64>,
+        limit: usize,
+    },
+    /// The architect says this in an item's talk, as having read up to this message.
+    TalkSay {
+        item: u64,
+        after: u64,
+        text: String,
     },
     /// An observation an architect adds.
     AddObservation(NewObservation),
@@ -226,6 +246,33 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             Asked::Observations { from, limit, showing } => {
                 let page: ObservationsPage = send(address, Method::GET, "/api/v1/observations", None::<&()>).await?;
                 Ok(observations_said(&page, &showing, from, limit))
+            }
+            Asked::Talks { from, limit, project } => {
+                let path = match &project {
+                    Some(project) => format!("/api/v1/talks?project={}", encoded(project)),
+                    None => "/api/v1/talks".to_string(),
+                };
+                let page: TalksPage = send(address, Method::GET, &path, None::<&()>).await?;
+                Ok(talks_said(&page, from, limit, project.as_deref(), clock()))
+            }
+            Asked::Talk { item, from, limit } => {
+                let page: TalkPage =
+                    send(address, Method::GET, &format!("/api/v1/items/{item}/talk"), None::<&()>).await?;
+                Ok(talk_said(&page, from, limit))
+            }
+            Asked::TalkSay { item, after, text } => {
+                let asked = NewTalkMessage {
+                    from: Side::Architect,
+                    after,
+                    text,
+                };
+                let added: TalkAdded =
+                    send(address, Method::POST, &format!("/api/v1/items/{item}/talk"), Some(&asked)).await?;
+                Ok(format!(
+                    "Said as message {} in the talk of item {item}.",
+                    added.n,
+                    item = item_number(item)
+                ))
             }
             Asked::AddObservation(observation) => {
                 let added: ObservationAdded =
@@ -799,6 +846,162 @@ pub struct Showing {
     pub tag: Option<String>,
     pub project: Option<String>,
     pub all: bool,
+}
+
+/// What a message says, from the words given or from a file, one of them; what it is called where it is neither.
+pub fn words_of(text: Option<String>, file: Option<&std::path::Path>, what: &str) -> Result<String, String> {
+    match (text, file) {
+        (Some(text), None) => Ok(text),
+        (None, Some(path)) => std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display())),
+        _ => Err(format!("{what} is given its text by --text or by --file, one of them.")),
+    }
+}
+
+/// What a talk's side is called.
+fn side(side: Side) -> &'static str {
+    match side {
+        Side::Owner => "owner",
+        Side::Architect => "architect",
+    }
+}
+
+/// How many messages, in words.
+fn messages_of(count: u64) -> String {
+    match count {
+        1 => "1 message".to_string(),
+        n => format!("{n} messages"),
+    }
+}
+
+/// The items that have a talk, one line each, in the order the engine gives them, from this place of the list, the first
+/// being one, at most `limit` of them; and how many more there are, with the command that gives them.
+fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Option<&str>, now: u64) -> String {
+    if page.talks.is_empty() {
+        return match project {
+            Some(project) => format!("No item of {project} has a talk."),
+            None => "No item has a talk.".to_string(),
+        };
+    }
+    let first = from.unwrap_or(1).max(1);
+    let rows: Vec<&web::talks::TalkRow> = page.talks.iter().skip(first - 1).take(limit).collect();
+    if rows.is_empty() {
+        return format!("The list holds {} items; none is numbered {first}.", page.talks.len());
+    }
+    let mut lines = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
+        let project = row
+            .project
+            .as_deref()
+            .map_or(String::new(), |project| format!(" of {project}"));
+        let mut state = Vec::new();
+        if let Some(owner) = &row.owner {
+            state.push(format!(
+                "waits for the architect: {} of the owner's unanswered, the oldest {} ago",
+                messages_of(owner.count),
+                duration(now.saturating_sub(owner.first))
+            ));
+        }
+        if let Some(architect) = &row.architect {
+            state.push(format!(
+                "waits for the owner: {} of the architect's unanswered, the oldest {} ago",
+                messages_of(architect.count),
+                duration(now.saturating_sub(architect.first))
+            ));
+        }
+        if state.is_empty() {
+            state.push("answered".to_string());
+        }
+        lines.push(format!(
+            "{}. Item {item} \"{}\"{project}: {}, the {} spoke last {} ago; {}.",
+            first + at,
+            cut_title(&row.title),
+            messages_of(row.messages),
+            side(row.last),
+            duration(now.saturating_sub(row.last_at)),
+            state.join("; "),
+            item = item_number(row.item)
+        ));
+    }
+    let next = first + rows.len();
+    if next <= page.talks.len() {
+        let mut more = format!("wf-agents talks --from {next}");
+        if let Some(project) = project {
+            more.push_str(&format!(" --project {project}"));
+        }
+        lines.push(format!("And {} more: {more}", page.talks.len() + 1 - next));
+    }
+    lines.push(
+        "Read one with `wf-agents talk ITEM`; say something in it with `wf-agents talk-say ITEM --after N --text TEXT`."
+            .to_string(),
+    );
+    lines.join("\n")
+}
+
+/// An item's talk: its messages from the one named on, or its latest `limit`, each with its number, who said it, when,
+/// how far its speaker had read and whether it is answered, then its whole text indented; and what is left out, with the
+/// command that gives it.
+fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
+    let item = item_number(page.item);
+    let project = page
+        .project
+        .as_deref()
+        .map_or(String::new(), |project| format!(" of {project}"));
+    let head = format!("Item {item} \"{}\"{project}:", cut_title(&page.title));
+    let Some(latest) = page.messages.last().map(|m| m.n) else {
+        return format!("{head} no one has said anything in its talk yet.");
+    };
+    let start = match from {
+        Some(from) => page
+            .messages
+            .iter()
+            .position(|m| m.n >= from)
+            .unwrap_or(page.messages.len()),
+        None => page.messages.len().saturating_sub(limit),
+    };
+    let shown: Vec<&web::talks::TalkMessage> = page.messages.iter().skip(start).take(limit).collect();
+    let mut lines = vec![format!("{head} {}.", messages_of(page.messages.len() as u64))];
+    if start > 0 {
+        lines.push(format!(
+            "{} earlier, left out: wf-agents talk {} --from 1",
+            messages_of(start as u64),
+            page.item
+        ));
+    }
+    if limit == 0 {
+        lines.push(format!(
+            "The limit is 0, so no message is given; the latest is {latest}."
+        ));
+    } else if shown.is_empty() {
+        lines.push(format!(
+            "No message is numbered {} or more; the latest is {latest}.",
+            from.unwrap_or(0)
+        ));
+    }
+    for message in &shown {
+        let answered = if message.answered { "answered" } else { "unanswered" };
+        lines.push(format!(
+            "Message {}, the {}, {}, read up to {}, {answered}:",
+            message.n,
+            side(message.from),
+            utc(message.at),
+            message.after
+        ));
+        lines.extend(message.text.trim().lines().map(|line| format!("  {line}")));
+    }
+    let after = start + shown.len();
+    if let Some(next) = page.messages.get(after) {
+        lines.push(format!(
+            "{} later, left out: wf-agents talk {} --from {}",
+            messages_of((page.messages.len() - after) as u64),
+            page.item,
+            next.n
+        ));
+    }
+    lines.push(format!(
+        "The latest message is {latest}: `wf-agents talk-say {} --after {latest} --text TEXT` says something as having read up to it.",
+        page.item
+    ));
+    lines.join("\n")
 }
 
 /// The observation an architect adds: its text, from the words given or from a file, its title, its tags, the project
@@ -2221,6 +2424,19 @@ fn heed(line: &Line, now: u64) -> String {
                 ),
             )
         }
+        Line::Talk { of, since, messages } => (
+            of,
+            format!(
+                "the owner said {} in its talk that the architect has not answered, the oldest {} ago: `wf-agents talk {}` \
+                 reads it",
+                match messages {
+                    1 => "1 message".to_string(),
+                    n => format!("{n} messages"),
+                },
+                duration(now.saturating_sub(*since)),
+                of.item
+            ),
+        ),
         Line::Ended { of, since, now: is } => (
             of,
             format!("{}, {} ago", self::now(is), duration(now.saturating_sub(*since))),
@@ -5603,6 +5819,240 @@ mod tests {
     fn a_text_in_a_query_is_written_so_that_no_byte_of_it_ends_the_query() {
         assert_eq!(encoded("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9");
         assert_eq!(encoded("3,2.1.0"), "3%2C2.1.0");
+    }
+
+    /// A row of the list of talks: item 7, in the project `trial`, with this many messages, the last said by this side
+    /// at this time, and what each side said that is unanswered.
+    fn row(
+        item: u64,
+        messages: u64,
+        last: Side,
+        last_at: u64,
+        owner: Option<(u64, u64)>,
+        architect: Option<(u64, u64)>,
+    ) -> web::talks::TalkRow {
+        let pending = |(count, first): (u64, u64)| web::talks::Pending {
+            count,
+            first,
+            last: first,
+        };
+        web::talks::TalkRow {
+            item,
+            title: format!("item {item}"),
+            project: Some("trial".to_string()),
+            messages,
+            last,
+            last_at,
+            owner: owner.map(pending),
+            architect: architect.map(pending),
+        }
+    }
+
+    // The list says each item's talk in a line with what waits for whom and for how long, the engine's order kept, and
+    // is cut at its limit with how many more there are and the command that gives them. Fails where a line leaves out
+    // who waits for whom, or where the cut says nothing of what it left out.
+    #[test]
+    fn the_list_of_talks_says_who_waits_for_whom_and_is_cut_at_its_limit_with_what_it_left_out() {
+        let hour = 3_600_000;
+        let page = TalksPage {
+            talks: vec![
+                row(7, 3, Side::Owner, 9 * hour, Some((2, 7 * hour)), None),
+                row(3, 2, Side::Architect, 8 * hour, None, Some((1, 8 * hour))),
+                row(9, 2, Side::Architect, 4 * hour, None, None),
+            ],
+        };
+        let said = talks_said(&page, None, 2, None, 10 * hour);
+        assert_eq!(
+            said,
+            "1. Item #7 \"item 7\" of trial: 3 messages, the owner spoke last 1h 00m ago; waits for the architect: 2 \
+             messages of the owner's unanswered, the oldest 3h 00m ago.\n\
+             2. Item #3 \"item 3\" of trial: 2 messages, the architect spoke last 2h 00m ago; waits for the owner: 1 \
+             message of the architect's unanswered, the oldest 2h 00m ago.\n\
+             And 1 more: wf-agents talks --from 3\n\
+             Read one with `wf-agents talk ITEM`; say something in it with `wf-agents talk-say ITEM --after N --text TEXT`."
+        );
+        let in_project = talks_said(&page, None, 2, Some("trial"), 10 * hour);
+        assert!(
+            in_project.contains("\nAnd 1 more: wf-agents talks --from 3 --project trial\n"),
+            "{in_project}"
+        );
+        let rest = talks_said(&page, Some(3), 2, Some("trial"), 10 * hour);
+        assert!(
+            rest.starts_with(
+                "3. Item #9 \"item 9\" of trial: 2 messages, the architect spoke last 6h 00m ago; answered.\n"
+            ),
+            "{rest}"
+        );
+        assert!(!rest.contains("And "), "{rest}");
+        assert_eq!(
+            talks_said(&TalksPage { talks: Vec::new() }, None, 20, Some("other"), 0),
+            "No item of other has a talk."
+        );
+        assert_eq!(
+            talks_said(&page, Some(4), 20, None, 0),
+            "The list holds 3 items; none is numbered 4."
+        );
+    }
+
+    /// An item's talk of this many messages, the owner's and the architect's by turns from the owner's, each said an hour
+    /// after the one before.
+    fn talk_of(count: u64) -> TalkPage {
+        TalkPage {
+            item: 7,
+            title: "Greet".to_string(),
+            project: Some("trial".to_string()),
+            messages: (1..=count)
+                .map(|n| web::talks::TalkMessage {
+                    n,
+                    at: 1_794_268_800_000 + n * 3_600_000,
+                    from: if n % 2 == 1 { Side::Owner } else { Side::Architect },
+                    after: n.saturating_sub(1),
+                    text: format!("Words {n}.\nMore words."),
+                    answered: n < count,
+                })
+                .collect(),
+        }
+    }
+
+    // A talk is said whole up to its limit, the latest messages first left out of nothing and the earlier ones left out
+    // with how many and the command that gives them; from a message on, those after it are cut at the limit with how many
+    // are left. Each message says who, when, how far its speaker had read, whether it is answered, and its whole text.
+    // Fails where the cut says nothing of what it left out, or a message loses a line of its text.
+    #[test]
+    fn a_talk_is_said_with_its_latest_messages_and_what_is_left_out_and_how_to_get_it() {
+        let said = talk_said(&talk_of(25), None, 20);
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines[0], "Item #7 \"Greet\" of trial: 25 messages.");
+        assert_eq!(lines[1], "5 messages earlier, left out: wf-agents talk 7 --from 1");
+        assert_eq!(
+            lines[2],
+            "Message 6, the architect, 2026-11-10 06:00 UTC, read up to 5, answered:"
+        );
+        assert_eq!(&lines[3..5], ["  Words 6.", "  More words."]);
+        assert!(said.contains("Message 25, the owner, "), "{said}");
+        assert!(said.contains("read up to 24, unanswered:"), "{said}");
+        assert!(
+            said.ends_with("The latest message is 25: `wf-agents talk-say 7 --after 25 --text TEXT` says something as having read up to it."),
+            "{said}"
+        );
+        assert!(!said.contains("Message 5,"), "{said}");
+        let part = talk_said(&talk_of(25), Some(3), 5);
+        assert!(
+            part.contains("2 messages earlier, left out: wf-agents talk 7 --from 1"),
+            "{part}"
+        );
+        assert!(
+            part.contains("Message 3, ") && part.contains("Message 7, ") && !part.contains("Message 8, "),
+            "{part}"
+        );
+        assert!(
+            part.contains("18 messages later, left out: wf-agents talk 7 --from 8"),
+            "{part}"
+        );
+        let none = TalkPage {
+            messages: Vec::new(),
+            ..talk_of(0)
+        };
+        assert_eq!(
+            talk_said(&none, None, 20),
+            "Item #7 \"Greet\" of trial: no one has said anything in its talk yet."
+        );
+    }
+
+    // The line of `wait` for what the owner said in a talk says how many messages and since when, and which command reads
+    // them. Fails where the line names no item or no command.
+    #[test]
+    fn what_the_owner_said_in_a_talk_is_said_in_a_line_of_wait_with_the_command_that_reads_it() {
+        let hour = 3_600_000;
+        let of = Of {
+            work: 3,
+            item: 7,
+            title: "Greet".to_string(),
+        };
+        let line = Line::Talk {
+            of,
+            since: hour,
+            messages: 2,
+        };
+        assert_eq!(
+            heed(&line, 3 * hour),
+            "Item #7 \"Greet\", work W3: the owner said 2 messages in its talk that the architect has not answered, the \
+             oldest 2h 00m ago: `wf-agents talk 7` reads it."
+        );
+    }
+
+    // A talk asked from a message number past its latest says so, and gives the latest, and how to say something as
+    // having read it. Fails where it gives nothing of why it gives no message.
+    #[test]
+    fn a_talk_asked_from_past_its_latest_message_says_there_is_none_and_which_is_the_latest() {
+        let said = talk_said(&talk_of(25), Some(99), 20);
+        assert!(
+            said.contains("No message is numbered 99 or more; the latest is 25."),
+            "{said}"
+        );
+        assert!(!said.contains("Message 25, "), "{said}");
+    }
+
+    // A talk asked for no messages says the limit is why none is given, and not that there is no such message number.
+    // Fails where it says no message is numbered so.
+    #[test]
+    fn a_talk_asked_for_no_message_says_the_limit_is_why_none_is_given() {
+        let said = talk_said(&talk_of(25), None, 0);
+        assert!(
+            said.contains("The limit is 0, so no message is given; the latest is 25."),
+            "{said}"
+        );
+        assert!(!said.contains("No message is numbered"), "{said}");
+        assert!(!said.contains("Message 25, "), "{said}");
+    }
+
+    // A message is given its text by --text or by --file, one of them. Fails where neither or both are taken.
+    #[test]
+    fn a_message_is_given_by_words_or_by_a_file_and_by_neither_nor_both_is_refused() {
+        assert_eq!(
+            words_of(Some("Hi.".to_string()), None, "A message"),
+            Ok("Hi.".to_string())
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("words.txt");
+        std::fs::write(&file, "From a file.").unwrap();
+        assert_eq!(words_of(None, Some(&file), "A message"), Ok("From a file.".to_string()));
+        let refused = "A message is given its text by --text or by --file, one of them.".to_string();
+        assert_eq!(words_of(None, None, "A message"), Err(refused.clone()));
+        assert_eq!(
+            words_of(Some("Hi.".to_string()), Some(&file), "A message"),
+            Err(refused)
+        );
+    }
+
+    // A message says how far into the talk its writer had read, and the command has no default for it: a message that
+    // does not is refused as the command is read. Fails where it takes a message with no `--after`.
+    #[test]
+    fn a_message_is_refused_where_it_does_not_say_how_far_into_the_talk_it_was_read() {
+        use clap::Parser;
+        let said = |args: &[&str]| crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        assert!(said(&["talk-say", "7", "--after", "0", "--text", "Hi."]).is_ok());
+        assert!(said(&["talk-say", "7", "--text", "Hi."]).is_err());
+    }
+
+    // `talks` gives twenty items and `talk` twenty messages where no limit is asked. Fails where either has another
+    // default.
+    #[test]
+    fn the_list_and_one_talk_give_twenty_where_no_limit_is_asked() {
+        use clap::Parser;
+        let read = |args: &[&str]| {
+            crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()))
+                .expect("the command is read")
+                .command
+        };
+        let crate::Command::Talks { limit, .. } = read(&["talks"]) else {
+            panic!("`talks` is not the command of the list of talks");
+        };
+        assert_eq!(limit, 20);
+        let crate::Command::Talk { limit, .. } = read(&["talk", "7"]) else {
+            panic!("`talk` is not the command of one talk");
+        };
+        assert_eq!(limit, 20);
     }
 }
 

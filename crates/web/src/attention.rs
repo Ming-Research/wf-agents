@@ -13,7 +13,8 @@
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
 //! slots free while items could be let on, as `wf-agents candidates` counts them; an item that has
 //! not ended, is not a deliverable, and that no item that has not ended depends on, so that it stands at a root; and a
-//! work the owner paused without saying why. Two things are said once, as they come, and never again: a work that
+//! work the owner paused without saying why; and, from the talks between the owner and the architect ([`Talks`]), an
+//! item whose owner's words the architect has not answered. Two things are said once, as they come, and never again: a work that
 //! ended, and a work that came to wait for items none of which is going on.
 //!
 //! Everything else stands until it is handled. Each thing is given at once where it came to stand since the read the
@@ -49,12 +50,14 @@ use service::{Changed, Handle};
 use store::WorkNumber;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
 use tokio::time::Instant;
 use work::Time;
 
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::system::RedTest;
+use crate::talks::Talks;
 use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, Pauser, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
@@ -182,6 +185,9 @@ pub enum Line {
         now: Now,
         items: Vec<Idle>,
     },
+    /// The owner said something in the item's talk that the architect has not answered, since this time: so many
+    /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
+    Talk { of: Of, since: u64, messages: u64 },
     /// The work ended, merged or cancelled.
     Ended { of: Of, since: u64, now: Now },
 }
@@ -370,6 +376,7 @@ impl Line {
             Line::Idle { of, .. } => (14, of.work, ""),
             Line::Ended { of, .. } => (15, of.work, ""),
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
+            Line::Talk { of, .. } => (17, of.work, ""),
         };
         let bytes = std::iter::once(kind).chain(work.to_le_bytes()).chain(name.bytes());
         let hash = bytes.fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -397,6 +404,7 @@ impl Line {
             | Line::Slots { since, .. }
             | Line::Root { since, .. }
             | Line::Idle { since, .. }
+            | Line::Talk { since, .. }
             | Line::Ended { since, .. } => *since,
         }
     }
@@ -486,8 +494,14 @@ pub(crate) enum Failed {
 }
 
 /// Gathers every thing for the planner from the items as the page reads them, checked against the driver first, and
-/// from the driver's own lines and records, at this time, going by these times.
-pub(crate) fn gather(cache: &Arc<ItemsCache>, driver: &Driver, now: Time, times: &Times) -> Result<Gathered, Failed> {
+/// from the driver's own lines and records, and from how the items' talks stand, at this time, going by these times.
+pub(crate) fn gather(
+    cache: &Arc<ItemsCache>,
+    driver: &Driver,
+    now: Time,
+    times: &Times,
+    talks: &[store::TalkStanding],
+) -> Result<Gathered, Failed> {
     let heeds = driver.attention().map_err(Failed::Stopped)?;
     cache.check(driver, now).map_err(Failed::Broken)?;
     let items = cache.items();
@@ -731,6 +745,25 @@ pub(crate) fn gather(cache: &Arc<ItemsCache>, driver: &Driver, now: Time, times:
             ));
         }
     }
+    // What the owner said in an item's talk that the architect has not answered: it came when the newest of it was said,
+    // so that a message said while others stand unanswered is new to a mark that has seen them.
+    for talk in talks {
+        let Some(owner) = talk.owner else {
+            continue;
+        };
+        let item = by_item.get(&talk.item.0).ok_or_else(|| {
+            Failed::Broken(Broken(format!(
+                "item {number} has a talk and the engine has no such item",
+                number = talk.item
+            )))
+        })?;
+        let line = Line::Talk {
+            of: of_item(item),
+            since: owner.first.0,
+            messages: owner.count,
+        };
+        things.push(thing(line, 2, owner.last, item.work.number));
+    }
     for (holder, waiting) in turns {
         let held = item_of(&by_work, holder)?;
         let Some(under_way) = under_way(&held.work.now) else {
@@ -913,6 +946,7 @@ pub(crate) async fn attention(
     State(handle): State<Handle>,
     cache: Arc<ItemsCache>,
     times: Times,
+    talks: Talks,
     asked: Result<Query<Wanted>, QueryRejection>,
 ) -> Response {
     let asked = match asked {
@@ -941,9 +975,19 @@ pub(crate) async fn attention(
             );
         }
     };
-    // Listened to before the works are read, so that nothing that happens between is missed.
+    // Listened to before the works and the talks are read, so that nothing that happens between is missed.
     let mut changes = handle.changes();
+    let mut told = talks.listen();
     loop {
+        let standing = match talks.standing().await {
+            Ok(standing) => standing,
+            Err(words) => {
+                return fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("The talks cannot be read: {words}."),
+                );
+            }
+        };
         let (cache, since) = (cache.clone(), mark.clone());
         let read = handle.read_at(move |driver, now| -> Result<(Given, Option<Time>, Time), Failed> {
             if let Some(since) = &since
@@ -951,7 +995,7 @@ pub(crate) async fn attention(
             {
                 return Err(Failed::Later);
             }
-            let gathered = gather(&cache, driver, now, &times)?;
+            let gathered = gather(&cache, driver, now, &times, &standing)?;
             Ok((
                 answer(gathered.things, since.as_ref(), now, times.again),
                 gathered.next,
@@ -999,7 +1043,7 @@ pub(crate) async fn attention(
             .map(after)
             .fold(until, Instant::min);
         mark = Some(given.mark);
-        match woken(&mut changes, wake).await {
+        match woken(&mut changes, &mut told, wake).await {
             Woken::TimedOut if wake >= until => return Json(attention).into_response(),
             Woken::TimedOut | Woken::Changed => {}
             Woken::Gone => return refused(&service::Refusal::Gone),
@@ -1012,22 +1056,27 @@ pub(crate) async fn attention(
 enum Woken {
     /// The time waited for passed.
     TimedOut,
-    /// Something that the works are read again for happened, or more than the listener keeps.
+    /// Something that the works are read again for happened, or more than the listener keeps, or a message was said in
+    /// a talk.
     Changed,
     /// The engine's loop ended.
     Gone,
 }
 
-/// Waits until `until` for a change the works are read again for. What the rounds under way have come to is no such
-/// change: it comes at every call of every round, and nothing a request is answered with depends on it, so each such
-/// notice would make the engine's loop read every work for nothing.
-async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Woken {
+/// Waits until `until` for a change the works are read again for, or a message said in a talk. What the rounds under way
+/// have come to is no such change: it comes at every call of every round, and nothing a request is answered with
+/// depends on it, so each such notice would make the engine's loop read every work for nothing.
+async fn woken(changes: &mut broadcast::Receiver<Changed>, told: &mut watch::Receiver<u64>, until: Instant) -> Woken {
     loop {
-        match tokio::time::timeout_at(until, changes.recv()).await {
-            Err(_) => return Woken::TimedOut,
-            Ok(Ok(changed)) if changed.only_going() => {}
-            Ok(Ok(_) | Err(RecvError::Lagged(_))) => return Woken::Changed,
-            Ok(Err(RecvError::Closed)) => return Woken::Gone,
+        tokio::select! {
+            heard = tokio::time::timeout_at(until, changes.recv()) => match heard {
+                Err(_) => return Woken::TimedOut,
+                Ok(Ok(changed)) if changed.only_going() => {}
+                Ok(Ok(_) | Err(RecvError::Lagged(_))) => return Woken::Changed,
+                Ok(Err(RecvError::Closed)) => return Woken::Gone,
+            },
+            // The one that sends to it is kept by the talks this request holds, so it ends only with them.
+            _ = told.changed() => return Woken::Changed,
         }
     }
 }
@@ -1252,10 +1301,11 @@ mod tests {
         let wait = |seconds| Instant::now() + Duration::from_secs(seconds);
 
         let (send, mut changes) = broadcast::channel(16);
+        let (_said, mut told) = watch::channel(0u64);
         for _ in 0..3 {
             send.send(said(true, Vec::new(), false)).unwrap();
         }
-        assert_eq!(woken(&mut changes, wait(5)).await, Woken::TimedOut);
+        assert_eq!(woken(&mut changes, &mut told, wait(5)).await, Woken::TimedOut);
 
         // What comes after the notices of figures still wakes it, whatever it names.
         for (after, what) in [
@@ -1266,10 +1316,27 @@ mod tests {
         ] {
             send.send(said(true, Vec::new(), false)).unwrap();
             send.send(after).unwrap();
-            assert_eq!(woken(&mut changes, wait(600)).await, Woken::Changed, "{what}");
+            assert_eq!(
+                woken(&mut changes, &mut told, wait(600)).await,
+                Woken::Changed,
+                "{what}"
+            );
         }
 
         drop(send);
-        assert_eq!(woken(&mut changes, wait(600)).await, Woken::Gone);
+        assert_eq!(woken(&mut changes, &mut told, wait(600)).await, Woken::Gone);
+    }
+
+    // A held request is woken by a message said in a talk, and by nothing else that the talks do: it waits out its time
+    // where none is said. Fails where a message wakes no one, or where the wait ends before its time with none said.
+    #[tokio::test(start_paused = true)]
+    async fn a_message_said_in_a_talk_wakes_a_held_request() {
+        let wait = |seconds| Instant::now() + Duration::from_secs(seconds);
+        let (_send, mut changes) = broadcast::channel::<Changed>(16);
+        let (said, mut told) = watch::channel(0u64);
+        assert_eq!(woken(&mut changes, &mut told, wait(5)).await, Woken::TimedOut);
+        said.send_modify(|count| *count += 1);
+        assert_eq!(woken(&mut changes, &mut told, wait(600)).await, Woken::Changed);
+        assert_eq!(woken(&mut changes, &mut told, wait(5)).await, Woken::TimedOut);
     }
 }
