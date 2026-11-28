@@ -78,6 +78,15 @@ async fn a_pause_that_waits_for_an_item_says_so_is_no_candidate_until_it_is_canc
     assert_eq!((candidates(&after), &after["waiting"]), (vec![json!(2)], &json!(0)));
     let line = get_json(router, "/api/v1/attention").await;
     assert_eq!(over(&line), vec![(2, vec![1])]);
+    // The line carries the pause, with the reason it was made for, so that whoever lets the work on reads it first.
+    let pause = (line["lines"].as_array().unwrap().iter())
+        .find(|line| line["kind"] == "pauseOver")
+        .map(|line| line["now"].clone())
+        .expect("the line of the pause that is over");
+    assert_eq!(
+        (&pause["kind"], &pause["by"], &pause["why"]),
+        (&json!("paused"), &json!("owner"), &json!("After the base is in."))
+    );
     // A pause with no reason and no item is as it was: it says neither.
     let plain = json!({ "kind": "pause" });
     assert_eq!(
