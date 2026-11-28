@@ -686,8 +686,9 @@ fn talk_lines(answer: &Value) -> Vec<Value> {
 }
 
 // What the owner said in an item's talk is given, with how many messages stand and since when the oldest, for as long as
-// the architect has not answered it as having read it, and is gone once it has. The item's work has not begun. Fails
-// where what the owner said is not given, or is given after it was answered.
+// the architect has not answered it as having read it, and is gone once it has: given whole again each time the time set
+// for it has passed, and not before. The item's work has not begun. Fails where what the owner said is not given, is
+// given once and forgotten, is given again before its time, or is given after it was answered.
 #[tokio::test(start_paused = true)]
 async fn what_the_owner_said_in_a_talk_is_given_until_the_architect_has_read_and_answered_it() {
     let running = running();
@@ -711,6 +712,16 @@ async fn what_the_owner_said_in_a_talk_is_given_until_the_architect_has_read_and
             "messages": 1,
         })],
         "{answer}"
+    );
+    let early = get_json(router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
+    assert_eq!(talk_lines(&early), Vec::<Value>::new(), "given again at once: {early}");
+    pass(times().again).await;
+    let due = get_json(router, &format!("/api/v1/attention?since={}", mark(&early))).await;
+    assert_eq!(due["whole"], json!(true), "{due}");
+    assert_eq!(
+        talk_lines(&due),
+        talk_lines(&answer),
+        "not given again when its time came: {due}"
     );
     assert_eq!(
         says(router, 1, "architect", 1, "It waits for you.").await.0,

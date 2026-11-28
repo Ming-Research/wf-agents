@@ -5990,6 +5990,16 @@ mod tests {
             Err(refused)
         );
     }
+
+    // A message says how far into the talk its writer had read, and the command has no default for it: a message that
+    // does not is refused as the command is read. Fails where it takes a message with no `--after`.
+    #[test]
+    fn a_message_is_refused_where_it_does_not_say_how_far_into_the_talk_it_was_read() {
+        use clap::Parser;
+        let said = |args: &[&str]| crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        assert!(said(&["talk-say", "7", "--after", "0", "--text", "Hi."]).is_ok());
+        assert!(said(&["talk-say", "7", "--text", "Hi."]).is_err());
+    }
 }
 
 /// The most of each field of a fork's return that is said, in characters: the whole is kept on the engine's machine, in
