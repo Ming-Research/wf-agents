@@ -163,8 +163,13 @@ pub enum Line {
     /// The owner may answer these questions of the work ahead, as the page counts them, since the oldest was asked.
     Ahead { of: Of, since: u64, questions: Vec<Asked> },
     /// The owner's pause of the work waited for these items to merge or be cancelled, and each has: the work is paused
-    /// still, and only the owner lets it on.
-    PauseOver { of: Of, since: u64, items: Vec<u64> },
+    /// still, and only the owner lets it on. `now` is the pause, which has the reason it was made for.
+    PauseOver {
+        of: Of,
+        since: u64,
+        items: Vec<u64>,
+        now: Now,
+    },
     /// The owner paused the work, at this time, and said no reason.
     Unexplained { of: Of, since: u64, now: Now },
     /// Of so many slots, so many are free, while so many items could be let on, the first of them since this time.
@@ -585,10 +590,12 @@ pub(crate) fn gather(
                 owner_since.insert(work.0, since);
             }
             Heed::PauseOver { work, items } => {
+                let item = item_of(&by_work, work.0)?;
                 let line = Line::PauseOver {
-                    of: of_item(item_of(&by_work, work.0)?),
+                    of: of_item(item),
                     since: since.0,
                     items: items.iter().map(|item| item.0).collect(),
+                    now: item.work.now.clone(),
                 };
                 things.push(thing(line, 5, since, work.0));
             }

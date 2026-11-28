@@ -1,4 +1,4 @@
--- From version 41 of the schema to version 42: each message of an item's talk is an entry of the item's work, at a
+-- From version 42 of the schema to version 43: each message of an item's talk is an entry of the item's work, at a
 -- place of its own in the order of what happened to the work, so that what is new to the owner in the item and the
 -- place the owner clears up to read it as they read every other entry; and a follow may be kept because the owner said
 -- something in the item's talk (`talked`). The SQL makes the talk's table anew with `place` beside the one kept before,
@@ -32,4 +32,4 @@ INSERT INTO follows_new (work, at, followed, cause, why, baseline)
 DROP TABLE follows;
 ALTER TABLE follows_new RENAME TO follows;
 
-UPDATE schema_version SET version = 42;
+UPDATE schema_version SET version = 43;

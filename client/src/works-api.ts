@@ -755,6 +755,9 @@ export type Step =
   | { kind: 'resumed'; at: number; time: number }
   /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
   | { kind: 'cancelled'; at: number; time: number; why: string | null }
+  /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
+  /// gave one. The pull request is shown once, as the work's own (`Summary.pull`).
+  | { kind: 'mergedOutside'; at: number; time: number; why: string | null }
   /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
   | { kind: 'reopened'; at: number; time: number; why: string }
   /// A new session of the line began, or begins with the line's next round.

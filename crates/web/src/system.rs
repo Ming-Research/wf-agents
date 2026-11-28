@@ -1808,6 +1808,8 @@ fn ended(driver: &Driver, kept: Kept<'_>, runs: &[Run], at_once: &driver::AtOnce
             Some(at) => Some(Ending::Cancelled(time(kept.work, at)?)),
             None => None,
         },
+        // Merged outside the engine, the work produced no merge and was not cancelled: it is counted in neither.
+        Decision::Ended(End::MergedOutside) => None,
         _ => None,
     })
 }

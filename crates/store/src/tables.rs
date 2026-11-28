@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
     Abandoned, Answered, BlockId, CallId, Called, CellId, Cleared, Done, Finished, Follow, FollowCause, Held, Hurried,
-    LetGo, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
@@ -362,6 +362,18 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             out.why_cancelled.insert(at, why);
         }
     }
+    r.outside_merges = rows(
+        db,
+        "SELECT at, pull, why FROM merged_outside WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(OutsideMerge {
+                at: Seq(row.get(0)?),
+                pull: row.get(1)?,
+                why: row.get(2)?,
+            })
+        },
+    )?;
     let reopens = rows(
         db,
         "SELECT at, why FROM reopened WHERE work = ?1 ORDER BY at",
@@ -808,6 +820,9 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let pauses = grown("pauses", &h.pauses, &g.pauses, |e| Entry::At(e.at))?;
     let follows = grown("follows", &h.follows, &g.follows, |e| Entry::At(e.at))?;
     let clears = grown("clears", &h.clears, &g.clears, |e| Entry::At(e.at))?;
+    let outside_merges = grown("merged_outside", &h.outside_merges, &g.outside_merges, |e| {
+        Entry::At(e.at)
+    })?;
     // A cancel and a reopen are kept with why, which is theirs as much as their place.
     let with_why = |places: &[Seq], why: &BTreeMap<Seq, String>| -> Vec<(Seq, Option<String>)> {
         places.iter().map(|at| (*at, why.get(at).cloned())).collect()
@@ -1016,6 +1031,12 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         db.execute(
             "INSERT INTO clears (work, at, upto) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.upto.0],
+        )?;
+    }
+    for e in outside_merges {
+        db.execute(
+            "INSERT INTO merged_outside (work, at, pull, why) VALUES (?1, ?2, ?3, ?4)",
+            params![w, e.at.0, e.pull, e.why],
         )?;
     }
     for e in pauses {
@@ -1568,9 +1589,9 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
     Ok(())
 }
 
-/// The step of migration 42: carries each message of the talks kept before into the table that gives it a place,
+/// The step of migration 43: carries each message of the talks kept before into the table that gives it a place,
 /// `item_talk_placed`, and puts that table in the place of the one kept before. The messages of an item are placed
-/// after the latest entry of its work, over the tables of version 41 that hold a place, one after another in the order
+/// after the latest entry of its work, over the tables of version 42 that hold a place, one after another in the order
 /// of their numbers. A message of an item that has no work is no entry of any work, and is refused: an item is added
 /// with its work.
 pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
@@ -1606,7 +1627,8 @@ pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
              SELECT at FROM left_behind WHERE work = ?1 UNION ALL SELECT at FROM pinged WHERE work = ?1 UNION ALL \
              SELECT at FROM forked WHERE work = ?1 UNION ALL SELECT at FROM pulls WHERE work = ?1 UNION ALL \
              SELECT at FROM timed WHERE work = ?1 UNION ALL SELECT at FROM short_of_time WHERE work = ?1 UNION ALL \
-             SELECT at FROM follows WHERE work = ?1 UNION ALL SELECT at FROM clears WHERE work = ?1)",
+             SELECT at FROM follows WHERE work = ?1 UNION ALL SELECT at FROM clears WHERE work = ?1 UNION ALL \
+             SELECT at FROM merged_outside WHERE work = ?1)",
             [work],
             |row| row.get(0),
         )?;
