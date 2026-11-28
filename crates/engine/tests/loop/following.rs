@@ -156,3 +156,18 @@ fn ending_a_work_does_not_unfollow_it() {
     w.on(Event::Cancelled { why: None });
     assert!(w.work.records.followed());
 }
+
+#[test]
+fn a_work_that_waits_on_the_owner_is_not_followed_for_that_reason() {
+    let (mut w, write, _) = W::requested();
+    w.returns(write, wanting());
+    w.returns(write, wanting());
+    // The third return reaches the limit: the owner is called and the work waits on them.
+    let effects = w.returns(write, wanting());
+    assert!(
+        matches!(effects.as_slice(), [Effect::Call { .. }]),
+        "the work does not wait on the owner: {effects:?}"
+    );
+    assert!(w.work.records.follows.is_empty(), "{:?}", w.work.records.follows);
+    assert!(!w.work.records.followed());
+}
