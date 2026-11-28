@@ -337,32 +337,32 @@ async fn all(State(inner): State<Inner>, asked: Result<Query<Listed>, QueryRejec
 
 /// The item the path names, which is none where the number is past what the store can number; what is no number at
 /// all cannot be read.
-fn named(path: Result<Path<String>, PathRejection>) -> Result<ItemNumber, Response> {
+fn named(path: Result<Path<String>, PathRejection>) -> Result<ItemNumber, Box<Response>> {
     let named = match path {
         Ok(Path(named)) => named,
         Err(rejection) => {
-            return Err(fail(
+            return Err(Box::new(fail(
                 StatusCode::BAD_REQUEST,
                 format!("The path cannot be read: {}.", rejection.body_text()),
-            ));
+            )));
         }
     };
     if named.is_empty() || !named.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(fail(
+        return Err(Box::new(fail(
             StatusCode::BAD_REQUEST,
             format!("The path cannot be read: {named} is no number of an item."),
-        ));
+        )));
     }
     named
         .parse::<u64>()
         .map(ItemNumber)
-        .map_err(|_| fail(StatusCode::NOT_FOUND, format!("There is no item #{named}.")))
+        .map_err(|_| Box::new(fail(StatusCode::NOT_FOUND, format!("There is no item #{named}."))))
 }
 
 async fn one(State(inner): State<Inner>, path: Result<Path<String>, PathRejection>) -> Response {
     let item = match named(path) {
         Ok(item) => item,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let whole = on_file(&inner, move |talks| {
         talks
@@ -399,7 +399,7 @@ async fn one(State(inner): State<Inner>, path: Result<Path<String>, PathRejectio
 async fn say(State(inner): State<Inner>, path: Result<Path<String>, PathRejection>, body: Bytes) -> Response {
     let item = match named(path) {
         Ok(item) => item,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let new: NewTalkMessage = match serde_json::from_slice(&body) {
         Ok(new) => new,
