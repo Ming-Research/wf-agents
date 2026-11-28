@@ -611,3 +611,33 @@ fn a_file_of_version_40_is_migrated_with_a_work_followed_for_the_earliest_reply_
         "work 2, whose replies not read all say nothing, is followed"
     );
 }
+
+// A version of a cell's words that has no content kept is no reply: the page, which draws a reply by what its answer
+// says, had none to show, so the migration follows no work for it.
+#[test]
+fn a_file_of_version_40_is_migrated_with_no_follow_for_replies_that_have_no_content_kept() {
+    let flow = declaring_words("b", "verdict");
+    let mut d = Driver::new();
+    d.work.onto(Time(START), Some("b".to_string()), Reading::default());
+    history(&mut d);
+    let replies = replies_in(&d.work, "verdict");
+    assert!(
+        !replies.is_empty(),
+        "the history has no run that replied in the verdict"
+    );
+    let (old, _) = super::opening::kept_in_flows(40, &[&d.work], &[flow]);
+    {
+        let file = Connection::open(&old.path).expect("the database opens");
+        for reply in &replies {
+            let removed = file
+                .execute(
+                    "DELETE FROM contents WHERE work = 1 AND block = 'verdict' AND version = ?1",
+                    [reply.0],
+                )
+                .expect("the content is taken out");
+            assert_eq!(removed, 1, "the reply at {} had no content kept", reply.0);
+        }
+    }
+    let _store = old.open();
+    assert_eq!(count(&old.path, "follows"), 0);
+}
