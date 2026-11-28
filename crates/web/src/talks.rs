@@ -12,14 +12,14 @@
 //! The talk is the owner's and the architect's alone: it is in no cell's input and no run's return, and the agents'
 //! queries do not read its table. It needs no work that goes on: an item has a talk whether or not its work runs.
 //!
-//! What stands of each talk is kept in memory ([`Talks`]), read from the file once as the engine starts and made anew by
-//! each message as it is kept, and nowhere else, so that the engine's `wait` reads it with no read of the file and
-//! learns of a message through the notice the same place sends. Messages are kept through connections of their own to
-//! the store's file, beside the engine's loop, as the observations are; the time of each is the one the loop's clock
-//! gives, since the loop alone reads the clock. No notice of the engine's changes is sent for a message: nothing the
-//! page draws from the items changes with it.
+//! What stands of each talk is worked out of the file each time it is asked for ([`Talks::standing`]), and kept nowhere
+//! else; the engine's `wait` learns of a message through the notice the same place sends as it keeps one
+//! ([`Talks::listen`]). Messages are kept through connections of their own to the store's file, beside the engine's
+//! loop, as the observations are; the time of each is the one the loop's clock gives, since the loop alone reads the
+//! clock. No notice of the engine's changes is sent for a message: nothing the page draws from the items changes with
+//! it.
 
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -36,8 +36,8 @@ use work::Time;
 
 use crate::fail;
 
-/// The standing of every item's talk, and the means to tell of a change of it: one is kept for the engine as it runs,
-/// and every holder of a clone reads and listens to the same.
+/// The talks of the store's file, and the means to tell of a message kept: one is made for the engine as it runs, and
+/// every holder of a clone reads and listens to the same.
 #[derive(Clone)]
 pub struct Talks {
     shared: Arc<Shared>,
@@ -46,45 +46,41 @@ pub struct Talks {
 struct Shared {
     /// The store's file for the talks; none where the engine runs with none to keep them in.
     kept: Option<store::Talks>,
-    /// How each item's talk stands, as it was when the last message was kept.
-    standing: RwLock<Vec<TalkStanding>>,
-    /// Held while a message is kept and the standing made anew from the file, so that two messages kept at once leave
-    /// the standing of the later.
-    writing: Mutex<()>,
     /// Counts the messages kept since the engine started; whoever waits for one listens to it.
     told: watch::Sender<u64>,
 }
 
 impl Talks {
-    /// The talks of the store's file at this path, as they stand now. A file that is not the store's, at its version of
-    /// the schema, is refused.
+    /// The talks of the store's file at this path. A file that is not the store's, at its version of the schema, is
+    /// refused.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Talks, store::Fault> {
-        let kept = store::Talks::open(path)?;
-        let standing = kept.standing()?;
-        Ok(Talks::made(Some(kept), standing))
+        Ok(Talks::made(Some(store::Talks::open(path)?)))
     }
 
     /// Talks with no file to keep them in: none stands, and none can be said.
     pub fn none() -> Talks {
-        Talks::made(None, Vec::new())
+        Talks::made(None)
     }
 
-    fn made(kept: Option<store::Talks>, standing: Vec<TalkStanding>) -> Talks {
+    fn made(kept: Option<store::Talks>) -> Talks {
         Talks {
             shared: Arc::new(Shared {
                 kept,
-                standing: RwLock::new(standing),
-                writing: Mutex::new(()),
                 told: watch::channel(0).0,
             }),
         }
     }
 
-    /// How each item's talk stands, for the items that have one.
-    pub fn standing(&self) -> Vec<TalkStanding> {
-        (self.shared.standing.read())
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    /// How each item's talk stands now, for the items that have one, worked out of the file off the loop's thread; in
+    /// words, why not where it cannot be read.
+    pub async fn standing(&self) -> Result<Vec<TalkStanding>, String> {
+        let Some(kept) = self.shared.kept.clone() else {
+            return Ok(Vec::new());
+        };
+        match tokio::task::spawn_blocking(move || kept.standing()).await {
+            Ok(read) => read.map_err(|fault| service::store_fault_words(&fault)),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     /// A receiver that learns of each message kept from now on.
@@ -92,8 +88,7 @@ impl Talks {
         self.shared.told.subscribe()
     }
 
-    /// Keeps a message, makes the standing anew from the file, and tells whoever listens, in this order. A fault is said
-    /// in words, and says whether the message was kept.
+    /// Keeps a message and tells whoever listens, in this order. A fault is said in words.
     fn say(
         &self,
         item: ItemNumber,
@@ -105,18 +100,10 @@ impl Talks {
         let Some(kept) = &self.shared.kept else {
             return Err("the engine keeps no talks".to_string());
         };
-        let _writing = self.shared.writing.lock().unwrap_or_else(PoisonError::into_inner);
         let said = kept
             .say(item, who, after, text, at)
             .map_err(|fault| service::store_fault_words(&fault))?;
         if said.is_ok() {
-            let standing = kept.standing().map_err(|fault| {
-                format!(
-                    "the message is kept, but the talks cannot be read again: {}",
-                    service::store_fault_words(&fault)
-                )
-            })?;
-            *self.shared.standing.write().unwrap_or_else(PoisonError::into_inner) = standing;
             self.shared.told.send_modify(|told| *told += 1);
         }
         Ok(said)

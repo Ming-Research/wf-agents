@@ -219,9 +219,9 @@ async fn a_message_sends_no_notice_of_the_engines_changes() {
     assert_eq!(changes.try_recv().unwrap_err(), TryRecvError::Empty);
 }
 
-// What the owner said before the engine was started again is there as the talks are opened again on the same file: a
-// read of what waits, made over the new talks with no message said through them, gives it. Fails where the standing is
-// not read from the file as the talks are opened, so that words said before a restart are never given to the architect.
+// What the owner said before the engine was started again is given as the talks are opened again on the same file: a
+// read of what waits, made over the new talks with no message said through them, gives it. Fails where what waits is
+// worked out of anything but the file, such as what was said through one Talks alone.
 #[tokio::test(start_paused = true)]
 async fn what_the_owner_said_before_the_engine_started_again_is_given_by_talks_opened_on_the_same_file() {
     let dir = tempfile::tempdir().unwrap();

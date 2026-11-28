@@ -979,7 +979,16 @@ pub(crate) async fn attention(
     let mut changes = handle.changes();
     let mut told = talks.listen();
     loop {
-        let (cache, since, standing) = (cache.clone(), mark.clone(), talks.standing());
+        let standing = match talks.standing().await {
+            Ok(standing) => standing,
+            Err(words) => {
+                return fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("The talks cannot be read: {words}."),
+                );
+            }
+        };
+        let (cache, since) = (cache.clone(), mark.clone());
         let read = handle.read_at(move |driver, now| -> Result<(Given, Option<Time>, Time), Failed> {
             if let Some(since) = &since
                 && since.read > now
