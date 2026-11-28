@@ -12,4 +12,4 @@ What the architect says in an item's talk that the owner has not answered is not
 
 ### decision the-architect-lists-the-talks-of-the-items-followed
 `wf-agents talks` lists only the items the owner follows that have a talk, those whose owner's words the architect has not answered first.
-- replaced: Listing every item that has a talk was on main; the owner changed it, because what is new is shown to the owner only in the items he follows, and an item where he speaks is followed for it.
+- replaced: Listing every item that has a talk was on main; the owner changed it, because a new session of the architect must see at once the talk in every item the owner follows, to take it up.
