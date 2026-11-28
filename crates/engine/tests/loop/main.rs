@@ -15,6 +15,7 @@ mod given;
 mod held;
 mod held_two;
 mod limits;
+mod merging_outside;
 mod must_write;
 mod named_tests;
 mod paused_answers;
