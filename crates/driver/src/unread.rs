@@ -448,8 +448,19 @@ mod tests {
     fn the_standing_of_an_item_is_no_area_whether_it_is_opened_cancelled_reopened_or_merged() {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Added, None);
+        // A cancel that stands, and then the reopen of it.
         work.records.cancels.push(Seq(3));
+        assert!(work.records.cancelled().is_some(), "the cancel stands");
+        let cancelled = news_of(&work);
+        assert!(cancelled.followed, "ending does not unfollow");
+        assert!(
+            cancelled.regions.is_empty(),
+            "a cancel is an area: {:?}",
+            cancelled.regions
+        );
         work.records.reopens.push(Seq(4));
+        assert!(work.records.cancelled().is_none(), "the reopen ends the cancel");
+        assert!(news_of(&work).regions.is_empty(), "a reopen is an area");
         // A merge is marked by the run that ended the work, which wrote no block of the card.
         run(&mut work, "merged", 6, false);
         let news = news_of(&work);
