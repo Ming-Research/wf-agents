@@ -1020,6 +1020,7 @@ fn a_return_that_would_write_over_a_version_it_never_saw_is_sent_back_with_that_
     sim.tries(&round, 1, entered.fills);
     // A person gives the verdict while the review's round is under way, and its return writes over it.
     sim.take(Event::Wrote {
+        channel: None,
         block: "verdict".into(),
         by: Outsider::Person,
         content: "yes".to_string(),

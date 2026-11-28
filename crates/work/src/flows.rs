@@ -111,8 +111,7 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use decide::{
-        BlockId, Cause, CellId, Finished, LetGo, OwnerRead, PutIn, Questioned, RunId, Started, Write, Written,
-        records::Outsider,
+        BlockId, Cause, CellId, Finished, LetGo, PutIn, Questioned, RunId, Started, Write, Written, records::Outsider,
     };
 
     use super::*;
@@ -187,9 +186,6 @@ mod tests {
         for l in &r.let_go {
             names.push(format!("let_go {}", l.cell));
         }
-        for o in &r.owner_reads {
-            names.push(format!("owner_read {:?}", o.versions));
-        }
         names.extend(
             work.contents
                 .keys()
@@ -230,10 +226,6 @@ mod tests {
         r.let_go.push(LetGo {
             cell: "T2".into(),
             at: Seq(6),
-        });
-        r.owner_reads.push(OwnerRead {
-            versions: vec![("t2_words".into(), Seq(2))],
-            at: Seq(7),
         });
         work.contents
             .insert((BlockId::from("t2_words"), Seq(2)), "words".into());

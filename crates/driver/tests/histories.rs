@@ -791,7 +791,13 @@ impl History {
                     self.pick(&under_way)
                 };
                 self.seen.cancels += 1;
-                self.act(Act::On(work, Event::Cancelled { why: None }));
+                self.act(Act::On(
+                    work,
+                    Event::Cancelled {
+                        why: None,
+                        channel: None,
+                    },
+                ));
                 return;
             }
             33..=41 => match self.h.decision(work) {

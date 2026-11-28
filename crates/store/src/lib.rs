@@ -68,7 +68,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 39;
+pub const SCHEMA_VERSION: u32 = 40;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -194,10 +194,9 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(include_str!(
         "../../../db/migrations/202611261300-say-where-a-cost-is-not-known.sql"
     )),
-    Migration {
-        sql: include_str!("../../../db/migrations/202611261400-keep-what-the-owner-read.sql"),
-        then: Some(tables::fill_owner_read),
-    },
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611261400-keep-what-the-owner-read.sql"
+    )),
     Migration {
         sql: include_str!("../../../db/migrations/202611261700-keep-the-main-dependency-of-each-item.sql"),
         then: Some(mains::mark),
@@ -205,6 +204,12 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(include_str!(
         "../../../db/migrations/202611261800-keep-the-slots-and-how-long-jobs-waited-for-a-runner.sql"
     )),
+    Migration {
+        sql: include_str!(
+            "../../../db/migrations/202611281200-keep-what-the-owner-follows-and-clears-in-place-of-what-the-owner-read.sql"
+        ),
+        then: Some(tables::follow_what_has_unread_replies),
+    },
 ];
 
 // The migrations bring a database of every earlier version to this one.

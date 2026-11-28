@@ -58,7 +58,7 @@ mod words;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId};
+use decide::{BlockId, CallId, CellId, Channel, Outsider, Pauser, RunId, Seq};
 use driver::{Asked, Driver, Failed, Found, NewItem, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
@@ -124,6 +124,7 @@ pub enum Message {
     Act {
         work: WorkNumber,
         act: Act,
+        channel: Option<Channel>,
         reply: oneshot::Sender<Result<Acted, Refusal>>,
     },
     /// The owner sets the pause of everything, or lifts it.
@@ -161,6 +162,7 @@ pub enum Message {
     /// An item is added, with its work.
     Add {
         item: NewItem,
+        channel: Option<Channel>,
         reply: oneshot::Sender<Result<(ItemNumber, WorkNumber), Refusal>>,
     },
     /// Whoever plans the work changes items, for one reason, all of the changes or none: a level is one whoever asks
@@ -168,6 +170,7 @@ pub enum Message {
     Change {
         why: String,
         changes: Vec<(ItemNumber, Asked)>,
+        channel: Option<Channel>,
         reply: oneshot::Sender<Result<Vec<bool>, Refusal>>,
     },
     /// A source outside the works says this now of the project of this name: the head of the project's main branch,
@@ -257,10 +260,18 @@ pub enum Act {
         version: u64,
         option: u64,
     },
-    /// Says the owner read these versions of the work's blocks, each by its block and its number among the block's
-    /// versions. A version the work has not is refused, and none of them is kept.
-    Read {
-        versions: Vec<(BlockId, u64)>,
+    /// Follows the work's item, for this reason where one is given; one followed already is left as it is.
+    Follow {
+        why: Option<String>,
+    },
+    /// Stops following the work's item, for this reason where one is given.
+    Unfollow {
+        why: Option<String>,
+    },
+    /// Clears what is new in the work's item: all that was written up to this place is read. A place the work has not
+    /// reached is refused.
+    Clear {
+        upto: u64,
     },
 }
 
@@ -584,9 +595,14 @@ impl Service {
                 }
                 return Ok(());
             }
-            Message::Act { work, act, reply } => {
+            Message::Act {
+                work,
+                act,
+                channel,
+                reply,
+            } => {
                 let now = self.now()?;
-                match self.act(now, work, act) {
+                match self.act(now, work, act, channel) {
                     Ok((todos, acted)) => {
                         let _ = reply.send(Ok(acted));
                         self.hand(now, todos)?;
@@ -761,9 +777,9 @@ impl Service {
                     }
                 }
             }
-            Message::Add { item, reply } => {
+            Message::Add { item, channel, reply } => {
                 let now = self.now()?;
-                match self.driver.add(now, item) {
+                match self.driver.add_by(now, item, channel) {
                     Ok((item, work, todos)) => {
                         items = true;
                         let _ = reply.send(Ok((item, work)));
@@ -779,9 +795,14 @@ impl Service {
                     }
                 }
             }
-            Message::Change { why, changes, reply } => {
+            Message::Change {
+                why,
+                changes,
+                channel,
+                reply,
+            } => {
                 let now = self.now()?;
-                match self.driver.change(now, Some(&why), changes) {
+                match self.driver.change_by(now, Some(&why), changes, channel) {
                     Ok((changed, todos)) => {
                         items = changed.iter().any(|changed| *changed);
                         let _ = reply.send(Ok(changed));
@@ -866,10 +887,17 @@ impl Service {
 
     /// The owner's act as what happened to the work, given to the driver, with what came of it: of words said, the cell
     /// the engine chose for them, as it chooses it on the work as it stands before it takes them.
-    fn act(&mut self, now: Time, work: WorkNumber, act: Act) -> Result<(Vec<Todo>, Acted), Refusal> {
+    fn act(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        act: Act,
+        channel: Option<Channel>,
+    ) -> Result<(Vec<Todo>, Acted), Refusal> {
         let mut acted = Acted::default();
         let event = match act {
             Act::Write { block, content, value } => Event::Wrote {
+                channel,
                 block,
                 by: Outsider::Person,
                 content,
@@ -904,7 +932,8 @@ impl Service {
                 let item = (self.driver.work(work).map(|kept| kept.item.number))
                     .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
                 let asked = vec![(item, Asked::Cancel)];
-                let (_, todos) = (self.driver.change(now, why.as_deref(), asked)).map_err(Refusal::Failed)?;
+                let (_, todos) =
+                    (self.driver.change_by(now, why.as_deref(), asked, channel)).map_err(Refusal::Failed)?;
                 return Ok((todos, acted));
             }
             Act::Say { to, words } => {
@@ -921,7 +950,9 @@ impl Service {
                 version,
                 option,
             },
-            Act::Read { versions } => Event::Read { versions },
+            Act::Follow { why } => Event::Followed { added: false, why },
+            Act::Unfollow { why } => Event::Unfollowed { why },
+            Act::Clear { upto } => Event::Cleared { upto: Seq(upto) },
             Act::Result { call, result } => {
                 // A call the engine makes has its result from what makes it: a person's answer to it would be a
                 // second one.
@@ -1459,24 +1490,58 @@ impl Handle {
     /// Adds an item with its work, which is added paused unless it is added going on, and gives their
     /// numbers.
     pub async fn add(&self, item: NewItem) -> Result<(ItemNumber, WorkNumber), Refusal> {
+        self.add_by(item, None).await
+    }
+
+    /// Adds an item as [`Handle::add`] does, for a request that came by this channel, where it says.
+    pub async fn add_by(&self, item: NewItem, channel: Option<Channel>) -> Result<(ItemNumber, WorkNumber), Refusal> {
         let (reply, answer) = oneshot::channel();
-        self.to.send(Message::Add { item, reply }).map_err(|_| Refusal::Gone)?;
+        self.to
+            .send(Message::Add { item, channel, reply })
+            .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
     /// Changes items, for this reason, all of the changes or none, and says whether each changed its item: a level is
     /// one the caller has checked against the installation's levels.
     pub async fn change(&self, why: String, changes: Vec<(ItemNumber, Asked)>) -> Result<Vec<bool>, Refusal> {
+        self.change_by(why, changes, None).await
+    }
+
+    /// Changes items as [`Handle::change`] does, for a request that came by this channel, where it says.
+    pub async fn change_by(
+        &self,
+        why: String,
+        changes: Vec<(ItemNumber, Asked)>,
+        channel: Option<Channel>,
+    ) -> Result<Vec<bool>, Refusal> {
         let (reply, answer) = oneshot::channel();
-        (self.to.send(Message::Change { why, changes, reply })).map_err(|_| Refusal::Gone)?;
+        (self.to.send(Message::Change {
+            why,
+            changes,
+            channel,
+            reply,
+        }))
+        .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
     /// Does what the owner does to a work, and says what came of it.
     pub async fn act(&self, work: WorkNumber, act: Act) -> Result<Acted, Refusal> {
+        self.act_by(work, act, None).await
+    }
+
+    /// Does what the owner does to a work as [`Handle::act`] does, for a request that came by this channel, where it
+    /// says.
+    pub async fn act_by(&self, work: WorkNumber, act: Act, channel: Option<Channel>) -> Result<Acted, Refusal> {
         let (reply, answer) = oneshot::channel();
         self.to
-            .send(Message::Act { work, act, reply })
+            .send(Message::Act {
+                work,
+                act,
+                channel,
+                reply,
+            })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }

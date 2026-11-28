@@ -77,6 +77,7 @@ async fn a_work_that_has_run_waits_where_it_stands_for_an_item_it_comes_to_depen
     trial.take(Message::Change {
         why: "The goodbye needs the greeting.".to_string(),
         changes: vec![(second_item, Asked::Item(ItemChange::DependsOn(first_item)))],
+        channel: None,
         reply,
     });
     assert_eq!(answer.try_recv().expect("the loop answers at once"), Ok(vec![true]));

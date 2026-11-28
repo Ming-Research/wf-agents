@@ -135,7 +135,10 @@ fn a_call_that_has_its_result_or_that_is_none_cannot_be_held() {
 fn a_call_held_of_a_work_that_was_cancelled_is_withdrawn_not_asked_for_again() {
     let (mut w, _, call) = asked();
     let (wait, ..) = wait_of(&w.on(held(call, Obstacle::Limit, Some(Retry::In(60)))));
-    let effects = w.on(Event::Cancelled { why: None });
+    let effects = w.on(Event::Cancelled {
+        why: None,
+        channel: None,
+    });
     assert!(
         effects
             .iter()

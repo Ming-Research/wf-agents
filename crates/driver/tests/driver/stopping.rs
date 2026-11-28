@@ -40,6 +40,7 @@ fn a_stop_waits_for_the_round_under_way_and_begins_no_other() {
     let records = &h.d().work(a).unwrap().work.records;
     assert_eq!(records.rounds.len(), records.returned.len());
     let wrote = Event::Wrote {
+        channel: None,
         block: "request".into(),
         by: Outsider::Person,
         content: "Write it again.".to_string(),

@@ -368,6 +368,7 @@ fn an_unscripted_trial_whose_review_must_write_its_opinions_reaches_the_merge() 
         handle(&flow, work, Time(clock), event).expect("the loop takes it")
     };
     let wrote = |block: &str, by, value: Option<&str>| Event::Wrote {
+        channel: None,
         block: block.into(),
         by,
         content: format!("The {block}."),

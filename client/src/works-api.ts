@@ -281,6 +281,15 @@ export interface Spent {
 /// Whether an item is new to the owner, or has changed since they read it.
 export type Fresh = 'none' | 'new' | 'changed';
 
+/// One area of what is new to the owner in an item.
+export type Region =
+  /// A section of the item's card, by its block, that has a new version.
+  | { kind: 'section'; block: string }
+  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
+  | { kind: 'reply'; block: string; at: number }
+  /// The item's standing changed: it was opened, done, cancelled, reopened or merged.
+  | { kind: 'status' };
+
 /// A work in brief.
 export interface Summary {
   number: number;
@@ -325,12 +334,16 @@ export interface Summary {
   /// them ahead, as one the merge will wait for: those the item window draws as not holding the work. One that holds it
   /// counts in `waits` alone. Absent from an engine that does not give it yet.
   ahead?: number;
-  /// Whether the item is new to the owner, or has changed since they read it, as the engine's one definition of what the
-  /// owner has not read says. Absent from an engine that does not give it yet, as none.
-  fresh?: Fresh;
-  /// How many of the cells' replies the owner has not read, as the same definition says. Absent from an engine that does
-  /// not give it yet, as none.
-  repliesUnread?: number;
+  /// Whether the owner follows the item. Only a followed item has news. Absent from an engine that does not give it yet,
+  /// as not followed.
+  followed?: boolean;
+  /// What is new to the owner in the item, by area, as the engine's one definition of it says: each section of its card
+  /// with a new version, each new reply of a cell, and one for its standing. Empty where the item is not followed.
+  /// Absent from an engine that does not give it yet, as none.
+  news?: Region[];
+  /// The latest place the work has: the owner clears what is new up to it (`{ kind: 'clear', upto: seen }`), and what is
+  /// written after they looked stays new. Absent from an engine that does not give it yet.
+  seen?: number;
   /// The level its rounds run at, by the engine's rule that gives a round its level: its item's, or the default where
   /// its item has none; none where the rule refuses it, the item's level being none an item may be at. Absent from
   /// made-up data, as none.
@@ -1032,9 +1045,12 @@ export type Act =
   | { kind: 'result'; call: number; result: string }
   /// Answers a version of a question, by its number, taking an option counted from one, and nothing else.
   | { kind: 'answer'; question: string; version: number; option: number }
-  /// Says the owner read these versions of the work's blocks, each by its block and its number among the block's
-  /// versions.
-  | { kind: 'read'; versions: { block: string; version: number }[] }
+  /// Follows the work's item: what is written to it from now on is new to the owner.
+  | { kind: 'follow'; why?: string | null }
+  /// Stops following the work's item: nothing is new in it any more.
+  | { kind: 'unfollow'; why?: string | null }
+  /// Clears what is new in the work's item: all that was written up to this place is read.
+  | { kind: 'clear'; upto: number }
   /// Has the line begin a new session at its next round.
   /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's page
   /// shows (`speaking`).
@@ -1121,9 +1137,10 @@ export interface Changed {
 
 /// Sends something to the interface; gives why where it is refused.
 export async function send<T>(path: string, body: unknown): Promise<T | null> {
+  // The engine keeps what a request asks to keep with where it came from: this is the owner's page.
   const response = await fetch(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    headers: { 'content-type': 'application/json', accept: 'application/json', channel: 'page' },
     body: JSON.stringify(body),
   });
   if (!response.ok) {

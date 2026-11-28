@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use decide::run::{Failure, Limit, Unmet};
-use decide::{BlockId, CallId, Hindrance, Records, RunId, Seq, Who};
+use decide::{BlockId, CallId, Channel, Hindrance, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
 pub mod filled;
@@ -77,6 +77,11 @@ pub struct Work {
     pub why_cancelled: BTreeMap<Seq, String>,
     /// Why the work's item was reopened, by the place of each reopen, as whoever reopened it said.
     pub why_reopened: BTreeMap<Seq, String>,
+    /// The channel each request came by, by the place of each entry it made that is the doing of a person: a person's
+    /// write of a block, a cancel, a reopen. Kept as `why_cancelled` is, beside the entry and not in it, so that no
+    /// kind of entry is changed for it. None for an entry no request made, and for one kept before channels were
+    /// kept: whose doer is not known, which is never taken for another's.
+    pub channels: BTreeMap<Seq, Channel>,
     /// Each version of its flow the work was put on, in order (module [`flows`]).
     pub flows: Vec<OnFlow>,
     /// How whoever holds the work read what it recorded before each of its entries in `flows`, in order: no record, and
@@ -109,7 +114,8 @@ impl Work {
             .chain(r.cancels.iter().copied())
             .chain(r.reopens.iter().copied())
             .chain(r.releases.iter().copied())
-            .chain(r.owner_reads.iter().map(|e| e.at))
+            .chain(r.follows.iter().map(|e| e.at))
+            .chain(r.clears.iter().map(|e| e.at))
             .chain(self.sessions.iter().map(|s| s.at))
             .chain(self.filled.iter().map(|f| f.at))
             .chain(self.ran.iter().map(|r| r.at))

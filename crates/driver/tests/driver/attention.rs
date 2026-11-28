@@ -354,7 +354,13 @@ fn an_item_cancelled_lets_the_work_waiting_for_it_go_on_and_is_a_line_as_it_ends
     h.let_on(wb);
     let mark = since(&h, None).mark;
     let (run, ..) = h.round(wa);
-    h.on(wa, Event::Cancelled { why: None });
+    h.on(
+        wa,
+        Event::Cancelled {
+            why: None,
+            channel: None,
+        },
+    );
     // The round under way is stopped, and ends.
     let spent = h.spent();
     h.on(
@@ -1308,7 +1314,13 @@ fn a_red_main_stands_when_the_work_waiting_for_it_is_paused_and_then_cancelled()
         },
     );
     assert!(is_red(&h), "the work that waits for main is paused");
-    h.on(w, Event::Cancelled { why: None });
+    h.on(
+        w,
+        Event::Cancelled {
+            why: None,
+            channel: None,
+        },
+    );
     assert!(
         is_red(&h),
         "the work that found it is cancelled, and another of the project has not ended"
@@ -1385,7 +1397,13 @@ fn a_red_main_is_not_given_again_when_its_works_end_and_another_comes_to_the_sam
     finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
     let given = since(&h, Some(&first.mark));
     assert_eq!(given.lines.len(), 1);
-    h.on(w, Event::Cancelled { why: None });
+    h.on(
+        w,
+        Event::Cancelled {
+            why: None,
+            channel: None,
+        },
+    );
     let alone = since(&h, Some(&given.mark));
     let reds = |answer: &Answer| {
         (heeds(answer).into_iter())

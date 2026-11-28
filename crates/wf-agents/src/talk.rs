@@ -24,8 +24,8 @@ use web::system::{Figure, Going, LeftOf, Past, RedTest, Rest, System, UnderWay, 
 use web::works::{
     Act, Added, Against, Back, Call, CellState, ChangeAsked, Checked, Continues, Dependency, Engine, EngineAct,
     Failure, ForkAsked, ForkInstead, ForkPage, Found, ItemChanged, ItemChanges, ItemHistory, Items, ItemsChanged,
-    Limit, Maker, NewItem, NewWrite, Now, Outage, Pauser, Person, QuestionPage, Refusal, Run, Said, SessionWhy, Spent,
-    SpokenTo, Step, Until, VersionPage, Waited, WorkPage, Writer,
+    Limit, Maker, NewItem, NewWrite, Now, Outage, Pauser, Person, QuestionPage, Refusal, Region, Run, Said, SessionWhy,
+    Spent, SpokenTo, Step, Until, VersionPage, Waited, WorkPage, Writer,
 };
 
 /// What a command asks of the engine.
@@ -59,6 +59,11 @@ pub enum Asked {
     Stop {
         now: bool,
         yes: bool,
+    },
+    /// What is new in the work's item cleared, up to this place, or up to the latest the work has where none is given.
+    Clear {
+        work: u64,
+        upto: Option<u64>,
     },
     /// A cancel for this reason, which says afterwards what the work is: cancelled, or ended otherwise before it could
     /// be.
@@ -306,6 +311,16 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     }
                     _ => done,
                 })
+            }
+            Asked::Clear { work, upto } => {
+                let page = format!("/api/v1/works/{work}");
+                let before: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
+                let upto = upto.unwrap_or(before.summary.seen);
+                let path = format!("/api/v1/works/{work}/acts");
+                send::<(), _>(address, Method::POST, &path, Some(&Act::Clear { upto })).await?;
+                let (areas, work) = (before.summary.news.len(), work_number(work));
+                let (word, verb) = if areas == 1 { ("area", "was") } else { ("areas", "were") };
+                Ok(format!("Cleared what was new in work {work} up to place {upto}: {areas} {word} {verb} new."))
             }
             Asked::Cancel(work, why) => {
                 let page = format!("/api/v1/works/{work}");
@@ -591,6 +606,9 @@ async fn send<T: DeserializeOwned, B: Serialize>(
         .uri(path)
         .header(header::HOST, address.to_string())
         .header(header::CONTENT_TYPE, "application/json")
+        // Every request of the command line says so, whichever it is: what it asks to keep is kept with where it came
+        // from (decision what-the-owner-did-on-their-page-is-not-new-to-them).
+        .header("channel", "command-line")
         .body(Full::new(Bytes::from(body)))
         .map_err(|e| format!("the request cannot be made: {e}"))?;
     let response = sender.send_request(request).await.map_err(|e| lost(&e))?;
@@ -672,7 +690,9 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
             option,
             ..
         } => format!("Version {version} of the question {question} of work {work} is answered with option {option}."),
-        Act::Read { versions } => format!("{} versions of work {work} are read.", versions.len()),
+        Act::Follow { .. } => format!("The item of work {work} is followed."),
+        Act::Unfollow { .. } => format!("The item of work {work} is not followed any more."),
+        Act::Clear { upto } => format!("What was new in work {work} is cleared up to place {upto}."),
         Act::Say { to, .. } => {
             let cell = said.map_or("the cell the engine chose", |s| s.reached.as_str());
             match to {
@@ -915,12 +935,14 @@ fn observations_changed(changes: &[ObservationChangeAsked], done: &[bool]) -> St
 }
 
 /// Which items a list gives: those carrying the tag alone, where one is given; from the item given; and those that
-/// ended, merged or cancelled, only where `all`.
+/// ended, merged or cancelled, only where `all`. Where `followed`, those the owner follows alone, those that ended
+/// among them.
 #[derive(Clone, Debug, Default)]
 pub struct Listing {
     pub tag: Option<String>,
     pub from: Option<u64>,
     pub all: bool,
+    pub followed: bool,
 }
 
 /// Every item a list gives, a line each, with what its work does now and when something last happened to it, at most
@@ -939,15 +961,18 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
     let asked: Vec<_> = (items.items.iter())
         .filter(|item| tag.is_none_or(|tag| item.tags.iter().any(|t| t == tag)))
         .filter(|item| from.is_none_or(|from| item.number >= from))
+        .filter(|item| !listing.followed || item.work.followed)
         .collect();
-    let chosen: Vec<_> = asked
-        .iter()
-        .copied()
-        .filter(|item| listing.all || !ended(item))
-        .collect();
+    // The items the owner follows are all given, those that ended too: ending does not stop the owner following one.
+    let all = listing.all || listing.followed;
+    let chosen: Vec<_> = asked.iter().copied().filter(|item| all || !ended(item)).collect();
     let hidden = asked.len() - chosen.len();
     if chosen.is_empty() {
-        let open = if listing.all { "" } else { " that has not ended" };
+        let open = match (listing.followed, listing.all) {
+            (true, _) => " that is followed",
+            (false, true) => "",
+            (false, false) => " that has not ended",
+        };
         lines.push(match tag {
             Some(tag) => format!("No item{open} carries the tag {tag}{}.", from_words(from)),
             None => format!("No item{open}{}.", from_words(from)),
@@ -971,18 +996,28 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
         // What it does now says which items it waits for, as the engine says.
         let work = &item.work;
         lines.push(format!(
-            "{} \"{}\" at {}, {} on {}{after}{tags}: {} ({})",
+            "{} \"{}\" at {}, {} on {}{after}{tags}{}: {} ({})",
             item_ref(item.number, item.project.as_deref()),
             item.title,
             level(item.level.as_deref()),
             work_number(work.number),
             work.flow,
+            if listing.followed {
+                followed_said(work)
+            } else {
+                String::new()
+            },
             self::now(&work.now),
             last_said(work.last, now)
         ));
     }
     let tag = tag.map_or_else(String::new, |tag| format!(" --tag {tag}"));
     let all = if listing.all { " --all" } else { "" };
+    let all = if listing.followed {
+        format!("{all} --followed")
+    } else {
+        all.to_string()
+    };
     if let Some(next) = chosen.get(LISTED) {
         lines.push(format!(
             "And {} more: wf-agents list{tag}{all} --from {}",
@@ -1072,6 +1107,47 @@ fn pull_line(pull: &OpenPull, now: u64) -> String {
 }
 
 /// From where a list begins, as the end of a sentence.
+/// How a work is followed, as a part of its line in a list: nothing where its item is not followed, else that it is and
+/// how many areas are new to the owner in it.
+fn followed_said(work: &web::works::Summary) -> String {
+    match (work.followed, work.news.len()) {
+        (false, _) => String::new(),
+        (true, 0) => ", followed".to_string(),
+        (true, areas) => format!(", followed with {areas} new"),
+    }
+}
+
+/// The most areas that are new that `show` names, the rest being counted.
+const NEWS_SHOWN: usize = 10;
+
+/// What is new to the owner in the work's item, in lines: whether it is followed, and each area that is new, at most
+/// [`NEWS_SHOWN`], then how many more there are.
+fn news_said(summary: &web::works::Summary) -> Vec<String> {
+    if !summary.followed {
+        return vec!["Followed: no.".to_string()];
+    }
+    let areas = summary.news.len();
+    if areas == 0 {
+        return vec!["Followed: yes, and nothing is new.".to_string()];
+    }
+    let word = if areas == 1 { "area is" } else { "areas are" };
+    let mut lines = vec![format!(
+        "Followed: yes, and {areas} {word} new (clear with `wf-agents clear {}`):",
+        summary.number
+    )];
+    for region in summary.news.iter().take(NEWS_SHOWN) {
+        lines.push(match region {
+            Region::Section { block } => format!("  section {block}"),
+            Region::Reply { block, at } => format!("  reply in {block}, written at place {at}"),
+            Region::Status {} => "  the item's standing".to_string(),
+        });
+    }
+    if areas > NEWS_SHOWN {
+        lines.push(format!("  and {} more", areas - NEWS_SHOWN));
+    }
+    lines
+}
+
 fn from_words(from: Option<u64>) -> String {
     from.map_or_else(String::new, |from| format!(" from {} on", item_number(from)))
 }
@@ -1164,6 +1240,7 @@ fn show(page: &WorkPage, now: u64) -> String {
         format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
         format!("Item {named_item} {}", added(&page.history, happened.is_empty())),
     ];
+    lines.extend(news_said(summary));
     latest(&mut lines, &happened, work, Part::History);
     lines.push("Cells:".to_string());
     for cell in &summary.cells {
@@ -3313,7 +3390,7 @@ fn spent(spent: &Spent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use web::works::{FirstItem, Fresh, Item, ItemHistory, Summary};
+    use web::works::{FirstItem, Item, ItemHistory, Summary};
 
     use super::*;
 
@@ -3391,8 +3468,9 @@ mod tests {
                 pull: None,
                 changed: None,
                 unread: false,
-                fresh: Fresh::None,
-                replies_unread: 0,
+                followed: false,
+                news: Vec::new(),
+                seen: 0,
             },
         }
     }
@@ -4550,6 +4628,7 @@ mod tests {
             tag: Some("page".to_string()),
             from: None,
             all,
+            followed: false,
         };
         // What ended is left out, and counted, unless all are asked for.
         assert_eq!(
@@ -4578,6 +4657,80 @@ mod tests {
             list(&ended, &Listing::default(), 0),
             "No item that has not ended.\nAnd 1 item that ended, merged or cancelled: wf-agents list --all"
         );
+    }
+
+    // The items the owner follows are given with how many areas are new in each, those that ended among them, and an item
+    // that is not followed is left out; the others say nothing of it.
+    #[test]
+    fn a_list_of_the_followed_gives_the_items_that_ended_too_and_says_how_much_is_new_in_each() {
+        let mut ended = item(1, true, &[], &[]);
+        ended.work.followed = true;
+        let mut open = item(2, false, &[], &[]);
+        open.work.followed = true;
+        open.work.news = vec![
+            Region::Status {},
+            Region::Section {
+                block: "plan".to_string(),
+            },
+        ];
+        let other = item(3, false, &[], &[]);
+        let some = items(vec![ended, open, other]);
+        let followed = Listing {
+            followed: true,
+            ..Listing::default()
+        };
+        let said = list(&some, &followed, 0);
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines.len(), 2, "{said}");
+        assert!(
+            lines[0].starts_with("#1 ") && lines[0].contains(", followed: merged"),
+            "{said}"
+        );
+        assert!(
+            lines[1].starts_with("#2 ") && lines[1].contains(", followed with 2 new: "),
+            "{said}"
+        );
+        // A list of everything not ended says nothing of what is followed: it is for what the works do.
+        let all = list(&some, &Listing::default(), 0);
+        assert_eq!(all.lines().count(), 2, "{all}");
+        assert!(!all.contains("followed"), "{all}");
+        let none = list(&items(vec![item(3, false, &[], &[])]), &followed, 0);
+        assert_eq!(none, "No item that is followed.");
+    }
+
+    // What `show` says of the follow is bounded: it names at most NEWS_SHOWN areas and counts the rest, however many a
+    // work holds.
+    #[test]
+    fn show_says_whether_the_item_is_followed_and_names_the_areas_that_are_new_up_to_a_bound() {
+        let mut page = work(0, 0, 0, 0, 0);
+        assert!(show(&page, 0).contains("\nFollowed: no.\n"));
+        page.summary.followed = true;
+        assert!(show(&page, 0).contains("\nFollowed: yes, and nothing is new.\n"));
+        page.summary.news = vec![Region::Reply {
+            block: "plan_words".to_string(),
+            at: 14,
+        }];
+        let shown = show(&page, 0);
+        assert!(
+            shown.contains("\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  reply in plan_words, written at place 14\n"),
+            "{shown}"
+        );
+        page.summary.news = (0..NEWS_SHOWN + 7)
+            .map(|n| Region::Section {
+                block: format!("block{n}"),
+            })
+            .collect();
+        let long = show(&page, 0);
+        let named = long.lines().filter(|l| l.starts_with("  section block")).count();
+        assert_eq!(named, NEWS_SHOWN, "{long}");
+        assert!(long.contains("\n  and 7 more\n"), "{long}");
+        // The bound is on what is named: a hundred times as many areas make no longer a text.
+        page.summary.news = (0..NEWS_SHOWN * 100)
+            .map(|n| Region::Section {
+                block: format!("block{n}"),
+            })
+            .collect();
+        assert_eq!(show(&page, 0).lines().count(), long.lines().count());
     }
 
     #[test]

@@ -226,6 +226,8 @@ pub fn last_place(r: &Records) -> Seq {
         .chain(r.pauses.iter().map(|e| e.at))
         .chain(r.cancels.iter().copied())
         .chain(r.releases.iter().copied())
+        .chain(r.follows.iter().map(|e| e.at))
+        .chain(r.clears.iter().map(|e| e.at))
         .max()
         .unwrap_or_default()
 }
@@ -254,7 +256,8 @@ pub fn as_of(r: &Records, upto: Seq) -> Records {
         cancels: kept(&r.cancels, |at| *at, upto),
         reopens: kept(&r.reopens, |at| *at, upto),
         releases: kept(&r.releases, |at| *at, upto),
-        owner_reads: kept(&r.owner_reads, |e| e.at, upto),
+        follows: kept(&r.follows, |e| e.at, upto),
+        clears: kept(&r.clears, |e| e.at, upto),
     }
 }
 

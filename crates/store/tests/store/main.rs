@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use decide::{
-    BlockId, CallId, Called, Done, Finished, Hurried, Outsider, OwnerRead, Pauser, PutIn, Returned, Round, RunId, Seq,
+    BlockId, CallId, Called, Channel, Done, Finished, Hurried, Outsider, Pauser, PutIn, Returned, Round, RunId, Seq,
     Started, Who, Write, Written,
 };
 use engine::{Ask, Came, Effect, Event, Given, Handed, Spent, Time, Work, handle, pending};
@@ -399,7 +399,14 @@ impl Driver {
 
     /// A person or the outside writes the block.
     fn wrote(&mut self, block: &str, by: Outsider, value: Option<&str>) -> Vec<Effect> {
+        // A person's write came by the page where the block is the request's, and by the command line otherwise.
+        let channel = match by {
+            Outsider::Person if block == "request" => Some(Channel::Page),
+            Outsider::Person => Some(Channel::CommandLine),
+            Outsider::Outside => None,
+        };
         self.on(Event::Wrote {
+            channel,
             block: block.into(),
             by,
             content: format!("{block}, as written by {by:?} at {}", self.clock),
@@ -525,10 +532,13 @@ fn history(d: &mut Driver) {
     );
     d.on(Event::LetGo { cell: "write".into() });
     d.end(hands_in(&[("text", None)]));
-    // The owner reads the text, the first version of it.
-    d.on(Event::Read {
-        versions: vec![("text".into(), 1)],
+    // The owner follows the item, and clears what is new in it.
+    d.on(Event::Followed {
+        added: false,
+        why: None,
     });
+    let text = d.work.records.finished.last().expect("the text was handed in").at;
+    d.on(Event::Cleared { upto: text });
     // The judge asks for a tool during a pause that says why and the items it waits for: the call is made, and entering
     // it again waits for the resume.
     d.on(Event::Paused {
@@ -637,7 +647,10 @@ fn history(d: &mut Driver) {
     for _ in 0..3 {
         d.end(wanting());
     }
-    let effects = d.on(Event::Cancelled { why: None });
+    let effects = d.on(Event::Cancelled {
+        why: None,
+        channel: None,
+    });
     assert!(
         effects.iter().any(|e| matches!(e, Effect::Withdraw { .. })),
         "no call was withdrawn at the cancel: {effects:?}"
@@ -655,6 +668,7 @@ fn reopened_after(d: &mut Driver) {
     history(d);
     d.on(Event::Reopened {
         why: "the item it was joined into was too big".into(),
+        channel: Some(Channel::Page),
     });
     assert!(
         d.work.records.released().is_none(),
@@ -662,6 +676,7 @@ fn reopened_after(d: &mut Driver) {
     );
     d.on(Event::Cancelled {
         why: Some("joined after all".into()),
+        channel: Some(Channel::CommandLine),
     });
     d.on(Event::Released);
     assert!(

@@ -276,6 +276,7 @@ impl Part for Asking {
                 }
             }
             50..=69 => Event::Wrote {
+                channel: None,
                 block: "request".into(),
                 by: Outsider::Person,
                 content: format!("the request at {}", d.clock),
@@ -288,7 +289,10 @@ impl Part for Asking {
                 why: None,
                 waits_for: Vec::new(),
             },
-            75 => Event::Cancelled { why: None },
+            75 => Event::Cancelled {
+                why: None,
+                channel: None,
+            },
             _ => Event::Look,
         }
     }
@@ -446,6 +450,7 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Reached)
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut checked = Checked::default();
         d.take(Event::Wrote {
+            channel: None,
             block: "request".into(),
             by: Outsider::Person,
             content: "the first request".to_string(),

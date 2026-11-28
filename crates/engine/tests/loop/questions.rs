@@ -1229,6 +1229,7 @@ fn a_head_moved_while_the_check_judged_answers_what_the_check_found() {
     let (check, cell, ..) = round(&effects);
     assert_eq!(cell, "check");
     w.on(Event::Wrote {
+        channel: None,
         block: "head".into(),
         by: Outsider::Outside,
         content: "commit 2".to_string(),

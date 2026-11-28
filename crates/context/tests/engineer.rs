@@ -363,7 +363,10 @@ fn words_a_round_under_way_was_told_are_consumed_by_its_return() {
 #[test]
 fn words_to_a_work_that_has_ended_are_refused_and_go_to_no_cell() {
     let (mut sim, _) = until("I1");
-    sim.take(Event::Cancelled { why: None });
+    sim.take(Event::Cancelled {
+        why: None,
+        channel: None,
+    });
     assert_eq!(receiver(&sim, To::Line("engineer".into())), Err(NoOne::Ended));
     let entries = sim.versions("i1_words").len();
     let said = Event::Said {

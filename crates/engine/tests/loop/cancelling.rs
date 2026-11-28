@@ -13,7 +13,13 @@ fn abandoned(w: &W) -> Vec<RunId> {
 fn a_cancel_stops_the_round_under_way_and_abandons_its_run() {
     let (mut w, write, _) = W::requested();
     let stop = vec![Effect::Stop { run: write }];
-    assert_eq!(w.on(Event::Cancelled { why: None }), stop);
+    assert_eq!(
+        w.on(Event::Cancelled {
+            why: None,
+            channel: None
+        }),
+        stop
+    );
     assert_eq!(abandoned(&w), vec![write]);
     assert_eq!(pending(&w.flow, &w.work), stop);
 }
@@ -27,7 +33,13 @@ fn a_cancel_withdraws_the_calls_a_cell_waits_for_in_the_order_they_were_made() {
         Effect::Withdraw { call: calls[1].0 },
         Effect::Withdraw { call: calls[2].0 },
     ];
-    assert_eq!(w.on(Event::Cancelled { why: None }), withdrawn);
+    assert_eq!(
+        w.on(Event::Cancelled {
+            why: None,
+            channel: None
+        }),
+        withdrawn
+    );
     // The run that asked had finished: none is abandoned.
     assert_eq!(abandoned(&w), Vec::<RunId>::new());
     assert!(w.work.records.finished.iter().any(|f| f.run == write));
@@ -49,7 +61,13 @@ fn a_cancel_ends_every_open_run_in_the_order_the_runs_started() {
     let (mut w, judge, call, again) = two_open();
     // The open run is stopped as it is abandoned, and the call the judge waits for withdrawn as the work ends.
     let undo = vec![Effect::Stop { run: again }, Effect::Withdraw { call }];
-    assert_eq!(w.on(Event::Cancelled { why: None }), undo);
+    assert_eq!(
+        w.on(Event::Cancelled {
+            why: None,
+            channel: None
+        }),
+        undo
+    );
     assert_eq!(abandoned(&w), vec![again]);
     assert!(w.work.records.finished.iter().any(|f| f.run == judge));
     // What is pending is said run by run, in the order they started.
@@ -60,7 +78,10 @@ fn a_cancel_ends_every_open_run_in_the_order_the_runs_started() {
 #[test]
 fn a_stop_and_a_withdrawal_are_pending_until_the_round_has_ended_and_the_call_has_its_result() {
     let (mut w, _, call, again) = two_open();
-    w.on(Event::Cancelled { why: None });
+    w.on(Event::Cancelled {
+        why: None,
+        channel: None,
+    });
     assert_eq!(w.returns(again, hands_in(&[("text", None)])), vec![]);
     assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { call }]);
     // Nothing of it is under way then, and what it holds is let go.
@@ -74,7 +95,10 @@ fn a_stop_and_a_withdrawal_are_pending_until_the_round_has_ended_and_the_call_ha
 #[test]
 fn what_a_stopped_round_returns_and_a_withdrawn_calls_result_change_nothing_but_saying_they_were_done() {
     let (mut w, _, call, again) = two_open();
-    w.on(Event::Cancelled { why: None });
+    w.on(Event::Cancelled {
+        why: None,
+        channel: None,
+    });
     let before = w.work.clone();
     w.returns(again, hands_in(&[("text", None)]));
     w.done(call);
@@ -94,9 +118,18 @@ fn what_a_stopped_round_returns_and_a_withdrawn_calls_result_change_nothing_but_
 #[test]
 fn a_second_cancel_gives_nothing_and_changes_nothing() {
     let (mut w, ..) = two_open();
-    w.on(Event::Cancelled { why: None });
+    w.on(Event::Cancelled {
+        why: None,
+        channel: None,
+    });
     let before = w.work.clone();
-    assert_eq!(w.on(Event::Cancelled { why: None }), vec![]);
+    assert_eq!(
+        w.on(Event::Cancelled {
+            why: None,
+            channel: None
+        }),
+        vec![]
+    );
     assert_eq!(w.work, before);
 }
 
@@ -106,5 +139,11 @@ fn a_cancel_withdraws_the_owners_call_at_a_limit() {
     w.returns(write, wanting());
     w.returns(write, wanting());
     let call = calls_of(&w.returns(write, wanting()))[0].0;
-    assert_eq!(w.on(Event::Cancelled { why: None }), vec![Effect::Withdraw { call }]);
+    assert_eq!(
+        w.on(Event::Cancelled {
+            why: None,
+            channel: None
+        }),
+        vec![Effect::Withdraw { call }]
+    );
 }

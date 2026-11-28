@@ -262,8 +262,8 @@ pub fn refused_words(refused: &Refused) -> String {
         Refused::WithoutEnd(decision) => {
             format!("what is decided on the work's records leads to deciding again without end, last {decision:?}")
         }
-        Refused::NoSuchBlockVersion { block, version } => {
-            format!("the work has no version {version} of the block {block}")
+        Refused::NoSuchPlace { upto } => {
+            format!("the work has not reached place {upto}, so nothing can be cleared up to it")
         }
         Refused::NotCancelled => "the work's item is not cancelled: there is no cancel to reopen".to_string(),
         Refused::NoOneSpokenTo(why) => no_one_words(why),
@@ -504,13 +504,7 @@ mod tests {
             (Refused::NotCancelled, &["not cancelled", "no cancel to reopen"]),
             (Refused::NotInstalled, &["not installed"]),
             (Refused::NotToRelease, &["has not ended"]),
-            (
-                Refused::NoSuchBlockVersion {
-                    block: BlockId::from("t2_words"),
-                    version: 5,
-                },
-                &["no version 5", "block t2_words"],
-            ),
+            (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared up to it"]),
         ];
         let mut all = BTreeSet::new();
         for (refused, parts) in cases {

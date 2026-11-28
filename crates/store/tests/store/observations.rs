@@ -383,7 +383,10 @@ fn a_cancelled_item_takes_no_observation_in_and_one_it_took_in_is_unhandled_agai
     assert!(observations.all().expect("read")[0].handled);
     // The item's work is cancelled: what it took in is not handled, still says which item took it, and no more is taken.
     let mut d = Driver::new();
-    d.on(Event::Cancelled { why: None });
+    d.on(Event::Cancelled {
+        why: None,
+        channel: None,
+    });
     store.save(work, &d.work).expect("the work is saved");
     let now = observations.all().expect("read");
     assert_eq!((now[0].taken_in_by, now[0].handled), (Some(ItemNumber(1)), false));
@@ -398,7 +401,10 @@ fn a_cancelled_item_takes_no_observation_in_and_one_it_took_in_is_unhandled_agai
         }]))
     );
     // Reopened, the item holds it again.
-    d.on(Event::Reopened { why: "Wanted.".into() });
+    d.on(Event::Reopened {
+        why: "Wanted.".into(),
+        channel: None,
+    });
     store.save(work, &d.work).expect("the work is saved");
     assert!(
         observations
@@ -768,10 +774,22 @@ fn an_observation_taken_in_is_handled_only_while_its_work_is_cancelled_no_oftene
     let mut d = Driver::new();
     let mut says = Vec::new();
     for event in [
-        Event::Cancelled { why: None },
-        Event::Reopened { why: "Wanted.".into() },
-        Event::Cancelled { why: None },
-        Event::Reopened { why: "Again.".into() },
+        Event::Cancelled {
+            why: None,
+            channel: None,
+        },
+        Event::Reopened {
+            why: "Wanted.".into(),
+            channel: None,
+        },
+        Event::Cancelled {
+            why: None,
+            channel: None,
+        },
+        Event::Reopened {
+            why: "Again.".into(),
+            channel: None,
+        },
     ] {
         d.on(event);
         store.save(work, &d.work).expect("the work is saved");

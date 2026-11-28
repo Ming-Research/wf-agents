@@ -176,7 +176,12 @@ async fn a_change_kept_before_the_engine_stopped_is_not_to_be_given_again() {
     let (reply, mut answer) = oneshot::channel();
     let changes = vec![(second, Asked::Item(ItemChange::DependsOn(first)))];
     let why = "It greets first.".to_string();
-    let taken = service.take(Message::Change { why, changes, reply });
+    let taken = service.take(Message::Change {
+        why,
+        changes,
+        channel: None,
+        reply,
+    });
     let answer = answer.try_recv().expect("the loop answers at once");
     assert_eq!(answer, Err(stopped(true)));
     assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));

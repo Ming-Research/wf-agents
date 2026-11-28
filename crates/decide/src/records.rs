@@ -82,11 +82,14 @@ pub struct Records {
     /// have none, and read so. What was let go since the work's latest reopen is [`Records::released`].
     #[serde(default)]
     pub releases: Vec<Seq>,
-    /// Each time the owner read versions of the work's blocks, or the engine counted versions as read as it brought the
-    /// store up to date: what the owner has read is what these name. Records kept before the engine kept what the owner
-    /// read have none, and read so.
+    /// Each time the work's item came to be followed or ceased to be, in order: the latest says which it is. Records kept
+    /// before the engine kept follows have none, and read so: the item is not followed.
     #[serde(default)]
-    pub owner_reads: Vec<OwnerRead>,
+    pub follows: Vec<Follow>,
+    /// Each time the owner cleared what was new in the work's item: everything written up to the place `upto` is read.
+    /// Records kept before the engine kept clears have none, and read so.
+    #[serde(default)]
+    pub clears: Vec<Cleared>,
 }
 
 impl Records {
@@ -160,7 +163,8 @@ impl Records {
             cancels: kept(&self.cancels, |at| *at, place),
             reopens: kept(&self.reopens, |at| *at, place),
             releases: kept(&self.releases, |at| *at, place),
-            owner_reads: kept(&self.owner_reads, |e| e.at, place),
+            follows: kept(&self.follows, |e| e.at, place),
+            clears: kept(&self.clears, |e| e.at, place),
         }
     }
 
@@ -195,7 +199,8 @@ impl Records {
             .chain(self.answers.iter().map(|e| e.at))
             .chain(self.let_go.iter().map(|e| e.at))
             .chain(self.pauses.iter().map(|e| e.at))
-            .chain(self.owner_reads.iter().map(|e| e.at))
+            .chain(self.follows.iter().map(|e| e.at))
+            .chain(self.clears.iter().map(|e| e.at))
             .chain(self.cancels.iter().copied())
             .chain(self.reopens.iter().copied())
             .chain(self.releases.iter().copied())
@@ -204,6 +209,30 @@ impl Records {
     /// The place the next entry would take: one after the latest of every entry's.
     pub fn next_place(&self) -> Seq {
         Seq(self.entry_places().map(|at| at.0 + 1).max().unwrap_or(0))
+    }
+
+    /// The follow entry that stands: the latest, which says whether the item is followed.
+    pub fn follow(&self) -> Option<&Follow> {
+        self.follows.iter().max_by_key(|f| f.at)
+    }
+
+    /// Whether the work's item is followed: its latest follow entry says it is.
+    pub fn followed(&self) -> bool {
+        self.follow().is_some_and(|f| f.followed)
+    }
+
+    /// The place after which what was written is new to the owner: the later of the latest clear and where the follow
+    /// that stands begins (its baseline). None where nothing is read: what a follow began with no baseline and no clear
+    /// since leave new is everything.
+    pub fn baseline(&self) -> Option<Seq> {
+        let cleared = self.clears.iter().map(|c| c.upto).max();
+        let followed = self.follow().and_then(|f| f.baseline);
+        cleared.max(followed)
+    }
+
+    /// Whether the entry at this place is new to the owner: it stands after what they have read.
+    pub fn is_after_baseline(&self, place: Seq) -> bool {
+        self.baseline().is_none_or(|baseline| place > baseline)
     }
 
     /// The cancel that stands: the latest cancel, where no reopen came after it.
@@ -455,12 +484,41 @@ pub struct LetGo {
     pub at: Seq,
 }
 
-/// The owner read these versions of the work's blocks, each named by its block and the place of the entry that wrote
-/// it (design decision the-engine-keeps-what-the-owner-read).
+/// Where a request came from: the owner's page, or the command line, which the architect and the owner's assistant
+/// use. What the owner did on the page is not new to them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Channel {
+    Page,
+    CommandLine,
+}
+
+/// Why the work's item came to be followed, or ceased to be. Data only: the page says it in words.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OwnerRead {
-    pub versions: Vec<(BlockId, Seq)>,
+pub enum FollowCause {
+    /// It was added by the command line, which the architect uses.
+    Added,
+    /// Someone asked for it, from the page or the command line, and said why where they gave a reason; every unfollow.
+    Asked { why: Option<String> },
+    /// It was followed as the store was brought up to date, for a reply the owner had not read.
+    Upgraded,
+}
+
+/// The work's item came to be followed, or ceased to be (design decision an-item-is-followed-until-the-owner-says-not).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Follow {
     pub at: Seq,
+    pub followed: bool,
+    pub cause: FollowCause,
+    /// The place after which what is written is new to the owner while this entry stands, if no clear is later: none
+    /// where nothing is read, as of an item added by the command line, whose whole text is new.
+    pub baseline: Option<Seq>,
+}
+
+/// The owner cleared what was new in the work's item: all that was written up to this place is read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cleared {
+    pub at: Seq,
+    pub upto: Seq,
 }
 
 /// The work was paused, or let on again.

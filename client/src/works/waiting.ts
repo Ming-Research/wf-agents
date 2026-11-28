@@ -22,12 +22,13 @@ export const waitingCount = (summaries: Pick<Summary, 'waits'>[]): number =>
 /// work out no rule of what waits.
 export const installationWaits = (items: Pick<Items, 'waits'> | null): InstallationWait[] => items?.waits ?? [];
 
-/// How many of the cells' replies the owner has not read in a work, as the engine's one definition of it says
-/// (`Summary.repliesUnread`).
-export const repliesUnreadOf = (s: Pick<Summary, 'repliesUnread'>): number => s.repliesUnread ?? 0;
+/// How many areas are new to the owner in a work's item, as the engine's one definition of it says (`Summary.news`): each
+/// section of the card with a new version, each new reply and the item's standing count one. An item the owner does not
+/// follow has none. The name is the count's old one, of replies not read, which the areas replaced.
+export const repliesUnreadOf = (s: Pick<Summary, 'news'>): number => s.news?.length ?? 0;
 
-/// How many replies the owner has not read, over every work: the number of the bar's count in the accent.
-export const repliesUnreadCount = (summaries: Pick<Summary, 'repliesUnread'>[]): number =>
+/// How many areas are new to the owner over every work: the number of the bar's count in the accent.
+export const repliesUnreadCount = (summaries: Pick<Summary, 'news'>[]): number =>
   summaries.reduce((n, s) => n + repliesUnreadOf(s), 0);
 
 /// How many of a work's questions the owner may answer ahead, which hold it at nothing yet, as the engine counts them

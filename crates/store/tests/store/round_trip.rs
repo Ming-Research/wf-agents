@@ -120,7 +120,11 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     // A run is abandoned only as its cell is skipped, a round is stopped, or the work is cancelled: here once.
     assert!(!r.abandoned.is_empty(), "no run abandoned: {:?}", r.abandoned);
     assert_eq!(r.let_go.len(), 1);
-    assert_eq!(r.owner_reads.len(), 1, "the owner's read of the text");
+    assert_eq!(
+        (r.follows.len(), r.clears.len()),
+        (1, 1),
+        "the owner's follow and clear of the text"
+    );
     // The last pause is the reopen's: a work reopened is paused until it is let on.
     assert_eq!(
         r.pauses.iter().map(|p| p.paused).collect::<Vec<_>>(),

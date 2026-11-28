@@ -263,6 +263,7 @@ fn round_end(d: &mut Driver, roles: &Roles, branch: Branch, i: usize, came: &mut
             return;
         }
         let event = Event::Wrote {
+            channel: None,
             block,
             by: Outsider::Outside,
             content,
@@ -282,6 +283,7 @@ fn gate(d: &mut Driver, roles: &Roles, branch: &Shared, run: RunId, i: usize) ->
     if i == roles.last {
         let (block, content) = read_head(d, roles, branch.get())?;
         let wrote = Event::Wrote {
+            channel: None,
             block,
             by: Outsider::Outside,
             content: content.clone(),
@@ -620,6 +622,7 @@ fn says_something(flow: &Flow, records: &Records, block: &BlockId) -> bool {
 
 fn wrote(block: &BlockId, by: Outsider, matters: bool, value: Option<String>) -> Event {
     Event::Wrote {
+        channel: None,
         block: block.clone(),
         by,
         content: format!("{block} by {by:?}"),
@@ -1303,7 +1306,10 @@ impl Random {
             n => n,
         };
         let event = match roll {
-            0 => Some(Event::Cancelled { why: None }),
+            0 => Some(Event::Cancelled {
+                why: None,
+                channel: None,
+            }),
             1..=21 => pick(&mut d.rng, people_choices).map(|b| {
                 let values = blocks[&b].values.clone().expect("a choice");
                 let value = match self.roles.refusals.get(&b) {

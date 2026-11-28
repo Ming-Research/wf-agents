@@ -22,6 +22,7 @@ fn rebuilt(work: &Work) -> Work {
         pinged: work.pinged.clone(),
         forked: work.forked.clone(),
         pulls: work.pulls.clone(),
+        channels: work.channels.clone(),
         why_cancelled: work.why_cancelled.clone(),
         why_reopened: work.why_reopened.clone(),
         flows: work.flows.clone(),
@@ -60,7 +61,10 @@ fn a_work_rebuilt_from_its_parts_goes_on_exactly_as_the_original() {
             spent: spent(7),
         },
         wrote("request", Outsider::Person, true, None),
-        Event::Cancelled { why: None },
+        Event::Cancelled {
+            why: None,
+            channel: None,
+        },
     ];
     for event in events {
         assert_eq!(copy.on(event.clone()), w.on(event));

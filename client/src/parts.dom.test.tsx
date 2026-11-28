@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { Bar, ProjectGroup, Tabs } from './parts';
+import type { Region } from './works-api';
 import { aheadCount, aheadOf, repliesUnreadCount, repliesUnreadOf } from './works/waiting';
 
 afterEach(() => {
@@ -124,9 +125,10 @@ describe("the bar's counts beside Console", () => {
     expect(aheadOf({ now: { kind: 'cancelled' }, ahead: 1 })).toBe(0);
   });
 
-  it('counts the replies not read as a card does: those of the works the engine counts them for, however the work stands', () => {
-    expect(repliesUnreadCount([{ repliesUnread: 2 }, { repliesUnread: 1 }, {}])).toBe(3);
-    expect(repliesUnreadOf({ repliesUnread: 4 })).toBe(4);
+  it('counts the areas that are new as a card does: those of the works the engine counts them for, however the work stands', () => {
+    const areas = (n: number): Region[] => Array.from({ length: n }, (): Region => ({ kind: 'status' }));
+    expect(repliesUnreadCount([{ news: areas(2) }, { news: areas(1) }, {}])).toBe(3);
+    expect(repliesUnreadOf({ news: areas(4) })).toBe(4);
     expect(repliesUnreadOf({})).toBe(0);
   });
 });

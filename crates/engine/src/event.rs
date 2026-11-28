@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CallId, CellId, End, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
+use decide::{BlockId, CallId, CellId, Channel, End, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
 use flow::{Compiled, Kind};
 
 use work::{Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Why};
@@ -23,6 +23,8 @@ pub enum Event {
         /// Whether what the outside wrote changes the block's meaning; not read for a person's prose or a choice.
         matters: bool,
         value: Option<String>,
+        /// The channel the request that wrote it came by; none where no request did. Kept for a person's write alone.
+        channel: Option<Channel>,
     },
     /// The outside wrote a block while the round of this run was under way, as its carrier's own doing for that round,
     /// as taking main in is: the version is written and put into the round, so that the round is told of it and the
@@ -46,17 +48,31 @@ pub enum Event {
         /// The items, by their numbers, that the pause waits for ([`decide::Pause::waits_for`]).
         waits_for: Vec<u64>,
     },
-    /// The owner read these versions of the work's blocks, each named by its block and its number among the block's
-    /// versions, as the owner and the agents name a version. Anywhere a version is not one of the work's it is refused
-    /// ([`Refused::NoSuchBlockVersion`]), and nothing of it is kept. A work that has ended takes it too.
-    Read { versions: Vec<(BlockId, u64)> },
+    /// The work's item came to be followed: by the command line as it was added (`added`), or because someone asked,
+    /// who may say why. One already followed adds nothing. A work that has ended takes it too.
+    Followed { added: bool, why: Option<String> },
+    /// The work's item ceased to be followed, for this reason where one is given. One not followed adds nothing. A work
+    /// that has ended takes it too.
+    Unfollowed { why: Option<String> },
+    /// The owner cleared what was new in the work's item: all written up to this place is read. A place no entry of the
+    /// work has reached is refused ([`Refused::NoSuchPlace`]); one not later than the latest clear adds nothing. A work
+    /// that has ended takes it too.
+    Cleared { upto: Seq },
     /// The work was let on again.
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
-    Cancelled { why: Option<String> },
+    Cancelled {
+        why: Option<String>,
+        /// The channel the request came by.
+        channel: Option<Channel>,
+    },
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.
-    Reopened { why: String },
+    Reopened {
+        why: String,
+        /// The channel the request came by.
+        channel: Option<Channel>,
+    },
     /// The round of the run that was under way ended, having taken this.
     Returned { run: RunId, came: Came, spent: Spent },
     /// The round of the run that was under way failed, for this reason, having taken this: nothing came back. The
@@ -374,8 +390,8 @@ pub enum Refused {
     NoSuchVersion { question: String, version: u64 },
     /// The version of the question has no option of this number.
     NotAnOption { question: String, option: u64 },
-    /// The block has no version of this number, among the versions the work has of it.
-    NoSuchBlockVersion { block: BlockId, version: u64 },
+    /// The work has no entry at or after this place: a clear cannot reach what is not written yet.
+    NoSuchPlace { upto: u64 },
     /// The work's item is not cancelled: there is no cancel to reopen.
     NotCancelled,
     /// No cell can take the owner's words, for this reason: they go to no other.

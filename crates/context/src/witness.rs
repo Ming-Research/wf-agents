@@ -423,6 +423,7 @@ impl Node {
                     None => self.content(block),
                 };
                 self.take(Event::Wrote {
+                    channel: None,
                     block: block.as_str().into(),
                     by,
                     content,

@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use decide::{
-    Answered, Called, Finished, Held, Hurried, LetGo, Obstacle, Outsider, OwnerRead, Pause, Questioned, Records,
-    Started,
+    Answered, Called, Cleared, Finished, Follow, FollowCause, Held, Hurried, LetGo, Obstacle, Outsider, Pause,
+    Questioned, Records, Started,
 };
 
 use super::*;
@@ -152,16 +152,22 @@ fn every_kind() -> Records {
             version: Seq(8),
             at: Seq(22),
         }],
-        owner_reads: vec![OwnerRead {
-            versions: vec![("p".into(), Seq(1))],
+        follows: vec![Follow {
+            at: Seq(LAST - 2),
+            followed: true,
+            cause: FollowCause::Added,
+            baseline: None,
+        }],
+        clears: vec![Cleared {
             at: Seq(LAST - 1),
+            upto: Seq(1),
         }],
         reopens: vec![Seq(LAST)],
     }
 }
 
 /// The place of the last entry of [`every_kind`].
-const LAST: u64 = 26;
+const LAST: u64 = 27;
 
 /// The place of every entry of the records, with the list that holds it.
 fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
@@ -186,7 +192,8 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .chain(of("cancels", &r.cancels, |at| *at))
         .chain(of("reopens", &r.reopens, |at| *at))
         .chain(of("releases", &r.releases, |at| *at))
-        .chain(of("owner_reads", &r.owner_reads, |e| e.at))
+        .chain(of("follows", &r.follows, |e| e.at))
+        .chain(of("clears", &r.clears, |e| e.at))
         .collect()
 }
 

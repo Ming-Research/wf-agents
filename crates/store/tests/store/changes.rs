@@ -83,6 +83,7 @@ fn changes_made_together_are_kept_with_the_works_they_grew_or_none_of_them() {
     let mut d = Driver::new();
     d.on(Event::Cancelled {
         why: Some("joined into item 2".into()),
+        channel: None,
     });
     // A change onto an item the store does not have refuses all of it: the change before it and the work's cancel too.
     let changes = [
@@ -134,11 +135,16 @@ fn a_cancel_and_a_reopen_keep_their_reasons_and_a_work_is_cancelled_and_reopened
     let mut d = Driver::new();
     d.on(Event::Cancelled {
         why: Some("joined into item 4".into()),
+        channel: None,
     });
     d.on(Event::Reopened {
         why: "item 4 was too big".into(),
+        channel: None,
     });
-    d.on(Event::Cancelled { why: None });
+    d.on(Event::Cancelled {
+        why: None,
+        channel: None,
+    });
     store.save(work, &d.work).expect("the work is saved");
     let loaded = db.open().load(work).expect("the work loads");
     assert_eq!(loaded.records.cancels.len(), 2);

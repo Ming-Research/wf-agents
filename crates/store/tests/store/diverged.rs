@@ -95,9 +95,22 @@ fn changes() -> Vec<Change> {
             ("let_go", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.owner_reads[0];
-            e.versions.push(("elsewhere".into(), Seq(1)));
-            ("owner_read", Entry::At(e.at))
+            let e = &mut w.records.follows[0];
+            e.followed = !e.followed;
+            ("follows", Entry::At(e.at))
+        },
+        |w| {
+            let e = &mut w.records.clears[0];
+            e.upto = Seq(e.upto.0 + 1);
+            ("clears", Entry::At(e.at))
+        },
+        |w| {
+            let (at, channel) = w.channels.iter_mut().next().expect("a channel");
+            *channel = match channel {
+                Channel::Page => Channel::CommandLine,
+                Channel::CommandLine => Channel::Page,
+            };
+            ("channels", Entry::At(*at))
         },
         |w| {
             let e = &mut w.records.pauses[0];
@@ -204,7 +217,9 @@ fn removals() -> Vec<Change> {
         },
         |w| ("answers", Entry::At(w.records.answers.pop().expect("an answer").at)),
         |w| ("let_go", Entry::At(w.records.let_go.pop().expect("a let-go").at)),
-        |w| ("owner_read", Entry::At(w.records.owner_reads.pop().expect("a read").at)),
+        |w| ("follows", Entry::At(w.records.follows.pop().expect("a follow").at)),
+        |w| ("clears", Entry::At(w.records.clears.pop().expect("a clear").at)),
+        |w| ("channels", Entry::At(w.channels.pop_last().expect("a channel").0)),
         |w| ("pauses", Entry::At(w.records.pauses.pop().expect("a pause").at)),
         |w| ("cancelled", Entry::At(w.records.cancels.pop().expect("cancelled"))),
         |w| ("released", Entry::At(w.records.releases.pop().expect("released"))),

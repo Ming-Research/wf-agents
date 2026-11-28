@@ -336,7 +336,13 @@ fn a_call_withdrawn_with_its_work_is_neither_judged_nor_part_of_its_tool_s_histo
     // The third work's item is cancelled while its call waits for its result: the call is withdrawn, and is not
     // judged however long the withdrawal takes, nor once it has its result.
     let (cancelled, withdrawn) = call(&mut h, None);
-    h.on(cancelled, Event::Cancelled { why: None });
+    h.on(
+        cancelled,
+        Event::Cancelled {
+            why: None,
+            channel: None,
+        },
+    );
     assert!(
         (h.d().pending().iter()).any(|todo| matches!(todo.effect, Effect::Withdraw { call } if call == withdrawn)),
         "the call is withdrawn"

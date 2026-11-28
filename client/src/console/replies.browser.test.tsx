@@ -1,8 +1,7 @@
-// The replies of the cells the owner has not read, in a real browser (Chromium), where layout and the page's visibility
-// are the browser's own: m and M walk the items by the replies not read and bring one into view of the item's window; a
-// reply that has stood in full view of the window for a moment while the page is seen is read and told to the engine,
-// one that is not in view, or while the page is hidden, is not, and a reply taller than the window is read once the owner
-// has read to its end.
+// The replies of the cells that are new to the owner, in a real browser (Chromium), where layout and the page's
+// visibility are the browser's own: m and M walk the items by the replies not cleared and bring one into view of the
+// item's window; a reply stays new however long it stands in full view of the window, and clearing the item is what
+// reads it, told to the engine as a clear up to the place the page saw.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -13,10 +12,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { outlineOf } from '../testing';
 import type { Block, Flow } from '../api';
-import type { Act, Changed } from '../works-api';
+import type { Act, Changed, Region } from '../works-api';
 import { FLOW, fixtureSource } from './fixtures';
 import { ConsolePage } from './index';
-import { READ_AFTER_MS } from './ItemWindow';
 import type { Source } from './source';
 
 /// The research's own words, which the engine's source of the owner's words writes and the research writes too.
@@ -41,8 +39,11 @@ const REPLIES: Record<number, number> = { 1: 2, 7: 1 };
 const LONG = Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1} of a reply that is longer than the window.`).join('\n\n');
 const CONTENT = (number: number): string => (number === 1 ? 'Please check the plan.' : number === 2 ? 'A short reply.' : LONG);
 
-/// The made-up items with replies of the research's cell, which the owner reads one at a time: what they have read is
-/// kept, the counts of the items follow it, and each act of reading is kept for the test to see.
+/// The place the page saw, which the made-up work says as its latest.
+const SEEN = 99;
+
+/// The made-up items with replies of the research's cell, which the owner clears one item at a time: what they have
+/// cleared is kept, the news of the items follows it, and each act of clearing is kept for the test to see.
 function repliesSource(): { source: Source; acts: [number, Act][] } {
   const base = fixtureSource();
   const read = new Set<string>();
@@ -80,7 +81,14 @@ function repliesSource(): { source: Source; acts: [number, Act][] } {
           ...items,
           items: items.items.map((i) => ({
             ...i,
-            work: { ...i.work, repliesUnread: versionsOf(i.work.number).filter((v) => v.reply && !v.read).length },
+            work: {
+              ...i.work,
+              followed: true,
+              seen: SEEN,
+              news: versionsOf(i.work.number)
+                .filter((v) => v.reply && !v.read)
+                .map((v): Region => ({ kind: 'reply', block: 'research_words', at: v.at })),
+            },
           })),
         };
       },
@@ -99,9 +107,9 @@ function repliesSource(): { source: Source; acts: [number, Act][] } {
     },
     loadVersion: (_work, block, number) => Promise.resolve({ block, number, content: CONTENT(number) }),
     act: (work, what) => {
-      if (what.kind !== 'read') return base.act(work, what);
+      if (what.kind !== 'clear') return base.act(work, what);
       acts.push([work, what]);
-      for (const v of what.versions) read.add(`${work}/${v.version}`);
+      for (const v of versionsOf(work)) read.add(`${work}/${v.number}`);
       told(work);
       return Promise.resolve(null);
     },
@@ -113,10 +121,6 @@ describe('the replies the owner has not read, in the console', () => {
   let container: HTMLDivElement;
   let unmount: () => void;
   let acts: [number, Act][];
-  const hidden = (is: boolean) => {
-    Object.defineProperty(document, 'visibilityState', { value: is ? 'hidden' : 'visible', configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  };
   beforeEach(() => {
     localStorage.clear();
     window.location.hash = '';
@@ -135,7 +139,6 @@ describe('the replies the owner has not read, in the console', () => {
     container.remove();
     localStorage.clear();
     window.location.hash = '';
-    delete (document as { visibilityState?: unknown }).visibilityState;
   });
 
   const key = (k: string) =>
@@ -151,46 +154,33 @@ describe('the replies the owner has not read, in the console', () => {
   const drawn = () =>
     expect.poll(() => (window as { consoleScene?: { stats: { items: number } } }).consoleScene?.stats.items ?? 0).toBeGreaterThan(0);
   const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-  /// Each wait where a reply is to stay unread lasts the moment a reply must stand in view and a little over: shorter, the
-  /// reply would not have been read yet if it were going to be, and no check of staying unread could fail.
-  const moment = () => sleep(READ_AFTER_MS + 200);
-  /// How long a reply seen again must stay unread: half of the second it must stand in view, fixed here whatever
-  /// `READ_AFTER_MS` is, so that a delay made shorter, or lost, is found.
-  const NOT_YET_MS = 500;
+  /// How long a reply stands in full view with the page seen: longer than the second a reply once had to, so that a reply
+  /// read by its being in view, as it was, is found.
+  const LONG_IN_VIEW_MS = 1500;
 
-  it('reads a reply that has stood in view for a moment while the page is seen, and none out of view or while it is hidden, a long one once its end is read to', async () => {
+  it('does not read a reply for its standing in view, however long, and reads every reply of an item once it is cleared, told as a clear up to the place the page saw', async () => {
     await drawn();
-    hidden(true);
-    // m goes to the first item with replies not read and brings its first into view; the page being hidden, none is read.
+    // m goes to the first item with replies new and brings its first into view.
     key('m');
     await expect.poll(inAddress).toBe(1);
     await expect.poll(() => replies().length).toBe(2);
-    await expect.poll(() => strip()).toBe('2 replies you have not read');
-    await moment();
+    await expect.poll(() => strip()).toBe('Changed since you last read it · 2 replies you have not read');
+    // The page being seen, and the first reply short enough to stand whole in the window, it stays new for as long as it
+    // is in view, and nothing is told to the engine; the second is longer than the window, with its end out of view.
+    await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
     expect(acts).toEqual([]);
-    // Seen again, the moment begins then, not before: half a second on, the first is still unread. It is read once the
-    // moment is over; the second, longer than the window, of which only the top is in view, is not.
-    hidden(false);
-    await sleep(NOT_YET_MS);
-    expect(unread()).toHaveLength(2);
-    expect(acts).toEqual([]);
-    await expect.poll(() => unread().length, { timeout: 10_000 }).toBe(1);
-    expect(acts).toEqual([[expect.any(Number), { kind: 'read', versions: [{ block: 'research_words', version: 2 }] }]]);
-    expect(strip()).toBe('1 reply you have not read');
-    // m brings the long one to the top of the window; with its end out of view, it stays unread.
+    // Brought into view whole and read to its end, it is still new.
     key('m');
-    await expect.poll(() => Math.abs(below(unread()[0]))).toBeLessThan(4);
-    await moment();
-    expect(unread()).toHaveLength(1);
-    expect(acts).toHaveLength(1);
-    // Read to its end, it is read.
+    await expect.poll(() => Math.abs(below(unread()[1]))).toBeLessThan(4);
     (pane() as HTMLElement).scrollTop = (pane() as HTMLElement).scrollHeight;
+    await sleep(LONG_IN_VIEW_MS);
+    expect(unread()).toHaveLength(2);
+    expect(acts).toEqual([]);
+    // Cleared with r, both are read and the strip is gone, and the engine is told one clear up to what the page saw.
+    key('r');
     await expect.poll(() => unread().length, { timeout: 10_000 }).toBe(0);
-    expect(acts.map(([, a]) => a)).toEqual([
-      { kind: 'read', versions: [{ block: 'research_words', version: 2 }] },
-      { kind: 'read', versions: [{ block: 'research_words', version: 3 }] },
-    ]);
+    expect(acts).toEqual([[expect.any(Number), { kind: 'clear', upto: SEEN }]]);
     expect(strip()).toBeNull();
     // With nothing left in this item, m goes on to the next item that has a reply not read.
     key('m');

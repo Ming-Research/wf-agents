@@ -420,14 +420,19 @@ pub struct Summary {
     /// ([`QuestionPage::ahead`]). A question that holds it counts in `waits` alone.
     #[serde(default)]
     pub ahead: usize,
-    /// Whether the item is new to the owner, or has changed since they read it, as the one definition of what the owner
-    /// has not read says ([`driver::unread`]): the card's left line and the item window's new and changed marks read it.
+    /// Whether the owner follows the item. Only a followed item has news: the card's count, the bar's and the places `m`
+    /// goes to read them.
     #[serde(default)]
-    pub fresh: Fresh,
-    /// How many of the cells' replies the owner has not read, as the same definition says: the card's count, the bar's
-    /// and the places `m` goes to read it.
+    pub followed: bool,
+    /// What is new to the owner in the item, by area, as the one definition of it says ([`driver::unread`]): each section
+    /// of its card with a new version, each new reply of a cell, and one for its standing. Empty for an item that is not
+    /// followed.
     #[serde(default)]
-    pub replies_unread: u32,
+    pub news: Vec<Region>,
+    /// The latest place the work has: the owner clears what is new up to it, and what is written after they looked stays
+    /// new.
+    #[serde(default)]
+    pub seen: u64,
     /// The level its rounds run at, by the rule that gives a round its level ([`Levels::of_round`]): its item's, or
     /// the default where its item has none; none where that rule refuses it, the item's level being none an item may
     /// be at.
@@ -520,25 +525,29 @@ pub struct DiffPage {
     pub cut: Option<u64>,
 }
 
-/// Whether an item is new to the owner, or has changed since they read it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Fresh {
-    /// Nothing a cell wrote for its card is unread.
-    #[default]
-    None,
-    /// A cell wrote what the card shows, and the owner has read none of it.
-    New,
-    /// The owner has read some of what the card shows, and a cell wrote a later version they have not.
-    Changed,
+/// One area of what is new to the owner in an item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Region {
+    /// A section of the item's card, by its block, that has a new version.
+    Section { block: String },
+    /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
+    Reply { block: String, at: u64 },
+    /// The item's standing changed: it was opened, done, cancelled, reopened or merged.
+    Status {},
 }
 
-impl Fresh {
-    pub(crate) fn of(fresh: driver::unread::Fresh) -> Fresh {
-        match fresh {
-            driver::unread::Fresh::None => Fresh::None,
-            driver::unread::Fresh::New => Fresh::New,
-            driver::unread::Fresh::Changed => Fresh::Changed,
+impl Region {
+    pub(crate) fn of(region: &driver::unread::Region) -> Region {
+        match region {
+            driver::unread::Region::Section { block } => Region::Section {
+                block: block.to_string(),
+            },
+            driver::unread::Region::Reply { block, version } => Region::Reply {
+                block: block.to_string(),
+                at: version.0,
+            },
+            driver::unread::Region::Status => Region::Status {},
         }
     }
 }
@@ -1257,7 +1266,8 @@ pub struct Version {
     /// Whether it is a cell's reply to the owner, as the one definition of a reply says ([`driver::unread::replies`]).
     #[serde(default)]
     pub reply: bool,
-    /// Whether the owner has read it.
+    /// Whether it is no news to the owner: it holds nothing, the item is not followed, it stands at or before what the
+    /// owner cleared, or it is not another's doing (what the owner's own page wrote, and what the outside wrote).
     #[serde(default)]
     pub read: bool,
 }
@@ -2092,17 +2102,20 @@ pub enum Act {
     /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's
     /// page shows (`speaking`), and which the act answers with ([`Said`]).
     Say { to: SpokenTo, words: String },
-    /// Says the owner read these versions of the work's blocks, each by its block and its number among the block's
-    /// versions, as the work's page names them. A version the work has not is refused and none is kept.
-    Read { versions: Vec<ReadVersion> },
-}
-
-/// A version of a block of the work, by the block and its number among the block's versions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReadVersion {
-    pub block: String,
-    pub version: u64,
+    /// Follows the work's item, saying why where a reason is given: what is written to it from now on is new to the
+    /// owner. An item followed already is left as it is.
+    Follow {
+        #[serde(default)]
+        why: Option<String>,
+    },
+    /// Stops following the work's item, saying why where a reason is given.
+    Unfollow {
+        #[serde(default)]
+        why: Option<String>,
+    },
+    /// Clears what is new in the work's item: all that was written up to this place, which the summary's `seen` says,
+    /// is read. A place the work has not reached is refused.
+    Clear { upto: u64 },
 }
 
 /// A fork of a round's session asked by whoever plans the work (design document `testing`, 27): the round, the run's
@@ -2496,7 +2509,11 @@ impl Summary {
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let beside = spent_beside_rounds(work, &|_| true)?;
-        let unread = driver::unread::of_work(&kept);
+        let end = match &view.decision {
+            Decision::Ended(end) => Some(*end),
+            _ => None,
+        };
+        let news = driver::unread::of_work(&kept, end);
         Ok(Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,
@@ -2506,8 +2523,9 @@ impl Summary {
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             waits,
             ahead,
-            fresh: Fresh::of(unread.fresh),
-            replies_unread: unread.replies_unread,
+            followed: news.followed,
+            news: news.regions.iter().map(Region::of).collect(),
+            seen: news.seen.0,
             now,
             cells,
             spent: (runs.iter().fold(Spent::default(), |sum, run| sum.with(run.spent)))
@@ -2558,8 +2576,9 @@ impl Summary {
             sent_back: 0,
             waits,
             ahead: 0,
-            fresh: Fresh::None,
-            replies_unread: 0,
+            followed: false,
+            news: Vec::new(),
+            seen: 0,
             level,
             cell_level,
             raise,
@@ -3300,23 +3319,24 @@ impl WorkPage {
         let work = kept.work;
         let records = &work.records;
         let replies = driver::unread::replies_of(&kept);
-        let read = driver::unread::read(records);
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
             let versions = (versions.iter())
                 .map(|version| {
+                    let by = writer_of(kept, block, version)?;
                     Ok(Version {
                         at: version.at.0,
                         number: numbered(records, block, version.at)?,
                         time: time(work, version.at)?,
-                        by: writer_of(kept, block, version)?,
+                        read: version.empty
+                            || !driver::unread::is_new(work, version.at, matches!(by, Writer::Run { .. })),
+                        by,
                         meaning: (version.meaning).map(|m| numbered(records, block, m)).transpose()?,
                         value: version.value.clone(),
                         said_to: said_to(work, block, version.at),
                         chars: chars(work, block, version.at)?,
                         empty: version.empty,
                         reply: replies.contains(&(block.clone(), version.at)),
-                        read: read.contains(&(block.clone(), version.at)),
                     })
                 })
                 .collect::<Result<_, Broken>>()?;
@@ -3611,9 +3631,9 @@ impl Act {
                 option,
             },
             Act::Say { to, words } => service::Act::Say { to: to.taken(), words },
-            Act::Read { versions } => service::Act::Read {
-                versions: (versions.into_iter()).map(|v| (BlockId(v.block), v.version)).collect(),
-            },
+            Act::Follow { why } => service::Act::Follow { why },
+            Act::Unfollow { why } => service::Act::Unfollow { why },
+            Act::Clear { upto } => service::Act::Clear { upto },
         }
     }
 }
@@ -5176,6 +5196,7 @@ pub(crate) mod tests {
         let flow = flow();
         let mut work = Work::default();
         let wrote = Event::Wrote {
+            channel: None,
             block: "request".into(),
             by: Outsider::Person,
             content: "Greet.".to_string(),
@@ -5260,6 +5281,7 @@ pub(crate) mod tests {
         let flow = flow_with("");
         let mut work = Work::default();
         let wrote = Event::Wrote {
+            channel: None,
             block: "request".into(),
             by: Outsider::Person,
             content: "Greet.".to_string(),
@@ -5330,6 +5352,7 @@ pub(crate) mod tests {
         let flow = flow_with("takes_turn = true\n");
         let mut work = Work::default();
         let wrote = Event::Wrote {
+            channel: None,
             block: "request".into(),
             by: Outsider::Person,
             content: "Greet.".to_string(),

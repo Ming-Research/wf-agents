@@ -99,7 +99,13 @@ fn a_run_whose_round_failed_goes_on_once_let_on_and_what_the_owner_wrote_meanwhi
 #[test]
 fn a_round_that_fails_after_its_work_was_cancelled_ends_and_pauses_nothing() {
     let (mut w, write, _) = W::requested();
-    assert_eq!(w.on(Event::Cancelled { why: None }), vec![Effect::Stop { run: write }]);
+    assert_eq!(
+        w.on(Event::Cancelled {
+            why: None,
+            channel: None
+        }),
+        vec![Effect::Stop { run: write }]
+    );
     let release = vec![Effect::Release { end: End::Cancelled }];
     assert_eq!(w.on(failed(write)), release);
     assert!(!decide::paused(&w.work.records));
@@ -200,7 +206,13 @@ fn a_return_that_asks_for_a_person_hands_nothing_in_and_keeps_what_the_round_too
 #[test]
 fn a_return_that_asks_for_a_person_after_its_work_was_cancelled_ends_and_pauses_nothing_as_a_failure_does() {
     let (mut w, write, _) = W::requested();
-    assert_eq!(w.on(Event::Cancelled { why: None }), vec![Effect::Stop { run: write }]);
+    assert_eq!(
+        w.on(Event::Cancelled {
+            why: None,
+            channel: None
+        }),
+        vec![Effect::Stop { run: write }]
+    );
     let release = vec![Effect::Release { end: End::Cancelled }];
     assert_eq!(
         w.returns_spending(write, asking_for_a_person_and_handing_in(), spent(1)),

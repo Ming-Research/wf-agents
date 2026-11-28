@@ -10,6 +10,7 @@ mod ending;
 mod events;
 mod failing;
 mod failing_kinds;
+mod following;
 mod given;
 mod held;
 mod held_two;
@@ -20,7 +21,6 @@ mod paused_answers;
 mod pausing;
 mod pending;
 mod questions;
-mod reading;
 mod rebuilt;
 mod refused;
 mod room;
@@ -253,6 +253,7 @@ fn spent(n: u64) -> Spent {
 /// A write by a person or the outside, its content saying what was written.
 fn wrote(block: &str, by: Outsider, matters: bool, value: Option<&str>) -> Event {
     Event::Wrote {
+        channel: None,
         block: block.into(),
         by,
         content: format!("{block}, as written by {by:?}"),

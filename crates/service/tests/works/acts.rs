@@ -78,7 +78,11 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
         waits_for: Vec::new(),
     };
     let (reply, mut answer) = oneshot::channel();
-    trial.take(Message::Add { item, reply });
+    trial.take(Message::Add {
+        item,
+        channel: None,
+        reply,
+    });
     assert_eq!(
         answer.try_recv().unwrap(),
         Err(Refusal::Failed(Failed::NoSuchFlow("other".to_string())))

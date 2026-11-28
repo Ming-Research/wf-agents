@@ -27,6 +27,14 @@ hands in no return: what the agents' general rules say of waiting within a round
 and waiting for the engine with `wf-agents wait` is its work. It works the items with the engine's commands:
 `wf-agents help` says every one of them and how it is used.
 
+The items the architect adds with `wf-agents add` are followed for the owner on their own: what is written to them after
+that is new to the owner, counted by area, until the owner clears it, and the Console shows the followed items, ended
+ones too. The architect follows another item the owner should look at with `wf-agents follow`, and unfollows with
+`wf-agents unfollow` only an item it followed itself that the owner has no more use for; an item the owner follows is
+the owner's to unfollow, and the architect never does it to tidy up. `wf-agents list --followed` says which items are
+followed and how much is new in each, and `wf-agents show` says it of one. Clearing what is new is the owner's, and the
+architect does not do it.
+
 The architect talks with the owner about one matter at a time. The architect raises the next matter only after the
 owner has settled the current one. While the current matter is open, the architect brings up nothing else: no news and
 no choice. Anything that happens in the meantime, the architect either handles alone, where the rules allow, or adds to
