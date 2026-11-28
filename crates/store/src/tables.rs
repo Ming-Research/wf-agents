@@ -7,13 +7,13 @@ use decide::{
     Abandoned, Answered, BlockId, CallId, Called, CellId, Cleared, Done, Finished, Follow, FollowCause, Held, Hurried,
     LetGo, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
     Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn,
-    Session, Spent, Time, Timed, Work,
+    Session, Spent, Talked, Time, Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber};
@@ -297,6 +297,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 "added" => FollowCause::Added,
                 "asked" => FollowCause::Asked { why },
                 "upgraded" => FollowCause::Upgraded,
+                "talked" => FollowCause::Talked,
                 other => {
                     return Err(Fault::Value {
                         table: "follows",
@@ -739,6 +740,31 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    // The messages of the talk of the work's item, which are entries of the work's.
+    let talked = rows(
+        db,
+        "SELECT t.place, t.n, t.who, t.after, t.text FROM item_talk t JOIN works w ON w.item = t.item \
+         WHERE w.number = ?1 ORDER BY t.n",
+        w,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                row.get::<_, u64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, u64>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        },
+    )?;
+    for (at, n, who, after, text) in talked {
+        out.talked.push(Talked {
+            at,
+            n,
+            who: crate::talks::who_of(&who)?,
+            after,
+            text,
+        });
+    }
     // In the order they were kept, which their numbers keep.
     out.observed = rows(
         db,
@@ -829,6 +855,28 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     })?;
     let on_flow = grown("on_flow", &held.flows, &given.flows, |f| Entry::At(f.at))?;
     let kept_time = grown("kept_time", &held.kept_time, &given.kept_time, |k| Entry::At(k.at))?;
+    let talked = grown("item_talk", &held.talked, &given.talked, |t| Entry::At(t.at))?;
+    // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
+    // work's item.
+    let talked: Vec<(&Talked, Time)> = (talked.iter())
+        .map(|t| {
+            given.time_of(t.at).map(|said| (t, said)).ok_or_else(|| Fault::Value {
+                table: "item_talk",
+                message: format!(
+                    "message {} is at place {}, which no thing that happened holds",
+                    t.n, t.at.0
+                ),
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let item: Option<u64> = match talked.is_empty() {
+        true => None,
+        false => Some(
+            db.query_row("SELECT item FROM works WHERE number = ?1", [w], |row| row.get(0))
+                .optional()?
+                .ok_or(Fault::NoSuchWork(work))?,
+        ),
+    };
 
     // Each table after those its rows name.
     for s in started {
@@ -957,6 +1005,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             FollowCause::Added => ("added", None),
             FollowCause::Asked { why } => ("asked", why.as_deref()),
             FollowCause::Upgraded => ("upgraded", None),
+            FollowCause::Talked => ("talked", None),
         };
         db.execute(
             "INSERT INTO follows (work, at, followed, cause, why, baseline) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1222,6 +1271,14 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 k.separated
             ],
         )?;
+    }
+    if let Some(item) = item {
+        for (t, said) in talked {
+            db.execute(
+                "INSERT INTO item_talk (item, n, at, who, after, text, place) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![item, t.n, said.0, crate::talks::kept(t.who), t.after, t.text, t.at.0],
+            )?;
+        }
     }
     for m in moments {
         db.execute(
@@ -1508,6 +1565,58 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
         )?;
     }
     db.execute_batch("DROP TABLE owner_read_before_41;")?;
+    Ok(())
+}
+
+/// The step of migration 42: carries each message of the talks kept before into the table that gives it a place,
+/// `item_talk_placed`, and puts that table in the place of the one kept before. The messages of an item are placed
+/// after the latest entry of its work, over the tables of version 41 that hold a place, one after another in the order
+/// of their numbers. A message of an item that has no work is no entry of any work, and is refused: an item is added
+/// with its work.
+pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
+    let mut query = db.prepare(
+        "SELECT t.item, (SELECT w.number FROM works w WHERE w.item = t.item) FROM item_talk t \
+         GROUP BY t.item ORDER BY t.item",
+    )?;
+    let items: Vec<(i64, Option<i64>)> = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    drop(query);
+    for (item, work) in items {
+        let Some(work) = work else {
+            return Err(Fault::Value {
+                table: "item_talk",
+                message: format!("item {item} has a talk and no work to place its messages in"),
+            });
+        };
+        let latest: Option<i64> = db.query_row(
+            "SELECT max(at) FROM (\
+             SELECT at FROM on_flow WHERE work = ?1 UNION ALL SELECT at FROM kept_time WHERE work = ?1 UNION ALL \
+             SELECT at FROM started WHERE work = ?1 UNION ALL SELECT at FROM rounds WHERE work = ?1 UNION ALL \
+             SELECT at FROM returned WHERE work = ?1 UNION ALL SELECT at FROM called WHERE work = ?1 UNION ALL \
+             SELECT at FROM done WHERE work = ?1 UNION ALL SELECT at FROM held WHERE work = ?1 UNION ALL \
+             SELECT at FROM finished WHERE work = ?1 UNION ALL SELECT at FROM abandoned WHERE work = ?1 UNION ALL \
+             SELECT at FROM put_in WHERE work = ?1 UNION ALL SELECT at FROM hurried WHERE work = ?1 UNION ALL \
+             SELECT at FROM written WHERE work = ?1 UNION ALL SELECT at FROM questions WHERE work = ?1 UNION ALL \
+             SELECT at FROM answers WHERE work = ?1 UNION ALL SELECT at FROM let_go WHERE work = ?1 UNION ALL \
+             SELECT at FROM pauses WHERE work = ?1 UNION ALL SELECT at FROM cancelled WHERE work = ?1 UNION ALL \
+             SELECT at FROM reopened WHERE work = ?1 UNION ALL SELECT at FROM released WHERE work = ?1 UNION ALL \
+             SELECT at FROM filled WHERE work = ?1 UNION ALL SELECT at FROM sessions WHERE work = ?1 UNION ALL \
+             SELECT at FROM ran WHERE work = ?1 UNION ALL SELECT at FROM measured WHERE work = ?1 UNION ALL \
+             SELECT at FROM left_behind WHERE work = ?1 UNION ALL SELECT at FROM pinged WHERE work = ?1 UNION ALL \
+             SELECT at FROM forked WHERE work = ?1 UNION ALL SELECT at FROM pulls WHERE work = ?1 UNION ALL \
+             SELECT at FROM timed WHERE work = ?1 UNION ALL SELECT at FROM short_of_time WHERE work = ?1 UNION ALL \
+             SELECT at FROM follows WHERE work = ?1 UNION ALL SELECT at FROM clears WHERE work = ?1)",
+            [work],
+            |row| row.get(0),
+        )?;
+        db.execute(
+            "INSERT INTO item_talk_placed (item, n, at, who, after, text, place) \
+             SELECT item, n, at, who, after, text, ?2 + row_number() OVER (ORDER BY n) FROM item_talk WHERE item = ?1",
+            params![item, latest.unwrap_or(0)],
+        )?;
+    }
+    db.execute_batch("DROP TABLE item_talk; ALTER TABLE item_talk_placed RENAME TO item_talk;")?;
     Ok(())
 }
 

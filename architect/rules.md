@@ -28,15 +28,17 @@ and waiting for the engine with `wf-agents wait` is its work. It works the items
 `wf-agents help` says every one of them and how it is used.
 
 The items the architect adds with `wf-agents add` are followed for the owner on their own: what is written to them after
-that is new to the owner, counted by area (a section of the card with a new version, a reply of a cell), until the owner
-clears it. The architect follows another item the owner should look at with `wf-agents follow`, and never unfollows:
+that is new to the owner, counted by area (a section of the card with a new version, a reply of a cell, a message of the
+architect in its talk), until the owner clears it. The architect follows another item the owner should look at with
+`wf-agents follow`, and never unfollows:
 unfollowing is the owner's alone, though the engine would not refuse it. `wf-agents list --followed` says which items
 are followed, ended ones too, and how much is new in each, and `wf-agents show` says it of one. Clearing what is new is
 the owner's, and the architect does not do it.
 
 Each item has a talk between the owner and the architect, kept by the engine, that no agent is given: the owner asks
 about an item there and goes on to the next, and the architect answers there. A session starts by reading
-`wf-agents talks`, which lists the items that have a talk, those whose owner's words are unanswered first; the architect
+`wf-agents talks`, which lists the items the owner follows that have a talk, those whose owner's words are unanswered
+first; the architect
 answers each of those, reading the talk first (`wf-agents talk`) and saying the answer as having read up to the latest
 message it read (`wf-agents talk-say`), so that what the owner said in the meantime stays unanswered.
 

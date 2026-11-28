@@ -384,11 +384,12 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// The items that have a talk between the owner and the architect, the items whose owner's words the architect has
-    /// not answered first, the one that waited longest first, then the others, the newest talk first. Each is a line
-    /// with the item, its title, how many messages its talk holds, who spoke last and when, and what is unanswered; the
-    /// architect's first step in a session is to read it and answer what the owner said. At most twenty are given; the
-    /// line after them says how many more there are and the command that gives them.
+    /// The items the owner follows that have a talk between the owner and the architect, the items whose owner's words
+    /// the architect has not answered first, the one that waited longest first, then the others, the newest talk first;
+    /// an item that is not followed is left out. Each is a line with the item, its title, how many messages its talk
+    /// holds, who spoke last and when, and what is unanswered; the architect's first step in a session is to read it and
+    /// answer what the owner said. At most twenty are given; the line after them says how many more there are and the
+    /// command that gives them.
     Talks {
         /// The number in the list to give from, the first being one; the first where none is given.
         #[arg(long, value_name = "NUMBER")]
@@ -420,7 +421,7 @@ enum Command {
     /// message says it read, up to the message numbered `--after`, which is the latest the architect has read with
     /// `wf-agents talk`; a message the owner said after that stays unanswered, as `wf-agents talks` and `wf-agents wait`
     /// say. The talk is the owner's and the architect's alone: no agent is given it and no cell reads it. Its message
-    /// has the next number.
+    /// has the next number, and is new to the owner where the owner follows the item.
     TalkSay {
         item: u64,
         /// The number of the latest message of the talk the architect has read, none (0) where it has read none.

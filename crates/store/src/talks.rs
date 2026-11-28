@@ -8,56 +8,44 @@
 //! unanswered is worked out of the messages alone, so that no message is taken for answered that its answerer had not
 //! read (principle `nothing-passes-for-normal`).
 //!
-//! The rows are only added to (decision `tables-only-added-to`) and are read and added to through a connection of
-//! their own beside the engine's turn, as the observations are. A connection is opened for each call, on a file the
-//! store has opened already, so the schema is at its version; it waits for a lock another connection holds rather than
-//! failing.
+//! Each message is an entry of the item's work, at a place of its own in the order of what happened to it (crate
+//! `work`, module `talk`): the engine's loop adds it as it adds every entry, and the store keeps it with the work
+//! ([`crate::Storage::save`]). The rows are only added to (decision `tables-only-added-to`), and are read here through a
+//! connection of their own beside the engine's turn, as the observations are. A connection is opened for each call, on
+//! a file the store has opened already, so the schema is at its version; it waits for a lock another connection holds
+//! rather than failing.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use work::Time;
+
+pub use work::talk::Who;
 
 use crate::{Fault, ItemNumber, SCHEMA_VERSION};
 
-/// How long a write waits for a lock another connection holds.
+/// How long a read waits for a lock another connection holds.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// Who says something in a talk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Who {
-    Owner,
-    Architect,
+/// How the table writes who said a message.
+pub(crate) fn kept(who: Who) -> &'static str {
+    match who {
+        Who::Owner => "Owner",
+        Who::Architect => "Architect",
+    }
 }
 
-impl Who {
-    /// The one the other side of the talk is.
-    pub fn other(self) -> Who {
-        match self {
-            Who::Owner => Who::Architect,
-            Who::Architect => Who::Owner,
-        }
-    }
-
-    /// How the table writes it.
-    fn kept(self) -> &'static str {
-        match self {
-            Who::Owner => "Owner",
-            Who::Architect => "Architect",
-        }
-    }
-
-    fn of(kept: &str) -> Result<Who, Fault> {
-        match kept {
-            "Owner" => Ok(Who::Owner),
-            "Architect" => Ok(Who::Architect),
-            other => Err(Fault::Value {
-                table: "item_talk",
-                message: format!("{other:?} is neither the owner nor the architect"),
-            }),
-        }
+/// Who said a message, as the table writes it.
+pub(crate) fn who_of(kept: &str) -> Result<Who, Fault> {
+    match kept {
+        "Owner" => Ok(Who::Owner),
+        "Architect" => Ok(Who::Architect),
+        other => Err(Fault::Value {
+            table: "item_talk",
+            message: format!("{other:?} is neither the owner nor the architect"),
+        }),
     }
 }
 
@@ -117,18 +105,7 @@ pub struct Talk {
     pub messages: Vec<Message>,
 }
 
-/// Why a message is refused.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TalkRefusal {
-    /// There is no item of this number.
-    NoSuchItem(ItemNumber),
-    /// The message says nothing.
-    Blank,
-    /// The message says it was said after reading further into the talk than the talk goes.
-    ReadTooFar { after: u64, latest: u64 },
-}
-
-/// The talks of the installation's items, read and added to through connections of their own to the store's file.
+/// The talks of the installation's items, read through connections of their own to the store's file.
 #[derive(Clone, Debug)]
 pub struct Talks {
     path: PathBuf,
@@ -190,10 +167,7 @@ fn rows(db: &Connection) -> Result<BTreeMap<u64, Vec<Row>>, Fault> {
     })?;
     for row in rows {
         let (item, n, at, who, after) = row?;
-        found
-            .entry(item)
-            .or_default()
-            .push((n, Time(at), Who::of(&who)?, after));
+        found.entry(item).or_default().push((n, Time(at), who_of(&who)?, after));
     }
     Ok(found)
 }
@@ -279,7 +253,7 @@ impl Talks {
         let mut said = Vec::new();
         for row in kept {
             let (n, at, who, after, text) = row?;
-            said.push(((n, Time(at), Who::of(&who)?, after), text));
+            said.push(((n, Time(at), who_of(&who)?, after), text));
         }
         let rows: Vec<Row> = said.iter().map(|(row, _)| *row).collect();
         let (owner, architect) = (covered(&rows, Who::Owner), covered(&rows, Who::Architect));
@@ -306,51 +280,5 @@ impl Talks {
             project: found.project,
             messages,
         }))
-    }
-
-    /// Adds a message to an item's talk, said at this time by this one, who had read the talk up to the message
-    /// numbered `after`: it has the next number. A message is refused where there is no such item, where it says nothing,
-    /// and where `after` is more than the messages there are; nothing is then kept.
-    pub fn say(
-        &self,
-        item: ItemNumber,
-        who: Who,
-        after: u64,
-        text: &str,
-        at: Time,
-    ) -> Result<Result<u64, TalkRefusal>, Fault> {
-        if text.trim().is_empty() {
-            return Ok(Err(TalkRefusal::Blank));
-        }
-        // The store numbers items within what its integer column holds: a number past that is no item, as it is where
-        // an item's talk is read.
-        if item.0 > i64::MAX as u64 {
-            return Ok(Err(TalkRefusal::NoSuchItem(item)));
-        }
-        let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let there: Option<u64> = tx
-            .query_row("SELECT number FROM items WHERE number = ?1", params![item.0], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        if there.is_none() {
-            return Ok(Err(TalkRefusal::NoSuchItem(item)));
-        }
-        let latest: u64 = tx.query_row(
-            "SELECT COALESCE(MAX(n), 0) FROM item_talk WHERE item = ?1",
-            params![item.0],
-            |row| row.get(0),
-        )?;
-        if after > latest {
-            return Ok(Err(TalkRefusal::ReadTooFar { after, latest }));
-        }
-        let n = latest + 1;
-        tx.execute(
-            "INSERT INTO item_talk (item, n, at, who, after, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![item.0, n, at.0, who.kept(), after, text],
-        )?;
-        tx.commit()?;
-        Ok(Ok(n))
     }
 }
