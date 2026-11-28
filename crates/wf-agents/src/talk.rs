@@ -269,9 +269,9 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let added: TalkAdded =
                     send(address, Method::POST, &format!("/api/v1/items/{item}/talk"), Some(&asked)).await?;
                 Ok(format!(
-                    "Said as message {} in the talk of item {}.",
+                    "Said as message {} in the talk of item {item}.",
                     added.n,
-                    item_number(item)
+                    item = item_number(item)
                 ))
             }
             Asked::AddObservation(observation) => {
@@ -912,14 +912,14 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
             state.push("answered".to_string());
         }
         lines.push(format!(
-            "{}. Item {} \"{}\"{project}: {}, the {} spoke last {} ago; {}.",
+            "{}. Item {item} \"{}\"{project}: {}, the {} spoke last {} ago; {}.",
             first + at,
-            item_number(row.item),
             cut_title(&row.title),
             messages_of(row.messages),
             side(row.last),
             duration(now.saturating_sub(row.last_at)),
-            state.join("; ")
+            state.join("; "),
+            item = item_number(row.item)
         ));
     }
     let next = first + rows.len();

@@ -186,10 +186,13 @@ async fn numbers_past_what_the_store_holds_are_no_item_and_no_message_read() {
         "18446744073709551616",
     ] {
         let (status, words) = refused(router, &format!("/api/v1/items/{huge}/talk")).await;
-        assert_eq!(
-            (status, words.as_str()),
-            (StatusCode::NOT_FOUND, format!("There is no item #{huge}.").as_str())
-        );
+        // A number the engine can write as an item's is written as one; a number past that is no item's number.
+        let said = if huge.parse::<u64>().is_ok() {
+            format!("There is no item #{huge}.")
+        } else {
+            format!("No item is numbered {huge}.")
+        };
+        assert_eq!((status, words.as_str()), (StatusCode::NOT_FOUND, said.as_str()));
         let body = json!({ "from": "owner", "after": 0, "text": "Hello." }).to_string();
         let (status, answer) = post_text(router, &format!("/api/v1/items/{huge}/talk"), &body).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{huge}: {answer}");

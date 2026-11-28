@@ -340,10 +340,10 @@ fn named(path: Result<Path<String>, PathRejection>) -> Result<ItemNumber, Box<Re
             format!("The path cannot be read: {named} is no number of an item."),
         )));
     }
-    named
-        .parse::<u64>()
-        .map(ItemNumber)
-        .map_err(|_| Box::new(fail(StatusCode::NOT_FOUND, format!("There is no item #{named}."))))
+    named.parse::<u64>().map(ItemNumber).map_err(|_| {
+        // A number past what is written in a u64 is no item's number, so it is not written as one.
+        Box::new(fail(StatusCode::NOT_FOUND, format!("No item is numbered {named}.")))
+    })
 }
 
 async fn one(State(inner): State<Inner>, path: Result<Path<String>, PathRejection>) -> Response {
@@ -375,10 +375,10 @@ async fn one(State(inner): State<Inner>, path: Result<Path<String>, PathRejectio
                 .collect(),
         })
         .into_response(),
-        Ok(None) => fail(StatusCode::NOT_FOUND, format!("There is no item #{}.", item.0)),
+        Ok(None) => fail(StatusCode::NOT_FOUND, format!("There is no item {item}.")),
         Err(words) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("The talk of item #{} cannot be shown: {words}.", item.0),
+            format!("The talk of item {item} cannot be shown: {words}."),
         ),
     }
 }
@@ -399,17 +399,14 @@ async fn say(State(inner): State<Inner>, path: Result<Path<String>, PathRejectio
     let said = on_file(&inner, move |talks| talks.say(item, who, after, &text, now)).await;
     match said {
         Ok(Ok(n)) => Json(TalkAdded { n }).into_response(),
-        Ok(Err(TalkRefusal::NoSuchItem(_))) => fail(StatusCode::NOT_FOUND, format!("There is no item #{}.", item.0)),
+        Ok(Err(TalkRefusal::NoSuchItem(_))) => fail(StatusCode::NOT_FOUND, format!("There is no item {item}.")),
         Ok(Err(TalkRefusal::Blank)) => fail(
             StatusCode::UNPROCESSABLE_ENTITY,
             "A message says something: give it words.".to_string(),
         ),
         Ok(Err(TalkRefusal::ReadTooFar { after, latest })) => fail(
             StatusCode::UNPROCESSABLE_ENTITY,
-            format!(
-                "The message says it read up to message {after}, and the talk of item #{} holds {latest}.",
-                item.0
-            ),
+            format!("The message says it read up to message {after}, and the talk of item {item} holds {latest}."),
         ),
         Err(words) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,

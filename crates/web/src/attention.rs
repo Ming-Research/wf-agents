@@ -753,8 +753,8 @@ pub(crate) fn gather(
         };
         let item = by_item.get(&talk.item.0).ok_or_else(|| {
             Failed::Broken(Broken(format!(
-                "item {} has a talk and the engine has no such item",
-                talk.item.0
+                "item {number} has a talk and the engine has no such item",
+                number = talk.item
             )))
         })?;
         let line = Line::Talk {
