@@ -1263,7 +1263,8 @@ pub struct Version {
     #[serde(default)]
     pub reply: bool,
     /// Whether it is no news to the owner: it holds nothing, the item is not followed, it stands at or before what the
-    /// owner cleared, or it is not another's doing (what the owner's own page wrote, and what the outside wrote).
+    /// owner cleared, or it was written from outside the work (the engine's own records of what came from elsewhere, and
+    /// the owner's words to a cell, which the engine writes so).
     #[serde(default)]
     pub read: bool,
 }
