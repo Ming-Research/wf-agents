@@ -190,21 +190,18 @@ reports (`wf-agents wait`):
 - **Title**, of an item and of an observation alike: in `owner.language`. It says the work to be done, never a state
   that reads as done. At most as many words as `items.title_max` says, a Chinese character counting as one, and the
   limit is no length to fill. No conditions, numbers or internal names.
-- **Background**: in `owner.language`. It is written for a reader who knows the project but has not met this problem,
-  and it tells the story in this order, each part in a sentence or two:
+- **Background**: in `owner.language`. It is written for a reader who knows the project but has not met this item,
+  and it tells, in this order:
   1. What part of the system it is about: what that part is and what it does, in plain words.
-  2. What happened: when and where it was seen, and what was seen, with one real case; where it was found only in the
-     code or a design document, where. Of a cause, only what was found.
-  3. Why that is a problem: what goes wrong, or what the owner cannot do.
-  4. What is to be done, and the result wanted.
-  Where the item joins several problems, parts 1, 3 and 4 are said once, and each problem is one numbered line between
-  them: what is wrong, with its case. The whole background, references included, aims at about 300 characters as
-  `wf-agents show` counts them. This is a guide, not a hard limit; a story far longer belongs to an item that is too
-  big (section 6). Sentences are short, and each has a subject that acts. Every name, such as a file, a test, a cell or
-  a command, is said in plain words where it first appears, and an item by its number and its title. How to do it is
-  the work's research's to find; the background gives only, under its reference, the first conclusions the owner and
-  the architect reached on it, marked, in the background's language, as first conclusions for reference only. It names
-  the owner as the owner, never as "you".
+  2. Why the item is there: what the owner wants and why, or what was seen, when and where, with one real case. Of a
+     cause, only what was found.
+  3. What is to be done, and the result wanted.
+  Where the item joins several things, parts 1 and 3 are said once, and each thing is one numbered line between them.
+  Sentences are short, and each has a subject that acts. Every name, such as a file, a test, a cell or a command, is
+  said in plain words where it first appears, and an item by its number and its title. What the owner and the architect
+  said of the item is written as it was said: what the owner settled as settled, what is still open as open, and nothing
+  the talk did not say. How to do it, where the talk did not settle it, is the work's research's to find. It names the
+  owner as the owner, never as "you".
   The acceptance is the work's plan's, not the background's. The background is written before the work begins; once it
   has begun, the background changes only where what the item asks changes, never for its wording, since a change runs
   the work's cells again.
