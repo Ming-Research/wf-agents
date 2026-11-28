@@ -230,7 +230,7 @@ fn the_list_and_a_talk_are_cut_at_their_limits_and_say_how_to_get_the_rest() {
     }
     let talk = engine.says(&["talk", "1", "--limit", "2"]);
     assert!(
-        talk.contains("4 earlier, left out: wf-agents talk 1 --from 1"),
+        talk.contains("4 messages earlier, left out: wf-agents talk 1 --from 1"),
         "{talk}"
     );
     assert_eq!(talk.matches("Message ").count(), 2, "{talk}");
