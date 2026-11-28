@@ -219,12 +219,13 @@ pub(crate) fn ended(outline: &Outline, records: &Records) -> Option<End> {
     decide::ended(outline.last()?, records)
 }
 
-/// How a work on no version kept ended: it was cancelled where its cancel stands, and merged otherwise, the only ends
-/// there are.
+/// How a work on no version kept ended: merged outside the engine where that is recorded, cancelled where its cancel
+/// stands, and merged otherwise, the only ends there are.
 pub(crate) fn ended_unkept(records: &Records) -> End {
-    match records.cancelled() {
-        Some(_) => End::Cancelled,
-        None => End::Merged,
+    match (records.cancelled(), records.merged_outside()) {
+        (_, Some(_)) => End::MergedOutside,
+        (Some(_), None) => End::Cancelled,
+        (None, None) => End::Merged,
     }
 }
 

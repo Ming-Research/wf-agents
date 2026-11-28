@@ -1793,20 +1793,23 @@ enum Ending {
 }
 
 /// How the work ended, where it has, and when, as the work's summary says it ([`decide::ended_at`]): merged when its
-/// last cell, the merge, finished, the latest finish of all; or cancelled when its item was.
+/// last cell, the merge, finished, the latest finish of all; or cancelled when its item was. An item merged outside the
+/// engine is neither.
 fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Option<Ending>, Broken> {
     let view = viewed_at(driver, kept.head.number, at_once)?;
     let Decision::Ended(end) = view.decision else {
         return Ok(None);
     };
+    let ending: fn(u64) -> Ending = match end {
+        End::Merged => Ending::Merged,
+        End::Cancelled => Ending::Cancelled,
+        // Merged outside the engine, the work produced no merge and was not cancelled: it is counted in neither.
+        End::MergedOutside => return Ok(None),
+    };
     let Some(at) = decide::ended_at(end, &kept.work.records) else {
         return Ok(None);
     };
-    let at = time(kept.work, at)?;
-    Ok(Some(match end {
-        End::Merged => Ending::Merged(at),
-        End::Cancelled => Ending::Cancelled(at),
-    }))
+    Ok(Some(ending(time(kept.work, at)?)))
 }
 
 /// The model each round of an agent's ran on: its last try's.

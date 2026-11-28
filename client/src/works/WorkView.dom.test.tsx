@@ -642,6 +642,18 @@ describe('the history of a work', () => {
     expect((await drawWork(41)).page.querySelectorAll('tbody tr.divider-row')).toHaveLength(0);
   });
 
+  it('draws the end of an item as merged outside the engine as a line like a cancel, with its reason, and no pull request in it', async () => {
+    const work = structuredClone(fixtureWork(41));
+    const last = work.steps[work.steps.length - 1];
+    work.steps.push({ kind: 'mergedOutside', at: last.at + 1, time: last.time + 1000, why: 'Done in a session.' });
+    const { page } = await drawWork(work);
+    expect(page.querySelectorAll('tbody tr.divider-row')).toHaveLength(1);
+    const divider = page.querySelector('tbody tr.divider-row') as HTMLElement;
+    expect(divider.querySelector('.divider-words')?.textContent).toBe('merged outside');
+    expect(divider.title).toContain('merged outside the engine: Done in a session.');
+    expect(divider.title).not.toContain('#');
+  });
+
   it('draws a work by the version of its flow it ran on, as its outline has it, and needs no flow for one that ended', async () => {
     const work = structuredClone(fixtureWork(41));
     // The version it ran on titled the plan otherwise than the flow the engine reads now.

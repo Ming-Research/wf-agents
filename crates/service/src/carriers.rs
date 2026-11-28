@@ -464,21 +464,25 @@ pub struct Doings {
 
 /// A work as the carrier of its project's repository is asked of it, off the loop: its number; its item, whose
 /// project says which repository; and, where it merged and no pull request of it is kept, what its merge wrote, which
-/// names the commit its merge made.
+/// names the commit its merge made; and, where its item was ended as merged outside the engine, the pull request that
+/// merged it, whose address the host gives.
 #[derive(Clone, Debug)]
 pub struct OfWork {
     pub work: WorkNumber,
     pub item: Item,
     pub merged: Option<String>,
+    pub outside: Option<u64>,
 }
 
 impl OfWork {
-    /// The work as the driver keeps it, with what its merge wrote where that is given.
+    /// The work as the driver keeps it, with what its merge wrote where that is given, and the pull request that merged
+    /// it outside the engine where it was.
     pub fn of(kept: &driver::Kept<'_>, merged: Option<String>) -> OfWork {
         OfWork {
             work: kept.head.number,
             item: kept.item.clone(),
             merged,
+            outside: kept.work.records.merged_outside().map(|outside| outside.pull),
         }
     }
 }
