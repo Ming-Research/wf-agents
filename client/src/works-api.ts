@@ -185,8 +185,10 @@ export type Now =
   /// The engine could not work out what the work does now, and says why in the words of what it could not read; it goes
   /// on with the work, and the rest of the summary is as worked out.
   | { kind: 'broken'; words: string }
-  | { kind: 'merged' }
-  | { kind: 'cancelled' }
+  /// It has ended: its last cell, the merge, finished, at this time.
+  | { kind: 'merged'; time: number }
+  /// It has ended: its item was cancelled, at this time.
+  | { kind: 'cancelled'; time: number }
   /// A round of this run of this cell is under way, since this time; where it is an engine cell's act that runs as a
   /// CI run, the run's link, and the runner its run, or the jobs of it, wait for where they wait for one. Both are absent
   /// from an engine that does not give them yet.

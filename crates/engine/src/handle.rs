@@ -290,10 +290,7 @@ fn to_let_go(end: Option<End>, work: &Work) -> Option<End> {
     }
     let end = end?;
     // Where the work ended: its cancel that stands, or its merge's finish, the last of all.
-    let end_at = match end {
-        End::Cancelled => r.cancelled(),
-        End::Merged => r.finished.last().map(|f| f.at),
-    };
+    let end_at = decide::ended_at(end, r);
     let failed =
         (r.pauses.iter()).rposition(|p| p.paused && p.by == Pauser::Engine && end_at.is_some_and(|e| p.at > e));
     if let Some(failed) = failed

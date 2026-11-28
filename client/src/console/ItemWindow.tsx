@@ -15,19 +15,19 @@
 // as wide as the body confirms them, which counts the picks, waits until each choice has one and sends each question's
 // answer to the engine; once confirmed, the picks stand, settled; and last, each block the owner may write that keeps
 // the work from going on, drawn as such a question is, its values the options, with a button that writes the one
-// picked), each section the engine says is new to the owner across the window on the accent's tint, the word New by its
-// title, and under the body the messages: the owner's and the replies, what the owner said from the window standing
-// under them until a read of the work brings it, and a box to write one to a line of the work's flow, picked above it
-// among those on which the engine has a cell to give the words to, which a passage selected in the body can be quoted
-// into and which names that cell. Under the work's state line, each other stop of the work, in the same look: one
-// sentence of why and the buttons that end it, from the engine's list, and a fault or a stall, which no one waits on,
-// said as the engine gives it. The second tab holds what of the work the lines do not say, and what the work changed,
-// file by file, each opening its diff; the third, Step, everything about the row of the work's history the page chose,
-// else the run the work stands at; the fourth, Usage, what the work used. Each page keeps its own choice of tab. A
-// reply the engine says is new to the owner stands as a new section does. While the window is out, R marks the item
-// read, as its link does, and F follows the item or stops following it, unless a box has the keys. What the owner sends
-// is sent once: its button cannot be pressed while it is under way, and a refusal is said under the item it was for,
-// and only there.
+// picked), each section the engine says is new to the owner across the window on the ground of what is new, the word
+// New by its title, and under the body the messages: the owner's and the replies, what the owner said from the window
+// standing under them until a read of the work brings it, and a box to write one to a line of the work's flow, picked
+// above it among those on which the engine has a cell to give the words to, which a passage selected in the body can be
+// quoted into and which names that cell. Under the work's state line, each other stop of the work, in the same look:
+// one sentence of why and the buttons that end it, from the engine's list, and a fault or a stall, which no one waits
+// on, said as the engine gives it. The second tab holds what of the work the lines do not say, and what the work
+// changed, file by file, each opening its diff; the third, Step, everything about the row of the work's history the
+// page chose, else the run the work stands at; the fourth, Usage, what the work used. Each page keeps its own choice of
+// tab. A reply the engine says is new to the owner stands as a new section does. While the window is out, R marks the
+// item read, as its link does, and F follows the item or stops following it, unless a box has the keys. What the owner
+// sends is sent once: its button cannot be pressed while it is under way, and a refusal is said under the item it was
+// for, and only there.
 //
 // What the engine does not give yet comes from the console's made-up data (`mock.ts`), which says what of it is made
 // up, when the page shows the mocks; otherwise the body and the messages are read from the work's blocks, and the rest
@@ -1593,7 +1593,7 @@ function RulingBox({ ruling, act, links }: {
 }
 
 /// The discussion: the messages written before, the owner's and the replies, a reply new to the owner across the window
-/// on the accent's tint with the word New after its writer, and a box to write one. The owner picks
+/// on the ground of what is new with the word New after its writer, and a box to write one. The owner picks
 /// the line it goes to, of the lines one of whose cells has words of its own, and what they send is said to that line;
 /// the engine chooses the cell it reaches (`speaking`). Each button names its line and, where the engine has a cell to
 /// give the words to on it, that cell by its id; a line on which it has none is grey, cannot be picked, and says why on

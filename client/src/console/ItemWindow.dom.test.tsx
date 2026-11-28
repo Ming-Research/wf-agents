@@ -751,7 +751,7 @@ describe("the work's state line, one part for every state", () => {
   });
 
   it('names no cell once the work has ended', () => {
-    const el = at({ kind: 'merged' }, cellsAt('merge', 'done'));
+    const el = at({ kind: 'merged', time: 5000 }, cellsAt('merge', 'done'));
     expect(lines(el)[1]).toContain('Merged W25');
     expect(el.querySelector('.cw-item > .status-line .cell-id')).toBeNull();
   });

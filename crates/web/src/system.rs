@@ -41,7 +41,7 @@ use work::Time;
 use crate::interface::{fail, refused};
 use crate::works::HeldAll;
 use crate::works::{
-    Against, Back, Beside, Broken, Call, Failure, Given, Judged, Line, Run, RunEnd, Spent, runs, time, viewed_at,
+    Against, Back, Beside, Broken, Call, Failure, Given, Judged, Line, Run, Spent, runs, time, viewed_at,
 };
 
 /// What the view asks for: when each week of the span begins, joined by commas; none for all time.
@@ -964,7 +964,7 @@ impl Part {
                 Some((at, counts))
             })
             .collect();
-        let ending = match ended(driver, kept, &runs, at_once)? {
+        let ending = match ended(driver, kept, at_once)? {
             Some(Ending::Merged(at)) => Some(Ended::Merged {
                 at,
                 from: runs.iter().flat_map(|run| &run.rounds).map(|round| round.began).min(),
@@ -1792,24 +1792,21 @@ enum Ending {
     Cancelled(u64),
 }
 
-/// How the work ended, where it has: merged when its last cell, the merge, finished, the latest run to finish; or
-/// cancelled when its item was.
-fn ended(driver: &Driver, kept: Kept<'_>, runs: &[Run], at_once: &driver::AtOnce) -> Result<Option<Ending>, Broken> {
+/// How the work ended, where it has, and when, as the work's summary says it ([`decide::ended_at`]): merged when its
+/// last cell, the merge, finished, the latest finish of all; or cancelled when its item was.
+fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Option<Ending>, Broken> {
     let view = viewed_at(driver, kept.head.number, at_once)?;
-    Ok(match view.decision {
-        Decision::Ended(End::Merged) => (runs.iter())
-            .filter_map(|run| match run.end {
-                Some(RunEnd::Finished { time, .. }) => Some(time),
-                _ => None,
-            })
-            .max()
-            .map(Ending::Merged),
-        Decision::Ended(End::Cancelled) => match kept.work.records.cancelled() {
-            Some(at) => Some(Ending::Cancelled(time(kept.work, at)?)),
-            None => None,
-        },
-        _ => None,
-    })
+    let Decision::Ended(end) = view.decision else {
+        return Ok(None);
+    };
+    let Some(at) = decide::ended_at(end, &kept.work.records) else {
+        return Ok(None);
+    };
+    let at = time(kept.work, at)?;
+    Ok(Some(match end {
+        End::Merged => Ending::Merged(at),
+        End::Cancelled => Ending::Cancelled(at),
+    }))
 }
 
 /// The model each round of an agent's ran on: its last try's.

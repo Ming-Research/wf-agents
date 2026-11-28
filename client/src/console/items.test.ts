@@ -56,8 +56,8 @@ function work(item: number, now: Now, states: CellNow['state'][] = ['notYet', 'n
 
 const NOW: Record<'open' | 'done' | 'cancelled', Now> = {
   open: { kind: 'next', cell: 'plan' },
-  done: { kind: 'merged' },
-  cancelled: { kind: 'cancelled' },
+  done: { kind: 'merged', time: 5000 },
+  cancelled: { kind: 'cancelled', time: 5000 },
 };
 
 function item(number: number, standing: 'open' | 'done' | 'cancelled', dependsOn: number[] = []): Item {
@@ -458,6 +458,22 @@ describe('what the owner follows, in the tree', () => {
       item(7, 'done'),
     ],
   };
+
+  it('says when the work of an item that ended merged or was cancelled, as the engine says, and nothing of one that goes on', () => {
+    const ended: Items = {
+      items: [
+        item(1, 'open', [2, 3]),
+        { ...item(2, 'done'), work: work(2, { kind: 'merged', time: 7000 }) },
+        { ...item(3, 'cancelled'), work: work(3, { kind: 'cancelled', time: 9000 }) },
+      ],
+    };
+    const [one] = markedTree(ended, ALL);
+    expect([one, ...one.children].map((s) => [s.id, s.endedTime])).toEqual([
+      [1, null],
+      [2, 7000],
+      [3, 9000],
+    ]);
+  });
 
   it('marks each item the owner follows, as the engine says, and no shadow', () => {
     const marks = (roots: Shown[]): [number, boolean][] =>

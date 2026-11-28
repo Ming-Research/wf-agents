@@ -631,7 +631,7 @@ async fn a_work_that_ended_while_a_request_was_held_is_given_once() {
     assert!(held.is_finished(), "the work never merged, or its merge was not given");
     let answer = held.await.unwrap();
     assert_eq!(kinds(&answer), ["ended"], "{answer}");
-    assert_eq!(answer["lines"][0]["now"], json!({ "kind": "merged" }), "{answer}");
+    assert_eq!(answer["lines"][0]["now"]["kind"], "merged", "{answer}");
     let after = get_json(&router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
     assert_eq!(kinds(&after), Vec::<String>::new(), "{after}");
 }

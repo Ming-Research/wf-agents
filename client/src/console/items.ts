@@ -75,6 +75,8 @@ export type Shown = {
   /// Of an item whose work has ended, the lines that work added and removed; none where it changed none, or the item's
   /// work goes on, whose own `lines` say them.
   endedLines?: Lines | null;
+  /// Of an item whose work has ended, when it merged or was cancelled, as the engine says; none where it goes on.
+  endedTime?: number | null;
   /// How many things its work waits on the owner for, as the engine's one list of it counts them.
   asks: number;
   /// How many questions put to the owner its work has standing that hold it at nothing yet, which the owner may answer
@@ -318,6 +320,7 @@ export function shownTree(
             }
           : null,
       endedLines: w !== undefined && !drawn(w) ? linesOf(w) : null,
+      endedTime: w !== undefined && (w.now.kind === 'merged' || w.now.kind === 'cancelled') ? w.now.time : null,
       children: [...children, ...shadows],
       fold:
         children.length + shadows.length === 0 ? null : foldOf(standing(id), children, shadows.length, folds.get(id)),

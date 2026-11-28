@@ -928,7 +928,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     h.ran('check', [{ block: 'ci', content: 'Passed.', value: 'green' }], { minutes: 12, usd: 0 });
     h.wrote('approval', 'owner', 'Approved.', 'yes', 40);
     h.ran('merge', [], { minutes: 1, usd: 0 });
-    keep({ page: h.page(47, 147, 'Show a block\'s signs', { kind: 'merged' }), history: h });
+    keep({ page: h.page(47, 147, 'Show a block\'s signs', { kind: 'merged', time: h.time }), history: h });
   }
 
   {
@@ -942,7 +942,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     h.round(run, { underWay: true });
     h.did('cancelled', 15);
     h.abandon(run);
-    keep({ page: h.page(48, 148, 'Draw the chart in a canvas', { kind: 'cancelled' }), history: h });
+    keep({ page: h.page(48, 148, 'Draw the chart in a canvas', { kind: 'cancelled', time: h.time }), history: h });
   }
 
   {

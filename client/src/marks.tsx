@@ -87,6 +87,7 @@ export type ConsoleMark =
   | 'cells'
   | 'lines'
   | 'age'
+  | 'ended'
   | 'funnel'
   | 'folded'
   | 'litWay'
@@ -324,6 +325,14 @@ export const MARKS: Record<MarkKey, Entry> = {
   },
   lines: { name: 'lines', draw: () => <LinesChanged added={210} removed={40} /> },
   age: { name: 'age', draw: () => <AgeSample /> },
+  ended: {
+    name: 'how long ago it merged or was cancelled',
+    draw: () => (
+      <span className="mono" style={{ color: 'var(--muted)' }} aria-hidden="true">
+        2d
+      </span>
+    ),
+  },
   funnel: { name: 'items under it', draw: () => <JoinSample look="funnel" /> },
   folded: { name: 'folded', draw: () => <span className="dot" aria-hidden="true" /> },
   litWay: {

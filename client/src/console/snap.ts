@@ -630,13 +630,22 @@ type CardMade = {
   sig: string;
   view: Container;
   strip: { start: number; end: number; count: number } | null;
-  age: { from: number; label: BitmapText; shown: string; row: number } | undefined;
+  age: Age | undefined;
   pulse: Graphics | undefined;
   drawnStrip: DrawnStrip | undefined;
   look: { rows: number; fill: string | number; edge: string | number } | undefined;
   number: DrawnNumber | undefined;
   tags: DrawnTag[] | undefined;
 };
+
+/// A time a card counts from, kept up as time passes ([`age`]): how long its work has gone on, in its age's colour, or
+/// how long ago its work ended, muted; its label, what it shows now, the middle of the row it stands on, and where its
+/// right edge stands from the card's left.
+type Age = { from: number; label: BitmapText; shown: string; row: number; end: number; muted: boolean };
+
+/// The widest label of how long ago a work ended, which its room on a card is made for, so that what stands before it
+/// stays where it is as the label grows.
+const AGE_WIDEST = '000.0d';
 
 /// The number a card wrote and where its title begins from the card's left, for the tests ([`drawnNumbers`]).
 type DrawnNumber = { text: string; titleAt: number };
@@ -1433,7 +1442,9 @@ export class SnapScene {
   private pulses = new Map<number, Graphics>();
   /// The beat the marks of cells running pulse at ([`beatOf`]).
   private beat = { ms: PULSE_MS, faint: DARK };
-  private ages = new Map<number, { from: number; label: BitmapText; shown: string; row: number }>();
+  private ages = new Map<number, Age>();
+  /// How wide the room of a label of how long ago a work ended is ([`AGE_WIDEST`]), measured once.
+  private ageRoom: number | null = null;
   private styles: Styles | null = null;
   /// The cells' marks in the theme's tokens, read each time the tree is drawn; and each card's strip as drawn, by its
   /// item's number.
@@ -2248,9 +2259,9 @@ export class SnapScene {
   /// state's colour, its title, and at the right how many things its work waits for from the owner, white on red; on
   /// the second row, for an item whose work goes on, under the number the level its cell runs at, the strip of the
   /// work's cells as the works page draws it, the lines the work added and removed where it changed any, and how long
-  /// it has gone on. An item whose work has ended has its one row, with the lines its work changed at its right; an
-  /// item whose work has not run a round has its one row too, in the colours of how its work stands. A node is drawn at
-  /// its whole size, and made smaller as a whole while a fold over it turns.
+  /// it has gone on. An item whose work has ended has its one row, with how long ago it ended and the lines its work
+  /// changed at its right; an item whose work has not run a round has its one row too, in the colours of how its work
+  /// stands. A node is drawn at its whole size, and made smaller as a whole while a fold over it turns.
   private node(item: Shown, k: number): Container {
     const s = this.styles as Styles;
     const view = new Container();
@@ -2316,6 +2327,20 @@ export class SnapScene {
     if (item.ahead > 0) tag(String(item.ahead), PALETTE.orange);
     if (item.areasNew > 0) tag(String(item.areasNew), PALETTE.unseen);
     this.tagsDrawn.set(item.id, tags);
+    // Of an item whose work has ended, how long ago it merged or was cancelled, muted, at the right where a running
+    // card's age stands, before the tags; the label is kept up as time passes, in a room as wide as it grows.
+    if (item.work === null && item.endedTime != null) {
+      const label = new BitmapText({ text: '', style: s.mono(PALETTE.muted) });
+      view.addChild(label);
+      this.ages.set(k, { from: item.endedTime, label, shown: '', row: row1, end: right, muted: true });
+      this.age(k);
+      if (this.ageRoom === null) {
+        const probe = new BitmapText({ text: AGE_WIDEST, style: s.mono(PALETTE.muted) });
+        this.ageRoom = probe.width;
+        probe.destroy();
+      }
+      right -= this.ageRoom + 8;
+    }
     // Of an item whose work has ended, the lines that work added and removed, at the right of its one row, each in its
     // colour (`LINES_LOOKS`), as the item's window says them.
     const ended = item.work === null ? item.endedLines : null;
@@ -2402,7 +2427,7 @@ export class SnapScene {
     // How long it has gone on, at the right, its colour by its age; the label is kept up as time passes.
     const label = new BitmapText({ text: '', style: s.mono(PALETTE.muted) });
     view.addChild(label);
-    this.ages.set(k, { from: w.from, label, shown: '', row: row2 });
+    this.ages.set(k, { from: w.from, label, shown: '', row: row2, end: NODE_W - 8, muted: false });
     this.age(k);
     return view;
   }
@@ -2478,6 +2503,14 @@ export class SnapScene {
   /// colour, any with none left out; for the tests. None for an item the tree does not draw, and a shadow.
   drawnTags(id: number): DrawnTag[] | null {
     return this.tagsDrawn.get(id) ?? null;
+  }
+
+  /// What the card of item `id` writes of a time it counts from, for the tests: how long its work has gone on, or how long
+  /// ago its work ended, and whether it is muted. None where it writes none, or the tree does not draw it.
+  drawnAge(id: number): { text: string; muted: boolean } | null {
+    const k = this.real.get(id);
+    const a = k === undefined ? undefined : this.ages.get(k);
+    return a === undefined ? null : { text: a.shown, muted: a.muted };
   }
 
   /// Where the star of each item the owner follows was drawn, by the item's number, for the tests: its middle and how far
@@ -2583,7 +2616,8 @@ export class SnapScene {
     return view;
   }
 
-  /// Puts at the right of an item's second row how long its work has gone on, when the label has changed.
+  /// Writes on a card how long its work has gone on, or how long ago it ended, where the label stands ([`Age`]), when
+  /// the label has changed.
   private age(k: number) {
     const a = this.ages.get(k);
     if (a === undefined || this.styles === null) return;
@@ -2591,8 +2625,8 @@ export class SnapScene {
     if (label === a.shown) return;
     a.shown = label;
     a.label.text = label;
-    a.label.style = this.styles.mono(TONE()[tone]);
-    a.label.position.set(NODE_W - 8 - a.label.width, a.row - a.label.height / 2);
+    a.label.style = this.styles.mono(a.muted ? PALETTE.muted : TONE()[tone]);
+    a.label.position.set(a.end - a.label.width, a.row - a.label.height / 2);
   }
 
   /// Brings the item of rank `rank` in column `d` to the middle of the screen, up and down.

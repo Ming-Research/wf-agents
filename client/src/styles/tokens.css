@@ -144,6 +144,10 @@
   --accent: var(--own-accent, #3673f5);
   --accent-text: var(--own-accent-text, #3163d9);
   --accent-tint: var(--own-accent-tint, #e9efff);
+  /* The ground of what is new to the owner in an item's window, a section or a reply: the accent mixed into the card,
+     clearly stronger than its tint, which the owner's own messages stand on, so that a new reply is not taken for the
+     owner's words. The dark ground takes more of the accent for the same strength. */
+  --new-ground: color-mix(in srgb, var(--accent) 24%, var(--card));
   /* The head of a section, its name and the line after it, in the panel and the console's window: a deeper step of the
      accent than its text step, so that the heads stand over the text. */
   --head: var(--own-head, #285bb2);
@@ -217,6 +221,7 @@
     --accent: var(--own-accent-dark, #739ffa);
     --accent-text: var(--accent);
     --accent-tint: var(--own-accent-tint-dark, #192845);
+    --new-ground: color-mix(in srgb, var(--accent) 32%, var(--card));
     /* On the dark ground the heads are as light as the accent, the panel's tab: a deeper step reads as too dark. */
     --head: var(--accent);
     /* On the dark ground the cell done stands back and the cell running is the bright one. */
@@ -256,6 +261,7 @@
   --accent: var(--own-accent-dark, #739ffa);
   --accent-text: var(--accent);
   --accent-tint: var(--own-accent-tint-dark, #192845);
+  --new-ground: color-mix(in srgb, var(--accent) 32%, var(--card));
   --head: var(--accent);
   --mark-done: var(--own-mark-done-dark, #3f6093);
   --mark-running: var(--own-mark-running-dark, #8fb3ff);

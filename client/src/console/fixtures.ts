@@ -430,7 +430,7 @@ export function fixtureItems(start = Date.now()): Items {
     10: {
       title: 'Show the cells a work went through',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 70, dollars: 6.2, rounds: 48 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 70, dollars: 6.2, rounds: 48 }),
     },
     11: {
       title: 'Count the tokens of each round',
@@ -485,7 +485,7 @@ export function fixtureItems(start = Date.now()): Items {
     16: {
       title: 'Name the tests a precondition reads',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('implement', 'notYet'), { hours: 12, dollars: 0.9, rounds: 8 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('implement', 'notYet'), { hours: 12, dollars: 0.9, rounds: 8 }),
     },
     17: {
       title: 'Snap the columns as they scroll',
@@ -496,7 +496,7 @@ export function fixtureItems(start = Date.now()): Items {
     18: {
       title: 'Send an event for each write',
       dependsOn: [20, 21],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 40, dollars: 4.4, rounds: 37 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 40, dollars: 4.4, rounds: 37 }),
     },
     19: {
       title: 'List the blocks people write',
@@ -533,12 +533,12 @@ export function fixtureItems(start = Date.now()): Items {
       // Added before items had projects.
       project: null,
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 90, dollars: 8.1, rounds: 59 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 90, dollars: 8.1, rounds: 59 }),
     },
     22: {
       title: 'Try a second layout of the tree',
       dependsOn: [23],
-      work: work({ kind: 'cancelled' }, cellsAt('deep_research', 'notYet'), { hours: 60, dollars: 1.4, rounds: 11 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('deep_research', 'notYet'), { hours: 60, dollars: 1.4, rounds: 11 }),
     },
     23: {
       title: 'Measure how long a frame of the tree takes',
@@ -575,7 +575,7 @@ export function fixtureItems(start = Date.now()): Items {
     27: {
       title: 'Count the items under a fold',
       dependsOn: [30, 31],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 30, dollars: 3.4, rounds: 25 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 30, dollars: 3.4, rounds: 25 }),
     },
     28: {
       title: 'Keep a cancelled item where it stood',
@@ -585,17 +585,17 @@ export function fixtureItems(start = Date.now()): Items {
     29: {
       title: 'Hide the cancelled roots',
       dependsOn: [33, 34],
-      work: work({ kind: 'cancelled' }, cellsAt('deep_research', 'notYet'), { hours: 50, dollars: 0.6, rounds: 4 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('deep_research', 'notYet'), { hours: 50, dollars: 0.6, rounds: 4 }),
     },
     30: {
       title: 'Draw a fold as a dot',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 36, dollars: 2.1, rounds: 18 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 36, dollars: 2.1, rounds: 18 }),
     },
     31: {
       title: 'Keep what the owner folds',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 34, dollars: 1.7, rounds: 15 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 34, dollars: 1.7, rounds: 15 }),
     },
     32: {
       title: 'Keep the dependencies on a cancelled item',
@@ -605,17 +605,17 @@ export function fixtureItems(start = Date.now()): Items {
     33: {
       title: 'List the cancelled items apart',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 60, dollars: 1.2, rounds: 10 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 60, dollars: 1.2, rounds: 10 }),
     },
     34: {
       title: 'Show the cancelled items in a column of their own',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('research', 'notYet'), { hours: 70, dollars: 0.2, rounds: 2 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('research', 'notYet'), { hours: 70, dollars: 0.2, rounds: 2 }),
     },
     35: {
       title: 'Try the tree as a flat list',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('research', 'notYet'), { hours: 80, dollars: 0.3, rounds: 2 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('research', 'notYet'), { hours: 80, dollars: 0.3, rounds: 2 }),
     },
   };
   return {
@@ -772,8 +772,8 @@ export function stateItems(start = Date.now()): Item[] {
       cells: cellsAt('implement', 'resting'),
       paused: 'owner',
     },
-    合并了: { now: { kind: 'merged' }, cells: cellsAt(null, 'done') },
-    取消了: { now: { kind: 'cancelled' }, cells: cellsAt('implement', 'notYet') },
+    合并了: { now: { kind: 'merged', time: start - 2 * HOUR }, cells: cellsAt(null, 'done') },
+    取消了: { now: { kind: 'cancelled', time: start - 26 * HOUR }, cells: cellsAt('implement', 'notYet') },
   };
   const waitsFor = (on: number[]): { now: Now; cells: CellNow[] } => ({
     now: { kind: 'waits', at: ORDER[0], on: [{ kind: 'items', items: on }] },
@@ -870,15 +870,15 @@ export function stateItems(start = Date.now()): Item[] {
     return n;
   };
   const [, , plan] = MOCK_SECTIONS;
-  over('关注的条目', [
+  over('跟进的条目', [
     follow(s('代理这一轮在跑'), [
       { kind: 'section', block: plan },
       { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at },
     ]),
     follow(s('合并了'), [{ kind: 'section', block: plan }]),
     follow(s('取消了')),
-    over('下面有关注的条目，都不动', [follow(s('做到一半被你暂停')), s('还没开始')]),
-    over('下面没有关注的条目，都不动', [s('做到一半被你暂停'), s('还没开始')]),
+    over('下面有跟进的条目，都不动', [follow(s('做到一半被你暂停')), s('还没开始')]),
+    over('下面没有跟进的条目，都不动', [s('做到一半被你暂停'), s('还没开始')]),
   ]);
   return items;
 }
@@ -1059,7 +1059,7 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
       }
       case 'cancel':
         if (ended) throw new Error('The work has ended');
-        s.now = { kind: 'cancelled' };
+        s.now = { kind: 'cancelled', time: Date.now() };
         return;
       case 'write':
         if (!FLOW.blocks.some((b) => b.name === what.block && b.writtenBy.people))

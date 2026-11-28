@@ -372,7 +372,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             Asked::Cancel(work, why) => {
                 let page = format!("/api/v1/works/{work}");
                 let before: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
-                if !matches!(before.summary.now, Now::Merged | Now::Cancelled) {
+                if !matches!(before.summary.now, Now::Merged { .. } | Now::Cancelled { .. }) {
                     let path = format!("/api/v1/works/{work}/acts");
                     let act = Act::Cancel { why: Some(why) };
                     send::<(), _>(address, Method::POST, &path, Some(&act)).await?;
@@ -380,8 +380,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let after: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
                 let work = work_number(work);
                 match after.summary.now {
-                    Now::Cancelled => Ok(format!("Work {work} is cancelled.")),
-                    Now::Merged => Err(format!("Work {work} is not cancelled: it has merged.")),
+                    Now::Cancelled { .. } => Ok(format!("Work {work} is cancelled.")),
+                    Now::Merged { .. } => Err(format!("Work {work} is not cancelled: it has merged.")),
                     now => Err(format!("Work {work} is not cancelled: it {}", sentence(&self::now(&now)))),
                 }
             }
@@ -1158,7 +1158,7 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
         .filter(|o| o.holds)
         .map(|o| shared_wait(o, None, None))
         .collect();
-    let ended = |item: &&web::works::Item| matches!(item.work.now, Now::Merged | Now::Cancelled);
+    let ended = |item: &&web::works::Item| matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
     let asked: Vec<_> = (items.items.iter())
         .filter(|item| tag.is_none_or(|tag| item.tags.iter().any(|t| t == tag)))
         .filter(|item| from.is_none_or(|from| item.number >= from))
@@ -1795,7 +1795,7 @@ fn session_why(why: &SessionWhy) -> String {
 fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> String {
     let of = |item: u64| items.and_then(|items| items.items.iter().find(|i| i.number == item));
     let work_of = |item: u64| of(item).map(|i| i.work.number);
-    let cancelled = |item: u64| of(item).is_some_and(|i| matches!(i.work.now, Now::Cancelled));
+    let cancelled = |item: u64| of(item).is_some_and(|i| matches!(i.work.now, Now::Cancelled { .. }));
     let lines: Vec<String> = (changes.iter().zip(done))
         .map(|(change, done)| match (change, *done) {
             (ChangeAsked::Title { item, title }, true) => {
@@ -2712,8 +2712,8 @@ fn now(now: &Now) -> String {
     match now {
         Now::Fault { words } => format!("it cannot go on, for its records are not those of a work: {words}"),
         Now::Broken { words } => format!("its state cannot be worked out: {words}"),
-        Now::Merged => "merged".to_string(),
-        Now::Cancelled => "cancelled".to_string(),
+        Now::Merged { .. } => "merged".to_string(),
+        Now::Cancelled { .. } => "cancelled".to_string(),
         Now::Round {
             cell,
             run,
@@ -3659,7 +3659,7 @@ mod tests {
                 added: 0,
                 paused: None,
                 now: if merged {
-                    Now::Merged
+                    Now::Merged { time: 0 }
                 } else {
                     Now::Stalled {
                         at: "merge".to_string(),
@@ -3756,7 +3756,7 @@ mod tests {
         let kept = web::pulls::PullWork {
             work: 5,
             item: 40,
-            now: Now::Cancelled,
+            now: Now::Cancelled { time: hour },
             last: Some(2 * hour),
         };
         let pulls = Pulls {
@@ -4621,7 +4621,7 @@ mod tests {
             since: hour,
             machine: "14900k".to_string(),
             behind: Some(of(7)),
-            now: Now::Merged,
+            now: Now::Merged { time: hour },
         };
         assert_eq!(
             heed(&machine, 2 * hour + 5 * minute),
@@ -4803,7 +4803,7 @@ mod tests {
     #[test]
     fn an_item_that_comes_to_depend_on_a_cancelled_one_is_said_not_to_wait_for_it() {
         let mut cancelled = item(1, false, &[], &[]);
-        cancelled.work.now = Now::Cancelled;
+        cancelled.work.now = Now::Cancelled { time: 0 };
         let some = items(vec![cancelled, item(2, false, &[], &[]), item(3, false, &[1, 2], &[])]);
         let asked = [
             ChangeAsked::DependsOn { item: 3, on: 1 },

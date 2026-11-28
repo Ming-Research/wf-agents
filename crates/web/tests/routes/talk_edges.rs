@@ -153,8 +153,8 @@ async fn the_talk_of_an_item_whose_work_was_cancelled_is_said_in_and_given() {
     assert_eq!(cancelled.0, StatusCode::NO_CONTENT, "{:?}", cancelled.1);
     pass(1000).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"],
-        json!({ "kind": "cancelled" })
+        get_json(router, "/api/v1/works/1").await["summary"]["now"]["kind"],
+        "cancelled"
     );
     assert_eq!(
         says(router, 1, "owner", 0, "Why was it cancelled?").await,

@@ -202,7 +202,7 @@ describe('the rows of a history', () => {
       steps: [steps[3], { kind: 'paused', at: 6, time: 6000, by: 'engine', why: null }],
       outline: OUTLINE,
       blocks: [],
-      summary: summary({ kind: 'merged' }),
+      summary: summary({ kind: 'merged', time: 5000 }),
     });
     expect(partsText(silent[1].did)).toBe('the engine paused: it gave no reason.');
   });
@@ -362,7 +362,7 @@ describe('how a run ended or stands', () => {
     expect(standingRun({ steps, summary: summary(waiting) })).toBe(3);
     // Standing at a cell that has not run, or ended, it shows what ran last, never nothing.
     expect(standingRun({ steps, summary: summary({ kind: 'waits', at: 'review', on: [] }) })).toBe(3);
-    expect(standingRun({ steps, summary: summary({ kind: 'merged' }) })).toBe(3);
+    expect(standingRun({ steps, summary: summary({ kind: 'merged', time: 5000 }) })).toBe(3);
     expect(standingRun({ steps: [], summary: summary(waiting) })).toBeNull();
   });
 

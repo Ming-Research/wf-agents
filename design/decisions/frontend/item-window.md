@@ -95,8 +95,8 @@ A cell's reply counts as read only when the owner clears its item, with r or Mar
 - replaced: A reply counted as read once it had stood fully in view of the window for about a second while the page was seen was on main; the owner changed it, because the owner sometimes has not finished or is still thinking, and wants to leave what is new to look elsewhere first.
 - rejected: an agent proposed that opening the Item tab read everything new in the item and all its replies at once; the owner rejected it, because a reply far down the window would count as read unseen, and the owner could not find it again.
 
-### decision what-is-new-stands-on-the-accents-tint
-Each section and reply the engine says is new to the owner stands across the window on the accent's tint, a bold New by its title; the strip over the body counts them as the card does.
+### decision what-is-new-stands-on-a-ground-of-its-own
+Each section and reply the engine says is new to the owner stands across the window on a ground of the accent, stronger than its tint, a bold New by its title; the strip counts them as the card does.
 - replaced: A thin bar in the accent at the left of each passage the page found changed since the owner last read the item was on main; the owner changed it, because the bar was far too faint.
 
 ### decision the-owners-words-go-to-a-line

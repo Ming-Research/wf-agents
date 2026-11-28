@@ -28,9 +28,15 @@ async fn merged() -> crate::Running {
     let resumed = post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
     assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
     pass(60_000).await;
+    // It merged when the merge's run finished, the last finish of all its runs.
+    let page = get_json(router, "/api/v1/works/1").await;
+    let steps = page["steps"].as_array().unwrap();
+    let merge = (steps.iter().rev())
+        .find(|s| s["kind"] == "run" && s["end"]["kind"] == "finished")
+        .expect("a run finished");
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"],
-        json!({ "kind": "merged" })
+        page["summary"]["now"],
+        json!({ "kind": "merged", "time": merge["end"]["time"] })
     );
     running
 }
