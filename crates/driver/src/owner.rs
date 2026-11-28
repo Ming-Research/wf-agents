@@ -172,11 +172,13 @@ pub fn waits(
     waits
 }
 
-/// The place at which the work ended: its merge's finish, or its cancel; none where the records do not say.
+/// The place at which the work ended: its merge's finish, its cancel or its merge outside the engine; none where the
+/// records do not say.
 pub(crate) fn ended_at(records: &Records, end: End) -> Option<Seq> {
     match end {
         End::Merged => records.finished.iter().map(|finished| finished.at).max(),
         End::Cancelled => records.cancelled(),
+        End::MergedOutside => records.merged_outside().map(|outside| outside.at),
     }
 }
 

@@ -1118,9 +1118,10 @@ impl Driver {
     /// says whether each changed its item, with what is to be done: a change that leaves its item as it is keeps
     /// nothing. The changes are refused where [`changes::judge`] refuses any, and a level is one whoever asks has
     /// checked against the installation's levels. Everything the changes keep is kept in one transaction before
-    /// anything follows from it: the changes of the items, as their own records, and each cancel and reopen, as the
-    /// records of the item's work, the work cancelled ending and abandoning what it had under way, the work reopened
-    /// being paused by the owner, as a work added is. Then each work whose item came to depend on another or no longer
+    /// anything follows from it: the changes of the items, as their own records, and each cancel, each end as merged
+    /// outside the engine and each reopen, as the records of the item's work, the work cancelled or merged outside the
+    /// engine ending and abandoning what it had under way, the work reopened being paused by the owner, as a work added
+    /// is. Then each work whose item came to depend on another or no longer
     /// does, or that was reopened, and each that waits for an item that was cancelled or reopened, has its block of
     /// [`DEPENDENCIES`] written to say what it now waits for, and is looked at; a level, a title or a tag decides
     /// nothing now: the work's rounds handed out from now on run on the new level, and where it gives a line another
@@ -1169,6 +1170,10 @@ impl Driver {
                     continue;
                 }
                 Asked::Cancel => Event::Cancelled {
+                    why: why.map(str::to_string),
+                },
+                Asked::MergedOutside(pull) => Event::MergedOutside {
+                    pull,
                     why: why.map(str::to_string),
                 },
                 Asked::Reopen => Event::Reopened {
@@ -3483,8 +3488,8 @@ mod tests {
         Event::Timed { reading }
     }
 
-    /// A work added and let on whose writer hands in its text, the CI's full run on it having read its one test.
-    fn written(driver: &mut Driver, now: &mut Time) -> WorkNumber {
+    /// A work added and let on, its writer's round given to be done.
+    fn added(driver: &mut Driver, now: &mut Time) -> WorkNumber {
         now.0 += 1_000;
         let new = NewItem {
             title: "Work".to_string(),
@@ -3501,6 +3506,12 @@ mod tests {
         };
         let (_, work, _) = driver.add(*now, new).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
+        work
+    }
+
+    /// A work added and let on whose writer hands in its text, the CI's full run on it having read its one test.
+    fn written(driver: &mut Driver, now: &mut Time) -> WorkNumber {
+        let work = added(driver, now);
         hands_in(driver, now, work, "text");
         let full = reading(work, &format!("run/{}", work.0), work::Source::Full);
         (driver.happened(*now, work, full)).expect("the reading is taken");
@@ -3576,5 +3587,42 @@ mod tests {
             (0, 1),
             "the project's checks are worked out once after a work of it merged"
         );
+    }
+
+    // The merged checks of a project are those of the works the engine merged: a work whose item was ended as merged
+    // outside the engine adds none, though the CI read its test before. Fails where such a work is counted among them.
+    #[test]
+    fn a_work_merged_outside_the_engine_adds_nothing_to_the_merged_checks_of_its_project() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let policy = Policy {
+            samples: 2,
+            model: Box::new(|_, _| Some("opus".to_string())),
+            changed: None,
+            warm: None,
+        };
+        let (mut driver, _) =
+            Driver::open(Box::new(store), vec![flow()], 10, Some(policy), None, now).expect("the driver opens");
+        let work = added(&mut driver, &mut now);
+        let full = reading(work, &format!("run/{}", work.0), work::Source::Full);
+        (driver.happened(now, work, full)).expect("the reading is taken");
+        let run = round_of(&driver, work);
+        let item = driver.work(work).expect("the work is kept").item.number;
+        now.0 += 1_000;
+        let ended = vec![(item, Asked::MergedOutside(559))];
+        (driver.change(now, Some("Done in a session."), ended)).expect("the item is ended");
+        let returned = Event::Returned {
+            run,
+            came: engine::Came::default(),
+            spent: engine::Spent::default(),
+        };
+        (driver.happened(now, work, returned)).expect("the return is taken");
+        assert_eq!(
+            driver.works[&work].standing,
+            Standing::Ended(End::MergedOutside),
+            "the work has ended as merged outside the engine"
+        );
+        assert_eq!(driver.tested(), Vec::new(), "no merged check of the project");
     }
 }

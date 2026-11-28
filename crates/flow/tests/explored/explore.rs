@@ -1319,6 +1319,10 @@ impl Explorer<'_> {
         let (stop, on_purpose) = match d {
             Decision::Ended(End::Merged) => ("the work merged".to_string(), matches!(rest, Rest::Ended)),
             Decision::Ended(End::Cancelled) => ("the work was cancelled".to_string(), matches!(rest, Rest::Ended)),
+            Decision::Ended(End::MergedOutside) => (
+                "the work's item was merged outside the engine".to_string(),
+                matches!(rest, Rest::Ended),
+            ),
             Decision::Stalled { at, on, by } => {
                 for key in on {
                     self.reach(waited_at_gate(at, key));

@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use decide::{
-    Answered, Called, Cleared, Finished, Follow, FollowCause, Held, Hurried, LetGo, Obstacle, Outsider, Pause,
-    Questioned, Records, Started,
+    Answered, Called, Cleared, Finished, Follow, FollowCause, Held, Hurried, LetGo, Obstacle, OutsideMerge, Outsider,
+    Pause, Questioned, Records, Started,
 };
 
 use super::*;
@@ -14,7 +14,8 @@ use super::*;
 /// that made a call, had its result, and in its next round was told of the owner's words, written while it was under
 /// way, then finished naming what it dealt with; the outside's write; one run abandoned; a cell let go; a pause and a
 /// letting on; a cancel; a question the finished run asked and the owner's answer to it; the release of what the work
-/// held; a round told to hand in what it has; a call held until a wait of the engine's; and a reopen.
+/// held; a round told to hand in what it has; a call held until a wait of the engine's; a reopen; and the end of the
+/// work's item as merged outside the engine.
 fn every_kind() -> Records {
     let (a, b) = (RunId(1), RunId(2));
     Records {
@@ -153,21 +154,26 @@ fn every_kind() -> Records {
             at: Seq(22),
         }],
         follows: vec![Follow {
-            at: Seq(LAST - 2),
+            at: Seq(LAST - 3),
             followed: true,
             cause: FollowCause::Added,
             baseline: None,
         }],
         clears: vec![Cleared {
-            at: Seq(LAST - 1),
+            at: Seq(LAST - 2),
             upto: Seq(1),
         }],
-        reopens: vec![Seq(LAST)],
+        reopens: vec![Seq(LAST - 1)],
+        outside_merges: vec![OutsideMerge {
+            at: Seq(LAST),
+            pull: 559,
+            why: Some("done in a session".to_string()),
+        }],
     }
 }
 
 /// The place of the last entry of [`every_kind`].
-const LAST: u64 = 27;
+const LAST: u64 = 28;
 
 /// The place of every entry of the records, with the list that holds it.
 fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
@@ -191,6 +197,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .chain(of("pauses", &r.pauses, |e| e.at))
         .chain(of("cancels", &r.cancels, |at| *at))
         .chain(of("reopens", &r.reopens, |at| *at))
+        .chain(of("outside_merges", &r.outside_merges, |e| e.at))
         .chain(of("releases", &r.releases, |at| *at))
         .chain(of("follows", &r.follows, |e| e.at))
         .chain(of("clears", &r.clears, |e| e.at))

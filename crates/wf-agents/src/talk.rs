@@ -111,8 +111,8 @@ pub enum Asked {
         limit: usize,
         showing: Showing,
     },
-    /// The items that have a talk between the owner and the architect, unanswered first, from this number of the list,
-    /// at most this many.
+    /// The items the owner follows that have a talk between the owner and the architect, unanswered first, from this
+    /// number of the list, at most this many.
     Talks {
         from: Option<usize>,
         limit: usize,
@@ -521,7 +521,7 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
         format!(
             "{given:?} is no change: {why}. A change is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT, \
              level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, \
-             continue-branch=BRANCH, continue-pull=PULL, no-longer-continues, cancel and reopen"
+             continue-branch=BRANCH, continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL and reopen"
         )
     };
     let mut changes = Vec::new();
@@ -596,6 +596,12 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
                 none(&value)?;
                 ChangeAsked::Cancel { item }
             }
+            "merged-outside" => ChangeAsked::MergedOutside {
+                item,
+                pull: (value.as_deref().map(|v| v.trim().parse::<u64>()))
+                    .and_then(Result::ok)
+                    .ok_or_else(|| usage(change, "it needs the number of the pull request that merged it after ="))?,
+            },
             "reopen" => {
                 none(&value)?;
                 ChangeAsked::Reopen { item }
@@ -895,13 +901,14 @@ fn messages_of(count: u64) -> String {
     }
 }
 
-/// The items that have a talk, one line each, in the order the engine gives them, from this place of the list, the first
-/// being one, at most `limit` of them; and how many more there are, with the command that gives them.
+/// The items the owner follows that have a talk, one line each, in the order the engine gives them, from this place of
+/// the list, the first being one, at most `limit` of them; and how many more there are, with the command that gives
+/// them.
 fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Option<&str>, now: u64) -> String {
     if page.talks.is_empty() {
         return match project {
-            Some(project) => format!("No item of {project} has a talk."),
-            None => "No item has a talk.".to_string(),
+            Some(project) => format!("No item of {project} that the owner follows has a talk."),
+            None => "No item that the owner follows has a talk.".to_string(),
         };
     }
     let first = from.unwrap_or(1).max(1);
@@ -1343,6 +1350,7 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
         lines.push(match region {
             Region::Section { block } => format!("  section {block}"),
             Region::Reply { block, at } => format!("  reply in {block}, written at place {at}"),
+            Region::Talk { n } => format!("  message {n} of the architect in the item's talk"),
         });
     }
     if areas > NEWS_SHOWN {
@@ -1606,6 +1614,13 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                             |why| format!(", because \"{why}\""),
                         );
                         happened.push((*time, format!("  {}: cancelled{why}", utc(*time))));
+                    }
+                    Step::MergedOutside { time, why, .. } => {
+                        let why = (why.as_deref()).map_or_else(
+                            || ", no reason being given".to_string(),
+                            |why| format!(", because \"{why}\""),
+                        );
+                        happened.push((*time, format!("  {}: merged outside the engine{why}", utc(*time))));
                     }
                     Step::Reopened { time, why, .. } => {
                         happened.push((*time, format!("  {}: reopened, because \"{why}\"", utc(*time))));
@@ -1894,6 +1909,10 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
                 format!("{item} continued nothing already.", item = item_number(*item))
             }
             (ChangeAsked::Cancel { item }, _) => format!("{item} is cancelled.", item = item_number(*item)),
+            (ChangeAsked::MergedOutside { item, pull }, _) => format!(
+                "{item} is ended as merged by pull request {pull}, outside the engine.",
+                item = item_number(*item)
+            ),
             (ChangeAsked::Reopen { item }, _) => match work_of(*item) {
                 Some(work) => format!(
                     "{item} is reopened, paused: let it on with `wf-agents resume {work}`.",
@@ -1949,6 +1968,10 @@ fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
                 item_changed(change)
             ),
             PlanChange::Cancelled => format!("{} cancelled", item_ref(line.item, line.project.as_deref())),
+            PlanChange::MergedOutside { pull } => format!(
+                "{} merged outside the engine by pull request {pull}",
+                item_ref(line.item, line.project.as_deref())
+            ),
             PlanChange::Reopened => format!("{} reopened", item_ref(line.item, line.project.as_deref())),
         };
         match groups.last_mut() {
@@ -5076,6 +5099,15 @@ mod tests {
             shown.contains("\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  reply in plan_words, written at place 14\n"),
             "{shown}"
         );
+        // A message of the architect in the item's talk is named by its number there.
+        page.summary.news.push(Region::Talk { n: 3 });
+        let shown = show(&page, 0);
+        assert!(
+            shown.contains(
+                "\n  reply in plan_words, written at place 14\n  message 3 of the architect in the item's talk\n"
+            ),
+            "{shown}"
+        );
         page.summary.news = (0..NEWS_SHOWN + 7)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
@@ -5627,6 +5659,7 @@ mod tests {
             "4:cancel",
             "4:reopen",
             "5:tag=a",
+            "#6:merged-outside=559",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -5645,9 +5678,13 @@ mod tests {
                     item: 5,
                     tag: "a".to_string()
                 },
+                ChangeAsked::MergedOutside { item: 6, pull: 559 },
             ])
         );
         for wrong in [
+            "3:merged-outside",
+            "3:merged-outside=x",
+            "3:merged-outside=#559",
             "title=x",
             "x:title=y",
             "3:depends-on=x",
@@ -6184,7 +6221,7 @@ mod tests {
         assert!(!rest.contains("And "), "{rest}");
         assert_eq!(
             talks_said(&TalksPage { talks: Vec::new() }, None, 20, Some("other"), 0),
-            "No item of other has a talk."
+            "No item of other that the owner follows has a talk."
         );
         assert_eq!(
             talks_said(&page, Some(4), 20, None, 0),

@@ -289,7 +289,9 @@ export type Region =
   /// A section of the item's card, by its block, that has a new version.
   | { kind: 'section'; block: string }
   /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
-  | { kind: 'reply'; block: string; at: number };
+  | { kind: 'reply'; block: string; at: number }
+  /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
+  | { kind: 'talk'; n: number };
 
 /// A work in brief.
 export interface Summary {
@@ -339,11 +341,13 @@ export interface Summary {
   /// as not followed.
   followed?: boolean;
   /// What is new to the owner in the item, by area, as the engine's one definition of it says: each section of its card
-  /// with a new version and each new reply of a cell. Empty where the item is not followed.
+  /// with a new version, each new reply of a cell and each new message of the architect in the item's talk. Empty where
+  /// the item is not followed.
   /// Absent from an engine that does not give it yet, as none.
   news?: Region[];
-  /// The latest place the work has: the owner clears what is new up to it (`{ kind: 'clear', upto: seen }`), and what is
-  /// written after they looked stays new. Absent from an engine that does not give it yet.
+  /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
+  /// it (`{ kind: 'clear', upto: seen }`), and what is written after they looked stays new. Absent from an engine that
+  /// does not give it yet.
   seen?: number;
   /// The level its rounds run at, by the engine's rule that gives a round its level: its item's, or the default where
   /// its item has none; none where the rule refuses it, the item's level being none an item may be at. Absent from
@@ -754,6 +758,9 @@ export type Step =
   | { kind: 'resumed'; at: number; time: number }
   /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
   | { kind: 'cancelled'; at: number; time: number; why: string | null }
+  /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
+  /// gave one. The pull request is shown once, as the work's own (`Summary.pull`).
+  | { kind: 'mergedOutside'; at: number; time: number; why: string | null }
   /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
   | { kind: 'reopened'; at: number; time: number; why: string }
   /// A new session of the line began, or begins with the line's next round.
