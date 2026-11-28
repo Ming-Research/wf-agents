@@ -154,9 +154,21 @@ describe('the replies the owner has not read, in the console', () => {
   const drawn = () =>
     expect.poll(() => (window as { consoleScene?: { stats: { items: number } } }).consoleScene?.stats.items ?? 0).toBeGreaterThan(0);
   const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-  /// How long a reply stands in full view with the page seen: a tenth of a second longer than the second a reply once had
-  /// to, so that a reply read by its being in view, as it was, is found.
-  const LONG_IN_VIEW_MS = 1100;
+  /// Whether a reply is whole within the window's pane: the stand in view that once began the second a reply had to.
+  const whole = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    const p = (pane() as HTMLElement).getBoundingClientRect();
+    return r.top >= p.top - 1 && r.bottom <= p.bottom + 1;
+  };
+  /// Whether the end of a reply taller than the pane is within it: the other stand in view that once counted.
+  const endInView = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    const p = (pane() as HTMLElement).getBoundingClientRect();
+    return r.bottom <= p.bottom + 1 && r.bottom > p.top + 1;
+  };
+  /// How long a reply stands in view, once it does, with the page seen: a fifth of a second longer than the second a
+  /// reply once had to, so that a reply read by its being in view, as it was, is found.
+  const LONG_IN_VIEW_MS = 1200;
 
   it('does not read a reply for its standing in view, however long, and reads every reply of an item once it is cleared, told as a clear up to the place the page saw', async () => {
     await drawn();
@@ -167,13 +179,15 @@ describe('the replies the owner has not read, in the console', () => {
     await expect.poll(() => strip()).toBe('Changed since you last read it · 2 replies you have not read');
     // The page being seen, and the first reply short enough to stand whole in the window, it stays new for as long as it
     // is in view, and nothing is told to the engine; the second is longer than the window, with its end out of view.
+    await expect.poll(() => whole(unread()[0])).toBe(true);
     await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
     expect(acts).toEqual([]);
-    // Brought into view whole and read to its end, it is still new.
+    // Brought into view and read to its end, the long one is still new.
     key('m');
     await expect.poll(() => Math.abs(below(unread()[1]))).toBeLessThan(4);
     (pane() as HTMLElement).scrollTop = (pane() as HTMLElement).scrollHeight;
+    await expect.poll(() => endInView(unread()[1])).toBe(true);
     await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
     expect(acts).toEqual([]);
