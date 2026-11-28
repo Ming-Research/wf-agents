@@ -282,7 +282,7 @@ fn no_name_git_refuses_for_a_branch_is_taken_for_one_an_item_continues() {
 
 #[test]
 fn an_ended_work_takes_no_change_of_what_it_continues() {
-    for end in [End::Merged, End::Cancelled] {
+    for end in [End::Merged, End::Cancelled, End::MergedOutside] {
         let items = with(graph(), 5, Gone::Ended(end));
         assert_eq!(
             one(&items, 5, Asked::Item(ItemChange::Continues(branch("old")))),
@@ -293,7 +293,7 @@ fn an_ended_work_takes_no_change_of_what_it_continues() {
 
 #[test]
 fn an_ended_work_takes_no_change_and_no_second_cancel() {
-    for end in [End::Merged, End::Cancelled] {
+    for end in [End::Merged, End::Cancelled, End::MergedOutside] {
         let ended = unchangeable(Unchangeable::Ended(end));
         assert_eq!(judged(5, Gone::Ended(end), ItemChange::Title("other".into())), ended);
         assert_eq!(judged(5, Gone::Ended(end), ItemChange::Level("1".into())), ended);
@@ -303,7 +303,19 @@ fn an_ended_work_takes_no_change_and_no_second_cancel() {
             ended
         );
         assert_eq!(one(&with(graph(), 5, Gone::Ended(end)), 5, Asked::Cancel), ended);
+        assert_eq!(
+            one(&with(graph(), 5, Gone::Ended(end)), 5, Asked::MergedOutside(9)),
+            ended
+        );
     }
+}
+
+#[test]
+fn an_item_is_merged_outside_the_engine_unless_its_own_merge_is_under_way_or_no_pull_request_is_named() {
+    let merged = |gone, pull| one(&with(graph(), 5, gone), 5, Asked::MergedOutside(pull));
+    assert_eq!(merged(Gone::Going, 9), Ok(true));
+    assert_eq!(merged(Gone::Merging, 9), unchangeable(Unchangeable::MergingItself));
+    assert_eq!(merged(Gone::Going, 0), Err(Refused::BadPull));
 }
 
 #[test]
