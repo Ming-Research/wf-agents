@@ -5176,7 +5176,7 @@ mod tests {
         ];
         assert_eq!(said, lines.join("\n"));
         assert!(show(&page, 0).contains("; changed since:\n"));
-        assert!(show(&work(0, 0, 0, 0, 0), 0).contains(", and has not changed.\nCells:\n"));
+        assert!(show(&work(0, 0, 0, 0, 0), 0).contains(", and has not changed.\nFollowed: no.\nCells:\n"));
     }
 
     // The item's own text is what the owner wrote in a block people write, as the flow declares them: never the owner's

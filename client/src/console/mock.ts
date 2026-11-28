@@ -3,8 +3,8 @@
 //
 // Mock, field by field:
 // - On a card and in the window: `fresh` (the item is new to the owner, and the passages changed since they read it),
-//   `repliesUnread` (replies of the cells the owner has not read), and marking the item read (kept in this page only).
-//   With the mocks off the engine gives both (`Summary.fresh`, `Summary.repliesUnread`).
+//   `repliesUnread` (the areas new to the owner), and marking the item read (kept in this page only).
+//   With the mocks off the engine gives the areas that are new (`Summary.news`).
 // - In the window's item line: the item's `tier`, and whether it is a `goal`.
 // - In the window's work tab: the work's `tier`, and the `verdicts` of its judges (item 262 only).
 // - In the item tab: the body (Background, Problem, Plan), the plan's choices, which of them the owner
@@ -495,7 +495,7 @@ export function markRead(item: number) {
 export type ItemMock = {
   /// New to the owner, or changed since they last read it.
   fresh: Fresh;
-  /// Replies from the cells in its work's conversations that the owner has not read.
+  /// The areas new to the owner in it.
   repliesUnread: number;
   /// Its tier, none where it has none.
   tier: string | null;

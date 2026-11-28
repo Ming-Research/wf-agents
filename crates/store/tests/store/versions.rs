@@ -216,7 +216,7 @@ fn a_file_of_version_38_is_migrated_with_its_kept_times_not_telling_a_slot_apart
             job.queued_millis = Some(4_000);
         }
     }
-    let mut kept_before = work.clone();
+    let mut kept_before = before_follows_were_kept(work.clone());
     kept_before.kept_time[0].separated = false;
     before_jobs_said_how_long_they_queued(&mut kept_before);
     let (old, new) = super::opening::kept_in(38, &work);
