@@ -2510,10 +2510,7 @@ impl Summary {
                 .collect(),
         };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
-        let pull = (work.pulls.last()).map(|pulled| Pull {
-            number: pulled.number,
-            url: pulled.url.clone(),
-        });
+        let pull = own_pull(work);
         let waits: Vec<Wait> = (driver.waits_on_owner_at(number, view, held, &every.at_once).into_iter())
             .map(Wait::of)
             .collect();
@@ -2589,15 +2586,7 @@ impl Summary {
             cell_level,
             raise,
             held: capped,
-            // The pull request that ended its item as merged outside the engine is read from the host (`saw`), not the one
-            // the work made itself, which was closed.
-            pull: match work.records.merged_outside() {
-                Some(_) => None,
-                None => (work.pulls.last()).map(|pulled| Pull {
-                    number: pulled.number,
-                    url: pulled.url.clone(),
-                }),
-            },
+            pull: own_pull(work),
             changed: None,
         }
     }
@@ -2617,6 +2606,19 @@ impl Summary {
             });
         }
     }
+}
+
+/// The pull request the work made itself, the latest: none for a work whose item was ended as merged outside the engine,
+/// whose own pull request the engine closed, and whose pull request is the one that merged it, read from the host
+/// ([`Summary::saw`]).
+fn own_pull(work: &Work) -> Option<Pull> {
+    if work.records.merged_outside().is_some() {
+        return None;
+    }
+    (work.pulls.last()).map(|pulled| Pull {
+        number: pulled.number,
+        url: pulled.url.clone(),
+    })
 }
 
 /// The work of this summary as the carrier of its project's repository is asked of it for what the summary shows
