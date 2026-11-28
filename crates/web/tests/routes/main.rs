@@ -29,6 +29,7 @@ mod slots;
 mod stopped;
 mod stream;
 mod system;
+mod talk_edges;
 mod talks;
 mod told;
 mod versions;
