@@ -232,6 +232,28 @@ describe('the rows of a history', () => {
     expect(rowsOf('Done in a session').map(drawn)[1].did).not.toContain('#');
   });
 
+  it('keeps the end of an item as merged outside the engine where its work never ran, which a pause before it is no row of', () => {
+    const rows = placeSteps({
+      steps: [
+        wrote('request', 1, OWNER),
+        { kind: 'paused', at: 2, time: 2000, by: 'owner', why: null },
+        { kind: 'mergedOutside', at: 3, time: 3000, why: 'Done in a session' },
+      ],
+      outline: OUTLINE,
+      blocks: blocksOf({ request: [[1, OWNER]] }),
+      summary: summary({ kind: 'merged' }),
+    });
+    expect(rows.map(drawn)).toEqual([
+      {
+        names: [],
+        divider: 'merged outside',
+        run: null,
+        from: null,
+        did: 'merged outside the engine: Done in a session',
+      },
+    ]);
+  });
+
   it("names after what woke a run last each other write of the owner's since the cell's run before, an answer by its question, and the results of calls by their tool", () => {
     const review: Writer = { kind: 'run', run: 4, cell: 'review' };
     const tests: CallRow = {

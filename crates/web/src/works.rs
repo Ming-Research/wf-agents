@@ -452,8 +452,10 @@ pub struct Summary {
     #[serde(default)]
     pub held: Option<Held>,
     /// The pull request the host of its repository checks it through: the latest the host found, as the work keeps
-    /// it; of a work that merged before works kept theirs, the one the title of the commit its merge made names. None
-    /// where it has none, as on a host with no pull requests.
+    /// it; of a work that merged before works kept theirs, the one the title of the commit its merge made names; of a
+    /// work whose item was ended as merged outside the engine, the one that merged it, by the number kept of it, which
+    /// the work's own pull request, closed by the engine, is not. None where it has none, as on a host with no pull
+    /// requests.
     #[serde(default)]
     pub pull: Option<Pull>,
     /// What it changed: the files touched and the lines added and removed between where its branch left main and its
@@ -2608,9 +2610,9 @@ impl Summary {
     }
 }
 
-/// The pull request the work made itself, the latest: none for a work whose item was ended as merged outside the engine,
-/// whose own pull request the engine closed, and whose pull request is the one that merged it, read from the host
-/// ([`Summary::saw`]).
+/// The pull request the work made itself, the latest: none for a work whose item was ended as merged outside the
+/// engine, whose own pull request the engine closed, and whose pull request is the one that merged it, read from the
+/// host ([`Summary::saw`]).
 fn own_pull(work: &Work) -> Option<Pull> {
     if work.records.merged_outside().is_some() {
         return None;

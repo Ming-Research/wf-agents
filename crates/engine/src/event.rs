@@ -60,8 +60,9 @@ pub enum Event {
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
-    /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever ended
-    /// it gave one. A work that is stopped already, cancelled or ended, takes no such end ([`Refused::AlreadyStopped`]).
+    /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever
+    /// ended it gave one. A work that is stopped already, cancelled or ended, takes no such end
+    /// ([`Refused::AlreadyStopped`]).
     MergedOutside { pull: u64, why: Option<String> },
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.

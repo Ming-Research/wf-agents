@@ -77,9 +77,9 @@ pub struct Records {
     /// Each time the work's item was reopened, each after a cancel, in order: the cancel before it no longer stands.
     #[serde(default)]
     pub reopens: Vec<Seq>,
-    /// Each time the work's item was ended as merged by a pull request outside the engine, in order. Once one stands the
-    /// item is what it ended as: it is never reopened, so there is one at most. Records kept before the engine kept
-    /// them have none, and read so.
+    /// Each time the work's item was ended as merged by a pull request outside the engine, in order. Once one stands
+    /// the item is what it ended as: it is never reopened, so there is one at most. Records kept before the engine
+    /// kept them have none, and read so.
     #[serde(default)]
     pub outside_merges: Vec<OutsideMerge>,
     /// Each time what the work held outside the engine was let go, once it had ended and nothing of it was under way:
@@ -254,8 +254,8 @@ impl Records {
         self.outside_merges.iter().max_by_key(|e| e.at)
     }
 
-    /// Where a person stopped the work from outside, so that nothing of it goes on: the cancel that stands, or the merge
-    /// outside the engine that ended its item, whichever is the latest.
+    /// Where a person stopped the work from outside, so that nothing of it goes on: the cancel that stands, or the
+    /// merge outside the engine that ended its item, whichever is the latest.
     pub fn stopped(&self) -> Option<Seq> {
         let outside = self.merged_outside().map(|e| e.at);
         self.cancelled().max(outside)
@@ -526,8 +526,8 @@ pub struct Follow {
 }
 
 /// The work's item was ended as merged by a pull request outside the engine (decision
-/// an-item-may-end-by-a-merge-outside-the-engine): the pull request's number on the host, and why where whoever ended it
-/// said.
+/// an-item-may-end-by-a-merge-outside-the-engine): the pull request's number on the host, and why where whoever ended
+/// it said.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsideMerge {
     pub at: Seq,

@@ -4,7 +4,8 @@
 // The browser is made short, so that the round lies below what the window shows until the window is scrolled to it; and
 // the round is judged against the browser's own view as well as the window's, so that a window left out of the page fails.
 // A work's history where its item was ended as merged outside the engine draws the end as the line between runs that a
-// cancel is drawn as, a row half as high as a run's, with the dashed line across it, which only a browser's layout shows.
+// cancel is drawn as, a row half as high as a run's, with the dashed line across it, which only a browser's layout
+// shows.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';

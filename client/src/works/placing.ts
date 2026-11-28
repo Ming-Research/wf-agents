@@ -301,8 +301,11 @@ export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' |
   const rows: HistoryRow[] = [];
   steps.forEach((step, index) => {
     const row = rowOf(step);
-    // A line before the first run divides nothing: a work is added paused, and let on to begin.
-    if (row === null || (row.divider !== null && !rows.some((r) => r.divider === null))) return;
+    if (row === null) return;
+    // A line before the first run divides nothing: a work is added paused, and let on to begin. The end as merged
+    // outside the engine is the exception: it is the one record of how an item done in a session ended, as such an item
+    // may never have run, and no later line takes it back.
+    if (row.divider !== null && row.divider !== 'merged outside' && !rows.some((r) => r.divider === null)) return;
     rows.push({ key: `${step.kind}:${step.at}`, index, step, ...row });
   });
   return rows;

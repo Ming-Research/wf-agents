@@ -1018,9 +1018,9 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
 }
 
-// An item ended as merged outside the engine is counted as neither a merge of the engine's nor a cancel, over all time and
-// in the week it ended in, while what its work spent stays in the span's spending and the work stays among those added.
-// Fails where it is read as merged, as the latest run it finished then dates a merge that did not happen.
+// An item ended as merged outside the engine is counted as neither a merge of the engine's nor a cancel, over all time
+// and in the week it ended in, while what its work spent stays in the span's spending and the work stays among those
+// added. Fails where it is read as merged, as the latest run it finished then dates a merge that did not happen.
 #[test]
 fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_and_what_its_work_spent_stays() {
     const S: u64 = 1000;

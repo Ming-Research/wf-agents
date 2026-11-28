@@ -1118,9 +1118,10 @@ impl Driver {
     /// says whether each changed its item, with what is to be done: a change that leaves its item as it is keeps
     /// nothing. The changes are refused where [`changes::judge`] refuses any, and a level is one whoever asks has
     /// checked against the installation's levels. Everything the changes keep is kept in one transaction before
-    /// anything follows from it: the changes of the items, as their own records, and each cancel and reopen, as the
-    /// records of the item's work, the work cancelled ending and abandoning what it had under way, the work reopened
-    /// being paused by the owner, as a work added is. Then each work whose item came to depend on another or no longer
+    /// anything follows from it: the changes of the items, as their own records, and each cancel, each end as merged
+    /// outside the engine and each reopen, as the records of the item's work, the work cancelled or merged outside the
+    /// engine ending and abandoning what it had under way, the work reopened being paused by the owner, as a work added
+    /// is. Then each work whose item came to depend on another or no longer
     /// does, or that was reopened, and each that waits for an item that was cancelled or reopened, has its block of
     /// [`DEPENDENCIES`] written to say what it now waits for, and is looked at; a level, a title or a tag decides
     /// nothing now: the work's rounds handed out from now on run on the new level, and where it gives a line another

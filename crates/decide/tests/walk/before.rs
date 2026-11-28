@@ -14,8 +14,8 @@ use super::*;
 /// that made a call, had its result, and in its next round was told of the owner's words, written while it was under
 /// way, then finished naming what it dealt with; the outside's write; one run abandoned; a cell let go; a pause and a
 /// letting on; a cancel; a question the finished run asked and the owner's answer to it; the release of what the work
-/// held; a round told to hand in what it has; a call held until a wait of the engine's; a reopen; and the end of the work's
-/// item as merged outside the engine.
+/// held; a round told to hand in what it has; a call held until a wait of the engine's; a reopen; and the end of the
+/// work's item as merged outside the engine.
 fn every_kind() -> Records {
     let (a, b) = (RunId(1), RunId(2));
     Records {

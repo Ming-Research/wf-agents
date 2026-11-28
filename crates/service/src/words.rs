@@ -185,8 +185,8 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
             "{item} is cancelled: an item that has ended takes no change, and is what it ended as; reopen it first"
         ),
         Unchangeable::Ended(End::MergedOutside) => format!(
-            "{item} was ended as merged outside the engine: an item that has ended takes no change, and is what it ended \
-             as"
+            "{item} was ended as merged outside the engine: an item that has ended takes no change, and is what it \
+             ended as"
         ),
         Unchangeable::MergingItself => format!(
             "the work of {item} is merging, and a merge outside the engine would end it twice: wait until it has merged"

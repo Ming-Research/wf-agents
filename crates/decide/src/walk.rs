@@ -213,8 +213,8 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
 
 /// How a work on these records ended, as the walk reads an end, by the last cell of its flow alone: merged, where that
 /// cell has a run that finished; else cancelled or merged outside the engine, whichever stands, where no run of the
-/// work is open; none where it has not ended. So a work that ended is read as ended from its records and its flow's last cell, whatever else that
-/// flow holds (decision a-work-that-ended-stays-on-its-version).
+/// work is open; none where it has not ended. So a work that ended is read as ended from its records and its flow's
+/// last cell, whatever else that flow holds (decision a-work-that-ended-stays-on-its-version).
 pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     let finished = |run| records.finished.iter().any(|f| f.run == run);
     if (records.started.iter()).any(|s| &s.cell == last && finished(s.run)) {
