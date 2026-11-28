@@ -521,7 +521,7 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
         format!(
             "{given:?} is no change: {why}. A change is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT, \
              level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, \
-             continue-branch=BRANCH, continue-pull=PULL, no-longer-continues, cancel and reopen"
+             continue-branch=BRANCH, continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL and reopen"
         )
     };
     let mut changes = Vec::new();
@@ -596,6 +596,12 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
                 none(&value)?;
                 ChangeAsked::Cancel { item }
             }
+            "merged-outside" => ChangeAsked::MergedOutside {
+                item,
+                pull: (value.as_deref().map(|v| v.trim().parse::<u64>()))
+                    .and_then(Result::ok)
+                    .ok_or_else(|| usage(change, "it needs the number of the pull request that merged it after ="))?,
+            },
             "reopen" => {
                 none(&value)?;
                 ChangeAsked::Reopen { item }
@@ -1609,6 +1615,13 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         );
                         happened.push((*time, format!("  {}: cancelled{why}", utc(*time))));
                     }
+                    Step::MergedOutside { time, why, .. } => {
+                        let why = (why.as_deref()).map_or_else(
+                            || ", no reason being given".to_string(),
+                            |why| format!(", because \"{why}\""),
+                        );
+                        happened.push((*time, format!("  {}: merged outside the engine{why}", utc(*time))));
+                    }
                     Step::Reopened { time, why, .. } => {
                         happened.push((*time, format!("  {}: reopened, because \"{why}\"", utc(*time))));
                     }
@@ -1896,6 +1909,10 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
                 format!("{item} continued nothing already.", item = item_number(*item))
             }
             (ChangeAsked::Cancel { item }, _) => format!("{item} is cancelled.", item = item_number(*item)),
+            (ChangeAsked::MergedOutside { item, pull }, _) => format!(
+                "{item} is ended as merged by pull request {pull}, outside the engine.",
+                item = item_number(*item)
+            ),
             (ChangeAsked::Reopen { item }, _) => match work_of(*item) {
                 Some(work) => format!(
                     "{item} is reopened, paused: let it on with `wf-agents resume {work}`.",
@@ -1951,6 +1968,10 @@ fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
                 item_changed(change)
             ),
             PlanChange::Cancelled => format!("{} cancelled", item_ref(line.item, line.project.as_deref())),
+            PlanChange::MergedOutside { pull } => format!(
+                "{} merged outside the engine by pull request {pull}",
+                item_ref(line.item, line.project.as_deref())
+            ),
             PlanChange::Reopened => format!("{} reopened", item_ref(line.item, line.project.as_deref())),
         };
         match groups.last_mut() {
@@ -5638,6 +5659,7 @@ mod tests {
             "4:cancel",
             "4:reopen",
             "5:tag=a",
+            "#6:merged-outside=559",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -5656,9 +5678,13 @@ mod tests {
                     item: 5,
                     tag: "a".to_string()
                 },
+                ChangeAsked::MergedOutside { item: 6, pull: 559 },
             ])
         );
         for wrong in [
+            "3:merged-outside",
+            "3:merged-outside=x",
+            "3:merged-outside=#559",
             "title=x",
             "x:title=y",
             "3:depends-on=x",

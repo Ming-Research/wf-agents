@@ -174,6 +174,7 @@ fn why_not_made(refused: &NotMade) -> String {
              continues: leave it out",
             item = refused.item
         ),
+        driver::changes::Refused::BadPull => "a pull request that ended an item has a number above 0".to_string(),
         driver::changes::Refused::Unchangeable(why) => unchangeable_words(refused.item, why),
     }
 }
@@ -186,6 +187,13 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
         }
         Unchangeable::Ended(End::Cancelled) => format!(
             "{item} is cancelled: an item that has ended takes no change, and is what it ended as; reopen it first"
+        ),
+        Unchangeable::Ended(End::MergedOutside) => format!(
+            "{item} was ended as merged outside the engine: an item that has ended takes no change, and is what it \
+             ended as"
+        ),
+        Unchangeable::MergingItself => format!(
+            "the work of {item} is merging, and a merge outside the engine would end it twice: wait until it has merged"
         ),
         Unchangeable::Merging(on) => format!(
             "the work of {item} is merging, and a merged item depends on nothing that has not ended: {item} cannot \
@@ -274,6 +282,9 @@ pub fn refused_words(refused: &Refused) -> String {
             format!("the message says it read the talk up to message {after}, and the talk holds {latest}")
         }
         Refused::NotCancelled => "the work's item is not cancelled: there is no cancel to reopen".to_string(),
+        Refused::AlreadyStopped => {
+            "the work is stopped already, by a cancel or by a merge outside the engine, or has ended".to_string()
+        }
         Refused::NoOneSpokenTo(why) => no_one_words(why),
         Refused::NotInstalled => {
             "the work ended on a version of its flow that is not installed, which decides nothing more of it"
@@ -487,7 +498,7 @@ mod tests {
     fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
      {
         let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 12] = [
+        let cases: [(Refused, &[&str]); 13] = [
             (Refused::NoSuchQuestion(question()), &["no question check"]),
             (
                 Refused::NoSuchVersion {
@@ -510,6 +521,10 @@ mod tests {
                 &["cell R9 is not at its limit", "waits at it for the owner"],
             ),
             (Refused::NotCancelled, &["not cancelled", "no cancel to reopen"]),
+            (
+                Refused::AlreadyStopped,
+                &["stopped already", "merge outside the engine"],
+            ),
             (Refused::NotInstalled, &["not installed"]),
             (Refused::NotToRelease, &["has not ended"]),
             (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared up to it"]),
@@ -525,7 +540,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 12, "two refusals are said alike: {all:?}");
+        assert_eq!(all.len(), 13, "two refusals are said alike: {all:?}");
     }
 
     #[test]
@@ -533,8 +548,16 @@ mod tests {
         let item = ItemNumber(7);
         let on = ItemNumber(3);
         let n = |numbers: &[u64]| numbers.iter().map(|n| ItemNumber(*n)).collect::<Vec<_>>();
-        let cases: [(Unchangeable, &[&str]); 13] = [
+        let cases: [(Unchangeable, &[&str]); 15] = [
             (Unchangeable::Ended(End::Merged), &["#7 has merged", "takes no change"]),
+            (
+                Unchangeable::Ended(End::MergedOutside),
+                &["#7 was ended as merged outside the engine", "takes no change"],
+            ),
+            (
+                Unchangeable::MergingItself,
+                &["work of #7 is merging", "merge outside the engine would end it twice"],
+            ),
             (
                 Unchangeable::Ended(End::Cancelled),
                 &["#7 is cancelled", "reopen it first"],
@@ -584,7 +607,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 13, "two reasons are said alike: {all:?}");
+        assert_eq!(all.len(), 15, "two reasons are said alike: {all:?}");
     }
 
     #[test]
