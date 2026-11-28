@@ -5972,6 +5972,18 @@ mod tests {
         );
     }
 
+    // A talk asked from a message number past its latest says so, and gives the latest, and how to say something as
+    // having read it. Fails where it gives nothing of why it gives no message.
+    #[test]
+    fn a_talk_asked_from_past_its_latest_message_says_there_is_none_and_which_is_the_latest() {
+        let said = talk_said(&talk_of(25), Some(99), 20);
+        assert!(
+            said.contains("No message is numbered 99 or more; the latest is 25."),
+            "{said}"
+        );
+        assert!(!said.contains("Message 25, "), "{said}");
+    }
+
     // A message is given its text by --text or by --file, one of them. Fails where neither or both are taken.
     #[test]
     fn a_message_is_given_by_words_or_by_a_file_and_by_neither_nor_both_is_refused() {
