@@ -246,12 +246,12 @@ mod tests {
         assert_eq!(
             work.flows,
             [OnFlow {
-                at: Seq(8),
+                at: Seq(7),
                 version: Some("b".into())
             }]
         );
         // Recorded after the first move: a new T2's run.
-        work.records.started.push(started(9, "T2", "t2_words"));
+        work.records.started.push(started(8, "T2", "t2_words"));
         work.onto(
             Time(20),
             Some("c".into()),
@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(work.given.get(&(RunId(1), 1)), Some(&crate::Given::Task));
         // Read from the records as recorded, through the readings kept, the same.
         let mut recorded = self::work();
-        recorded.records.started.push(started(9, "T2", "t2_words"));
+        recorded.records.started.push(started(8, "T2", "t2_words"));
         recorded.read_through(&work.readings);
         assert_eq!(names(&recorded), read);
         assert_eq!(work.version().and_then(|on| on.version.as_deref()), Some("c"));

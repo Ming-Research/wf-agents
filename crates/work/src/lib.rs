@@ -523,6 +523,26 @@ mod tests {
         assert_eq!(work.tick(), Seq(9), "a fork's place is one the next entry follows");
     }
 
+    // A follow and a clear are places in the order of what happened as any other entry is: the next entry follows each.
+    #[test]
+    fn a_follow_and_a_clear_are_places_the_next_entry_follows() {
+        use decide::{Cleared, Follow, FollowCause};
+        let mut work = Work::default();
+        assert_eq!(work.tick(), Seq(1), "a work with no entry");
+        work.records.follows.push(Follow {
+            at: Seq(4),
+            followed: true,
+            cause: FollowCause::Added,
+            baseline: None,
+        });
+        assert_eq!(work.tick(), Seq(5), "a follow's place");
+        work.records.clears.push(Cleared {
+            at: Seq(9),
+            upto: Seq(8),
+        });
+        assert_eq!(work.tick(), Seq(10), "a clear's place");
+    }
+
     // A round under way, of an open run or one abandoned, and a tool's call with no result may each change what the
     // work's worktree holds; a call that waits for a person or for the clock changes nothing there.
     #[test]
