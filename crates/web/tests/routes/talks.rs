@@ -1,0 +1,217 @@
+//! The talk between the owner and the architect in each item: said and read through the routes, listed with what is
+//! unanswered first, refused where a message cannot be kept, and told to no one else.
+
+use axum::Router;
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use service::Scripted;
+use store::Store;
+use tokio::sync::broadcast::error::TryRecvError;
+
+use crate::{START, get_json, levels, pass, post, post_text, refused, running, running_kept, trial_flow, trial_script};
+
+/// An item of the trial flow, of this project, added held: no work of it is going on.
+fn item(title: &str, project: &str) -> Value {
+    json!({
+        "title": title,
+        "dependsOn": [],
+        "project": project,
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Please.", "value": null }],
+    })
+}
+
+/// Adds the item and says what number it was given.
+async fn added(router: &Router, title: &str, project: &str) -> u64 {
+    let (status, body) = post(router, "/api/v1/items", &item(title, project)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["item"].as_u64().unwrap()
+}
+
+/// Says this in the item's talk, from this side, as having read up to this message; the answer.
+async fn says(router: &Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
+    let body = json!({ "from": from, "after": after, "text": text });
+    post(router, &format!("/api/v1/items/{item}/talk"), &body).await
+}
+
+/// The items the list gives, in its order.
+fn items_of(page: &Value) -> Vec<u64> {
+    (page["talks"].as_array().unwrap().iter())
+        .map(|row| row["item"].as_u64().unwrap())
+        .collect()
+}
+
+// An item whose work has not begun has a talk: what each side says is kept in order with its number, who said it and how
+// far it had read, listed with how the talk stands and read whole with which messages the other side has answered.
+// Fails where a talk needs a work that goes on, or where an answer that read less than the talk holds answers the
+// rest.
+#[tokio::test(start_paused = true)]
+async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_whole() {
+    let running = running();
+    let router = &running.router;
+    let item = added(router, "Greet the user", "trial").await;
+    assert_eq!(get_json(router, "/api/v1/talks").await, json!({ "talks": [] }));
+    pass(1000).await;
+    assert_eq!(
+        says(router, item, "owner", 0, "Why is it paused?").await,
+        (StatusCode::OK, json!({ "n": 1 }))
+    );
+    pass(1000).await;
+    assert_eq!(
+        says(router, item, "owner", 0, "And the title?").await,
+        (StatusCode::OK, json!({ "n": 2 }))
+    );
+    let page = get_json(router, "/api/v1/talks").await;
+    assert_eq!(
+        page,
+        json!({ "talks": [{
+            "item": 1,
+            "title": "Greet the user",
+            "project": "trial",
+            "messages": 2,
+            "last": "owner",
+            "lastAt": START + 2000,
+            "owner": { "count": 2, "first": START + 1000, "last": START + 2000 },
+            "architect": null,
+        }] })
+    );
+    pass(1000).await;
+    // The architect had read the first message when it answered: the second stays unanswered.
+    assert_eq!(
+        says(router, item, "architect", 1, "It waits for the owner.").await,
+        (StatusCode::OK, json!({ "n": 3 }))
+    );
+    let talk = get_json(router, "/api/v1/items/1/talk").await;
+    assert_eq!(
+        talk,
+        json!({
+            "item": 1,
+            "title": "Greet the user",
+            "project": "trial",
+            "messages": [
+                { "n": 1, "at": START + 1000, "from": "owner", "after": 0, "text": "Why is it paused?", "answered": true },
+                { "n": 2, "at": START + 2000, "from": "owner", "after": 0, "text": "And the title?", "answered": false },
+                { "n": 3, "at": START + 3000, "from": "architect", "after": 1, "text": "It waits for the owner.", "answered": false },
+            ],
+        })
+    );
+    let row = &get_json(router, "/api/v1/talks").await["talks"][0];
+    assert_eq!(
+        row["owner"],
+        json!({ "count": 1, "first": START + 2000, "last": START + 2000 })
+    );
+    assert_eq!(
+        row["architect"],
+        json!({ "count": 1, "first": START + 3000, "last": START + 3000 })
+    );
+}
+
+// The list is read in the order the architect reads it: the items whose owner's words are unanswered first, the one that
+// waited longest first, then the others, the newest talk first; and with a project, only its items. Fails where an item
+// with unanswered words stands behind one with none, where they are not oldest first, or where another project's item is
+// given.
+#[tokio::test(start_paused = true)]
+async fn the_list_gives_what_the_owner_said_unanswered_first_the_oldest_first_and_only_a_projects_with_one_named() {
+    let running = running();
+    let router = &running.router;
+    let (one, two, three, four) = (
+        added(router, "One", "trial").await,
+        added(router, "Two", "other").await,
+        added(router, "Three", "trial").await,
+        added(router, "Four", "trial").await,
+    );
+    pass(1000).await;
+    says(router, three, "owner", 0, "Three first.").await;
+    pass(1000).await;
+    says(router, one, "owner", 0, "One second.").await;
+    pass(1000).await;
+    says(router, two, "architect", 0, "Two, from the architect.").await;
+    pass(1000).await;
+    says(router, four, "architect", 0, "Four, from the architect.").await;
+    let page = get_json(router, "/api/v1/talks").await;
+    assert_eq!(items_of(&page), [three, one, four, two], "{page}");
+    assert_eq!(items_of(&get_json(router, "/api/v1/talks?project=other").await), [two]);
+    assert_eq!(
+        items_of(&get_json(router, "/api/v1/talks?project=trial").await),
+        [three, one, four]
+    );
+    // The architect answers the oldest: it joins the others, the newest talk first.
+    pass(1000).await;
+    says(router, three, "architect", 1, "Answered.").await;
+    assert_eq!(
+        items_of(&get_json(router, "/api/v1/talks").await),
+        [one, three, four, two]
+    );
+}
+
+// A message that says nothing, one for an item there is none of, one that says it read more than the talk holds, and
+// words the route cannot read are refused, with nothing kept. Fails where one is kept or is refused without saying why.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept() {
+    let running = running();
+    let router = &running.router;
+    added(router, "Greet the user", "trial").await;
+    let (status, body) = says(router, 1, "owner", 0, "  ").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], json!("A message says something: give it words."));
+    let (status, body) = says(router, 1, "owner", 2, "Hello.").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["error"],
+        json!("The message says it read up to message 2, and the talk of item #1 holds 0.")
+    );
+    let (status, body) = says(router, 9, "owner", 0, "Hello.").await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::NOT_FOUND, &json!("There is no item #9."))
+    );
+    let (status, _) = post_text(router, "/api/v1/items/1/talk", "not json").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post(
+        router,
+        "/api/v1/items/1/talk",
+        &json!({ "from": "owner", "after": 0, "text": "Hello.", "more": 1 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post(
+        router,
+        "/api/v1/items/1/talk",
+        &json!({ "from": "someone", "after": 0, "text": "Hello." }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, words) = refused(router, "/api/v1/items/9/talk").await;
+    assert_eq!(
+        (status, words.as_str()),
+        (StatusCode::NOT_FOUND, "There is no item #9.")
+    );
+    let (status, _) = refused(router, "/api/v1/items/abc/talk").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(get_json(router, "/api/v1/talks").await, json!({ "talks": [] }));
+    assert_eq!(get_json(router, "/api/v1/items/1/talk").await["messages"], json!([]));
+}
+
+// Saying something in a talk tells the engine's changes nothing: the page reads nothing for it, and what the page draws
+// from the items does not change with it. Fails where a message sends a notice of the items' or the works' change.
+#[tokio::test(start_paused = true)]
+async fn a_message_sends_no_notice_of_the_engines_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let (running, _, handle) = running_kept(
+        Box::new(store),
+        dir,
+        Scripted::new(trial_script()).carriers(),
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    added(router, "Greet the user", "trial").await;
+    pass(2000).await;
+    let mut changes = handle.changes();
+    while changes.try_recv().is_ok() {}
+    assert_eq!(says(router, 1, "owner", 0, "A question.").await.0, StatusCode::OK);
+    pass(1000).await;
+    assert_eq!(changes.try_recv().unwrap_err(), TryRecvError::Empty);
+}

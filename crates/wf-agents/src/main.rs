@@ -380,6 +380,57 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// The items that have a talk between the owner and the architect, the items whose owner's words the architect has
+    /// not answered first, the one that waited longest first, then the others, the newest talk first. Each is a line
+    /// with the item, its title, how many messages its talk holds, who spoke last and when, and what is unanswered; the
+    /// architect's first step in a session is to read it and answer what the owner said. At most twenty are given; the
+    /// line after them says how many more there are and the command that gives them.
+    Talks {
+        /// The number in the list to give from, the first being one; the first where none is given.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<usize>,
+        /// The most items to give.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Only the items of this project.
+        #[arg(long)]
+        project: Option<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// One item's talk between the owner and the architect: each message with its number, who said it, when, how far into
+    /// the talk its speaker had read, whether the other side has answered it, and its whole text. The latest twenty
+    /// messages are given; the line before them says how many earlier there are and the command that gives them.
+    Talk {
+        item: u64,
+        /// The number of the message to give from, going on to the latest.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<u64>,
+        /// The most messages to give.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Says something in an item's talk, as the architect, with a work that goes on or none: what it answers is what the
+    /// message says it read, up to the message numbered `--after`, which is the latest the architect has read with
+    /// `wf-agents talk`; a message the owner said after that stays unanswered, as `wf-agents talks` and `wf-agents wait`
+    /// say. The talk is the owner's and the architect's alone: no agent is given it and no cell reads it. Its message
+    /// has the next number.
+    TalkSay {
+        item: u64,
+        /// The number of the latest message of the talk the architect has read, none (0) where it has read none.
+        #[arg(long)]
+        after: u64,
+        /// What it says.
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        text: Option<String>,
+        /// A file that holds what it says.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        at: At,
+    },
     /// The tags items and observations carry, each with how many items carry it and how many of those have not ended,
     /// and how many observations carry it and how many of those are not handled: one list of the names in use.
     Tags {
@@ -537,7 +588,8 @@ enum Command {
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
     /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root and is
     /// no deliverable, a work the owner paused with no reason, and one whose pause waited for items (`wf-agents pause
-    /// --waits-for`) each of which has merged or been cancelled. A work that ended, and one that came to wait for items
+    /// --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
+    /// the architect has not answered (`wf-agents talks`). A work that ended, and one that came to wait for items
     /// none of which is going on, are said once, as they come. It answers as soon as something came to stand since the
     /// mark, and gives everything that stands, whole and most pressing first, at the first call and again each time
     /// `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is gone; it
@@ -816,6 +868,26 @@ fn main() -> ExitCode {
         },
         Command::ChangeObservations { why, changes, at } => match talk::observation_changes(&changes) {
             Ok(changes) => talk::ask(at.port, Asked::ChangeObservations { why: why.why, changes }),
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Talks {
+            from,
+            limit,
+            project,
+            at,
+        } => talk::ask(at.port, Asked::Talks { from, limit, project }),
+        Command::Talk { item, from, limit, at } => talk::ask(at.port, Asked::Talk { item, from, limit }),
+        Command::TalkSay {
+            item,
+            after,
+            text,
+            file,
+            at,
+        } => match talk::words_of(text, file.as_deref(), "A message") {
+            Ok(text) => talk::ask(at.port, Asked::TalkSay { item, after, text }),
             Err(why) => {
                 eprintln!("{why}");
                 ExitCode::FAILURE

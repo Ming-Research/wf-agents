@@ -15,6 +15,7 @@ mod only_added;
 mod opening;
 mod repair;
 mod round_trip;
+mod talks;
 mod versions;
 
 use std::collections::{BTreeMap, BTreeSet};
