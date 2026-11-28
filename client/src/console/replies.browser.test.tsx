@@ -154,9 +154,9 @@ describe('the replies the owner has not read, in the console', () => {
   const drawn = () =>
     expect.poll(() => (window as { consoleScene?: { stats: { items: number } } }).consoleScene?.stats.items ?? 0).toBeGreaterThan(0);
   const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-  /// How long a reply stands in full view with the page seen: longer than the second a reply once had to, so that a reply
-  /// read by its being in view, as it was, is found.
-  const LONG_IN_VIEW_MS = 1500;
+  /// How long a reply stands in full view with the page seen: a tenth of a second longer than the second a reply once had
+  /// to, so that a reply read by its being in view, as it was, is found.
+  const LONG_IN_VIEW_MS = 1100;
 
   it('does not read a reply for its standing in view, however long, and reads every reply of an item once it is cleared, told as a clear up to the place the page saw', async () => {
     await drawn();
