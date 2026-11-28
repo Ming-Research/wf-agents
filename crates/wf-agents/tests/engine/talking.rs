@@ -5,7 +5,6 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
-use std::time::{Duration, Instant};
 
 use crate::{Engine, Place, SCRIPT};
 
@@ -57,10 +56,12 @@ fn talk_lines(said: &str) -> Vec<&str> {
 
 // Reference: the commands' own help (`wf-agents help` of talks, talk and talk-say) and decision
 // nothing-is-pushed-to-the-planner, taken through the running programs: the owner says something over the interface, and
-// the architect finds it with `talks`, reads it with `talk`, is woken by a held `wait` that the very message ends, answers
-// it with `talk-say`, and `talks` and `wait` then say it is answered; what the architect said in turn is read back as
-// said. Words are in Chinese and come from a file. Fails where any of the commands is not wired to the engine's talks, where
-// `wait` is not woken by the message or gives it after it is answered, or where the text is changed on its way.
+// the architect finds it with `talks`, reads it with `talk`, is given it by `wait` from the mark of the one before,
+// answers it with `talk-say`, and `talks` and `wait` then say it is answered; what the architect said in turn is read
+// back as said. Words are in Chinese and come from a file. What it shows that the tests of the routes and of the wake do
+// not is the program's own part: the process of `wait` reads the line of the talk as the engine gives it over the
+// interface and says it in its words. Fails where any of the commands is not wired to the engine's talks, where `wait`
+// does not give the message or gives it after it is answered, or where the text is changed on its way.
 #[test]
 fn what_the_owner_says_is_found_read_waited_for_and_answered_through_the_architects_commands() {
     let place = Place::new(SCRIPT);
@@ -75,19 +76,9 @@ fn what_the_owner_says_is_found_read_waited_for_and_answered_through_the_archite
         .map(|(_, mark)| mark.to_string())
         .unwrap_or_else(|| panic!("no mark: {said}"));
 
-    // A wait held open is ended by the message, long before its time.
-    let started = Instant::now();
-    let held = std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| engine.says(&["wait", "--since", &mark, "--for", "60"]));
-        std::thread::sleep(Duration::from_millis(500));
-        assert!(!waiting.is_finished(), "the wait ended with nothing to give");
-        assert_eq!(owner_says(&engine, 1, 0, "为什么这件还没开始？").0, 200);
-        waiting.join().expect("the wait ends")
-    });
-    assert!(
-        started.elapsed() < Duration::from_secs(30),
-        "the wait was not woken by the message"
-    );
+    // The owner's message is given by the next `wait` that asks from the mark of the one before.
+    assert_eq!(owner_says(&engine, 1, 0, "为什么这件还没开始？").0, 200);
+    let held = engine.says(&["wait", "--since", &mark, "--for", "0"]);
     let lines = talk_lines(&held);
     assert_eq!(lines.len(), 1, "{held}");
     assert!(
