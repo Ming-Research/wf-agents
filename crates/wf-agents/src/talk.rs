@@ -5867,6 +5867,11 @@ mod tests {
              And 1 more: wf-agents talks --from 3\n\
              Read one with `wf-agents talk ITEM`; say something in it with `wf-agents talk-say ITEM --after N --text TEXT`."
         );
+        let in_project = talks_said(&page, None, 2, Some("trial"), 10 * hour);
+        assert!(
+            in_project.contains("\nAnd 1 more: wf-agents talks --from 3 --project trial\n"),
+            "{in_project}"
+        );
         let rest = talks_said(&page, Some(3), 2, Some("trial"), 10 * hour);
         assert!(
             rest.starts_with(
