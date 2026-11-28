@@ -152,17 +152,16 @@ fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_comm
         "{shown}"
     );
     assert!(!shown.contains("cancelled"), "{shown}");
-    // An item that has ended as that takes no change, no cancel and no reopen.
-    for refused in [
-        engine.refuses(&["cancel", "1", "--why", "Again."]),
+    // An item that has ended as that takes no change, no cancel and no reopen: a cancel is said as the work's page reads
+    // the work, which has merged.
+    assert_eq!(
         engine.refuses(&["set-title", "1", "Other", "--why", "Clearer."]),
-    ] {
-        assert_eq!(
-            refused,
-            "#1 was ended as merged outside the engine: an item that has ended takes no change, and is what it ended \
-             as.\n"
-        );
-    }
+        "#1 was ended as merged outside the engine: an item that has ended takes no change, and is what it ended as.\n"
+    );
+    assert_eq!(
+        engine.refuses(&["cancel", "1", "--why", "Again."]),
+        "Work W1 is not cancelled: it has merged.\n"
+    );
     assert_eq!(
         engine.refuses(&["reopen", "1", "--why", "Again."]),
         "#1 is not cancelled: only a cancelled item is reopened.\n"
