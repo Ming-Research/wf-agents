@@ -304,7 +304,7 @@ describe('the replies and the sections of a work, read as the engine says them',
     ]);
   });
 
-  it('draws each section as its latest version whole, read or not: what is new in it is the engine's word', async () => {
+  it("draws each section as its latest version whole, read or not: what is new in it is the engine's word", async () => {
     const by = { kind: 'run', run: 1, cell: 'research' } as const;
     const contents = {
       'how/1': 'First.\n\nSecond.',
