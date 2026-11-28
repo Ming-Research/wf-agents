@@ -84,7 +84,7 @@ A click on an item's funnel folds it and the items under it into a dot past the 
 
 ### decision o-folds-what-neither-moves-nor-holds-a-followed-item
 `o` folds, at every level, each item under which no work is under way and no item the owner follows stands; `O` unfolds every item.
-- replaced: `o` folding each item under which no work was under way, an item followed under it or not, was on main; the owner changed it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
+- replaced: `o` folding each item under which no work was under way, an item followed under it or not, was on main; the owner changed it, because he looks first at the items he follows and at those that move, and with the rest folded few are left.
 
 ### decision a-card-has-a-row-for-its-work
 A card has one row, with its number and its title, and a second row only once its work has run a round and while it goes on, with its level, the strip of its cells and the lines it changed.
@@ -101,10 +101,18 @@ A card's strip draws every cell of its flow, the marks of the whole tree made sm
 
 ### decision a-followed-item-has-a-star
 A card of an item the owner follows has a glowing five-pointed star at its top left corner, as large on the screen at every size of the tree: white in the dark, in the text's colour in the light.
-- rejected: an agent proposed marking a followed item's number, by a highlight, a small dot before it or a solid white column of numbers; the owner rejected it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
-- rejected: an agent proposed dimming the cards not followed, or a box that shows only the items followed; the owner rejected it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
-- rejected: an agent proposed a bookmark, an outlined capsule, a white dot of a fixed size or a flat star; the owner rejected it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
-- rejected: an agent proposed a bar at the card's side, a frame round it or a viewfinder's corners; the owner rejected it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
+- rejected: an agent proposed a highlighted number; the owner rejected it, because it was too weak.
+- rejected: an agent proposed a small dot before the number; the owner rejected it, because it was weaker still than a highlighted number.
+- rejected: an agent proposed a solid white column of the number and the level; the owner rejected it, because it was ugly, and the text no longer lined up.
+- rejected: an agent proposed dimming the cards not followed; the owner rejected it, because pointing at a card already dims the others, and dimmed again they could not be seen.
+- rejected: an agent proposed a box that shows only the items followed; the owner rejected it, because it is not needed: with `o` folding what neither moves nor is followed, little is left.
+- rejected: an agent proposed a bookmark or an outlined capsule; the owner rejected it, because neither stood out, above all with the tree zoomed out.
+- rejected: an agent proposed a white dot of a fixed size; the owner rejected it, because he was not satisfied with it.
+- rejected: an agent proposed a flat star, a bar at the card's side, a frame round the card or a viewfinder's corners; the owner rejected it, because he chose the glowing star over them.
+
+### decision an-ended-card-says-when-it-ended
+The card of an item whose work ended writes how long ago it merged or was cancelled, as the engine says, muted, at the right of its one row, where a running card writes its age.
+- replaced: An ended card that said whether its work merged or was cancelled but not when was on main; the owner changed it, because he looks first at how the items he follows stand, and one stays shown once done or cancelled.
 
 ### decision a-cancelled-items-title-is-struck-through
 A cancelled item's card draws a line through its title, in the title's own colour, so that it is told from a done one.
@@ -156,7 +164,7 @@ Light reaches in along the top and bottom edges of the card under the pointer fr
 Three check boxes right of the map, Open, Done and Cancelled, one under another, choose which items every tree shows besides those followed: only Open at first, kept in the browser.
 - replaced: One switch, Open or All, was on main; the owner changed it, because done or cancelled items alone could not be shown with it.
 - replaced: A place under the map was on main; the owner changed it, because the list of the projects took that place.
-- replaced: The boxes hiding an item the owner follows once it was done or cancelled was on main; the owner changed it, because what he follows is the first thing he looks at on opening the page, and it stays until he stops following it.
+- replaced: The boxes hiding an item the owner follows once it was done or cancelled was on main; the owner changed it, because an item he follows stays shown until he stops following it, done or cancelled.
 
 ### decision an-empty-tree-says-why
 Where the tree of the project shown draws no item, the console says beside the boxes that the project has none, or how many items the boxes hide and which boxes to tick to see them.

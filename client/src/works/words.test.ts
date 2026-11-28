@@ -78,8 +78,8 @@ describe('what a work does now, in words', () => {
   it('names every state by the one catalogue: the word first, then the cell, then why', () => {
     const since = Date.UTC(2026, 10, 9, 14, 2);
     expect(nowWords(doing({ kind: 'fault', words: 'Two entries at place 3' }))).toBe('Halted · Two entries at place 3');
-    expect(nowWords(doing({ kind: 'merged' }))).toBe('Merged');
-    expect(nowWords(doing({ kind: 'cancelled' }))).toBe('Cancelled');
+    expect(nowWords(doing({ kind: 'merged', time: 5000 }))).toBe('Merged');
+    expect(nowWords(doing({ kind: 'cancelled', time: 5000 }))).toBe('Cancelled');
     // A state the engine could not work out is said as broken, with the engine's words, not as a halt.
     expect(nowWords(doing({ kind: 'broken', words: 'the driver names no turn' }))).toBe(
       'Broken · the driver names no turn',

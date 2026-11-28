@@ -42,9 +42,14 @@ async fn each_act_is_taken_as_what_happened_to_the_work() {
     assert_eq!(opinions[0]["by"], json!({ "kind": "owner" }));
 
     assert_eq!(post(router, ACTS, &json!({ "kind": "cancel" })).await, done);
+    // It was cancelled when the cancel was kept, as its step says.
+    let page = get_json(router, "/api/v1/works/1").await;
+    let cancel = (page["steps"].as_array().unwrap().iter())
+        .find(|s| s["kind"] == "cancelled")
+        .expect("a cancel");
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"],
-        json!({ "kind": "cancelled" })
+        page["summary"]["now"],
+        json!({ "kind": "cancelled", "time": cancel["time"] })
     );
 }
 

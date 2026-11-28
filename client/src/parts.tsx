@@ -504,8 +504,8 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
   children: ReactNode;
   chosen?: string;
   section?: RefObject<HTMLElement | null>;
-  /// Whether what it holds is new to the owner, as the engine says: across the window on the accent's tint, the word
-  /// New after its name (`NewMark`).
+  /// Whether what it holds is new to the owner, as the engine says: across the window on the ground of what is new,
+  /// the word New after its name (`NewMark`).
   isNew?: boolean;
 }) {
   const [folded, setFolded] = useState(() => chosen === undefined && foldedNow().includes(title));

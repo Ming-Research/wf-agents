@@ -272,23 +272,23 @@ describe("the browser's notifications", () => {
     };
     const going: Now = { kind: 'next', cell: 'implement' };
     // What has merged at the first reading is old.
-    const draw = drawn(now(142, { kind: 'merged' }, true));
+    const draw = drawn(now(142, { kind: 'merged', time: 5000 }, true));
     expect(Told.made).toEqual([]);
     draw(now(142, going, true));
-    draw(now(142, { kind: 'merged' }, true));
+    draw(now(142, { kind: 'merged', time: 5000 }, true));
     expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag, n.options.renotify])).toEqual([
       [`${STATE.merged}: #142 Keep the panel's width`, undefined, 'wf-agents-done-142', true],
     ]);
     // Read again merged, it is told of no more.
-    draw(now(142, { kind: 'merged' }, true));
+    draw(now(142, { kind: 'merged', time: 5000 }, true));
     expect(Told.made).toHaveLength(1);
     act(() => Told.made[0].onclick?.());
     expect(window.location.hash).toBe('#/console/items/142');
     // An item not followed that merges, and one followed that is cancelled, are told of not at all.
     draw(now(142, going, false));
-    draw(now(142, { kind: 'merged' }, false));
+    draw(now(142, { kind: 'merged', time: 5000 }, false));
     draw(now(142, going, true));
-    draw(now(142, { kind: 'cancelled' }, true));
+    draw(now(142, { kind: 'cancelled', time: 5000 }, true));
     expect(Told.made).toHaveLength(1);
   });
 
@@ -302,7 +302,7 @@ describe("the browser's notifications", () => {
       outage: null,
     });
     const draw = drawn(none({ kind: 'next', cell: 'implement' }, true));
-    draw(none({ kind: 'merged' }, true));
+    draw(none({ kind: 'merged', time: 5000 }, true));
     expect(Told.made).toHaveLength(1);
     act(() => {
       vi.advanceTimersByTime(AGAIN_MS);
@@ -316,7 +316,7 @@ describe("the browser's notifications", () => {
     const before = mergedByWork(items);
     expect(newlyDone(before, items)).toEqual([]);
     const work = (items.find((i) => i.number === 142) as Item).work.number;
-    const merged = items.map((i): Item => (i.number === 142 ? { ...i, work: { ...i.work, now: { kind: 'merged' } } } : i));
+    const merged = items.map((i): Item => (i.number === 142 ? { ...i, work: { ...i.work, now: { kind: 'merged', time: 5000 } } } : i));
     expect(newlyDone(before, merged).map((i) => i.number)).toEqual([142]);
     // A work the page did not read before is not taken as having merged since.
     expect(newlyDone(new Map([...before].filter(([n]) => n !== work)), merged)).toEqual([]);

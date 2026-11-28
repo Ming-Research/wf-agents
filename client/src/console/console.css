@@ -738,12 +738,12 @@
   background: var(--accent-tint);
 }
 
-/* A reply new to the owner: across the whole window on the accent's tint, as a section new to the owner is
-   (`.cw-fold-new`), its words where every message's are. */
+/* A reply new to the owner: across the whole window on the ground of what is new, stronger than the owner's own
+   messages' tint, as a section new to the owner is (`.cw-fold-new`), its words where every message's are. */
 .cw-message-new {
   margin-inline: calc(-1 * var(--space-16));
   padding-inline: calc(var(--space-8) + var(--space-16));
-  background: var(--accent-tint);
+  background: var(--new-ground);
 }
 
 .cw-message .status-line {

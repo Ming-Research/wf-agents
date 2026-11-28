@@ -706,6 +706,23 @@ describe('the tree', () => {
     expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
   });
 
+  it('writes on the card of an item whose work ended how long ago it merged or was cancelled, muted, where a running card writes its age in its colour', () => {
+    const hour = 60 * 60 * 1000;
+    const ended = (id: number, standing: 'done' | 'cancelled', ago: number): Shown => ({
+      ...card(id),
+      standing,
+      endedTime: Date.now() - ago,
+    });
+    scene.show([ended(1, 'done', 2 * hour), ended(2, 'cancelled', 30 * hour), worked(3, running(3)), card(4)]);
+    settle(scene);
+    expect([1, 2, 3, 4].map((id) => scene.drawnAge(id))).toEqual([
+      { text: '2h', muted: true },
+      { text: '1.3d', muted: true },
+      { text: '1m', muted: false },
+      null,
+    ]);
+  });
+
   it("draws a star at the top left corner of the card of each item the owner follows, and of no other, as large on the screen however small the tree is drawn", () => {
     // Sixty roots, so that the tree can be drawn smaller, the middle one standing in the middle of the screen: 30 and
     // 32 followed, 31 not, and a shadow of 32 under 33.

@@ -164,7 +164,7 @@ While the page is open, a browser notification tells the owner of each work that
 
 ### decision the-browser-tells-the-owner-a-followed-item-is-done
 While the page is open and not looked at, a browser notification tells the owner once of each item he follows whose work merges, and a click opens it in the console; a cancel is told of not at all.
-- rejected: an agent proposed a notification of every merge; the owner rejected it, because the items he follows are those whose end he wants to hear of.
+- rejected: an agent proposed a notification of every merge; the owner rejected it, because he wants to be told only of the items he follows.
 
 ### decision a-hidden-page-reads-only-the-changed-items
 While the page is hidden it reads only the changed items, at each notice, so the browser's notifications still come; it reads the rest, and the items once more, when it is seen again.
