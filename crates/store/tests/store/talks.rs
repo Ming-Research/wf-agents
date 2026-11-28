@@ -2,7 +2,7 @@
 //! into the talk its speaker had read, what is unanswered is worked out of that alone, and a message that cannot be
 //! kept is refused with nothing kept.
 
-use store::{ItemNumber, TalkRefusal, TalkStanding, Talks, Unanswered, Who};
+use store::{ItemChange, ItemNumber, TalkRefusal, TalkStanding, Talks, Unanswered, Who};
 
 use super::*;
 
@@ -160,4 +160,62 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
         })
         .collect();
     assert_eq!(seen, [(1, "the item", Some("one"), 1), (2, "second", Some("one"), 1)]);
+    // The title it is listed by and read whole by is the one it has after its changes; an item with no talk, changed too,
+    // is listed by none.
+    store
+        .add(&first("third", "2", &[]), "judged", Time(START + 2), &Work::default())
+        .expect("the item is added");
+    store
+        .change(
+            Time(START + 3),
+            Some("narrowed"),
+            &[
+                (ItemNumber(2), ItemChange::Title("second, narrowed".into())),
+                (ItemNumber(3), ItemChange::Title("third, narrowed".into())),
+            ],
+            &[],
+        )
+        .expect("the changes are kept");
+    let listed = talks.listed().expect("listed");
+    let titles: Vec<(u64, &str)> = listed.iter().map(|l| (l.standing.item.0, l.title.as_str())).collect();
+    assert_eq!(titles, [(1, "the item"), (2, "second, narrowed")]);
+    let whole = talks.whole(ItemNumber(2)).expect("read").expect("the item has a talk");
+    assert_eq!(
+        (whole.title.as_str(), whole.project.as_deref()),
+        ("second, narrowed", Some("one"))
+    );
+    let third = talks.whole(ItemNumber(3)).expect("read").expect("the item is there");
+    assert_eq!((third.title.as_str(), third.messages.len()), ("third, narrowed", 0));
+}
+
+// Messages said at once, through connections of their own, to one item's talk are each kept and numbered from one with
+// no number twice and none missing. Fails where the number is read and the message written in separate steps, or in a
+// transaction that does not take the write at its start, so that two take the same number or one is refused.
+#[test]
+fn messages_said_at_once_to_one_talk_are_numbered_without_a_repeat_or_a_gap() {
+    let (_db, _store, talks) = with_an_item();
+    let (threads, each) = (4u64, 8u64);
+    let start = std::sync::Barrier::new(threads as usize);
+    let mut numbers: Vec<u64> = std::thread::scope(|scope| {
+        let said: Vec<_> = (0..threads)
+            .map(|thread| {
+                let (talks, start) = (&talks, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    let who = if thread % 2 == 0 { Who::Owner } else { Who::Architect };
+                    (0..each)
+                        .map(|n| said(talks, who, 0, &format!("{thread}.{n}"), 10 + thread * 100 + n))
+                        .collect::<Vec<u64>>()
+                })
+            })
+            .collect();
+        said.into_iter()
+            .flat_map(|thread| thread.join().expect("the thread ends"))
+            .collect()
+    });
+    numbers.sort();
+    let all: Vec<u64> = (1..=threads * each).collect();
+    assert_eq!(numbers, all);
+    let talk = talks.whole(ItemNumber(1)).expect("read").expect("the item has a talk");
+    assert_eq!(talk.messages.iter().map(|m| m.n).collect::<Vec<_>>(), all);
 }

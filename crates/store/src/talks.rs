@@ -236,14 +236,17 @@ impl Talks {
     }
 
     /// How each item's talk stands, with the item's title and project, for the items that have one, in the order of
-    /// their numbers.
+    /// their numbers. Only the rows of the items that have a talk are read of the items.
     pub fn listed(&self) -> Result<Vec<TalkListed>, Fault> {
         let db = self.connect()?;
-        let items: BTreeMap<ItemNumber, (String, Option<String>)> = (crate::items::items(&db)?.into_iter())
-            .map(|item| (item.number, (item.title, item.project)))
-            .collect();
+        let talks = rows(&db)?;
+        let numbers: Vec<u64> = talks.keys().copied().collect();
+        let items: BTreeMap<ItemNumber, (String, Option<String>)> = (crate::items::items_of(&db, Some(&numbers))?
+            .into_iter())
+        .map(|item| (item.number, (item.title, item.project)))
+        .collect();
         let mut listed = Vec::new();
-        for (item, rows) in rows(&db)? {
+        for (item, rows) in talks {
             let number = ItemNumber(item);
             let (Some(standing), Some((title, project))) = (standing_of(number, &rows), items.get(&number)) else {
                 continue;
@@ -260,7 +263,7 @@ impl Talks {
     /// An item's talk, whole; none where there is no item of this number. An item with no message has a talk of none.
     pub fn whole(&self, item: ItemNumber) -> Result<Option<Talk>, Fault> {
         let db = self.connect()?;
-        let Some(found) = crate::items::items(&db)?.into_iter().find(|found| found.number == item) else {
+        let Some(found) = crate::items::items_of(&db, Some(&[item.0]))?.into_iter().next() else {
             return Ok(None);
         };
         let mut query = db.prepare("SELECT n, at, who, after, text FROM item_talk WHERE item = ?1 ORDER BY n")?;

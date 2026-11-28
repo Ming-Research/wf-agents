@@ -8,7 +8,10 @@ use service::Scripted;
 use store::Store;
 use tokio::sync::broadcast::error::TryRecvError;
 
-use crate::{START, get_json, levels, pass, post, post_text, refused, running, running_kept, trial_flow, trial_script};
+use crate::{
+    START, get_json, levels, pass, post, post_text, projects, refused, running, running_kept, times, trial_dir,
+    trial_flow, trial_has, trial_script,
+};
 
 /// An item of the trial flow, of this project, added held: no work of it is going on.
 fn item(title: &str, project: &str) -> Value {
@@ -214,4 +217,45 @@ async fn a_message_sends_no_notice_of_the_engines_changes() {
     assert_eq!(says(router, 1, "owner", 0, "A question.").await.0, StatusCode::OK);
     pass(1000).await;
     assert_eq!(changes.try_recv().unwrap_err(), TryRecvError::Empty);
+}
+
+// What the owner said before the engine was started again is there as the talks are opened again on the same file: a
+// read of what waits, made over the new talks with no message said through them, gives it. Fails where the standing is
+// not read from the file as the talks are opened, so that words said before a restart are never given to the architect.
+#[tokio::test(start_paused = true)]
+async fn what_the_owner_said_before_the_engine_started_again_is_given_by_talks_opened_on_the_same_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("store.sqlite");
+    let store = Store::open(&file).unwrap();
+    let (running, cache, handle) = running_kept(
+        Box::new(store),
+        dir,
+        Scripted::new(trial_script()).carriers(),
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    added(&running.router, "Greet the user", "trial").await;
+    pass(1000).await;
+    assert_eq!(
+        says(&running.router, 1, "owner", 0, "Said before.").await.0,
+        StatusCode::OK
+    );
+    let restarted = web::talks::Talks::open(&file).expect("the talks open");
+    let flows = web::Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
+    let again = web::with_works_over(flows, cache, handle, levels(), projects(), times(), restarted);
+    let answer = get_json(&again, "/api/v1/attention").await;
+    let talk: Vec<&Value> = (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| line["kind"] == json!("talk"))
+        .collect();
+    assert_eq!(
+        talk,
+        [&json!({
+            "kind": "talk",
+            "of": { "work": 1, "item": 1, "title": "Greet the user" },
+            "since": START + 1000,
+            "messages": 1,
+        })],
+        "{answer}"
+    );
 }

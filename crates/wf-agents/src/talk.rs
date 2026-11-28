@@ -6000,6 +6000,26 @@ mod tests {
         assert!(said(&["talk-say", "7", "--after", "0", "--text", "Hi."]).is_ok());
         assert!(said(&["talk-say", "7", "--text", "Hi."]).is_err());
     }
+
+    // `talks` gives twenty items and `talk` twenty messages where no limit is asked. Fails where either has another
+    // default.
+    #[test]
+    fn the_list_and_one_talk_give_twenty_where_no_limit_is_asked() {
+        use clap::Parser;
+        let read = |args: &[&str]| {
+            crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()))
+                .expect("the command is read")
+                .command
+        };
+        let crate::Command::Talks { limit, .. } = read(&["talks"]) else {
+            panic!("`talks` is not the command of the list of talks");
+        };
+        assert_eq!(limit, 20);
+        let crate::Command::Talk { limit, .. } = read(&["talk", "7"]) else {
+            panic!("`talk` is not the command of one talk");
+        };
+        assert_eq!(limit, 20);
+    }
 }
 
 /// The most of each field of a fork's return that is said, in characters: the whole is kept on the engine's machine, in
