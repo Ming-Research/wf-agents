@@ -1405,22 +1405,36 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
 /// The step of migration 41: follows each work with a reply the owner had not read, as of the table `owner_read` the
 /// SQL put aside as `owner_read_before_41`, and takes the table out. A reply is a version a run wrote with something in
 /// it to a cell's words block after the first version written there from outside with something in it, a block being a
-/// cell's words by the outline of a version of the flow the work ran on, as the engine reads them. The follow is an entry
-/// at the first place after the work's latest, `upgraded`, with its baseline just before the earliest reply unread, so
-/// that this reply and what follows it are new. A work with no such reply is not followed, and what it holds is read.
+/// cell's words by the outline of a version of the flow the work ran on, as the engine reads them, and leaving out a
+/// version whose answer says nothing, as the item window left it out of the talk. The follow is an entry at the first
+/// place after the work's latest, `upgraded`, with its baseline just before the earliest reply unread, so that this
+/// reply and what follows it are new. A work with no such reply is not followed, and what it holds is read.
 pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Fault> {
-    // The blocks the outlines of the versions of each work declare as words.
+    // The blocks the outlines of the versions of each work declare as words, and the text each cell puts its answer in
+    // (`reply`) where its outline says one, that of the version the work was on last first.
     let mut words: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
-    let mut query =
-        db.prepare("SELECT DISTINCT o.work, f.outline FROM on_flow o JOIN flows f ON f.version = o.version")?;
+    let mut templates: BTreeMap<(i64, String), String> = BTreeMap::new();
+    let mut query = db.prepare(
+        "SELECT o.work, f.outline FROM on_flow o JOIN flows f ON f.version = o.version ORDER BY o.work, o.at DESC",
+    )?;
     let mut found = query.query([])?;
     while let Some(row) = found.next()? {
         let (work, outline): (i64, String) = (row.get(0)?, row.get(1)?);
         let outline: serde_json::Value = parse("flows", &outline)?;
-        let blocks = (outline["cells"].as_array().into_iter().flatten())
-            .filter_map(|cell| cell["words"]["block"].as_str())
-            .map(str::to_string);
-        words.entry(work).or_default().extend(blocks);
+        for cell in outline["cells"].as_array().into_iter().flatten() {
+            let Some(block) = cell["words"]["block"].as_str() else {
+                continue;
+            };
+            words.entry(work).or_default().insert(block.to_string());
+            let reply = (cell["words"]["writes"].as_array().into_iter().flatten())
+                .find(|write| write[0].as_str() == Some("reply"))
+                .and_then(|write| write[1].as_str());
+            if let Some(text) = reply {
+                templates
+                    .entry((work, block.to_string()))
+                    .or_insert_with(|| text.to_string());
+            }
+        }
     }
     drop(found);
     drop(query);
@@ -1438,16 +1452,29 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
             .collect::<Result<_, _>>()?;
         drop(query);
         let mut query = db.prepare(
-            "SELECT w.block, f.at FROM writes w JOIN finished f ON f.work = w.work AND f.run = w.run \
+            "SELECT w.block, f.at, c.content FROM writes w JOIN finished f ON f.work = w.work AND f.run = w.run \
+             LEFT JOIN contents c ON c.work = w.work AND c.block = w.block AND c.version = f.at \
              WHERE w.work = ?1 AND w.empty = 0",
         )?;
         let unread = query
-            .query_map([work], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+            .query_map([work], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
-            .filter(|(block, at)| blocks.contains(block) && spoken.get(block).is_some_and(|spoken| at > spoken))
-            .filter(|reply| !read.contains(reply))
-            .map(|(_, at)| at)
+            .filter(|(block, at, _)| blocks.contains(block) && spoken.get(block).is_some_and(|spoken| at > spoken))
+            .filter(|(block, at, content)| {
+                let template = templates.get(&(work, block.clone())).map(String::as_str);
+                content
+                    .as_deref()
+                    .is_some_and(|content| !answer_of(template, content).trim().is_empty())
+                    && !read.contains(&(block.clone(), *at))
+            })
+            .map(|(_, at, _)| at)
             .min();
         drop(query);
         let Some(earliest) = unread else {
@@ -1482,4 +1509,17 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
     }
     db.execute_batch("DROP TABLE owner_read_before_41;")?;
     Ok(())
+}
+
+/// What a cell's answer says, out of the content the engine wrote of it as a version of the cell's words: the content is
+/// the answer put in the cell's `reply` text, `{reply}` standing where the answer does, and a content that does not read
+/// so is the answer whole. This is the rule the page applied when the migration was written (`driver::unread`), kept
+/// here as it was: a step of a migration is fixed to the rules of its time.
+fn answer_of<'a>(template: Option<&str>, content: &'a str) -> &'a str {
+    let Some((before, after)) = template.and_then(|text| text.split_once("{reply}")) else {
+        return content;
+    };
+    (content.strip_prefix(before))
+        .and_then(|rest| rest.strip_suffix(after))
+        .unwrap_or(content)
 }
