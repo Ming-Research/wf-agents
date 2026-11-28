@@ -158,9 +158,8 @@ of each part.
     each cell; waiting, at each cell that can, for each thing it can wait for (an answer, a call's result, the engine's
     own question, an item it depends on); at each limit; paused by the owner, by the engine for each kind of failure,
     and by the pause of everything; stalled; merged by each way through the flow, merged outside the engine, and
-    cancelled at each point; never
-    let on; and the installation's own states, such as the wait for a service and every slot taken. A change that adds
-    a state the page can show adds it to the build in the same work.
+    cancelled at each point; never let on; and the installation's own states, such as the wait for a service and every
+    slot taken. A change that adds a state the page can show adds it to the build in the same work.
 
 19. The build checks that each work reached its state, and writes the list of the states, each with the item that
     shows it, and each it could not bring about with why (principle nothing-passes-for-normal). The owner goes down the
