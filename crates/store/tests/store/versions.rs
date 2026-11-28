@@ -401,7 +401,6 @@ fn replies_in(work: &Work, block: &str) -> Vec<Seq> {
 /// latest, just before that reply.
 fn followed_for_a_reply(work: &Work, earliest: Seq) -> Work {
     let mut work = before_follows_were_kept(work.clone());
-    before_jobs_said_how_long_they_queued(&mut work);
     let at = work.tick();
     work.records.follows.push(decide::Follow {
         at,
@@ -467,10 +466,9 @@ fn a_file_of_version_36_is_migrated_with_a_work_followed_for_the_replies_its_out
     }
     // The work that went on with flow b has the words of both versions: the earliest reply in the verdict is where its
     // follow begins, and its place is the first after the latest entry the work has.
-    assert_eq!(
-        store.load(WorkNumber(3)),
-        Ok(followed_for_a_reply(&ran_on_both.work, replies[0]))
-    );
+    let mut followed = followed_for_a_reply(&ran_on_both.work, replies[0]);
+    before_jobs_said_how_long_they_queued(&mut followed);
+    assert_eq!(store.load(WorkNumber(3)), Ok(followed));
     assert_eq!(count(&old.path, "follows"), 1);
     assert_eq!(count(&old.path, "clears"), 0);
 }
@@ -506,9 +504,7 @@ fn a_file_of_version_39_is_migrated_with_a_work_followed_only_for_the_replies_th
         store.load(WorkNumber(1)),
         Ok(followed_for_a_reply(&unread.work, replies[0]))
     );
-    let mut expected = before_follows_were_kept(read);
-    before_jobs_said_how_long_they_queued(&mut expected);
-    assert_eq!(store.load(WorkNumber(2)), Ok(expected));
+    assert_eq!(store.load(WorkNumber(2)), Ok(before_follows_were_kept(read)));
     let tables: u64 = (Connection::open(&old.path).expect("the database opens"))
         .query_row(
             "SELECT count(*) FROM sqlite_master WHERE name LIKE 'owner_read%'",

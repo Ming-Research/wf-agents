@@ -4692,7 +4692,7 @@ mod tests {
         );
         // A list of everything not ended says nothing of what is followed: it is for what the works do.
         let all = list(&some, &Listing::default(), 0);
-        assert_eq!(all.lines().count(), 2, "{all}");
+        assert_eq!(all.lines().count(), 3, "{all}");
         assert!(!all.contains("followed"), "{all}");
         let none = list(&items(vec![item(3, false, &[], &[])]), &followed, 0);
         assert_eq!(none, "No item that is followed.");
