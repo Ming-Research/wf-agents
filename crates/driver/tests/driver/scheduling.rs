@@ -425,8 +425,8 @@ fn a_work_let_on_begins_on_what_people_wrote_for_it_as_it_was_added() {
     assert_eq!(rounds(&h.d().pending()), [(work, "draft".to_string(), 1)]);
 }
 
-// A pause that waited for an item is not lifted by the item's end: the work begins nothing, whatever a person writes to
-// it since, until the owner lets it on.
+// A pause that waited for an item is not lifted by the item's end, which also meets the dependency of the work on it:
+// the work begins nothing, whatever a person writes to it since, until the owner lets it on.
 #[test]
 fn a_work_whose_pause_waited_for_an_item_that_ended_begins_nothing_until_it_is_let_on() {
     // The base's end sets its own work free, which is no round; what is counted is the rounds the driver has to give.
@@ -440,7 +440,7 @@ fn a_work_whose_pause_waited_for_an_item_that_ended_begins_nothing_until_it_is_l
     let (_, after) = h.add(NewItem {
         why: Some("Built in the session once the base is in.".to_string()),
         waits_for: vec![base],
-        ..new_item("after", &[], "short")
+        ..new_item("after", &[base], "short")
     });
     h.changes(vec![(base, Asked::Cancel)]).expect("the base is cancelled");
     assert_eq!(begun(&h), 0);
