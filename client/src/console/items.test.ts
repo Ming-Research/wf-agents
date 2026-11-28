@@ -574,7 +574,11 @@ describe('what is new to the owner in an item', () => {
   /// An open item whose work the engine says this many areas are new in, of an item it follows.
   const unread = (number: number, areas: number): Item => ({
     ...item(number, 'open'),
-    work: { ...work(number, NOW.open), followed: true, news: Array.from({ length: areas }, (): Region => ({ kind: 'status' })) },
+    work: {
+      ...work(number, NOW.open),
+      followed: true,
+      news: Array.from({ length: areas }, (_, at): Region => ({ kind: 'section', block: `section_${at}` })),
+    },
   });
   const items = [unread(1, 0), unread(2, 1), unread(3, 2), unread(4, 3), item(5, 'open')];
 

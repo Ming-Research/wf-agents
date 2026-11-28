@@ -374,7 +374,7 @@ async fn added_followed(router: &axum::Router) {
 }
 
 // What is new to the owner lowers what the items say of the work, as the page reads them: of an item added followed, the
-// opening, the plan the card shows and the reply to the owner's words are each an area, and the item is given
+// plan the card shows and the reply to the owner's words are each an area, its opening is none, and the item is given
 // again, on the cursor of the page, once a clear of it is kept; a clear that is refused or repeated changes nothing the
 // page is given.
 #[tokio::test(start_paused = true)]
@@ -396,7 +396,8 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
     assert_eq!(
         (work["followed"].clone(), news_kinds(&work)),
-        (json!(true), vec!["status".to_string()])
+        (json!(true), Vec::<String>::new()),
+        "the item's opening is no area"
     );
     // The owner speaks to the plan, and the work goes on: the plan hands in its plan and a reply.
     let say = json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": "Keep it short." });
@@ -413,7 +414,7 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
             break;
         }
     }
-    assert_eq!(news_kinds(&work), ["section", "reply", "status"], "{work}");
+    assert_eq!(news_kinds(&work), ["section", "reply"], "{work}");
     assert_eq!(work["news"][0]["block"], json!("plan"));
     assert_eq!(work["news"][1]["block"], json!("plan_words"));
     // Held where it stands, so that nothing but a clear changes what the items say.
@@ -453,8 +454,8 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     assert_eq!((given, followed), (vec![1], json!(false)));
 }
 
-// An item added with `follow` set is followed and its opening is news to the owner, and one added without it is not
-// followed: the command line sets it for the items the architect adds, and the owner's page does not.
+// An item added with `follow` set is followed, and one added without it is not: the command line sets it for the
+// items the architect adds, and the owner's page does not. The opening of the item is no area of news either way.
 #[tokio::test(start_paused = true)]
 async fn an_item_added_followed_is_followed_and_one_added_without_it_is_not() {
     let running = running();
@@ -501,7 +502,7 @@ async fn an_item_added_followed_is_followed_and_one_added_without_it_is_not() {
         [
             ("Without follow".to_string(), false, Vec::new()),
             ("Not followed".to_string(), false, Vec::new()),
-            ("Followed".to_string(), true, vec!["status".to_string()]),
+            ("Followed".to_string(), true, Vec::new()),
         ]
     );
 }

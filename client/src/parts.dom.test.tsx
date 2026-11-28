@@ -126,7 +126,8 @@ describe("the bar's counts beside Console", () => {
   });
 
   it('counts the areas that are new as a card does: those of the works the engine counts them for, however the work stands', () => {
-    const areas = (n: number): Region[] => Array.from({ length: n }, (): Region => ({ kind: 'status' }));
+    const areas = (n: number): Region[] =>
+      Array.from({ length: n }, (_, at): Region => ({ kind: 'section', block: `section_${at}` }));
     expect(repliesUnreadCount([{ news: areas(2) }, { news: areas(1) }, {}])).toBe(3);
     expect(repliesUnreadOf({ news: areas(4) })).toBe(4);
     expect(repliesUnreadOf({})).toBe(0);

@@ -470,8 +470,7 @@ enum Command {
     },
     /// Follows a work's item for the owner: what is written to it from now on is new to them, counted by area, and stays
     /// new until it is cleared. An item added with `wf-agents add` is followed already. Follow what the owner should
-    /// look at; an item that is followed already is left as it is. The owner decides what stays followed, so do not
-    /// unfollow what they follow to tidy up.
+    /// look at; an item that is followed already is left as it is.
     Follow {
         work: u64,
         /// Why it is followed, in a sentence: kept with the follow.
@@ -480,8 +479,8 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Stops following a work's item: nothing in it is new to the owner any more. Only what you followed yourself is
-    /// yours to stop following; an item an owner follows stays followed.
+    /// Stops following a work's item: nothing in it is new to the owner any more. Unfollowing is the owner's alone: the
+    /// architect never does it, and the owner's assistant does it on the owner's word.
     Unfollow {
         work: u64,
         /// Why it is not followed any more, in a sentence: kept with the unfollow.

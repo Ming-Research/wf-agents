@@ -1138,7 +1138,7 @@ describe('what the owner has not read, in the window', () => {
       item: {
         ...i,
         // What the engine says is new: some area where the item is not fresh of none, and the place the page saw.
-        work: { ...i.work, followed: true, seen: SEEN, news: fresh === 'none' ? [] : [{ kind: 'status' }] },
+        work: { ...i.work, followed: true, seen: SEEN, news: fresh === 'none' ? [] : [{ kind: 'section', block: 'plan' }] },
       },
       page: base !== null && 'page' in base ? { page: { ...base.page, blocks: [{ name: 'research_words', versions }] } } : base,
     };

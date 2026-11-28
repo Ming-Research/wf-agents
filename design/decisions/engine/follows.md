@@ -9,16 +9,16 @@ An item is followed when the command line adds it or someone asks, and stays fol
 ### decision the-engine-keeps-what-the-owner-cleared
 The engine keeps each clear as an entry of the work's records naming the place it clears up to; what stands after the latest clear and the follow's baseline is new, and being seen clears nothing.
 - replaced: Drawing the marks of new and changed and the count of unread messages from made-up data alone, with nothing kept of what the owner read, was on main; the owner changed it, because the owner could not find a reply an agent had written to the owner's words after leaving the page.
-- replaced: Keeping which versions of the blocks the owner read, a record for each version, was on main; the owner changed it, because the owner clears everything new in an item at once, and an item's standing, which counts as new, is no block's version.
-- rejected: an agent proposed keeping the versions read and adding a record of the standing read; the owner rejected it, because there would be two ways to record, each new area would have to choose one, and clearing an item would write both.
+- replaced: Keeping which versions of the blocks the owner read, a record for each version, was on main; the owner changed it, because the owner clears everything new in an item at once.
+- rejected: an agent proposed keeping the versions read and adding a second record for what is no block's version; the owner rejected it, because there would be two ways to record, each new area would have to choose one, and clearing an item would write both.
 
 ### decision what-is-new-in-an-item-is-counted-by-area
-What is new in a followed item is counted by area: each section of its card with a new version, each new reply of a cell, and its standing; an item that is not followed has none.
+What is new in a followed item is counted by area: each section of its card with a new version and each new reply of a cell, never its standing; an item that is not followed has none.
 - replaced: Counting the replies the owner had not read, and marking an item new or changed, was on main; the owner changed it, because the states of an item were too many and unread overlapped with following, so the count became the areas new in the items followed.
-- rejected: an agent proposed counting only the sections and the replies, and not the item's standing; the owner rejected it, because the owner would have to go and look at an item to see that it was done or cancelled.
+- rejected: an agent proposed counting the item's standing (opened, done, cancelled, reopened, merged) as one more area; the owner rejected it, because the window's status row would need a New mark and the time it was done or cancelled.
 
 ### decision what-is-new-in-an-item-is-not-told-apart-by-who-did-it
-What is new in a followed item is not told apart by who did it: a cell's write, a person's write from the page or the command line, a cancel and a reopen all count; what the outside wrote does not.
+What is new in a followed item is not told apart by who did it: a cell's write and a person's write from the page or the command line both count; what the outside wrote does not.
 - rejected: an agent proposed marking each request as from the page or the command line, to leave the owner's own acts out of what is new; the owner rejected it, because the page changes an item only by a cancel and a yes or no on an approval card, and a mark on every request is not worth that.
 
 ### decision the-upgrade-follows-what-had-a-reply-unread

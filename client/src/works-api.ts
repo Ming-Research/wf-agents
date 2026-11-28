@@ -286,9 +286,7 @@ export type Region =
   /// A section of the item's card, by its block, that has a new version.
   | { kind: 'section'; block: string }
   /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
-  | { kind: 'reply'; block: string; at: number }
-  /// The item's standing changed: it was opened, done, cancelled, reopened or merged.
-  | { kind: 'status' };
+  | { kind: 'reply'; block: string; at: number };
 
 /// A work in brief.
 export interface Summary {
@@ -338,7 +336,7 @@ export interface Summary {
   /// as not followed.
   followed?: boolean;
   /// What is new to the owner in the item, by area, as the engine's one definition of it says: each section of its card
-  /// with a new version, each new reply of a cell, and one for its standing. Empty where the item is not followed.
+  /// with a new version and each new reply of a cell. Empty where the item is not followed.
   /// Absent from an engine that does not give it yet, as none.
   news?: Region[];
   /// The latest place the work has: the owner clears what is new up to it (`{ kind: 'clear', upto: seen }`), and what is

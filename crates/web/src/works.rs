@@ -425,8 +425,7 @@ pub struct Summary {
     #[serde(default)]
     pub followed: bool,
     /// What is new to the owner in the item, by area, as the one definition of it says ([`driver::unread`]): each section
-    /// of its card with a new version, each new reply of a cell, and one for its standing. Empty for an item that is not
-    /// followed.
+    /// of its card with a new version and each new reply of a cell. Empty for an item that is not followed.
     #[serde(default)]
     pub news: Vec<Region>,
     /// The latest place the work has: the owner clears what is new up to it, and what is written after they looked stays
@@ -533,8 +532,6 @@ pub enum Region {
     Section { block: String },
     /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
     Reply { block: String, at: u64 },
-    /// The item's standing changed: it was opened, done, cancelled, reopened or merged.
-    Status {},
 }
 
 impl Region {
@@ -547,7 +544,6 @@ impl Region {
                 block: block.to_string(),
                 at: version.0,
             },
-            driver::unread::Region::Status => Region::Status {},
         }
     }
 }
@@ -2513,11 +2509,7 @@ impl Summary {
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let beside = spent_beside_rounds(work, &|_| true)?;
-        let end = match &view.decision {
-            Decision::Ended(end) => Some(*end),
-            _ => None,
-        };
-        let news = driver::unread::of_work(&kept, end);
+        let news = driver::unread::of_work(&kept);
         Ok(Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,

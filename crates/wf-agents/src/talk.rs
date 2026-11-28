@@ -1104,7 +1104,6 @@ fn pull_line(pull: &OpenPull, now: u64) -> String {
     )
 }
 
-/// From where a list begins, as the end of a sentence.
 /// How a work is followed, as a part of its line in a list: nothing where its item is not followed, else that it is and
 /// how many areas are new to the owner in it.
 fn followed_said(work: &web::works::Summary) -> String {
@@ -1137,7 +1136,6 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
         lines.push(match region {
             Region::Section { block } => format!("  section {block}"),
             Region::Reply { block, at } => format!("  reply in {block}, written at place {at}"),
-            Region::Status {} => "  the item's standing".to_string(),
         });
     }
     if areas > NEWS_SHOWN {
@@ -1146,6 +1144,7 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
     lines
 }
 
+/// From where a list begins, as the end of a sentence.
 fn from_words(from: Option<u64>) -> String {
     from.map_or_else(String::new, |from| format!(" from {} on", item_number(from)))
 }
@@ -4666,7 +4665,10 @@ mod tests {
         let mut open = item(2, false, &[], &[]);
         open.work.followed = true;
         open.work.news = vec![
-            Region::Status {},
+            Region::Reply {
+                block: "plan_words".to_string(),
+                at: 7,
+            },
             Region::Section {
                 block: "plan".to_string(),
             },

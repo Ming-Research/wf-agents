@@ -54,8 +54,8 @@ An item's title says the work to be done, never a state that reads as done.
 - rejected: an agent proposed a title that states the result wanted, such as that more than half of the architect's calls are technical; the owner rejected it, because a title is an action, not a result.
 
 ### decision the-items-the-architect-adds-are-followed
-The items the architect adds are followed for the owner; it may follow others the owner should look at and unfollow its own, the engine refuses none, and it never unfollows the owner's to tidy up.
-- rejected: an agent proposed that the architect only follow by adding items and never follow or unfollow others; the owner rejected it, because the architect could then make the owner look at an item only by adding one, and the engine would not refuse it anyway.
+The items the architect adds are followed for the owner; it may follow others the owner should look at and never unfollows, which is the owner's alone, though the engine refuses neither.
+- rejected: an agent proposed that the architect both follow and unfollow; the owner rejected it, because only the owner cancels a follow.
 
 ### decision a-background-tells-the-story
 An item's background tells a reader new to the problem, in about 300 characters as a guide: the part of the system, what happened with one case, why it is a problem, and what is to be done.

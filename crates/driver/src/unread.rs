@@ -5,13 +5,13 @@
 //!
 //! Only an item the owner follows has news. What is new in it stands after the later of the latest place the owner
 //! cleared and the baseline of the follow that stands, and is counted by area: each section of the item's card that a
-//! new version of it changed, each new reply of a cell, and one for the item's standing (opened, done, cancelled,
-//! reopened or merged). Several new versions of one section are one area. A version with something in it is new
+//! new version of it changed, and each new reply of a cell. The item's standing (opened, done, cancelled, reopened or
+//! merged) is no area. Several new versions of one section are one area. A version with something in it is new
 //! whoever wrote it, a run or a person, the owner's page or the command line alike: what is new is not told apart by who
 //! did it (decision what-is-new-in-an-item-is-not-told-apart-by-who-did-it). What the outside wrote is not new: it is
 //! the engine's own record of something that came from elsewhere.
 
-use decide::{BlockId, End, FollowCause, Records, Seq};
+use decide::{BlockId, Records, Seq};
 use work::Work;
 
 use crate::Kept;
@@ -23,8 +23,6 @@ pub enum Region {
     Section { block: BlockId },
     /// A cell's reply to the owner, by its words block and the place of the entry that wrote it.
     Reply { block: BlockId, version: Seq },
-    /// The item's standing changed: it was opened, done, cancelled, reopened or merged.
-    Status,
 }
 
 /// What is new to the owner in a work's item.
@@ -32,7 +30,7 @@ pub enum Region {
 pub struct News {
     /// Whether the item is followed: of one that is not, nothing is new.
     pub followed: bool,
-    /// Each area that is new, the item's sections first, then its replies in order, then its standing.
+    /// Each area that is new, the item's sections first, then its replies in order.
     pub regions: Vec<Region>,
     /// The latest place the work has: clearing up to it clears what is new now, and leaves what is written after the
     /// owner looked.
@@ -111,8 +109,8 @@ pub fn replies(records: &Records, words: &[BlockId]) -> Vec<(BlockId, Seq)> {
 }
 
 /// What is new to the owner: `card` is what the item's card shows of the work, `replies` the replies the work has
-/// ([`replies`], or [`replies_of`] where the work's contents are known), and `end` how the work ended, where it did.
-pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)], end: Option<End>) -> News {
+/// ([`replies`], or [`replies_of`] where the work's contents are known).
+pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
     let records = &work.records;
     let seen = Seq(work.tick().0.saturating_sub(1));
     if !records.followed() {
@@ -140,14 +138,6 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)], end: Opti
                 version: *at,
             }),
     );
-    let opened = records
-        .follow()
-        .is_some_and(|follow| follow.cause == FollowCause::Added && after(follow.at));
-    let changed = (records.cancels.iter().chain(&records.reopens)).any(|at| after(*at));
-    let merged = end == Some(End::Merged) && crate::owner::ended_at(records, End::Merged).is_some_and(after);
-    if opened || changed || merged {
-        regions.push(Region::Status);
-    }
     News {
         followed: true,
         regions,
@@ -211,8 +201,8 @@ pub fn replies_of(kept: &Kept<'_>) -> Vec<(BlockId, Seq)> {
 }
 
 /// What is new to the owner in the work's item.
-pub fn of_work(kept: &Kept<'_>, end: Option<End>) -> News {
-    news(kept.work, &card_of(kept), &replies_of(kept), end)
+pub fn of_work(kept: &Kept<'_>) -> News {
+    news(kept.work, &card_of(kept), &replies_of(kept))
 }
 
 #[cfg(test)]
@@ -220,7 +210,7 @@ mod tests {
     //! What is new to the owner in a work's item, on histories made by hand: who follows, what a change counts as, what
     //! an area is and what a clear leaves. Each case would give another list of areas were the rule it names broken.
 
-    use decide::{Cleared, Finished, Follow, Outsider, RunId, Write, Written};
+    use decide::{Cleared, Finished, Follow, FollowCause, Outsider, RunId, Write, Written};
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
     use work::Time;
@@ -299,7 +289,7 @@ mod tests {
 
     /// What is new in these records, the replies being those the records say and the work not ended.
     fn news_of(work: &Work) -> News {
-        news(work, &card(), &replies(&work.records, &words()), None)
+        news(work, &card(), &replies(&work.records, &words()))
     }
 
     fn sections(news: &News) -> Vec<&str> {
@@ -350,12 +340,11 @@ mod tests {
                 Region::Section {
                     block: block("plan_owner")
                 },
-                Region::Status
             ],
-            "the opening, the background a person wrote and what a run wrote"
+            "the background a person wrote and what a run wrote"
         );
         // Unfollowed and followed again by someone's asking, what stands before it is read: the follow's baseline is its
-        // own place, and the item is no longer opened.
+        // own place.
         follow(&mut work, 6, false, FollowCause::Asked { why: None }, None);
         follow(&mut work, 7, true, FollowCause::Asked { why: None }, Some(7));
         assert!(news_of(&work).regions.is_empty());
@@ -456,42 +445,19 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_or_a_reopen_after_the_baseline_is_the_status() {
-        let mut work = Work::default();
-        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
-        assert!(news_of(&work).regions.is_empty());
-        work.records.cancels.push(Seq(3));
-        assert_eq!(news_of(&work).regions, [Region::Status], "a cancel");
-        clear(&mut work, 4, 3);
-        assert!(news_of(&work).regions.is_empty(), "a cancel the owner cleared");
-        work.records.reopens.push(Seq(5));
-        assert_eq!(news_of(&work).regions, [Region::Status], "a reopen");
-    }
-
-    #[test]
-    fn the_status_is_one_area_however_often_it_changed_and_the_merge_is_always_new() {
+    fn the_standing_of_an_item_is_no_area_whether_it_is_opened_cancelled_reopened_or_merged() {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Added, None);
         work.records.cancels.push(Seq(3));
         work.records.reopens.push(Seq(4));
-        assert_eq!(
-            news_of(&work).regions,
-            [Region::Status],
-            "opened, cancelled and reopened are one area"
-        );
-        // A merge is marked by the run that ended the work.
-        let mut merged = Work::default();
-        follow(&mut merged, 1, true, FollowCause::Asked { why: None }, Some(1));
-        run(&mut merged, "merged", 6, false);
-        assert!(
-            news(&merged, &card(), &[], None).regions.is_empty(),
-            "not ended, a run's write is no status"
-        );
-        assert_eq!(news(&merged, &card(), &[], Some(End::Merged)).regions, [Region::Status]);
-        clear(&mut merged, 7, 6);
-        assert!(news(&merged, &card(), &[], Some(End::Merged)).regions.is_empty());
-        // Ending does not unfollow.
-        assert!(news(&merged, &card(), &[], Some(End::Merged)).followed);
+        // A merge is marked by the run that ended the work, which wrote no block of the card.
+        run(&mut work, "merged", 6, false);
+        let news = news_of(&work);
+        assert!(news.followed, "ending does not unfollow");
+        assert!(news.regions.is_empty(), "{:?}", news.regions);
+        // What is written to the card after them is an area, as it is without them.
+        run(&mut work, "plan_owner", 7, false);
+        assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
     }
 
     #[test]
@@ -641,7 +607,7 @@ mod tests {
             };
             assert_eq!(words_of(&kept), vec![block("write_words")]);
             assert_eq!(card_of(&kept), vec![block("text")]);
-            of_work(&kept, None)
+            of_work(&kept)
         };
         assert_eq!(
             kept(&work).regions,
