@@ -90,3 +90,22 @@ fn after_a_merge_outside_the_engine_a_cancel_a_second_merge_and_a_reopen_are_ref
     };
     assert_eq!(w.refused(reopened), Refused::NotCancelled);
 }
+
+#[test]
+fn what_could_not_be_let_go_of_a_work_merged_outside_the_engine_pauses_it_and_letting_it_on_tries_again() {
+    let (mut w, write, _) = W::requested();
+    w.on(outside());
+    assert_eq!(w.returns(write, hands_in(&[("text", None)])), vec![MERGED_OUTSIDE]);
+    assert_eq!(
+        w.on(Event::NotReleased {
+            why: "the worktree is locked".to_string()
+        }),
+        vec![]
+    );
+    let pause = decide::pause(&w.work.records).expect("the work is paused");
+    assert_eq!(pause.by, Pauser::Engine);
+    assert_eq!(pending(&w.flow, &w.work), vec![], "it waits for the owner");
+    assert_eq!(w.on(Event::Resumed), vec![MERGED_OUTSIDE], "let on, it is tried again");
+    assert_eq!(w.on(Event::Released), vec![]);
+    assert!(w.work.records.released().is_some());
+}
