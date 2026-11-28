@@ -512,6 +512,8 @@ pub enum FollowCause {
     Asked { why: Option<String> },
     /// It was followed as the store was brought up to date, for a reply the owner had not read.
     Upgraded,
+    /// The owner said something in the item's talk.
+    Talked,
 }
 
 /// The work's item came to be followed, or ceased to be (design decision an-item-is-followed-until-the-owner-says-not).

@@ -37,7 +37,8 @@
 //!   title, tags and later changes; and the owner's reading of each. They are read for the page, added to, changed and
 //!   marked read through a connection of their own ([`Observations`]).
 //! - `talks`: the talk between the owner and the architect in each item, a message at a time, with who said it and how
-//!   far into the talk they had read; added to and read through a connection of their own ([`Talks`]).
+//!   far into the talk they had read, each message an entry of the item's work that is kept with the rest of it; read
+//!   through a connection of their own ([`Talks`]).
 
 mod backups;
 pub mod before_migration;
@@ -62,7 +63,7 @@ pub use mains::Mains;
 pub use observations::{
     FromRound, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, TagCount,
 };
-pub use talks::{Message, Talk, TalkListed, TalkRefusal, TalkStanding, Talks, Unanswered, Who};
+pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
 /// The name of the store's file in the data directory.
 pub const FILE: &str = "store.sqlite";
@@ -72,7 +73,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 42;
+pub const SCHEMA_VERSION: u32 = 43;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -220,6 +221,12 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(include_str!(
         "../../../db/migrations/202611281400-keep-what-merged-outside-the-engine.sql"
     )),
+    Migration {
+        sql: include_str!(
+            "../../../db/migrations/202611281510-place-each-message-of-a-talk-in-the-order-of-its-items-work.sql"
+        ),
+        then: Some(tables::place_the_talks_messages),
+    },
 ];
 
 // The migrations bring a database of every earlier version to this one.
