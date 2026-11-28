@@ -724,12 +724,11 @@ textarea:disabled {
   margin-bottom: var(--space-12);
 }
 
-/* What a section new to the owner holds, as the engine says: across the whole window on the ground of what is new, out
-   over the body's padding (`.drawer-body`), its words where every section's are. The section's head stays on the
-   window's own ground, the word New after its name. */
+/* What a section new to the owner holds, as the engine says: on the ground of what is new, as wide as a message and
+   its words set in as a message's are (`.cw-message`). The section's head stays on the window's own ground, the word
+   New after its name. */
 .cw-fold-new > .cw-fold-body {
-  margin-inline: calc(-1 * var(--space-16));
-  padding: var(--space-4) var(--space-16);
+  padding: var(--space-4) var(--space-8);
   background: var(--new-ground);
 }
 
