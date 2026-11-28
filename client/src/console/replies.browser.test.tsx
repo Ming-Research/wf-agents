@@ -34,10 +34,11 @@ const SPOKEN: Flow = {
   ],
 };
 
-/// How many replies each item has, by its number: the first short, the others longer than the window.
+/// How many replies each item has, by its number: the first longer than the window, and the last, where there is a
+/// second, short, so that the end of the first and the whole of the last stand in view of the window together.
 const REPLIES: Record<number, number> = { 1: 2, 7: 1 };
 const LONG = Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1} of a reply that is longer than the window.`).join('\n\n');
-const CONTENT = (number: number): string => (number === 1 ? 'Please check the plan.' : number === 2 ? 'A short reply.' : LONG);
+const CONTENT = (number: number): string => (number === 1 ? 'Please check the plan.' : number === 2 ? LONG : 'A short reply.');
 
 /// The place the page saw, which the made-up work says as its latest.
 const SEEN = 99;
@@ -180,18 +181,15 @@ describe('the replies the owner has not read, in the console', () => {
     await expect.poll(inAddress).toBe(1);
     await expect.poll(() => replies().length).toBe(2);
     await expect.poll(() => strip()).toBe('Changed since you last read it · 2 replies you have not read');
-    // The page being seen, and the first reply short enough to stand whole in the window, it stays new for as long as it
-    // is in view, and nothing is told to the engine; the second is longer than the window, with its end out of view.
-    await expect.poll(() => whole(unread()[0])).toBe(true);
-    looked();
-    await sleep(LONG_IN_VIEW_MS);
-    expect(unread()).toHaveLength(2);
-    expect(acts).toEqual([]);
-    // Brought into view and read to its end, the long one is still new.
+    // The first reply is longer than the window, and brought to its top.
+    await expect.poll(() => Math.abs(below(unread()[0]))).toBeLessThan(4);
+    // m goes on to the second, which is short, and brings it into view; with the window then read on to its end, the end
+    // of the first and the whole of the second stand in view together. The page being seen, both stay new for as long as
+    // they are in view, and nothing is told to the engine.
     key('m');
-    await expect.poll(() => Math.abs(below(unread()[1]))).toBeLessThan(4);
+    await expect.poll(() => whole(unread()[1])).toBe(true);
     (pane() as HTMLElement).scrollTop = (pane() as HTMLElement).scrollHeight;
-    await expect.poll(() => endInView(unread()[1])).toBe(true);
+    await expect.poll(() => endInView(unread()[0]) && whole(unread()[1])).toBe(true);
     looked();
     await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
@@ -212,10 +210,11 @@ describe('the replies the owner has not read, in the console', () => {
     key('M');
     await expect.poll(inAddress).toBe(7);
     await expect.poll(() => replies().length).toBe(1);
-    // Item 7 has no reply before it, so M goes to the item before, at its last reply, the long one, at the top.
+    // Item 7 has no reply before it, so M goes to the item before, at its last reply, the short one, brought into view
+    // from the top of the long one before it.
     key('M');
     await expect.poll(inAddress).toBe(1);
     await expect.poll(() => replies().length).toBe(2);
-    await expect.poll(() => Math.abs(below(replies()[1]))).toBeLessThan(4);
+    await expect.poll(() => whole(replies()[1])).toBe(true);
   });
 });
