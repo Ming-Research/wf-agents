@@ -119,6 +119,13 @@ fn a_message_that_says_nothing_or_is_for_no_item_or_reads_too_far_is_refused_and
         talks.say(ItemNumber(9), Who::Owner, 0, "Hello.", Time(1)),
         Ok(Err(TalkRefusal::NoSuchItem(ItemNumber(9))))
     );
+    for past in [i64::MAX as u64 + 1, u64::MAX] {
+        assert_eq!(
+            talks.say(ItemNumber(past), Who::Owner, 0, "Hello.", Time(1)),
+            Ok(Err(TalkRefusal::NoSuchItem(ItemNumber(past))))
+        );
+        assert_eq!(talks.whole(ItemNumber(past)), Ok(None));
+    }
     assert_eq!(
         talks.say(ItemNumber(1), Who::Owner, 3, "Hello.", Time(1)),
         Ok(Err(TalkRefusal::ReadTooFar { after: 3, latest: 0 }))

@@ -967,7 +967,11 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
             page.item
         ));
     }
-    if shown.is_empty() {
+    if limit == 0 {
+        lines.push(format!(
+            "The limit is 0, so no message is given; the latest is {latest}."
+        ));
+    } else if shown.is_empty() {
         lines.push(format!(
             "No message is numbered {} or more; the latest is {latest}.",
             from.unwrap_or(0)
@@ -5986,6 +5990,19 @@ mod tests {
             said.contains("No message is numbered 99 or more; the latest is 25."),
             "{said}"
         );
+        assert!(!said.contains("Message 25, "), "{said}");
+    }
+
+    // A talk asked for no messages says the limit is why none is given, and not that there is no such message number.
+    // Fails where it says no message is numbered so.
+    #[test]
+    fn a_talk_asked_for_no_message_says_the_limit_is_why_none_is_given() {
+        let said = talk_said(&talk_of(25), None, 0);
+        assert!(
+            said.contains("The limit is 0, so no message is given; the latest is 25."),
+            "{said}"
+        );
+        assert!(!said.contains("No message is numbered"), "{said}");
         assert!(!said.contains("Message 25, "), "{said}");
     }
 

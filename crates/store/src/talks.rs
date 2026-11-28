@@ -322,6 +322,11 @@ impl Talks {
         if text.trim().is_empty() {
             return Ok(Err(TalkRefusal::Blank));
         }
+        // The store numbers items within what its integer column holds: a number past that is no item, as it is where
+        // an item's talk is read.
+        if item.0 > i64::MAX as u64 {
+            return Ok(Err(TalkRefusal::NoSuchItem(item)));
+        }
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let there: Option<u64> = tx
