@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
     Abandoned, BlockId, CallId, Called, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, Held,
-    LetGo, Obstacle, Outsider, Pause, Pauser, PutIn, Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who,
-    Write, Written, decide, decide_in, hold_in, told,
+    LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Retry, Returned, Room, Round, RunId, Seq, Started,
+    Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -292,6 +292,7 @@ fn to_let_go(end: Option<End>, work: &Work) -> Option<End> {
     // Where the work ended: its cancel that stands, or its merge's finish, the last of all.
     let end_at = match end {
         End::Cancelled => r.cancelled(),
+        End::MergedOutside => r.merged_outside().map(|outside| outside.at),
         End::Merged => r.finished.last().map(|f| f.at),
     };
     let failed =
@@ -428,6 +429,9 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             work.records.let_go.push(LetGo { cell, at });
         }
         Event::Cancelled { why } => {
+            if work.records.merged_outside().is_some() {
+                return Err(Refused::AlreadyStopped);
+            }
             if work.records.cancelled().is_none() {
                 let at = work.tick();
                 work.records.cancels.push(at);
@@ -435,6 +439,19 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     work.why_cancelled.insert(at, why);
                 }
             }
+        }
+        Event::MergedOutside { pull, why } => {
+            // A work that is stopped, or whose last cell has a run, takes no merge outside the engine: it has ended, or
+            // merges as that run finishes.
+            let r = &work.records;
+            let merged = flow.flow.cells().last().is_some_and(|last| {
+                (r.started.iter()).any(|s| s.cell == last.id && !r.abandoned.iter().any(|a| a.run == s.run))
+            });
+            if work.records.stopped().is_some() || merged {
+                return Err(Refused::AlreadyStopped);
+            }
+            let at = work.tick();
+            work.records.outside_merges.push(OutsideMerge { at, pull, why });
         }
         Event::Reopened { why } => {
             if work.records.cancelled().is_none() {

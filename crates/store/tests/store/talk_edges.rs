@@ -235,57 +235,78 @@ fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
     );
 }
 
-// Reference: migration 42 as its file and its step say (db/migrations/202611281510-place-each-message-of-a-talk-in-the-
-// order-of-its-items-work.sql and `tables::place_the_talks_messages`): each message of a file of version 41 is carried
+// Reference: migration 43 as its file and its step say (db/migrations/202611281510-place-each-message-of-a-talk-in-the-
+// order-of-its-items-work.sql and `tables::place_the_talks_messages`): each message of a file of version 42 is carried
 // across with its number, its time, its text and who said it as they were, placed after the latest entry of its item's
-// work, one after another in the order of the numbers; the follows are carried whole, and the migrated file holds what a
-// new one does. Fails where a message is lost or changed, is placed among the work's entries or out of the order of
-// its number, or where a follow is lost.
+// work, a merge outside the engine among them, one after another in the order of the numbers; the follows are carried
+// whole, and the migrated file holds what a new one does. A file of version 41 goes through migration 42 first and is
+// migrated the same. Fails where a message is lost or changed, is placed among the work's entries or out of the order
+// of its number, or where a follow is lost.
 #[test]
-fn a_file_of_version_41_is_migrated_with_each_message_placed_after_its_works_latest_entry() {
-    // The first work's messages are its last entries, so that placed after the rest they stand where they stood.
-    let mut first = Driver::new();
-    history(&mut first);
-    first.on(talk(Who::Owner, 0, "为什么取消了？"));
-    first.on(talk(Who::Architect, 1, "Joined into another."));
-    // The second's message stands before a pause, so that it is placed after the pause.
-    let mut second = Driver::new();
-    second.on(Event::Followed {
-        added: false,
-        why: None,
-    });
-    second.on(talk(Who::Architect, 0, "A question."));
-    second.on(Event::Paused {
-        by: Pauser::Owner,
-        why: None,
-        waits_for: Vec::new(),
-    });
-    let (old, new) = super::opening::kept_in_flows(41, &[&first.work, &second.work], &[]);
-    let store = old.open();
-    assert_eq!(super::opening::versions(&old.path), [store::SCHEMA_VERSION]);
-    assert_eq!(
-        super::opening::columns(&old.path),
-        super::opening::columns(&new.path),
-        "the migrated file has other tables than a new one"
-    );
-    assert_eq!(store.load(WorkNumber(1)), Ok(first.work.clone()));
-    let pause = second.work.records.pauses.last().expect("the pause").at;
-    let mut placed = second.work.clone();
-    placed.talked[0].at = Seq(pause.0 + 1);
-    assert_eq!(store.load(WorkNumber(2)), Ok(placed));
-    let talks = Talks::open(&old.path).expect("the talks open");
-    let whole = talks.whole(ItemNumber(1)).expect("read").expect("the item is there");
-    let said: Vec<(u64, Who, &str)> = (whole.messages.iter()).map(|m| (m.n, m.who, m.text.as_str())).collect();
-    assert_eq!(
-        said,
-        [
-            (1, Who::Owner, "为什么取消了？"),
-            (2, Who::Architect, "Joined into another.")
-        ]
-    );
-    let times: Vec<Time> = whole.messages.iter().map(|m| m.at).collect();
-    let kept: Vec<Time> = (first.work.talked.iter())
-        .map(|t| first.work.time_of(t.at).expect("a time"))
-        .collect();
-    assert_eq!(times, kept, "a message's time was changed");
+fn a_file_of_version_41_or_42_is_migrated_with_each_message_placed_after_its_works_latest_entry() {
+    for version in [41, 42] {
+        // The first work's messages are its last entries, so that placed after the rest they stand where they stood.
+        let mut first = Driver::new();
+        history(&mut first);
+        first.on(talk(Who::Owner, 0, "为什么取消了？"));
+        first.on(talk(Who::Architect, 1, "Joined into another."));
+        // The second's message stands before a pause, so that it is placed after the pause.
+        let mut second = Driver::new();
+        second.on(Event::Followed {
+            added: false,
+            why: None,
+        });
+        second.on(talk(Who::Architect, 0, "A question."));
+        second.on(Event::Paused {
+            by: Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+        });
+        let mut works = vec![&first.work, &second.work];
+        // Of version 42, a third's message stands before the merge outside the engine that ended it, so that it is
+        // placed after that merge; a file of version 41 keeps no such merge.
+        let mut third = Driver::new();
+        third.on(talk(Who::Architect, 0, "Was it merged?"));
+        third.on(Event::MergedOutside {
+            pull: 559,
+            why: Some("Done in a session.".to_string()),
+        });
+        if version == 42 {
+            works.push(&third.work);
+        }
+        let (old, new) = super::opening::kept_in_flows(version, &works, &[]);
+        let store = old.open();
+        assert_eq!(super::opening::versions(&old.path), [store::SCHEMA_VERSION]);
+        assert_eq!(
+            super::opening::columns(&old.path),
+            super::opening::columns(&new.path),
+            "the migrated file of version {version} has other tables than a new one"
+        );
+        assert_eq!(store.load(WorkNumber(1)), Ok(first.work.clone()), "version {version}");
+        let pause = second.work.records.pauses.last().expect("the pause").at;
+        let mut placed = second.work.clone();
+        placed.talked[0].at = Seq(pause.0 + 1);
+        assert_eq!(store.load(WorkNumber(2)), Ok(placed), "version {version}");
+        if version == 42 {
+            let merged = third.work.records.merged_outside().expect("the merge").at;
+            let mut placed = third.work.clone();
+            placed.talked[0].at = Seq(merged.0 + 1);
+            assert_eq!(store.load(WorkNumber(3)), Ok(placed));
+        }
+        let talks = Talks::open(&old.path).expect("the talks open");
+        let whole = talks.whole(ItemNumber(1)).expect("read").expect("the item is there");
+        let said: Vec<(u64, Who, &str)> = (whole.messages.iter()).map(|m| (m.n, m.who, m.text.as_str())).collect();
+        assert_eq!(
+            said,
+            [
+                (1, Who::Owner, "为什么取消了？"),
+                (2, Who::Architect, "Joined into another.")
+            ]
+        );
+        let times: Vec<Time> = whole.messages.iter().map(|m| m.at).collect();
+        let kept: Vec<Time> = (first.work.talked.iter())
+            .map(|t| first.work.time_of(t.at).expect("a time"))
+            .collect();
+        assert_eq!(times, kept, "a message's time was changed");
+    }
 }

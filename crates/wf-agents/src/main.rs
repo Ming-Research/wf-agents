@@ -141,7 +141,8 @@ enum Command {
     /// Makes several changes of items at once, for one reason: in the order given, each judged against what those
     /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
     /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
-    /// continue-pull=PULL, no-longer-continues, cancel and reopen. Every refusal is said at once, by the change's place
+    /// continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL (the item's work was done and merged
+    /// outside the engine by that pull request) and reopen. Every refusal is said at once, by the change's place
     /// among them.
     Change {
         #[command(flatten)]

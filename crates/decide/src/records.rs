@@ -77,6 +77,11 @@ pub struct Records {
     /// Each time the work's item was reopened, each after a cancel, in order: the cancel before it no longer stands.
     #[serde(default)]
     pub reopens: Vec<Seq>,
+    /// Each time the work's item was ended as merged by a pull request outside the engine, in order. Once one stands
+    /// the item is what it ended as: it is never reopened, so there is one at most. Records kept before the engine
+    /// kept them have none, and read so.
+    #[serde(default)]
+    pub outside_merges: Vec<OutsideMerge>,
     /// Each time what the work held outside the engine was let go, once it had ended and nothing of it was under way:
     /// its worktree, and its pull request where it did not merge. Records kept before the engine let go of anything
     /// have none, and read so. What was let go since the work's latest reopen is [`Records::released`].
@@ -162,6 +167,7 @@ impl Records {
             pauses: kept(&self.pauses, |e| e.at, place),
             cancels: kept(&self.cancels, |at| *at, place),
             reopens: kept(&self.reopens, |at| *at, place),
+            outside_merges: kept(&self.outside_merges, |e| e.at, place),
             releases: kept(&self.releases, |at| *at, place),
             follows: kept(&self.follows, |e| e.at, place),
             clears: kept(&self.clears, |e| e.at, place),
@@ -203,6 +209,7 @@ impl Records {
             .chain(self.clears.iter().map(|e| e.at))
             .chain(self.cancels.iter().copied())
             .chain(self.reopens.iter().copied())
+            .chain(self.outside_merges.iter().map(|e| e.at))
             .chain(self.releases.iter().copied())
     }
 
@@ -240,6 +247,18 @@ impl Records {
         let cancel = self.cancels.iter().max().copied()?;
         let reopened = self.reopens.iter().any(|at| *at > cancel);
         (!reopened).then_some(cancel)
+    }
+
+    /// The merge outside the engine that stands, if the work's item was ended by one.
+    pub fn merged_outside(&self) -> Option<&OutsideMerge> {
+        self.outside_merges.iter().max_by_key(|e| e.at)
+    }
+
+    /// Where a person stopped the work from outside, so that nothing of it goes on: the cancel that stands, or the
+    /// merge outside the engine that ended its item, whichever is the latest.
+    pub fn stopped(&self) -> Option<Seq> {
+        let outside = self.merged_outside().map(|e| e.at);
+        self.cancelled().max(outside)
     }
 
     /// When what the work held outside was let go, where it was since the work's latest reopen: a reopened work holds
@@ -506,6 +525,16 @@ pub struct Follow {
     /// The place after which what is written is new to the owner while this entry stands, if no clear is later: none
     /// where nothing is read, as of an item added with the follow option, whose whole text is new.
     pub baseline: Option<Seq>,
+}
+
+/// The work's item was ended as merged by a pull request outside the engine (decision
+/// an-item-may-end-by-a-merge-outside-the-engine): the pull request's number on the host, and why where whoever ended
+/// it said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideMerge {
+    pub at: Seq,
+    pub pull: u64,
+    pub why: Option<String>,
 }
 
 /// The owner cleared what was new in the work's item: all that was written up to this place is read.
