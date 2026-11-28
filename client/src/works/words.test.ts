@@ -9,12 +9,12 @@ import {
   clock,
   dollars,
   duration,
-  freshWords,
   givenAgain,
   isOpen,
   isWayRound,
   itemName,
   itemsWords,
+  newCount,
   nowTone,
   nowWords,
   outageWords,
@@ -590,12 +590,8 @@ describe('what the owner has not read of an item, in words', () => {
     expect(unreadCount(3)).toBe('3 replies you have not read');
   });
 
-  it('says the item is new, or how many passages of it changed, and how many replies are not read, and nothing where nothing is', () => {
-    expect(freshWords('new', 0, 0)).toBe('New to you');
-    expect(freshWords('changed', 0, 0)).toBe('Changed since you last read it');
-    expect(freshWords('changed', 1, 0)).toBe('1 passage changed since you last read it');
-    expect(freshWords('changed', 2, 1)).toBe('2 passages changed since you last read it · 1 reply you have not read');
-    expect(freshWords('none', 0, 2)).toBe('2 replies you have not read');
-    expect(freshWords('none', 0, 0)).toBe('');
+  it('counts the areas new in an item followed in one way, in the singular for one', () => {
+    expect(newCount(1)).toBe('1 area new to you');
+    expect(newCount(3)).toBe('3 areas new to you');
   });
 });

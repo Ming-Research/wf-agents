@@ -13,30 +13,31 @@
 //   write, with no fixed values, that one cell reads) is the owner's, to that cell. In the order of their times.
 // - A ruling: for each block the engine's list of what waits on the owner says the owner may write, its latest version's
 //   content (`readRulings`).
-// Nothing, with the mocks off: an item's open questions, tier and verdicts; a work's tier. What the owner has not read of
-// an item is the engine's (`Summary.news`).
+// Nothing, with the mocks off: an item's open questions, tier and verdicts; a work's tier. Whether the owner follows an
+// item and what is new in it are the engine's, with the mocks too (`Summary.followed`, `Summary.news`).
 
 import { mocksShown } from '../mock-data';
 import type { SentPiece } from '../api';
-import type { Item, Version, VersionPage, Wait, WorkPage } from '../works-api';
+import type { Fresh, Item, Region, Version, VersionPage, Wait, WorkPage } from '../works-api';
 import { bodyMock, type ItemMock, itemMock, workTierMock } from './mock';
-import { type Body, type Message, type Part, passagesOf } from './window';
+import type { Body, Message, Part } from './window';
 
 /// Reads the content of a version of a block, by its number among the block's versions.
 export type LoadVersion = (work: number, block: string, number: number) => Promise<VersionPage>;
 
-/// What a card and the window show of an item: with the mocks, made up; without, what the engine says the owner has not
-/// read, and none of what it does not give.
-export function itemOf(item: Item): ItemMock {
-  if (mocksShown()) return itemMock(item);
-  // The areas new to the owner are what the card counts (`areasNew`); the item is `changed` where some area is new, and
-  // none where none is. The page's drawing of the news is #555's.
-  const news = item.work.news?.length ?? 0;
+/// What a card and the window show of an item beyond its work's summary: whether the owner follows it and the areas new
+/// to the owner in it, which the card counts (`areasNew`), the item `changed` where some area is new and none where none
+/// is, as the engine says them; and its tier and its judges' verdicts, made up with the mocks and none without.
+export type ItemShown = ItemMock & { followed: boolean; news: Region[]; fresh: Fresh; areasNew: number };
+
+export function itemOf(item: Item): ItemShown {
+  const news = item.work.news ?? [];
   return {
-    fresh: news > 0 ? 'changed' : 'none',
-    areasNew: news,
-    tier: null,
-    verdicts: [],
+    ...(mocksShown() ? itemMock(item) : { tier: null, verdicts: [] }),
+    followed: item.work.followed === true,
+    news,
+    fresh: news.length > 0 ? 'changed' : 'none',
+    areasNew: news.length,
   };
 }
 
@@ -100,16 +101,13 @@ function quoted(content: string): { quote: string | null; text: string } {
 /// The item's body and messages, from its work's blocks as the page read them.
 export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body> {
   const work = page.summary.number;
-  // The current version of a block, as passages: those it has that the last version the owner read has no equal of
-  // marked changed; none where it has none or it is empty.
+  // The current version of a block, as one passage; none where it has none or it is empty. Whether it is new to the
+  // owner is the engine's word (`Summary.news`).
   const current = async (block: string): Promise<Part[]> => {
-    const versions = versionsOf(page, block);
-    const last = versions.at(-1);
+    const last = versionsOf(page, block).at(-1);
     if (last === undefined) return [];
     const text = await contentOf(load, work, block, last.number);
-    if (text.trim() === '') return [];
-    const seen = versions.filter((v) => v.read === true).at(-1);
-    return passagesOf(text, seen === undefined || seen === last ? null : await contentOf(load, work, block, seen.number));
+    return text.trim() === '' ? [] : [{ kind: 'text', text }];
   };
   // A section for each datum the card of the version the work runs on names, in its order and by its name.
   const sections = await Promise.all(page.outline.card.map(async (title) => ({ title, parts: await current(title) })));
@@ -130,7 +128,7 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
       const text = (name: string) => block.writes?.find(([n]) => n === name)?.[1];
       if (v.by.kind === 'run') {
         const answer = placesOf(entry, text('reply'))?.get('reply') ?? entry;
-        const reply = v.reply === true ? { reply: { block: block.name, version: v.number, read: v.read === true } } : {};
+        const reply = v.reply === true ? { reply: { block: block.name, version: v.number, at: v.at } } : {};
         return { who: cell, at: v.time, to: ['owner'], quote: null, text: answer, place: v.at, ...reply };
       }
       const { quote, text: said } = quoted(placesOf(entry, text('owner'))?.get('words') ?? entry);

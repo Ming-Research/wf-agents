@@ -49,6 +49,7 @@ import {
   DIM,
   DOT_AT,
   FLASH_MS,
+  FOLLOW_STAR,
   FOLD_MS,
   KEEP,
   NODE_W,
@@ -70,6 +71,7 @@ const card = (id: number, children: Shown[] = []): Shown => ({
   title: `Item ${id}`,
   fresh: 'none',
   areasNew: 0,
+  followed: false,
   standing: 'open',
   asks: 0,
   ahead: 0,
@@ -702,6 +704,30 @@ describe('the tree', () => {
     scene.show(tree(false).map((root) => ({ ...root, children: [unread(7, 'none', 0)] })));
     settle(scene);
     expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
+  });
+
+  it("draws a star at the top left corner of the card of each item the owner follows, and of no other, as large on the screen however small the tree is drawn", () => {
+    const followed = (id: number, children: Shown[] = []): Shown => ({ ...card(id, children), followed: true });
+    // Sixty roots, so that the tree can be drawn smaller: 1 and 3 followed, 2 not, and 3's shadow under 4.
+    const rest = Array.from({ length: 56 }, (_, k) => card(k + 10));
+    const roots = [followed(1), card(2), followed(3), card(4, [shadow(3)]), ...rest];
+    scene.show(roots);
+    settle(scene);
+    const stars = () => scene.drawnStars();
+    expect([...stars().keys()].sort((a, b) => a - b)).toEqual([1, 3]);
+    // At the tree's full size, as far out as the star is on the screen.
+    expect(scene.place().zoom).toBe(1);
+    expect(stars().get(1)?.r).toBe(FOLLOW_STAR);
+    // Drawn at a third of its size, the star is as large on the screen: three times as large in the tree's own measure.
+    scene.zoomAt(1 / 3, 0, 0);
+    settle(scene);
+    const z = scene.place().zoom;
+    expect(z).toBeLessThan(1);
+    expect((stars().get(1)?.r ?? 0) * z).toBeCloseTo(FOLLOW_STAR, 6);
+    // Let go, the item's card has no star.
+    scene.show([card(1), card(2), followed(3), card(4, [shadow(3)]), ...rest]);
+    settle(scene);
+    expect([...stars().keys()]).toEqual([3]);
   });
 
   it('frames on the map the part of the tree the screen shows, the shape of the screen, after a scroll, a pan and a zoom', () => {
@@ -1693,10 +1719,12 @@ describe('the console page', () => {
     expect(listed("The console's keys")).toEqual([
       '/ search',
       'e fold or unfold the card under the pointer',
-      'o fold every card with no work under way under it',
+      'o fold every card with no work under way and nothing you follow under it',
       'O unfold every card',
       'n / N next / previous question',
-      'm / M next / previous reply you have not read',
+      'm / M next / previous area new to you',
+      'f follow the item open in the window, or stop following it',
+      'r mark what is new in the item open in the window as read',
       '1 – 9 the tree of the project of that place in the list',
       'Space the whole tree on the screen, and back',
       'Shift + scroll larger or smaller, as a pinch does',

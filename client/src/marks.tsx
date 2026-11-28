@@ -76,6 +76,7 @@ export type ConsoleMark =
   | 'cardMerged'
   | 'cardCancelled'
   | 'cardElsewhere'
+  | 'followed'
   | 'forYou'
   | 'answerAhead'
   | 'unreadReplies'
@@ -280,6 +281,7 @@ export const MARKS: Record<MarkKey, Entry> = {
   cardMerged: { name: 'merged', draw: () => <NumberSample look="merged" /> },
   cardCancelled: { name: 'cancelled', draw: () => <NumberSample look="cancelled" /> },
   cardElsewhere: { name: 'shown elsewhere', draw: () => <CardSample look="elsewhere" /> },
+  followed: { name: 'you follow it', draw: () => <FollowStar /> },
   forYou: {
     name: 'for you',
     draw: () => (
@@ -297,7 +299,7 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   unreadReplies: {
-    name: 'replies not read',
+    name: 'new to you',
     draw: () => (
       <span className="tag legend-unread" aria-hidden="true">
         1
@@ -337,6 +339,31 @@ export const MARKS: Record<MarkKey, Entry> = {
   stillWay: { name: 'way to a work paused after it began', draw: () => <JoinSample look="lit" tone="grey" /> },
   map: { name: 'map', draw: () => <span className="legend-map" aria-hidden="true" /> },
 };
+
+/// How far in the five-pointed star that marks an item the owner follows goes at its waists, as a part of how far out its
+/// points go.
+export const STAR_WAIST = 0.45;
+
+/// The corners of the star that marks an item the owner follows, round `(x, y)`, its points `r` out and its top point
+/// straight up: x and y of each in turn, from the top point round to the right.
+export function starPoints(x: number, y: number, r: number): number[] {
+  const points: number[] = [];
+  for (let n = 0; n < 10; n += 1) {
+    const out = n % 2 === 0 ? r : r * STAR_WAIST;
+    const a = -Math.PI / 2 + (n * Math.PI) / 5;
+    points.push(x + out * Math.cos(a), y + out * Math.sin(a));
+  }
+  return points;
+}
+
+/// The star of an item the owner follows, as the console draws it at a card's top left corner: in the text's colour.
+function FollowStar() {
+  return (
+    <svg className="legend-star" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+      <polygon points={starPoints(6, 6.4, 5.6).join(' ')} fill="currentColor" />
+    </svg>
+  );
+}
 
 /// Whether the one a message is for has taken it in: a clock until it has, then the page's tick. On the owner's words it
 /// says whether the cell they went to has taken them; on a cell's reply, whether the owner has read it. `words` says on

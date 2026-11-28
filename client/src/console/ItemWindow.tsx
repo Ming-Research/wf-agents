@@ -3,34 +3,36 @@
 // page's strip of the work's cells and where its time went at its right, and a line of what its work does, the lines it
 // changed at its right end; what the owner does to the work (let it on, pause it, cancel it); four tabs, Item, Work,
 // Step and Usage, the same on the console and on a work's page; and under them, while something in the item is new to
-// the owner, a strip that says what changed, with a link to mark the item read. The first tab holds the body (a section
-// for each datum the work's flow's card names, in its order and by its name, with each choice that waits for the owner
-// where it stands in it, and each question put to the owner that stands, once and only there: at the first pointer to
-// it, `{{name}}`, in a passage of the body or in a message an agent wrote, a later pointer to it being a link to it,
-// and after the last section where no text points to it; drawn as they are: what it asks, as it was written, its
-// options with what each does and what follows, and the one it recommends; one the engine's one list of what waits on
-// the owner names on the red tint, framed in red, the look of every stop, an answered one settled, its options words,
-// the number of an item in them a link, with the one taken marked and nothing to press. Each is picked by a press on an
-// option and let go by another, and at the end of the last section a button as wide as the body confirms them, which
-// counts the picks, waits until each choice has one and sends each question's answer to the engine; once confirmed, the
-// picks stand, settled; and last, each block the owner may write that keeps the work from going on, drawn as such a
-// question is, its values the options, with a button that writes the one picked), each passage changed since the owner
-// read it marked at its left, and under the body the messages: the owner's and the replies, what the owner said from
-// the window standing under them until a read of the work brings it, and a box to write one to a line of the work's
-// flow, picked above it among those on which the engine has a cell to give the words to, which a passage selected in
-// the body can be quoted into and which names that cell. Under the work's state line, each other stop of the work, in
-// the same look: one sentence of why and the buttons that end it, from the engine's list, and a fault or a stall, which
-// no one waits on, said as the engine gives it. The second tab holds what of the work the lines do not say, and what
-// the work changed, file by file, each opening its diff; the third, Step, everything about the row of the work's
-// history the page chose, else the run the work stands at; the fourth, Usage, what the work used. Each page keeps its
-// own choice of tab. While the window is out, R marks the item read, as its link does, unless a box has the keys. What
-// the owner sends is sent once: its button cannot be pressed while it is under way, and a refusal is said under the
-// item it was for, and only there.
+// the owner, a strip that says how many areas are new, as the item's card counts them, with a link to mark them read.
+// The first tab holds the body (a section for each datum the work's flow's card names, in its order and by its name,
+// with each choice that waits for the owner where it stands in it, and each question put to the owner that stands, once
+// and only there: at the first pointer to it, `{{name}}`, in a passage of the body or in a message an agent wrote, a
+// later pointer to it being a link to it, and after the last section where no text points to it; drawn as they are:
+// what it asks, as it was written, its options with what each does and what follows, and the one it recommends; one the
+// engine's one list of what waits on the owner names on the red tint, framed in red, the look of every stop, an
+// answered one settled, its options words, the number of an item in them a link, with the one taken marked and nothing
+// to press. Each is picked by a press on an option and let go by another, and at the end of the last section a button
+// as wide as the body confirms them, which counts the picks, waits until each choice has one and sends each question's
+// answer to the engine; once confirmed, the picks stand, settled; and last, each block the owner may write that keeps
+// the work from going on, drawn as such a question is, its values the options, with a button that writes the one
+// picked), each section the engine says is new to the owner across the window on the accent's tint, the word New by its
+// title, and under the body the messages: the owner's and the replies, what the owner said from the window standing
+// under them until a read of the work brings it, and a box to write one to a line of the work's flow, picked above it
+// among those on which the engine has a cell to give the words to, which a passage selected in the body can be quoted
+// into and which names that cell. Under the work's state line, each other stop of the work, in the same look: one
+// sentence of why and the buttons that end it, from the engine's list, and a fault or a stall, which no one waits on,
+// said as the engine gives it. The second tab holds what of the work the lines do not say, and what the work changed,
+// file by file, each opening its diff; the third, Step, everything about the row of the work's history the page chose,
+// else the run the work stands at; the fourth, Usage, what the work used. Each page keeps its own choice of tab. A
+// reply the engine says is new to the owner stands as a new section does. While the window is out, R marks the item
+// read, as its link does, and F follows the item or stops following it, unless a box has the keys. What the owner sends
+// is sent once: its button cannot be pressed while it is under way, and a refusal is said under the item it was for,
+// and only there.
 //
 // What the engine does not give yet comes from the console's made-up data (`mock.ts`), which says what of it is made
 // up, when the page shows the mocks; otherwise the body and the messages are read from the work's blocks, and the rest
-// is not drawn (`real.ts`). The window holds the work line's facts, the row of what the owner does to the work under the
-// lines, the block a message is written in over its box, and the flow's name among the work's facts.
+// is not drawn (`real.ts`). The window holds the work line's facts, the row of what the owner does to the work under
+// the lines, the block a message is written in over its box, and the flow's name among the work's facts.
 //
 // A work's page shows the same window for the work's item, with the row of the work's history chosen and the title
 // leading to the item in the console, which the page gives (`row`, `titleHref`), and its own choice of tab (`tab`).
@@ -56,7 +58,7 @@ import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
 import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
 import { mocksShown } from '../mock-data';
-import { Button, Coded, Confirm, Fold, ListRow, Switch, TICK, Tabs } from '../parts';
+import { Button, Coded, Confirm, Fold, ListRow, NewMark, Switch, TICK, Tabs } from '../parts';
 import {
   type Act,
   type ChangesPage,
@@ -65,6 +67,7 @@ import {
   type Item,
   loadVersion as loadVersionOf,
   type Question,
+  type Region,
   type Said,
   type SpokenTo,
   type Summary,
@@ -88,8 +91,8 @@ import {
   UNREAD,
   WRITE_WORDS,
   count,
-  freshWords,
   itemName,
+  newCount,
   stateOf,
   stateParts,
   waitedWords,
@@ -98,7 +101,6 @@ import {
 import { Diff } from './diff';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
 import { Markdown, type Pointers } from './markdown';
-import { markRead } from './mock';
 import {
   firstBody,
   itemOf,
@@ -111,7 +113,6 @@ import {
 import { barOf, barSpans, TimeTrack } from './track';
 import {
   type Body,
-  changedIn,
   type Choice,
   heldAt,
   type Message,
@@ -121,7 +122,8 @@ import {
   picks,
   type Pointing,
   quoteOf,
-  type ReadVersion,
+  replyIsNew,
+  sectionIsNew,
   type Who,
 } from './window';
 
@@ -313,10 +315,13 @@ export type ItemPanelProps = {
   loadVersion?: LoadVersion;
   /// Whether it is a goal (mock).
   goal?: boolean;
-  /// Whether the window is out, which lets R mark the item read.
+  /// Whether the window is out, which lets R mark the item read and F follow it.
   open?: boolean;
   /// Tells that the owner marked the item read.
   onRead?: () => void;
+  /// Tells that the owner followed the item, or stopped following it, as `followed` says; told again with what it was
+  /// where the engine refused it.
+  onFollow?: (followed: boolean) => void;
   /// Brings the item into view in the tree, where the window stands beside it, and flashes its card.
   onTitle?: () => void;
   /// Where the title leads instead, where the window stands on another page than the tree's.
@@ -339,17 +344,20 @@ export type ItemPanelProps = {
   onNextStop?: (at: number) => void;
   /// Told that the owner chose the stop at `at` by a click on its frame, from which the walk goes on.
   onStopChosen?: (at: number) => void;
-  /// The reply not read that the page asks the window to bring into view, as m and M walk: the first (`way` 1) or the last
-  /// (`way` -1) of the item's replies not read where `begin`, else the next after, or before, the one brought last; asked
+  /// The area new to the owner that the page asks the window to bring into view, as m and M walk: the first (`way` 1) or
+  /// the last (`way` -1) of the item's areas new where `begin`, else the next after, or before, the one brought last; asked
   /// again each time `seq` changes.
-  reply?: { way: 1 | -1; begin: boolean; seq: number };
-  /// Told, for each ask of `reply`, whether the window brought a reply into view; it brings none where the item has no
-  /// other reply not read, from which the walk goes on to the next item.
-  onReply?: (found: boolean) => void;
+  area?: { way: 1 | -1; begin: boolean; seq: number };
+  /// Told, for each ask of `area`, whether the window brought an area into view; it brings none where the item has no
+  /// other area new, from which the walk goes on to the next item.
+  onArea?: (found: boolean) => void;
 };
 
 /// What names a reply among the item's, as the engine does: its block and the number of its version.
 const replyKey = (r: { block: string; version: number }): string => `${r.block}/${r.version}`;
+
+/// What the window draws as new to the owner: a section of the card, or a reply, each as one area the engine names.
+const NEW_AREA = '[data-new]';
 
 /// What of the page shows an element drawn in the window: the nearest ancestor that scrolls, that is, whose content is
 /// taller than it and which scrolls it, else the page's own view, each cut to the screen. The window stands in the
@@ -413,6 +421,7 @@ function ItemView({
   goal = false,
   open = true,
   onRead,
+  onFollow,
   onTitle,
   titleHref,
   row,
@@ -422,8 +431,8 @@ function ItemView({
   stop,
   onNextStop,
   onStopChosen,
-  reply,
-  onReply,
+  area,
+  onArea,
 }: ItemPanelProps) {
   const work = item.work;
   const read = pageIn(page);
@@ -477,14 +486,16 @@ function ItemView({
       alive = false;
     };
   }, [read, loadVersion]);
-  // Whether the owner marked the item read from this window, which holds the strip off until the engine says so, and the
-  // replies the window sent as read, by block and version, which the engine's own word of them follows once the page
-  // reads again.
-  const [cleared, setCleared] = useState(false);
-  const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  // The place the owner last cleared the item up to from this window: until the item read again stands past it, which
+  // the clear itself makes it do, nothing in it is new, and then the engine's word of it holds again.
+  const [cleared, setCleared] = useState<number | null>(null);
+  const news: Region[] = cleared !== null && !((work.seen ?? -Infinity) > cleared) ? [] : mock.news;
+  // What the owner last asked of following the item from this window, until the item read says the same.
+  const [followAsked, setFollowAsked] = useState<boolean | null>(null);
+  const followed = followAsked ?? mock.followed;
   useEffect(() => {
-    if (mock.fresh === 'none') setCleared(false);
-  }, [mock.fresh]);
+    if (followAsked === mock.followed) setFollowAsked(null);
+  }, [followAsked, mock.followed]);
   const [ownTab, setOwnTab] = useKept(CHOICE_KEYS.consoleTab, 'item', WINDOW_TABS);
   const tab = chosenTab ?? ownTab;
   const setTab = (to: WindowTab) => {
@@ -581,85 +592,89 @@ function ItemView({
   // it does not hold yet.
   const messages = said.length === 0 ? body.messages : [...body.messages, ...said];
   const about = (c: Choice) => messagesAbout(messages, c);
-  // The replies of the cells the engine counts, each with whether the owner has read it: by the engine, or by this window
-  // having sent it as read.
-  const isRead = useCallback(
-    (m: Message): boolean => m.reply === undefined || m.reply.read || marked.has(replyKey(m.reply)),
-    [marked],
-  );
-  const unreadReplies = useMemo(
-    () =>
-      [...body.messages, ...said].flatMap((m): ReadVersion[] =>
-        m.reply === undefined || isRead(m) ? [] : [{ block: m.reply.block, version: m.reply.version }],
-      ),
-    [body.messages, said, isRead],
-  );
-  // Clears what is new in the item up to the latest place the page saw, which the engine keeps, and takes the replies and
-  // the passages as read here at once. Nothing else reads an item: not its being in view.
+  // Whether a message is a reply the engine says is new to the owner.
+  const isNew = (m: Message): boolean => m.reply !== undefined && replyIsNew(news, m.reply);
+  // Clears what is new in the item up to the latest place the page saw, which the engine keeps, and takes it as read here
+  // at once. Nothing else reads an item: not its being in view.
   const seen = read?.summary.seen ?? work.seen;
+  const [actRefused, setActRefused] = useState<string | null>(null);
   const markAsRead = useCallback(() => {
-    const clear = (ps: Part[]) => ps.map((p) => ({ ...p, changed: false }));
-    markRead(item.number);
-    setCleared(true);
-    setBody((was) => ({ ...was, sections: was.sections.map((s) => ({ ...s, parts: clear(s.parts) })) }));
-    setMarked((was) => new Set([...was, ...unreadReplies.map(replyKey)]));
-    if (!mocksShown() && seen !== undefined) void act(work.number, { kind: 'clear', upto: seen });
+    if (seen === undefined) return;
+    setCleared(seen);
+    setActRefused(null);
+    act(work.number, { kind: 'clear', upto: seen }).catch((e: unknown) => {
+      setCleared(null);
+      setActRefused(refusal(e));
+    });
     onRead?.();
-  }, [act, item.number, onRead, seen, unreadReplies, work.number]);
-  const changes = changedIn(body);
-  const shownFresh = cleared ? 'none' : mock.fresh;
-  const fresh = shownFresh !== 'none' || changes > 0 || unreadReplies.length > 0;
+  }, [act, onRead, seen, work.number]);
+  // Follows the item, or stops following it, and takes it so here and on the console at once.
+  const follow = useCallback(() => {
+    const to = !followed;
+    setFollowAsked(to);
+    setActRefused(null);
+    onFollow?.(to);
+    act(work.number, { kind: to ? 'follow' : 'unfollow' }).catch((e: unknown) => {
+      setFollowAsked(!to);
+      onFollow?.(!to);
+      setActRefused(refusal(e));
+    });
+  }, [act, followed, onFollow, work.number]);
+  const fresh = news.length > 0;
   useEffect(() => {
-    if (!open || !fresh) return;
+    if (!open) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'r' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.key !== 'r' && e.key !== 'f') || e.ctrlKey || e.metaKey || e.altKey) return;
       const to = e.target as HTMLElement | null;
       if (to && (to.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(to.tagName))) return;
+      if (e.key === 'r' && !fresh) return;
       e.preventDefault();
-      markAsRead();
+      if (e.key === 'r') markAsRead();
+      else follow();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [open, fresh, markAsRead]);
+  }, [open, fresh, markAsRead, follow]);
   const discussion = useRef<HTMLElement>(null);
-  // The reply not read that the page asks for, as m and M walk, is brought into view: the first or the last of the item's,
-  // or the next one after the one brought last, once the replies are drawn, once each time it is asked. Where the
-  // discussion is folded away it is opened, which draws them.
-  const lastReply = useRef<number | null>(null);
-  const shownReply = useRef(0);
+  // The area new to the owner that the page asks for, as m and M walk, is brought into view: the first or the last of the
+  // item's, or the next one after the one brought last, once they are drawn, once each time it is asked. Where a reply is
+  // new and the discussion is folded away, it is opened, which draws the replies.
+  const lastArea = useRef<HTMLElement | null>(null);
+  const shownArea = useRef(0);
   const opened = useRef(0);
   const [redrawn, setRedrawn] = useState(0);
+  const newReplies = news.filter((r) => r.kind === 'reply').length;
   useEffect(() => {
-    if (reply === undefined || shownReply.current === reply.seq) return;
+    if (area === undefined || shownArea.current === area.seq) return;
     if (tab !== 'item') {
       if (chosenTab === undefined) setOwnTab('item');
       return;
     }
     if (!bodyRead) return;
-    const all = [...(inner.current?.querySelectorAll<HTMLElement>('[data-reply]') ?? [])];
-    if (all.length === 0 && unreadReplies.length > 0) {
+    const replies = inner.current?.querySelectorAll('[data-reply]').length ?? 0;
+    if (replies === 0 && newReplies > 0) {
       const head = discussion.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]');
-      if (head !== null && head !== undefined && opened.current !== reply.seq) {
-        opened.current = reply.seq;
+      if (head !== null && head !== undefined && opened.current !== area.seq) {
+        opened.current = area.seq;
         head.click();
         setRedrawn((n) => n + 1);
         return;
       }
     }
-    const unread = all.flatMap((el, i) => (el.dataset.unread === undefined ? [] : [i]));
-    const from = reply.begin || lastReply.current === null ? (reply.way > 0 ? -1 : all.length) : lastReply.current;
-    const to = reply.way > 0 ? unread.find((i) => i > from) : [...unread].reverse().find((i) => i < from);
-    shownReply.current = reply.seq;
+    const all = [...(inner.current?.querySelectorAll<HTMLElement>(NEW_AREA) ?? [])];
+    const last = lastArea.current === null ? -1 : all.indexOf(lastArea.current);
+    const from = area.begin || last < 0 ? (area.way > 0 ? -1 : all.length) : last;
+    const to = all[from + area.way];
+    shownArea.current = area.seq;
     if (to === undefined) {
-      onReply?.(false);
+      onArea?.(false);
       return;
     }
-    lastReply.current = to;
-    const el = all[to];
-    const view = viewOf(el);
-    el.scrollIntoView({ block: el.getBoundingClientRect().height > view.bottom - view.top ? 'start' : 'center' });
-    onReply?.(true);
-  }, [reply, tab, chosenTab, setOwnTab, bodyRead, unreadReplies, redrawn, onReply]);
+    lastArea.current = to;
+    const view = viewOf(to);
+    to.scrollIntoView({ block: to.getBoundingClientRect().height > view.bottom - view.top ? 'start' : 'center' });
+    onArea?.(true);
+  }, [area, tab, chosenTab, setOwnTab, bodyRead, newReplies, redrawn, onArea]);
   // The sections the card of the version the work runs on names: as read, or, until the body is read, each with nothing
   // in it yet.
   const sections = bodyRead ? body.sections : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
@@ -844,12 +859,13 @@ function ItemView({
           </div>
           {fresh ? (
             <div className="cw-fresh">
-              <span>{freshWords(shownFresh, changes, unreadReplies.length)}</span>
+              <span>{newCount(news.length)}</span>
               <button type="button" className="link" aria-keyshortcuts="r" onClick={markAsRead}>
                 {keyed('Mark as read', 'r')}
               </button>
             </div>
           ) : null}
+          {actRefused !== null && <p className="failed small">{actRefused}</p>}
           {tab === 'step' ? (
             read === null ? (
               <Unread page={page} />
@@ -868,6 +884,7 @@ function ItemView({
                   <Section
                     key={s.title}
                     title={s.title}
+                    isNew={sectionIsNew(news, s.title)}
                     parts={s.parts}
                     empty={nothingYet}
                     pointers={(i) => pointersOf(partKey(s.title, i))}
@@ -877,6 +894,7 @@ function ItemView({
                 ))}
                 <Section
                   title={last?.title}
+                  isNew={last !== undefined && sectionIsNew(news, last.title)}
                   parts={asked}
                   keep={rulings.length > 0 || toAnswer.length > 0}
                   empty={last === undefined ? undefined : nothingYet}
@@ -926,7 +944,7 @@ function ItemView({
                 </button>
               ) : null}
               <Discussion
-                isRead={isRead}
+                isNew={isNew}
                 section={discussion}
                 work={work}
                 page={page}
@@ -1218,6 +1236,7 @@ function writeDraft(key: string, text: string) {
 
 function Section({
   title,
+  isNew = false,
   parts,
   keep = false,
   choose,
@@ -1232,6 +1251,8 @@ function Section({
 }: {
   /// Its name, over it; with none, its parts are drawn with no fold.
   title?: string;
+  /// Whether the engine says it is new to the owner: its fold then stands as new (`Fold`).
+  isNew?: boolean;
   parts: Part[];
   /// Draws the section with no parts, for what stands under them.
   keep?: boolean;
@@ -1259,7 +1280,7 @@ function Section({
     <>
       {parts.length === 0 && empty !== undefined ? <p className="muted">{empty}</p> : null}
       {parts.map((p, i) => (
-        <div key={i} className={p.changed === true ? 'cw-part cw-changed' : 'cw-part'}>
+        <div key={i} className="cw-part">
           {p.kind === 'text' ? (
             <Markdown text={p.text} pointers={pointers?.(i)} />
           ) : (
@@ -1278,7 +1299,13 @@ function Section({
       {parts.length > 0 || keep ? after : null}
     </>
   );
-  return title === undefined ? drawn : <Fold title={title}>{drawn}</Fold>;
+  return title === undefined ? (
+    drawn
+  ) : (
+    <Fold title={title} isNew={isNew}>
+      {drawn}
+    </Fold>
+  );
 }
 
 /// The options of a card that offers them, drawn as choices and told apart by shape from what stands above them: under
@@ -1565,19 +1592,20 @@ function RulingBox({ ruling, act, links }: {
   );
 }
 
-/// The discussion: the messages written before, the owner's and the replies, and a box to write one. The owner picks
+/// The discussion: the messages written before, the owner's and the replies, a reply new to the owner across the window
+/// on the accent's tint with the word New after its writer, and a box to write one. The owner picks
 /// the line it goes to, of the lines one of whose cells has words of its own, and what they send is said to that line;
 /// the engine chooses the cell it reaches (`speaking`). Each button names its line and, where the engine has a cell to
 /// give the words to on it, that cell by its id; a line on which it has none is grey, cannot be picked, and says why on
 /// pointing at it, in the engine's words. Of the lines that take the words, the one picked at first is the line the
 /// work stands at, else the one it reached last; where none takes them, none is picked, no box is drawn, and why is
 /// said once, under the lines. The line under the box names the cell the words reach by its title.
-function Discussion({ work, page, messages, isRead, section, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
+function Discussion({ work, page, messages, isNew, section, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
   work: Summary;
   page: PageState;
   messages: Message[];
-  /// Whether the owner has read a reply, as the window draws it.
-  isRead: (m: Message) => boolean;
+  /// Whether a message is a reply the engine says is new to the owner.
+  isNew: (m: Message) => boolean;
   /// The section's element, for the one that opens it where the owner is taken to a reply in it.
   section: RefObject<HTMLElement | null>;
   /// What a message, by its place, draws at its pointers to the questions.
@@ -1629,17 +1657,20 @@ function Discussion({ work, page, messages, isRead, section, pointers, messageTo
         <div
           key={i}
           id={messageId(work.number, i)}
-          className={n.who === 'owner' ? 'cw-message cw-message-owner' : 'cw-message'}
+          className={
+            n.who === 'owner' ? 'cw-message cw-message-owner' : isNew(n) ? 'cw-message cw-message-new' : 'cw-message'
+          }
           data-reply={n.reply === undefined ? undefined : replyKey(n.reply)}
-          data-unread={n.reply === undefined || isRead(n) ? undefined : ''}
+          data-new={isNew(n) ? '' : undefined}
         >
           <div className="status-line">
             <span className="status-word">{writerOf(n.who, read)}</span>
+            {isNew(n) && <NewMark />}
             <span className="muted">to {n.to.map((x) => writerOf(x, read)).join(', ')}</span>
             <span className="mono muted">{ago(n.at)} ago</span>
             {n.taken !== undefined && <TakenMark taken={n.taken} to={n.to.map((x) => writerOf(x, read)).join(', ')} />}
             {n.reply !== undefined && (
-              <ReceiptMark taken={isRead(n)} words={isRead(n) ? REPLY_READ.read : REPLY_READ.unread} />
+              <ReceiptMark taken={!isNew(n)} words={isNew(n) ? REPLY_READ.unread : REPLY_READ.read} />
             )}
           </div>
           {n.quote !== null ? <blockquote className="cw-quote">{n.quote}</blockquote> : null}

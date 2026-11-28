@@ -1,23 +1,25 @@
-// The console: the items as a tree in columns on a canvas drawn by WebGL (`snap.ts`), as they stand, drawn
-// again as they change; with `?fixtures` in the page's address, made-up items that show every state the drawing has
-// (`fixtures.ts`): those that stand as the boxes over the tree's corner tick, open, done or cancelled, and what stands
-// over them. A press on the funnel or the dot of an item's fold folds the items under it away or shows them again, as
-// `e` does over its card, except while the owner types in a field or holds Ctrl, Alt or Meta: a choice kept in the
-// browser for that item, which wins over the tree's own rule. Under the boxes, a search finds any item (`find.tsx`),
-// which `/` gives the keys to as `e` folds; an item picked from it is selected as one the address names, its box ticked
-// first where its kind is not. `n` goes to the next of what the cards' red and orange counts count, in the tree's
-// order and in the order the window draws them, and `N` to the one before, each selected and brought to the top of the
-// window as a pick is. At the tree's bottom left, a question mark shows what the marks and the keys mean
-// (`help.tsx`). Beside the tree, a window shows the item selected (`ItemWindow.tsx`). Selecting an item slides the
-// window out; letting it go slides the window back, unless the tab stuck to its left edge brought it out, in which case
-// it stays until the tab takes it back. The tab takes it back without letting the item go, and the next item selected
-// brings it out again. The window coming out over the item selected, or an item selected half under it or half off the
-// screen, moves the tree only until the item is wholly within what the window leaves. Escape lets the item go while the
-// tree has the keys, and slides the window in while it has them. Each time the interface says something happened, the
-// items are read again, once for the whole page, as the bar's count and the list of works read them (works/source.ts),
-// at most one read at a time and one more after it, and drawn where they stand, the item selected and the panel as they
-// were; when the stream opens again after a cut, everything is. An item the address names is selected once the tree
-// shows it, as from a notification of a question it waits on. The page's shell mounts it lazily (`lazy.tsx`).
+// The console: the items as a tree in columns on a canvas drawn by WebGL (`snap.ts`), as they stand, drawn again as
+// they change; with `?fixtures` in the page's address, made-up items that show every state the drawing has
+// (`fixtures.ts`): those that stand as the boxes over the tree's corner tick, open, done or cancelled, those the owner
+// follows whatever the boxes tick, and what stands over them; an item the owner follows or lets go from its window is
+// drawn so at once, until the items read again say it. A press on the funnel or the dot of an item's fold folds the
+// items under it away or shows them again, as `e` does over its card, except while the owner types in a field or holds
+// Ctrl, Alt or Meta: a choice kept in the browser for that item, which wins over the tree's own rule. Under the boxes,
+// a search finds any item (`find.tsx`), which `/` gives the keys to as `e` folds; an item picked from it is selected as
+// one the address names, its box ticked first where its kind is not. `n` goes to the next of what the cards' red and
+// orange counts count, in the tree's order and in the order the window draws them, and `N` to the one before, each
+// selected and brought to the top of the window as a pick is. At the tree's bottom left, a question mark shows what the
+// marks and the keys mean (`help.tsx`). Beside the tree, a window shows the item selected (`ItemWindow.tsx`). Selecting
+// an item slides the window out; letting it go slides the window back, unless the tab stuck to its left edge brought it
+// out, in which case it stays until the tab takes it back. The tab takes it back without letting the item go, and the
+// next item selected brings it out again. The window coming out over the item selected, or an item selected half under
+// it or half off the screen, moves the tree only until the item is wholly within what the window leaves. Escape lets
+// the item go while the tree has the keys, and slides the window in while it has them. Each time the interface says
+// something happened, the items are read again, once for the whole page, as the bar's count and the list of works read
+// them (works/source.ts), at most one read at a time and one more after it, and drawn where they stand, the item
+// selected and the panel as they were; when the stream opens again after a cut, everything is. An item the address
+// names is selected once the tree shows it, as from a notification of a question it waits on. The page's shell mounts
+// it lazily (`lazy.tsx`).
 //
 // The window slides over the tree, which keeps its whole width under it (`Drawer`, in the page's parts, which the flow
 // view's panel and a work's item on its page are in too).
@@ -46,10 +48,12 @@ import {
   projectsIn,
   emptyOf,
   foldable,
+  followedOf,
   quietFolds,
   shownTree,
   standingOf,
   walkOrder,
+  withFollows,
 } from './items';
 import { ItemPanel, type PageState } from './ItemWindow';
 import { SnapScene } from './snap';
@@ -90,7 +94,8 @@ function keptOrder(): string[] {
 }
 
 /// The projects the console lists, in the list's order (`projectsIn`): the items of no project, which were added before
-/// items had projects, stand as a project of their own only while the boxes tick a kind some of them are of.
+/// items had projects, stand as a project of their own only while the boxes tick a kind some of them are of, or one of
+/// them is followed.
 function listedIn(
   data: Items,
   order: readonly string[],
@@ -98,7 +103,9 @@ function listedIn(
   shows: ReadonlySet<ItemStanding>,
 ): string[] {
   return projectsIn(data, order, installed).filter(
-    (p) => p !== NO_PROJECT || data.items.some((i) => i.project === null && shows.has(standingOf(i))),
+    (p) =>
+      p !== NO_PROJECT ||
+      data.items.some((i) => i.project === null && (shows.has(standingOf(i)) || followedOf(i))),
   );
 }
 
@@ -141,7 +148,20 @@ export function ConsolePage({
   // The items, read once for every part of the page that reads them from the same feed: on the interface, the bar's
   // count and the list of works share this read.
   const items = useItemsOf(source.items);
-  const data = items.value ?? undefined;
+  // What the owner asked of following an item from its window, by the item's number, until the items read say the same:
+  // the tree draws it at once, before the engine is read again (`withFollows`).
+  const [follows, setFollows] = useState<ReadonlyMap<number, boolean>>(new Map());
+  const itemsRead = items.value;
+  const data = useMemo(() => (itemsRead == null ? undefined : withFollows(itemsRead, follows)), [itemsRead, follows]);
+  useEffect(() => {
+    if (itemsRead == null || follows.size === 0) return;
+    const said = [...follows].filter(([n, on]) => {
+      const i = itemsRead.items.find((x) => x.number === n);
+      return i === undefined || followedOf(i) === on;
+    });
+    if (said.length > 0)
+      setFollows((was) => new Map([...was].filter(([n]) => !said.some(([m]) => m === n))));
+  }, [itemsRead, follows]);
   const failed = items.failed;
   const [undrawn, setUndrawn] = useState<string | null>(null);
   const [selected, setSelected] = useState<Shown | null>(null);
@@ -480,9 +500,9 @@ export function ConsolePage({
   };
   // The item the address names, until the tree shows it and it is selected.
   const toSelect = useRef<number | undefined>(named);
-  // Selects the item the address names once the tree shows it; where its kind is not ticked, the box is ticked first
-  // and the item is selected as the tree is drawn again, as for an item picked from the search; where it is of another
-  // project, that project's tree is shown first.
+  // Selects the item the address names once the tree shows it; where its kind is not ticked and it is not followed, the
+  // box is ticked first and the item is selected as the tree is drawn again, as for an item picked from the search; where
+  // it is of another project, that project's tree is shown first.
   const selectNamed = () => {
     const id = toSelect.current;
     if (id === undefined) return;
@@ -492,7 +512,7 @@ export function ConsolePage({
     // Until the scene of its project is made and draws its tree, which then looks for the item again.
     if (scene.current === null || projectNow.current === null || !ready.current.has(projectNow.current)) return;
     const standing = standingOf(found);
-    if (!showsNow.current.has(standing)) {
+    if (!showsNow.current.has(standing) && !followedOf(found)) {
       tickNow.current(standing, true);
       return;
     }
@@ -546,7 +566,7 @@ export function ConsolePage({
   // overview is open, every tree stands small in a grid as near square as lets each be as large as can be, filled a
   // row at a time in the list's order, with a gap between, the grid in the room's middle; as it opens and closes, the
   // trees fade where they go rather than move there (`fade`).
-  // What waits for the owner in each project, and the replies of its works not read, counted as the bar counts them
+  // What waits for the owner in each project, and the areas new in its works, counted as the bar counts them
   // over every project.
   const counts = useMemo(() => {
     const of = new Map<string, { waiting: number; ahead: number; unread: number }>();
@@ -682,29 +702,29 @@ export function ConsolePage({
     walkOnNow.current = walkOn;
   });
 
-  // The walk of the replies not read by m and M: the item it last went to, and the item and the way of the window's
-  // latest ask to bring one into view. The window decides which reply of an item is next, as it draws them and knows which
-  // are read; an item where it finds none sends the walk on to the next item that has any, in the tree's order, round from
+  // The walk of the areas new to the owner by m and M: the item it last went to, and the item and the way of the window's
+  // latest ask to bring one into view. The window decides which area of an item is next, as it draws them and knows which
+  // are new; an item where it finds none sends the walk on to the next item that has any, in the tree's order, round from
   // the end to the start. `hops` bounds how far one press goes on, so that counts that run ahead of what the window draws
   // do not walk on for ever.
-  const replyWalk = useRef<number | null>(null);
+  const areaWalk = useRef<number | null>(null);
   const hops = useRef(0);
-  const [replyAsked, setReplyAsked] = useState<{ item: number; way: 1 | -1; begin: boolean; seq: number } | null>(null);
-  const goReply = (item: number, way: 1 | -1, begin: boolean) => {
-    replyWalk.current = item;
-    setReplyAsked((was) => ({ item, way, begin, seq: (was?.seq ?? 0) + 1 }));
+  const [areaAsked, setAreaAsked] = useState<{ item: number; way: 1 | -1; begin: boolean; seq: number } | null>(null);
+  const goArea = (item: number, way: 1 | -1, begin: boolean) => {
+    areaWalk.current = item;
+    setAreaAsked((was) => ({ item, way, begin, seq: (was?.seq ?? 0) + 1 }));
     if (item !== selectedNow()) pick(item);
   };
-  // The items in the tree's order with how many replies each has not read, over every project.
-  const replyOrder = () => {
+  // The items in the tree's order with how many areas are new in each, over every project.
+  const areaOrder = () => {
     const d = latestData.current;
     if (d === undefined) return [];
     return projectsIn(d, orderNow.current, installedNow.current).flatMap((p) =>
       walkOrder(shownTree(d, new Set(STANDINGS), foldsNow.current, p), (s) => s.areasNew),
     );
   };
-  // The next item with replies not read from the item `from`, `way` on, round from the end to the start.
-  const replyAfter = (order: { id: number; stops: number }[], from: number | null, way: 1 | -1): number | null => {
+  // The next item with areas new from the item `from`, `way` on, round from the end to the start.
+  const areaAfter = (order: { id: number; stops: number }[], from: number | null, way: 1 | -1): number | null => {
     const at = order.findIndex((o) => o.id === from);
     const start = at < 0 ? (way > 0 ? -1 : order.length) : at;
     for (let k = 1; k <= order.length; k += 1) {
@@ -713,28 +733,28 @@ export function ConsolePage({
     }
     return null;
   };
-  const replyWalkOn = (way: 1 | -1) => {
-    const order = replyOrder();
+  const areaWalkOn = (way: 1 | -1) => {
+    const order = areaOrder();
     const sel = selectedNow();
     hops.current = 0;
-    // The walk goes on in the item it is in: the window brings its next reply not read, or says it has none.
-    if (sel !== null && replyWalk.current === sel) return goReply(sel, way, false);
-    // A walk begins at the item selected where it has replies not read, else at the next item that has.
-    if (sel !== null && (order.find((o) => o.id === sel)?.stops ?? 0) > 0) return goReply(sel, way, true);
-    const next = replyAfter(order, sel, way);
-    if (next !== null) goReply(next, way, true);
+    // The walk goes on in the item it is in: the window brings its next area new, or says it has none.
+    if (sel !== null && areaWalk.current === sel) return goArea(sel, way, false);
+    // A walk begins at the item selected where it has areas new, else at the next item that has.
+    if (sel !== null && (order.find((o) => o.id === sel)?.stops ?? 0) > 0) return goArea(sel, way, true);
+    const next = areaAfter(order, sel, way);
+    if (next !== null) goArea(next, way, true);
   };
-  const replyWalkOnNow = useRef(replyWalkOn);
-  const repliesAsked = (found: boolean) => {
-    if (found || replyAsked === null) return;
+  const areaWalkOnNow = useRef(areaWalkOn);
+  const areasAsked = (found: boolean) => {
+    if (found || areaAsked === null) return;
     hops.current += 1;
-    const order = replyOrder();
+    const order = areaOrder();
     if (hops.current > order.length) return;
-    const next = replyAfter(order, replyAsked.item, replyAsked.way);
-    if (next !== null) goReply(next, replyAsked.way, true);
+    const next = areaAfter(order, areaAsked.item, areaAsked.way);
+    if (next !== null) goArea(next, areaAsked.way, true);
   };
   useEffect(() => {
-    replyWalkOnNow.current = replyWalkOn;
+    areaWalkOnNow.current = areaWalkOn;
   });
 
   /// The width of the tree that the window leaves to be seen: all of it while the window is in.
@@ -794,8 +814,8 @@ export function ConsolePage({
         setOverviewNow.current(false);
         return;
       }
-      // `o` folds every item of the trees shown under which no work is under way, at every level (`quietFolds`), and
-      // leaves every other fold as it is; `O` unfolds every item of them. The trees shown are the project's, or every
+      // `o` folds every item of the trees shown under which no work is under way and no item is followed, at every level
+      // (`quietFolds`), and leaves every other fold as it is; `O` unfolds every item of them. The trees shown are the project's, or every
       // project's in the overview. Each keeps its choices as the owner's own, at once for them all; as the other keys,
       // not while the owner types in a field, nor with Ctrl, Alt or Meta held.
       if (e.key === 'o' || e.key === 'O') {
@@ -818,7 +838,7 @@ export function ConsolePage({
       }
       // `e` folds the items under the card the pointer is over away, or shows them again, as a click on its funnel or
       // its dot does; `/` opens the search; `n` goes to the next stop and `N` to the one before; `m` goes to the next
-      // reply not read and `M` to the one before. None while the owner types in a field, nor with Ctrl, Alt or Meta
+      // area new to the owner and `M` to the one before. None while the owner types in a field, nor with Ctrl, Alt or Meta
       // held.
       if (e.key === 'e' || e.key === '/' || e.key === 'n' || e.key === 'N' || e.key === 'm' || e.key === 'M') {
         const to = e.target as HTMLElement | null;
@@ -832,7 +852,7 @@ export function ConsolePage({
           walkOnNow.current(e.key === 'n' ? 1 : -1);
         } else if (e.key === 'm' || e.key === 'M') {
           e.preventDefault();
-          replyWalkOnNow.current(e.key === 'm' ? 1 : -1);
+          areaWalkOnNow.current(e.key === 'm' ? 1 : -1);
         } else if (scene.current?.foldPointedCard() === true) e.preventDefault();
         return;
       }
@@ -990,8 +1010,9 @@ export function ConsolePage({
               scene.current?.flash(item.number);
             }}
             stop={stopAsked !== null && stopAsked.item === item.number ? stopAsked : undefined}
-            reply={replyAsked !== null && replyAsked.item === item.number ? replyAsked : undefined}
-            onReply={repliesAsked}
+            area={areaAsked !== null && areaAsked.item === item.number ? areaAsked : undefined}
+            onArea={areasAsked}
+            onFollow={(followed) => setFollows((was) => new Map(was).set(item.number, followed))}
             onStopChosen={(at) => {
               walk.current = { item: item.number, at };
             }}
