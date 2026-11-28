@@ -1172,9 +1172,14 @@ const CARD_CORNER = 3;
 /// The width of every card's edge.
 const EDGE_WIDTH = 1.5;
 
+/// How far the quiet words of a card, an open item's number and a level in the muted look, go from the muted grey
+/// towards the ink, so that they still read on a card's tinted fill.
+const QUIET = 0.4;
+const quiet = () => between(PALETTE.muted, PALETTE.ink, QUIET);
+
 /// The colour of an item's number by its state: open, done or cancelled.
 const NUMBER = () => ({
-  open: PALETTE.faint,
+  open: quiet(),
   done: PALETTE.green,
   cancelled: PALETTE.pale,
 });
@@ -2327,9 +2332,10 @@ export class SnapScene {
     if (w === null || w.from === null) return view;
     const row2 = workRow(h);
     // Under the number, the level the work's cell runs at, in its look (`levelLook`), as the item's window writes it
-    // before its strip; a dash, muted, where the engine gives none.
+    // before its strip; a dash where the engine gives none. What the window writes muted is a lighter grey here
+    // ([`QUIET`]), as the card's fill takes from the contrast.
     const look = w.level === null ? null : levelLook(w.level, w.raise);
-    const colour = look === null ? PALETTE.muted : token(look.colour, PALETTE.ink);
+    const colour = look === null || look.colour === '--muted' ? quiet() : token(look.colour, PALETTE.ink);
     const strong = look?.strong ?? false;
     const level = new BitmapText({
       text: w.level === null ? NO_LEVEL.shown : levelWords(w.level, w.raise),
