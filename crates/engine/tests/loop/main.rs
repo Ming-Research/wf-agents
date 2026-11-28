@@ -27,6 +27,7 @@ mod room;
 mod sessions;
 mod stalling;
 mod studying;
+mod talking;
 mod times;
 mod words;
 

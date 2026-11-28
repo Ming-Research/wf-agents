@@ -17,7 +17,7 @@ use crate::handed_in;
 use crate::spoken;
 use work::{
     Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, Session,
-    ShortOfTime, Time, Timed, Work,
+    ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -318,6 +318,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Followed { .. }
         | Event::Unfollowed { .. }
         | Event::Cleared { .. }
+        | Event::Talked { .. }
         | Event::Resumed
         | Event::Done { .. }
         | Event::Ran { .. }
@@ -677,6 +678,34 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             if work.records.clears.iter().all(|c| c.upto < upto) {
                 let at = work.tick();
                 work.records.clears.push(Cleared { at, upto });
+            }
+        }
+        Event::Talked { who, after, text } => {
+            if text.trim().is_empty() {
+                return Err(Refused::SaysNothing);
+            }
+            let latest = work::talk::latest(work);
+            if after > latest {
+                return Err(Refused::ReadTooFar { after, latest });
+            }
+            let at = work.tick();
+            work.talked.push(Talked {
+                at,
+                n: latest + 1,
+                who,
+                after,
+                text,
+            });
+            // The owner's words follow the item where it is not followed, from this follow on: what the architect
+            // answers after them is new to the owner. One followed already keeps the follow that stands.
+            if who == work::talk::Who::Owner && !work.records.followed() {
+                let at = work.tick();
+                work.records.follows.push(Follow {
+                    at,
+                    followed: true,
+                    cause: FollowCause::Talked,
+                    baseline: Some(at),
+                });
             }
         }
         Event::Resumed => {

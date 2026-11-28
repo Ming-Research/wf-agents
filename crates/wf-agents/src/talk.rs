@@ -111,8 +111,8 @@ pub enum Asked {
         limit: usize,
         showing: Showing,
     },
-    /// The items that have a talk between the owner and the architect, unanswered first, from this number of the list,
-    /// at most this many.
+    /// The items the owner follows that have a talk between the owner and the architect, unanswered first, from this
+    /// number of the list, at most this many.
     Talks {
         from: Option<usize>,
         limit: usize,
@@ -895,13 +895,14 @@ fn messages_of(count: u64) -> String {
     }
 }
 
-/// The items that have a talk, one line each, in the order the engine gives them, from this place of the list, the first
-/// being one, at most `limit` of them; and how many more there are, with the command that gives them.
+/// The items the owner follows that have a talk, one line each, in the order the engine gives them, from this place of
+/// the list, the first being one, at most `limit` of them; and how many more there are, with the command that gives
+/// them.
 fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Option<&str>, now: u64) -> String {
     if page.talks.is_empty() {
         return match project {
-            Some(project) => format!("No item of {project} has a talk."),
-            None => "No item has a talk.".to_string(),
+            Some(project) => format!("No item of {project} that the owner follows has a talk."),
+            None => "No item that the owner follows has a talk.".to_string(),
         };
     }
     let first = from.unwrap_or(1).max(1);
@@ -1343,6 +1344,7 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
         lines.push(match region {
             Region::Section { block } => format!("  section {block}"),
             Region::Reply { block, at } => format!("  reply in {block}, written at place {at}"),
+            Region::Talk { n } => format!("  message {n} of the architect in the item's talk"),
         });
     }
     if areas > NEWS_SHOWN {
@@ -5076,6 +5078,15 @@ mod tests {
             shown.contains("\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  reply in plan_words, written at place 14\n"),
             "{shown}"
         );
+        // A message of the architect in the item's talk is named by its number there.
+        page.summary.news.push(Region::Talk { n: 3 });
+        let shown = show(&page, 0);
+        assert!(
+            shown.contains(
+                "\n  reply in plan_words, written at place 14\n  message 3 of the architect in the item's talk\n"
+            ),
+            "{shown}"
+        );
         page.summary.news = (0..NEWS_SHOWN + 7)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
@@ -6184,7 +6195,7 @@ mod tests {
         assert!(!rest.contains("And "), "{rest}");
         assert_eq!(
             talks_said(&TalksPage { talks: Vec::new() }, None, 20, Some("other"), 0),
-            "No item of other has a talk."
+            "No item of other that the owner follows has a talk."
         );
         assert_eq!(
             talks_said(&page, Some(4), 20, None, 0),

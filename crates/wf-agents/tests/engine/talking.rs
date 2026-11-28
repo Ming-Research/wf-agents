@@ -66,7 +66,7 @@ fn talk_lines(said: &str) -> Vec<&str> {
 fn what_the_owner_says_is_found_read_waited_for_and_answered_through_the_architects_commands() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    assert_eq!(engine.says(&["talks"]), "No item has a talk.\n");
+    assert_eq!(engine.says(&["talks"]), "No item that the owner follows has a talk.\n");
     add(&engine, "Greet the user");
     let said = engine.says(&["wait", "--for", "0"]);
     assert!(talk_lines(&said).is_empty(), "{said}");
@@ -151,7 +151,7 @@ fn the_commands_refuse_a_message_that_cannot_be_kept_and_say_why() {
     assert!(words.contains("cannot be used with"), "{words}");
     let words = engine.refuses(&["talk", "9"]);
     assert!(words.contains("There is no item #9."), "{words}");
-    assert_eq!(engine.says(&["talks"]), "No item has a talk.\n");
+    assert_eq!(engine.says(&["talks"]), "No item that the owner follows has a talk.\n");
     assert_eq!(
         engine.says(&["talk", "1"]),
         "Item #1 \"Greet the user\" of script: no one has said anything in its talk yet.\n"
@@ -227,4 +227,44 @@ fn the_list_and_a_talk_are_cut_at_their_limits_and_say_how_to_get_the_rest() {
     assert_eq!(talk.matches("Message ").count(), 2, "{talk}");
     let from = engine.says(&["talk", "1", "--from", "5", "--limit", "2"]);
     assert!(from.contains("Message 5,") && from.contains("Message 6,"), "{from}");
+}
+
+// Reference: #556 as the owner settled it, taken through the running programs: `talks` lists only the items the owner
+// follows; the owner's word in an item's talk follows it; the architect's message in a followed item is new in it, as
+// `show` says, until `clear` clears it. What it shows that the tests of the routes and the driver do not is that the
+// program's own commands read the one definition of what is new, the talk's messages among it. Fails where `talks` gives
+// an item not followed, where the owner's word does not bring it back into the list, or where `show` does not name the
+// architect's message as new or still names it after the clear.
+#[test]
+fn the_list_holds_only_followed_items_and_the_architects_message_is_new_until_cleared() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    add(&engine, "Greet the user");
+    add(&engine, "Say goodbye");
+    engine.says(&["unfollow", "2", "--why", "Not mine to watch."]);
+    engine.says(&[
+        "talk-say",
+        "2",
+        "--after",
+        "0",
+        "--text",
+        "A question about the second.",
+    ]);
+    assert_eq!(engine.says(&["talks"]), "No item that the owner follows has a talk.\n");
+    // The owner answers in the second item's talk: it is followed again, and listed.
+    assert_eq!(owner_says(&engine, 2, 1, "An answer.").0, 200);
+    let listed = engine.says(&["talks"]);
+    assert!(listed.starts_with("1. Item #2 \"Say goodbye\""), "{listed}");
+    assert!(!listed.contains("Item #1 "), "{listed}");
+    // The architect answers in the first, which `add` followed: the answer is new there until it is cleared.
+    assert_eq!(owner_says(&engine, 1, 0, "A question.").0, 200);
+    engine.says(&["talk-say", "1", "--after", "1", "--text", "An answer."]);
+    let shown = engine.says(&["show", "1"]);
+    assert!(
+        shown.contains("\n  message 2 of the architect in the item's talk\n"),
+        "{shown}"
+    );
+    engine.says(&["clear", "1"]);
+    let shown = engine.says(&["show", "1"]);
+    assert!(shown.contains("\nFollowed: yes, and nothing is new.\n"), "{shown}");
 }

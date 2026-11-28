@@ -1,46 +1,74 @@
 //! The talk between the owner and the architect at its edges: what the table itself refuses, a file of another version of
-//! the schema, what is unanswered against a model that shares no code with the store, and messages said while the
-//! engine's own connection writes.
+//! the schema, what is unanswered against a model that shares no code with the store, the talks read while the engine's
+//! own connection writes, and a file of the version before messages had places, migrated.
 
 use store::{Fault, ItemNumber, Talks, Unanswered, Who};
 
 use super::*;
 
-/// Says this to the item's talk, which must be kept; the message's number.
-fn said(talks: &Talks, item: u64, who: Who, after: u64, text: &str, at: u64) -> u64 {
-    talks
-        .say(ItemNumber(item), who, after, text, Time(at))
-        .expect("the talk is written")
-        .expect("the message is kept")
+/// Says this to the talk of the item, whose work has its number, as the engine's loop says it, at this time; the message
+/// must be kept, and its number is given.
+fn said(store: &mut Store, flow: &Compiled, item: u64, who: Who, after: u64, text: &str, at: u64) -> u64 {
+    let number = WorkNumber(item);
+    let mut work = store.load(number).expect("the work loads");
+    let event = Event::Talked {
+        who,
+        after,
+        text: text.to_string(),
+    };
+    handle(flow, &mut work, Time(at), event).expect("the message is taken");
+    store.save(number, &work).expect("the message is kept");
+    work.talked.last().expect("a message").n
+}
+
+/// The owner or the architect says this in the talk, as having read it up to this message.
+fn talk(who: Who, after: u64, text: &str) -> Event {
+    Event::Talked {
+        who,
+        after,
+        text: text.to_string(),
+    }
 }
 
 // Reference: the table's definition in db/schema.sql, which is the specification of what a file may hold: a message is
-// of the owner or the architect and of no one else, a number is used once in an item, and a message is of an item that
-// there is. Fails where the file takes a message of another side, a repeated number, or a message of an item there is
-// none of (with foreign keys on, as the store's connections have them).
+// of the owner or the architect and of no one else, a number is used once in an item, a place in the order of its item's
+// work once, a message has a place, and it is of an item that there is. Fails where the file takes a message of another
+// side, a repeated number or place, one with no place, or a message of an item there is none of (with foreign keys on,
+// as the store's connections have them).
 #[test]
-fn the_table_of_the_talk_refuses_a_side_that_is_neither_a_repeated_number_and_an_item_there_is_none_of() {
+fn the_table_of_the_talk_refuses_a_side_that_is_neither_a_repeated_number_or_place_and_an_item_there_is_none_of() {
     let db = Db::new();
     let mut store = db.open();
     first_work(&mut store);
     drop(store);
     let file = Connection::open(&db.path).expect("the file opens");
     file.pragma_update(None, "foreign_keys", "ON").expect("foreign keys on");
-    let insert = |item: i64, n: i64, who: &str| {
+    let insert = |item: i64, n: i64, who: &str, place: Option<i64>| {
         file.execute(
-            "INSERT INTO item_talk (item, n, at, who, after, text) VALUES (?1, ?2, 1, ?3, 0, 'x')",
-            rusqlite::params![item, n, who],
+            "INSERT INTO item_talk (item, n, at, who, after, text, place) VALUES (?1, ?2, 1, ?3, 0, 'x', ?4)",
+            rusqlite::params![item, n, who, place],
         )
     };
-    assert_eq!(insert(1, 1, "Owner"), Ok(1));
-    assert!(insert(1, 2, "Someone").is_err(), "a side that is neither was kept");
-    assert!(insert(1, 2, "owner").is_err(), "the side was taken in another case");
-    assert!(insert(1, 1, "Architect").is_err(), "a number was used twice");
+    assert_eq!(insert(1, 1, "Owner", Some(1)), Ok(1));
     assert!(
-        insert(9, 1, "Owner").is_err(),
+        insert(1, 2, "Someone", Some(2)).is_err(),
+        "a side that is neither was kept"
+    );
+    assert!(
+        insert(1, 2, "owner", Some(2)).is_err(),
+        "the side was taken in another case"
+    );
+    assert!(insert(1, 1, "Architect", Some(2)).is_err(), "a number was used twice");
+    assert!(insert(1, 2, "Architect", Some(1)).is_err(), "a place was used twice");
+    assert!(
+        insert(1, 2, "Architect", None).is_err(),
+        "a message with no place was kept"
+    );
+    assert!(
+        insert(9, 1, "Owner", Some(1)).is_err(),
         "a message of an item there is none of was kept"
     );
-    assert_eq!(insert(1, 2, "Architect"), Ok(1));
+    assert_eq!(insert(1, 2, "Architect", Some(2)), Ok(1));
 }
 
 // Reference: decision migrations-are-named-by-their-minute and the store's own rule that a file not at this version of the
@@ -89,6 +117,7 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
             .expect("the item is added");
     }
     let talks = Talks::open(&db.path).expect("the talks open");
+    let flow = judged();
     // What each item's talk holds: who said each message and how far it had read.
     let mut model: [Vec<(Who, u64)>; 3] = Default::default();
     let mut times: [Vec<u64>; 3] = Default::default();
@@ -102,7 +131,8 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
         };
         let after = next(&mut random) % (model[item].len() as u64 + 1);
         let n = said(
-            &talks,
+            &mut store,
+            &flow,
             item as u64 + 1,
             who,
             after,
@@ -154,18 +184,20 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
 }
 
 // Reference: decision tables-only-added-to and the engine's single writer: the engine writes through its own connection
-// while the talks write through theirs, and neither is refused for the other's lock (SQLite's own meaning of a busy
-// database: a writer waits for the lock rather than failing). Items are added through the store, as the engine adds
-// them, while messages are said at once; every one of both is kept. Fails where a write of either is refused as busy.
+// while the talks are read through theirs, and a read is not refused for the writer's lock (SQLite's own meaning of a
+// write-ahead log: a reader reads what was last committed while a writer writes). Items are added and messages kept
+// through the store, as the engine adds and keeps them, while the talks are read again and again; every read gives an
+// answer, and every item and message is kept. Fails where a read is refused as busy, or a write for the reads.
 #[test]
-fn messages_said_while_the_store_adds_items_are_all_kept_and_so_are_the_items() {
+fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
     let db = Db::new();
     let mut store = db.open();
     first_work(&mut store);
     let talks = Talks::open(&db.path).expect("the talks open");
+    let flow = judged();
     let start = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
-        let adding = scope.spawn(|| {
+        let writing = scope.spawn(|| {
             start.wait();
             for n in 0..20u64 {
                 store
@@ -175,28 +207,85 @@ fn messages_said_while_the_store_adds_items_are_all_kept_and_so_are_the_items() 
                         Time(START + 10 + n),
                         &Work::default(),
                     )
-                    .expect("an item is added while messages are said");
-            }
-        });
-        let saying = scope.spawn(|| {
-            start.wait();
-            for n in 0..40u64 {
+                    .expect("an item is added while the talks are read");
                 let who = if n.is_multiple_of(2) {
                     Who::Owner
                 } else {
                     Who::Architect
                 };
-                said(&talks, 1, who, 0, &format!("{n}"), 10 + n);
+                said(&mut store, &flow, 1, who, 0, &format!("{n}"), START + 10 + n);
             }
         });
-        adding.join().expect("the items are added");
-        saying.join().expect("the messages are said");
+        let reading = scope.spawn(|| {
+            start.wait();
+            for _ in 0..40 {
+                talks.standing().expect("the talks are read while the store writes");
+                talks.listed().expect("the talks are listed while the store writes");
+            }
+        });
+        writing.join().expect("the items and messages are kept");
+        reading.join().expect("the talks are read");
     });
     let whole = talks.whole(ItemNumber(1)).expect("read").expect("the item is there");
-    assert_eq!(whole.messages.len(), 40);
+    assert_eq!(whole.messages.len(), 20);
     assert_eq!(talks.listed().expect("listed").len(), 1);
     assert!(
         talks.whole(ItemNumber(21)).expect("read").is_some(),
-        "an item added while messages were said is not there"
+        "an item added while the talks were read is not there"
     );
+}
+
+// Reference: migration 42 as its file and its step say (db/migrations/202611281510-place-each-message-of-a-talk-in-the-
+// order-of-its-items-work.sql and `tables::place_the_talks_messages`): each message of a file of version 41 is carried
+// across with its number, its time, its text and who said it as they were, placed after the latest entry of its item's
+// work, one after another in the order of the numbers; the follows are carried whole, and the migrated file holds what a
+// new one does. Fails where a message is lost or changed, is placed among the work's entries or out of the order of
+// its number, or where a follow is lost.
+#[test]
+fn a_file_of_version_41_is_migrated_with_each_message_placed_after_its_works_latest_entry() {
+    // The first work's messages are its last entries, so that placed after the rest they stand where they stood.
+    let mut first = Driver::new();
+    history(&mut first);
+    first.on(talk(Who::Owner, 0, "为什么取消了？"));
+    first.on(talk(Who::Architect, 1, "Joined into another."));
+    // The second's message stands before a pause, so that it is placed after the pause.
+    let mut second = Driver::new();
+    second.on(Event::Followed {
+        added: false,
+        why: None,
+    });
+    second.on(talk(Who::Architect, 0, "A question."));
+    second.on(Event::Paused {
+        by: Pauser::Owner,
+        why: None,
+        waits_for: Vec::new(),
+    });
+    let (old, new) = super::opening::kept_in_flows(41, &[&first.work, &second.work], &[]);
+    let store = old.open();
+    assert_eq!(super::opening::versions(&old.path), [store::SCHEMA_VERSION]);
+    assert_eq!(
+        super::opening::columns(&old.path),
+        super::opening::columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    assert_eq!(store.load(WorkNumber(1)), Ok(first.work.clone()));
+    let pause = second.work.records.pauses.last().expect("the pause").at;
+    let mut placed = second.work.clone();
+    placed.talked[0].at = Seq(pause.0 + 1);
+    assert_eq!(store.load(WorkNumber(2)), Ok(placed));
+    let talks = Talks::open(&old.path).expect("the talks open");
+    let whole = talks.whole(ItemNumber(1)).expect("read").expect("the item is there");
+    let said: Vec<(u64, Who, &str)> = (whole.messages.iter()).map(|m| (m.n, m.who, m.text.as_str())).collect();
+    assert_eq!(
+        said,
+        [
+            (1, Who::Owner, "为什么取消了？"),
+            (2, Who::Architect, "Joined into another.")
+        ]
+    );
+    let times: Vec<Time> = whole.messages.iter().map(|m| m.at).collect();
+    let kept: Vec<Time> = (first.work.talked.iter())
+        .map(|t| first.work.time_of(t.at).expect("a time"))
+        .collect();
+    assert_eq!(times, kept, "a message's time was changed");
 }

@@ -260,8 +260,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             about
         });
         let (levels_of_observations, projects_of_observations) = (levels.clone(), projects.clone());
-        // The talks between the owner and the architect are kept in the store's file, which the loop has opened: what
-        // stands of them is read once, here, and made anew by each message.
+        // The talks between the owner and the architect are kept in the store's file, which the loop has opened, each
+        // message with its item's work: they are read from the file through connections of their own.
         let talks = match web::talks::Talks::open(data.join(store::FILE)) {
             Ok(talks) => talks,
             Err(fault) => {
