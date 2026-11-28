@@ -207,6 +207,53 @@ describe('the rows of a history', () => {
     expect(partsText(silent[1].did)).toBe('the engine paused: it gave no reason.');
   });
 
+  it('draws the end of an item as merged outside the engine as a line between the runs, as a cancel is, with its reason and no pull request', () => {
+    const steps = (why: string | null): Step[] => [
+      wrote('request', 1, OWNER),
+      run(1, 'plan', 2, [{ kind: 'noRecord' }], [{ block: 'request', version: 1 }]),
+      { kind: 'mergedOutside', at: 6, time: 6000, why },
+    ];
+    const rowsOf = (why: string | null) =>
+      placeSteps({
+        steps: steps(why),
+        outline: OUTLINE,
+        blocks: blocksOf({ request: [[1, OWNER]] }),
+        summary: summary({ kind: 'merged' }),
+      });
+    expect(rowsOf('Done in a session').map(drawn)[1]).toEqual({
+      names: [],
+      divider: 'merged outside',
+      run: null,
+      from: null,
+      did: 'merged outside the engine: Done in a session',
+    });
+    expect(rowsOf(null).map(drawn)[1].did).toBe('merged outside the engine');
+    // The pull request is shown once, in the window's work line, and the item's number mark `#` is not written here.
+    expect(rowsOf('Done in a session').map(drawn)[1].did).not.toContain('#');
+  });
+
+  it('keeps the end of an item as merged outside the engine where its work never ran, which a pause before it is no row of', () => {
+    const rows = placeSteps({
+      steps: [
+        wrote('request', 1, OWNER),
+        { kind: 'paused', at: 2, time: 2000, by: 'owner', why: null },
+        { kind: 'mergedOutside', at: 3, time: 3000, why: 'Done in a session' },
+      ],
+      outline: OUTLINE,
+      blocks: blocksOf({ request: [[1, OWNER]] }),
+      summary: summary({ kind: 'merged' }),
+    });
+    expect(rows.map(drawn)).toEqual([
+      {
+        names: [],
+        divider: 'merged outside',
+        run: null,
+        from: null,
+        did: 'merged outside the engine: Done in a session',
+      },
+    ]);
+  });
+
   it("names after what woke a run last each other write of the owner's since the cell's run before, an answer by its question, and the results of calls by their tool", () => {
     const review: Writer = { kind: 'run', run: 4, cell: 'review' };
     const tests: CallRow = {
