@@ -1125,7 +1125,7 @@ mod tests {
                     title: format!("item {work}"),
                 },
                 since,
-                now: Now::Merged { time: 9 },
+                now: Now::Merged { time: Some(9) },
             },
             rank: 8,
             came: Time(since),

@@ -619,10 +619,12 @@ pub enum Now {
     /// engine goes on with the work, and the rest of the summary is as worked out.
     Broken { words: String },
     /// It has ended: its last cell, the merge, has a record; at this time, the merge's finish
-    /// ([`decide::ended_at`]).
-    Merged { time: u64 },
-    /// It has ended: its item was cancelled, at this time, the cancel's that stands.
-    Cancelled { time: u64 },
+    /// ([`decide::ended_at`]), none where its records hold no finish, as of a work that ended before the engine kept
+    /// its versions and kept no run.
+    Merged { time: Option<u64> },
+    /// It has ended: its item was cancelled, at this time, the cancel's that stands; none where its records hold no
+    /// cancel.
+    Cancelled { time: Option<u64> },
     /// A round of this run of this cell is under way, since this time; where it is an engine cell's act that runs as
     /// a CI run, the run's link, as the act says as it goes, and the runner its run, or the jobs of it, wait for where
     /// they wait for one.
@@ -2943,9 +2945,10 @@ impl Now {
                 words: service::record_fault_words(fault),
             },
             Decision::Ended(end) => {
-                let place = (decide::ended_at(*end, &work.records))
-                    .ok_or_else(|| Broken(format!("the records hold no entry where the work ended {end:?}")))?;
-                let time = time(work, place)?;
+                let time = match decide::ended_at(*end, &work.records) {
+                    Some(place) => Some(time(work, place)?),
+                    None => None,
+                };
                 match end {
                     End::Merged => Now::Merged { time },
                     End::Cancelled => Now::Cancelled { time },
@@ -4492,7 +4495,7 @@ pub(crate) mod tests {
             "an engine cell's act runs on no level"
         );
         assert_eq!(
-            of(Some("1"), &Now::Merged { time: 9 }),
+            of(Some("1"), &Now::Merged { time: Some(9) }),
             (given("1"), None, None, None),
             "a work that ended stands at no cell"
         );
@@ -5544,7 +5547,10 @@ pub(crate) mod tests {
             panic!("a work the driver gives no turn for was worked out: {worked:?}");
         };
         assert_eq!(Now::or_broken(worked), Now::Broken { words: words.clone() });
-        assert_eq!(Now::or_broken(Ok(Now::Merged { time: 9 })), Now::Merged { time: 9 });
+        assert_eq!(
+            Now::or_broken(Ok(Now::Merged { time: Some(9) })),
+            Now::Merged { time: Some(9) }
+        );
         assert_eq!(Now::Broken { words: words.clone() }.cell(), None);
         let levels = Levels::new(
             [service::Level {
