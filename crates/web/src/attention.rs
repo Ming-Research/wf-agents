@@ -50,7 +50,6 @@ use service::{Changed, Handle};
 use store::WorkNumber;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::watch;
 use tokio::time::Instant;
 use work::Time;
 
@@ -975,9 +974,9 @@ pub(crate) async fn attention(
             );
         }
     };
-    // Listened to before the works and the talks are read, so that nothing that happens between is missed.
+    // Listened to before the works and the talks are read, so that nothing that happens between is missed: a message said
+    // in a talk is an entry of its item's work, so its notice is the work's.
     let mut changes = handle.changes();
-    let mut told = talks.listen();
     loop {
         let standing = match talks.standing().await {
             Ok(standing) => standing,
@@ -1043,7 +1042,7 @@ pub(crate) async fn attention(
             .map(after)
             .fold(until, Instant::min);
         mark = Some(given.mark);
-        match woken(&mut changes, &mut told, wake).await {
+        match woken(&mut changes, wake).await {
             Woken::TimedOut if wake >= until => return Json(attention).into_response(),
             Woken::TimedOut | Woken::Changed => {}
             Woken::Gone => return refused(&service::Refusal::Gone),
@@ -1056,27 +1055,23 @@ pub(crate) async fn attention(
 enum Woken {
     /// The time waited for passed.
     TimedOut,
-    /// Something that the works are read again for happened, or more than the listener keeps, or a message was said in
-    /// a talk.
+    /// Something that the works are read again for happened, a message said in a talk among it, or more than the
+    /// listener keeps.
     Changed,
     /// The engine's loop ended.
     Gone,
 }
 
-/// Waits until `until` for a change the works are read again for, or a message said in a talk. What the rounds under way
-/// have come to is no such change: it comes at every call of every round, and nothing a request is answered with
-/// depends on it, so each such notice would make the engine's loop read every work for nothing.
-async fn woken(changes: &mut broadcast::Receiver<Changed>, told: &mut watch::Receiver<u64>, until: Instant) -> Woken {
+/// Waits until `until` for a change the works are read again for, a message said in a talk among them. What the rounds
+/// under way have come to is no such change: it comes at every call of every round, and nothing a request is answered
+/// with depends on it, so each such notice would make the engine's loop read every work for nothing.
+async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Woken {
     loop {
-        tokio::select! {
-            heard = tokio::time::timeout_at(until, changes.recv()) => match heard {
-                Err(_) => return Woken::TimedOut,
-                Ok(Ok(changed)) if changed.only_going() => {}
-                Ok(Ok(_) | Err(RecvError::Lagged(_))) => return Woken::Changed,
-                Ok(Err(RecvError::Closed)) => return Woken::Gone,
-            },
-            // The one that sends to it is kept by the talks this request holds, so it ends only with them.
-            _ = told.changed() => return Woken::Changed,
+        match tokio::time::timeout_at(until, changes.recv()).await {
+            Err(_) => return Woken::TimedOut,
+            Ok(Ok(changed)) if changed.only_going() => {}
+            Ok(Ok(_) | Err(RecvError::Lagged(_))) => return Woken::Changed,
+            Ok(Err(RecvError::Closed)) => return Woken::Gone,
         }
     }
 }
@@ -1301,11 +1296,10 @@ mod tests {
         let wait = |seconds| Instant::now() + Duration::from_secs(seconds);
 
         let (send, mut changes) = broadcast::channel(16);
-        let (_said, mut told) = watch::channel(0u64);
         for _ in 0..3 {
             send.send(said(true, Vec::new(), false)).unwrap();
         }
-        assert_eq!(woken(&mut changes, &mut told, wait(5)).await, Woken::TimedOut);
+        assert_eq!(woken(&mut changes, wait(5)).await, Woken::TimedOut);
 
         // What comes after the notices of figures still wakes it, whatever it names.
         for (after, what) in [
@@ -1316,27 +1310,10 @@ mod tests {
         ] {
             send.send(said(true, Vec::new(), false)).unwrap();
             send.send(after).unwrap();
-            assert_eq!(
-                woken(&mut changes, &mut told, wait(600)).await,
-                Woken::Changed,
-                "{what}"
-            );
+            assert_eq!(woken(&mut changes, wait(600)).await, Woken::Changed, "{what}");
         }
 
         drop(send);
-        assert_eq!(woken(&mut changes, &mut told, wait(600)).await, Woken::Gone);
-    }
-
-    // A held request is woken by a message said in a talk, and by nothing else that the talks do: it waits out its time
-    // where none is said. Fails where a message wakes no one, or where the wait ends before its time with none said.
-    #[tokio::test(start_paused = true)]
-    async fn a_message_said_in_a_talk_wakes_a_held_request() {
-        let wait = |seconds| Instant::now() + Duration::from_secs(seconds);
-        let (_send, mut changes) = broadcast::channel::<Changed>(16);
-        let (said, mut told) = watch::channel(0u64);
-        assert_eq!(woken(&mut changes, &mut told, wait(5)).await, Woken::TimedOut);
-        said.send_modify(|count| *count += 1);
-        assert_eq!(woken(&mut changes, &mut told, wait(600)).await, Woken::Changed);
-        assert_eq!(woken(&mut changes, &mut told, wait(5)).await, Woken::TimedOut);
+        assert_eq!(woken(&mut changes, wait(600)).await, Woken::Gone);
     }
 }

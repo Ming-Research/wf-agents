@@ -4,6 +4,7 @@
 use decide::{BlockId, FollowCause, Outsider};
 use driver::unread::{self, Region};
 use engine::Event;
+use work::talk::Who as Side;
 
 use super::*;
 
@@ -94,4 +95,51 @@ fn a_follow_a_clear_and_an_unfollow_are_the_same_after_the_driver_opens_again() 
             )
         ]
     );
+}
+
+/// The owner or the architect says this in the work's item's talk, as having read it up to this message.
+fn says(who: Side, after: u64, text: &str) -> Event {
+    Event::Talked {
+        who,
+        after,
+        text: text.to_string(),
+    }
+}
+
+// Reference: #556 as the owner settled it, and principle state-from-records: the owner's word in an item's talk follows
+// the item, the architect's answer is one area of what is new in it, the owner's clear up to what was seen clears it,
+// and each stays so when the driver opens again on the same store, the messages with their numbers. Fails where the
+// owner's word follows nothing or is new to the owner, where the answer is not new or stays new after the clear, or
+// where a restart changes any of it.
+#[test]
+fn the_owners_word_follows_the_item_and_the_architects_answer_is_new_until_cleared_across_a_restart() {
+    let mut h = H::new();
+    let (_, work) = h.add(new_item("a", &[], "judged"));
+    h.on(work, says(Side::Owner, 0, "Why is it paused?"));
+    let asked = news(&h, work);
+    assert!(asked.followed, "the owner's word followed nothing");
+    assert!(asked.regions.is_empty(), "the owner's own word is new: {asked:?}");
+    h.on(work, says(Side::Architect, 1, "It waits for item 4."));
+    let answered = news(&h, work);
+    assert_eq!(answered.regions, [Region::Talk { n: 2 }]);
+    h.reopen();
+    assert_eq!(news(&h, work), answered, "a restart changed what is new");
+    let kept = h.d().work(work).expect("the work is there");
+    let talk: Vec<(u64, Side, u64, &str)> = (kept.work.talked.iter())
+        .map(|t| (t.n, t.who, t.after, t.text.as_str()))
+        .collect();
+    assert_eq!(
+        talk,
+        [
+            (1, Side::Owner, 0, "Why is it paused?"),
+            (2, Side::Architect, 1, "It waits for item 4.")
+        ]
+    );
+    h.on(work, Event::Cleared { upto: answered.seen });
+    assert!(news(&h, work).regions.is_empty(), "the clear left the answer new");
+    h.reopen();
+    assert!(news(&h, work).regions.is_empty(), "a restart made the answer new again");
+    let kept = h.d().work(work).expect("the work is there");
+    let causes: Vec<FollowCause> = kept.work.records.follows.iter().map(|f| f.cause.clone()).collect();
+    assert_eq!(causes, [FollowCause::Talked]);
 }
