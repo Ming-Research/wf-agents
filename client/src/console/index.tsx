@@ -997,6 +997,8 @@ export function ConsolePage({
             page={shownPage}
             act={source.act}
             loadVersion={source.loadVersion}
+            loadTalk={source.loadTalk}
+            sayInTalk={source.sayInTalk}
             wait={wait}
             goal={selected !== null && goalMock(selected.work !== null, selected.children.length)}
             open={open && active}

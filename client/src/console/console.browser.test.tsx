@@ -29,7 +29,7 @@ import { DEFAULT_ACCENT, pickAccent, PRESETS, tones } from '../accent';
 import { apart, lchOf } from '../colour';
 import { MARKS } from '../marks';
 import { useBarItems } from '../Engine';
-import { NO_LEVEL, STATE, stateSaid } from '../works/words';
+import { NO_LEVEL, STATE, WINDOW_SECTIONS, stateSaid } from '../works/words';
 import type { CellNow, Changed, Items, Now } from '../works-api';
 import { FIXTURES, type Source as PageSource, SourceContext } from '../works/source';
 import { fixtureSource } from './fixtures';
@@ -2380,8 +2380,11 @@ describe('the console page, when a work cannot be read', () => {
     );
     await expect.poll(() => (window as { consoleScene?: SnapScene }).consoleScene?.stats.items ?? 0).toBeGreaterThan(0);
     (window as unknown as { consoleScene: SnapScene }).consoleScene.select(12);
-    // Said in the discussion, where the box to write in would stand.
-    const said = () => container.querySelector('.drawer-body > .cw-fold > .cw-fold-body > p')?.textContent ?? null;
+    // Said in Agents, where the box to write in would stand.
+    const said = () =>
+      [...container.querySelectorAll('.drawer-body > .cw-fold')]
+        .find((f) => f.querySelector('.cw-fold-head')?.textContent?.startsWith(WINDOW_SECTIONS.agents))
+        ?.querySelector(':scope > .cw-fold-body > p')?.textContent ?? null;
     await expect.poll(said).toBe('The page could not read the work: /api/v1/works/12 answered 500');
     fails = false;
     (reopened as (() => void) | null)?.();

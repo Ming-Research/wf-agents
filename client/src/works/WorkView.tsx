@@ -244,6 +244,8 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
                 page={{ page }}
                 act={act}
                 loadVersion={source.loadVersion}
+                loadTalk={source.loadTalk}
+                sayInTalk={source.sayInTalk}
                 open={win.open && active}
                 titleHref={hashOf({ view: 'console', item: item.number })}
                 row={row}

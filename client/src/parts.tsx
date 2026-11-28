@@ -497,18 +497,23 @@ export function RoundLink({ work, run, round }: { work: number; run: number; rou
 /// A section `chosen` is one the owner was brought to, as by a link: it is open whatever was kept, stands in the accent's
 /// soft light and says in these words, on pointing at it, what the light is; it keeps nothing of its being opened.
 /// `section` is the section's element, for the one that scrolls to it.
-export function Fold({ title, count, note, children, chosen, section, isNew = false }: {
+export function Fold({ title, count, note, children, chosen, section, isNew = false, shut = false, onTurn }: {
   title: string;
   count?: number;
   note?: ReactNode;
   children: ReactNode;
   chosen?: string;
   section?: RefObject<HTMLElement | null>;
-  /// Whether what it holds is new to the owner, as the engine says: across the window on the ground of what is new,
-  /// the word New after its name (`NewMark`).
+  /// Whether what it holds is new to the owner, as the engine says: on the ground of what is new, the word New after
+  /// its name (`NewMark`).
   isNew?: boolean;
+  /// Whether it is drawn folded at first though the owner has not folded it, as the item's window folds what holds
+  /// nothing new; a press opens it as any other, and keeps nothing more of it.
+  shut?: boolean;
+  /// Told of each press of its head, with whether the section is now open.
+  onTurn?: (open: boolean) => void;
 }) {
-  const [folded, setFolded] = useState(() => chosen === undefined && foldedNow().includes(title));
+  const [folded, setFolded] = useState(() => chosen === undefined && (shut || foldedNow().includes(title)));
   // A section that becomes the one chosen opens as it is drawn, not in an effect after it: the one that scrolls to it
   // measures the section open.
   const [wasChosen, setWasChosen] = useState(chosen);
@@ -525,6 +530,7 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
     } catch {
       // Kept only where the browser lets it be.
     }
+    onTurn?.(!now);
   };
   return (
     <section

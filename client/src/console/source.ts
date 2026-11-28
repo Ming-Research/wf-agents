@@ -5,7 +5,20 @@
 
 import { type Heard, listenShared } from '../changes';
 import { projectsAsked, usesFixtures } from '../mock-data';
-import { type Act, type VersionPage, type WorkPage, act, loadProjects, loadVersion, loadWork } from '../works-api';
+import {
+  type Act,
+  type NewTalkMessage,
+  type TalkAdded,
+  type TalkPage,
+  type VersionPage,
+  type WorkPage,
+  act,
+  loadProjects,
+  loadTalk,
+  loadVersion,
+  loadWork,
+  sayInTalk,
+} from '../works-api';
 import { INTERFACE, type ItemsFeed } from '../works/source';
 import { fixtureSource } from './fixtures';
 
@@ -19,6 +32,10 @@ export interface Source {
   /// The content of a version of a block of a work, by its number among the block's versions.
   loadVersion: (work: number, block: string, number: number) => Promise<VersionPage>;
   act: (work: number, what: Act) => Promise<unknown>;
+  /// The item's talk between the owner and the architect, whole; and what is said in it, which answers with the number
+  /// it was given there.
+  loadTalk: (item: number) => Promise<TalkPage>;
+  sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
   /// Calls `on` each time something happened; gives what stops it.
   changes: (on: (heard: Heard) => void) => () => void;
   /// The projects the installation names, those with no item yet among them; none read where it is not given.
@@ -32,6 +49,8 @@ export const interfaceSource: Source = {
   loadWork,
   loadVersion,
   act,
+  loadTalk,
+  sayInTalk,
   changes: listenShared,
   projects: () => loadProjects().then((p) => p.names),
 };

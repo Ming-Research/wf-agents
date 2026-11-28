@@ -1,7 +1,7 @@
 // What the window beside the console shows of an item beyond what the interface gives: its body (a section for each
 // datum its flow's card names, with the choices that wait for the owner where they stand in it), the messages under
-// it, the owner's and the replies, and where the questions put to the owner stand among them. Pure, so that the window
-// draws made-up items as it will draw real ones.
+// it, the owner's and the replies, where the questions put to the owner stand among them, and which sections start
+// folded. Pure, so that the window draws made-up items as it will draw real ones.
 
 import type { Region } from '../works-api';
 import { pointersIn } from './markdown';
@@ -79,6 +79,27 @@ export const sectionIsNew = (news: readonly Region[], title: string): boolean =>
 /// of the entry that wrote it.
 export const replyIsNew = (news: readonly Region[], reply: { block: string; at: number }): boolean =>
   news.some((r) => r.kind === 'reply' && r.block === reply.block && r.at === reply.at);
+
+/// Whether a message of the architect in the item's talk, by its number there, is new to the owner, as the engine's
+/// areas new in the item say.
+export const talkIsNew = (news: readonly Region[], n: number): boolean =>
+  news.some((r) => r.kind === 'talk' && r.n === n);
+
+/// Which sections of the Item tab start folded as the window opens an item, though the owner has not folded them: a
+/// section of the card by its title, the talk with the architect, and the owner's words to the cells with their
+/// answers.
+export type Shut = { section: (title: string) => boolean; talk: boolean; agents: boolean };
+
+/// Where something in the item is new to the owner and nothing in it waits on the owner, each section that holds
+/// nothing new, so that what is new stands near the top; else none, so that no question to answer is folded away.
+export function shutAtFirst(news: readonly Region[], waiting: boolean): Shut {
+  const folds = news.length > 0 && !waiting;
+  return {
+    section: (title) => folds && !sectionIsNew(news, title),
+    talk: folds && !news.some((r) => r.kind === 'talk'),
+    agents: folds && !news.some((r) => r.kind === 'reply'),
+  };
+}
 
 /// A question as a message quotes it to discuss it: its sentence, then each option's label, each on a line.
 export const quoteOf = (c: Choice): string => [c.question, ...c.options.map((o) => o.label)].join('\n');
