@@ -107,8 +107,8 @@ function repliesSource(): { source: Source; acts: [number, Act][] } {
     },
     loadVersion: (_work, block, number) => Promise.resolve({ block, number, content: CONTENT(number) }),
     act: (work, what) => {
-      if (what.kind !== 'clear') return base.act(work, what);
       acts.push([work, what]);
+      if (what.kind !== 'clear') return base.act(work, what);
       for (const v of versionsOf(work)) read.add(`${work}/${v.number}`);
       told(work);
       return Promise.resolve(null);
