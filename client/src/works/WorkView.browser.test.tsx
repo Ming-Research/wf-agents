@@ -3,6 +3,8 @@
 // itself does not move, as it would if the window were scrolled to the round while it was still out of the page's view.
 // The browser is made short, so that the round lies below what the window shows until the window is scrolled to it; and
 // the round is judged against the browser's own view as well as the window's, so that a window left out of the page fails.
+// A work's history where its item was ended as merged outside the engine draws the end as the line between runs that a
+// cancel is drawn as, a row half as high as a run's, with the dashed line across it, which only a browser's layout shows.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -116,5 +118,39 @@ describe("a work's page opened on a round's address", () => {
     }
     expect(window.scrollX).toBe(0);
     expect(window.scrollY).toBe(0);
+  });
+});
+
+describe("a work's history where its item was ended as merged outside the engine", () => {
+  it('draws the end as a line half as high as a run, a dashed line across the cells, saying so at the right', async () => {
+    const page = structuredClone(fixtureWork(41));
+    const last = page.steps[page.steps.length - 1];
+    page.steps.push({ kind: 'mergedOutside', at: last.at + 1, time: last.time + 1000, why: 'Done in a session.' });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    flushSync(() =>
+      root.render(
+        <div className="page">
+          <div className="view">
+            <SourceContext.Provider value={source}>
+              <WorkScreen page={page} onActed={() => undefined} />
+            </SourceContext.Provider>
+          </div>
+        </div>,
+      ),
+    );
+    unmount = () => flushSync(() => root.unmount());
+    await expect.poll(() => host.querySelector('tbody tr.divider-row')).not.toBeNull();
+    const divider = host.querySelector('tbody tr.divider-row') as HTMLElement;
+    const run = host.querySelector('tbody tr.step-row') as HTMLElement;
+    expect(divider.querySelector('.divider-words')?.textContent).toBe('merged outside');
+    // Half the height of a run's row, drawn by the stylesheet, which a line between runs of any kind takes alike.
+    const heights = { line: divider.getBoundingClientRect().height, run: run.getBoundingClientRect().height };
+    expect(heights.line, JSON.stringify(heights)).toBeGreaterThan(0);
+    expect(heights.line, JSON.stringify(heights)).toBeLessThan(heights.run * 0.75);
+    expect(getComputedStyle(divider.querySelector('.divider-line') as HTMLElement).backgroundImage).toContain(
+      'gradient',
+    );
   });
 });
