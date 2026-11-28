@@ -62,8 +62,10 @@ reports (`wf-agents wait`):
   the parts it says, each with what it says of that part, and give the owner the choices it leaves to the owner. The
   pause of that item is over then, as the next event says.
 - **A pause is over**: each item a pause waited for (`--waits-for`) has merged, merged outside the engine or been
-  cancelled, or, being a study, ended. The work is paused still: look at its item, whose title and background may have
-  changed with what merged, and let it on with `wf-agents resume`.
+  cancelled, or, being a study, ended. The work is paused still: read the reason the line gives (`wf-agents show` of
+  the work gives all of it) and look at its item, whose title and background may have changed with what merged. Let it
+  on with `wf-agents resume`, unless its reason, or section 9, says it is built in the session: then it is not let on,
+  and the owner and the architect build it.
 - **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list`
   and `wf-agents show` say when something last happened to a work): find where it is stuck. Where the item is at fault
   (too large, the wrong scope, a wrong dependency), change the item; otherwise tell the owner.

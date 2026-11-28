@@ -378,11 +378,15 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     send::<(), _>(address, Method::POST, &path, Some(&act)).await?;
                 }
                 let after: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
+                let raw = work;
                 let work = work_number(work);
                 match after.summary.now {
                     Now::Cancelled => Ok(format!("Work {work} is cancelled.")),
                     Now::Merged => Err(format!("Work {work} is not cancelled: it has merged.")),
-                    now => Err(format!("Work {work} is not cancelled: it {}", sentence(&self::now(&now)))),
+                    now => Err(format!(
+                        "Work {work} is not cancelled: it {}",
+                        sentence(&self::now(&now, raw))
+                    )),
                 }
             }
             Asked::Wait { since, longest } => {
@@ -1214,7 +1218,7 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
             } else {
                 String::new()
             },
-            self::now(&work.now),
+            self::now(&work.now, work.number),
             last_said(work.last, now)
         ));
     }
@@ -1297,7 +1301,7 @@ fn pull_line(pull: &OpenPull, now: u64) -> String {
             let (work, item) = (work_number(kept.work), item_number(kept.item));
             format!(
                 "{work} of item {item}: {} ({})",
-                self::now(&kept.now),
+                self::now(&kept.now, kept.work),
                 last_said(kept.last, now)
             )
         }
@@ -1410,7 +1414,7 @@ fn show(page: &WorkPage, now: u64) -> String {
             project(page.project.as_deref()),
             summary.flow
         ),
-        format!("Now: {}", sentence(&self::now(&summary.now))),
+        format!("Now: {}", sentence(&self::now(&summary.now, summary.number))),
         format!(
             "Paused: {}.",
             match summary.paused {
@@ -1445,6 +1449,7 @@ fn show(page: &WorkPage, now: u64) -> String {
         format!("Depends on: {}.", dependencies(&page.dependencies.on)),
         format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
     ];
+    lines.extend(whole_pause_reason(&summary.now));
     // What is new to the owner comes before the item's own line, which ends where its history begins.
     lines.extend(news_said(summary));
     lines.push(format!(
@@ -2354,7 +2359,11 @@ fn heed(line: &Line, now: u64) -> String {
         | Line::Broken { of, since, now: is }
         | Line::Stalled { of, since, now: is } => (
             of,
-            format!("for {}, {}", duration(now.saturating_sub(*since)), self::now(is)),
+            format!(
+                "for {}, {}",
+                duration(now.saturating_sub(*since)),
+                self::now(is, of.work)
+            ),
         ),
         Line::Turn {
             since,
@@ -2374,7 +2383,7 @@ fn heed(line: &Line, now: u64) -> String {
                 title = cut_title(&holder.title),
                 work = work_number(holder.work),
                 held = duration(now.saturating_sub(*since)),
-                is = self::now(is),
+                is = self::now(is, holder.work),
                 waiting = waiting.join(", ")
             );
         }
@@ -2388,7 +2397,7 @@ fn heed(line: &Line, now: u64) -> String {
             format!(
                 "has waited for the runner {runner} for {}: {}",
                 duration(now.saturating_sub(*since)),
-                self::now(is)
+                self::now(is, of.work)
             ),
         ),
         Line::Machine {
@@ -2412,7 +2421,7 @@ fn heed(line: &Line, now: u64) -> String {
                 format!(
                     "its measurement has waited for its turn on the machine {machine} for {}, {behind}: {}",
                     duration(now.saturating_sub(*since)),
-                    self::now(is)
+                    self::now(is, of.work)
                 ),
             )
         }
@@ -2435,7 +2444,7 @@ fn heed(line: &Line, now: u64) -> String {
             format!(
                 "the owner paused it {} ago and said no reason: {}",
                 duration(now.saturating_sub(*since)),
-                self::now(is)
+                self::now(is, of.work)
             ),
         ),
         Line::Slots {
@@ -2506,7 +2515,12 @@ fn heed(line: &Line, now: u64) -> String {
                 format!("waits{at} for {items}, {none} ({}), for {waited}", why.join(", ")),
             )
         }
-        Line::PauseOver { of, since, items } => {
+        Line::PauseOver {
+            of,
+            since,
+            items,
+            now: is,
+        } => {
             let has = if items.len() == 1 {
                 "which has"
             } else {
@@ -2516,10 +2530,11 @@ fn heed(line: &Line, now: u64) -> String {
                 of,
                 format!(
                     "its pause waited for {}, {has} merged or been cancelled, {} ago: it is paused still, and only \
-                     `wf-agents resume {}` lets it on",
+                     `wf-agents resume {}` lets it on{}",
                     numbers(items),
                     duration(now.saturating_sub(*since)),
-                    of.work
+                    of.work,
+                    pause_reason(is, of.work)
                 ),
             )
         }
@@ -2538,7 +2553,11 @@ fn heed(line: &Line, now: u64) -> String {
         ),
         Line::Ended { of, since, now: is } => (
             of,
-            format!("{}, {} ago", self::now(is), duration(now.saturating_sub(*since))),
+            format!(
+                "{}, {} ago",
+                self::now(is, of.work),
+                duration(now.saturating_sub(*since))
+            ),
         ),
     };
     let (item, work) = (item_number(of.item), work_number(of.work));
@@ -2729,7 +2748,7 @@ fn run_or_none(run: Option<u64>) -> String {
 }
 
 /// What the work does now, as a clause.
-fn now(now: &Now) -> String {
+fn now(now: &Now, work: u64) -> String {
     match now {
         Now::Fault { words } => format!("it cannot go on, for its records are not those of a work: {words}"),
         Now::Broken { words } => format!("its state cannot be worked out: {words}"),
@@ -2750,7 +2769,7 @@ fn now(now: &Now) -> String {
             waits_for,
             open,
             ..
-        } => owner_paused(at, why.as_deref(), waits_for, open),
+        } => owner_paused(at, why.as_deref(), waits_for, open, work),
         Now::Paused {
             at,
             by: Pauser::Engine,
@@ -2773,9 +2792,53 @@ fn now(now: &Now) -> String {
     }
 }
 
+/// The reason a pause was made for, where it gave one, as the end of a line that says the pause: `: ` and its first
+/// line, and where more of it is left out, that and where the whole is, which is `wf-agents show` of the work.
+fn reason_clause(why: Option<&str>, work: u64) -> String {
+    match why {
+        Some(why) if !why.trim().is_empty() => {
+            let cut = match reason_cut(why) {
+                true => format!(" (cut; the whole is in `wf-agents show {work}`)"),
+                false => String::new(),
+            };
+            format!(": {}{cut}", first_line(why))
+        }
+        _ => String::new(),
+    }
+}
+
+/// The reason of the owner's pause, as the end of the line of a pause that is over.
+fn pause_reason(pause: &Now, work: u64) -> String {
+    match pause {
+        Now::Paused {
+            by: Pauser::Owner,
+            why: Some(why),
+            ..
+        } if !why.trim().is_empty() => format!("; its reason{}", reason_clause(Some(why), work)),
+        _ => String::new(),
+    }
+}
+
+/// The whole reason of the owner's pause, where the line that says the pause leaves some of it out.
+fn whole_pause_reason(pause: &Now) -> Option<String> {
+    match pause {
+        Now::Paused {
+            by: Pauser::Owner,
+            why: Some(why),
+            ..
+        } if reason_cut(why) => Some(format!("Reason for the pause: {}", why.trim())),
+        _ => None,
+    }
+}
+
+/// Whether [`first_line`] leaves out some of a reason: a second line, or the end of a first line over a paragraph.
+fn reason_cut(why: &str) -> bool {
+    first_line(why) != why.trim()
+}
+
 /// The owner's pause, as a clause: where it is, until which items have merged or been cancelled where it waits for
 /// items, or that what it waited for is over, and why where the owner said.
-fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64]) -> String {
+fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64], work: u64) -> String {
     let each = |items: &[u64]| match items {
         [_] => numbers(items),
         _ => format!("each of {}", numbers(items)),
@@ -2788,10 +2851,7 @@ fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64]) ->
             each(waits_for)
         ),
     };
-    match why {
-        Some(why) if !why.trim().is_empty() => format!("paused at {at}{waits}: {}", first_line(why)),
-        _ => format!("paused at {at}{waits}"),
-    }
+    format!("paused at {at}{waits}{}", reason_clause(why, work))
 }
 
 /// What a work waits for, as a clause.
@@ -3866,14 +3926,17 @@ mod tests {
     #[test]
     fn the_owners_pause_is_said_with_its_reason_and_the_items_it_waits_for_until_they_end() {
         let paused = |by, why: Option<&str>, waits_for: &[u64], open: &[u64]| {
-            now(&Now::Paused {
-                at: "plan".to_string(),
-                by,
-                ran: true,
-                why: why.map(str::to_string),
-                waits_for: waits_for.to_vec(),
-                open: open.to_vec(),
-            })
+            now(
+                &Now::Paused {
+                    at: "plan".to_string(),
+                    by,
+                    ran: true,
+                    why: why.map(str::to_string),
+                    waits_for: waits_for.to_vec(),
+                    open: open.to_vec(),
+                },
+                7,
+            )
         };
         let owner = Pauser::Owner;
         assert_eq!(paused(owner, None, &[], &[]), "paused at plan");
@@ -3901,6 +3964,83 @@ mod tests {
             paused(Pauser::Engine, Some("A round failed"), &[], &[]),
             "paused at plan by the engine. A round failed."
         );
+        // A reason cut to its first line says so, and where the whole is, wherever the pause is said.
+        assert_eq!(
+            paused(owner, Some("After the base.\nThen the page."), &[], &[]),
+            "paused at plan: After the base. (cut; the whole is in `wf-agents show 7`)"
+        );
+    }
+
+    /// The owner's pause of a work at its first cell, with this reason.
+    fn paused_for(why: Option<&str>) -> Now {
+        Now::Paused {
+            at: "S1".to_string(),
+            by: Pauser::Owner,
+            ran: false,
+            why: why.map(str::to_string),
+            waits_for: vec![12],
+            open: Vec::new(),
+        }
+    }
+
+    // A pause that is over says the reason it was made for, so that whoever lets the work on reads it first: its first
+    // line, and where more is left out, that and where the whole is; with no reason it says none.
+    #[test]
+    fn a_pause_that_is_over_says_its_reason_and_that_it_was_cut_and_where_the_whole_is() {
+        let said = |why: Option<&str>| {
+            let line = Line::PauseOver {
+                of: web::attention::Of {
+                    work: 5,
+                    item: 40,
+                    title: "Greet".to_string(),
+                },
+                since: 0,
+                items: vec![12],
+                now: paused_for(why),
+            };
+            heed(&line, 3_600_000)
+        };
+        let head = "Item #40 \"Greet\", work W5: its pause waited for #12, which has merged or been cancelled, 1h 00m ago: \
+                    it is paused still, and only `wf-agents resume 5` lets it on";
+        assert_eq!(said(None), format!("{head}."));
+        assert_eq!(said(Some("  ")), format!("{head}."));
+        assert_eq!(
+            said(Some("Built in the session, after #553.")),
+            format!("{head}; its reason: Built in the session, after #553.")
+        );
+        assert_eq!(
+            said(Some("Built in the session.\nThen the page is tuned.")),
+            format!("{head}; its reason: Built in the session. (cut; the whole is in `wf-agents show 5`).")
+        );
+        let long = "x".repeat(PARAGRAPH + 1);
+        assert_eq!(
+            said(Some(&long)),
+            format!(
+                "{head}; its reason: {}… (cut; the whole is in `wf-agents show 5`).",
+                "x".repeat(PARAGRAPH)
+            )
+        );
+    }
+
+    // `show` prints the whole reason of the owner's pause where the line that says the pause leaves some of it out.
+    #[test]
+    fn show_prints_the_whole_reason_of_the_owners_pause_where_the_pause_is_said_cut() {
+        let reason = |why: Option<&str>| {
+            let mut page = work(0, 0, 0, 0, 0);
+            page.summary.now = paused_for(why);
+            show(&page, 0)
+                .lines()
+                .skip_while(|line| !line.starts_with("Reason for the pause:"))
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        assert_eq!(
+            reason(Some("Built in the session.\nThen the page is tuned.")),
+            "Reason for the pause: Built in the session.|Then the page is tuned."
+        );
+        assert_eq!(reason(Some("Built in the session.")), "");
+        assert_eq!(reason(None), "");
     }
 
     // A pause whose items have all ended is a line for the planner, which says whom it waited for, since when, and how to
@@ -3916,6 +4056,7 @@ mod tests {
             },
             since: hour,
             items: vec![12, 14],
+            now: paused_for(None),
         };
         assert_eq!(
             heed(&line, 3 * hour),

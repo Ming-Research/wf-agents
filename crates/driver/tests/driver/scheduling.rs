@@ -5,6 +5,7 @@
 //! owner's pause of everything, kept in the store, holds back what each work's own pause would until it is lifted.
 
 use decide::Holder;
+use driver::{Asked, NewItem};
 use store::Storage;
 
 use super::*;
@@ -422,6 +423,35 @@ fn a_work_let_on_begins_on_what_people_wrote_for_it_as_it_was_added() {
         .expect("the request");
     assert_eq!(kept.records.started[0].basis[&block("request")], Some(request.at));
     assert_eq!(rounds(&h.d().pending()), [(work, "draft".to_string(), 1)]);
+}
+
+// A pause that waited for an item is not lifted by the item's end, which also meets the dependency of the work on it:
+// the work begins nothing, whatever a person writes to it since, until the owner lets it on.
+#[test]
+fn a_work_whose_pause_waited_for_an_item_that_ended_begins_nothing_until_it_is_let_on() {
+    // The base's end sets its own work free, which is no round; what is counted is the rounds the driver has to give.
+    let begun = |h: &H| {
+        (h.d().pending().iter())
+            .filter(|todo| matches!(todo.effect, Effect::Round { .. }))
+            .count()
+    };
+    let mut h = H::with_slots(flows(), 2);
+    let (base, _) = h.add(new_item("base", &[], "short"));
+    let (_, after) = h.add(NewItem {
+        why: Some("Built in the session once the base is in.".to_string()),
+        waits_for: vec![base],
+        ..new_item("after", &[base], "short")
+    });
+    h.changes(vec![(base, Asked::Cancel)]).expect("the base is cancelled");
+    assert_eq!(begun(&h), 0);
+    h.on(after, wrote("request", Outsider::Person, None));
+    assert_eq!(begun(&h), 0);
+    assert!(
+        matches!(h.decision(after), Decision::Paused { .. }),
+        "{:?}",
+        h.decision(after)
+    );
+    assert_eq!(rounds(&h.let_on(after)), [(after, "draft".to_string(), 1)]);
 }
 
 #[test]
