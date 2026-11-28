@@ -1,5 +1,5 @@
 // The replies of the cells that are new to the owner, in a real browser (Chromium), where layout and the page's
-// visibility are the browser's own: m and M walk the items by the replies not cleared and bring one into view of the
+// visibility are the browser's own: m and M walk the items by the areas new in them and bring a reply into view of the
 // item's window; a reply stays new however long it stands in full view of the window, and clearing the item is what
 // reads it, told to the engine as a clear up to the place the page saw.
 
@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { outlineOf } from '../testing';
 import type { Block, Flow } from '../api';
 import type { Act, Changed, Region } from '../works-api';
+import { newCount } from '../works/words';
 import { FLOW, fixtureSource } from './fixtures';
 import { ConsolePage } from './index';
 import type { Source } from './source';
@@ -148,7 +149,7 @@ describe('the replies the owner has not read, in the console', () => {
   /// What scrolls the item's window on the console.
   const pane = () => container.querySelector<HTMLElement>('.cw-inner');
   const replies = () => [...container.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
-  const unread = () => replies().filter((r) => r.hasAttribute('data-unread'));
+  const unread = () => replies().filter((r) => r.hasAttribute('data-new'));
   const strip = () => container.querySelector('.cw-fresh span')?.textContent ?? null;
   /// How far the top of a reply is below the top of the window's pane.
   const below = (el: HTMLElement) => el.getBoundingClientRect().top - (pane()?.getBoundingClientRect().top ?? 0);
@@ -181,7 +182,7 @@ describe('the replies the owner has not read, in the console', () => {
     key('m');
     await expect.poll(inAddress).toBe(1);
     await expect.poll(() => replies().length).toBe(2);
-    await expect.poll(() => strip()).toBe('Changed since you last read it · 2 replies you have not read');
+    await expect.poll(() => strip()).toBe(newCount(2));
     // The first reply is longer than the window, and brought to its top.
     await expect.poll(() => Math.abs(below(unread()[0]))).toBeLessThan(4);
     // m goes on to the second, which is short, and brings it into view; with the window then read on to its end, the end

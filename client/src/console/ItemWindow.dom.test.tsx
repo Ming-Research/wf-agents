@@ -10,8 +10,21 @@ import { levelWords } from '../marks';
 import { outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
 import { cellRunState, pulses } from '../works/state-marks';
-import { NO_LEVEL, REPLY_READ, stateOf, stoppedAt, waitsItsTurn } from '../works/words';
-import type { Act, CellNow, Item, Items, Now, Question, Speaking, Version, VersionPage, Wait, WorkPage } from '../works-api';
+import { NEW_WORD, NO_LEVEL, REPLY_READ, newCount, stateOf, stoppedAt, waitsItsTurn } from '../works/words';
+import type {
+  Act,
+  CellNow,
+  Item,
+  Items,
+  Now,
+  Question,
+  Region,
+  Speaking,
+  Version,
+  VersionPage,
+  Wait,
+  WorkPage,
+} from '../works-api';
 import type { Block, Flow } from '../api';
 import { FLOW, fixtureItems } from './fixtures';
 import { ItemPanel, type PageState } from './ItemWindow';
@@ -1108,9 +1121,9 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
   });
 });
 
-describe('what the owner has not read, in the window', () => {
+describe('what is new to the owner, in the window', () => {
   const run = { kind: 'run', run: 3, cell: 'research' } as const;
-  /// A version of the research's words, as the engine says it: a reply of a run unless told, and whether it is read.
+  /// A version of a block, as the engine says it: a reply of a run in the research's words unless told.
   const said = (at: number, number: number, by: Version['by'], extra: Partial<Version> = {}): Version => ({
     at,
     number,
@@ -1127,71 +1140,119 @@ describe('what the owner has not read, in the window', () => {
   });
   /// The latest place the made-up work has, which the page clears up to.
   const SEEN = 41;
-  const CONTENTS: Record<number, string> = { 1: 'Please check.', 2: 'First reply.', 3: 'Second reply.', 4: 'Third reply.' };
+  const CONTENTS: Record<string, string> = {
+    'research_words/1': 'Please check.',
+    'research_words/2': 'First reply.',
+    'research_words/3': 'Second reply.',
+    'research_words/4': 'Third reply.',
+    'request/1': 'What the owner asked for.',
+    'solution/1': 'How it is done.',
+  };
   const load = (_: number, block: string, number: number): Promise<VersionPage> =>
-    Promise.resolve({ block, number, content: CONTENTS[number] ?? '' });
-  /// The item 12's panel, its work's research words made of these versions, each read as the engine says.
-  const spoken = (versions: Version[], fresh: 'none' | 'new' | 'changed' = 'none'): { item: Item; page: PageState } => {
+    Promise.resolve({ block, number, content: CONTENTS[`${block}/${number}`] ?? '' });
+  /// The research's words: the owner's, then three replies, at the places 9, 12 and 15.
+  const VERSIONS = [said(5, 1, { kind: 'owner' }), said(9, 2, run), said(12, 3, run), said(15, 4, run)];
+  /// The areas the engine says are new: the card's solution, and the last two replies.
+  const NEWS: Region[] = [
+    { kind: 'section', block: 'solution' },
+    { kind: 'reply', block: 'research_words', at: 12 },
+    { kind: 'reply', block: 'research_words', at: 15 },
+  ];
+  /// Item 12, followed as `followed` says, its card the request and the solution, its research's words these versions,
+  /// and what the engine says is new in it these areas.
+  const spoken = (news: Region[], followed = true): { item: Item; page: PageState } => {
     const i = itemOf(12);
-    const base = pageOf(i);
+    const item = { ...i, work: { ...i.work, followed, seen: SEEN, news } };
+    const base = pageOf(item);
+    if (base === null || !('page' in base)) throw new Error('no page');
+    const by = { kind: 'run', run: 1, cell: 'research' } as const;
     return {
-      item: {
-        ...i,
-        // What the engine says is new: some area where the item is not fresh of none, and the place the page saw.
-        work: { ...i.work, followed: true, seen: SEEN, news: fresh === 'none' ? [] : [{ kind: 'section', block: 'plan' }] },
+      item,
+      page: {
+        page: {
+          ...base.page,
+          outline: { ...base.page.outline, card: ['request', 'solution'] },
+          blocks: [
+            { name: 'research_words', versions: VERSIONS },
+            { name: 'request', versions: [said(2, 1, by, { reply: false })] },
+            { name: 'solution', versions: [said(7, 1, by, { reply: false })] },
+          ],
+        },
       },
-      page: base !== null && 'page' in base ? { page: { ...base.page, blocks: [{ name: 'research_words', versions }] } } : base,
     };
   };
-  const VERSIONS = [
-    said(5, 1, { kind: 'owner' }),
-    said(9, 2, run, { read: true }),
-    said(12, 3, run),
-    said(15, 4, run),
-  ];
   type Ask = { way: 1 | -1; begin: boolean; seq: number };
 
-  /// Draws the panel of these versions and gives how to draw it again as another ask of a reply is made.
-  async function panel(
-    sent: Sent,
-    versions = VERSIONS,
-    fresh: 'none' | 'new' | 'changed' = 'none',
-    told: boolean[] = [],
-  ) {
-    const { item, page } = spoken(versions, fresh);
+  /// Draws the panel of item 12 with these areas new, and gives how to draw it again as another area is asked for.
+  async function panel(sent: Sent, news = NEWS, told: boolean[] = [], followed = true, follows: boolean[] = []) {
+    const { item, page } = spoken(news, followed);
     if (root !== undefined) act(() => root?.unmount());
     document.body.innerHTML = '';
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
     const r = root;
-    const render = (reply?: Ask) =>
+    const render = (area?: Ask, shown = item) =>
       act(() =>
         r.render(
           <ItemTitlesProvider items={null}>
             <ItemPanel
-              item={item}
+              item={shown}
               page={page}
               act={answered(sent)}
               loadVersion={load}
-              reply={reply}
-              onReply={(found) => told.push(found)}
+              area={area}
+              onArea={(found) => told.push(found)}
+              onFollow={(on) => follows.push(on)}
             />
           </ItemTitlesProvider>,
         ),
       );
     render();
     await act(async () => undefined);
-    return { el: container, render };
+    return { el: container, render, item };
   }
+  const key = (k: string, init: KeyboardEventInit = {}, on: EventTarget = window) =>
+    act(() => {
+      on.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
+    });
+  /// Each section of the item tab by its name, with whether it stands as new and its head's words.
+  const sections = (el: HTMLElement) =>
+    [...el.querySelectorAll<HTMLElement>('.cw-body .cw-fold')].map((f) => [
+      f.querySelector('.cw-fold-head')?.textContent,
+      f.classList.contains('cw-fold-new'),
+      f.hasAttribute('data-new'),
+    ]);
 
-  it("draws a clock on each reply not read and a tick on one read, each saying so on pointing, and marks the owner's own words by none of the two", async () => {
-    const drawn = await panel([]);
-    const replies = [...drawn.el.querySelectorAll('.cw-message[data-reply]')];
-    expect(replies.map((m) => [m.getAttribute('data-reply'), m.hasAttribute('data-unread')])).toEqual([
-      ['research_words/2', false],
-      ['research_words/3', true],
-      ['research_words/4', true],
+  it('draws each section the engine says is new across the window with the word New by its name, and no other', async () => {
+    const { el } = await panel([]);
+    expect(sections(el)).toEqual([
+      ['request', false, false],
+      ['solution New', true, true],
+    ]);
+    expect(text(el, '.cw-fold-new .new-mark')).toEqual([NEW_WORD]);
+    // Nothing is new where the engine says nothing is: no section stands as new.
+    const none = await panel([], []);
+    expect(sections(none.el)).toEqual([
+      ['request', false, false],
+      ['solution', false, false],
+    ]);
+  });
+
+  it('draws each reply the engine says is new across the window with the word New and a clock, the others with a tick, and the owner\'s words with neither', async () => {
+    const { el } = await panel([]);
+    const replies = [...el.querySelectorAll('.cw-message[data-reply]')];
+    expect(
+      replies.map((m) => [
+        m.getAttribute('data-reply'),
+        m.hasAttribute('data-new'),
+        m.classList.contains('cw-message-new'),
+        m.querySelector('.new-mark')?.textContent ?? null,
+      ]),
+    ).toEqual([
+      ['research_words/2', false, false, null],
+      ['research_words/3', true, true, NEW_WORD],
+      ['research_words/4', true, true, NEW_WORD],
     ]);
     expect(replies.map((m) => m.querySelector('svg')?.getAttribute('aria-label'))).toEqual([
       REPLY_READ.read,
@@ -1199,57 +1260,122 @@ describe('what the owner has not read, in the window', () => {
       REPLY_READ.unread,
     ]);
     expect(replies.map((m) => m.querySelector('svg')?.getAttribute('class'))).toEqual(['cw-taken', 'cw-waiting', 'cw-waiting']);
-    // The owner's words carry the one mark for being taken, not the mark of a reply read.
-    const mine = drawn.el.querySelector('.cw-message-owner') as HTMLElement;
+    const mine = el.querySelector('.cw-message-owner') as HTMLElement;
     expect(mine.hasAttribute('data-reply')).toBe(false);
+    expect(mine.hasAttribute('data-new')).toBe(false);
     expect(mine.querySelector('svg')?.getAttribute('aria-label')).toContain('Not taken yet');
   });
 
-  it('says on a strip over the body how many replies are not read, and that the item is new where it is, with Mark as read', async () => {
-    const quiet = await panel([], VERSIONS);
-    expect(text(quiet.el, '.cw-fresh span')).toEqual(['2 replies you have not read']);
-    const read = [said(5, 1, { kind: 'owner' }), said(9, 2, run, { read: true })];
-    const none = await panel([], read);
+  it('says on a strip over the body how many areas are new, as many as the engine names and the card counts, with Mark as read, and none where none is', async () => {
+    const { el } = await panel([]);
+    expect(text(el, '.cw-fresh span')).toEqual([newCount(NEWS.length)]);
+    expect(el.querySelectorAll('[data-new]')).toHaveLength(NEWS.length);
+    const one = await panel([], [NEWS[1]]);
+    expect(text(one.el, '.cw-fresh span')).toEqual([newCount(1)]);
+    const none = await panel([], []);
     expect(none.el.querySelector('.cw-fresh')).toBeNull();
-    // The engine says only that some area is new: the strip says the item changed, not whether it is new as a whole.
-    const fresh = await panel([], read, 'new');
-    expect(text(fresh.el, '.cw-fresh span')).toEqual(['Changed since you last read it']);
-    const both = await panel([], VERSIONS, 'changed');
-    expect(text(both.el, '.cw-fresh span')).toEqual(['Changed since you last read it · 2 replies you have not read']);
   });
 
-  it('tells the engine to clear the item up to the place the page saw when the owner marks it read, and shows its replies read and the strip gone at once', async () => {
+  it('tells the engine to clear the item up to the place the page saw when the owner marks it read, and draws nothing new at once, until the item read again stands past that place', async () => {
     const sent: Sent = [];
-    const { el } = await panel(sent);
+    const { el, render, item } = await panel(sent);
     await act(async () => button(el, 'Mark as read').click());
     expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
     expect(el.querySelector('.cw-fresh')).toBeNull();
-    expect(el.querySelectorAll('.cw-message[data-unread]')).toHaveLength(0);
+    expect(el.querySelectorAll('[data-new]')).toHaveLength(0);
     expect(
       [...el.querySelectorAll('.cw-message[data-reply] svg')].map((m) => m.getAttribute('aria-label')),
     ).toEqual([REPLY_READ.read, REPLY_READ.read, REPLY_READ.read]);
+    // The item read again before the clear was kept still says what was new: nothing is drawn new.
+    render(undefined, item);
+    expect(el.querySelectorAll('[data-new]')).toHaveLength(0);
+    // Read once the clear was kept, the item stands past the place cleared, and what is new after it is drawn new again.
+    render(undefined, { ...item, work: { ...item.work, seen: SEEN + 2, news: [NEWS[2]] } });
+    expect([...el.querySelectorAll('[data-new]')].map((m) => m.getAttribute('data-reply'))).toEqual(['research_words/4']);
   });
 
-  it("brings the first reply not read into view where it is asked, then the next after it, and says it has none after the last", async () => {
+  it('clears the item with r, but not while a box has the keys nor with Ctrl, Alt or Meta held', async () => {
+    const sent: Sent = [];
+    const { el } = await panel(sent);
+    key('r', { ctrlKey: true });
+    key('r', { metaKey: true });
+    key('r', { altKey: true });
+    const box = el.querySelector('textarea') as HTMLTextAreaElement;
+    key('r', {}, box);
+    expect(sent).toEqual([]);
+    key('r');
+    expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+  });
+
+  it('follows the item with f, and stops following it with f again, telling the console at once, but not while a box has the keys nor with Ctrl, Alt or Meta held', async () => {
+    const sent: Sent = [];
+    const follows: boolean[] = [];
+    const { el } = await panel(sent, [], [], false, follows);
+    key('f', { ctrlKey: true });
+    key('f', { metaKey: true });
+    key('f', { altKey: true });
+    key('f', {}, el.querySelector('textarea') as HTMLTextAreaElement);
+    expect([sent, follows]).toEqual([[], []]);
+    key('f');
+    await act(async () => undefined);
+    // The item read again still says it is not followed: the window goes by what the owner asked, and f lets it go.
+    key('f');
+    await act(async () => undefined);
+    expect(sent).toEqual([
+      [12, { kind: 'follow' }],
+      [12, { kind: 'unfollow' }],
+    ]);
+    expect(follows).toEqual([true, false]);
+  });
+
+  it('stops following an item followed with f, and takes back what it told the console where the engine refuses it, saying why', async () => {
+    const sent: Sent = [];
+    const follows: boolean[] = [];
+    const { item, page } = spoken([], true);
+    const refuse = (work: number, what: Act) => {
+      sent.push([work, what]);
+      return Promise.reject(new Error('The engine could not keep it'));
+    };
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    act(() =>
+      r.render(
+        <ItemTitlesProvider items={null}>
+          <ItemPanel item={item} page={page} act={refuse} loadVersion={load} onFollow={(on) => follows.push(on)} />
+        </ItemTitlesProvider>,
+      ),
+    );
+    await act(async () => undefined);
+    key('f');
+    await act(async () => undefined);
+    expect(sent).toEqual([[12, { kind: 'unfollow' }]]);
+    expect(follows).toEqual([false, true]);
+    expect(text(container, '.failed')).toContain('The engine could not keep it');
+  });
+
+  it("brings the first area new into view where it is asked, the section before the replies, then the next after it, and says it has none after the last", async () => {
     const scrolled: string[] = [];
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-      scrolled.push(this.getAttribute('data-reply') ?? '');
+      scrolled.push(this.getAttribute('data-reply') ?? this.querySelector('.cw-fold-head')?.textContent ?? '');
     });
     const told: boolean[] = [];
-    const { render } = await panel([], VERSIONS, 'none', told);
+    const { render } = await panel([], NEWS, told);
     render({ way: 1, begin: true, seq: 1 });
-    expect(scrolled).toEqual(['research_words/3']);
+    expect(scrolled).toEqual(['solution New']);
     render({ way: 1, begin: false, seq: 2 });
-    expect(scrolled).toEqual(['research_words/3', 'research_words/4']);
     render({ way: 1, begin: false, seq: 3 });
-    expect(scrolled).toHaveLength(2);
-    expect(told).toEqual([true, true, false]);
-    // Backwards, from the last: the last reply not read, then the one before it.
-    render({ way: -1, begin: true, seq: 4 });
-    render({ way: -1, begin: false, seq: 5 });
-    expect(scrolled.slice(2)).toEqual(['research_words/4', 'research_words/3']);
+    expect(scrolled).toEqual(['solution New', 'research_words/3', 'research_words/4']);
+    render({ way: 1, begin: false, seq: 4 });
+    expect(scrolled).toHaveLength(3);
+    expect(told).toEqual([true, true, true, false]);
+    // Backwards, from the last: the last area new, then the one before it.
+    render({ way: -1, begin: true, seq: 5 });
+    render({ way: -1, begin: false, seq: 6 });
+    expect(scrolled.slice(3)).toEqual(['research_words/4', 'research_words/3']);
     // The same ask drawn again goes nowhere.
-    render({ way: -1, begin: false, seq: 5 });
-    expect(scrolled).toHaveLength(4);
+    render({ way: -1, begin: false, seq: 6 });
+    expect(scrolled).toHaveLength(5);
   });
 });

@@ -544,9 +544,15 @@ tr.row.chosen > .block-head {
   text-decoration: line-through;
 }
 
+/* The star of an item the owner follows, in the text's colour, as the console draws it in the light and near it in the
+   dark, where it is white. */
+.legend-star {
+  color: var(--text);
+}
+
 /* A card's tags: how many things its work waits for from the owner, white on red; how many questions the owner may
-   answer ahead, white on orange; how many replies the owner has not read, white on the accent; and framed in grey, the
-   arrow back with how many returns were sent back. */
+   answer ahead, white on orange; how many areas are new to the owner in an item followed, white on the accent; and
+   framed in grey, the arrow back with how many returns were sent back. */
 .legend-for-you {
   background: var(--red);
 }

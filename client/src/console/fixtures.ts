@@ -1,8 +1,8 @@
 // Made-up items for looking at the console with no server behind it (`console.html?fixtures`), and for its tests: some
 // thirty items, each with its one work, depending on each other in four layers, their works in every state a work can
 // be in, on one made-up flow of an engineer's work; most of the project `wf-agents`, two of another, and one, added
-// before items had projects, of none. What the owner does to a work changes it here, and the console is told as the
-// interface's stream of changes would tell it.
+// before items had projects, of none. What the owner does to a work changes it here, following its item, letting it go
+// and clearing what is new in it too, and the console is told as the interface's stream of changes would tell it.
 
 import type { Block, Cell, Flow, Limits, Test } from '../api';
 import type {
@@ -17,6 +17,7 @@ import type {
   Now,
   Pauser,
   Question,
+  Region,
   Spent,
   Summary,
   Wait,
@@ -25,6 +26,7 @@ import type {
 } from '../works-api';
 import { outlineOf } from '../testing';
 import { workName } from '../works/words';
+import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
 
 const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
@@ -857,8 +859,33 @@ export function stateItems(start = Date.now()): Item[] {
     });
     over(root, parts);
   }
+  // What the owner follows, each with a star on its card, as the page is looked at with the mocks, whose made-up body
+  // the areas new name (`MOCK_SECTIONS`, `MOCK_REPLY`): a work under way with a section and a reply new, counted on its
+  // card and drawn new in its window; one merged with a section new and one cancelled, which stand whatever the boxes
+  // tick; and under one item that does not move a followed item that does not either, which keeps `o` from folding it,
+  // beside one with nothing followed under it, which `o` folds.
+  const follow = (n: number, news: Region[] = []): number => {
+    const w = (items.find((i) => i.number === n) as Item).work;
+    Object.assign(w, { followed: true, news, seen: FOLLOWED_SEEN });
+    return n;
+  };
+  const [, , plan] = MOCK_SECTIONS;
+  over('关注的条目', [
+    follow(s('代理这一轮在跑'), [
+      { kind: 'section', block: plan },
+      { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at },
+    ]),
+    follow(s('合并了'), [{ kind: 'section', block: plan }]),
+    follow(s('取消了')),
+    over('下面有关注的条目，都不动', [follow(s('做到一半被你暂停')), s('还没开始')]),
+    over('下面没有关注的条目，都不动', [s('做到一半被你暂停'), s('还没开始')]),
+  ]);
   return items;
 }
+
+/// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
+/// clears them all.
+const FOLLOWED_SEEN = 20;
 
 /// The made-up items, each some item depends on given its main dependent, which the engine's store keeps of real
 /// items: here the first by number of the items that depend on it.
@@ -1038,6 +1065,19 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
         if (!FLOW.blocks.some((b) => b.name === what.block && b.writtenBy.people))
           throw new Error(`People do not write ${what.block}`);
         s.waits = (s.waits ?? []).filter((w) => w.key !== `write-${what.block}`);
+        return;
+      // A follow, a letting go and a clear each take the work's next place, as the engine keeps them; nothing is new in
+      // an item from its follow on, nor in one let go, nor up to a clear, and nothing is written to these after.
+      case 'follow':
+      case 'unfollow':
+        s.followed = what.kind === 'follow';
+        s.news = [];
+        s.seen = (s.seen ?? 0) + 1;
+        return;
+      case 'clear':
+        if (what.upto > (s.seen ?? 0)) throw new Error(`${workName(s.number)} has no place ${what.upto}`);
+        s.news = [];
+        s.seen = (s.seen ?? 0) + 1;
         return;
       default:
         throw new Error(`The made-up items do not take ${what.kind}`);

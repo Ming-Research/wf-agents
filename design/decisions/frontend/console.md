@@ -75,11 +75,16 @@ A done or cancelled item stands under the item that depends on it, by the rule e
 - rejected: the owner proposed drawing an ended item under the item that last stopped depending on it, worked out from the items' changes; the owner rejected it, because once a cancel keeps the dependencies on an item, it would be a second way of placing an item.
 
 ### decision an-item-folds-what-stands-under-it
-A click on an item's funnel folds it and the items under it into a dot past the card, which ends the lit way of a running item in it; it is folded where nothing in it is open, or as the owner chose.
+A click on an item's funnel folds it and the items under it into a dot past the card, which ends the lit way of a running item in it; it folds where nothing in it is open or followed, or as chosen.
 - replaced: The whole tree always drawn, with no way to fold a part of it, was on main; the owner changed it, because the tree grows with every item added, and would keep growing.
 - rejected: an agent proposed folding the done rows by default, showing only their count; the owner rejected it, because he often needs to see the overall progress.
 - rejected: an agent proposed a round knob past the card's edge, with a plus or a minus in it, that the lines ran through; the owner rejected it, because it belonged to neither the grey funnel nor the blue lit way, overlapped them, the blue light above all, and its meaning was unclear.
 - rejected: an agent proposed counts of what is folded as framed grey tags on the folded card; the owner rejected it, because a folded card should carry nothing new, the counts being said on pointing at the funnel or the dot.
+- replaced: Folding an item where nothing in it was open, an item followed in it or not, was on main; the owner changed it, because an item he follows stays shown until he stops following it, done or cancelled.
+
+### decision o-folds-what-neither-moves-nor-holds-a-followed-item
+`o` folds, at every level, each item under which no work is under way and no item the owner follows stands; `O` unfolds every item.
+- replaced: `o` folding each item under which no work was under way, an item followed under it or not, was on main; the owner changed it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
 
 ### decision a-card-has-a-row-for-its-work
 A card has one row, with its number and its title, and a second row only once its work has run a round and while it goes on, with its level, the strip of its cells and the lines it changed.
@@ -93,6 +98,13 @@ Beside the red count of what holds its work, a card counts in orange its work's 
 ### decision a-cards-strip-shows-every-cell
 A card's strip draws every cell of its flow, the marks of the whole tree made smaller by one factor until the longest strip fits, and never larger than on the works page.
 - replaced: Marks at the works page's size, the strip cut where the card's room ended with a count of the cells left out, was on main; the owner changed it, because the engineer flow's last cells were hidden behind the count.
+
+### decision a-followed-item-has-a-star
+A card of an item the owner follows has a glowing five-pointed star at its top left corner, as large on the screen at every size of the tree: white in the dark, in the text's colour in the light.
+- rejected: an agent proposed marking a followed item's number, by a highlight, a small dot before it or a solid white column of numbers; the owner rejected it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
+- rejected: an agent proposed dimming the cards not followed, or a box that shows only the items followed; the owner rejected it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
+- rejected: an agent proposed a bookmark, an outlined capsule, a white dot of a fixed size or a flat star; the owner rejected it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
+- rejected: an agent proposed a bar at the card's side, a frame round it or a viewfinder's corners; the owner rejected it, because what the owner follows is the first thing he looks at on opening the page, so its mark must stand out more than how an item stands.
 
 ### decision a-cancelled-items-title-is-struck-through
 A cancelled item's card draws a line through its title, in the title's own colour, so that it is told from a done one.
@@ -141,9 +153,10 @@ Light reaches in along the top and bottom edges of the card under the pointer fr
 - rejected: the owner proposed streaks and points of light drifting slowly along the card's top and bottom edges; the owner rejected it, because it did not go with the rest of the page.
 
 ### decision the-boxes-choose-the-items-shown
-Three check boxes right of the map, Open, Done and Cancelled, one under another, choose which items every tree shows: only Open at first, and the choice is kept in the browser.
+Three check boxes right of the map, Open, Done and Cancelled, one under another, choose which items every tree shows besides those followed: only Open at first, kept in the browser.
 - replaced: One switch, Open or All, was on main; the owner changed it, because done or cancelled items alone could not be shown with it.
 - replaced: A place under the map was on main; the owner changed it, because the list of the projects took that place.
+- replaced: The boxes hiding an item the owner follows once it was done or cancelled was on main; the owner changed it, because what he follows is the first thing he looks at on opening the page, and it stays until he stops following it.
 
 ### decision an-empty-tree-says-why
 Where the tree of the project shown draws no item, the console says beside the boxes that the project has none, or how many items the boxes hide and which boxes to tick to see them.
@@ -169,10 +182,11 @@ While the search is open the tree is dimmed, as round the item under the pointer
 - replaced: Finding an item only by scrolling the tree was on main; the owner changed it, because once many items were imported he could not find one he looked for.
 
 ### decision the-owner-walks-the-stops-by-keys
-n and N go to the next and previous stop, m and M to the next and previous reply not cleared, round the trees; none goes to the engine's pause; Next, left of Discuss on each stop but the last, does n.
+n and N go to the next and previous stop, m and M to the next and previous new area, round the trees; none goes to the engine's pause; Next, left of Discuss on each stop but the last, does n.
 - replaced: A button Next question on a row of its own under Discuss was on main; the owner changed it, because the two buttons go together on one row, and Next is shorter.
 - replaced: Finding each thing to handle by looking for a card with a count and scrolling its window was on main; the owner changed it, because he works by those counts, and wanted to go from one thing he handles to the next by keys.
 - replaced: Walking by n and N alone, with no key for the replies the owner had not read, was on main; the owner changed it, because the owner could not find a reply an agent had written to the owner's words after leaving the page, and wanted to go from one unread reply to the next by keys.
+- replaced: m and M going only to the replies not cleared was on main; the owner changed it, because what is new in an item is counted by area, a section of its card as much as a reply (decision what-is-new-in-an-item-is-counted-by-area).
 
 ### decision the-map-draws-each-item-and-the-screen
 The map, one size for every project, draws the whole tree in its cards' colours, frames what the screen shows, says how large the tree is drawn, and a press on it moves the screen there.

@@ -724,6 +724,20 @@ textarea:disabled {
   margin-bottom: var(--space-12);
 }
 
+/* A section new to the owner, as the engine says: across the whole window on the accent's tint, out over the body's
+   padding (`.drawer-body`), its head and what it holds where every section's are. */
+.cw-fold-new {
+  margin-inline: calc(-1 * var(--space-16));
+  padding: var(--space-4) var(--space-16);
+  background: var(--accent-tint);
+}
+
+/* What marks an area new to the owner after its name: the word New, bold, in the accent's text. */
+.new-mark {
+  color: var(--accent-text);
+  font-weight: var(--weight-strong);
+}
+
 /* The section the owner was brought to, as by a link to a round: in the soft light a stop chosen stands in
    (`.cw-stop-chosen`), in the accent. */
 .cw-fold-chosen {

@@ -5,10 +5,19 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AGAIN_MS, firstOpening, heldByWork, newlyHeld, openingOf, useNotifications } from './notify';
+import {
+  AGAIN_MS,
+  firstOpening,
+  heldByWork,
+  mergedByWork,
+  newlyDone,
+  newlyHeld,
+  openingOf,
+  useNotifications,
+} from './notify';
 import type { InstallationWait, Item, Items, Now, Wait } from './works-api';
 import { fixtureItems } from './works/fixtures';
-import { waitCount } from './works/words';
+import { STATE, waitCount } from './works/words';
 
 /// The browser's notifications, as a test sees them: each one made, and the leave the page was given.
 class Told {
@@ -252,6 +261,65 @@ describe("the browser's notifications", () => {
     expect(first).toMatch(/^#\/console\/items\/\d+\/waits\//);
     act(() => Told.made[0].onclick?.());
     expect(window.location.hash).toBe(first);
+  });
+
+  it('tell once of an item the owner follows as its work merges, by its item, opening it in the console, and of none not followed, of no cancel and of nothing at the first reading', () => {
+    const now = (n: number, to: Now, followed: boolean): Items => {
+      const items = fixtureItems().items.map((i): Item =>
+        i.number === n ? { ...i, work: { ...i.work, now: to, followed, waits: [] } } : i,
+      );
+      return { items, outage: null };
+    };
+    const going: Now = { kind: 'next', cell: 'implement' };
+    // What has merged at the first reading is old.
+    const draw = drawn(now(142, { kind: 'merged' }, true));
+    expect(Told.made).toEqual([]);
+    draw(now(142, going, true));
+    draw(now(142, { kind: 'merged' }, true));
+    expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag, n.options.renotify])).toEqual([
+      [`${STATE.merged}: #142 Keep the panel's width`, undefined, 'wf-agents-done-142', true],
+    ]);
+    // Read again merged, it is told of no more.
+    draw(now(142, { kind: 'merged' }, true));
+    expect(Told.made).toHaveLength(1);
+    act(() => Told.made[0].onclick?.());
+    expect(window.location.hash).toBe('#/console/items/142');
+    // An item not followed that merges, and one followed that is cancelled, are told of not at all.
+    draw(now(142, going, false));
+    draw(now(142, { kind: 'merged' }, false));
+    draw(now(142, going, true));
+    draw(now(142, { kind: 'cancelled' }, true));
+    expect(Told.made).toHaveLength(1);
+  });
+
+  it('count no item that is done among what is left in the reminder each hour, which counts only what waits', () => {
+    vi.useFakeTimers();
+    const none = (to: Now, followed: boolean): Items => ({
+      items: fixtureItems().items.map((i): Item => ({
+        ...i,
+        work: { ...i.work, waits: [], ...(i.number === 142 ? { now: to, followed } : {}) },
+      })),
+      outage: null,
+    });
+    const draw = drawn(none({ kind: 'next', cell: 'implement' }, true));
+    draw(none({ kind: 'merged' }, true));
+    expect(Told.made).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(AGAIN_MS);
+    });
+    expect(Told.made).toHaveLength(1);
+  });
+
+  it('take an item as done once its work merged since the items were read before, and as no other', () => {
+    const items = fixtureItems().items.map((i): Item => ({ ...i, work: { ...i.work, followed: true } }));
+    expect(newlyDone(null, items)).toEqual([]);
+    const before = mergedByWork(items);
+    expect(newlyDone(before, items)).toEqual([]);
+    const work = (items.find((i) => i.number === 142) as Item).work.number;
+    const merged = items.map((i): Item => (i.number === 142 ? { ...i, work: { ...i.work, now: { kind: 'merged' } } } : i));
+    expect(newlyDone(before, merged).map((i) => i.number)).toEqual([142]);
+    // A work the page did not read before is not taken as having merged since.
+    expect(newlyDone(new Map([...before].filter(([n]) => n !== work)), merged)).toEqual([]);
   });
 
   it('ask the browser for leave once, at the first click on the page', () => {

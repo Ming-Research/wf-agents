@@ -44,8 +44,10 @@
 // frame where it has none. Nothing is drawn while the page or the console's view is hidden.
 //
 // A card's second row draws the level the work's cell runs at, the works page's strip of the work's cells, and the
-// lines the work changed; an ended item's one row, the lines its work changed. What is new to the owner in an item
-// is the engine's word (`Summary.news`, the areas new in it); what the interface
+// lines the work changed; an ended item's one row, the lines its work changed. An item the owner follows has a glowing
+// star at its card's top left corner, over everything and as large on the screen whatever size the tree is drawn at
+// (`FOLLOW_STAR`). What is new to the owner in an item, and whether they follow it, is the engine's word
+// (`Summary.news`, the areas new in it, and `Summary.followed`); what the interface
 // has nothing for yet is read from the console's made-up data (`mock.ts`). The colours are read
 // from the page's tokens, so that the canvas follows light and dark; the canvas follows the size of what holds it,
 // besides the window's; the links dim with the items they join while an item is lit (`DIM_LINKS`); and the way from
@@ -63,7 +65,7 @@ import {
 } from 'pixi.js';
 
 import { accentNow, onAccent, turning } from '../accent';
-import { LINES_LOOKS, levelLook, levelPointed, levelWords } from '../marks';
+import { LINES_LOOKS, levelLook, levelPointed, levelWords, starPoints } from '../marks';
 import { MARK, RUN_STATES, type RunState, cellRunState, pulses } from '../works/state-marks';
 import type { CellNow, CellState } from '../works-api';
 import {
@@ -327,6 +329,12 @@ const EDGE_OUT = 110;
 const EDGE_PIECES = 6;
 const EDGE_TAIL = 0.45;
 const EDGE_HOVER = 0.75;
+/// The star of an item the owner follows, at its card's top left corner, in pixels of the screen whatever size the
+/// tree is drawn at: this far out to its points; and its glow, the star this many times as large, blurred this
+/// strongly.
+export const FOLLOW_STAR = 8;
+const FOLLOW_HALO = 1.5;
+const FOLLOW_HALO_BLUR = 6;
 /// How strong the light round the edges of a card whose own work moves is, in its tone, as a part of a lit way's.
 const TONE_EDGE = 0.8;
 /// How bright the glow in yellow is drawn, as a part of the yellow: where the page is dark, the yellow taken this far
@@ -1342,6 +1350,11 @@ export class SnapScene {
   /// over from one card to the next rather than going out and coming on elsewhere.
   private edgeLight = litLayer();
   private edgesLit = new Map<number, { reach: number; strength: number }>();
+  /// The stars of the items the owner follows, over everything, and their glow ([`FOLLOW_STAR`]); and where each was
+  /// last drawn, by its item's number, for the tests ([`drawnStars`]).
+  private stars = new Graphics();
+  private starGlow = new Graphics({ filters: [softBlur(FOLLOW_HALO_BLUR)] });
+  private starsDrawn = new Map<number, { x: number; y: number; r: number }>();
   /// The light round the edges of each card whose own work moves, in its tone, as the ways are lit: over the cards,
   /// and a lifted card's over the lifted cards, so that a card drawn over another hides that one's light.
   private toneEdges = litLayer();
@@ -1572,6 +1585,8 @@ export class SnapScene {
       this.edgeLight.near,
       this.edgeLight.line,
       this.marks,
+      this.starGlow,
+      this.stars,
     );
     this.app.stage.addChild(this.world, this.edges, this.map);
     // Nothing is blurred until a frame draws something to blur ([`draw`]).
@@ -2465,6 +2480,12 @@ export class SnapScene {
     return this.tagsDrawn.get(id) ?? null;
   }
 
+  /// Where the star of each item the owner follows was drawn, by the item's number, for the tests: its middle and how far
+  /// out its points go, in the tree's own measure, which the tree's size makes pixels of the screen ([`FOLLOW_STAR`]).
+  drawnStars(): Map<number, { x: number; y: number; r: number }> {
+    return new Map(this.starsDrawn);
+  }
+
   /// The number each card of the tree wrote, shadows and deliverables too, in the tree's order, and where its title
   /// begins from the card's left, for the tests.
   drawnNumbers(): { id: number; shadow: boolean; text: string; titleAt: number }[] {
@@ -2985,6 +3006,8 @@ export class SnapScene {
       this.toneEdgesLifted.line,
       this.toneEdgesLifted.near,
       this.toneEdgesLifted.far,
+      this.stars,
+      this.starGlow,
     ];
     const hidden = [...still, this.marks, this.edges, this.map];
     const shown = hidden.map((c) => c.visible);
@@ -4262,6 +4285,22 @@ export class SnapScene {
         lit.far.renderable = drawsAny(lit.far);
         lit.near.renderable = drawsAny(lit.near);
       }
+      // Each item the owner follows has a star at its card's top left corner, over everything, glowing, as large on the
+      // screen at every size the tree is drawn at: white where the page is dark, in the text's colour where it is light.
+      this.stars.clear();
+      this.starGlow.clear();
+      this.starsDrawn.clear();
+      const onScreen = 1 / this.zoom;
+      const starColour = Number.parseInt((this.adds ? PALETTE.glowTo : PALETTE.ink).slice(1), 16);
+      for (const i of drawn) {
+        if (!this.shownItems[i].followed || !isWhole(i)) continue;
+        const b = cardBox(i);
+        const r = FOLLOW_STAR * onScreen;
+        this.starGlow.poly(starPoints(b.x, b.y - b.h, r * FOLLOW_HALO)).fill(starColour);
+        this.stars.poly(starPoints(b.x, b.y - b.h, r)).fill(starColour);
+        this.starsDrawn.set(this.ids[i], { x: b.x, y: b.y - b.h, r });
+      }
+      this.starGlow.renderable = drawsAny(this.starGlow);
       // The item under the pointer and the item selected are lit by the light along their edges, drawn at every frame
       // after the still parts; the selected one's as strong again at the height of its flash.
       this.chosenDrawn = picked >= 0 && isWhole(picked) ? { id: this.ids[picked], out: flare, alpha: 1 + flare } : null;
@@ -4340,6 +4379,7 @@ export class SnapScene {
       this.toneEdges.near,
       this.toneEdgesLifted.far,
       this.toneEdgesLifted.near,
+      this.starGlow,
     ];
   }
 

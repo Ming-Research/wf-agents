@@ -15,7 +15,7 @@ import {
 } from 'react';
 
 import { hashOf } from './route';
-import { NO_PROJECT, workName } from './works/words';
+import { NEW_WORD, NO_PROJECT, workName } from './works/words';
 
 /// The bar: the page's name, the views as text tabs (the one shown marked), and at its right what belongs to the page
 /// as a whole.
@@ -497,13 +497,16 @@ export function RoundLink({ work, run, round }: { work: number; run: number; rou
 /// A section `chosen` is one the owner was brought to, as by a link: it is open whatever was kept, stands in the accent's
 /// soft light and says in these words, on pointing at it, what the light is; it keeps nothing of its being opened.
 /// `section` is the section's element, for the one that scrolls to it.
-export function Fold({ title, count, note, children, chosen, section }: {
+export function Fold({ title, count, note, children, chosen, section, isNew = false }: {
   title: string;
   count?: number;
   note?: ReactNode;
   children: ReactNode;
   chosen?: string;
   section?: RefObject<HTMLElement | null>;
+  /// Whether what it holds is new to the owner, as the engine says: across the window on the accent's tint, the word
+  /// New after its name (`NewMark`).
+  isNew?: boolean;
 }) {
   const [folded, setFolded] = useState(() => chosen === undefined && foldedNow().includes(title));
   // A section that becomes the one chosen opens as it is drawn, not in an effect after it: the one that scrolls to it
@@ -526,14 +529,25 @@ export function Fold({ title, count, note, children, chosen, section }: {
   return (
     <section
       ref={section}
-      className={chosen === undefined ? 'cw-fold' : 'cw-fold cw-fold-chosen'}
+      className={[
+        'cw-fold',
+        ...(chosen === undefined ? [] : ['cw-fold-chosen']),
+        ...(isNew ? ['cw-fold-new'] : []),
+      ].join(' ')}
       title={chosen}
+      data-new={isNew ? '' : undefined}
     >
       <button type="button" className="cw-fold-head" aria-expanded={!folded} onClick={turn}>
         <span className="cw-fold-sign" aria-hidden="true">
           <FoldMark open={!folded} />
         </span>
         <span>{title}</span>
+        {isNew && (
+          <>
+            {' '}
+            <NewMark />
+          </>
+        )}
         {count !== undefined && (
           <>
             {' '}
@@ -550,6 +564,12 @@ export function Fold({ title, count, note, children, chosen, section }: {
       {!folded && <div className="cw-fold-body">{children}</div>}
     </section>
   );
+}
+
+/// The mark of what is new to the owner in an item's window, after the name of a section or the writer of a reply: the
+/// word New, bold, in the accent's text.
+export function NewMark() {
+  return <span className="new-mark">{NEW_WORD}</span>;
 }
 
 /// The head of a project's group in a list grouped by project (the works, the observations), outside the group's rows:
