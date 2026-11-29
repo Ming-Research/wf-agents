@@ -31,3 +31,24 @@ takes; the two are built alike, so their ratio holds.
 Written before the run. The added pass is rejected if, at 100 or at 200 waits, the median of the pass is more than the
 median of the load: a start that reads again every ended work would then take more than twice what it takes to read
 those works from the store. Then the numbers go to the owner, and the pass is not changed on the writer's own account.
+
+## The run
+
+Run 46217287605, on 77f270bf2, which is the branch's code with the measuring test added (`start_pass_cost.rs`, in that
+commit and the one before it, and removed in the commit after it). Nine runs of each, on a work of the plain flow with
+`n` waits, merged, on the unoptimized build of CI:
+
+| waits | moments | stretches | pass median (min, max) | load median (min, max) | pass / load |
+|---|---|---|---|---|---|
+| 20 | 46 | 42 | 0.312 ms (0.279, 0.322) | 1.125 ms (1.088, 1.314) | 0.28 |
+| 100 | 206 | 202 | 2.226 ms (2.134, 4.183) | 2.445 ms (2.084, 3.684) | 0.91 |
+| 200 | 406 | 402 | 6.715 ms (6.653, 6.919) | 2.992 ms (2.912, 3.424) | 2.24 |
+
+The shared stretches of all works (`outside_spans`), which a start works out once for every work, took 0.002 ms, 0.006 ms
+and 0.010 ms for the one work of each store.
+
+At 100 waits the median of the pass is below the load's; at 200 waits it is 2.2 times the load's, which is the result
+written above to reject the pass. The reading of a work's time grows with the square of its waits
+(`research/flow-versions/bar-cost.md`), the store's read with their number. So the pass is rejected by its own
+criterion at the size of the largest works in the owner's store, and the question of keeping it, with what it costs, goes
+to the owner; the approach is not changed on the writer's own account.
