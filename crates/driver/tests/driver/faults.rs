@@ -191,11 +191,11 @@ fn emptied(root: &Path, file: &str, key: &str) {
 }
 
 // The reasons the engine pauses a work with that came with the words moved out of the code (a round that failed for
-// a cause no other says, and a model the service does not have) are each a fault where their text is empty, and each
-// one is named alone: a pause with an empty reason would be shown as no reason.
+// a cause no other says, a model the service does not have, and a miss of the session's cache) are each a fault where
+// their text is empty, and each one is named alone: a pause with an empty reason would be shown as no reason.
 #[test]
 fn a_pause_reason_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
-    for key in ["failed", "no_model"] {
+    for key in ["failed", "no_model", "cache_miss_fault", "cache_miss_unknown"] {
         let dir = copied();
         emptied(dir.path(), "agents/waits.toml", key);
         let faults = driver::faults(&engineer(dir.path()));
@@ -208,7 +208,13 @@ fn a_pause_reason_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_al
 // A key the file lacks is refused as the flow is read, before the driver has anything to check.
 #[test]
 fn a_pause_reason_the_words_beside_the_flows_lack_is_refused_as_the_flow_is_read() {
-    for key in ["failed", "no_model"] {
+    for key in [
+        "failed",
+        "no_model",
+        "cache_miss_fault",
+        "cache_miss_unknown",
+        "between",
+    ] {
         let dir = copied();
         without(dir.path(), "agents/waits.toml", &format!("{key} = "));
         let source = flow::read(&dir.path().join("engineer")).expect("the engineer's flow is read");
