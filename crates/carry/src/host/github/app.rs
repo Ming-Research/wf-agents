@@ -23,7 +23,7 @@ use std::time::Duration;
 use service::Clock;
 use tokio::io::AsyncWriteExt;
 
-use super::gh::{Answer, LIMIT, epoch, included, refused};
+use super::gh::{Answer, LIMIT, epoch, included, read_json, refused};
 use crate::host::Failed;
 use crate::settings;
 
