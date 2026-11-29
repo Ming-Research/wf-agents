@@ -629,6 +629,8 @@ describe('the tree', () => {
   });
 
   it("draws each item on the map in the colour of its card's state: running, in a call, for the owner, halted, paused, not begun, done or cancelled", () => {
+    const mixed = (a: string, b: string, k: number) =>
+      `#${[1, 3, 5].map((i) => Math.round(Number.parseInt(a.slice(i, i + 2), 16) * (1 - k) + Number.parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`;
     const now = Date.now();
     const call: Now = {
       kind: 'waits',
@@ -659,7 +661,8 @@ describe('the tree', () => {
       p.halted,
       p.paused,
       p.pale,
-      p.hair,
+      // A done item in a weak green, a cancelled one in the faint grey.
+      mixed(p.page, p.green, 0.4),
       p.hair,
     ]);
   });
