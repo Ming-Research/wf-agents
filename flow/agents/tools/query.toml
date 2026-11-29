@@ -8,7 +8,8 @@ words = '''
   `cut` says in `count` how many rows are given, and holds in `rest` the query that reads the rest. A result too large
   to give whole is cut in the same way, with its size in `bytes`, the file that holds the whole result in `file`, and
   `trimmed` if the first row alone was too long and its long values were shortened (read them in parts with
-  `substr`). However a query is written, no value it gives is longer than the engine allows.'''
+  `substr`). However a query is written, no value it gives is longer than the engine allows, and a stored value longer
+  than that is not read at all, not even by `substr`.'''
 # What the words use that this tool defines: the keys of its result `{"rows": [...]}`, the SQL function it points to and
 # the table, with its columns, that the engine makes for the descriptions.
 defines = ["rows", "cut", "count", "rest", "bytes", "file", "trimmed", "substr", "table_descriptions", "name", "description"]

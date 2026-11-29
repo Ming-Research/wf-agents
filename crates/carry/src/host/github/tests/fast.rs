@@ -1955,3 +1955,72 @@ async fn the_tests_a_run_stopped_or_did_not_start_for_its_budget_are_said_apart_
         }]
     );
 }
+
+/// The lines `tools::tests::b` says in [`junit_said`]: a state of a work printed line by line, as the test that stopped
+/// the work W377 printed its whole state, with a character of more than one byte in each.
+pub(super) fn said_lines(lines: usize) -> String {
+    (0..lines)
+        .map(|n| format!("state of the work {n:06} é"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The JUnit of a run in which `tools::tests::a` passed, `tools::tests::b` failed saying `said` and `tools::tests::c`
+/// failed saying one line.
+pub(super) fn junit_said(said: &str) -> Vec<(String, Vec<u8>)> {
+    let xml = format!(
+        r#"<testsuites><testsuite name="carry">
+  <testcase name="tools::tests::a" time="0.12"/>
+  <testcase name="tools::tests::b" time="0.3"><failure message="assertion failed">{said}</failure></testcase>
+  <testcase name="tools::tests::c" time="0.2"><failure message="assertion failed">c panicked</failure></testcase>
+</testsuite></testsuites>"#
+    );
+    vec![("test.xml".to_string(), xml.into_bytes())]
+}
+
+/// What `tools::tests::b` is said to have said in a result, the fence not included.
+pub(super) fn said_of_b(result: &str) -> String {
+    let head = "- tools::tests::b: failed in 0.3 s\n  What it said:\n```\n";
+    let body = result.split_once(head).expect("the test is said").1;
+    body.split_once("\n```\n")
+        .expect("what it said is fenced")
+        .0
+        .to_string()
+}
+
+// A test that failed saying a million bytes is in the result of the fast workflow whole, and the next test that failed is
+// still said after it: the records keep what a test said as it said it, and what a round is given of it is cut where it
+// is given (`flow::agents::ResultWords::given`). The one test of what the fast workflow's result holds of a test's
+// output; alone, a repository on disk and GitHub in memory.
+#[tokio::test]
+async fn a_failed_test_that_said_a_million_bytes_is_in_the_result_whole() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let said = said_lines(40_000);
+    hub.github().fast(
+        &head,
+        vec![job("test", Outcome::Failed("failure".into()), 5)],
+        Some(("test-results", junit_said(&said))),
+    );
+    let asked = named(&["tools::tests::a", "tools::tests::b", "tools::tests::c"], &[]);
+    let result = hub.named_check(&asked).await.unwrap().expect("nothing stopped it");
+    assert_eq!(said_of_b(&result), said, "what it said is in the result as it said it");
+    assert!(
+        result.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"),
+        "{}",
+        result.len()
+    );
+    // What a round is given of it is cut as the tool's words say, and what the other test said is as it was.
+    let words = tool().result.expect("the tool has result words");
+    let given = words.given(&result);
+    let body = said_of_b(&given);
+    assert!(
+        body.len() <= words.output_bytes,
+        "{} of {}",
+        body.len(),
+        words.output_bytes
+    );
+    assert!(body.starts_with("state of the work 000000 é\n"), "{body}");
+    assert!(body.ends_with("\nstate of the work 039999 é"), "{body}");
+    assert!(given.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"));
+}

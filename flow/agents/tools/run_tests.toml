@@ -29,12 +29,15 @@ type = "object"
 properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, publish = { type = "boolean" }, lock = { type = "boolean" } }
 additionalProperties = false
 
-# How much of a result is given. The engine keeps it whole in its records, and in a file in the temporary directory, and
-# gives a round the first `bound` bytes of it, then `cut`: `{given}` the bytes given, `{size}` the bytes the result is
-# whole, `{file}` the file that holds it whole.
+# How much of a result is given, after what each test said is cut as `[result]` says. The engine keeps it whole in its
+# records, and in a file in the temporary directory, and gives a round the first `bound` bytes of it, then `cut`:
+# `{given}` the bytes given, `{size}` the bytes the result is whole, `{file}` the file that holds it whole. Where what a
+# test said was cut and the result is not cut at `bound`, it is followed by `cut_each` instead, with `{size}` and `{file}`
+# the same.
 [given]
 bound = 20000
 cut = "(The result is cut here: {given} of its {size} bytes are given. The whole result is in the file {file}.)"
+cut_each = "(What some tests said is cut above. The whole result, {size} bytes, is in the file {file}.)"
 
 # What a result says of what a workflow found, whatever the host. A workflow reports each test as JUnit XML, and the
 # engine reads no log to guess a result. `{...}` are filled in a run.
@@ -63,6 +66,13 @@ skipped = "skipped"
 not_run = "not run: {why}"
 not_built = "not built: {why}"
 output = "  What it said:\n{said}"
+# What a round is given of what a test that failed said is at most `output_bytes`: one that said more is given as its
+# beginning and its end, with `output_cut` between them, in which `{lines}` is how many whole lines and `{bytes}` how
+# many bytes are left out. The engine keeps what each test said whole in its records, and cuts it only where a round is
+# given it, in a result of this tool and in a block whose file says it holds test results, so that one test cannot take
+# the room of the others.
+output_bytes = 4000
+output_cut = "[{lines} lines, {bytes} bytes of what it said are left out]"
 also_on_main = "  This test also failed on {main}, at its head {head}."
 job = "- {name}: {how}{time}{link}"
 link = " {url}"
