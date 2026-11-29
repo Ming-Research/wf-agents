@@ -442,10 +442,11 @@ impl Rounds for Agents {
                             .map(work::Time);
                         match inner.to_wait(&round, &spent) {
                             Some(over) => {
-                                // The two reasons are joined in the project's words, as two reasons to wait are, the
-                                // failure with its cause after a colon.
-                                let (between, failed) = (crate::projects::of(&inner.projects, &round.item))
-                                    .map(|of| (of.beside.cost.work.between.clone(), of.beside.cost.work.failed.clone()))
+                                // The two reasons are joined in the words beside the flows, as two reasons to wait
+                                // are, the failure with its cause after a colon.
+                                let between = &round.flow.waits.paused.between;
+                                let failed = (crate::projects::of(&inner.projects, &round.item))
+                                    .map(|of| of.beside.cost.work.failed.clone())
                                     .unwrap_or_default();
                                 let cause = flow::agents::sentence(&why);
                                 let pause =
@@ -1554,9 +1555,8 @@ impl Inner {
             .chain(self.past_history(round, spent))
             .flatten()
             .collect();
-        // Two reasons are joined in the project's words, which the second, of the history, is said in.
-        let between = (crate::projects::of(&self.projects, &round.item)).map(|of| of.beside.cost.work.between.clone());
-        (!reasons.is_empty()).then(|| reasons.join(&between.unwrap_or_default()))
+        // Two reasons are joined in the words beside the flows.
+        (!reasons.is_empty()).then(|| reasons.join(&round.flow.waits.paused.between))
     }
 
     /// Why the work is to wait for the owner, where what it has spent, or the time its rounds have taken, since it
