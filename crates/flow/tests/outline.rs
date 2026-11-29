@@ -3,6 +3,9 @@
 //! version, through the renumberings after the one it was recorded on (decisions
 //! `a-version-is-kept-as-its-files-and-its-outline` and `a-datum-made-for-a-cell-follows-its-cell`).
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 

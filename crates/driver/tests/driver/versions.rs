@@ -226,7 +226,8 @@ fn laid_out(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
     };
     let mut has = has();
     has.sources.insert("handed_in".to_string());
-    flow::compile(&source, &has).unwrap_or_else(|faults| panic!("the definition compiles: {faults:#?}"))
+    flow::compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition compiles: {}", test_support::short(&faults)))
 }
 
 /// A laid-out version whose review T2 runs only until it has handed its work in.

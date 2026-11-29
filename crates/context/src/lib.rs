@@ -18,6 +18,10 @@
 //! - [`diff`]: what changed between two versions, as a datum given `last_and_latest` is sent it.
 //! - [`text`]: a text of the files, its places apart from what is sent as written.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod diff;
 pub mod manager;
 pub mod message;

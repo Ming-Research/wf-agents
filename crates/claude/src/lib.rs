@@ -7,6 +7,10 @@
 //! session the engine names: begun under the id the engine works out for it (`--session-id`) and gone on in under it
 //! (`--resume`).
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 use std::path::Path;
 
 use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceShape, Reader, RoundStart, Shown, Start};

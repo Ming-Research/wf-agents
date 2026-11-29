@@ -43,3 +43,11 @@ wf-agents' CI runs its Rust tests in three jobs, each running a third of every b
 - replaced: One machine running the groups of tests one after another was on main; the owner changed it, because CI took about 23 minutes, and slow CI makes the iterations endless.
 - rejected: an agent proposed four jobs, each first running its share of a hand-kept list of the long tests; the owner rejected it, because it was about ten seconds faster on two runs, and the list goes stale as the tests change.
 - rejected: an agent proposed dividing the Rust jobs by the time of their tests; the owner rejected it, because the longest test alone took 101 s in a run, and a job that holds it cannot take less (data: `research/ci-job-split-measured.md`).
+
+### decision wf-agents-tests-compare-by-the-first-difference
+wf-agents' tests compare with the `assert_eq!` and `assert_ne!` of the crate `test_support`, which say where two values first differ within a bound; clippy forbids the standard library's.
+- replaced: Comparing with the standard library's `assert_eq!` and `assert_ne!`, which print both sides whole, was on main; the owner changed it, because a test that compared two nearly equal states printed 1.74 million bytes, and the one place that differed was lost in them.
+
+### decision wf-agents-histories-say-each-place-once
+A failing test of random histories says a line for each place a property broke, then the message of the history with the fewest steps once and the end of its steps, in at most 4,000 bytes.
+- replaced: Each failed seed's whole message, said again with every step of the first failed seed, was on main; the owner changed it, because one test printed 1.74 million bytes, the same text twice, and the round that read it grew too long and the work stopped for him.
