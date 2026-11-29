@@ -196,6 +196,10 @@ n and N go to the next and previous stop, m and M to the next and previous new a
 - replaced: Walking by n and N alone, with no key for the replies the owner had not read, was on main; the owner changed it, because the owner could not find a reply an agent had written to the owner's words after leaving the page, and wanted to go from one unread reply to the next by keys.
 - replaced: m and M going only to the replies not cleared was on main; the owner changed it, because what is new in an item is counted by area, a section of its card as much as a reply (decision what-is-new-in-an-item-is-counted-by-area).
 
+### decision a-done-items-card-has-a-green-edge
+A done item's card has a weak green edge, as its piece on the map has, and its number has the colour of every item's; a cancelled item's card stays grey, its title struck through.
+- replaced: A green number on a done item's card, and a paler one on a cancelled item's, was on main; the owner changed it, because an item's number does not change with its state, and green was the one exception.
+
 ### decision the-map-ticks-what-is-new-at-its-left-edge
 The map marks each item with something new to the owner by a tick in the accent at its left edge, level with the item, and leaves the item's piece in the colour of how its card stands.
 - replaced: A line in the accent across the item's piece was on main; the owner changed it, because the blue hid the colour of the piece, and a red item looked blue.
