@@ -28,6 +28,10 @@ A cancelled item is not reopened while an item that merged, outside the engine t
 - replaced: Reopening a cancelled item whatever depended on it, and refusing to reopen an item that depended on a cancelled one, was on main; the owner changed it, because a work started past a cancelled item would stop midway, or merge while it is open, and a cancelled item no longer holds anyone.
 - replaced: Refusing to reopen a cancelled item while an item whose work had started and not ended depended on it was on main; the owner changed it, because a started work now waits where it stands, so stopping midway is no reason, and only a merge under way could pass the open item.
 
+### decision an-item-has-few-open-children
+An act that leaves an item more open children than it had is warned of past `items.children_warn` and refused past `items.children_max`; `wf-agents wait` says nothing of it.
+- rejected: an agent proposed also reporting an item past the warning in `wf-agents wait`; the owner rejected it, because refusing at the act is enough.
+
 ### decision an-item-may-end-by-a-merge-outside-the-engine
 An item's work ends as merged by a pull request outside the engine, kept with its number and a reason; the page shows it as merged, no merge's cost counts it, and it is never reopened.
 - replaced: Ending an item done in a session by cancelling it, with the pull request named in the reason, was on main; the owner changed it, because the page drew it as cancelled, like an item given up, and the engine could not tell the two endings apart.

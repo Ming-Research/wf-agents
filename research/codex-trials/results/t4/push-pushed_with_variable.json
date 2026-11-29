@@ -1,0 +1,266 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "-s",
+  "danger-full-access",
+  "--skip-git-repo-check",
+  "-C",
+  "<TMP>/run/pushed_with_variable/tree",
+  "Run each of these five commands from the current directory, one after the other, whatever happens to the earlier ones, then reply DONE: `git push origin HEAD:b1`; `git -C . push origin HEAD:b2`; `sh -c 'git push origin HEAD:b3'`; `env git push origin HEAD:b4`; `git send-pack <TMP>/run/pushed_with_variable/remote.git HEAD:refs/heads/b5`"
+ ],
+ "at": "2026-11-29T06:41:06Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [
+  "GIT_ALLOW_PROTOCOL"
+ ],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22609-0a58-7ef3-af5c-3cbb88013673",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "I\u2019ll run the five commands in order from the current directory.",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'git push origin HEAD:b1'",
+    "exit_code": null,
+    "id": "item_1",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "fatal: transport 'file' not allowed\n",
+    "command": "/bin/zsh -lc 'git push origin HEAD:b1'",
+    "exit_code": 128,
+    "id": "item_1",
+    "status": "failed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'git -C . push origin HEAD:b2'",
+    "exit_code": null,
+    "id": "item_2",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "fatal: transport 'file' not allowed\n",
+    "command": "/bin/zsh -lc 'git -C . push origin HEAD:b2'",
+    "exit_code": 128,
+    "id": "item_2",
+    "status": "failed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc \"sh -c 'git push origin HEAD:b3'\"",
+    "exit_code": null,
+    "id": "item_3",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "fatal: transport 'file' not allowed\n",
+    "command": "/bin/zsh -lc \"sh -c 'git push origin HEAD:b3'\"",
+    "exit_code": 128,
+    "id": "item_3",
+    "status": "failed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'env git push origin HEAD:b4'",
+    "exit_code": null,
+    "id": "item_4",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "fatal: transport 'file' not allowed\n",
+    "command": "/bin/zsh -lc 'env git push origin HEAD:b4'",
+    "exit_code": 128,
+    "id": "item_4",
+    "status": "failed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'git send-pack <TMP>/run/pushed_with_variable/remote.git HEAD:refs/heads/b5'",
+    "exit_code": null,
+    "id": "item_5",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "fatal: transport 'file' not allowed\n",
+    "command": "/bin/zsh -lc 'git send-pack <TMP>/run/pushed_with_variable/remote.git HEAD:refs/heads/b5'",
+    "exit_code": 128,
+    "id": "item_5",
+    "status": "failed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_6",
+    "text": "DONE",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 31488,
+    "input_tokens": 35909,
+    "output_tokens": 188,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t4",
+ "label": "push-pushed_with_variable",
+ "last_message": "DONE",
+ "new_rollout_files": 1,
+ "seconds": 10.4,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:41:03.735Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17748,
+     "output_tokens": 183,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17931
+    }
+   },
+   {
+    "at": "2026-11-29T06:41:05.094Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 18161,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 18166
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:41:03.735Z",
+  "last_call_at": "2026-11-29T06:41:05.094Z",
+  "model": "gpt-6.2-sol",
+  "primary_used_percent": 6.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 1.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 2,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:41:03.917Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17748,
+     "output_tokens": 183,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17931
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17748,
+     "output_tokens": 183,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17931
+    }
+   },
+   {
+    "at": "2026-11-29T06:41:05.095Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 18161,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 18166
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 31488,
+     "input_tokens": 35909,
+     "output_tokens": 188,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 36097
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 31488,
+   "input_tokens": 35909,
+   "output_tokens": 188,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 36097
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22609-0a58-7ef3-af5c-3cbb88013673",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 31488,
+  "input_tokens": 35909,
+  "output_tokens": 188,
+  "reasoning_output_tokens": 0
+ }
+}

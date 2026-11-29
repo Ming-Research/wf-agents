@@ -1,0 +1,65 @@
+{
+ "calls": [
+  {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 0,
+   "input_tokens": 32554,
+   "output_tokens": 143,
+   "reasoning_output_tokens": 9,
+   "total_tokens": 32697
+  },
+  {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 32640,
+   "input_tokens": 33953,
+   "output_tokens": 141,
+   "reasoning_output_tokens": 22,
+   "total_tokens": 34094
+  },
+  {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 34048,
+   "input_tokens": 34300,
+   "output_tokens": 43,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 34343
+  },
+  {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 34304,
+   "input_tokens": 35926,
+   "output_tokens": 66,
+   "reasoning_output_tokens": 10,
+   "total_tokens": 35992
+  }
+ ],
+ "cap_exceeded": false,
+ "effort": "high",
+ "form_chars": 3569,
+ "message_chars": 30501,
+ "model": "gpt-6.2-astra",
+ "model_calls": 4,
+ "primary_points": 6.0,
+ "secondary_points": 0.0,
+ "seconds": 18.91,
+ "system_prompt_chars": 30234,
+ "thread_id": "01a22626-41de-7a73-a4d4-f556d4f68e24",
+ "timed_out": false,
+ "turn_usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 100992,
+  "input_tokens": 136733,
+  "output_tokens": 393,
+  "reasoning_output_tokens": 41
+ },
+ "windows_after": {
+  "credits_used_since_series_start": 0.0,
+  "primary_used_percent": 29.0,
+  "secondary_used_percent": 4.0
+ },
+ "windows_before": {
+  "credits_used_since_series_start": 0.0,
+  "primary_used_percent": 23.0,
+  "secondary_used_percent": 4.0
+ }
+}
