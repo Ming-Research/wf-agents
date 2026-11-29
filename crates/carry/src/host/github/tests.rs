@@ -746,15 +746,37 @@ async fn a_run_that_uploads_no_junit_holds_the_work_and_a_job_that_ended_without
 /// Waits until `held` is true, for as long as it takes up to a minute, and fails saying what it waited for. A test that
 /// has the fake GitHub change after the engine has done something waits on that with this, never for a time: the
 /// machine that runs the tests runs other work too, and the engine and the test are both late together or not at all.
-async fn until(what: &str, mut held: impl FnMut() -> bool) {
+async fn until(what: &str, held: impl FnMut() -> bool) {
+    until_within(what, Duration::from_secs(60), held).await;
+}
+
+/// [`until`] with the bound given.
+async fn until_within(what: &str, bound: Duration, mut held: impl FnMut() -> bool) {
     let began = tokio::time::Instant::now();
     while !held() {
-        assert!(
-            began.elapsed() < Duration::from_secs(60),
-            "a minute passed and still not: {what}"
-        );
+        assert!(began.elapsed() < bound, "{bound:?} passed and still not: {what}");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+// A wait for what never happens fails once its bound has passed, saying what it waited for: it does not hang, and it
+// does not return as though what it waited for had happened.
+#[tokio::test]
+#[should_panic(expected = "still not: a thing that never happens")]
+async fn a_wait_for_what_never_happens_fails_saying_what_it_waited_for() {
+    until_within("a thing that never happens", Duration::from_millis(50), || false).await;
+}
+
+// A wait for what happens ends once it has, asking after it only as often as it takes.
+#[tokio::test]
+async fn a_wait_for_what_happens_ends_once_it_has() {
+    let asked = std::cell::Cell::new(0);
+    until("the third question", || {
+        asked.set(asked.get() + 1);
+        asked.get() == 3
+    })
+    .await;
+    assert_eq!(asked.get(), 3);
 }
 
 /// Lets `time` pass, then waits until the engine has looked at the runs once more: what it decides about a window or a
