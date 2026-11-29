@@ -26,6 +26,7 @@ mod protected;
 mod pushing;
 mod query;
 mod reading;
+mod results;
 mod sessions;
 mod stopping;
 mod studying;
@@ -154,6 +155,9 @@ pub struct Fake {
     /// none, [`NO_SUCH_ENTRY`], until a round of it is told its return was sent back for that line; and whether the
     /// build rewrites the entry the plan names, [`GREETING_ENTRY`], committing it with its file.
     pub names_entries: bool,
+    /// Whether the plan writes, in `found` ([`On::Entries`]), what the CI found of two tests that failed, one of which
+    /// said a great deal ([`tests_said`]).
+    pub says_tests: bool,
     /// Whether the build writes a decision of the design tree that is not in the forms of the tree's rules, until a
     /// round of it is told its return was sent back for that, when it writes it as they say.
     pub ill_formed_tree: bool,
@@ -171,6 +175,32 @@ pub const GREETING_FILE: &str = "design/decisions/greeting.md";
 pub const GREETING_ENTRY: &str = "decision greet-by-name";
 /// A line the fake's plan writes among the entries it names, which names no entry of the design tree.
 pub const NO_SUCH_ENTRY: &str = "decision greet-with-a-song";
+
+/// The lines the test `tests::big` of [`tests_said`] says.
+pub const BIG_LINES: usize = 600;
+
+/// What the CI found of two tests that failed, as a result of `run_tests` says it: `tests::big` said [`BIG_LINES`]
+/// lines, many more bytes than a round is given of one test, and `tests::small` said one.
+pub fn tests_said() -> String {
+    let words = beside()
+        .tools
+        .remove("run_tests")
+        .and_then(|tool| tool.result)
+        .expect("run_tests says a result");
+    let failed = |name: &str, said: &str| {
+        let line = flow::agents::fill(&words.test, &[("name", name), ("became", &words.failed), ("time", "")]);
+        format!(
+            "{line}\n{}",
+            flow::agents::fill(&words.output, &[("said", &flow::system::fenced(said))])
+        )
+    };
+    let big: String = (0..BIG_LINES).map(|n| format!("state {n:04}\n")).collect();
+    format!(
+        "{}\n{}",
+        failed("tests::big", big.trim_end()),
+        failed("tests::small", "small panicked")
+    )
+}
 /// The file of the design tree the fake's build writes, where its tree is ill-formed until it is told so.
 pub const FORMED_FILE: &str = "design/decisions/formed.md";
 
@@ -226,6 +256,7 @@ impl Default for Fake {
             says_usage: false,
             tree_question: false,
             names_entries: false,
+            says_tests: false,
             ill_formed_tree: false,
             review_commits_an_ill_formed_tree: false,
             build_mends_the_edit_and_nothing_else: false,
@@ -301,8 +332,8 @@ pub enum On {
     /// The trial flow with the engineer's line changing only the project's tests, and the work's head, which what a
     /// run of the line changed is read from.
     Testing,
-    /// The trial flow with the design tree as a datum, and a block whose lines name entries of it (`entries`), which
-    /// the plan may write and the review reads.
+    /// The trial flow with the design tree as a datum, a block whose lines name entries of it (`entries`), and a block
+    /// that holds what the CI found of tests (`found`), which the plan may write and the review reads.
     Entries,
 }
 
@@ -424,20 +455,24 @@ fn compiled(on: On) -> Compiled {
     }
     if let On::Entries = on {
         source.flow.push_str(&format!(
-            "\n[blocks.tree]\noutside = \"{}\"\nshown = true\n\n[blocks.entries]\nnames_tree_entries = true\n",
+            "\n[blocks.tree]\noutside = \"{}\"\nshown = true\n\n[blocks.entries]\nnames_tree_entries = true\n\n[blocks.found]\nholds_test_results = true\n",
             carry::tree::TREE
         ));
         let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
         let outputs = "outputs = [\"plan\"]";
         assert!(plan.contains(outputs), "the plan writes the plan");
-        *plan = plan.replacen(outputs, "outputs = [\"plan\", \"entries\"]", 1);
+        *plan = plan.replacen(outputs, "outputs = [\"plan\", \"entries\", \"found\"]", 1);
         let review = source.cells.get_mut("review").expect("the trial flow has a review");
         let kinds = "[kinds]\n";
         assert!(
             review.contains(kinds),
             "the review says the kind of each datum it is given"
         );
-        *review = format!("reads = [\"entries\"]\n{review}").replacen(kinds, "[kinds]\nentries = \"latest\"\n", 1);
+        *review = format!("reads = [\"entries\", \"found\"]\n{review}").replacen(
+            kinds,
+            "[kinds]\nentries = \"latest\"\nfound = \"latest\"\n",
+            1,
+        );
     }
     if let Some(build) = source.cells.get_mut("build") {
         *build = format!("tools = [\"query\"]\n{build}");
@@ -671,6 +706,9 @@ case "$first" in
             out="$out"',"entries":"{entry}"'
         elif [ '{names_entries}' = yes ]; then
             out="$out"',"entries":"{entry}\n{no_such_entry}"'
+        fi
+        if [ '{says_tests}' = yes ]; then
+            out="$out"',"found":"{tests_said}"'
         fi ;;
     Build)
         takes_back
@@ -867,6 +905,8 @@ fi
         tree_question = yes(fake.tree_question),
         tree_mark = fake.tree_question,
         names_entries = yes(fake.names_entries),
+        says_tests = yes(fake.says_tests),
+        tests_said = serde_json::to_string(&tests_said()).expect("a text is JSON").trim_matches('"'),
         ill_formed = yes(fake.ill_formed_tree),
         review_commits_tree = yes(fake.review_commits_an_ill_formed_tree),
         formed_file = FORMED_FILE,
