@@ -11,12 +11,12 @@ import { outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
+  MESSAGE_BOX,
   NEW_WORD,
   NO_LEVEL,
   REPLY_READ,
   TALK_WORDS,
   WINDOW_SECTIONS,
-  newCount,
   stateOf,
   stoppedAt,
   waitsItsTurn,
@@ -1310,22 +1310,22 @@ describe('what is new to the owner, in the window', () => {
     expect(mine.querySelector('svg')?.getAttribute('aria-label')).toContain('Not taken yet');
   });
 
-  it('says on a strip over the body how many areas are new, as many as the engine names and the card counts, with Mark as read, and none where none is', async () => {
+  it('draws as new each area the engine names, as many as the card counts, none where none is, and no strip over the body that counts them', async () => {
     const { el } = await panel([]);
-    expect(text(el, '.cw-fresh span')).toEqual([newCount(NEWS.length)]);
     expect(el.querySelectorAll('[data-new]')).toHaveLength(NEWS.length);
+    expect(el.querySelector('.cw-fresh')).toBeNull();
     const one = await panel([], [NEWS[1]]);
-    expect(text(one.el, '.cw-fresh span')).toEqual([newCount(1)]);
+    expect(one.el.querySelectorAll('[data-new]')).toHaveLength(1);
     const none = await panel([], []);
-    expect(none.el.querySelector('.cw-fresh')).toBeNull();
+    expect(none.el.querySelectorAll('[data-new]')).toHaveLength(0);
   });
 
   it('tells the engine to clear the item up to the place the page saw when the owner marks it read, and draws nothing new at once, until the item read again stands past that place', async () => {
     const sent: Sent = [];
     const { el, render, item } = await panel(sent);
-    await act(async () => button(el, 'Mark as read').click());
+    key('r');
+    await act(async () => {});
     expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
-    expect(el.querySelector('.cw-fresh')).toBeNull();
     expect(el.querySelectorAll('[data-new]')).toHaveLength(0);
     expect(
       [...el.querySelectorAll('.cw-message[data-reply] svg')].map((m) => m.getAttribute('aria-label')),
@@ -1534,7 +1534,6 @@ describe('the talk with the architect in the window', () => {
       [false, false, null],
     ]);
     expect(marks(el)[1]).toBe(REPLY_READ.unread);
-    expect(text(el, '.cw-fresh span')).toEqual([newCount(1)]);
     // The section itself is not drawn as new: its head stands as every section's does.
     expect(architect(el).classList.contains('cw-fold-new')).toBe(false);
   });
@@ -1544,7 +1543,8 @@ describe('the talk with the architect in the window', () => {
     const { el, follows, sent } = await talkPanel({ followed: false, talk: t });
     const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
     expect(box.getAttribute('aria-label')).toBe(TALK_WORDS.box);
-    expect(text(architect(el), '.write-readers')).toEqual([TALK_WORDS.goes]);
+    // Whom the words go to is the section's own name, and no line under the box says it again.
+    expect(text(architect(el), '.write-readers')).toEqual([]);
     expect(button(architect(el), 'Send').disabled).toBe(true);
     type(box, '  Merge it after the review.  ');
     act(() => button(architect(el), 'Send').click());
@@ -1567,6 +1567,29 @@ describe('the talk with the architect in the window', () => {
     type(architect(followed.el).querySelector('textarea') as HTMLTextAreaElement, 'And the tests?');
     await act(async () => button(architect(followed.el), 'Send').click());
     expect(followed.follows).toEqual([]);
+  });
+
+  it('sends from the box on Command and Enter, or Control and Enter, as Send does, names those keys in Send, and sends nothing on Enter alone, with a word still composed, or with nothing typed', async () => {
+    const t = talking(TALK);
+    const { el } = await talkPanel({ talk: t });
+    const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
+    const press = (keys: KeyboardEventInit) =>
+      act(() => {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...keys }));
+      });
+    expect(button(architect(el), 'Send').dataset.keys).toBe(MESSAGE_BOX.key);
+    press({ metaKey: true });
+    type(box, 'Merge it after the review.');
+    press({});
+    press({ metaKey: true, isComposing: true });
+    expect(t.said).toEqual([]);
+    press({ metaKey: true });
+    await act(async () => {});
+    expect(t.said).toEqual([[2, { from: 'owner', after: 3, text: 'Merge it after the review.' }]]);
+    type(box, 'And the tests?');
+    press({ ctrlKey: true });
+    await act(async () => {});
+    expect(t.said.map(([, m]) => m.text)).toEqual(['Merge it after the review.', 'And the tests?']);
   });
 
   it("keeps what is typed in the talk's box by the item, and gives it up only once the engine has taken it, saying why where it did not", async () => {

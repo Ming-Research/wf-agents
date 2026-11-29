@@ -46,6 +46,7 @@ import './console.css';
 import {
   createContext,
   Fragment,
+  type KeyboardEvent as KeyOnBox,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -103,7 +104,6 @@ import {
   WRITE_WORDS,
   count,
   itemName,
-  newCount,
   stateOf,
   stateParts,
   waitedWords,
@@ -306,19 +306,6 @@ const writerOf = (x: Who | MessageCell, page: WorkPage | null): string =>
 /// Where a message of a work stands in the window, to jump to it.
 const messageId = (work: number, at: number) => `cw-message-${work}-${at}`;
 
-/// A button's words with the letter of its key underlined: the first that begins a word.
-function keyed(words: string, key: string): ReactNode {
-  const at = [...words].findIndex((c, i) => c.toLowerCase() === key && (i === 0 || words[i - 1] === ' '));
-  if (at < 0) return words;
-  return (
-    <>
-      {words.slice(0, at)}
-      <u>{words[at]}</u>
-      {words.slice(at + 1)}
-    </>
-  );
-}
-
 export type ItemPanelProps = {
   /// The item selected, as the interface gives it.
   item: Item;
@@ -335,8 +322,9 @@ export type ItemPanelProps = {
   goal?: boolean;
   /// Whether the window is out, which lets R mark the item read and F follow it.
   open?: boolean;
-  /// Tells that the owner marked the item read.
-  onRead?: () => void;
+  /// Tells that the owner marked the item read, up to the latest place of its work the window had seen; told again with
+  /// none where the engine refused it.
+  onRead?: (upto: number | null) => void;
   /// Tells that the owner followed the item, or stopped following it, as `followed` says; told again with what it was
   /// where the engine refused it.
   onFollow?: (followed: boolean) => void;
@@ -677,11 +665,12 @@ function ItemView({
     if (seen === undefined) return;
     setCleared(seen);
     setActRefused(null);
+    onRead?.(seen);
     act(work.number, { kind: 'clear', upto: seen }).catch((e: unknown) => {
       setCleared(null);
+      onRead?.(null);
       setActRefused(refusal(e));
     });
-    onRead?.();
   }, [act, onRead, seen, work.number]);
   // Follows the item, or stops following it, and takes it so here and on the console at once.
   const follow = useCallback(() => {
@@ -936,14 +925,6 @@ function ItemView({
               onChange={setTab}
             />
           </div>
-          {fresh ? (
-            <div className="cw-fresh">
-              <span>{newCount(news.length)}</span>
-              <button type="button" className="link" aria-keyshortcuts="r" onClick={markAsRead}>
-                {keyed('Mark as read', 'r')}
-              </button>
-            </div>
-          ) : null}
           {actRefused !== null && <p className="failed small">{actRefused}</p>}
           {tab === 'step' ? (
             read === null ? (
@@ -1906,6 +1887,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
         aria-label={`What to say to ${title(reaches)}`}
         placeholder={MESSAGE_BOX.empty}
         onChange={(e) => type(e.target.value)}
+        onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
       />
       {naming !== null && offered.length > 0 ? (
         <div className="cw-names">
@@ -1919,7 +1901,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
       <div className="write-line">
         {/* Only the cell the engine chooses: a name written with `@` is the owner's words, and reaches no one of itself. */}
         <span className="muted small write-readers">Goes to {title(reaches)}</span>
-        <Button primary disabled={waiting || text.trim() === ''} onClick={submit}>
+        <Button primary disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
       </div>
@@ -1927,6 +1909,17 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
     </>
   );
 }
+
+/// What a box the owner writes a message in does with a key: Command and Enter, or Control and Enter, press its Send
+/// where it can be pressed, but not while a word is still being composed, as in Chinese.
+const sendsOnKey = (can: boolean, submit: () => void) => (e: KeyOnBox<HTMLTextAreaElement>) => {
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  if (can) submit();
+};
+
+/// What a box's Send says on pointing at it: the keys that press it from the box.
+const SEND_KEYS = `${MESSAGE_BOX.key}: ${MESSAGE_BOX.keyDoes}`;
 
 /// Where the owner's draft of a message to the architect in an item's talk is kept, by the item, the talk being the
 /// item's.
@@ -2025,10 +2018,10 @@ function TalkBox({ item, after, say, sent }: {
         aria-label={TALK_WORDS.box}
         placeholder={MESSAGE_BOX.empty}
         onChange={(e) => type(e.target.value)}
+        onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
       />
-      <div className="write-line">
-        <span className="muted small write-readers">{TALK_WORDS.goes}</span>
-        <Button primary disabled={waiting || text.trim() === ''} onClick={submit}>
+      <div className="write-line write-line-end">
+        <Button primary disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
       </div>

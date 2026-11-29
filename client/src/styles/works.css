@@ -521,6 +521,12 @@
   gap: var(--space-8);
 }
 
+/* A line with nothing to say before its button, as the talk's box, whose section's name says whom it goes to: the
+   button at its end still. */
+.write-line-end {
+  justify-content: flex-end;
+}
+
 .write-readers {
   flex: 1;
   min-width: 0;

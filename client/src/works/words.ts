@@ -499,7 +499,6 @@ export const unreadCount = (n: number): string => `${n} ${n === 1 ? 'reply' : 'r
 /// How many areas are new to the owner in an item followed, each section of its card with a new version, each new
 /// reply of a cell and each new message of the architect in the item's talk, said one way wherever it is said: the
 /// strip over the item's body, where the card counts them too.
-export const newCount = (n: number): string => `${n} ${n === 1 ? 'area' : 'areas'} new to you`;
 
 /// The word beside the title of an area new to the owner in an item's window: a section of its card, a reply, or a
 /// message of the architect.
@@ -517,17 +516,24 @@ export const REPLY_READ = {
 /// speaks with there.
 export const WINDOW_SECTIONS = { talk: 'Architect', agents: 'Agents' } as const;
 
-/// The box the owner writes a message in, in either of those sections: what it says while empty, and its button.
-export const MESSAGE_BOX = { empty: 'Write a message', send: 'Send' } as const;
+/// Whether the page runs on a Mac, whose keyboard has the Command key that others lack.
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
-/// What the item's talk with the architect says: while it is read, where it could not be, what its box is for and
-/// whom what is typed goes to, and on pointing at the mark of the owner's own message, whether the architect has
-/// answered it.
+/// The box the owner writes a message in, in either of those sections: what it says while empty, its button, and the
+/// keys that press the button from the box, by the signs a Mac's keys carry, with what they do.
+export const MESSAGE_BOX = {
+  empty: 'Write a message',
+  send: 'Send',
+  key: MAC ? '⌘↩' : 'Ctrl ↩',
+  keyDoes: 'send the message typed in a box of the item window',
+} as const;
+
+/// What the item's talk with the architect says: while it is read, where it could not be, what its box is for, and on
+/// pointing at the mark of the owner's own message, whether the architect has answered it.
 export const TALK_WORDS = {
   reading: 'Reading the talk',
   unread: (why: string): string => `The page could not read the talk: ${why}`,
   box: 'What to say to the architect',
-  goes: 'Goes to the architect',
   answered: 'The architect has answered it',
   waiting: 'The architect has not answered it yet',
 } as const;

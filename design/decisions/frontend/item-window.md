@@ -95,13 +95,14 @@ Each message carries a clock until the one it is for has taken it in, then a tic
 - replaced: A cell's reply with no mark of whether the owner had read it was on main; the owner changed it, because the owner wanted each reply marked read beside it, and the two marks already say that the one a message is for has taken it in.
 
 ### decision a-reply-counts-as-read-only-when-the-owner-clears-its-item
-A cell's reply, or a message of the architect, counts as read only when the owner clears its item, with r or Mark as read, never by being seen; m and M bring the next area not cleared into view.
+A cell's reply, or a message of the architect, counts as read only when the owner clears its item, with r, never by being seen; m and M bring the next area not cleared into view.
 - replaced: A reply counted as read once it had stood fully in view of the window for about a second while the page was seen was on main; the owner changed it, because the owner sometimes has not finished or is still thinking, and wants to leave what is new to look elsewhere first.
 - rejected: an agent proposed that opening the Item tab read everything new in the item and all its replies at once; the owner rejected it, because a reply far down the window would count as read unseen, and the owner could not find it again.
 
 ### decision what-is-new-stands-on-a-ground-of-its-own
-What a new section holds, a new reply and the architect's new message stand, as wide as every message, on a ground of the accent stronger than its tint, a bold New by the name; the strip counts them.
+What a new section holds, a new reply and the architect's new message stand, as wide as every message, on a ground of the accent stronger than its tint, a bold New by the name; the card counts them.
 - replaced: A thin bar in the accent at the left of each passage the page found changed since the owner last read the item was on main; the owner changed it, because the bar was far too faint.
+- replaced: A strip over the window's body that counted them, with a link Mark as read, was on main; the owner changed it, because r marks the item read and the legend lists r, as it lists every key.
 
 ### decision the-owners-words-go-to-a-line
 The owner's words in Agents go to a line of the work's flow, picked from a row of buttons above the box: one for each line with a cell that takes words, each named by the line and that cell's id.

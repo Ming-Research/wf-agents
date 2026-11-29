@@ -14,7 +14,6 @@ import {
   isWayRound,
   itemName,
   itemsWords,
-  newCount,
   nowTone,
   nowWords,
   outageWords,
@@ -588,10 +587,5 @@ describe('what the owner has not read of an item, in words', () => {
   it('counts the replies not read in one way, in the singular for one', () => {
     expect(unreadCount(1)).toBe('1 reply you have not read');
     expect(unreadCount(3)).toBe('3 replies you have not read');
-  });
-
-  it('counts the areas new in an item followed in one way, in the singular for one', () => {
-    expect(newCount(1)).toBe('1 area new to you');
-    expect(newCount(3)).toBe('3 areas new to you');
   });
 });
