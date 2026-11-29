@@ -1177,14 +1177,24 @@ mod tests {
     }
 
     // A work going on, whose bar is drawn up to now, waits for the turn after its latest entry as it did before it: no
-    // entry follows to cut its records at, so they are read as they are. The work here failed its round at 7000 and
-    // would begin it again from then to 9000, while another work holds the turn from 2000 and this one has wanted it from
-    // 3000. Fails where the records of the time after the latest entry are read as none, or the work without its other
-    // records, or the turn is read as free there.
+    // entry follows to cut its records at, so they are read as they are. The work here failed its round again at 7000,
+    // which paused it, was let on at 8000 and would begin the round again from then to 9000, while another work holds the
+    // turn from 2000 and this one has wanted it from 3000. Fails where the records of the time after the latest entry
+    // are read as none, or the work without its other records, or the turn is read as free there.
     #[test]
     fn a_work_going_on_waits_for_the_turn_after_its_latest_entry_as_before_it() {
         let flow = flow_with("takes_turn = true\n");
-        let work = held_back(&flow);
+        let mut work = held_back(&flow);
+        assert!(decide::paused(&work.records), "the second failure paused the work");
+        engine::handle_held(
+            &flow,
+            &mut work,
+            Time(8000),
+            Event::Resumed,
+            Room::FREE,
+            engine::Gate::Agents,
+        )
+        .expect("the owner lets the work on");
         let turns = |other: Option<TurnSpan>| {
             let wants = TurnSpan {
                 from: Time(3000),
@@ -1227,7 +1237,11 @@ mod tests {
             to(Some(holds)),
             [
                 &rest[..],
-                &[stretch(3000, 6000, Went::Turn), stretch(7000, 9000, Went::Turn)]
+                &[
+                    stretch(3000, 6000, Went::Turn),
+                    stretch(7000, 8000, Went::Owner),
+                    stretch(8000, 9000, Went::Turn)
+                ]
             ]
             .concat()
         );
@@ -1236,7 +1250,11 @@ mod tests {
             to(None),
             [
                 &rest[..],
-                &[stretch(3000, 6000, Went::Slot), stretch(7000, 9000, Went::Slot)]
+                &[
+                    stretch(3000, 6000, Went::Slot),
+                    stretch(7000, 8000, Went::Owner),
+                    stretch(8000, 9000, Went::Slot)
+                ]
             ]
             .concat()
         );
