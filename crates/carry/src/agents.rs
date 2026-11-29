@@ -251,11 +251,11 @@ fn results_given(
     work: &Work,
     cell: &flow::CellSpec,
     tools: &BTreeMap<String, flow::agents::Tool>,
-) -> BTreeMap<(BlockId, Seq), (String, Vec<(usize, usize)>)> {
+) -> (context::Changes, context::Added) {
     let Some(words) = tools.get(crate::tools::RUN_TESTS).and_then(|tool| tool.result.as_ref()) else {
-        return BTreeMap::new();
+        return Default::default();
     };
-    let mut given = BTreeMap::new();
+    let (mut given, mut marked) = (BTreeMap::new(), BTreeMap::new());
     for block in
         (cell.given.iter().map(|g| &g.block)).filter(|b| flow.blocks.get(*b).is_some_and(|b| b.holds_test_results))
     {
@@ -265,11 +265,12 @@ fn results_given(
         for ((_, at), content) in versions {
             let (shorter, added) = words.given_marked(content);
             if shorter != *content {
-                given.insert((block.clone(), *at), (shorter, added));
+                given.insert((block.clone(), *at), shorter);
+                marked.insert((block.clone(), *at), added);
             }
         }
     }
-    given
+    (given, marked)
 }
 
 /// What the rounds of the works of a project's items are run with.
@@ -779,11 +780,8 @@ impl Inner {
                 let mut given_as = entries_given(flow, work, round.run, round.number, &round.cell, &dir, of).await?;
                 // And in place of each version of what the CI found of the tests, that with what each test said cut,
                 // and where each cut put what it added.
-                let mut added = BTreeMap::new();
-                for (at, (text, marks)) in results_given(flow, work, &round.cell, &of.beside.tools) {
-                    given_as.insert(at.clone(), text);
-                    added.insert(at, marks);
-                }
+                let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools);
+                given_as.extend(cut);
                 let carried = context::Carried {
                     about,
                     main: told.as_ref(),
@@ -3126,13 +3124,15 @@ mod tests {
                 .find(|c| c.id == id.into())
                 .expect("the cell is in the flow")
         };
-        let given = results_given(&flow, &work, cell("I1"), &beside.tools);
+        let (given, added) = results_given(&flow, &work, cell("I1"), &beside.tools);
         assert_eq!(
             given.keys().collect::<Vec<_>>(),
             [&("check".into(), Seq(5))],
             "{given:?}"
         );
-        let (cut, added) = &given[&("check".into(), Seq(5))];
+        assert_eq!(given.keys().collect::<Vec<_>>(), added.keys().collect::<Vec<_>>());
+        let cut = &given[&("check".into(), Seq(5))];
+        let added = &added[&("check".into(), Seq(5))];
         assert_eq!(added.len(), 1, "one cut added a marker: {added:?}");
         let (from, to) = added[0];
         assert!(
@@ -3158,7 +3158,7 @@ mod tests {
             .filter(|c| c.given.iter().all(|g| g.block.as_str() != "check"))
         {
             assert!(
-                results_given(&flow, &work, other, &beside.tools).is_empty(),
+                results_given(&flow, &work, other, &beside.tools).0.is_empty(),
                 "{:?}",
                 other.id
             );

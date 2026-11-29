@@ -1775,8 +1775,9 @@ fn a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_the_same
 // a block that holds test results has, in place of what each test said and was cut, a marker of its own, whose bytes are
 // not the records': so the bytes of the records that are in the message are those of the text given less its markers,
 // and the line says the bytes of the rest, which are the same the marker in the fence says it left out. Here the records
-// hold 500 lines of ten bytes; the text given has the first fifty, a marker saying four thousand bytes left out, and the
-// last fifty.
+// hold 500 lines of ten bytes; the text given has the first fifty, a marker, and the last fifty. The cut that made it
+// leaves out the lines 50 to 449, four thousand bytes, and the line break that ends line 49, which the break before the
+// marker takes the place of: four thousand and one bytes, as its marker says.
 #[test]
 fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_message_not_the_bytes_the_markers_add()
 {
@@ -1787,13 +1788,13 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
     let place = sim.version("request");
     let lines: Vec<&str> = stored.lines().collect();
     let given = format!(
-        "{}\n[400 lines, 4000 bytes of what it said are left out]\n{}",
+        "{}\n[400 lines, 4001 bytes of what it said are left out]\n{}",
         lines[..50].join("\n"),
         lines[450..].join("\n")
     );
     // The marker, with the line break before it and the one after it, begins after the first fifty lines, which are 499
     // bytes, the last of them with no break after it.
-    let marker = "[400 lines, 4000 bytes of what it said are left out]";
+    let marker = "[400 lines, 4001 bytes of what it said are left out]";
     let added = BTreeMap::from([(
         (BlockId::from("request"), Seq(place)),
         vec![(499, 499 + 1 + marker.len() + 1)],
@@ -1822,12 +1823,13 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
     .expect("the round is entered");
     let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
     assert!(
-        body.contains("[400 lines, 4000 bytes of what it said are left out]"),
+        body.contains("[400 lines, 4001 bytes of what it said are left out]"),
         "{body}"
     );
     // The records hold 4999 bytes (the line break at their end is not counted); the message has the first fifty lines,
-    // ten bytes each, and the last fifty, of which the last is nine bytes: 999. The lines 50 to 449 are not in it.
-    let (size, left) = (stored.trim_end_matches('\n').len(), 400 * 10);
+    // of which the last is nine bytes, as the break after it is left out, and the last fifty, of which the last is nine
+    // bytes: 998. The lines 50 to 449 and that break are not in it.
+    let (size, left) = (stored.trim_end_matches('\n').len(), 400 * 10 + 1);
     assert_eq!(size, 4999);
     assert_eq!(
         after,
@@ -1850,8 +1852,8 @@ fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_an
     let place = sim.version("request");
     let lines: Vec<&str> = stored.lines().collect();
     let (first, second) = (
-        "[30 lines, 300 bytes of what it said are left out]",
-        "[31 lines, 310 bytes of what it said are left out]",
+        "[30 lines, 301 bytes of what it said are left out]",
+        "[31 lines, 311 bytes of what it said are left out]",
     );
     // Lines 100 to 129 and 800 to 830 are what two tests said and were cut; each marker has a line break on each side.
     let mut given = lines[..100].join("\n");
