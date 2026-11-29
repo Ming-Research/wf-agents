@@ -529,9 +529,9 @@ impl<'a> Waits<'a> {
 }
 
 /// What the work waited for on its records as they stood before `place`, or as they stand where there is none, with
-/// what held every work at once then: the owner, where the one
-/// definition of that says it waited on them ([`owner::waits`]); a pause, its own or the pause of everything; the stop
-/// of the engine, where `stopping`, which holds a work that would begin a round or waits for a slot or for the turn;
+/// what held every work at once then: the owner, where the one definition of that says it waited on them
+/// ([`owner::waits`]); a pause, its own or the pause of everything; the stop of the engine, where `stopping`, which
+/// holds a work that would begin a round or waits for a slot or for the turn;
 /// the turn of its project, which another work holds; what held the rounds of the service the round it would begin is
 /// of (`outside`), where it would begin one ([`owner::would_begin`]); the items its item depends on; the slots, where the
 /// walk would run a cell that takes one in a room with every slot free and nothing held back the rounds of its service,
