@@ -177,12 +177,35 @@ fn ere(text: &str) -> String {
     out
 }
 
+/// Where a command of a command line begins, in the hook's input: at the start of the command line's JSON string, or
+/// after a separator Claude Code splits a command line at (`&&`, `||`, `;`, `|`, `|&`, `&`, a newline) or what opens a
+/// subshell, a command substitution or a group (`(`, `$(`, a backquote, `{`), whose commands its rules apply to too.
+const BEGINS: &str = r#""command": ?"(([^"\\]|\\.)*(&&|[|]|[;&]|\\n|[(`{]))?([[:space:]]|\\t)*"#;
+
+/// What may come before the command itself, each followed by a space, as Claude Code matches a rule that refuses past
+/// it: a word of the shell that begins a control-flow body or a condition; an assignment of a variable, its value bare,
+/// in quotes or in single quotes; or a wrapper that runs its argument as the command (`timeout`, `time`, `nice`,
+/// `nohup`, `stdbuf`, `command`, `builtin`, zsh's `noglob`, and `xargs`), with its options and their arguments, a
+/// number, a duration or a signal's name.
+const LEADS: &str = concat!(
+    r#"(((do|then|else|elif|if|while|until|!)"#,
+    r#"|[[:alpha:]_][[:alnum:]_]*=(\\"([^"\\]|\\[^"])*\\"|'[^']*'|[^[:space:]"'\\;&|()`]|\\[^"nt])*"#,
+    r#"|(timeout|time|nice|nohup|stdbuf|command|builtin|noglob|xargs)"#,
+    r#"(([[:space:]]|\\t)+(-[^[:space:]"\\]*|[[:digit:]][[:digit:].]*[smhd]?|[[:upper:]][[:upper:][:digit:]]*))*)"#,
+    r#"([[:space:]]|\\t)+)*"#,
+);
+
+/// What may follow a refused command, which is the whole of its words: the end of a word.
+const ENDS: &str = r#"([[:space:]]|"|\\[nt]|[;&|)`])"#;
+
 /// What the input of the hook before a use of a tool matches where the use is refused, as extended regular expressions
 /// `grep -E` takes: a refused command, and, of a line that only reads, a command that changes the repository, where a
-/// command of the command line begins with it and goes no further or on after a space; and, of a line that only reads,
-/// a tool that edits files. The command line's commands are those Claude Code applies its rules to, under the same
-/// permissions: split at `&&`, `||`, `;`, `|`, `&` and newlines. The input is JSON, written with or without a space
-/// after a colon, the command line a string in which a newline is `\n` and a quote `\"`.
+/// command of the command line, past what may come before it ([`LEADS`]), begins with it and goes no further or on
+/// after a space; and, of a line that only reads, a tool that edits files. The commands of a command line are those
+/// Claude Code applies its rules to, under the same permissions ([`BEGINS`]). The input is JSON, written with or without
+/// a space after a colon, the command line a string in which a newline is `\n` and a quote `\"`. As Claude Code's rules
+/// do, it matches the command as it is written, not one run by a path, by `sh -c` or by a script; and it reads no
+/// quoting of the shell's, so that a refused command after a separator within quotes is refused too.
 fn refused_expressions(permissions: &Permissions) -> Vec<String> {
     let json_text = |text: &str| {
         let written = Value::from(text).to_string();
@@ -194,10 +217,7 @@ fn refused_expressions(permissions: &Permissions) -> Vec<String> {
         .collect();
     let mut expressions = Vec::new();
     if !commands.is_empty() {
-        expressions.push(format!(
-            r#""command": ?"(([^"\\]|\\.)*(&&|[|]|[;&]|\\n))?([[:space:]]|\\t)*({})([[:space:]]|"|\\[nt]|[;&|)])"#,
-            commands.join("|")
-        ));
+        expressions.push(format!("{BEGINS}{LEADS}({}){ENDS}", commands.join("|")));
     }
     if permissions.reads_only {
         let tools: Vec<String> = EDIT_TOOLS.iter().map(|tool| ere(tool)).collect();
