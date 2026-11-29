@@ -234,10 +234,10 @@ crate's own command, wrapped to keep what it was given and printed (`results/t9/
 - Every start's stream began with notices as items of the type `error`: two that `--dangerously-bypass-hook-trust` is
   on, and one "ignoring additionalContextLimit for PostModelRequest hook". After t9 the lists give that hook no such
   limit, since the program said it ignores it. Two hooks' commands were changed after t9 too: the hook after a call
-  appends its line in one write, and the hook before a tool matches each command of a command line, nested ones too,
-  past the wrappers and assignments before it, as Claude Code's rules match it. The lists t9 ran
-  differ from those in the repository only in these three values of `-c hooks.*`, each still a TOML table of the same
-  keys.
+  appends its line in one write, and the hook before a tool matches each command of a command line, nested ones and
+  those of a `case`'s branches too, past the wrappers and assignments before it, as Claude Code's rules match it. The
+  lists t9 ran differ from those in the repository only in these three values of `-c hooks.*`, each still a TOML table
+  of the same keys.
 - The ping read 23,680 of its 24,131 tokens from the cache; the fork read none, as in t3. The calls took 8 points of the
   five-hour window (77% to 85%) and 1 of the weekly.
 

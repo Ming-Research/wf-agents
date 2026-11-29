@@ -178,18 +178,21 @@ fn ere(text: &str) -> String {
 }
 
 /// Where a command of a command line begins, in the hook's input: at the start of the command line's JSON string, or
-/// after a separator Claude Code splits a command line at (`&&`, `||`, `;`, `|`, `|&`, `&`, a newline) or what opens a
-/// subshell, a command substitution or a group (`(`, `$(`, a backquote, `{`), whose commands its rules apply to too.
-const BEGINS: &str = r#""command": ?"(([^"\\]|\\.)*(&&|[|]|[;&]|\\n|[(`{]))?([[:space:]]|\\t)*"#;
+/// after a separator Claude Code splits a command line at (`&&`, `||`, `;`, `|`, `|&`, `&`, a newline), what opens a
+/// subshell, a command substitution or a group (`(`, `$(`, a backquote, `{`), or the `)` that ends a pattern of a
+/// `case`, before the commands of its branch, whose commands its rules apply to too.
+const BEGINS: &str = r#""command": ?"(([^"\\]|\\.)*(&&|[|]|[;&]|\\n|[()`{]))?([[:space:]]|\\t)*"#;
 
 /// What may come before the command itself, each followed by a space, as Claude Code matches a rule that refuses past
 /// it: a word of the shell that begins a control-flow body or a condition; an assignment of a variable, its value bare,
-/// in quotes or in single quotes; or a wrapper that runs its argument as the command (`timeout`, `time`, `nice`,
-/// `nohup`, `stdbuf`, `command`, `builtin`, zsh's `noglob`, and `xargs`), with its options and their arguments, a
-/// number, a duration or a signal's name.
+/// in quotes or in single quotes, or a command substitution, in `$(` and `)` with parentheses nested one deep within
+/// it or in backquotes, any of which may be put together in one value; or a wrapper that runs its argument as the command
+/// (`timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`, `builtin`, zsh's `noglob`, and `xargs`), with its options
+/// and their arguments, a number, a duration or a signal's name.
 const LEADS: &str = concat!(
     r#"(((do|then|else|elif|if|while|until|!)"#,
-    r#"|[[:alpha:]_][[:alnum:]_]*=(\\"([^"\\]|\\[^"])*\\"|'[^']*'|[^[:space:]"'\\;&|()`]|\\[^"nt])*"#,
+    r#"|[[:alpha:]_][[:alnum:]_]*=(\\"([^"\\]|\\[^"])*\\"|'[^']*'|[^[:space:]"'\\;&|()`]|\\[^"nt]"#,
+    r#"|[$][(]([^()"\\]|\\.|[(]([^()"\\]|\\.)*[)])*[)]|`([^`"\\]|\\.)*`)*"#,
     r#"|(timeout|time|nice|nohup|stdbuf|command|builtin|noglob|xargs)"#,
     r#"(([[:space:]]|\\t)+(-[^[:space:]"\\]*|[[:digit:]][[:digit:].]*[smhd]?|[[:upper:]][[:upper:][:digit:]]*))*)"#,
     r#"([[:space:]]|\\t)+)*"#,

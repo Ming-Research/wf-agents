@@ -88,12 +88,13 @@ fn the_hook_before_a_tool_refuses_a_refused_command_run_after_another() {
 
 // A refused command is refused where the model runs it under a wrapper that runs its argument as the command
 // (`timeout`, `time`, `nice`, `nohup`), after an assignment of a variable, in a subshell, in a command substitution or
-// in the body of a loop, as Claude Code's rules refuse it under the same permissions: its documentation strips those
-// wrappers and any leading assignment before a deny rule is matched ("Wrappers"), and applies a deny rule to a
-// command nested in a subshell, a substitution or a control-flow body ("Compound commands"). A wrapper around a
-// command that is not refused, and a refused command's words given to `echo` as text, are let be. Fails where only a
-// command that begins the command line or follows a separator is matched, which lets `timeout 600 cargo build` and
-// `RUSTFLAGS=-Dwarnings cargo build` run the heavy work on the host that every agent is refused.
+// in the body of a loop or of a branch of a `case`, as Claude Code's rules refuse it under the same permissions: its
+// documentation strips those wrappers and any leading assignment before a deny rule is matched ("Wrappers"), and
+// applies a deny rule to a command nested in a subshell, a substitution or a control-flow body ("Compound commands").
+// A wrapper around a command that is not refused, a refused command's words given to `echo` as text, and a branch of a
+// `case` whose command is not refused are let be. Fails where only a command that begins the command line or follows a
+// separator is matched, which lets `timeout 600 cargo build` and `RUSTFLAGS=-Dwarnings cargo build` run the heavy work
+// on the host that every agent is refused.
 #[test]
 fn the_hook_before_a_tool_refuses_a_refused_command_under_a_wrapper_an_assignment_or_a_subshell() {
     let writes = codex::start::refusing_command(&permissions(false));
@@ -106,28 +107,37 @@ fn the_hook_before_a_tool_refuses_a_refused_command_under_a_wrapper_an_assignmen
         "(cargo build --release)",
         "echo \"$(cargo build --release 2>&1 | tail -n 5)\"",
         "for p in a b; do cargo build --release; done",
+        "case \"$1\" in build) cargo build --release;; esac",
     ] {
         assert!(refuses(&writes, &running(wrapped)), "{wrapped:?}");
     }
-    for let_be in ["timeout 5 ls", "echo cargo build is refused"] {
+    for let_be in [
+        "timeout 5 ls",
+        "echo cargo build is refused",
+        "case \"$1\" in list) ls;; esac",
+    ] {
         assert!(!refuses(&writes, &running(let_be)), "{let_be:?}");
     }
 }
 
-// A refused command is refused after an assignment whose value is a command substitution, as a model sets a variable
-// to a directory it makes for the run: Claude Code's documentation ("Wrappers") says a deny rule matches past any
-// leading assignment, giving `FOO=bar rm -rf tmp/` as its example, and names no kind of value it does not match past.
-// The same assignment before a command that is not refused is let be. Fails where an assignment's value may hold no
-// parenthesis, which lets `CARGO_TARGET_DIR=$(mktemp -d) cargo build` run the heavy work on the host.
+// A refused command is refused after an assignment whose value is a command substitution, in `$(` and `)`, nested or
+// not, or in backquotes, as a model sets a variable to a directory it makes for the run: Claude Code's documentation
+// ("Wrappers") says a deny rule matches past any leading assignment, giving `FOO=bar rm -rf tmp/` as its example, and
+// names no kind of value it does not match past. The same assignment before a command that is not refused is let be.
+// Fails where an assignment's value may hold no parenthesis, or no backquote, which lets
+// `CARGO_TARGET_DIR=$(mktemp -d) cargo build` run the heavy work on the host.
 #[test]
 fn the_hook_before_a_tool_refuses_a_refused_command_after_an_assignment_of_a_command_substitution() {
     let writes = codex::start::refusing_command(&permissions(false));
     for assigned in [
         "CARGO_TARGET_DIR=$(mktemp -d) cargo build --release",
         "cd crates/codex && TARGET=$(pwd)/target cargo build --release",
+        "TARGET=$(dirname $(pwd))/target cargo build --release",
+        "cd crates/codex && TARGET=`pwd`/target cargo build --release",
     ] {
         assert!(refuses(&writes, &running(assigned)), "{assigned:?}");
     }
-    let let_be = "CARGO_TARGET_DIR=$(mktemp -d) ls";
-    assert!(!refuses(&writes, &running(let_be)), "{let_be:?}");
+    for let_be in ["CARGO_TARGET_DIR=$(mktemp -d) ls", "TARGET=`pwd`/target ls"] {
+        assert!(!refuses(&writes, &running(let_be)), "{let_be:?}");
+    }
 }
