@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flow::Texts;
-use flow::agents::{ResultGiven, fill};
+use flow::agents::{Tool, fill};
 use store::WorkNumber;
 use work::timed::{Reading, Source};
 use work::{Ask, Call, Time, Work};
@@ -619,9 +619,10 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
 /// The versions of the datum `test_runs` as the work's records now say them: one for each call of `run_tests` that has
 /// a result, in the order the results were recorded, in the words of the datum's definition (`texts`), each filled with
 /// the call's number among them, what it asked for as the agent wrote it, and its result as a round of the engineer is
-/// given it: its end of whitespace left off, and cut where the tool's words (`given`) say, with the datum's own `cut`
-/// words, which name no file. Nothing of the result is read here.
-pub fn runs(work: &Work, texts: &Texts, given: Option<&ResultGiven>) -> Vec<String> {
+/// given it: with what each test said cut where the tool's words (`result`) say, its end of whitespace left off, and cut
+/// where the tool's `given` says, with the datum's own `cut` words, which name no file, and the bytes the record holds
+/// as its size. Nothing of the result is read here.
+pub fn runs(work: &Work, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
     let says = |name: &str| texts.get(name).unwrap_or_default();
     let asked = work
         .records
@@ -635,11 +636,17 @@ pub fn runs(work: &Work, texts: &Texts, given: Option<&ResultGiven>) -> Vec<Stri
         .enumerate()
         .map(|(i, (call, input))| {
             let result = work.results.get(&call).map(String::as_str).unwrap_or_default();
-            let result = match given {
-                Some(given) => given.cut_with(result, |kept, size| {
-                    fill(says("cut"), &[("given", kept), ("size", size)])
-                }),
+            let result = match tool {
                 None => result.trim_end().to_string(),
+                Some(tool) => {
+                    let shown = tool.shortened(result);
+                    match &tool.given {
+                        Some(given) => given.cut_with(&shown, |kept, _| {
+                            fill(says("cut"), &[("given", kept), ("size", &result.len().to_string())])
+                        }),
+                        None => shown.trim_end().to_string(),
+                    }
+                }
             };
             fill(
                 says("call"),
@@ -986,12 +993,18 @@ mod tests {
             ("call".to_string(), "#{n} {request}: {result}".to_string()),
             ("cut".to_string(), "(cut: {given} of {size})".to_string()),
         ]);
-        let given = ResultGiven {
+        let mut run_tests: Tool = toml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/tools/run_tests.toml"
+        )))
+        .expect("the file of run_tests reads");
+        run_tests.given = Some(flow::agents::ResultGiven {
             bound: 16,
             cut: "(cut: {given} of {size}, in {file})".to_string(),
-        };
+            cut_each: "(cut above, in {file})".to_string(),
+        });
         assert_eq!(
-            runs(&work, &texts, Some(&given)),
+            runs(&work, &texts, Some(&run_tests)),
             [
                 "#1 second asked: ended first {n}".to_string(),
                 "#2 first asked: xxxxxxxxxééé\n\n(cut: 15 of 19)".to_string(),

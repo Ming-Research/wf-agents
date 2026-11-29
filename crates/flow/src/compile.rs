@@ -350,6 +350,10 @@ pub struct Block {
     /// that lacks its latest version is given each entry named whole in its place, as the tree's latest version has
     /// it. A cell takes it only as its latest.
     pub names_tree_entries: bool,
+    /// Its text is what the project's CI found of the tests, as the words of the tool `run_tests` write a result, as its
+    /// file says (`holds_test_results`): a round is given each test's output in it cut as those words say, the records
+    /// keeping it whole.
+    pub holds_test_results: bool,
     /// Who writes it.
     pub writers: Writers,
     /// Who reads it.
@@ -2665,6 +2669,7 @@ impl<'a> Definition<'a> {
                         .collect(),
                     answers_in_the_tree: declared.answers_in_the_tree,
                     names_tree_entries: declared.names_tree_entries,
+                    holds_test_results: declared.holds_test_results,
                     writers: Writers {
                         cells: ids(&writers),
                         people: declared.people,
