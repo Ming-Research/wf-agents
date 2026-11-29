@@ -414,16 +414,38 @@ export async function read<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-/// The definition shown, and what an agent is sent as each of its cells is entered, read together. What an agent is
-/// sent that could not be read is said with why, the route's own reason or the read's, and the flow is shown without
-/// it.
-export async function load(): Promise<{
+/// A flow as one row of the list of the flows: its name, the version the engine runs it on, and what its definition
+/// writes of it. One whose definition does not compile says how many faults it has, and one whose directory cannot be
+/// read says why.
+export type FlowRow = { name: string; installed?: Installed } & (
+  | { state: 'compiled'; cells: string[]; lines: string[]; tools: string[]; limits: Limits }
+  | { state: 'faults'; faults: number }
+  | { state: 'unreadable'; reason: string }
+);
+
+/// What the list of the flows answers: every flow the engine runs, in the order the engine was given them.
+export interface Listed {
+  flows: FlowRow[];
+}
+
+/// The address of a flow's route of the interface, `rest` after it.
+const flowPath = (name: string, rest = ''): string => `/api/v1/flows/${encodeURIComponent(name)}${rest}`;
+
+/// The flows the engine runs.
+export function loadFlows(): Promise<Listed> {
+  return read<Listed>('/api/v1/flows');
+}
+
+/// The definition of the flow of this name, and what an agent is sent as each of its cells is entered, read together.
+/// What an agent is sent that could not be read is said with why, the route's own reason or the read's, and the flow is
+/// shown without it.
+export async function load(name: string): Promise<{
   definition: Definition;
   given: Given;
 }> {
   const [definition, given] = await Promise.all([
-    read<Definition>('/api/v1/flow'),
-    read<Given>('/api/v1/flow/given').catch(
+    read<Definition>(flowPath(name)),
+    read<Given>(flowPath(name, '/given')).catch(
       (e: unknown): Given => ({ state: 'unread', why: e instanceof Error ? e.message : String(e) }),
     ),
   ]);

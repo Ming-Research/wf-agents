@@ -1,9 +1,15 @@
 # The flow
 
-The view of a flow's definition: its matrix, its flowchart, and the panels for what is chosen on them.
+The list of the flows the engine runs, and the view of one flow's definition: its matrix, its flowchart, and the panels for what is chosen on them.
+
+### decision the-flow-view-is-a-list-of-the-flows
+The Flow view lists the flows the engine runs, a row each in the order given, its columns what the definitions write; a row opens its flow at an address that holds its name.
+- replaced: The page showing only the first flow the engine was given was on main; the owner changed it, because he could not see the deliver and study flows, and more flows come.
+- rejected: an agent proposed headers that order the list, as the list of works has; the owner rejected it, because with three flows no order is needed, and it is added when there are more.
+- rejected: an agent proposed a column of how many works run on each flow; the owner rejected it, because the list holds only what the definitions write, and not what the engine counts as it runs.
 
 ### decision a-flowchart-beside-the-matrix
-The Flow view draws the flow as a flowchart or as the matrix, with a switch on its line, the flowchart until the owner picks the matrix; one window shows what is chosen on either.
+A flow opened from the list is drawn as a flowchart or as the matrix, with a switch on its line, the flowchart until the owner picks the matrix; one window shows what is chosen on either.
 - replaced: The matrix alone was on main; the owner changed it, because he wanted the branches, the ways back and what the data do drawn on the lines between the cells, as the old system's flowchart drew them.
 - replaced: The matrix shown first was on main; the owner changed it, because he asked for the flowchart first, giving no reason.
 
@@ -12,13 +18,13 @@ A chart names a cell by its id, the matrix with its effort under it and the flow
 - rejected: an agent proposed piling into the chart's cells what was settled for each, and listing what was open under the chart; the owner rejected it, because he cannot look at the chart and read other text at once, and the chart is everything to him.
 
 ### decision the-flow-view-compares-no-versions
-The Flow view draws the definition in the flow's directory, read at each request, which with the program's own flows is the one that runs; no switch to an earlier version, no list of changes.
+The Flow view draws each flow's definition in its directory, read at each request, which with the program's own flows is the one that runs; no switch to an earlier version, no list of changes.
 - replaced: A switch between the flow as it is and as it was, with a list of what changed, its rows struck through and coloured, was on main; the owner changed it, because the comparison could not be read.
 - replaced: A flow directory that could differ from the flow that runs, so that an edit showed on the page before the engine restarted, was on main; the owner changed it, because every item on the page is then what runs, and an edit shows once the program that carries it is installed.
 - rejected: an agent proposed that the page draw the `flow/` of a project checkout that a setting names, to preview an edit before the program is built; the owner rejected it, because it adds a setting, and the page could then draw a flow that no work runs.
 
 ### decision the-flow-view-says-which-flow-the-engine-runs
-Beside the flow's name the Flow view says which version of the flow's files the engine runs, by the start of its digest, and marks files in the directory that differ from it, in no state colour.
+Beside each flow's name, in the list and on its page, the Flow view says which version of its files the engine runs, by the start of its digest, and marks files that differ, in no state colour.
 - replaced: The page drawing the directory's definition and saying nothing of which version the engine runs was on main; the owner changed it, because after the directory changed the page drew a definition no work ran, and did not say so.
 - rejected: an agent proposed saying nothing, and showing a mark only where the files differ; the owner rejected it, because he wants to see at any time which version the engine runs.
 - rejected: an agent proposed the mark in orange; the owner rejected it, because orange means a question the owner may answer ahead, and a mark that is no question would be looked for as one.

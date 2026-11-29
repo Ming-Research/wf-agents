@@ -89,10 +89,12 @@ describe('the switch between the matrix and the flowchart', () => {
       [...page.querySelectorAll('.view-lines > .view-row')].map((r) =>
         [...r.children].map((c) => c.className.split(' ')[0]),
       );
-    expect(rows()).toEqual([['view-name', 'view-facts', 'view-end'], ['legend']]);
+    // The flow's name stands in the title, which holds the way back too where the flow is opened from the list.
+    expect(rows()).toEqual([['view-title', 'view-facts', 'view-end'], ['legend']]);
+    expect(page.querySelector('.view-row > .view-title > .view-name')).not.toBeNull();
     expect(texts(page, '.view-row .view-end > *')).toEqual(['MatrixFlowchart', 'Data arrows']);
     click(button(page, 'Matrix'));
-    expect(rows()).toEqual([['view-name', 'view-facts', 'view-end'], ['legend']]);
+    expect(rows()).toEqual([['view-title', 'view-facts', 'view-end'], ['legend']]);
     expect(texts(page, '.view-row .view-end > *')).toEqual(['MatrixFlowchart']);
   });
 });

@@ -12,6 +12,6 @@ fn dir(name: &str) -> PathBuf {
 #[tokio::test]
 async fn the_small_flow_compiles() {
     let router = web::router(web::Flows::dirs(dir("small"), Box::new(has)));
-    let flow = get_json(&router, "/api/v1/flow").await;
+    let flow = get_json(&router, "/api/v1/flows/small").await;
     assert_eq!(flow["state"], "compiled", "{flow}");
 }
