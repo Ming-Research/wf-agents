@@ -22,7 +22,17 @@
 import type { Watch } from '../api';
 import type { CallRow, Item, Outline, Run, Step, Summary, WorkPage, Writer } from '../works-api';
 import { type RunState } from './state-marks';
-import { type Part, STATE, callWords, causeWords, plain, sentence, stateOf, stoppedAt, writerWords } from './words';
+import {
+  type Part,
+  callWords,
+  causeWords,
+  plain,
+  sentence,
+  stateOf,
+  stoppedAt,
+  waitsItsTurn,
+  writerWords,
+} from './words';
 
 /// A new session of a line, as a step.
 export type SessionStep = Step & { kind: 'session' };
@@ -44,7 +54,7 @@ export interface HistoryRow {
   /// What woke the run, named at its left; none of a line between runs.
   names: Named[];
   /// Of a line between runs, what was done to the work there; none of a run.
-  divider: 'paused' | 'resumed' | 'cancelled' | 'reopened' | null;
+  divider: 'paused' | 'resumed' | 'cancelled' | 'merged outside' | 'reopened' | null;
   /// Of a run of a cell the flow has, its cell's column and how it ended or stands.
   run: { column: number; state: RunState; words: string } | null;
   /// Of a run woken by what a run of another cell the flow has wrote, that cell's column, where the arrow starts, and
@@ -203,8 +213,11 @@ export function sessionsBegun(steps: Step[]): Map<number, SessionStep[]> {
 }
 
 /// How a run ended or stands, in the console's strip's states: it finished; it was abandoned, and its cell runs again;
-/// the work is stopped at its cell; a round of it runs, or it waits for a call or an act carried out for it; its last
-/// round failed, or what it handed in last was sent back; or else it is at rest between two rounds.
+/// the work is stopped at its cell; a round of it runs, or it waits for a call or an act carried out for it; its next
+/// round is its last again, that round having failed or what it returned being sent back, as the engine says of its
+/// cell; or else it is at rest between two rounds. A run still open of a work that waits its turn, at rest or waiting
+/// for a call, waits its turn. A run still open stands as the engine says its cell stands, and is
+/// not read again from what its last round came back as.
 export function runState(run: Run, summary: Pick<Summary, 'now' | 'cells' | 'waits'>): RunState {
   const end = run.end;
   if (end?.kind === 'abandoned') return 'again';
@@ -212,9 +225,9 @@ export function runState(run: Run, summary: Pick<Summary, 'now' | 'cells' | 'wai
   if (stoppedAt(summary) === run.cell) return 'stopped';
   const now = summary.cells.find((c) => c.cell === run.cell && c.open === run.run)?.state;
   if (now === 'running') return 'running';
-  if (now === 'calling') return 'waiting';
-  const back = run.rounds.at(-1)?.back?.kind;
-  return now === 'failed' || back === 'failed' || back === 'handedIn' ? 'failed' : 'atRest';
+  if (now === 'failed') return 'failed';
+  if (waitsItsTurn(summary)) return 'queued';
+  return now === 'calling' ? 'waiting' : 'atRest';
 }
 
 /// The run the item's window's Step shows where no row of the history is chosen: the run whose round is under way,
@@ -241,7 +254,8 @@ function answers(page: Pick<WorkPage, 'steps' | 'questions'>): Map<number, { que
   return out;
 }
 
-/// A line between runs, where the work was paused, let on again, cancelled or reopened, and what was done there.
+/// A line between runs, where the work was paused, let on again, cancelled, merged outside the engine or reopened, and
+/// what was done there.
 const divide = (
   divider: NonNullable<HistoryRow['divider']>,
   did: Part[],
@@ -274,6 +288,8 @@ export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' |
         return divide('resumed', ['let on again']);
       case 'cancelled':
         return divide('cancelled', [step.why ? `cancelled: ${step.why}` : 'cancelled']);
+      case 'mergedOutside':
+        return divide('merged outside', [step.why ? `merged outside the engine: ${step.why}` : 'merged outside the engine']);
       case 'reopened':
         return divide('reopened', [`reopened: ${step.why}`]);
       case 'wrote':
@@ -285,8 +301,11 @@ export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' |
   const rows: HistoryRow[] = [];
   steps.forEach((step, index) => {
     const row = rowOf(step);
-    // A line before the first run divides nothing: a work is added paused, and let on to begin.
-    if (row === null || (row.divider !== null && !rows.some((r) => r.divider === null))) return;
+    if (row === null) return;
+    // A line before the first run divides nothing: a work is added paused, and let on to begin. The end as merged
+    // outside the engine is the exception: it is the one record of how an item done in a session ended, as such an item
+    // may never have run, and no later line takes it back.
+    if (row.divider !== null && row.divider !== 'merged outside' && !rows.some((r) => r.divider === null)) return;
     rows.push({ key: `${step.kind}:${step.at}`, index, step, ...row });
   });
   return rows;
@@ -332,15 +351,16 @@ export const wayOf = (order: Order): Way =>
   (FIRST_WAY[order.by] === 'ascending') !== order.turned ? 'ascending' : 'descending';
 
 /// Where a work's state stands in the order of states: waiting for the owner, halted, running, waiting for another,
-/// paused, merged, cancelled.
+/// paused, not started, merged, cancelled.
 function stateRank(work: Summary): number {
-  const { tone, word } = stateOf(work);
+  const { tone, which } = stateOf(work);
   if (tone === 'owner') return 0;
   if (tone === 'failed') return 1;
   if (tone === 'running') return 2;
-  if (tone === 'done') return 5;
-  if (word === STATE.cancelled) return 6;
-  if (word === STATE.paused) return 4;
+  if (tone === 'done') return 6;
+  if (which === 'cancelled') return 7;
+  if (which === 'notStarted') return 5;
+  if (which === 'paused') return 4;
   return 3;
 }
 

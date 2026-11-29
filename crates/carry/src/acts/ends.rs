@@ -122,6 +122,22 @@ async fn a_cancelled_work_has_what_the_host_holds_closed_and_its_worktree_taken_
 }
 
 #[tokio::test]
+async fn a_work_whose_item_was_merged_outside_the_engine_has_what_the_host_holds_closed_as_one_that_did_not_merge() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let place = repo.place(WORK);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    acts.inner
+        .release(&release(End::MergedOutside))
+        .await
+        .expect("it lets go");
+    // Its own pull request, if it opened one, was not what merged: the host closes it, as for a cancel.
+    assert_eq!(acts.inner.host.asked(), [Asked::End(place.branch.clone(), false)]);
+    assert!(!place.dir.exists(), "the worktree is taken away");
+}
+
+#[tokio::test]
 async fn a_work_that_never_started_has_nothing_to_take_away() {
     let repo = Repo::new("true");
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
@@ -500,6 +516,53 @@ async fn an_act_tells_its_round_once_the_host_answers_it_while_it_is_still_under
         }
     }
     assert_eq!(again, 0, "the round is told once");
+}
+
+// GitHub's limit on its requests, met by the check's round, only keeps the check from running for now: the round ends as
+// one the host kept from running, with what kept it and when it may be asked again as GitHub said, so that the engine
+// waits out the reset and counts it toward no pause; a refusal no wait mends is still a failure the owner is told of.
+#[tokio::test]
+async fn a_check_the_hosts_limit_keeps_from_running_ends_its_round_as_held_with_the_hosts_retry() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let limit = decide::Hindrance {
+        obstacle: decide::Obstacle::Limit,
+        retry: Some(decide::Retry::In(3600)),
+    };
+    let refused = Failed::refused("GitHub did not run the check: HTTP 422");
+    for (answer, expected) in [
+        (
+            Failed::held("HTTP 429: rate limit", limit.obstacle, limit.retry),
+            (decide::run::Failure::Held, Some(limit)),
+        ),
+        (refused, (decide::run::Failure::Other, None)),
+    ] {
+        let acts = acts(&repo, Fake::new(&main).judges(Err(answer)));
+        let code = format!("Greets the user, in commit {head}.");
+        let round = checking(item("Greet the user"), written(&[("code", code.as_str())]));
+        let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+        acts.give(round, RoundReply::new(WORK, RunId(4), to));
+        let failure = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match told.recv().await.expect("the round ends") {
+                    service::Message::Happened {
+                        event: engine::Event::Failed { failure, hindrance, .. },
+                        ..
+                    } => break (failure, hindrance),
+                    service::Message::Happened {
+                        event: engine::Event::Returned { .. },
+                        ..
+                    } => panic!("the round returned"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the round fails");
+        assert_eq!(failure, expected);
+    }
 }
 
 #[test]

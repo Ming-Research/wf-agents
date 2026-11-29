@@ -11,6 +11,17 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     let mut d = Driver::saved();
     // The driver saves and loads back after each event, and compares.
     reopened_after(&mut d);
+    // The owner and the architect say something in the item's talk.
+    for (who, after, text) in [
+        (store::Who::Owner, 0, "Why was it cancelled?"),
+        (store::Who::Architect, 1, "It was joined into another."),
+    ] {
+        d.on(Event::Talked {
+            who,
+            after,
+            text: text.to_string(),
+        });
+    }
     let w = &d.work;
     let r = &w.records;
 
@@ -120,7 +131,12 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     // A run is abandoned only as its cell is skipped, a round is stopped, or the work is cancelled: here once.
     assert!(!r.abandoned.is_empty(), "no run abandoned: {:?}", r.abandoned);
     assert_eq!(r.let_go.len(), 1);
-    assert_eq!(r.owner_reads.len(), 1, "the owner's read of the text");
+    assert_eq!(
+        (r.follows.len(), r.clears.len()),
+        (1, 1),
+        "the owner's follow and clear of the text"
+    );
+    assert_eq!(w.talked.len(), 2, "the owner's message and the architect's answer");
     // The last pause is the reopen's: a work reopened is paused until it is let on.
     assert_eq!(
         r.pauses.iter().map(|p| p.paused).collect::<Vec<_>>(),
@@ -392,6 +408,63 @@ fn a_reason_kept_before_it_named_its_blocks_reads_back_naming_none_and_one_kept_
     assert_eq!(serde_json::from_str::<Unmet>(&kept).expect("it reads"), named);
 }
 
+// A failed round that the host only kept from running for now is kept with what kept it and when it may be asked again,
+// beside its kind, which stays a plain word in the file; one kept before it said so has none and reads back as it was
+// (records are only added to, so those of before are read all the same).
+#[test]
+fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_reads_back_with_none() {
+    use decide::run::Failure;
+    use decide::{Hindrance, Obstacle, Retry};
+    let kept = Hindrance {
+        obstacle: Obstacle::Limit,
+        retry: Some(Retry::In(3600)),
+    };
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    let spent = d.spent();
+    // The work is saved after the event and must load back as it is, with the hindrance.
+    d.on(Event::Failed {
+        run,
+        why: "HTTP 429: rate limit".to_string(),
+        failure: Failure::Held,
+        resets: None,
+        hindrance: Some(kept),
+        spent,
+    });
+    d.answer();
+    assert!(
+        d.work.back.values().any(|b| matches!(
+            b,
+            Back::Failed { failure: Failure::Held, hindrance: Some(h), .. } if *h == kept
+        )),
+        "the round kept from running keeps what kept it"
+    );
+    // In the file, the kind stays a word that a query reads as one, and the hindrance has its own field.
+    let rows = dump(&d.saving.as_ref().expect("the work is saved").db.path);
+    let held: Vec<&String> = rows["back"]
+        .iter()
+        .flatten()
+        .filter(|v| v.contains("\\\"held\\\""))
+        .collect();
+    assert_eq!(held.len(), 1, "{:?}", rows["back"]);
+    assert!(held[0].contains("\\\"hindrance\\\""), "{}", held[0]);
+    // A round that failed before the field was kept reads with none, and one with none is kept as it was.
+    let old = r#"{"Failed":{"why":"it failed","failure":"passing","resets":null}}"#;
+    let read: Back = serde_json::from_str(old).expect("a return kept before reads");
+    assert_eq!(
+        read,
+        Back::Failed {
+            why: "it failed".to_string(),
+            failure: Failure::Passing,
+            resets: None,
+            hindrance: None,
+        }
+    );
+    let text = serde_json::to_string(&read).expect("it is JSON");
+    assert!(!text.contains("hindrance"), "{text}");
+}
+
 // A cause recorded before the version the cell last worked from was recorded in it has none and reads back as it was
 // kept; one recorded with it reads back as written (records are only added to, so those of before are read all the
 // same).
@@ -462,4 +535,60 @@ fn a_call_short_of_time_loads_back_with_its_budget_and_each_test_in_the_order_na
         [("zeta", work::ShortHow::Stopped), ("alpha", work::ShortHow::NotStarted)],
         "in the order named"
     );
+}
+
+// Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records), so a
+// follow of each cause and each reason, with its baseline or none, an unfollow with a reason and one with none, and the
+// clears, load back as they were: the driver saves after each event and compares what it loads.
+#[test]
+fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    // Added with the follow option: no baseline, no reason. Then an unfollow with a reason that is not plain text.
+    d.on(Event::Followed {
+        added: true,
+        why: Some("not kept for an item added followed".to_string()),
+    });
+    d.on(Event::Unfollowed {
+        why: Some("It's done, \"mostly\"; see 'ü' and\nthe next line.".to_string()),
+    });
+    // Asked for, with a reason, and unfollowed with none, and asked for with none.
+    d.on(Event::Followed {
+        added: false,
+        why: Some("Look again.".to_string()),
+    });
+    d.on(Event::Unfollowed { why: None });
+    d.on(Event::Followed {
+        added: false,
+        why: None,
+    });
+    d.wrote("request", Outsider::Person, None);
+    let upto = Seq(d.work.tick().0 - 1);
+    d.on(Event::Cleared { upto });
+    let follows: Vec<_> = (d.work.records.follows.iter())
+        .map(|f| (f.followed, f.cause.clone(), f.baseline.is_some()))
+        .collect();
+    assert_eq!(
+        follows,
+        [
+            (true, decide::FollowCause::Added, false),
+            (
+                false,
+                decide::FollowCause::Asked {
+                    why: Some("It's done, \"mostly\"; see 'ü' and\nthe next line.".to_string())
+                },
+                false
+            ),
+            (
+                true,
+                decide::FollowCause::Asked {
+                    why: Some("Look again.".to_string())
+                },
+                true
+            ),
+            (false, decide::FollowCause::Asked { why: None }, false),
+            (true, decide::FollowCause::Asked { why: None }, true),
+        ]
+    );
+    assert_eq!(d.work.records.clears.len(), 1);
 }

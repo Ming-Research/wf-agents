@@ -37,6 +37,7 @@ import type {
   Spent,
   Step,
   SystemPage,
+  TalkPage,
   ToldPage,
   Unmet,
   Version,
@@ -546,6 +547,7 @@ class History {
       // How many projects there are is the build's to say (`build`), which gives the work its project.
       project: null,
       history: { first: { title, level: '2', dependsOn: [] }, changes: [] },
+      dependencies: { on: [], by: [] },
       outline: outlineOf(FLOW),
       flow: FLOW,
       cells: details,
@@ -754,7 +756,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     const s = built.page.summary;
     built.page.project = projectOf(s.number, projects);
     const { title, level, project, history } = built.page;
-    items.push({ number: s.item, title, level, project, added: s.added, dependsOn: [], history, work: s });
+    items.push({ number: s.item, title, level, project, added: s.added, dependsOn: [], mainDependent: null, history, work: s });
   };
 
   keep(long(hours(30)));
@@ -885,7 +887,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
         46,
         146,
         'Fold the panel away',
-        { kind: 'paused', at: 'implement', by: 'owner', why: null },
+        { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null },
         { paused: 'owner' },
       ),
       history: h,
@@ -911,7 +913,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
         50,
         150,
         'Say why a work is paused',
-        { kind: 'paused', at: 'implement', by: 'engine', why },
+        { kind: 'paused', ran: true, at: 'implement', by: 'engine', why },
         { paused: 'engine', waits: [paused] },
       ),
       history: h,
@@ -927,7 +929,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     h.ran('check', [{ block: 'ci', content: 'Passed.', value: 'green' }], { minutes: 12, usd: 0 });
     h.wrote('approval', 'owner', 'Approved.', 'yes', 40);
     h.ran('merge', [], { minutes: 1, usd: 0 });
-    keep({ page: h.page(47, 147, 'Show a block\'s signs', { kind: 'merged' }), history: h });
+    keep({ page: h.page(47, 147, 'Show a block\'s signs', { kind: 'merged', time: h.time }), history: h });
   }
 
   {
@@ -941,7 +943,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     h.round(run, { underWay: true });
     h.did('cancelled', 15);
     h.abandon(run);
-    keep({ page: h.page(48, 148, 'Draw the chart in a canvas', { kind: 'cancelled' }), history: h });
+    keep({ page: h.page(48, 148, 'Draw the chart in a canvas', { kind: 'cancelled', time: h.time }), history: h });
   }
 
   {
@@ -979,6 +981,14 @@ function work(n: number, projects = PROJECTS): Built {
 /// The items, of `projects` projects.
 export function fixtureItems(projects = PROJECTS): Items {
   return { items: fixtures(projects).items, outage: null };
+}
+
+/// The talk between the owner and the architect of the item of this number, of `projects` projects: in the made-up
+/// works nothing was said in it.
+export function fixtureTalk(item: number, projects = PROJECTS): TalkPage {
+  const found = fixtures(projects).items.find((i) => i.number === item);
+  if (found === undefined) throw new Error(`/api/v1/items/${item}/talk answered 404: there is no item ${item}`);
+  return { item, title: found.title, project: found.project, messages: [] };
 }
 
 /// The projects the fixtures' installation names, `projects` of them, in order of their names.

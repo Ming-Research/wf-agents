@@ -2,6 +2,7 @@
 //! its dependencies block and what people wrote for it first, and an add that a stop cuts short leaving all of it or
 //! none.
 
+use decide::FollowCause;
 use driver::{MERGED, NewItem, WAITING};
 use store::ItemChange;
 
@@ -54,6 +55,33 @@ fn an_item_keeps_the_level_it_is_added_at_when_the_driver_opens_again() {
     assert_eq!(level(&h, hard).as_deref(), Some("3"));
     h.reopen();
     assert_eq!(level(&h, hard).as_deref(), Some("3"));
+}
+
+#[test]
+fn an_item_added_with_follow_set_is_followed_from_its_first_entry_and_stays_so_when_the_driver_opens_again() {
+    let mut h = H::new();
+    let (_, plain) = h.add(new_item("a", &[], "judged"));
+    let (_, followed) = h.add(NewItem {
+        follow: true,
+        ..new_item("b", &[], "judged")
+    });
+    let follow = |h: &H, work| {
+        h.d()
+            .work(work)
+            .expect("the work is there")
+            .work
+            .records
+            .follow()
+            .cloned()
+    };
+    assert_eq!(follow(&h, plain), None, "an item added without follow is not followed");
+    let kept = follow(&h, followed).expect("the item added with follow set is followed");
+    assert!(kept.followed);
+    assert_eq!(kept.cause, FollowCause::Added);
+    assert_eq!(kept.baseline, None, "the whole text of an item added followed is new");
+    h.reopen();
+    assert_eq!(follow(&h, plain), None);
+    assert_eq!(follow(&h, followed), Some(kept));
 }
 
 #[test]

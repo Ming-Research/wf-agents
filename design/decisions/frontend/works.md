@@ -27,8 +27,12 @@ A work's history is drawn as the flow's matrix: the cells across, under the matr
 - replaced: A history that did not show the lines, by which cells share a session, was on main; the owner changed it, because the lines should show plainly, drawn with the flow's own parts so that the two never drift apart.
 - replaced: A light background on the cell that ran, instead of its outline, was on main; the owner changed it, because on a dark page the background could hardly be seen.
 
+### decision a-run-sent-back-is-marked-on-its-mark
+A run that was sent back carries, at the top right of its mark in the history, a bold red ↵ and how many times.
+- replaced: How many times a work was sent back, on its card in the console, was on main; the owner changed it, because the card's room is wanted for other things, and a sending back belongs with the run it sent back.
+
 ### decision a-row-is-a-run
-Each row of a work's history is one run of a cell, with what woke it named at the left; a pause, a resume, a cancel or a reopening is a half-height row between runs, a dashed line in the accent.
+Each history row is a run of a cell, named at the left by what woke it; a pause, resume, cancel, merge outside the engine or reopening is a half-height row between runs, a dashed line in the accent.
 - replaced: Rows also for the owner's actions that woke no cell, and for pauses and resumes, was on main; the owner changed it, because the left column then held two kinds of thing, while it should say what woke each run.
 - rejected: an agent proposed that the engine record why a cell's turn came, to say more than first run; the owner rejected it, because a cell runs only when an input changed, and the row's latest input and the order of the rows say that.
 - rejected: an agent proposed a thin rule between the runs for a pause; the owner rejected it, because a thin rule holds no words.
@@ -50,5 +54,5 @@ At a run's right, a work's history names the level, the reasoning effort and the
 - replaced: A history that named no level, effort or model was on main; the owner changed it, because each round records the model it ran on, which no later change of the settings makes untrue.
 
 ### decision a-held-call-is-said-as-the-engines-wait-with-why
-A tool call the host could not carry out for now is said with the sentence of the engine's wait until a time, saying why: GitHub's limit, GitHub failed, no machine took the run, or the network failed.
+A tool call or an act's round the host could not carry out for now is said as the engine's wait until a time, saying why: GitHub's limit, GitHub failed, no machine took the run, or the network failed.
 - replaced: A work waiting for a tool's result said only that it waits for that tool, where it runs and for how long, was on main; the owner changed it, because a wait that GitHub causes should say what it waits for and until when.

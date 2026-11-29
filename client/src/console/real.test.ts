@@ -98,6 +98,7 @@ describe("the item's body, read from the data the flow's card names", () => {
       level: item.level,
       project: item.project,
       history: item.history,
+      dependencies: { on: [], by: [] },
       outline: outlineOf(flow),
       flow,
       cells: [],
@@ -133,6 +134,7 @@ describe("the messages of a work, read from each cell's own words", () => {
       level: item.level,
       project: item.project,
       history: item.history,
+      dependencies: { on: [], by: [] },
       outline: outlineOf(SPOKEN),
       flow: SPOKEN,
       cells: [],
@@ -155,7 +157,7 @@ describe("the messages of a work, read from each cell's own words", () => {
         to: ['owner'],
         quote: null,
         text: 'Done.',
-        reply: { block: 'implement_words', version: 2, read: false },
+        reply: { block: 'implement_words', version: 2, at: 9 },
       },
     ]);
     // A work that ended is given no flow: its card and its talk are read from its outline alone, as a work going on's.
@@ -194,6 +196,7 @@ describe("the messages of a work, read from each cell's own words", () => {
       level: item.level,
       project: item.project,
       history: item.history,
+      dependencies: { on: [], by: [] },
       outline: outlineOf(SPOKEN),
       flow: SPOKEN,
       cells: [],
@@ -224,6 +227,7 @@ describe("the messages of a work, read from each cell's own words", () => {
       level: item.level,
       project: item.project,
       history: item.history,
+      dependencies: { on: [], by: [] },
       outline: outlineOf(SPOKEN),
       flow: SPOKEN,
       cells: [],
@@ -243,7 +247,7 @@ describe("the messages of a work, read from each cell's own words", () => {
   });
 });
 
-describe('what the owner has not read, read from what the engine says of each version', () => {
+describe('the replies and the sections of a work, read as the engine says them', () => {
   const run = { kind: 'run', run: 3, cell: 'implement' } as const;
   const pageOf = (work: number, blocks: WorkPage['blocks'], card: string[]): WorkPage => {
     const item = fixtureItems().items[0];
@@ -254,6 +258,7 @@ describe('what the owner has not read, read from what the engine says of each ve
       level: item.level,
       project: item.project,
       history: item.history,
+      dependencies: { on: [], by: [] },
       outline: outlineOf(flow),
       flow,
       cells: [],
@@ -266,7 +271,7 @@ describe('what the owner has not read, read from what the engine says of each ve
     (_: number, block: string, number: number): Promise<VersionPage> =>
       Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' });
 
-  it("draws a cell's words as a reply only where the engine counts it one, with whether the owner has read it", async () => {
+  it("draws a cell's words as a reply only where the engine counts it one, named by its block, number and place", async () => {
     const page = pageOf(
       10,
       [
@@ -294,12 +299,12 @@ describe('what the owner has not read, read from what the engine says of each ve
     );
     expect(body.messages.map((m) => [m.who, m.text, m.reply])).toEqual([
       ['owner', 'Hello.', undefined],
-      ['implement', 'One.', { block: 'implement_words', version: 3, read: true }],
-      ['implement', 'Two.', { block: 'implement_words', version: 4, read: false }],
+      ['implement', 'One.', { block: 'implement_words', version: 3, at: 9 }],
+      ['implement', 'Two.', { block: 'implement_words', version: 4, at: 12 }],
     ]);
   });
 
-  it('marks changed the paragraphs of the latest version that the last version the owner read does not have, and none of an item read of nothing', async () => {
+  it("draws each section as its latest version whole, read or not: what is new in it is the engine's word", async () => {
     const by = { kind: 'run', run: 1, cell: 'research' } as const;
     const contents = {
       'how/1': 'First.\n\nSecond.',
@@ -316,37 +321,8 @@ describe('what the owner has not read, read from what the engine says of each ve
     );
     const body = await readBody(page, loading(contents));
     expect(body.sections).toEqual([
-      {
-        title: 'how',
-        parts: [
-          { kind: 'text', text: 'First.' },
-          { kind: 'text', text: 'Second, as it is now.\n\nThird.', changed: true },
-        ],
-      },
-      // Nothing of it was read: it is new as a whole, and no passage of it is marked.
+      { title: 'how', parts: [{ kind: 'text', text: 'First.\n\nSecond, as it is now.\n\nThird.' }] },
       { title: 'why', parts: [{ kind: 'text', text: 'Because.' }] },
-    ]);
-  });
-
-  it('names the versions that reading the item reads: the latest a run wrote of each datum the card names, where not read', async () => {
-    const by = { kind: 'run', run: 1, cell: 'research' } as const;
-    const page = pageOf(
-      12,
-      [
-        { name: 'how', versions: [version(3, 1, by, 16, null, { read: true }), version(6, 2, by, 20)] },
-        { name: 'why', versions: [version(4, 1, by, 8, null, { read: true })] },
-        { name: 'plan', versions: [version(5, 1, by, 8), version(7, 2, { kind: 'owner' }, 8)] },
-        // A run's latest version holds only whitespace, which is more than no characters and still nothing: the engine
-        // counts the one before it, which has something in it.
-        { name: 'last', versions: [version(8, 1, by, 10), { ...version(9, 2, by, 3), empty: true }] },
-      ],
-      ['how', 'why', 'plan', 'last', 'later'],
-    );
-    const body = await readBody(page, loading({}));
-    expect(body.toRead).toEqual([
-      { block: 'how', version: 2 },
-      { block: 'plan', version: 1 },
-      { block: 'last', version: 1 },
     ]);
   });
 });
@@ -383,6 +359,7 @@ describe('what the owner may rule of a precondition the work waits for', () => {
       level: item.level,
       project: item.project,
       history: item.history,
+      dependencies: { on: [], by: [] },
       outline: outlineOf(flow),
       flow,
       cells: [],
