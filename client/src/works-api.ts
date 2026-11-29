@@ -291,8 +291,10 @@ export type Fresh = 'none' | 'new' | 'changed';
 
 /// One area of what is new to the owner in an item.
 export type Region =
-  /// A section of the item's card, by its block, that has a new version.
-  | { kind: 'section'; block: string }
+  /// A section of the item's card, by its block, that has a new version. `read` is the place of the entry that wrote
+  /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
+  /// read or the block had nothing then.
+  | { kind: 'section'; block: string; read: number | null }
   /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
   | { kind: 'reply'; block: string; at: number }
   /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
@@ -578,7 +580,8 @@ export interface Version {
   saidTo: string | null;
   /// How long its content is, in characters.
   chars: number;
-  /// Whether it holds nothing, as the engine recorded it and a test of content reads it.
+  /// Whether it holds nothing, as the engine recorded it and a test of content reads it. The page takes it from here
+  /// and judges none from `chars` or from the content.
   empty: boolean;
   /// Whether it is a cell's reply to the owner, as the engine's one definition of a reply says. Absent from an engine
   /// that does not give it yet, as no reply.
