@@ -84,9 +84,9 @@ fn found(dir: &Path, projects: &[(&str, Vec<u8>)]) -> (BTreeMap<String, Result<D
 fn a_declaration_is_carried_only_where_its_protected_paths_name_it_and_one_that_cannot_be_read_holds_its_project() {
     let dir = tempfile::tempdir().expect("a directory");
     let good = base();
-    let listing = ", \"wf-agents.toml\"]";
+    let listing = "\"wf-agents.toml\"";
     assert!(good.contains(listing), "the declaration lists itself");
-    let protecting = |path: &str| good.replace(listing, &format!(", \"{path}\"]")).into_bytes();
+    let protecting = |path: &str| good.replace(listing, &format!("\"{path}\"")).into_bytes();
     let none = good
         .lines()
         .filter(|line| *line != "[protected]" && !line.starts_with("paths = [\"AGENTS.md\""))
