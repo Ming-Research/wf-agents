@@ -173,7 +173,7 @@ struct Standing {
     about: Option<String>,
     reasons: BTreeMap<String, String>,
     answer: Option<u64>,
-    /// The line ([`File::line`]) of each file's change that a version of the question, of any date, was answered with
+    /// The line ([`File::line`]) of each file's change of a version of the question, of any date, whose last answer is
     /// the option `merges` names.
     let_merge: BTreeSet<String>,
 }
