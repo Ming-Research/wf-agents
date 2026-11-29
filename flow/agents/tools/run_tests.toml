@@ -12,8 +12,10 @@ words = '''
 
 # What it says in place of `words` where the host is the local repository.
 words_local = '''
-`run_tests`: runs the project's check command on your worktree as it is, including what is not committed. Ask as
-  `{"tests": [...], "checks": [...]}`; the whole command runs, whatever you name.
+`run_tests`: runs the project's check command on a checkout of `commit`, as git names one in your worktree; with none, of
+  the last commit of the work's branch, and anything not committed is not run. Ask as
+  `{"tests": [...], "checks": [...], "commit": "..."}`; the whole command runs, whatever you name. It gives whether the
+  command passed and what it said.
   Add `"lock": true` to have the engine update the lock files on your last commit first.'''
 
 # What a request that cannot be read as that shape is told, nothing having been run: `{error}` what the reading said.
@@ -43,6 +45,12 @@ which_full = "full workflows"
 came_tests = "{passed} of the {total} tests passed"
 came_checks = "{passed} of the {total} checks passed"
 came_join = "; "
+# What the run came to where it came to no test, no measurement and no check that was read.
+came_none = "no result was read"
+# A run not ended in the time it may take, which the engine cancelled: `{limit}` that time, `{unended}` empty, or
+# `over_limit_unended` where GitHub had not ended the run by then either.
+over_limit = "the run did not complete within {limit}, the time it may take, and the engine cancelled it{unended}"
+over_limit_unended = ", but GitHub had not ended it"
 tests_title = "The tests that did not pass:"
 passed_title = "The tests that passed:"
 jobs_title = "The jobs:"
@@ -101,14 +109,19 @@ unit = "`{metric}` in {unit}"
 units_join = ", "
 unread = "What it measured is not known, and the engine reads no log to guess it: {why}."
 
-# What it says where the host is GitHub. `merge_under_way`, `uncommitted` and `untracked` are said only where no commit
-# is named: a commit that is named is the one run, whatever the worktree holds.
-[github]
-merge_under_way = "A merge is under way in the worktree and is not committed: finish it and commit it, or take it back. Nothing was pushed.\n{changes}"
-uncommitted = "The worktree has changes to tracked files that are not committed, and only what is committed is run: commit them, or take them back, and ask again. Nothing was pushed.\n{changes}"
+# What it says of the commit it runs, whatever the host. `merge_under_way`, `uncommitted` and `untracked` are said only
+# where no commit is named: a commit that is named is the one run, whatever the worktree holds.
+[commit]
+merge_under_way = "A merge is under way in the worktree and is not committed: finish it and commit it, or take it back.\n{changes}"
+uncommitted = "The worktree has changes to tracked files that are not committed, and only what is committed is run: commit them, or take them back, and ask again.\n{changes}"
 untracked = "These files are not tracked by git, so they are not in the run, which runs only what is committed. Commit those that belong to the change:\n{files}"
-none_named = "Nothing was run: you named no test and no check, and only what is named is run. Name what to run, and ask again. Nothing was pushed."
-commit_unknown = "Nothing was run: git finds no commit in your worktree by the name you gave: {why}. Nothing was pushed."
+commit_unknown = "Nothing was run: git finds no commit in your worktree by the name you gave: {why}."
+
+# What it says where the host is GitHub. `nothing_pushed` ends a refusal of [commit]; `none_named` ends with the place
+# `{measure}`, which [places.measure] fills.
+[github]
+nothing_pushed = "Nothing was pushed."
+none_named = "Nothing was run: you named no test and no check, and only what is named is run. Name what to run, and ask again. Nothing was pushed.{measure}"
 no_fast = "Nothing was run: the project declares no workflows, so nothing can be run through run_tests."
 unknown_checks = "Nothing was run: the fast workflow runs only these checks by name: {runs}; not {unknown}."
 runner_missing = "Nothing was run: the workflow runs on {runner}, and this installation has only {have}."
@@ -139,7 +152,6 @@ passed = "passed"
 failed = "failed ({status})"
 could_not = "The check `{command}` could not be run: {why}"
 not_apart = "The tests and checks you named are not run separately: the whole command runs."
-no_commit = "Nothing was run: the check runs on your worktree as it is, so no commit can be named. Ask again with none."
 no_measure = "Nothing was run: the check runs the project's tests alone, so no measurement can be named."
 no_publish = "Nothing was run: this repository has no host to leave a commit on, so none can be published."
 
