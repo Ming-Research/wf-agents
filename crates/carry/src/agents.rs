@@ -3025,21 +3025,62 @@ fn lost_in(work: &Work, line: &str, round: &Round) -> bool {
 /// the round has kept no try, or its last try's program said none of these, as one the engine ended before it read its
 /// message, or one the program refused to begin or to go on in, on its standard error or in a result that is all its
 /// stream holds, which is given again. Why not, where a stream is kept and no program of those registered reads it.
+/// The stream takes in, after what it kept, each whole line a hook of the program appended for a call that the try did
+/// not keep, as one appended after the engine read the program's last line or after it ended, and keeps it too.
 async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli::Stream)>, kept::NoProgram> {
     let (next, ..) = attempt(base).await;
     let Some(last) = next.checked_sub(1).filter(|n| *n > 0) else {
         return Ok(None);
     };
-    let Ok(printed) = tokio::fs::read(kept::stream_at(base, last)).await else {
+    let at = kept::stream_at(base, last);
+    let Ok(printed) = tokio::fs::read(&at).await else {
         return Ok(None);
     };
     let program = kept::program_of_try(base, last, programs)?;
     let mut stream = cli::Stream::of(&program);
-    for line in printed.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+    let lines = || printed.split(|b| *b == b'\n').filter(|line| !line.is_empty());
+    for line in lines() {
         stream.line(line);
+    }
+    // The round's calls file holds its last try's calls alone, each line of its own, as the hook appends each call's
+    // line in one write: a line the stream kept is one the try took in already.
+    let mut calls = Tail::of(&base.with_extension("calls"));
+    let calls = calls.lines().unwrap_or_else(|e| {
+        eprintln!(
+            "{}: the calls the try did not keep could not be read: {e}",
+            at.display()
+        );
+        Vec::new()
+    });
+    let kept_lines: std::collections::BTreeSet<&[u8]> = lines().collect();
+    let mut late = Vec::new();
+    for call in calls {
+        if !kept_lines.contains(call.as_slice()) && stream.line(&call) {
+            late.extend_from_slice(&call);
+            late.push(b'\n');
+        }
+    }
+    if !late.is_empty() {
+        if !printed.ends_with(b"\n") {
+            late.insert(0, b'\n');
+        }
+        if let Err(e) = append(&at, &late).await {
+            eprintln!(
+                "{}: the calls the try did not keep could not be kept: {e}",
+                at.display()
+            );
+        }
     }
     let said = stream.began() || stream.took().is_some() || stream.has_result();
     Ok((said && stream.refusal().is_none()).then_some((last, stream)))
+}
+
+/// Appends these bytes to the file at this path, which is there.
+async fn append(at: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut file = tokio::fs::OpenOptions::new().append(true).open(at).await?;
+    file.write_all(bytes).await?;
+    file.flush().await
 }
 
 /// The last message of the round of this base in its session, as its tries' streams name it, read by the session's
@@ -4812,6 +4853,35 @@ mod tests {
             (failure, spent.usd_micros, spent.unpriced, spent.compactions),
             (Failure::Passing, 0, true, 2)
         );
+    }
+
+    // A left try takes in, after what it kept, each whole line its program's hook appended for a call that it did not
+    // keep, as one appended after its engine ended, and keeps it with its stream; read again, it adds nothing. Here the
+    // engine ended between a line and its newline, and the hook was cut off in the middle of a third call's line. Fails
+    // where a left try reads no calls file, or takes in again a call it kept. Milliseconds, nothing run.
+    #[tokio::test]
+    async fn a_left_try_takes_in_once_each_call_its_hook_appended_that_it_did_not_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("round");
+        std::fs::write(kept::at(&base, 1).0, "# Is there a better way\n").unwrap();
+        let printed = [INIT.to_string(), start(1_000), called(1)].join("\n");
+        std::fs::write(kept::stream_at(&base, 1), &printed).unwrap();
+        let hooked = format!("{}\n{}\n{}", called(1), called(2), called(3));
+        std::fs::write(base.with_extension("calls"), hooked).unwrap();
+        /// The left try's number and the tokens its calls gave back.
+        async fn took(base: &Path) -> (usize, u64) {
+            let (n, stream) = (left_try(base, &programs()).await).unwrap().expect("a left try");
+            (n, stream.took().expect("calls").output_tokens)
+        }
+        assert_eq!(
+            took(&base).await,
+            (1, 20),
+            "the call kept and the one appended after the engine ended"
+        );
+        let holds = format!("{printed}\n{}\n", called(2));
+        assert_eq!(std::fs::read_to_string(kept::stream_at(&base, 1)).unwrap(), holds);
+        assert_eq!(took(&base).await, (1, 20));
+        assert_eq!(std::fs::read_to_string(kept::stream_at(&base, 1)).unwrap(), holds);
     }
 
     // A left try past the run guard's lines, which printed no result, fails for the guard, as its engine would have
