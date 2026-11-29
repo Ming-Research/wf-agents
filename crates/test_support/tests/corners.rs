@@ -99,6 +99,12 @@ struct Loose {
     detail: Vec<String>,
 }
 
+impl Loose {
+    fn items(&self) -> usize {
+        self.detail.len()
+    }
+}
+
 impl PartialEq for Loose {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -117,6 +123,7 @@ fn values_equal_for_partial_eq_that_print_differently_are_both_said_cut_by_asser
             detail: (0..3_000).map(|i| format!("right-{i}")).collect(),
         },
     );
+    assert_eq!(left.items() + right.items(), 6_000);
     let said = panic_message(|| assert_ne!(left, right));
     assert!(said.len() <= 1_500, "{} bytes", said.len());
     assert!(said.starts_with("assertion `left != right` failed\n"), "{said}");
@@ -137,7 +144,7 @@ fn a_number_that_is_not_equal_to_itself_says_that_it_prints_the_same() {
 
 #[test]
 fn operands_that_are_not_sized_compare_and_fail_as_the_standard_macros_do() {
-    let numbers = vec![1, 2, 3];
+    let numbers = [1, 2, 3];
     assert_eq!(numbers[..], [1, 2, 3][..]);
     assert_eq!(*"a", *"a");
     assert_ne!(*"a", *"b");
