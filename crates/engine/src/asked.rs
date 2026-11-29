@@ -9,9 +9,11 @@
 //! changing nothing, so that an ask is new to no cell. The owner answers a version of a question with an option, and
 //! nothing else: the answer is kept, and is the next version of the same questions, which changes their meaning where
 //! it answers the question as last asked with another option than the one the work goes by, and so runs the cells that
-//! watch them; one that changes nothing the cell goes by, or that answers an earlier version, is kept as a version
-//! that changes nothing. The work goes by the option last taken on the question's latest version, else by the one it
-//! recommends; by none while the cell waits for the answer, so that any answer to such a question runs the cell.
+//! watch them; one that takes the option the work goes by for the first time is kept as a version that changes
+//! nothing. An answer that adds nothing is refused and kept nowhere: one to a version that is not the question's
+//! latest, and one that takes again the option the latest version is answered with. The work goes by the option last
+//! taken on the question's latest version, else by the one it recommends; by none while the cell waits for the answer,
+//! so that any answer to such a question runs the cell.
 //!
 //! The block of a flow whose source is [`ASKED`] says whether every question that stands has the owner's answer to its
 //! latest version: [`ANSWERED`] where each has, or none stands, [`WAITING`] while one has not. The engine writes it
@@ -192,7 +194,7 @@ fn write(work: &mut Work, block: &BlockId, content: String, matters: bool) {
 /// Takes the owner's answer to the version of the question of this number ([`number_of`]): kept, and written as the
 /// next version of the questions of the cell whose question it is, in the words of their file, changing their meaning
 /// where it answers the question as last asked with another option than the one the work goes by; or why it cannot be
-/// one.
+/// one, as where it answers an earlier version or takes the option the latest is answered with already.
 pub(crate) fn answer(
     flow: &Compiled,
     work: &mut Work,
@@ -220,17 +222,28 @@ pub(crate) fn answer(
     let Some(way) = way.cloned() else {
         return Err(Refused::NotAnOption { question, option });
     };
-    let standing = questions(r).get(question.as_str()).copied();
-    let latest = standing.is_some_and(|s| s.latest.at == place);
+    // An answer to a version that is not the latest answers no question that stands, and one that repeats the option
+    // the latest version is answered with changes nothing: both are refused, and nothing is kept.
+    let current = questions(r).get(question.as_str()).copied();
+    let Some(standing) = current.filter(|s| s.latest.at == place) else {
+        let latest = (current.map(|s| s.latest))
+            .filter(|q| !q.withdrawn)
+            .and_then(|q| number_of(flow, r, &q.cell, q.at));
+        return Err(Refused::NotTheLatest {
+            question,
+            version,
+            latest,
+        });
+    };
+    if standing.answer.is_some_and(|a| a.option == option) {
+        return Err(Refused::AlreadyAnswered { question, option });
+    }
     // The option the work goes by before this answer.
-    let goes_by = match standing {
-        Some(s) if latest => match (s.answer, work.question(s.latest)) {
-            (Some(answer), _) => Some(answer.option),
-            (None, _) if s.latest.waits => None,
-            (None, Some(Question::Asked { recommends, .. })) => *recommends,
-            (None, _) => None,
-        },
-        _ => None,
+    let goes_by = match (standing.answer, work.question(standing.latest)) {
+        (Some(answer), _) => Some(answer.option),
+        (None, _) if standing.latest.waits => None,
+        (None, Some(Question::Asked { recommends, .. })) => *recommends,
+        (None, _) => None,
     };
     let cell = asked.cell.clone();
     let at = work.tick();
@@ -249,7 +262,7 @@ pub(crate) fn answer(
             way: &way,
         };
         let content = answered.words(&flow.blocks[block].writes);
-        write(work, block, content, latest && goes_by != Some(option));
+        write(work, block, content, goes_by != Some(option));
     }
     Ok(())
 }

@@ -951,6 +951,22 @@ impl History {
         self.act(Act::On(work, event));
     }
 
+    /// The owner lets the work on: where a pause holds it, that is taken; where none does, as where it was let on as it
+    /// was added, the driver refuses it, leaving everything as it was.
+    fn lets_on(&mut self, work: WorkNumber) {
+        let paused = (self.h.d().work(work)).is_some_and(|kept| decide::paused(&kept.work.records));
+        if paused {
+            self.act(Act::On(work, Event::Resumed));
+            return;
+        }
+        self.log.push(format!(
+            "{}: a letting on of work {}, which no pause holds, refused",
+            self.step, work.0
+        ));
+        self.h.refused(|d, now| d.happened(now, work, Event::Resumed).map(drop));
+        self.seen.refused += 1;
+    }
+
     /// Something the driver must refuse, leaving the driver and the store as they were.
     fn refuse(&mut self) {
         let works: Vec<WorkNumber> = self.h.d().works().map(|k| k.head.number).collect();
@@ -1045,7 +1061,7 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
         let works: Vec<WorkNumber> = x.h.d().works().map(|k| k.head.number).collect();
         for work in works {
             if x.rng.chance(70) {
-                x.act(Act::On(work, Event::Resumed));
+                x.lets_on(work);
             }
         }
         let people = x.rng.below(PEOPLE);

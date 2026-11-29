@@ -8,9 +8,10 @@ Each cell that may ask has a datum of its own, `{cell}_questions`, which it writ
 - rejected: an agent proposed hanging each answer on the version it answers, instead of making it a version of its own; the owner rejected it, because a cell given only the latest could then hold an answer without its question, and pairing the two would need a mechanism of its own.
 
 ### decision an-answer-that-changes-nothing-runs-no-cell
-An answer is new to the cells that watch the questions only if it answers a question as last asked with an option other than the one the work goes by; any other answer is kept as changing nothing.
+An answer is new to the cells that watch the questions only if it answers the question as last asked with another option than the work goes by; one that adds nothing is refused, any other is kept.
 - rejected: an agent proposed that every answer run the asking cell again and be given to it; the owner rejected it, because picking the recommended option only records that he confirmed it, and changes no input.
 - rejected: an agent proposed that an answer other than the recommended one reach the asking cell as the owner's words to it; the owner rejected it, because bound to the words it becomes a mess: words are words and questions are questions.
+- replaced: Keeping an answer to an earlier version of the question, or one taking again the option the latest version is answered with, as a version that changes nothing was on main; the owner changed it, because the owner then thought the question that stands was answered when it was not.
 - replaced: A trigger of the asking cell, fired when another option was taken or the question held the work, was on main; the owner changed it, because the questions became a datum the cell watches, and a version that changes nothing saves a round run for nothing.
 
 ### decision the-merge-gate-is-a-datum-the-engine-writes

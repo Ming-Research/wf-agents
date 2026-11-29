@@ -497,6 +497,14 @@ impl History {
         text
     }
 
+    /// Whether the work has merged, which takes no block a person writes.
+    fn merged(&self) -> bool {
+        matches!(
+            decide(&self.sim.flow.flow, &self.sim.work.records),
+            Decision::Ended(decide::End::Merged | decide::End::MergedOutside)
+        )
+    }
+
     /// Whether the work has ended.
     fn ended(&self) -> bool {
         matches!(decide(&self.sim.flow.flow, &self.sim.work.records), Decision::Ended(_))
@@ -562,6 +570,10 @@ impl History {
         } else {
             Outsider::Outside
         };
+        // A person's block written to a work that merged is refused: no cell reads it.
+        if by == Outsider::Person && self.merged() {
+            return;
+        }
         match declared.values.clone() {
             Some(values) => {
                 let value = &values[self.rng.below(values.len())];
@@ -578,6 +590,9 @@ impl History {
             true => Outsider::Person,
             false => Outsider::Outside,
         };
+        if by == Outsider::Person && self.merged() {
+            return;
+        }
         self.sim.wrote(block, value, Some(value), by);
     }
 

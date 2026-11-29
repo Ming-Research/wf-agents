@@ -20,3 +20,8 @@ The command line's output and the page interface's replies keep their words in t
 The message to a cell and the owner's page name the same version as the one the cell last worked from: the latest of the one it consumed, one it wrote itself and one the owner ruled on.
 - replaced: The page naming the version the cell consumed, while the message named the latest of the consumed, the cell's own and the owner's ruled, was on main; the owner changed it, because the two numbers differed, and the version the owner ruled on showed in the message but not on the page.
 - rejected: an agent proposed keeping both numbers and only changing the page's words to "dealt with the v N"; the owner rejected it, because the two numbers could still differ.
+
+### decision an-act-that-sets-what-stands-is-taken-again
+Following, unfollowing, clearing, pausing or letting on everything, keeping sessions warm, stopping, and a pause of a work with its reason as it stands are taken again, and say the state they leave.
+- rejected: an agent proposed refusing each act that sets a state already set; the owner rejected it, because every caller would first have to read the state, and a page out of date or a script said twice would get an error.
+- rejected: an agent proposed taking them and saying in each reply that nothing changed; the owner rejected it, because the reply of every act would carry one more part, from the engine to the command line and the page.
