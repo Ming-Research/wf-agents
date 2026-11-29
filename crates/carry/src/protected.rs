@@ -1058,6 +1058,19 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_line_that_differs_only_by_white_space_at_its_end_is_another_change() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        let plain = change_now(&repo, &place).await;
+        commits(&place.dir, "AGENTS.md", "Rules. \n");
+        let spaced = change_now(&repo, &place).await;
+        assert_ne!(
+            plain.files[0].id, spaced.files[0].id,
+            "the last line of a file's change is told apart by what ends it too"
+        );
+    }
+
+    #[tokio::test]
     async fn a_change_taken_back_withdraws_the_question_that_stands_and_asks_nothing_once_withdrawn() {
         let (repo, place) = started().await;
         commits(&place.dir, "flow/cell.toml", "title = \"A cell\"\n");
