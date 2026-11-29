@@ -136,8 +136,8 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     );
     assert!(
         engineer.contains(
-            "`.github/workflows/` and `wf-agents.toml`: change what is there only where the work needs it. \
-             Never"
+            "`.github/workflows/`, `wf-agents.toml` and `db/schema.sql`: change what is there only where the work needs \
+             it. Never"
         ),
         "{engineer}"
     );
