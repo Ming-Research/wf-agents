@@ -239,6 +239,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex"
+version = "0.1.0"
+dependencies = [
+ "decide",
+ "flow",
+ "program",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1197,6 +1209,7 @@ dependencies = [
  "carry",
  "clap",
  "claude",
+ "codex",
  "context",
  "driver",
  "flow",
