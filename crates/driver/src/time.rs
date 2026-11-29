@@ -339,7 +339,7 @@ pub fn stretches_to(
 /// project as `turns` say the works of the project stood as to it ([`waited`]). The span runs from the first of what ran
 /// or the first time the work was let on, whichever was earlier, to the last of what ran. The times of one wait share the
 /// place of the first entry after them, who set the pause of everything then, whether a stop stood, which cause held the
-/// rounds of each service and whether another work held the turn, and each such wait is decided once: the bar of
+/// rounds of each service and what kept the work from the turn, and each such wait is decided once: the bar of
 /// a work going on asks it at the middle of each of its cells, as many as it has, and what it kept as it ended at the
 /// start of each stretch, so that the two read alike.
 pub struct Waits<'a> {
@@ -1101,10 +1101,10 @@ mod tests {
         );
     }
 
-    // Where another work of the project held the turn to check and merge, a work that would begin a round of a cell that
-    // takes it waited for it, as the walk says it in that room; a cell that takes none is not held back by it. The work
-    // here is paused from 1000 to 3000 and would begin its round from then to 6000. Fails where the wait is read with
-    // the turn free, or not stopped at the time the holder let go.
+    // Where another work of the project held the turn to check and merge, or wanted it longer, a work that would begin a
+    // round of a cell that takes it waited for it, as the walk says it in that room; a cell that takes none is not held
+    // back by it. The work here is paused from 1000 to 3000 and would begin its round from then to 6000. Fails where the
+    // wait is read with the turn free, or not stopped at the time the holder let go.
     #[test]
     fn a_work_that_would_begin_a_round_of_a_cell_that_takes_the_turn_waits_for_it_while_another_work_holds_it() {
         let flow = flow_with("takes_turn = true\n");

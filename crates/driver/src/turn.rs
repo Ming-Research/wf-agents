@@ -9,12 +9,13 @@
 //! not hold the turn wants it. The driver alone sees every work, so it alone says whose turn it is in a project: the
 //! work that holds it; or, where none does, the one that has wanted it longest, the lower number first where two began
 //! to want it at one time. A work that its own pause holds is passed over, and keeps the place it has wanted the turn
-//! from.
+//! from, a pause of its own not breaking the stretch it has wanted it.
 //!
 //! Nothing here is kept beside the records: how a work stands is worked out again each time the work grows, and each
-//! stretch it held the turn, from the moments at which something happened to it, so that a driver opened on the store
-//! gives the same turn as the driver that ran. The stretches are what the bars of the project's other works that waited
-//! for the turn are drawn by ([`crate::time`]), kept as the work ends.
+//! stretch it held or wanted the turn, from the moments at which something happened to it, so that a driver opened on
+//! the store gives the same turn as the driver that ran. The one reading of whose turn it is and since when a work has
+//! wanted it ([`standing_of`]) is what the walk, what holds a run back, the page and the bars of the project's works
+//! take ([`crate::time`]), kept as the work ends.
 
 use std::collections::BTreeSet;
 

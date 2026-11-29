@@ -1541,8 +1541,8 @@ impl Driver {
         Ok(())
     }
 
-    /// Keeps what the time of each work that ended on the installed version went to, and each stretch it held the turn
-    /// of its project, where it has kept none since it last ended, at the time the caller's clock gives (decision
+    /// Keeps what the time of each work that ended on the installed version went to, and each stretch it held or wanted
+    /// the turn of its project, where it has kept none since it last ended, at the time the caller's clock gives (decision
     /// `a-work-keeps-what-its-time-went-to`): as the work ends, while that version, which alone can read what it waited
     /// for, is installed.
     fn keep_times(&mut self, now: Time) -> Result<(), Fault> {
@@ -3248,9 +3248,9 @@ impl Held {
             && (self.work.kept_time.last()).is_none_or(|kept| r.reopens.iter().any(|reopen| *reopen > kept.at))
     }
 
-    /// Each stretch the work held the turn of its project, in order: as it kept them as it ended, where it has kept its
-    /// time since it was last reopened, none where it kept none, so that a work that ended before they were kept is read
-    /// as one that never held it; else as they are worked out.
+    /// Each stretch the work held or wanted the turn of its project, in order: as it kept them as it ended, where it has
+    /// kept its time since it was last reopened, none where it kept none, so that a work that ended before they were kept
+    /// is read as one that never held it; else as they are worked out.
     fn turn_spans(&self) -> Vec<TurnSpan> {
         let work = &self.work;
         let kept = (work.kept_time.last()).filter(|kept| !work.records.reopens.iter().any(|reopen| *reopen > kept.at));
