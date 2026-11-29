@@ -27,3 +27,21 @@ Written before the run. The change is rejected on its cost if the branch's media
 twice main's median at that size: a work's bar is read at most once in 30 seconds while the work is seen, and a reading
 that takes twice as long is a cost the owner is to weigh. Then the numbers go to the owner, and the change is not
 altered on the writer's own account.
+
+## The run
+
+Runs 46227757544 (the branch, on its code with the measuring test added) and 46227755730 (main's code at 8ba777cf5 with the
+same test adapted to its signature), the test in neither merged. Nine readings each, of a work of the plain flow with
+`n` waits, merged, on the unoptimized build of CI:
+
+| waits | moments | stretches | branch median (min, max) | main median (min, max) | branch / main |
+|---|---|---|---|---|---|
+| 20 | 46 | 42 | 0.089 ms (0.085, 0.123) | 0.084 ms (0.081, 0.118) | 1.06 |
+| 100 | 206 | 202 | 1.144 ms (1.136, 1.173) | 1.132 ms (1.121, 1.176) | 1.01 |
+| 200 | 406 | 402 | 4.372 ms (4.340, 4.400) | 4.373 ms (4.347, 4.430) | 1.00 |
+
+At no size is the branch's median more than twice main's, so the change is not rejected on this cost. What was tested is
+a work whose waits no stretch of the outside holds: the new arms are asked at every decision and answer no. A work that
+waited on the outside decides those waits through a stretch's latest failure at the time (`OutsideSpan::cause_at`), a
+scan of the failures of that stretch, which was not timed; its cost is the number of failures in one stretch for each
+decision, and a stretch holds the few rounds that failed together.
