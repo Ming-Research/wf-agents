@@ -85,3 +85,31 @@ fn the_hook_before_a_tool_refuses_a_refused_command_run_after_another() {
         assert!(!refuses(&writes, &running(let_be)), "{let_be:?}");
     }
 }
+
+// A refused command is refused where the model runs it under a wrapper that runs its argument as the command
+// (`timeout`, `time`, `nice`, `nohup`), after an assignment of a variable, in a subshell, in a command substitution or
+// in the body of a loop, as Claude Code's rules refuse it under the same permissions: its documentation strips those
+// wrappers and any leading assignment before a deny rule is matched ("Wrappers"), and applies a deny rule to a
+// command nested in a subshell, a substitution or a control-flow body ("Compound commands"). A wrapper around a
+// command that is not refused, and a refused command's words given to `echo` as text, are let be. Fails where only a
+// command that begins the command line or follows a separator is matched, which lets `timeout 600 cargo build` and
+// `RUSTFLAGS=-Dwarnings cargo build` run the heavy work on the host that every agent is refused.
+#[test]
+fn the_hook_before_a_tool_refuses_a_refused_command_under_a_wrapper_an_assignment_or_a_subshell() {
+    let writes = codex::start::refusing_command(&permissions(false));
+    for wrapped in [
+        "timeout 600 cargo build --release",
+        "time cargo build --release",
+        "nice cargo build --release",
+        "nohup cargo build --release > build.log",
+        "RUSTFLAGS=-Dwarnings cargo build --release",
+        "(cargo build --release)",
+        "echo \"$(cargo build --release 2>&1 | tail -n 5)\"",
+        "for p in a b; do cargo build --release; done",
+    ] {
+        assert!(refuses(&writes, &running(wrapped)), "{wrapped:?}");
+    }
+    for let_be in ["timeout 5 ls", "echo cargo build is refused"] {
+        assert!(!refuses(&writes, &running(let_be)), "{let_be:?}");
+    }
+}
