@@ -9,12 +9,15 @@ use service::Act;
 
 use crate::{BIG_LINES, Fake, LONG_LINES, On, Real, beside, ended, long_said, tests_said};
 
-// The plan writes what the CI found of two tests, one of which said six hundred lines; the review, which reads it, is
-// given the test that said much as its beginning and its end with what was left out said, and the other test whole,
-// and the work keeps what the plan wrote as it wrote it. The one test of the wiring of what a round is given of such a
-// block, through a real carrier and a fake command line.
+// The plan writes what the CI found of two tests, one of which said two thousand seven hundred lines; the review, which
+// reads it, is given the test that said much as its beginning and its end with what was left out said, and the other
+// test whole. The work keeps what the plan wrote as it wrote it, and the line after the fence, though no bound of the
+// version cut it, says how many bytes the records hold and the place of the version there; `query`, on the store the
+// work is kept in, reads by `substr` at that place what the cut of the test left out. The one test of the wiring of what
+// a round is given of such a block, through a real carrier and a fake command line, and of its place being the row of
+// the real store that holds the whole.
 #[tokio::test]
-async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_said_cut_and_the_work_keeps_it_whole() {
+async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_said_cut_and_told_where_the_whole_is() {
     let fake = Fake {
         says_tests: true,
         ..Fake::default()
@@ -56,6 +59,26 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
             .contains("- tests::small: failed\n  What it said:\n```\nsmall panicked\n```"),
         "the other test is given whole:\n{}",
         review.stdin
+    );
+    assert!(
+        whole.len() > 25_000 && whole.len() < 40_000,
+        "the version is long, and shorter than the bound of a version: {} bytes",
+        whole.len()
+    );
+    let (place, line) = place_named(&review.stdin, "found");
+    assert!(
+        line.contains(&format!("of the {} bytes of `found`", whole.len())),
+        "the line says how many bytes the records hold: {line}"
+    );
+    let left_out = first_line_left_out(&review.stdin, " bytes of what it said are left out]");
+    assert!(
+        !review.stdin.contains(&left_out),
+        "the first line left out is not given: {left_out}"
+    );
+    assert_eq!(
+        read_in_the_store(&real, work, "found", place, &left_out),
+        json!([{ "size": whole.len(), "part": left_out }]),
+        "the row the place names holds what each test said whole, and `substr` reads what the cut left out of it"
     );
 }
 
@@ -141,44 +164,5 @@ async fn the_place_a_cut_version_names_is_where_the_store_keeps_it_and_query_rea
         read_in_the_store(&real, work, "long", place, &left_out),
         json!([{ "size": long_said().len(), "part": left_out }]),
         "the row the place names holds the whole version, and `substr` reads what the message left out of it"
-    );
-}
-
-// A block that holds test results, of which one test said more than a round is given of one, is given as the version
-// with that test cut and no longer than the bound of a version. The line after it says, all the same, where the records
-// hold the whole, which is what each test said whole; and `query` reads there what the cut left out. The one test of
-// that line and place for a version that no bound of the version cut.
-#[tokio::test]
-async fn a_check_with_a_test_cut_says_where_the_store_keeps_it_whole_and_query_reads_what_the_cut_left_out_there() {
-    let fake = Fake {
-        says_tests: true,
-        ..Fake::default()
-    };
-    let mut real = Real::open(On::Entries, fake, None, "true");
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| ended(&real.decision(work))).await;
-    let calls = real.calls();
-    let review = (calls.iter()).find(|c| c.of("Review")).expect("the review ran");
-    let whole = tests_said();
-    assert!(
-        whole.len() > 25_000 && whole.len() < 40_000,
-        "the version is long, and shorter than the bound of a version: {} bytes",
-        whole.len()
-    );
-    let (place, line) = place_named(&review.stdin, "found");
-    assert!(
-        line.contains(&format!("of the {} bytes of `found`", whole.len())),
-        "the line says how many bytes the records hold: {line}"
-    );
-    let left_out = first_line_left_out(&review.stdin, " bytes of what it said are left out]");
-    assert!(
-        !review.stdin.contains(&left_out),
-        "the first line left out is not given: {left_out}"
-    );
-    assert_eq!(
-        read_in_the_store(&real, work, "found", place, &left_out),
-        json!([{ "size": whole.len(), "part": left_out }]),
-        "the row the place names holds what each test said whole, and `substr` reads what the cut left out of it"
     );
 }
