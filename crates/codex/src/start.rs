@@ -110,9 +110,13 @@ fn own(round: &RoundStart, name: &str) -> PathBuf {
 }
 
 /// The hook's command after each call to the model: it appends what it was given, the call's usage among it, to the
-/// file of the calls as one line ([`Hooks::calls`]).
+/// file of the calls as one line ([`Hooks::calls`]), the line and its end in one write, so that the hooks of calls
+/// that end together, a subagent's beside the session's, each append a whole line.
 pub fn calls_command(hooks: &Hooks) -> String {
-    format!("{{ tr -d '\\n'; echo; }} >> {}", quote(hooks.calls))
+    format!(
+        "line=$(tr -d '\\n'); printf '%s\\n' \"$line\" >> {}",
+        quote(hooks.calls)
+    )
 }
 
 /// The hook's command at the start of a session: where the program compacted it, which its input says, it marks the
@@ -161,45 +165,60 @@ fn denial(why: &str) -> String {
 /// The tools that edit files, which a line that only reads is refused, as the hook before a use of a tool names them.
 pub const EDIT_TOOLS: [&str; 3] = ["apply_patch", "Edit", "Write"];
 
-/// The patterns of the input of the hook before a use of a tool that are refused, as a shell's `case` matches them:
-/// each refused command, as a command begins with it or is it, and, of a line that only reads, each command that
-/// changes the repository and each tool that edits files. The input is JSON, written with or without a space after a
-/// colon.
-fn refused_patterns(permissions: &Permissions) -> Vec<String> {
+/// A text as an extended regular expression matches it, each character the expression gives a meaning escaped.
+fn ere(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if r"\.[]()*+?{}|^$".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What the input of the hook before a use of a tool matches where the use is refused, as extended regular expressions
+/// `grep -E` takes: a refused command, and, of a line that only reads, a command that changes the repository, where a
+/// command of the command line begins with it and goes no further or on after a space; and, of a line that only reads,
+/// a tool that edits files. The command line's commands are those Claude Code applies its rules to, under the same
+/// permissions: split at `&&`, `||`, `;`, `|`, `&` and newlines. The input is JSON, written with or without a space
+/// after a colon, the command line a string in which a newline is `\n` and a quote `\"`.
+fn refused_expressions(permissions: &Permissions) -> Vec<String> {
     let json_text = |text: &str| {
         let written = Value::from(text).to_string();
         written[1..written.len() - 1].to_string()
     };
     let changes = permissions.changes.iter().filter(|_| permissions.reads_only);
-    let mut patterns = Vec::new();
-    for command in permissions.commands.iter().chain(changes) {
-        let command = json_text(command);
-        for colon in [":", ": "] {
-            patterns.push(format!("*{}*", quoted(&format!("\"command\"{colon}\"{command} "))));
-            patterns.push(format!("*{}*", quoted(&format!("\"command\"{colon}\"{command}\""))));
-        }
+    let commands: Vec<String> = (permissions.commands.iter().chain(changes))
+        .map(|command| ere(&json_text(command)))
+        .collect();
+    let mut expressions = Vec::new();
+    if !commands.is_empty() {
+        expressions.push(format!(
+            r#""command": ?"(([^"\\]|\\.)*(&&|[|]|[;&]|\\n))?([[:space:]]|\\t)*({})([[:space:]]|"|\\[nt]|[;&|)])"#,
+            commands.join("|")
+        ));
     }
     if permissions.reads_only {
-        for tool in EDIT_TOOLS {
-            for colon in [":", ": "] {
-                patterns.push(format!("*{}*", quoted(&format!("\"tool_name\"{colon}\"{tool}\""))));
-            }
-        }
+        let tools: Vec<String> = EDIT_TOOLS.iter().map(|tool| ere(tool)).collect();
+        expressions.push(format!(r#""tool_name": ?"({})""#, tools.join("|")));
     }
-    patterns
+    expressions
 }
 
-/// The hook's command before each use of a tool: it refuses what the line is refused ([`refused_patterns`]), and
-/// lets the rest be.
+/// The hook's command before each use of a tool: it refuses what the line is refused ([`refused_expressions`]), and
+/// lets the rest be. It reads its whole input before it judges it, so that the program's writing of it is never cut
+/// short.
 pub fn refusing_command(permissions: &Permissions) -> String {
-    let patterns = refused_patterns(permissions);
-    if patterns.is_empty() {
+    let expressions = refused_expressions(permissions);
+    if expressions.is_empty() {
         return "cat > /dev/null".to_string();
     }
     let why = quoted(&denial("The engine refuses this to the line's agents."));
+    let matched: Vec<String> = expressions.iter().map(|e| format!("-e {}", quoted(e))).collect();
     format!(
-        "input=$(cat); case \"$input\" in {}) printf '%s\\n' {why} ;; esac",
-        patterns.join(" | ")
+        "input=$(cat); if printf '%s' \"$input\" | grep -Eq {}; then printf '%s\\n' {why}; fi",
+        matched.join(" ")
     )
 }
 
@@ -586,5 +605,50 @@ mod tests {
         assert!(!written.contains('\n'), "{written}");
         let read: toml::Table = toml::from_str(&format!("v = {written}")).expect("TOML reads it");
         assert_eq!(read["v"].as_str(), Some(text));
+    }
+
+    // Each hook a start of a line that only reads is given reads, as the program reads a `-c` value as TOML, as the
+    // command the start made: the program runs what this crate's tests run by `sh`. Fails where a command's quotes or
+    // backslashes, as the hook before a tool writes them in its expressions, are not written so that TOML reads them
+    // back. Microseconds.
+    #[test]
+    fn each_hook_reads_as_toml_back_to_its_command() {
+        let (marks, again, waiting, given, calls) = hooks();
+        let files = Hooks {
+            marks: &marks,
+            again: &again,
+            waiting: &waiting,
+            given: &given,
+            calls: &calls,
+        };
+        let reads = permissions(true);
+        let start = RoundStart {
+            model: "gpt-6.2-sol",
+            effort: None,
+            system: "<SYSTEM>",
+            form: "{}",
+            permissions: &reads,
+            hooks: &files,
+            dir: Path::new("<DIR>"),
+            compact_at: 230_000,
+            session: None,
+            begin: Begin::New,
+            message: "<MESSAGE>",
+        };
+        let commands = [
+            ("PostModelRequest", calls_command(&files)),
+            ("SessionStart", compacted_command(&files, &own(&start, SYSTEM))),
+            ("PostToolUse", words_command(&files)),
+            ("PreToolUse", refusing_command(&reads)),
+        ];
+        let args = round(&start).args;
+        for (event, command) in commands {
+            let value = (args.iter())
+                .find_map(|arg| arg.strip_prefix(&format!("hooks.{event}=")))
+                .unwrap_or_else(|| panic!("the start is given its {event} hook"));
+            let read: toml::Table = toml::from_str(&format!("v = {value}")).expect("TOML reads it");
+            let handler = &read["v"][0]["hooks"][0];
+            assert_eq!(handler["command"].as_str(), Some(command.as_str()), "{event}");
+        }
     }
 }

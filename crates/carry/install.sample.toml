@@ -168,33 +168,34 @@ warm_minutes = 55
 4 = 500000
 
 # Codex's command line, `codex`, which an installation runs its agents with where agents.program names it. Its rounds
-# run under accounts of OpenAI API keys, added on the Settings view. Take out the `#` of each line below to use it.
+# run under accounts of OpenAI API keys, added on the Settings view. Take out the first `#` of each line below to use
+# it: a line that says what a setting is, written `##`, stays a comment.
 #
 # [agents.programs.codex]
-# The command that starts the program: `codex`, or a path to it.
+## The command that starts the program: `codex`, or a path to it.
 # command = "codex"
 #
-# The model of each level, as `codex exec -m` takes it.
+## The model of each level, as `codex exec -m` takes it.
 # [agents.programs.codex.models]
 # 1 = "gpt-6-luna"
 # 2 = "gpt-6.1-terra"
 # 3 = "gpt-6.2-sol"
 # 4 = "gpt-6.2-astra"
 #
-# The context at which a session of each level is compacted, between 50000 and 1000000, the range `codex` takes: below
-# each model's context window, which is 272000 tokens for gpt-6-luna and gpt-6.2-astra and 500000 for gpt-6.1-terra and
-# gpt-6.2-sol, with room for a round's message and the compaction itself.
+## The context at which a session of each level is compacted, between 50000 and 1000000, the range `codex` takes: below
+## each model's context window, which is 272000 tokens for gpt-6-luna and gpt-6.2-astra and 500000 for gpt-6.1-terra and
+## gpt-6.2-sol, with room for a round's message and the compaction itself.
 # [agents.programs.codex.compact_at]
 # 1 = 230000
 # 2 = 430000
 # 3 = 430000
 # 4 = 230000
 #
-# `codex` reports no cost of its rounds, so each level's model has its prices here, in dollars a million tokens, as
-# OpenAI's page of API prices gives them: a token sent fresh (`input`), one read from the prompt cache (`cached`) and
-# one that comes back, reasoning included (`output`). A round's cost is its calls' tokens at them, counted against the
-# work's budget. A level whose model has no prices is refused as the engine starts. Write each model's from that page
-# in place of each `<dollars>`.
+## `codex` reports no cost of its rounds, so each level's model has its prices here, in dollars a million tokens, as
+## OpenAI's page of API prices gives them: a token sent fresh (`input`), one read from the prompt cache (`cached`) and
+## one that comes back, reasoning included (`output`). A round's cost is its calls' tokens at them, counted against the
+## work's budget. A level whose model has no prices is refused as the engine starts. Write each model's from that page
+## in place of each `<dollars>`.
 # [agents.programs.codex.prices."gpt-6-luna"]
 # input = <dollars>
 # cached = <dollars>

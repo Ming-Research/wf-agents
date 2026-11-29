@@ -1086,7 +1086,7 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SAMPLE: &str = include_str!("../install.sample.toml");
@@ -1098,7 +1098,7 @@ mod tests {
 
     /// An agents' program that keeps no prompt cache and reports no cost, as Claude's command line would be without
     /// either.
-    struct Uncached;
+    pub(crate) struct Uncached;
 
     impl program::Program for Uncached {
         fn name(&self) -> &str {

@@ -1,5 +1,6 @@
 //! What `codex` says of a failure, read into its kind: the words it said as runs of version 0.172.0 failed (#530, t6),
-//! and those of its source for a usage limit, which no trial reached.
+//! and those its source at that version prints for the failures no trial reached (`codex-rs/protocol/src/error.rs` of
+//! `openai/codex` at `rust-v0.172.0`, each error's `#[error(...)]`).
 
 use decide::run::Failure;
 use program::Begin;
@@ -8,16 +9,31 @@ use program::Begin;
 pub const NO_SESSION: &str = "no rollout found";
 
 /// The words that tell each kind, in the order they are looked for.
-const KINDS: [(&str, Failure); 10] = [
+///
+/// A usage limit is a plan's (`UsageLimitReached`), an API key's spent quota or credit (`QuotaExceeded`), which Codex
+/// itself classes with it, and the spend limit of an API key, project or organization (`APISpendLimitExceeded`): each
+/// lifts once the billing allows the key more, not by anything a retry does, as a plan's limit resets. A model at
+/// capacity (`ServerOverloaded`) and a fault of the service (`InternalServerError`) are the service not serving; a
+/// session past its model's window (`ContextWindowExceeded`) is a prompt too long. The API's own codes are among the
+/// body of an answer of an unexpected status, which the program prints.
+const KINDS: [(&str, Failure); 15] = [
     ("hit your usage limit", Failure::UsageLimit),
     ("usage_limit_reached", Failure::UsageLimit),
+    (
+        "Quota exceeded. Check your plan and billing details.",
+        Failure::UsageLimit,
+    ),
+    ("has reached its spend limit", Failure::UsageLimit),
     ("model is not supported", Failure::NoModel),
     ("model_not_found", Failure::NoModel),
     ("Input exceeds the maximum length", Failure::PromptTooLong),
     ("context_length_exceeded", Failure::PromptTooLong),
+    ("ran out of room in the model's context window", Failure::PromptTooLong),
     ("waiting for network", Failure::Offline),
     ("error sending request", Failure::Offline),
     ("server_overloaded", Failure::Unavailable),
+    ("Selected model is at capacity", Failure::Unavailable),
+    ("currently experiencing high demand", Failure::Unavailable),
     ("401 Unauthorized", Failure::CannotRun),
 ];
 
@@ -83,5 +99,17 @@ mod tests {
             Some(Failure::UsageLimit)
         );
         assert_eq!(words("all is well"), None);
+    }
+
+    // The spend limit of an API key, a project or an organization, in the words Codex's source prints it in
+    // (`APISpendLimitExceeded`, "Your API {} has reached its spend limit."), is a usage limit: the engine waits it out,
+    // or moves to another account where the owner lets it, as at a plan's limit (decision
+    // only-a-sign-in-waits-on-the-owner). Fails where it tells no kind, and each work pauses on its own. Microseconds.
+    #[test]
+    fn a_spent_limit_of_a_key_a_project_or_an_organization_is_a_usage_limit() {
+        for scope in ["key", "project", "organization"] {
+            let said = format!("Your API {scope} has reached its spend limit.");
+            assert_eq!(words(&said), Some(Failure::UsageLimit), "{said}");
+        }
     }
 }

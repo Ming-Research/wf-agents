@@ -20,7 +20,7 @@
   "--output-schema",
   "<DIR>/form.json",
   "-c",
-  "hooks.PostModelRequest=[{hooks=[{type=\"command\",command=\"{ tr -d '\\\\n'; echo; } >> '<CALLS>'\",timeout=30}]}]",
+  "hooks.PostModelRequest=[{hooks=[{type=\"command\",command=\"line=$(tr -d '\\\\n'); printf '%s\\\\n' \\\"$line\\\" >> '<CALLS>'\",timeout=30}]}]",
   "-c",
   "hooks.SessionStart=[{matcher=\"compact\",hooks=[{type=\"command\",command=\"input=$(cat); case \\\"$input\\\" in *'\\\"source\\\":\\\"compact\\\"'* | *'\\\"source\\\": \\\"compact\\\"'*) printf x >> '<MARKS>'; cat '<DIR>/system.md'; printf '\\\\n\\\\n'; cat '<AGAIN>' ;; esac\",timeout=30,additionalContextLimit=1000000}]}]",
   "-c",

@@ -200,7 +200,8 @@ crate's own command, wrapped to keep what it was given and printed (`results/t9/
 `criteria-9.md` that was judged is `YES`; `t9.k` was not run, as `t9.e_patch` is `YES`.
 
 - Every list was taken: New, Resume, the line that only reads, ping, fork and check each ended with `turn.completed`
-  (`t9.f`). A hook's input is JSON on one line with no space after a colon, as the crate's `case` patterns match it.
+  (`t9.f`). A hook's input is JSON on one line with no space after a colon, as the crate's hook before a tool matches
+  it.
 - A session begun with code word A in its system prompt and gone on in without `developer_instructions` was compacted
   once in the resume, at 25,000; with the hook it named both A and B, the code word at the end of the resume's 60,000
   characters (`t9.a_with_hook`, `t9.h`). With a hook that prints nothing it was compacted twice and did not name A
@@ -232,7 +233,10 @@ crate's own command, wrapped to keep what it was given and printed (`results/t9/
   `CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS`) (`t9.m`).
 - Every start's stream began with notices as items of the type `error`: two that `--dangerously-bypass-hook-trust` is
   on, and one "ignoring additionalContextLimit for PostModelRequest hook". After t9 the lists give that hook no such
-  limit; the program said it ignores it, so the lists t9 ran are otherwise the ones in the repository.
+  limit, since the program said it ignores it. Two hooks' commands were changed after t9 too: the hook after a call
+  appends its line in one write, and the hook before a tool matches each command of a command line. The lists t9 ran
+  differ from those in the repository only in these three values of `-c hooks.*`, each still a TOML table of the same
+  keys.
 - The ping read 23,680 of its 24,131 tokens from the cache; the fork read none, as in t3. The calls took 8 points of the
   five-hour window (77% to 85%) and 1 of the weekly.
 

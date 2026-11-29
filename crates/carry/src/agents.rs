@@ -586,11 +586,14 @@ impl Inner {
         driver::prices::learned_all(flow, work, &model_of, &crate::settings::shape(program.price_shape()))
     }
 
-    /// The prices of each model of a program that reports no cost, which has no reports to learn from, as the settings
-    /// give them, which settings that were read give every level's model; none for a program that reports its cost.
+    /// The prices of each model of a program that reports no cost, which has no reports to learn from, as its own table
+    /// in the settings gives them, which settings that were read give every level's model: a try another program ran,
+    /// read once the one in use is another, is priced at its own program's. None for a program that reports its cost;
+    /// none priced where the settings have no table of the program, its calls' cost then not known.
     fn given_prices(&self, program: &dyn Program) -> Option<BTreeMap<String, Prices>> {
         (!program.reports_cost()).then(|| {
-            (self.settings.program().prices.iter())
+            (self.settings.agents.programs.get(program.name()).into_iter())
+                .flat_map(|table| table.prices.iter())
                 .map(|(model, prices)| (program.model_of(model).to_string(), prices.prices()))
                 .collect()
         })
@@ -3460,6 +3463,42 @@ mod tests {
     /// The engineer's line's first session began as kept, the work's worktree is there, its project's repository
     /// beside, and the time now is ten thousand seconds in; the cache keeps a session an hour after its last call. The
     /// accounts `work` and `home` are added, and `work` is in use; no usage limit stands.
+    // A program that reports no cost has its calls priced at its own table's prices, whichever program is in use: a try
+    // it ran, read once another program is in use, as by an engine started again after the owner took Claude's command
+    // line back into use, is priced at them, not at the table of the one in use, which holds no prices since Claude's
+    // command line reports its cost. Fails where the prices are the table of the program in use. Microseconds.
+    #[test]
+    fn a_program_that_reports_no_cost_is_priced_at_its_own_tables_prices_whichever_is_in_use() {
+        let data = tempfile::tempdir().expect("a directory");
+        let mut settings =
+            Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        let prices = crate::settings::ModelPrices {
+            input: 1.25,
+            cached: 0.125,
+            output: 10.0,
+        };
+        let mut table = settings.program().clone();
+        table.prices = [("claude-sonnet-5-5".to_string(), prices)].into();
+        settings.agents.programs.insert("uncached".to_string(), table);
+        let in_use = settings.in_use(programs()).expect("the sample names Claude");
+        let agents = Agents::with_clock(
+            settings,
+            in_use,
+            data.path().to_path_buf(),
+            Uuid::nil(),
+            BTreeMap::new(),
+            Arc::new(service::KeptTokens::new()),
+            Arc::new(service::TokioClock::new(work::Time(0))),
+        );
+        let given = (agents.inner.given_prices(&crate::settings::tests::Uncached)).expect("it reports no cost");
+        assert_eq!(given.get("claude-sonnet-5-5"), Some(&prices.prices()));
+        assert_eq!(
+            agents.inner.given_prices(&claude::Claude),
+            None,
+            "Claude's command line reports its cost"
+        );
+    }
+
     fn forking(data: &Path) -> (Agents, git::tests::Repo, Fork) {
         let program = write_program(data, &FORK_STREAM);
         let mut settings =

@@ -511,13 +511,14 @@ fn the_version_the_program_says_is_its_own_and_there_is_no_version_command() {
     assert!(!other.status.success(), "a `version` command exists");
 }
 
-// The installation's sample, its Codex table taken in as the sample says (each line of a setting it comments out
-// uncommented, and each price written in place of `<dollars>`) and Codex named the program in use, reads under the
+// The installation's sample, its Codex table taken in as the sample says (the first `#` of each of its lines taken
+// out, and each price written in place of `<dollars>`) and Codex named the program in use, reads under the
 // programs the binary registers, each level given the model and the context to compact at the sample gives it. The
 // reference is the sample's own word that its Codex table is there to be used, and `docs/installing.md`, which sends an
 // installation's settings to it. Fails where the sample's Codex numbers are outside what Codex takes, a model it names
 // is one Codex does not, or a model lacks the prices a program that reports no cost needs: an owner following the
-// sample would then have an engine that refuses to start. Microseconds.
+// sample would then have an engine that refuses to start, or where a line that says what a setting is reads as TOML
+// once its first `#` is taken out, as the sample's words say of every line. Microseconds.
 #[test]
 fn the_samples_codex_table_taken_in_reads_under_codex() {
     let sample = include_str!("../../../carry/install.sample.toml");
@@ -525,14 +526,12 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
         .find("# [agents.programs.codex]\n")
         .expect("the sample has a Codex table");
     let end = start + sample[start..].find("\n\n").expect("the table ends");
-    let setting = |line: &str| {
-        let first = line.split_whitespace().next().unwrap_or_default();
-        line.starts_with('[') || line.contains(" = ") && !first.contains(['`', ':', ','])
-    };
     let taken: Vec<String> = (sample[start..end].lines())
-        .map(|line| match line.strip_prefix("# ") {
-            Some(uncommented) if setting(uncommented) => uncommented.replace("<dollars>", "1.25"),
-            _ => line.to_string(),
+        .map(|line| {
+            let uncommented = line
+                .strip_prefix('#')
+                .expect("every line of the table is commented out");
+            uncommented.replace("<dollars>", "1.25")
         })
         .collect();
     let text = format!("{}{}{}", &sample[..start], taken.join("\n"), &sample[end..]).replacen(
