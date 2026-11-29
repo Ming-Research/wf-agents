@@ -273,10 +273,11 @@ fn entered(
     }
     // What the cell watches that is new to it this entry: each datum, or group of which a block, ran the round, with
     // the version the cell last worked from and each version new to it that changed its meaning, as the walk reads
-    // them (design document `data-and-context`, 10 and 11).
-    let ran_by = decide::told(&flow.flow, &records, run)
-        .map(|t| t.ran_by)
-        .unwrap_or_default();
+    // them (design document `data-and-context`, 10 and 11). Whether the cell still waits as the round begins, which
+    // decides what it is told of the rules of its return.
+    let told = decide::told(&flow.flow, &records, run);
+    situation.waits = told.as_ref().is_some_and(|t| t.waits);
+    let ran_by = told.map(|t| t.ran_by).unwrap_or_default();
     let inputs: Vec<&InputView> = (seen.cells.iter())
         .find(|c| c.cell == cell.id)
         .map_or_else(Vec::new, |c| c.runs_on.iter().collect());
@@ -326,6 +327,7 @@ fn entered(
                 // gives: the next gives it whole. What stood before it is carried on ([`decide::run::carried`]).
                 if k == number {
                     situation.whole = gives_whole(work, run, number);
+                    situation.completes = !situation.whole;
                 }
                 for u in unmet {
                     if let Unmet::WrittenOver { block, version } = u {

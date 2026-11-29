@@ -573,7 +573,9 @@ CREATE TABLE sessions (
 -- A try of a round of a run began, the round's first being one and the try's first in its round being one, on this
 -- level, model, reasoning effort (NULL where the program ran at its own), directory of the program's settings and
 -- sessions (NULL where it ran with its own default directory) and account, by the name the owner gave it (NULL where
--- none was in use, and the program ran on the sign-in of its directory).
+-- none was in use, and the program ran on the sign-in of its directory), with the agents' program by the name the
+-- engine's binary registers it under (`claude` for a try kept before tries kept their program, which every try then
+-- ran with).
 CREATE TABLE ran (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -585,6 +587,7 @@ CREATE TABLE ran (
     effort TEXT,
     directory TEXT, -- Hidden from agents.
     account TEXT,
+    program TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -634,6 +637,20 @@ CREATE TABLE left_behind (
     of TEXT NOT NULL,
     processes INTEGER NOT NULL CHECK (processes > 0),
     PRIMARY KEY (work, at)
+);
+
+-- The agents' program of a try of a round of a run, the round's first being one and the try's first in its round
+-- being one, said the session it ran in by `id`, the program's own: a program that names the sessions it begins says
+-- so, and the line's next round goes on in the session under that id.
+CREATE TABLE said_sessions (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    run INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
 -- A keep-warm ping of the session of a line, its sessions counted from none, which keeps its prompt cache while the

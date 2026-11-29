@@ -1156,6 +1156,7 @@ mod tests {
                     round,
                     attempt: attempt + 1,
                     on: work::RanOn {
+                        program: "claude".to_string(),
                         level: "1".to_string(),
                         model: "model".to_string(),
                         effort: None,

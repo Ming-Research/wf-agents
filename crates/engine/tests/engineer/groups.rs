@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use decide::run::{Log, Requires, Return, Round, Step, Told, Unmet, next};
+use decide::run::{Log, Requires, Return, ReturnRules, Round, Step, Told, Unmet, next};
 use decide::{BlockId, Decision, End, RunId};
 use engine::{Effect, Given};
 
@@ -132,10 +132,16 @@ fn each_datum_or_group_a_cell_watches_named_as_dealt_with_is_taken_for_any_block
                     spec.id,
                     watched.name
                 );
+                // This test's returns write no choice and must write nothing, which a value that stands with nothing
+                // but some blocks, or an answer to the owner alone, would bear on.
+                let rules = ReturnRules {
+                    verdicts: cell.verdicts.clone(),
+                    ..ReturnRules::default()
+                };
                 let requires = Requires {
                     outputs: &cell.outputs,
                     groups: &cell.groups,
-                    must_write: &[],
+                    rules: &rules,
                     choices: &choices,
                     returns: 3,
                     told: &told,
@@ -143,10 +149,6 @@ fn each_datum_or_group_a_cell_watches_named_as_dealt_with_is_taken_for_any_block
                     // answer.
                     answered_by: &BTreeMap::new(),
                     dialogues: &cell.dialogues,
-                    verdicts: &cell.verdicts,
-                    // This test's returns write no choice and must write nothing, which a value that stands with
-                    // nothing but some blocks, or an answer to the owner alone, would bear on.
-                    nothing_but: &BTreeMap::new(),
                     questions: None,
                     words: None,
                     stuck: None,

@@ -1895,6 +1895,7 @@ impl H {
     pub fn ran_under(&mut self, work: WorkNumber, account: &str) -> Vec<Todo> {
         let (run, ..) = self.round(work);
         let on = engine::RanOn {
+            program: "claude".to_string(),
             level: "1".to_string(),
             model: "the model".to_string(),
             effort: None,

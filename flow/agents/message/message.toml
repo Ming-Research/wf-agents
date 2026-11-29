@@ -94,6 +94,12 @@ part = "results"
 [[parts]]
 part = "sent_back"
 
+# The rules of which blocks the round's return holds, as `[hands_in]` in `../return/return.toml` words them: told
+# every round, though the session holds the cell's blocks already, since a round told them long before in its session
+# left out a block it must hand in every time (decision the-rules-of-a-return-are-told-every-round).
+[[parts]]
+part = "hands_in"
+
 # Each datum the cell watches that is new to it (design document `data-and-context`, 10 and 11): its name, the version
 # the cell last worked from (`since`, none where it worked from none), each version new to it that changed the datum's
 # meaning (`changed_one` or `changed_many`, joined by `between`; none where none did), and what the cell does for it
