@@ -536,7 +536,7 @@ export function RoundLink({ work, run, round }: { work: number; run: number; rou
 /// A section `chosen` is one the owner was brought to, as by a link: it is open whatever was kept, stands in the accent's
 /// soft light and says in these words, on pointing at it, what the light is; it keeps nothing of its being opened.
 /// `section` is the section's element, for the one that scrolls to it.
-export function Fold({ title, count, note, children, chosen, section, isNew = false, shut = false, onTurn }: {
+export function Fold({ title, count, note, children, chosen, section, isNew = false, edits = false, shut = false, onTurn }: {
   title: string;
   count?: number;
   note?: ReactNode;
@@ -546,6 +546,9 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
   /// Whether what it holds is new to the owner, as the engine says: on the ground of what is new, the word New after
   /// its name (`NewMark`).
   isNew?: boolean;
+  /// Whether only some of what a new fold holds is lit as new, by the parts of it that changed, so that the ground is not
+  /// under all of it.
+  edits?: boolean;
   /// Whether it is drawn folded at first though the owner has not folded it, as the item's window folds what holds
   /// nothing new; a press opens it as any other, and keeps nothing more of it.
   shut?: boolean;
@@ -578,6 +581,7 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
         'cw-fold',
         ...(chosen === undefined ? [] : ['cw-fold-chosen']),
         ...(isNew ? ['cw-fold-new'] : []),
+        ...(isNew && edits ? ['cw-fold-edits'] : []),
       ].join(' ')}
       title={chosen}
       data-new={isNew ? '' : undefined}
