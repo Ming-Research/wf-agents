@@ -21,3 +21,8 @@ A migration of the store is a file named by the minute it was written and what i
 - rejected: an agent proposed listing each table and its readers in a protected file, checked by a store test; the owner rejected it, because it is one more mechanism, a file and a test, and it still misses adding a column or changing a comment.
 - rejected: an agent proposed a principle in design/principles/engine.md that a new table names its readers and why it is not a column or computed; the owner rejected it, because only review would keep it, and review has missed rules before.
 - rejected: an agent proposed a periodic audit of the tables; the owner rejected it, because it finds a fault only after the merge, when the data is already in the store.
+
+### decision the-installations-switches-are-one-table
+The installation's on and off switches (keeping sessions warm, moving to another account at a limit, pausing every work) are the rows of one table `switches`, each standing as its latest row says.
+- replaced: A table for each switch was on main; the owner changed it, because each new switch added a table, and the tables' comments are joined into the description every agent is given, so more tables made it longer.
+- rejected: an agent proposed one table of JSON for all six tables of the installation's state; the owner rejected it, because the other three have columns of their own, which JSON would lose with their types and the database's checks, and queries would need `json_extract`.
