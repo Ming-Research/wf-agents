@@ -12,7 +12,7 @@
 // `?fixtures&projects=12` does, and one, added before items had projects, to none.
 
 import type { Flow } from '../api';
-import { cell, flowOf, named, outlineOf, test, tested } from '../testing';
+import { cell, flowOf, named, outlineOf, stateKeyOf, test, tested } from '../testing';
 import type {
   Ask,
   Block,
@@ -535,6 +535,7 @@ class History {
         added: this.steps[0]?.time ?? this.time,
         paused: o.paused ?? null,
         now,
+        state: stateKeyOf({ now, cells, waits: o.waits ?? [] }),
         cells,
         waits: o.waits ?? [],
         spent: runs.reduce((s, r) => add(s, r.spent), nothing()),

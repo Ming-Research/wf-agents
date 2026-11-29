@@ -1232,8 +1232,8 @@ describe('what is new to the owner, in the window', () => {
   /// The areas the engine says are new: the card's solution, and the last two replies.
   const NEWS: Region[] = [
     { kind: 'section', block: 'solution', read: null },
-    { kind: 'reply', block: 'research_words', at: 12 },
-    { kind: 'reply', block: 'research_words', at: 15 },
+    { kind: 'reply', block: 'research_words', at: 12, version: 1 },
+    { kind: 'reply', block: 'research_words', at: 15, version: 2 },
   ];
   /// Item 12, followed as `followed` says, its card the request and the solution, its research's words these versions,
   /// and what the engine says is new in it these areas.
@@ -1761,7 +1761,7 @@ describe('what the window folds as it opens an item', () => {
   it('folds each section that holds nothing new where something is new and nothing waits on the owner, and keeps open what the owner opens from tab to tab', async () => {
     const el = opened(2, [
       { kind: 'section', block: 'solution', read: null },
-      { kind: 'reply', block: 'implement_words', at: 9 },
+      { kind: 'reply', block: 'implement_words', at: 9, version: 1 },
     ]);
     await act(async () => undefined);
     expect(heads(el)).toEqual([

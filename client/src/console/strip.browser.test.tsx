@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { pickAccent, PRESETS, tones } from '../accent';
 import { Strip } from '../works/marks';
+import { keyed } from '../testing';
 import type { CellNow, CellState, Summary } from '../works-api';
 import type { Shown } from './items';
 import { type DrawnStrip, SnapScene } from './snap';
@@ -97,7 +98,7 @@ describe("a card's strip", () => {
   function laidOut(cells: CellNow[]) {
     const root = createRoot(page);
     const now: Summary['now'] = { kind: 'round', cell: 'c1', run: 1, round: 1, since: 0 };
-    flushSync(() => root.render(<Strip work={{ now, cells, waits: [] }} />));
+    flushSync(() => root.render(<Strip work={keyed({ now, cells, waits: [] })} />));
     const strip = page.querySelector('.strip') as HTMLElement;
     const box = strip.getBoundingClientRect();
     const marks = [...strip.querySelectorAll('.state-mark')].map((m) => {

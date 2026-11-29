@@ -13,3 +13,7 @@ What the architect says in an item's talk that the owner has not answered is not
 ### decision the-architect-lists-the-talks-of-the-items-followed
 `wf-agents talks` lists only the items the owner follows that have a talk, those whose owner's words the architect has not answered first.
 - replaced: Listing every item that has a talk was on main; the owner changed it, because a new session of the architect must see at once the talk in every item the owner follows, to take it up.
+
+### decision a-talk-message-is-given-within-a-bound
+`wf-agents talk` gives at most 2,000 characters of each message, saying it was cut and which command gives it whole; the records keep every message whole.
+- rejected: an agent proposed refusing a longer message as it is said, in the page's box and in `wf-agents talk-say`; the owner rejected it, because neither could then say a long thing, such as a pasted log, and the page's input and the engine's interface would change.

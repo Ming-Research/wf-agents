@@ -68,8 +68,10 @@ reports (`wf-agents wait`):
   the work gives all of it) and look at its item, whose title and background may have changed with what merged. Let it
   on with `wf-agents resume`, unless its reason, or section 9, says it is built in the session: then it is not let on,
   and the owner and the architect build it.
-- **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list`
-  and `wf-agents show` say when something last happened to a work): find where it is stuck. Where the item is at fault
+- **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list
+  --project <the project of the settings above>` and `wf-agents show` say when something last happened to a work; the
+  list opens with how many items are in each state, and each of its lines gives the first line of a reason and says
+  that `wf-agents show` of the work gives the rest): find where it is stuck. Where the item is at fault
   (too large, the wrong scope, a wrong dependency), change the item; otherwise tell the owner.
 - **The engineer says the work is too large**: the cell that finds the solution falls into parts, each mergeable on its
   own and too many for one work, asks a question that waits, naming the parts in order. Splitting is the architect's:

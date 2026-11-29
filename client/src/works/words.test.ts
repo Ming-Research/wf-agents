@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { keyed } from '../testing';
 import type { Now, RanOn, Round, Summary, Wait, Waited } from '../works-api';
 import {
   STATE,
@@ -56,7 +57,8 @@ const question: Waited = {
 };
 
 /// A work doing this now, waiting on the owner for these, as the engine's list says.
-const doing = (now: Now, waits: Wait[] = []): Pick<Summary, 'now' | 'cells' | 'waits'> => ({ now, cells: [], waits });
+const doing = (now: Now, waits: Wait[] = []): Pick<Summary, 'state' | 'now' | 'cells' | 'waits'> =>
+  keyed({ now, cells: [], waits });
 
 const limit: Wait = {
   key: 'limit',
@@ -152,7 +154,7 @@ describe('what a work does now, in words', () => {
     expect(stoppedAt(doing({ kind: 'waits', at: 'merge', on: [precondition] }, [limit]))).toBe('merge');
     expect(stoppedAt(doing({ kind: 'stalled', at: 'I1', on: [], by: [], why: 'x' }))).toBe('I1');
     const open = { cell: 'I1', state: 'resting' as const, finished: 1, record: 7, open: 9 };
-    expect(stoppedAt({ now: { kind: 'fault', words: 'x' }, cells: [open], waits: [] })).toBe('I1');
+    expect(stoppedAt(keyed({ now: { kind: 'fault', words: 'x' }, cells: [open], waits: [] }))).toBe('I1');
     expect(stoppedAt(doing({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }))).toBeNull();
     expect(stoppedAt(doing({ kind: 'next', cell: 'plan' }))).toBeNull();
   });
@@ -180,7 +182,7 @@ describe('what a work does now, in words', () => {
     // A work that waits for the calls of tools the engine carries out is neither running nor done: it waits for each
     // tool by its name, where it runs, in the yellow of a call (decision a-call-waited-for-is-no-run).
     const tool: Waited = { kind: 'call', call: 2, who: null, what: { kind: 'tool', name: 'ci', input: 'all' } };
-    const calling = { now: { kind: 'waits', at: 'M1', on: [tool] } as Now, cells: [{ cell: 'M1', state: 'calling' as const, finished: 0, record: null, open: 1 }], waits: [] };
+    const calling = keyed({ now: { kind: 'waits', at: 'M1', on: [tool] } as Now, cells: [{ cell: 'M1', state: 'calling' as const, finished: 0, record: null, open: 1 }], waits: [] });
     expect(stateOf(calling)).toEqual({
       tone: 'calling',
       word: 'Waiting for ci by the engine',
@@ -188,17 +190,17 @@ describe('what a work does now, in words', () => {
       cell: 'M1',
     });
     // The act of an engine cell under way, its cell marked as calling, is waited for as a call, by where it runs.
-    const act = { ...calling, now: { kind: 'round', cell: 'M1', run: 3, round: 1, since: 5, at: 'https://ci/9' } as Now };
+    const act = keyed({ ...calling, now: { kind: 'round', cell: 'M1', run: 3, round: 1, since: 5, at: 'https://ci/9' } as Now });
     expect(stateOf(act)).toEqual({ tone: 'calling', word: 'Waiting for CI', which: 'calling', cell: 'M1' });
     expect(callsWaited(act)).toEqual([{ tool: null, ci: 'https://ci/9', queued: null, machine: null, made: 5 }]);
-    expect(stateOf({ ...act, now: { kind: 'round', cell: 'M1', run: 3, round: 1, since: 5 } })).toEqual({
+    expect(stateOf(keyed({ ...act, now: { kind: 'round', cell: 'M1', run: 3, round: 1, since: 5 } }))).toEqual({
       tone: 'calling',
       word: 'Waiting for the engine',
       which: 'calling',
       cell: 'M1',
     });
     // An agent's round under way runs: its cell is marked as running.
-    const agent = { ...act, cells: [{ cell: 'M1', state: 'running' as const, finished: 0, record: null, open: 1 }] };
+    const agent = keyed({ ...act, cells: [{ cell: 'M1', state: 'running' as const, finished: 0, record: null, open: 1 }] });
     expect(stateOf(agent)).toEqual({ tone: 'running', word: STATE.running, which: 'running', cell: 'M1' });
     expect(stateOf(doing({ kind: 'waits', at: 'merge', on: [precondition] }, [limit]))).toEqual({
       tone: 'owner',
@@ -233,22 +235,23 @@ describe('what a work does now, in words', () => {
     const failed = [{ cell: 'plan', state: 'failed' as const, finished: 0, record: null, open: 1 }];
     const resting = [{ cell: 'plan', state: 'resting' as const, finished: 0, record: null, open: 1 }];
     const held = { kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null } as const;
-    expect(stateSaid({ now: held, cells: failed, waits: [] })).toBe(
+    expect(stateSaid(keyed({ now: held, cells: failed, waits: [] }))).toBe(
       'Paused · plan · its last round is to be given once the pause is lifted',
     );
-    expect(stateSaid({ now: held, cells: resting, waits: [] })).toBe('Paused · plan');
-    expect(stateSaid({ now: { kind: 'next', cell: 'plan' }, cells: failed, waits: [] })).toBe('Running · plan');
+    expect(stateSaid(keyed({ now: held, cells: resting, waits: [] }))).toBe('Paused · plan');
+    expect(stateSaid(keyed({ now: { kind: 'next', cell: 'plan' }, cells: failed, waits: [] }))).toBe('Running · plan');
     // Pause and wait are told apart by these words, though they share a colour.
     const waiting: Now = { kind: 'waits', at: 'plan', on: [{ kind: 'items', items: [3] }] };
-    expect(stateSaid({ now: waiting, cells: resting, waits: [] })).toBe(`${STATE.items} · plan`);
+    expect(stateSaid(keyed({ now: waiting, cells: resting, waits: [] }))).toBe(`${STATE.items} · plan`);
   });
 
   it('says the runner a call or an act waits for while its CI run, or the jobs of it, wait for one', () => {
-    const calling = (now: Now) => ({
-      now,
-      cells: [{ cell: 'M1', state: 'calling' as const, finished: 0, record: null, open: 1 }],
-      waits: [],
-    });
+    const calling = (now: Now) =>
+      keyed({
+        now,
+        cells: [{ cell: 'M1', state: 'calling' as const, finished: 0, record: null, open: 1 }],
+        waits: [],
+      });
     const tool: Waited = {
       kind: 'call',
       call: 2,
@@ -273,7 +276,7 @@ describe('what a work does now, in words', () => {
 
   it('says the machine a measurement waits for its turn on and how long it has waited, which the state words keep current', () => {
     const since = 1_700_000_000_000;
-    const work = {
+    const work = keyed({
       now: {
         kind: 'waits',
         at: 'I1',
@@ -290,7 +293,7 @@ describe('what a work does now, in words', () => {
       } as Now,
       cells: [{ cell: 'I1', state: 'calling' as const, finished: 0, record: null, open: 1 }],
       waits: [],
-    };
+    });
     expect(callsWaited(work)).toEqual([
       {
         tool: 'run_tests',
@@ -316,7 +319,7 @@ describe('what a work does now, in words', () => {
       at: 'https://ci/9',
       machine: null,
     };
-    const running = { ...work, now: { kind: 'waits', at: 'I1', on: [call] } as Now };
+    const running = keyed({ ...work, now: { kind: 'waits', at: 'I1', on: [call] } as Now });
     expect(stateOf(running, twelve).word).toBe('Waiting for run_tests in CI');
   });
 

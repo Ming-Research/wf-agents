@@ -424,3 +424,30 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
     );
     assert!(since.ends_with("Next: wf-agents changes --since 3,3.1.0\n"), "{since}");
 }
+
+// A list counts the items of each project by state, from the state the engine gives, and is asked of one project alone;
+// a project the installation does not name is refused with the names it knows. A work added and not let on has begun no
+// round: it is not started, as the page says it.
+#[test]
+fn a_list_counts_each_project_by_state_is_asked_by_project_and_refuses_an_unknown_one() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.says(&add("A", "request=Please."));
+    engine.says(&add("B", "request=Please."));
+    let list = engine.says(&["list"]);
+    assert!(
+        list.lines().any(|line| line == "script: 2 not ended (2 not started)."),
+        "{list}"
+    );
+    let by = engine.says(&["list", "--project", "script"]);
+    assert!(by.contains("\nscript: 2 not ended (2 not started).\n"), "{by}");
+    assert!(by.contains("\n#1 (project script) \"A\""), "{by}");
+    let unknown = engine.refuses(&["list", "--project", "nowhere"]);
+    assert!(
+        unknown.starts_with("There is no project nowhere; the projects are: ") && unknown.contains("script"),
+        "{unknown}"
+    );
+    // What a paused work with no round says is the same in the other commands that say what it does now.
+    let shown = engine.says(&["show", "1"]);
+    assert!(shown.contains("\nNow: not started, paused at "), "{shown}");
+}

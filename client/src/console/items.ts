@@ -112,7 +112,7 @@ export type Shown = {
   shadow: boolean;
   /// How its work stands as the engine says, whether or not the card draws the work: what pointing at the card says
   /// (`stateSaid`). None for a shadow, and for an item with no work.
-  stands: Pick<ShownWork, 'now' | 'cells' | 'waits'> | null;
+  stands: Pick<ShownWork, 'state' | 'now' | 'cells' | 'waits'> | null;
   /// Its work while it goes on, once it has run a round, or before that while it is halted or waits for the owner, the
   /// card then of one row ([`drawn`]); else none, the card an open item's, of one row.
   work: ShownWork | null;
@@ -325,7 +325,7 @@ export function shownTree(
       begun: w !== undefined && started(w),
       underWay: w !== undefined && underWay(w),
       shadow: false,
-      stands: w === undefined ? null : { now: w.now, cells: w.cells, waits: waitsOf(w) },
+      stands: w === undefined ? null : { state: w.state, now: w.now, cells: w.cells, waits: waitsOf(w) },
       work:
         w !== undefined && drawn(w) && !deliverable && !w.delivers
           ? {

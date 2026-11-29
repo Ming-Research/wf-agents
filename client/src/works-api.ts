@@ -51,6 +51,21 @@ export type Person = 'owner';
 /// Who paused a work: the owner, or the engine itself, as when a round failed or the work spent more than it may.
 export type Pauser = 'owner' | 'engine';
 
+/// Which state a work is in, as the engine works it out once (`State` of the engine): the page and the engine's command
+/// line each say it in their own words.
+export type StateOf =
+  | 'owner'
+  | 'running'
+  | 'calling'
+  | 'items'
+  | 'waiting'
+  | 'paused'
+  | 'notStarted'
+  | 'halted'
+  | 'broken'
+  | 'merged'
+  | 'cancelled';
+
 /// The limit a run reached.
 export type Limit = { of: 'returns'; sentBack: number } | { of: 'calls'; made: number };
 
@@ -295,8 +310,9 @@ export type Region =
   /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
   /// read or the block had nothing then.
   | { kind: 'section'; block: string; read: number | null }
-  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
-  | { kind: 'reply'; block: string; at: number }
+  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it (`at`) and by its
+  /// number among the block's versions (`version`).
+  | { kind: 'reply'; block: string; at: number; version: number }
   /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
   | { kind: 'talk'; n: number };
 
@@ -312,6 +328,9 @@ export interface Summary {
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
   now: Now;
+  /// Which state the work is in, worked out once by the engine from `now`, `waits` and `cells`: the page and the
+  /// engine's command line both read it and say it in their own words.
+  state: StateOf;
   /// The engine could not read the records the rest of this summary is made from: its cells, what it spent, its time
   /// and how many of its questions may be answered ahead are not worked out and hold nothing; what it waits on the
   /// owner for is what its view says. Absent from every summary that was read, whose `now` may still be broken.

@@ -18,7 +18,7 @@ import type {
   Wait,
   Writer,
 } from '../works-api';
-import { outlineOf } from '../testing';
+import { keyed, outlineOf } from '../testing';
 import { FLOW, fixtureWork } from './fixtures';
 import { type HistoryRow, LAST_FIRST, orderWorks, placeSteps, runState, sessionsBegun, standingRun } from './placing';
 import { partsText } from './words';
@@ -119,7 +119,7 @@ function blocksOf(written: Record<string, [number, Writer][]>): Block[] {
 
 /// A work in brief that does this now, its cells standing as given, waiting on the owner for what the engine's list says.
 function summary(now: Now, cells: CellNow[] = [], waits: Wait[] = [], paused: Pauser | null = null): Summary {
-  return { number: 7, item: 7, flow: 'engineer', added: 0, paused, now, waits, cells, spent: SPENT, last: null };
+  return keyed({ number: 7, item: 7, flow: 'engineer', added: 0, paused, now, waits, cells, spent: SPENT, last: null });
 }
 
 const OWNER: Writer = { kind: 'owner' };

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { age } from '../console/items';
 import { levelWords } from '../marks';
+import { keyed } from '../testing';
 import type { Act, Changed, Items, Now, Pauser, Wait, WorkPage } from '../works-api';
 import {
   fixtureCall,
@@ -399,7 +400,7 @@ describe('the list of works', () => {
   });
 
   it("says the owner's pause beside its state wherever it holds the work, and the engine's pause by the state alone", () => {
-    const at = (now: Now, paused: Pauser | null, waits: Wait[] = []) => ({ now, cells: [], waits, paused });
+    const at = (now: Now, paused: Pauser | null, waits: Wait[] = []) => keyed({ now, cells: [], waits, paused });
     const pause: Wait = { key: 'pause', why: 'x', ends: { kind: 'resume' } };
     const question: Wait = { key: 'answer-scope', why: 'Which scope?', ends: { kind: 'answer', question: 'scope', version: 3 } };
     const merge: Now = { kind: 'waits', at: 'merge', on: [{ kind: 'precondition', test: 'asked', words: 'asked', by: [{ kind: 'owner' }] }] };

@@ -18,6 +18,7 @@ import {
   withFollows,
   withReads,
 } from './items';
+import { keyed } from '../testing';
 import { indexTree } from './tree';
 
 const CELLS = ['plan', 'implement', 'merge'];
@@ -26,7 +27,7 @@ const CELLS = ['plan', 'implement', 'merge'];
 /// cell has run.
 function work(item: number, now: Now, states: CellNow['state'][] = ['notYet', 'notYet', 'notYet']): Summary {
   const begun = now.kind === 'round' || states.some((s) => s !== 'notYet' && s !== 'skipped');
-  return {
+  return keyed({
     from: begun ? 1 : null,
     number: item * 10,
     item,
@@ -52,7 +53,7 @@ function work(item: number, now: Now, states: CellNow['state'][] = ['notYet', 'n
       rounds: 3,
     },
     last: null,
-  };
+  });
 }
 
 const NOW: Record<'open' | 'done' | 'cancelled', Now> = {
@@ -548,7 +549,7 @@ describe('what the owner follows, in the tree', () => {
   });
 
   it('draws at once nothing new in an item the owner marked as read, until the item read stands past the place marked, and leaves alone what the engine already says', () => {
-    const news: Region[] = [{ kind: 'reply', block: 'words', at: 7 }];
+    const news: Region[] = [{ kind: 'reply', block: 'words', at: 7, version: 1 }];
     const at = (i: Item, seen: number): Item => ({ ...i, work: { ...i.work, seen } });
     const read: Items = { items: [at(followed(item(1, 'open'), news), 7), at(followed(item(2, 'open'), news), 7)] };
     const marked = withReads(read, new Map([[1, 7]]));

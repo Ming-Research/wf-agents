@@ -31,7 +31,7 @@ pub enum Region {
     /// not cleared) or the block had nothing then, and the whole section is new.
     Section { block: BlockId, read: Option<Seq> },
     /// A cell's reply to the owner, by its words block and the place of the entry that wrote it.
-    Reply { block: BlockId, version: Seq },
+    Reply { block: BlockId, at: Seq },
     /// A message the architect said in the item's talk, by its number in the talk.
     Talk { n: u64 },
 }
@@ -97,9 +97,9 @@ pub fn is_new(work: &Work, at: Seq, outside: bool) -> bool {
     work.records.followed() && work.records.is_after_baseline(at) && !outside
 }
 
-/// The replies of the work, each by its block and version: of each of these cells' words blocks, a version a run wrote
-/// with something in it after the first version written there from outside with something in it, which is the owner's
-/// speaking to the cell: the engine writes the owner's words to a words block as the outside, whoever said them.
+/// The replies of the work, each by its block and the place of its version: of each of these cells' words blocks, a
+/// version a run wrote with something in it after the first version written there from outside with something in it,
+/// which is the owner's speaking to the cell: the engine writes the owner's words to a words block as the outside, whoever said them.
 pub fn replies(records: &Records, words: &[BlockId]) -> Vec<(BlockId, Seq)> {
     let mut found = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -155,7 +155,7 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
             .filter(|(_, at)| after(*at))
             .map(|(block, at)| Region::Reply {
                 block: block.clone(),
-                version: *at,
+                at: *at,
             }),
     );
     regions.extend(
@@ -542,7 +542,7 @@ mod tests {
         run(&mut work, "r1_words", 7, false);
         let reply = |at| Region::Reply {
             block: block("r1_words"),
-            version: Seq(at),
+            at: Seq(at),
         };
         assert_eq!(news_of(&work).regions, [reply(5), reply(7)]);
         clear(&mut work, 8, 5);
@@ -593,7 +593,7 @@ mod tests {
                 },
                 Region::Reply {
                     block: block("r1_words"),
-                    version: Seq(9)
+                    at: Seq(9)
                 },
                 Region::Talk { n: 5 },
             ]
@@ -660,7 +660,7 @@ mod tests {
                 },
                 Region::Reply {
                     block: block("r1_words"),
-                    version: Seq(4)
+                    at: Seq(4)
                 }
             ],
             "the reply the owner had not read and the section written after the baseline, not the background before it"
@@ -802,7 +802,7 @@ mod tests {
                 },
                 Region::Reply {
                     block: block("write_words"),
-                    version: Seq(5)
+                    at: Seq(5)
                 }
             ]
         );

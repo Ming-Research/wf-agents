@@ -246,12 +246,17 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says whether everything is paused and how many slots are taken, and lists the items that have not ended, each
-    /// with what its work does now, at most a hundred from the first given, and how many that ended it leaves out.
+    /// Says whether everything is paused and how many slots are taken, how many items of each project are in each state,
+    /// and lists the items that have not ended, each with what its work does now, at most a hundred from the first
+    /// given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
+    /// characters, and says where the whole is: `wf-agents show` of the work.
     List {
         /// Only the items that carry this tag.
         #[arg(long)]
         tag: Option<String>,
+        /// Only the items of this project.
+        #[arg(long)]
+        project: Option<String>,
         /// The item to list from, the first where none is given.
         #[arg(long, value_name = "ITEM")]
         from: Option<u64>,
@@ -406,8 +411,9 @@ enum Command {
         at: At,
     },
     /// One item's talk between the owner and the architect: each message with its number, who said it, when, how far into
-    /// the talk its speaker had read, whether the other side has answered it, and its whole text. The latest twenty
-    /// messages are given; the line before them says how many earlier there are and the command that gives them.
+    /// the talk its speaker had read, whether the other side has answered it, and its text, the first 2,000 characters
+    /// of it where it is longer, with the command that gives it whole. The latest twenty messages are given; the line
+    /// before them says how many earlier there are and the command that gives them.
     Talk {
         item: u64,
         /// The number of the message to give from, going on to the latest.
@@ -416,6 +422,9 @@ enum Command {
         /// The most messages to give.
         #[arg(long, default_value_t = 20)]
         limit: usize,
+        /// Each message whole, however long.
+        #[arg(long)]
+        whole: bool,
         #[command(flatten)]
         at: At,
     },
@@ -876,6 +885,7 @@ fn main() -> ExitCode {
         Command::Reopen { item, why, at } => one(at, why, ChangeAsked::Reopen { item }),
         Command::List {
             tag,
+            project,
             from,
             all,
             followed,
@@ -884,6 +894,7 @@ fn main() -> ExitCode {
             at.port,
             Asked::List(talk::Listing {
                 tag,
+                project,
                 from,
                 all,
                 followed,
@@ -932,7 +943,21 @@ fn main() -> ExitCode {
             project,
             at,
         } => talk::ask(at.port, Asked::Talks { from, limit, project }),
-        Command::Talk { item, from, limit, at } => talk::ask(at.port, Asked::Talk { item, from, limit }),
+        Command::Talk {
+            item,
+            from,
+            limit,
+            whole,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::Talk {
+                item,
+                from,
+                limit,
+                whole,
+            },
+        ),
         Command::TalkSay {
             item,
             after,

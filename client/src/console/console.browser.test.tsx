@@ -30,6 +30,7 @@ import { apart, lchOf } from '../colour';
 import { MARKS } from '../marks';
 import { useBarItems } from '../Engine';
 import { MESSAGE_BOX, NO_LEVEL, STATE, WINDOW_SECTIONS, stateSaid } from '../works/words';
+import { keyed } from '../testing';
 import type { CellNow, Changed, Items, Now } from '../works-api';
 import { FIXTURES, type Source as PageSource, SourceContext } from '../works/source';
 import { fixtureSource } from './fixtures';
@@ -88,7 +89,7 @@ const shadow = (id: number): Shown => ({ ...card(id), shadow: true });
 const worked = (id: number, work: ShownWork): Shown => ({
   ...card(id),
   begun: true,
-  stands: { now: work.now, cells: work.cells, waits: work.waits },
+  stands: { state: work.state, now: work.now, cells: work.cells, waits: work.waits },
   work,
 });
 /// The work numbered `number`, running its implement cell since now.
@@ -291,7 +292,7 @@ describe('the tree', () => {
     const never: Now = { kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null };
     const standing = (id: number, now: Now, cells: CellNow[]): Shown => {
       const work = { ...running(id), now, cells, paused: now.kind === 'paused' ? ('owner' as const) : null };
-      return { ...card(id), begun: true, stands: { now, cells, waits: [] }, work };
+      return { ...card(id), begun: true, stands: keyed({ now, cells, waits: [] }), work };
     };
     const left = () => scene.place().left;
     const said = (item: Shown) => {
@@ -307,7 +308,7 @@ describe('the tree', () => {
     expect(said(standing(2, paused, [resting]))).toBe('Paused · implement');
     expect(said(standing(3, waits, [resting]))).toBe(`${STATE.items} · implement`);
     // Never run, it is a plain card of one row with no work drawn, and says Not started as the engine does.
-    expect(said({ ...card(4), stands: { now: never, cells: [], waits: [] } })).toBe('Not started · plan');
+    expect(said({ ...card(4), stands: keyed({ now: never, cells: [], waits: [] }) })).toBe('Not started · plan');
     // A shadow, and an item with no work, say nothing.
     expect(said(shadow(5))).toBe('');
     expect(said(card(6))).toBe('');

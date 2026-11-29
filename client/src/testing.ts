@@ -19,7 +19,8 @@ import type {
   Watch,
 } from './api';
 import { namesItself } from './matrix';
-import type { Outline } from './works-api';
+import type { Outline, StateOf, Summary } from './works-api';
+import { callsWaited } from './works/words';
 
 const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
 
@@ -304,3 +305,38 @@ export function small(): Flow {
     },
   );
 }
+
+/// The state the engine gives a work that does `now`, waits on the owner for `waits` and has these `cells`: made-up and
+/// test data stand in for the engine, which works the key out once (`State::of`, tested there) and which the page only
+/// reads (`stateOf`).
+export function stateKeyOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): StateOf {
+  if ((s.waits ?? []).length > 0) return 'owner';
+  const now = s.now;
+  switch (now.kind) {
+    case 'round':
+      return callsWaited(s).length > 0 ? 'calling' : 'running';
+    case 'next':
+      return 'running';
+    case 'waits':
+      if (callsWaited(s).length > 0) return 'calling';
+      return now.on.length > 0 && now.on.every((w) => w.kind === 'items') ? 'items' : 'waiting';
+    case 'paused':
+    case 'everything':
+      return now.ran ? 'paused' : 'notStarted';
+    case 'fault':
+    case 'stalled':
+      return 'halted';
+    case 'broken':
+      return 'broken';
+    case 'merged':
+      return 'merged';
+    case 'cancelled':
+      return 'cancelled';
+  }
+}
+
+/// A summary's parts that the state is worked out from, with the state the engine would give them.
+export const keyed = <T extends Pick<Summary, 'now' | 'cells' | 'waits'>>(s: T): T & { state: StateOf } => ({
+  ...s,
+  state: stateKeyOf(s),
+});
