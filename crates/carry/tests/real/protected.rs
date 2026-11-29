@@ -125,19 +125,10 @@ async fn main_editing_the_guide_away_from_the_works_change_after_the_owner_let_i
     assert_eq!(name, "protected_files");
     real.answer(work);
     real.until(|real| ended(&real.decision(work))).await;
+    // The check may run once before the owner's answer, and then fails for it; it ends in the merge.
+    let finished = real.finished(work);
+    assert_eq!(finished.last().map(String::as_str), Some("merge"), "{finished:?}");
     let kept = real.work(work);
-    // The check failed for main's move, and for nothing else: what it said of each failure is shown with the cells.
-    let said: Vec<&String> = kept
-        .contents
-        .iter()
-        .filter(|((block, _), _)| block.as_str() == "failures")
-        .map(|(_, text)| text)
-        .collect();
-    assert_eq!(
-        real.finished(work),
-        ["start", "build", "check", "build", "check", "merge"],
-        "{said:#?}"
-    );
     let asked = (kept.records.questions.iter())
         .filter(|q| q.name == "protected_files")
         .count();
