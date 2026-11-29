@@ -259,8 +259,9 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
                   </a>
                   {nightly.jobs
                     .filter((job) => job.tail !== undefined)
-                    .map((job) => (
-                      <details key={job.name}>
+                    .map((job, at) => (
+                      // A matrix runs jobs of one name, so the name alone is no key.
+                      <details key={`${at}:${job.name}`}>
                         <summary>{job.name}</summary>
                         <pre className="content">{job.tail}</pre>
                       </details>

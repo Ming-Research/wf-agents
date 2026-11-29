@@ -576,6 +576,7 @@ pub(crate) fn gather(
                 tests,
                 works,
                 nightly,
+                came,
             } => {
                 let works = (works.iter())
                     .map(|work| item_of(&by_work, work.0).map(of_item))
@@ -591,7 +592,9 @@ pub(crate) fn gather(
                             .collect(),
                     },
                     0,
-                    since,
+                    // A nightly run ends before the engine reads it, and a nightly failure may join a red that stood:
+                    // what is new to a request held open is when the red last came to be news, not since when it is red.
+                    came,
                     0,
                 ));
             }

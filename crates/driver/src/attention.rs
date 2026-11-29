@@ -60,6 +60,9 @@ pub enum Heed {
         works: Vec<WorkNumber>,
         /// The nightly workflows of the project that failed on main, which no work waits for.
         nightly: Vec<Failure>,
+        /// When the red last came to be news: later than `since` where a nightly run that ended before the engine read
+        /// it failed, and where one joins a red that stood. What is new to a request held open is judged by it.
+        came: Time,
     },
     /// A nightly workflow of the project is not known to be as it should be: it has not run on main as it usually does,
     /// or GitHub refused what the engine asked of it, which no wait mends ([`Unknown::is_for_the_planner`]). It is about no
@@ -153,6 +156,7 @@ impl Driver {
                         tests: red.tests,
                         works: red.waiting,
                         nightly: red.nightly,
+                        came: red.came,
                     },
                     since: red.since,
                 },

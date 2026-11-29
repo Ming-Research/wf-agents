@@ -29,6 +29,9 @@ pub struct Failure {
     pub found: Option<NightlyFound>,
     /// Since when it has been red: the end of the first failed run of the streak of failed readings.
     pub since: Time,
+    /// When the engine first read that it was red: the time of the first reading of the streak. A run ends before the
+    /// engine reads that it failed, so this is later than `since`, and is when whoever plans the work comes to know.
+    pub heard: Time,
 }
 
 /// What the engine cannot say of a nightly workflow.
@@ -139,11 +142,14 @@ impl Nightly {
                 continue;
             };
             // The streak of failed readings that no passed reading broke, back from the latest.
-            let mut began = run.at;
+            let (mut began, mut heard) = (run.at, last.read_at);
             for read in reads.iter().rev() {
                 match (read.state, read.run.as_ref()) {
                     (NightlyState::Passed, _) => break,
-                    (NightlyState::Failed, Some(run)) => began = began.min(run.at),
+                    (NightlyState::Failed, Some(run)) => {
+                        began = began.min(run.at);
+                        heard = heard.min(read.read_at);
+                    }
                     _ => {}
                 }
             }
@@ -154,6 +160,7 @@ impl Nightly {
                     run: run.clone(),
                     found: last.found.clone(),
                     since: began,
+                    heard,
                 },
             ));
         }
@@ -256,6 +263,7 @@ mod tests {
         let passed = |at, id, ended| with_run(read("p", "nightly.yml", at, NightlyState::Passed), id, ended);
         let nightly = declared(vec![failed(500, 7, 400), failed(1500, 8, 1400)]);
         assert_eq!(nightly.failed()[0].1.since, Time(400));
+        assert_eq!(nightly.failed()[0].1.heard, Time(500), "first read in the streak");
         assert_eq!(nightly.failed()[0].1.run.id, 8);
         let nightly = declared(vec![failed(500, 7, 400), failed(1500, 8, 1400), passed(2500, 9, 2400)]);
         assert!(nightly.failed().is_empty());
@@ -265,6 +273,7 @@ mod tests {
             Time(2400),
             "the pass between made it a red of its own"
         );
+        assert_eq!(nightly.failed()[0].1.heard, Time(2500), "and first read then");
     }
 
     // A reading that is no verdict, the workflow late, its pace not known or GitHub unread, neither ends the red nor hides
