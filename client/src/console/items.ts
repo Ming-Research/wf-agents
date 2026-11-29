@@ -171,6 +171,22 @@ export function withFollows(data: Items, asked: ReadonlyMap<number, boolean>): I
   };
 }
 
+/// The items as the engine read them, with what the owner marked as read from an item's window that the engine does
+/// not say yet: by the item's number, the latest place of its work the window had seen as the owner marked it. Until
+/// the item read stands past that place, which the clear itself makes it do, nothing in it is new, as its window
+/// takes it; then the engine's word holds again. So the tree drops a card's count of what is new as the window does.
+export function withReads(data: Items, read: ReadonlyMap<number, number>): Items {
+  if (read.size === 0) return data;
+  return {
+    ...data,
+    items: data.items.map((i) => {
+      const upto = read.get(i.number);
+      if (upto === undefined || (i.work.seen ?? -Infinity) > upto || (i.work.news ?? []).length === 0) return i;
+      return { ...i, work: { ...i.work, news: [] } };
+    }),
+  };
+}
+
 /// The projects the installation names (`named`) and those the items are of, in the order the owner last put them in
 /// (`kept`), and those not in it after them, by name, the items of no project last.
 export function projectsIn(data: Items, kept: readonly string[], named: readonly string[] = []): string[] {

@@ -16,6 +16,7 @@ import {
   type Shown,
   walkOrder,
   withFollows,
+  withReads,
 } from './items';
 import { indexTree } from './tree';
 
@@ -529,6 +530,21 @@ describe('what the owner follows, in the tree', () => {
     ]);
     expect(withFollows(read, new Map([[1, true]])).items[0]).toBe(read.items[0]);
     expect(withFollows(read, new Map())).toBe(read);
+  });
+
+  it('draws at once nothing new in an item the owner marked as read, until the item read stands past the place marked, and leaves alone what the engine already says', () => {
+    const news: Region[] = [{ kind: 'reply', block: 'words', at: 7 }];
+    const at = (i: Item, seen: number): Item => ({ ...i, work: { ...i.work, seen } });
+    const read: Items = { items: [at(followed(item(1, 'open'), news), 7), at(followed(item(2, 'open'), news), 7)] };
+    const marked = withReads(read, new Map([[1, 7]]));
+    expect(marked.items.map((i) => [i.number, i.work.news ?? []])).toEqual([
+      [1, []],
+      [2, news],
+    ]);
+    // Once the item read stands past the place marked, what the engine says is new holds again.
+    const later: Items = { items: [at(followed(item(1, 'open'), news), 9)] };
+    expect(withReads(later, new Map([[1, 7]])).items[0]).toBe(later.items[0]);
+    expect(withReads(read, new Map())).toBe(read);
   });
 });
 
