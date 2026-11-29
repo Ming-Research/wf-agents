@@ -1137,7 +1137,7 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
     const c: Changed = { works: [work], items: true, copies: false, accounts: false, observations: false };
     window.setTimeout(() => listeners.forEach((on) => on(c)), 0);
   };
-  const change = (s: Summary, what: Act) => {
+  const apply = (s: Summary, what: Act) => {
     const ended = s.now.kind === 'merged' || s.now.kind === 'cancelled';
     switch (what.kind) {
       case 'answer': {
@@ -1195,6 +1195,11 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
       default:
         throw new Error(`The made-up items do not take ${what.kind}`);
     }
+  };
+  /// An act on a made-up work, after which its state is the one the engine would give it.
+  const change = (s: Summary, what: Act) => {
+    apply(s, what);
+    s.state = stateKeyOf({ now: s.now, cells: s.cells, waits: s.waits ?? [] });
   };
   return {
     items: {

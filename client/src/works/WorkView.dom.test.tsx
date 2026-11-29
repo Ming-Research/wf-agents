@@ -884,6 +884,7 @@ describe("the Step of the work's item window", () => {
     work.summary.now = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null };
     work.summary.paused = 'owner';
     work.summary.waits = [];
+    work.summary.state = 'paused';
     const { page } = await drawWork(work);
     const rows = runRows(page).map((r) => r.textContent?.includes('implement') === true);
     await chooseRun(page, rows.lastIndexOf(true));

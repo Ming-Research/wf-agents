@@ -61,7 +61,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     // What ended is left out of a list unless all are asked for, and counted.
     assert_eq!(
         engine.says(&["list"]),
-        "Works go on; 0 of 2 slots taken.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
+        "Works go on; 0 of 2 slots taken.\nscript: 0 not ended.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
          wf-agents list --all\n"
     );
     assert_eq!(
@@ -276,7 +276,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     });
     assert_eq!(
         engine.says(&["list"]),
-        "Works go on; 0 of 2 slots taken.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
+        "Works go on; 0 of 2 slots taken.\nscript: 0 not ended.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
          wf-agents list --all\n"
     );
 }

@@ -212,7 +212,7 @@ fn started_again_on_a_work_going_on_the_engine_holds_everything_until_the_owner_
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{held}; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan for the owner to \
+            "{held}; 0 of 2 slots taken.\nscript: 1 not ended (1 waiting for the owner).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan for the owner to \
              answer call 2: its run reached its limit, 2 returns having been sent back\n"
         )
     );
