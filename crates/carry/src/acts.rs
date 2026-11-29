@@ -2417,34 +2417,37 @@ mod tests {
         (started.place, main)
     }
 
-    // The look at a tree of the size of this repository's own: one file added to it and main moved elsewhere, it finds
-    // nothing, the faults of the whole tree read from the tree of the merge the look works out. The time of this test,
-    // which also builds the repository, is an upper bound of the look; the acceptance asks of it under a second.
+    // The look at a tree of the size of this repository's own, the work adding one file to it. Where main moved
+    // elsewhere it finds nothing, the forms of the whole tree read from the tree of the merge it works out; where main
+    // moved into a conflict with the work it says so. Each look, without the making of the repository, takes under a
+    // second, as the acceptance asks of it.
     #[tokio::test]
-    async fn the_look_at_a_work_adding_to_the_design_tree_of_this_repository_finds_nothing_where_it_is_in_its_forms() {
+    async fn the_look_at_a_work_adding_to_the_design_tree_of_this_repository_finds_what_is_there_in_under_a_second() {
         let repo = Repo::new("true");
         adding_to_the_design_tree_of_this_repository(&repo).await;
-        let main = aside(&repo, "elsewhere.txt", "Elsewhere.\n");
-        assert_eq!(looked_at(&repo, &main, &Work::default()).await, Ok(None));
-    }
-
-    // The same tree and a main that moved into a conflict with the work: the look says it, whatever the size of the
-    // tree.
-    #[tokio::test]
-    async fn the_look_at_a_work_adding_to_the_design_tree_of_this_repository_finds_a_conflict_with_main() {
-        let repo = Repo::new("true");
-        adding_to_the_design_tree_of_this_repository(&repo).await;
-        let main = aside(
+        let conflicting = aside(
             &repo,
             "design/decisions/a-new-entry.md",
             &formed("Another new entry", "another-new-entry"),
         );
-        let found = looked_at(&repo, &main, &Work::default()).await.unwrap();
-        let found = found.expect("the look finds the conflict");
+        let elsewhere = commit(&repo.project.repo, "elsewhere.txt", "Elsewhere.\n");
+        let second = std::time::Duration::from_secs(1);
+        let began = std::time::Instant::now();
+        let clean = looked_at(&repo, &elsewhere, &Work::default()).await;
+        let (clean_took, began) = (began.elapsed(), std::time::Instant::now());
+        let conflict = looked_at(&repo, &conflicting, &Work::default()).await;
+        let conflict_took = began.elapsed();
+        assert_eq!(clean, Ok(None));
+        let found = conflict.unwrap().expect("the look finds the conflict");
         assert!(
             found.starts_with("The branch does not merge into main at ") && found.contains("a-new-entry.md"),
             "{found}"
         );
+        assert!(
+            clean_took < second,
+            "the look at a branch that merges took {clean_took:?}"
+        );
+        assert!(conflict_took < second, "the look at a conflict took {conflict_took:?}");
     }
 
     #[test]
