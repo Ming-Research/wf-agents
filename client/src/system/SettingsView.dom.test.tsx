@@ -701,7 +701,7 @@ describe('the Settings view', () => {
     const add = () => button(page.querySelector('.account-add')!, 'Add');
     expect(add().disabled).toBe(true);
     type(accountBox(page, 'name'), 'max');
-    expect(add().title).toBe('Paste the token the command printed');
+    expect(add().title).toBe("Paste the account's token");
     type(accountBox(page, 'token'), 'sk-ant-oat01-secret');
     expect(accountBox(page, 'token').type).toBe('password');
     expect(storedText()).toContain('max');
