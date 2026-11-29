@@ -86,57 +86,40 @@ async fn a_full_run_with_no_result_that_was_read_says_so_in_its_first_line() {
     assert!(!failed.contains("): ."), "{failed}");
 }
 
-// Each full run is timed from its own asking: with two full workflows whose runs never end and a limit of two seconds, the
-// check cancels both at their limit and is over after about one limit, not after two as a wait that began once the first
-// run had ended would take. Real time: about two seconds.
+// Each full run is timed from its own asking and cancelled alone: of three full workflows, one ends within the limit and
+// the other two never end, with a limit of two seconds; the check cancels the two at their limit and not the one that
+// ended, and is over after about one limit, not after two as a wait that began once the first run had ended would take.
+// The same run with all three never ending would not tell a check that cancels every run at the limit from one that
+// cancels each that is over it. Reference: the time the project's declaration gives (`ci.full.too_long`) and decision
+// `a-run-is-given-back-only-once-its-jobs-have-ended`. Real time: about two seconds.
 #[tokio::test]
 async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_not_two() {
     let hub = Hub::new().with(|config| {
         super::again::two_full(config);
-        config.ci.as_mut().expect("a declaration").full.too_long = "2s".to_string();
-    });
-    let head = hub.committed().await;
-    hub.green(&head);
-    hub.github().runs_go_on();
-    let began = tokio::time::Instant::now();
-    let failed = hub.verdict(&head).await.unwrap().unwrap().failed;
-    assert!(failed.is_some(), "runs that went over their limit fail the check");
-    assert!(began.elapsed() >= Duration::from_millis(1900), "{:?}", began.elapsed());
-    assert!(began.elapsed() < Duration::from_millis(3500), "{:?}", began.elapsed());
-    let cancelled = (hub.github().asked().into_iter())
-        .filter(|asked| matches!(asked, Asked::Cancel(_)))
-        .count();
-    assert_eq!(cancelled, 2, "each run was cancelled at its own limit");
-}
-
-// A full run over its limit is cancelled alone: of two full workflows, one ended within the limit and the other never
-// does, the check cancels only the second's run, at its own limit and not after, and fails with it. Reference: the time
-// the project's declaration gives (`ci.full.too_long`) and decision `a-run-is-given-back-only-once-its-jobs-have-ended`.
-// Real time: about one second; the test with two runs over their limit cancels both, and so cannot tell a check that
-// cancels every run at the first limit from one that cancels each at its own.
-#[tokio::test]
-async fn a_full_run_over_its_limit_is_cancelled_alone_where_the_other_ended_within_it() {
-    let hub = Hub::new().with(|config| {
-        super::again::two_full(config);
-        config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string();
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.full.workflows.push("proof.yml".to_string());
+        ci.full.too_long = "2s".to_string();
     });
     let head = hub.committed().await;
     hub.green(&head);
     hub.github().runs_go_on();
     let began = tokio::time::Instant::now();
     let finishing = async {
-        super::again::asked_for(&hub, 2).await;
+        super::again::asked_for(&hub, 3).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         hub.github().finish_workflow("ci.yml");
     };
     let (verdict, ()) = tokio::join!(hub.verdict(&head), finishing);
-    let verdict = verdict.unwrap().unwrap();
-    assert!(
-        verdict.failed.is_some(),
-        "the run that went over its limit fails the check"
+    let failed = verdict.unwrap().unwrap().failed;
+    assert!(failed.is_some(), "runs that went over their limit fail the check");
+    assert!(began.elapsed() >= Duration::from_millis(1900), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_millis(3500), "{:?}", began.elapsed());
+    // Runs are numbered from 1000 in the order they were asked for: ci.yml's is 1000, the other two are 1001 and 1002.
+    let mut gone = super::cancelled(&hub);
+    gone.sort_unstable();
+    assert_eq!(
+        gone,
+        [1001, 1002],
+        "each run over its limit was cancelled at its own, the one that ended was not"
     );
-    assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
-    assert!(began.elapsed() < Duration::from_millis(1900), "{:?}", began.elapsed());
-    // Runs are numbered from 1000 in the order they were asked for: ci.yml's is 1000, slow.yml's 1001.
-    assert_eq!(super::cancelled(&hub), [1001]);
 }
