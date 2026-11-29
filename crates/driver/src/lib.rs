@@ -3259,7 +3259,7 @@ impl Held {
         let work = &self.work;
         let kept = (work.kept_time.last()).filter(|kept| !work.records.reopens.iter().any(|reopen| *reopen > kept.at));
         match kept {
-            Some(kept) => kept.turn.clone().unwrap_or_default(),
+            Some(kept) => turn::in_order(kept.turn.clone().unwrap_or_default()),
             None => self.turned.spans.clone(),
         }
     }

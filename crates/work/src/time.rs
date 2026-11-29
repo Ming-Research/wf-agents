@@ -96,7 +96,8 @@ pub struct KeptTime {
     pub stretches: Vec<Stretch>,
     /// Each stretch the work held or wanted the turn, in order, as the flow it ended on decided it. None for a work that
     /// kept its time before the turn was worked out from records: it is read as one that never held it. A work that
-    /// kept it before the wanting was kept has only the stretches it held.
+    /// kept it before the wanting was kept has only the stretches it held, so that the bars of the works that waited
+    /// behind it before it held the turn draw that wait as they did before wanting was kept: not as a wait for the turn.
     pub turn: Option<Vec<TurnSpan>>,
     /// Whether the stretches tell a wait for a slot apart from the other waits ([`Went::Slot`]): what was kept before
     /// that was told apart has such waits among its `Other`, and they cannot be told again, the version it ended on no

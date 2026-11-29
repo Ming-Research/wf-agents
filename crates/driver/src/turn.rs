@@ -71,7 +71,10 @@ impl Turned {
             let open = self.spans.last().filter(|span| span.until.is_none());
             let holding = open.is_some_and(|span| span.stand == Stand::Holds);
             let held = (holding || began) && keeps_turn(flow, then);
-            let at = moments[k].at;
+            // Not before the time the work last came to stand otherwise: the clock may be set back between two moments, and
+            // the stretches stay in order and do not touch, which [`stood`] finds one by halving them by.
+            let floor = self.spans.last().map(|span| span.until.unwrap_or(span.from));
+            let at = floor.map_or(moments[k].at, |floor| moments[k].at.max(floor));
             // Since when the work has wanted the turn without a break, where it did at the moment before.
             let wanted = open.and_then(|span| match span.stand {
                 Stand::Wants { since, .. } => Some(since),
@@ -113,6 +116,24 @@ impl Turned {
     pub fn now(&self) -> Option<Stood> {
         self.going.then(|| stood(&self.spans, None)).flatten()
     }
+}
+
+/// The stretches in order and not overlapping, as [`stood`] needs them, which those made by [`Turned::update`] are: of
+/// those kept as a work ended before they were made so, a stretch that began before the one before it ended is moved to
+/// begin when that ended, and one that ended before it began ends where it began.
+pub(crate) fn in_order(spans: Vec<TurnSpan>) -> Vec<TurnSpan> {
+    let mut floor: Option<Time> = None;
+    spans
+        .into_iter()
+        .map(|mut span| {
+            if let Some(floor) = floor {
+                span.from = span.from.max(floor);
+            }
+            span.until = span.until.map(|until| until.max(span.from));
+            floor = Some(span.until.unwrap_or(span.from));
+            span
+        })
+        .collect()
 }
 
 /// How a work stood as to the turn at a time, from its stretches in order, which do not overlap; at the stretch still
@@ -403,5 +424,46 @@ mod tests {
         );
         assert_eq!(at([wanting(1, true), None, wanting(7, false)]), Some(WorkNumber(3)));
         assert_eq!(at([wanting(1, true), None, None]), None);
+    }
+
+    // Stretches kept as a work ended before they were made in order may go back, as the clock may have been set back
+    // between two moments: they are put in order, each beginning no sooner than the one before ended and ending no sooner
+    // than it began, so that what a time finds in them is one stretch. Fails where they are left as they were kept, and
+    // the halving finds a stretch the time is not in.
+    #[test]
+    fn stretches_that_go_back_in_time_are_put_in_order_so_that_a_time_finds_one_stretch() {
+        let holds = |from: u64, until: Option<u64>| TurnSpan {
+            from: Time(from),
+            until: until.map(Time),
+            stand: Stand::Holds,
+        };
+        let wants = TurnSpan {
+            from: Time(1800),
+            until: None,
+            stand: Stand::Wants {
+                since: Time(1800),
+                passed_over: false,
+            },
+        };
+        let ordered = in_order(vec![holds(1000, Some(3000)), holds(2000, Some(1500)), wants]);
+        let wanting = TurnSpan {
+            from: Time(3000),
+            ..wants
+        };
+        assert_eq!(ordered, [holds(1000, Some(3000)), holds(3000, Some(3000)), wanting]);
+        assert_eq!(
+            stood(&ordered, Some(Time(2000))),
+            Some(Stood::Holds { from: Time(1000) })
+        );
+        assert_eq!(
+            stood(&ordered, Some(Time(3500))),
+            Some(Stood::Wants {
+                since: Time(1800),
+                passed_over: false
+            })
+        );
+        // Stretches in order are left as they are.
+        let kept = [holds(1000, Some(2000)), holds(2000, None)];
+        assert_eq!(in_order(kept.to_vec()), kept);
     }
 }

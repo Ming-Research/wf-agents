@@ -419,6 +419,39 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
     );
 }
 
+// The clock may be set back between two moments of a work. The stretches each work held or wanted the turn stay in
+// order and do not overlap whatever the times of its moments, as the bars find the stretch a time falls in by halving
+// them. Here the clock is set back an hour as the first work's check ends, its merge is done and the second begins its
+// check, all at times before the first began. Fails where a stretch ends before it began, or begins before the one before
+// it ended.
+#[test]
+fn a_clock_set_back_leaves_the_stretches_of_the_works_in_order() {
+    let (mut h, works, _) = due(2);
+    let (a, b) = (works[0], works[1]);
+    h.clock -= 3_600_000;
+    finishes(&mut h, a, "verdict");
+    assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
+    let driver = h.d();
+    let stretches = driver.turn_spans();
+    assert!(stretches.iter().any(|(_, work, spans)| *work == b && !spans.is_empty()));
+    for (_, work, spans) in stretches {
+        for span in &spans {
+            assert!(
+                span.until.is_none_or(|until| span.from <= until),
+                "W{}: {span:?} ends before it began",
+                work.0
+            );
+        }
+        for pair in spans.windows(2) {
+            assert!(
+                pair[0].until.is_some_and(|until| until <= pair[1].from),
+                "W{}: {pair:?} overlap",
+                work.0
+            );
+        }
+    }
+}
+
 // A check that fails in passing is tried again after a wait, which the engine makes as a call of the check's run: the
 // work keeps the turn through that wait, so that the other work does not begin its check, and the check tried again is
 // in the same hold. Fails where the wait lets go of the turn: the other work begins its check, and the first takes the
