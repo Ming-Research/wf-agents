@@ -435,7 +435,7 @@ impl<H: Host> Inner<H> {
                 }
             }
             "mergeable" => {
-                let (kept, rules) = (self.host.kept_main(), (&round.kept, &words.tree));
+                let (kept, rules) = (self.host.kept_main(), (&*round.kept, &words.tree));
                 let found = mergeable(project, &place, &kept, &self.repository, &words.check, rules).await?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
             }
