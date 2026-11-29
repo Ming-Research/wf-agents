@@ -1821,6 +1821,9 @@ pub struct MessagePart {
     /// the worktree holds changes of; and for any other cause, nothing but that it was not. In each, `{name}` is the
     /// main branch's name and `{main}` its head.
     pub conflict: Option<String>,
+    /// Of the part `main`, what it says in place of `text` where main was merged and the engine moved files out of the
+    /// worktree to merge it: `{files}` where each now stands, as `conflict` says its files, and the places of `text`.
+    pub set_aside: Option<String>,
     pub uncommitted: Option<String>,
     pub merging: Option<String>,
     pub failed: Option<String>,
@@ -2126,6 +2129,10 @@ pub struct Check {
     /// What fails the work fails on the head of main as well: the choice alone is written, and the work waits for main.
     pub held: String,
     pub took_in: String,
+    /// Said after `took_in` where the engine moved files out of the worktree to merge main in, because they stood where
+    /// the merge writes a file and no commit holds them: `{files}` where each now stands, a line to a file, each
+    /// ending with the path it had in the worktree; `{main}`, `{head}` and `{commit}` as in `took_in`.
+    pub set_aside: String,
     pub notes: String,
     pub note: String,
     /// The project declares no full workflows for the check to run: nothing was run.
