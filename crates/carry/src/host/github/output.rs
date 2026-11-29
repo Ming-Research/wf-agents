@@ -1,13 +1,13 @@
 //! What a test said, as a reader wants it: each line without its control characters but tabs, so that neither the
-//! escapes that colour it nor what moves a terminal's cursor reaches the reader, in at most a number of bytes, the
-//! beginning and the end kept and how many bytes were left out said; and in a fence that makes it read as what the test
-//! printed and not as words to its reader. A job's log loses its control characters the same way (`log`).
+//! escapes that colour it nor what moves a terminal's cursor reaches the reader, whole, as the records keep it; and in a
+//! fence that makes it read as what the test printed and not as words to its reader. How much of it a round is given
+//! is decided where it is given (`flow::agents::ResultWords::given`), not here.
 
-/// A text an agent's test wrote, as a reader wants it: each line without its control characters but tabs, in at most
-/// `budget` bytes, its beginning and its end, with `left` between them where bytes were left out (`{bytes}` how many).
-pub(crate) fn plain(text: &str, budget: usize, left: &str) -> String {
+/// A text an agent's test wrote, as a reader wants it: each line without its control characters but tabs, and its end
+/// of whitespace left off.
+pub(crate) fn plain(text: &str) -> String {
     let lines: Vec<String> = text.trim_end().lines().map(without_controls).collect();
-    flow::system::within(&lines.join("\n"), budget, left)
+    lines.join("\n")
 }
 
 /// The text in a fenced block, so that it reads as what the CI printed and not as words to its reader.
@@ -52,38 +52,22 @@ pub(super) fn without_controls(text: &str) -> String {
 mod tests {
     use super::*;
 
-    const LEFT: &str = "[{bytes} bytes left out]";
-
     #[test]
     fn a_text_loses_its_colours_and_every_other_control_character_but_tabs() {
         let text = "\u{1b}[1m\u{1b}[91merror\u{1b}[0m:\ttest failed\u{7}\n";
-        assert_eq!(plain(text, 1 << 20, LEFT), "error:\ttest failed");
+        assert_eq!(plain(text), "error:\ttest failed");
     }
 
-    // What fits in the bytes given is its first lines and its end, the bytes left out said; the colours are gone from
-    // what is kept, and the bytes they took are not counted in what is left out.
+    // However long it is, a text is kept whole: its lines are the lines it had, less their control characters.
     #[test]
-    fn a_text_is_given_within_the_bytes_given_its_first_lines_and_its_end() {
-        let text: String = (0..100).map(|n| format!("\u{1b}[91mline {n:03}\u{1b}[0m\n")).collect();
-        let given = plain(&text, 300, LEFT);
-        assert!(given.len() <= 300, "{}", given.len());
-        assert!(
-            given.starts_with("line 000\n") && given.ends_with("line 099"),
-            "{given}"
-        );
-        assert!(
-            !given.contains('\u{1b}') && given.contains(" bytes left out]\n"),
-            "{given}"
-        );
-        let plain_len = 100 * "line 000\n".len() - 1;
-        let left: usize = (given.split_once("\n[").unwrap().1)
-            .split_once(" bytes")
-            .unwrap()
-            .0
-            .parse()
-            .unwrap();
-        let (head, tail) = (given.split_once("\n[").unwrap().0, given.rsplit_once("]\n").unwrap().1);
-        assert_eq!(head.len() + left + tail.len(), plain_len, "{given}");
+    fn a_long_text_is_kept_whole() {
+        let text: String = (0..100_000)
+            .map(|n| format!("\u{1b}[91mline {n:06}\u{1b}[0m\n"))
+            .collect();
+        let kept = plain(&text);
+        assert_eq!(kept.lines().count(), 100_000);
+        assert!(kept.starts_with("line 000000\n") && kept.ends_with("line 099999"));
+        assert_eq!(kept.len(), 100_000 * "line 000000\n".len() - 1);
     }
 
     #[test]

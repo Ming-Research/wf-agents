@@ -242,6 +242,36 @@ async fn entries_given(
     Ok(given)
 }
 
+/// What the round of this cell is given in place of each version of each block it is given whose text is what the
+/// project's CI found of the tests (`holds_test_results`): the version with what each test said cut as the words of
+/// `run_tests` say, by the block and the version's place. A version that says nothing past those words is not in it,
+/// and the records keep every version whole.
+fn results_given(
+    flow: &flow::Compiled,
+    work: &Work,
+    cell: &flow::CellSpec,
+    tools: &BTreeMap<String, flow::agents::Tool>,
+) -> BTreeMap<(BlockId, Seq), String> {
+    let Some(words) = tools.get(crate::tools::RUN_TESTS).and_then(|tool| tool.result.as_ref()) else {
+        return BTreeMap::new();
+    };
+    let mut given = BTreeMap::new();
+    for block in
+        (cell.given.iter().map(|g| &g.block)).filter(|b| flow.blocks.get(*b).is_some_and(|b| b.holds_test_results))
+    {
+        let versions = work
+            .contents
+            .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)));
+        for ((_, at), content) in versions {
+            let shorter = words.given(content);
+            if shorter != *content {
+                given.insert((block.clone(), *at), shorter);
+            }
+        }
+    }
+    given
+}
+
 /// What the rounds of the works of a project's items are run with.
 pub struct Of {
     /// The project's settings.
@@ -746,7 +776,9 @@ impl Inner {
                 let compared = branch::compared(flow);
                 // What the round is given in place of the names a block's lines write, where they name entries of the
                 // design tree: the entries whole, as the tree's latest version has them.
-                let given_as = entries_given(flow, work, round.run, round.number, &round.cell, &dir, of).await?;
+                let mut given_as = entries_given(flow, work, round.run, round.number, &round.cell, &dir, of).await?;
+                // And in place of each version of what the CI found of the tests, that with what each test said cut.
+                given_as.extend(results_given(flow, work, &round.cell, &of.beside.tools));
                 let carried = context::Carried {
                     about,
                     main: told.as_ref(),
@@ -3053,6 +3085,73 @@ mod tests {
             flow,
             flow::agents::read(&root).expect("the files beside the flows are read"),
         )
+    }
+
+    // What the CI found of the tests, which the flow's file says of the block `check`, is given to the cell that is given it
+    // with what each test said cut as the words of `run_tests` say, each version of it by its place, and nothing else of
+    // the work is: a version with no test that said more than the words allow is not among them, and the records keep
+    // every version whole.
+    #[test]
+    fn each_version_of_a_block_that_holds_test_results_is_given_with_what_each_test_said_cut() {
+        let (flow, beside) = engineer();
+        let words = beside.tools[tools::RUN_TESTS]
+            .result
+            .clone()
+            .expect("run_tests says a result");
+        let failed = |name: &str, said: &str| {
+            let line = flow::agents::fill(&words.test, &[("name", name), ("became", &words.failed), ("time", "")]);
+            let said = flow::system::fenced(said);
+            format!("{line}\n{}", flow::agents::fill(&words.output, &[("said", &said)]))
+        };
+        let long = (0..20_000).map(|n| format!("state {n:05}\n")).collect::<String>();
+        let long = failed("tests::a", long.trim_end());
+        let (whole_long, whole_short) = (
+            format!("{long}\n{}", failed("tests::b", "b panicked")),
+            failed("tests::c", "c"),
+        );
+        let mut work = Work::default();
+        for (at, content) in [(5, &whole_long), (9, &whole_short)] {
+            work.contents.insert(("check".into(), Seq(at)), content.clone());
+        }
+        work.contents.insert(("plan_agent".into(), Seq(6)), long.clone());
+        let cell = |id: &str| {
+            flow.cells
+                .iter()
+                .find(|c| c.id == id.into())
+                .expect("the cell is in the flow")
+        };
+        let given = results_given(&flow, &work, cell("I1"), &beside.tools);
+        assert_eq!(
+            given.keys().collect::<Vec<_>>(),
+            [&("check".into(), Seq(5))],
+            "{given:?}"
+        );
+        let cut = &given[&("check".into(), Seq(5))];
+        assert!(
+            cut.len() < whole_long.len() / 10 && cut.ends_with(&failed("tests::b", "b panicked")),
+            "{}",
+            cut.len()
+        );
+        assert_eq!(*cut, words.given(&whole_long));
+        // A cell that is not given what the CI found of the tests is given nothing in place of any block.
+        let others = flow
+            .cells
+            .iter()
+            .filter(|c| c.given.iter().all(|g| g.block.as_str() != "check"));
+        assert!(others.count() > 0);
+        for other in flow
+            .cells
+            .iter()
+            .filter(|c| c.given.iter().all(|g| g.block.as_str() != "check"))
+        {
+            assert!(
+                results_given(&flow, &work, other, &beside.tools).is_empty(),
+                "{:?}",
+                other.id
+            );
+        }
+        // The records hold every version as it was written.
+        assert_eq!(work.contents[&("check".into(), Seq(5))], whole_long);
     }
 
     /// The repository's own declaration, `wf-agents.toml` at its root, read as the engine reads a project's.

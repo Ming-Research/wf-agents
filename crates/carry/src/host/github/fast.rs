@@ -1677,7 +1677,7 @@ fn case_lines(words: &ResultWords, case: &Case, also: Option<String>) -> Vec<Str
     if case.outcome == results::Outcome::Failed
         && let Some(said) = &case.said
     {
-        let said = output::fenced(&output::plain(said, words.output_bytes, &words.output_cut));
+        let said = output::fenced(&output::plain(said));
         lines.push(fill(&words.output, &[("said", &said)]));
     }
     lines

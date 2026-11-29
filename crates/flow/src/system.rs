@@ -634,10 +634,11 @@ pub fn fenced(text: &str) -> String {
 }
 
 /// A text in at most `budget` bytes: as it is where it is no longer, and otherwise its beginning and its end with
-/// `left`, in which `{bytes}` is how many bytes were left out, on a line between them. The beginning is as many whole
-/// lines as fit in two thirds of what the marker leaves, the end as many whole lines as fit in the rest; where a line
-/// is longer than that room, the beginning or the end is a part of it, cut at a character. The marker is longer than
-/// `budget` only where `budget` has no room for it.
+/// `left`, in which `{bytes}` is how many bytes were left out and `{lines}` how many whole lines, on a line between
+/// them. The beginning is as many whole lines as fit in two thirds of what the marker leaves, the end as many whole
+/// lines as fit in the rest; where a line is longer than that room, the beginning or the end is a part of it, cut at a
+/// character, and a line of which a part is kept is not counted as left out. The marker is longer than `budget` only
+/// where `budget` has no room for it.
 pub fn within(text: &str, budget: usize, left: &str) -> String {
     within_counted(text, budget, left).0
 }
@@ -647,14 +648,19 @@ pub fn within_counted(text: &str, budget: usize, left: &str) -> (String, usize) 
     if text.len() <= budget {
         return (text.to_string(), 0);
     }
-    let marker = |bytes: usize| left.replace("{bytes}", &bytes.to_string());
+    let total = text.lines().count();
+    let marker = |bytes: usize, lines: usize| {
+        left.replace("{bytes}", &bytes.to_string())
+            .replace("{lines}", &lines.to_string())
+    };
     // Two bytes are the line breaks around the marker, which is at its longest where every byte is left out.
-    let room = budget.saturating_sub(marker(text.len()).len() + 2);
+    let room = budget.saturating_sub(marker(text.len(), total).len() + 2);
     let head = head_within(text, room * 2 / 3);
     let tail = tail_within(&text[head.len()..], room - head.len().min(room));
+    let lines = total.saturating_sub(head.lines().count() + tail.lines().count());
     let (head, tail) = (head.trim_end_matches('\n'), tail.trim_start_matches('\n'));
     let out = text.len() - head.len() - tail.len();
-    (format!("{head}\n{}\n{tail}", marker(out)), out)
+    (format!("{head}\n{}\n{tail}", marker(out, lines)), out)
 }
 
 /// The most whole lines of a text, each with its line break, that fit in `room` bytes; where the first is longer, the
@@ -937,19 +943,25 @@ mod tests {
             ]
         );
     }
-    const LEFT: &str = "[{bytes} bytes left out]";
+    const LEFT: &str = "[{lines} lines, {bytes} bytes left out]";
 
-    /// The bytes a cut text left out, as its marker says them.
-    fn said_left(cut: &str) -> usize {
+    /// The lines and the bytes a cut text left out, as its marker says them.
+    fn said_left_with_lines(cut: &str) -> (usize, usize) {
         let marker = cut
             .lines()
             .find(|l| l.starts_with('[') && l.ends_with(" bytes left out]"))
             .expect("a marker");
-        marker
+        let (lines, bytes) = marker
             .trim_start_matches('[')
             .trim_end_matches(" bytes left out]")
-            .parse()
-            .expect("a number")
+            .split_once(" lines, ")
+            .expect("lines and bytes");
+        (lines.parse().expect("a number"), bytes.parse().expect("a number"))
+    }
+
+    /// The bytes a cut text left out, as its marker says them.
+    fn said_left(cut: &str) -> usize {
+        said_left_with_lines(cut).1
     }
 
     #[test]
@@ -970,6 +982,12 @@ mod tests {
         let (head, rest) = cut.split_once("\n[").expect("a marker");
         let tail = rest.split_once("]\n").expect("the marker ends").1;
         assert_eq!(head.len() + said_left(&cut) + tail.len(), text.len(), "{cut}");
+        // The lines it says it left out are those between what is kept: each of the 1000 lines is kept or left out.
+        let (kept, left) = (
+            head.lines().count() + tail.lines().count(),
+            said_left_with_lines(&cut).0,
+        );
+        assert_eq!(kept + left, 1000, "{cut}");
         // A marker is on a line of its own, and only whole lines are kept where a line fits.
         assert!(
             head.lines().all(|l| l.len() == 9) && tail.lines().all(|l| l.len() == 9),
@@ -989,6 +1007,8 @@ mod tests {
             "{cut}"
         );
         assert_eq!(head.len() + said_left(&cut) + tail.len(), line.len());
+        // The one line is kept in part, so no line is left out whole.
+        assert_eq!(said_left_with_lines(&cut).0, 0, "{cut}");
     }
 
     #[test]

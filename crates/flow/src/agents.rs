@@ -1604,10 +1604,11 @@ pub struct ResultWords {
     pub not_run: String,
     /// A name asked for, no test of the run has it, and a unit was not built: `{why}`.
     pub not_built: String,
-    /// What a test that failed said, as the results hold it: `{said}`.
+    /// What a test that failed said, as the results hold it, whole: `{said}`.
     pub output: String,
-    /// The most bytes of what a test that failed said that a result holds: its beginning and its end, where it is
-    /// longer, and between them `output_cut`, in which `{bytes}` is how many bytes were left out.
+    /// The most bytes of what a test that failed said that a round is given of a result ([`ResultWords::given`]): its
+    /// beginning and its end, where it is longer, and between them `output_cut`, in which `{lines}` is how many whole
+    /// lines and `{bytes}` how many bytes were left out.
     pub output_bytes: usize,
     pub output_cut: String,
     /// Said beneath the line of a test that failed and is red on the main of the project as well, as the engine knows
@@ -1653,6 +1654,65 @@ pub struct ResultWords {
     pub stopped: String,
     /// A test the run did not start, its budget used up, said as `{became}` of `test`.
     pub not_started: String,
+}
+
+impl ResultWords {
+    /// A text made as a result is, as a round is given it: what each test that failed said, which `output` puts in a
+    /// fence after its first words, is given in at most `output_bytes`, its beginning and its end, with `output_cut`
+    /// between them where it is longer; the rest of the text, and what said no more than that, as it is. The records
+    /// keep the text whole, and one test cannot take the room of the others.
+    pub fn given(&self, text: &str) -> String {
+        let before = match self.output.split_once("{said}") {
+            Some((before, _)) if !before.is_empty() => before,
+            _ => return text.to_string(),
+        };
+        let mut out = String::with_capacity(text.len().min(1 << 20));
+        let mut rest = text;
+        while let Some(at) = at_a_line_start(rest, before) {
+            let body = &rest[at + before.len()..];
+            out.push_str(&rest[..at + before.len()]);
+            let Some((fence, said, after)) = fenced_after(body) else {
+                // Not what a test said, or never closed: left as it is.
+                rest = body;
+                continue;
+            };
+            out.push_str(fence);
+            out.push('\n');
+            out.push_str(&crate::system::within(said, self.output_bytes, &self.output_cut));
+            rest = after;
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+/// What a fenced text, as [`crate::system::fenced`] writes it, is at the start of `body`: its fence, what the fence
+/// holds, and `body` from the line that closes the fence. None where `body` does not begin with one that is closed. The
+/// fence is longer than any run of backquotes in what it holds, so the first line that is the fence closes it.
+fn fenced_after(body: &str) -> Option<(&str, &str, &str)> {
+    let fence = body.split('\n').next()?;
+    if fence.len() < 3 || !fence.bytes().all(|b| b == b'`') {
+        return None;
+    }
+    let held = body[fence.len()..].strip_prefix('\n')?;
+    let end = held.find(&format!("\n{fence}"))?;
+    Some((fence, &held[..end], &held[end..]))
+}
+
+/// Where `words` begin in `text` at the start of a line, the first such place.
+fn at_a_line_start(text: &str, words: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find(words) {
+        let at = from + i;
+        if at == 0 || text.as_bytes()[at - 1] == b'\n' {
+            return Some(at);
+        }
+        from = at + 1;
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    None
 }
 
 /// What a result of `run_tests` says of a measurement it ran: its run, how its jobs ended, as `[result]` says jobs, and
@@ -1959,13 +2019,13 @@ pub struct Entries {
 }
 
 /// How much of a version of a datum, and of what changed in it, a round is given: at most `content_bytes`, its
-/// beginning and its end where it is longer, with `inside` between them (`{bytes}` how many bytes were left out), and
-/// after it, outside what the datum holds, one line of words: `cut` where the content is a version's own and no longer
-/// than `readable_bytes`, the most the tool `query` reads of a stored value, `cut_unread` where it is longer,
-/// `cut_given` where it is what the carrier gives in place of the version's own, and `cut_change` where it is what
-/// changed. In them `{left}` is the bytes left out, `{size}` the bytes there were, `{block}` the datum, `{number}` the
-/// version's number among the datum's, and, in `cut`, `{place}` the place of the version in the records, which is
-/// `contents.version`.
+/// beginning and its end where it is longer, with `inside` between them (`{lines}` how many whole lines and `{bytes}`
+/// how many bytes were left out), and after it, outside what the datum holds, one line of words: `cut` where the
+/// content is a version's own and no longer than `readable_bytes`, the most the tool `query` reads of a stored value,
+/// `cut_unread` where it is longer, `cut_given` where it is what the carrier gives in place of the version's own, and
+/// `cut_change` where it is what changed. In them `{left}` is the bytes left out, `{size}` the bytes there were,
+/// `{block}` the datum, `{number}` the version's number among the datum's, and, in `cut`, `{place}` the place of the
+/// version in the records, which is `contents.version`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bound {

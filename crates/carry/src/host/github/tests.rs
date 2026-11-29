@@ -614,12 +614,12 @@ async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_the_
     assert_eq!(hub.github().logs_asked(), [2, 3]);
 }
 
-// A test that failed saying a million bytes is given in the check before a merge as its beginning and its end, in the
-// bytes the tool's words allow, and the next test that failed is still said: the same bound as for the fast workflow's
-// result, since both are said by one place. The one test of the bound on the check before a merge; alone, a repository on
-// disk and GitHub in memory.
+// A test that failed saying a million bytes is in the check before a merge whole, and the next test that failed is
+// still said after it, as in the fast workflow's result, since both are said by one place: what a round is given of it
+// is cut where it is given. The one test of what the check holds of a test's output; alone, a repository on disk and
+// GitHub in memory.
 #[tokio::test]
-async fn the_check_gives_a_failed_test_that_said_more_than_the_bound_as_its_beginning_and_its_end() {
+async fn the_check_holds_a_failed_test_that_said_a_million_bytes_whole() {
     let hub = Hub::new();
     let head = hub.committed().await;
     let said = fast::said_lines(40_000);
@@ -627,16 +627,15 @@ async fn the_check_gives_a_failed_test_that_said_more_than_the_bound_as_its_begi
     hub.github()
         .fast(&head, jobs, Some(("test-results", fast::junit_said(&said))));
     let failed = hub.verdict(&head).await.unwrap().unwrap().failed.expect("it failed");
-    let bound = tool().result.expect("the tool has result words").output_bytes;
-    let (body, left) = fast::said_of_b(&failed);
-    assert!(body.len() <= bound, "{} of {bound}", body.len());
-    assert!(
-        body.starts_with("state of the work 000000 é\n") && left.is_some(),
-        "{body}"
+    assert_eq!(
+        fast::said_of_b(&failed),
+        said,
+        "what it said is in the check as it said it"
     );
     assert!(
         failed.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"),
-        "{failed}"
+        "{}",
+        failed.len()
     );
 }
 

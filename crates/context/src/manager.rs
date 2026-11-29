@@ -242,7 +242,7 @@ fn entered(
                     changes.get(&(block.clone(), since)).map(|c| (since, c.clone()))
                 }
                 (InputKind::LastAndLatest, Some(since)) => {
-                    diff::diff(content(work, block, since), &datum.latest.content)
+                    diff::diff(given_as(work, carried, block, since), &datum.latest.content)
                         .filter(|d| d.len() <= datum.latest.content.len())
                         .map(|d| (since, d))
                 }

@@ -13,10 +13,10 @@ gone = "{reference} is not in the tree."
 [bound]
 content_bytes = 4000
 readable_bytes = 8000
-inside = "[{bytes} bytes left out]"
+inside = "[{lines} lines, {bytes} bytes left out]"
 cut = "({left} of {size} bytes of `{block}`, version {number}, are left out; the whole is version {place} of the block in the records.)"
 cut_unread = "({left} of {size} bytes of `{block}`, version {number}, are left out; the whole is too long to read.)"
-cut_given = "({left} of {size} bytes of what `{block}` names are left out.)"
+cut_given = "({left} of {size} bytes given of `{block}`, version {number}, are left out.)"
 cut_change = "({left} of {size} bytes of what changed in `{block}` are left out.)"
 
 [latest]

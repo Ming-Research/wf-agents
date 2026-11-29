@@ -111,13 +111,15 @@ What `query` tells agents about the store is made from the comments in `db/schem
 - rejected: an agent proposed keeping `query` closed; the owner rejected it, because cells such as the research need it to look up earlier works.
 
 ### decision a-tools-result-is-kept-whole-and-given-cut
-A tool's result is kept whole in the work's records, but for what a failed test said; given a round it is cut at the tool's limit, the cut naming a file that holds the whole result.
+A tool's result is kept whole in the work's records; when a round is given it cut at the tool's limit, the cut names a file in the temporary directory that holds the whole result.
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
 
-### decision a-failed-tests-output-is-given-within-a-bound
-A result of `run_tests`, from either workflow, gives what a failed test said in at most the bytes the tool's words allow, its beginning and its end, and says the bytes left out.
-- replaced: Giving what a failed test said whole, however long, was on main; the owner changed it, because one test that printed its whole state made a check 3.5 million characters long, more than a round can be given (data: `research/prompt-size-measured.md`).
+### decision what-a-failed-test-said-is-kept-whole-and-given-within-a-bound
+What a failed test said is kept whole in the records; a round is given of it at most the bytes the words of `run_tests` allow, its beginning and its end, with the lines and bytes left out said.
+- replaced: Giving what a failed test said whole, up to its result's bound, was on main; the owner changed it, because one test that printed its whole state took the room of the others, and a check of 3.5 million characters was too long for a round (data: `research/prompt-size-measured.md`).
+- rejected: an agent proposed cutting what a failed test said as the result is formed, so that the records keep only the cut; the owner rejected it, because the records keep what ran whole (principle the-past-as-it-ran), and a result is kept whole and cut when given.
+- rejected: an agent proposed the same cut with the whole of each cut test kept as a second record in a new table; the owner rejected it, because large content would be stored twice, and nothing needs the second copy.
 
 ### decision a-call-the-host-cannot-carry-out-for-now-is-held-and-asked-again
 A `run_tests` call that GitHub's limit or fault, a run no machine takes or a network fault keeps from running stays open: the records hold it until a wait of the engine's ends, then it is asked again.

@@ -1389,11 +1389,22 @@ fn under<'a>(text: &'a str, heading: &str) -> (&'a str, &'a str) {
     (body, after.lines().find(|l| !l.is_empty()).unwrap_or_default())
 }
 
+/// How many whole lines and how many bytes the marker in a cut text says were left out.
+fn left_out_with_lines(body: &str) -> (usize, usize) {
+    (body.lines())
+        .find_map(|l| {
+            let (lines, bytes) = l
+                .strip_prefix('[')?
+                .strip_suffix(" bytes left out]")?
+                .split_once(" lines, ")?;
+            Some((lines.parse().ok()?, bytes.parse().ok()?))
+        })
+        .expect("a marker says how many lines and bytes were left out")
+}
+
 /// How many bytes the marker in a cut text says were left out.
 fn left_out(body: &str) -> usize {
-    (body.lines())
-        .find_map(|l| l.strip_prefix('[')?.strip_suffix(" bytes left out]")?.parse().ok())
-        .expect("a marker says how many bytes were left out")
+    left_out_with_lines(body).1
 }
 
 // A version longer than the bytes the words allow is given as its beginning and its end, with the bytes left out said
@@ -1417,11 +1428,17 @@ fn a_version_longer_than_the_bound_is_given_as_its_beginning_and_its_end_and_a_l
             "{body}"
         );
         let (left, size) = (left_out(body), long.trim_end_matches('\n').len());
-        let marker = format!("[{left} bytes left out]");
+        let marker = format!("[{} lines, {left} bytes left out]", left_out_with_lines(body).0);
         assert_eq!(
             body.len() - marker.len() - 2 + left,
             size,
             "what is kept and left out is the version"
+        );
+        // The marker is on a line of its own: the other lines kept and the lines it says were left out are the version's.
+        assert_eq!(
+            body.lines().count() - 1 + left_out_with_lines(body).0,
+            lines,
+            "what is kept and left out is the version, line by line"
         );
         let want = match readable {
             true => format!(
@@ -1530,6 +1547,62 @@ fn what_changed_in_a_version_is_given_within_the_bound_with_a_line_saying_what_w
     );
 }
 
+// Where the carrier gives each version of a datum in place of its own, what changed from one to the next is what changed
+// in what it gave, not between the versions the records hold: the session holds what it was given, and the records'
+// versions may be of another length altogether.
+#[test]
+fn what_changed_in_versions_given_in_place_of_their_own_is_what_changed_in_what_was_given() {
+    let long: String = (0..2000).map(|n| format!("let value{n:04} = 1;\n")).collect();
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("code", &long, None)]);
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", &long.replacen("= 1;", "= 2;", 300), None)]);
+    let round = sim.round().expect("the review is entered again");
+    let places = sim.versions("code");
+    let given_as = BTreeMap::from([
+        (
+            (BlockId::from("code"), places[0]),
+            "kept\nfirst\nkept too\n".to_string(),
+        ),
+        (
+            (BlockId::from("code"), places[1]),
+            "kept\nsecond\nkept too\n".to_string(),
+        ),
+    ]);
+    let changes = sim.changes(&round);
+    let carried = context::Carried {
+        about: context::sim::FOR,
+        main: None,
+        compared: &sim.compared,
+        changes: &changes,
+        given_as: &given_as,
+        named: &sim.named,
+        results: &BTreeMap::new(),
+    };
+    let entered = context::enter(
+        &sim.flow,
+        &sim.words,
+        &sim.work,
+        round.run,
+        round.number,
+        &carried,
+        false,
+    )
+    .expect("the round is entered");
+    let diff = entered.run.data[&BlockId::from("code")].diff.clone().expect("a change");
+    assert!(diff.contains("-first") && diff.contains("+second"), "{diff}");
+    assert!(
+        !diff.contains("value0001"),
+        "the change is not between the records' versions: {diff}"
+    );
+}
+
 // What the carrier gives in place of a version's own content, the entries of the design tree a block names, is given
 // within the bytes allowed too, and its line sends the agent to the tree, not to a record that holds only the names.
 #[test]
@@ -1567,6 +1640,6 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
     let (left, size) = (left_out(body), long.trim_end_matches('\n').len());
     assert_eq!(
         after,
-        format!("({left} of {size} bytes of what `tree` names are left out.)")
+        format!("({left} of {size} bytes given of `tree`, version 1, are left out.)")
     );
 }

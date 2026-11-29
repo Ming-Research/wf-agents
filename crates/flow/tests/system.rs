@@ -317,3 +317,155 @@ fn every_agent_cell_of_the_engineers_flow_is_given_every_cells_questions_and_wor
         assert!(!cell.watches.is_empty(), "{id}");
     }
 }
+
+/// The words of `run_tests` that say a result, as the repository's file beside the flows has them.
+fn result_words() -> agents::ResultWords {
+    let mut beside = beside();
+    let tool = beside.tools.remove("run_tests").expect("the tool run_tests has a file");
+    tool.result.expect("the file of run_tests says a result")
+}
+
+/// A test that failed, as a result of `run_tests` says it, saying `said`.
+fn failed_saying(words: &agents::ResultWords, name: &str, said: &str) -> String {
+    let fenced = system::fenced(said);
+    let line = agents::fill(&words.test, &[("name", name), ("became", &words.failed), ("time", "")]);
+    format!("{line}\n{}", agents::fill(&words.output, &[("said", &fenced)]))
+}
+
+/// Lines of ten bytes each, each different.
+fn lines_of(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("line {i:04}\n"))
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+/// What a text cut by `ResultWords::given` holds: the lines kept before the marker, the lines kept after it, and the
+/// lines and bytes the marker says were left out, the marker being exactly as the words say it for them.
+fn kept_and_left(words: &agents::ResultWords, cut: &str, whole: &str) -> (usize, usize) {
+    let at = cut
+        .lines()
+        .position(|l| l.starts_with('[') && l.contains(" of what it said are left out]"));
+    let at = at.unwrap_or_else(|| panic!("a marker is in {cut}"));
+    let lines: Vec<&str> = cut.lines().collect();
+    let (head, tail) = (lines[..at].join("\n"), lines[at + 1..].join("\n"));
+    let (kept_lines, size) = (at + (lines.len() - at - 1), whole.len());
+    let left_lines = whole.lines().count() - kept_lines;
+    let left_bytes = size - head.len() - tail.len();
+    let marker = (words.output_cut)
+        .replace("{lines}", &left_lines.to_string())
+        .replace("{bytes}", &left_bytes.to_string());
+    assert_eq!(
+        lines[at], marker,
+        "the marker says what was left out, in the words of the file"
+    );
+    (left_lines, left_bytes)
+}
+
+// What a test that failed said is given in at most the bytes the words of `run_tests` allow, its beginning and its end
+// with the lines and the bytes left out said between them, and what another test said, and every line outside what
+// tests said, is given as it was: one test does not take the room of the others. The records keep the text whole, which
+// the function does not touch.
+#[test]
+fn a_test_that_said_more_than_the_bound_is_given_as_its_beginning_and_its_end_and_the_others_whole() {
+    let words = result_words();
+    let said = lines_of(40_000);
+    let before = failed_saying(&words, "tests::a", "a panicked");
+    let after = format!(
+        "{}\nThe jobs:\n- lint: passed",
+        failed_saying(&words, "tests::c", "c panicked")
+    );
+    let middle = failed_saying(&words, "tests::b", &said);
+    let result = format!("{before}\n{middle}\n{after}");
+    let given = words.given(&result);
+    assert!(given.starts_with(&format!("{before}\n")), "{given}");
+    assert!(given.ends_with(&format!("\n{after}")), "{given}");
+    let between = &given[before.len() + 1..given.len() - after.len() - 1];
+    let said_in = between.split_once("```\n").expect("a fence opens").1;
+    let said_in = said_in.rsplit_once("\n```").expect("a fence closes").0;
+    assert!(
+        said_in.len() <= words.output_bytes,
+        "{} of {}",
+        said_in.len(),
+        words.output_bytes
+    );
+    assert!(
+        said_in.starts_with("line 0000\n") && said_in.ends_with("\nline 39999"),
+        "{said_in}"
+    );
+    let (left_lines, left_bytes) = kept_and_left(&words, said_in, &said);
+    assert!(
+        left_lines > 39_000 && left_bytes > 390_000,
+        "{left_lines} lines, {left_bytes} bytes"
+    );
+    assert!(given.len() < 3 * words.output_bytes, "{} bytes", given.len());
+}
+
+// A test that said no more than the bytes allowed is given byte for byte, however many tests there are and wherever
+// they stand, and so is a text that has no test's words.
+#[test]
+fn what_no_test_said_more_than_the_bound_of_is_given_byte_for_byte() {
+    let words = result_words();
+    let exactly = "x".repeat(words.output_bytes);
+    let result = format!(
+        "The fast workflow ran: 0 of 3 tests passed.\n{}\n{}\n{}\nThe jobs:\n- lint: passed",
+        failed_saying(&words, "tests::a", &exactly),
+        failed_saying(&words, "tests::b", "short\n\nwith a blank line  "),
+        failed_saying(&words, "tests::c", ""),
+    );
+    assert_eq!(words.given(&result), result);
+    assert_eq!(words.given("nothing of tests here"), "nothing of tests here");
+    assert_eq!(words.given(""), "");
+}
+
+// What an agent's test printed cannot pass for the structure of the result: its fence is longer than any run of
+// backquotes in it, so words that read as another test's output inside it are part of what it said and are cut with
+// it, once, and the next test stays whole.
+#[test]
+fn words_inside_what_a_test_said_that_read_as_a_tests_output_are_cut_with_it_once() {
+    let words = result_words();
+    let inner = failed_saying(&words, "tests::inner", &lines_of(3000));
+    let said = format!("{}\n{inner}\n{}", lines_of(3000), lines_of(3000));
+    let next = failed_saying(&words, "tests::next", "next panicked");
+    let result = format!("{}\n{next}", failed_saying(&words, "tests::outer", &said));
+    let given = words.given(&result);
+    assert!(given.ends_with(&format!("\n{next}")), "{given}");
+    assert_eq!(given.matches(" of what it said are left out]").count(), 1, "{given}");
+    assert!(
+        given.len() < result.len() / 4 && given.len() < 3 * words.output_bytes,
+        "{} bytes",
+        given.len()
+    );
+}
+
+// Words of a test's output that no closed fence follows are left as they are, and the rest of the text is still read.
+#[test]
+fn an_output_whose_fence_is_not_closed_or_not_there_is_left_as_it_was() {
+    let words = result_words();
+    let said = lines_of(2000);
+    let unclosed = format!("  What it said:\n```\n{said}");
+    assert_eq!(words.given(&unclosed), unclosed);
+    let bare = format!("  What it said:\n{said}");
+    assert_eq!(words.given(&bare), bare);
+    // Not at the start of a line, it is no output.
+    let inline = format!("a test said  What it said:\n```\n{said}\n```");
+    assert_eq!(words.given(&inline), inline);
+    // A later output that is well made is cut, after one that is not.
+    let both = format!("{bare}\n{}", failed_saying(&words, "tests::b", &said));
+    let given = words.given(&both);
+    assert!(given.starts_with(&bare) && given.len() < bare.len() + 3 * words.output_bytes);
+}
+
+// A result of the size of the check that no round could take, a test that printed three and a half million bytes, is
+// given in the bytes the words allow.
+#[test]
+fn a_test_that_said_three_and_a_half_million_bytes_is_given_in_the_bytes_allowed() {
+    let words = result_words();
+    let said = "state of the work é\n".repeat(3_500_000 / 21);
+    let said = said.trim_end();
+    let result = failed_saying(&words, "tests::many_works", said);
+    assert!(result.len() > 3_400_000);
+    let given = words.given(&result);
+    assert!(given.len() < 3 * words.output_bytes, "{} bytes", given.len());
+}
