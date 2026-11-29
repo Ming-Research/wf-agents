@@ -913,12 +913,12 @@ describe('the questions put to the owner, in the panel of the item selected', ()
     ]);
     // A question answered opens folded, down to the first lines of what it asks; the two the merge waits for open
     // whole, each with the button that folds it away.
-    const turns = [...el.querySelectorAll('.cw-choice')].map((c) => c.querySelector('.cw-choice-turn')?.textContent);
+    const turns = [...el.querySelectorAll('.cw-choice')].map((c) => c.querySelector('.fold-line')?.getAttribute('title'));
     expect(turns).toEqual(['Fold it', 'Show it all', 'Fold it']);
     expect(el.querySelectorAll('.cw-choice-few').length).toBe(1);
     expect(options(el)[1]).toEqual([]);
     // Unfolded, it stands with its answer.
-    act(() => (el.querySelectorAll('.cw-choice')[1].querySelector('.cw-choice-turn') as HTMLButtonElement).click());
+    act(() => (el.querySelectorAll('.cw-choice')[1].querySelector('.fold-line') as HTMLButtonElement).click());
     expect(options(el)[1]).toEqual(['Keep itRecommended *', 'Drop it']);
     expect(el.querySelectorAll('.cw-choice-few').length).toBe(0);
     act(() => (el.querySelectorAll('.cw-choice')[0].querySelectorAll('.cw-option')[0] as HTMLButtonElement).click());
@@ -1151,8 +1151,8 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(text(el, '.cw-choice-q')).toEqual(['What of old?']);
     expect(el.querySelector('.cw-choice')?.className).toBe('cw-choice cw-choice-done');
     // Answered, it opens folded, down to the first lines of what it asks.
-    expect(el.querySelector('.cw-choice-turn')?.textContent).toBe('Show it all');
-    act(() => (el.querySelector('.cw-choice-turn') as HTMLButtonElement).click());
+    expect(el.querySelector('.fold-line')?.getAttribute('title')).toBe('Show it all');
+    act(() => (el.querySelector('.fold-line') as HTMLButtonElement).click());
     // Settled: its options words alone, with no radio mark to press, the one taken marked by a tick that says so.
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it *']]);
     expect(el.querySelector('.cw-option, .cw-radio')).toBeNull();
@@ -1174,7 +1174,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     );
     await act(async () => undefined);
     // The answered question opens folded; its options are read once it is shown whole.
-    act(() => (el.querySelector('.cw-choice-turn') as HTMLButtonElement).click());
+    act(() => (el.querySelector('.fold-line') as HTMLButtonElement).click());
     const links = [...el.querySelectorAll('.cw-settled a')];
     expect(links.map((a) => [a.getAttribute('href'), a.getAttribute('title'), a.textContent])).toEqual([
       ['#/console/items/46', '#46 Link the numbers', '46'],
