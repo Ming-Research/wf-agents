@@ -109,8 +109,24 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
     const text = await contentOf(load, work, block, last.number);
     return text.trim() === '' ? [] : [{ kind: 'text', text }];
   };
+  // The text of the version of a block the engine counts as read, where it says the block is new in a section that had
+  // a version then: what the section is compared with to light what changed in it.
+  const before = async (block: string): Promise<{ before: string } | Record<string, never>> => {
+    const area = (page.summary.news ?? []).find((r) => r.kind === 'section' && r.block === block);
+    if (area?.kind !== 'section' || area.read === null) return {};
+    const read = versionsOf(page, block).find((v) => v.at === area.read);
+    if (read === undefined) {
+      throw new Error(`${block} has no version at place ${area.read}, which the engine says is read`);
+    }
+    return { before: await contentOf(load, work, block, read.number) };
+  };
   // A section for each datum the card of the version the work runs on names, in its order and by its name.
-  const sections = await Promise.all(page.outline.card.map(async (title) => ({ title, parts: await current(title) })));
+  const sections = await Promise.all(
+    page.outline.card.map(async (title) => {
+      const [parts, earlier] = await Promise.all([current(title), before(title)]);
+      return { title, parts, ...earlier };
+    }),
+  );
   // Each cell's own words, as that version names them: the owner's versions, to the cell, and the cell's answers, to
   // the owner.
   const words = page.outline.cells.flatMap((c) => {
