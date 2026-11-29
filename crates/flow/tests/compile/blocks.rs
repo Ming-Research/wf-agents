@@ -22,6 +22,21 @@ fn a_block_handed_in_only_with_the_answers_in_the_tree_is_compiled_so() {
     assert!(!compiled.blocks[&"plan".into()].answers_in_the_tree);
 }
 
+// A block whose text is what the project's CI found of the tests says so in its file (`holds_test_results`), and is
+// compiled so; a block that says nothing of it does not.
+#[test]
+fn a_block_that_holds_test_results_is_compiled_so() {
+    let source = edit(
+        valid(),
+        FLOW_FILE,
+        "[blocks.design]\n",
+        "[blocks.design]\nholds_test_results = true\n",
+    );
+    let compiled = compiled(&source);
+    assert!(compiled.blocks[&"design".into()].holds_test_results);
+    assert!(!compiled.blocks[&"plan".into()].holds_test_results);
+}
+
 // A block whose lines name entries of the design tree says so in its file (`names_tree_entries`), and is compiled so.
 // The engine gives it as the tree has the entries it names: a flow with no datum of the tree is refused it, and a cell
 // is given it only as its latest version, since what changed in the names is not what changed in the entries' text.
