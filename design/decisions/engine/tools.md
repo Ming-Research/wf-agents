@@ -131,5 +131,5 @@ What a failed test said is kept whole in the records; a round is given at most t
 - rejected: an agent proposed the same cut with the whole of each cut test kept as a second record in a new table; the owner rejected it, because large content would be stored twice, and nothing needs the second copy.
 
 ### decision a-call-the-host-cannot-carry-out-for-now-is-held-and-asked-again
-A `run_tests` call that GitHub's limit or fault (a push it fails, a cut answer), no machine taking the run, or a network fault keeps from running stays open: held until a wait ends, then asked again.
+A `run_tests` call that GitHub's limit or fault (a push it fails), no machine taking the run, or a network fault (a cut answer) keeps from running stays open: held until a wait ends, then asked again.
 - replaced: Giving the agent such a failure as the call's result, in the words for a check that could not run, was on main; the owner changed it, because none of these is the work's fault, and a cell given one could only stop and ask him.
