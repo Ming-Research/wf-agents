@@ -1591,6 +1591,7 @@ fn what_changed_in_versions_given_in_place_of_their_own_is_what_changed_in_what_
         compared: &sim.compared,
         changes: &changes,
         given_as: &given_as,
+        added: &BTreeMap::new(),
         named: &sim.named,
         results: &BTreeMap::new(),
     };
@@ -1630,6 +1631,7 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
         compared: &sim.compared,
         changes: &changes,
         given_as: &given_as,
+        added: &BTreeMap::new(),
         named: &sim.named,
         results: &BTreeMap::new(),
     };
@@ -1664,17 +1666,14 @@ fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_a
     // it is not; and the given text is longer than the bound too.
     for (held, given) in [(600, 50), (900, 50), (1000, 700)] {
         let mut sim = support::small();
-        let blocks = &mut std::sync::Arc::make_mut(&mut sim.flow).blocks;
-        blocks
-            .get_mut(&BlockId::from("request"))
-            .expect("the flow has the block")
-            .holds_test_results = true;
         let stored = lines_of(held);
         sim.writes("request", &stored);
         let round = sim.round().expect("the plan is entered");
         let place = sim.version("request");
         let shorter = lines_of(given);
         let given_as = BTreeMap::from([((BlockId::from("request"), Seq(place)), shorter.clone())]);
+        // The text given is a part of the records' with no marker in it.
+        let added = BTreeMap::from([((BlockId::from("request"), Seq(place)), Vec::new())]);
         let changes = sim.changes(&round);
         let carried = context::Carried {
             about: context::sim::FOR,
@@ -1682,6 +1681,7 @@ fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_a
             compared: &sim.compared,
             changes: &changes,
             given_as: &given_as,
+            added: &added,
             named: &sim.named,
             results: &BTreeMap::new(),
         };
@@ -1781,11 +1781,6 @@ fn a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_the_same
 fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_message_not_the_bytes_the_markers_add()
 {
     let mut sim = support::small();
-    let blocks = &mut std::sync::Arc::make_mut(&mut sim.flow).blocks;
-    blocks
-        .get_mut(&BlockId::from("request"))
-        .expect("the flow has the block")
-        .holds_test_results = true;
     let stored = lines_of(500);
     sim.writes("request", &stored);
     let round = sim.round().expect("the plan is entered");
@@ -1796,6 +1791,13 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
         lines[..50].join("\n"),
         lines[450..].join("\n")
     );
+    // The marker, with the line break before it and the one after it, begins after the first fifty lines, which are 499
+    // bytes, the last of them with no break after it.
+    let marker = "[400 lines, 4000 bytes of what it said are left out]";
+    let added = BTreeMap::from([(
+        (BlockId::from("request"), Seq(place)),
+        vec![(499, 499 + 1 + marker.len() + 1)],
+    )]);
     let given_as = BTreeMap::from([((BlockId::from("request"), Seq(place)), given)]);
     let changes = sim.changes(&round);
     let carried = context::Carried {
@@ -1804,6 +1806,7 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
         compared: &sim.compared,
         changes: &changes,
         given_as: &given_as,
+        added: &added,
         named: &sim.named,
         results: &BTreeMap::new(),
     };
@@ -1830,6 +1833,77 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
         after,
         format!(
             "({left} of {size} bytes of `request`, version 1, are left out; the whole is version {place} of the block in the records.)"
+        )
+    );
+}
+
+// Where the cuts of what each test said and the bound of a version both leave something out of a version the records
+// hold, the line after the fence counts the bytes of the records that are not in the fence, whichever marker of the
+// cuts of each test the bound keeps and whichever it leaves out with the middle: here the first marker is kept in the
+// beginning, the second is left out. The count is made from the fence alone, as what is not a line of a marker.
+#[test]
+fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_and_leaves_out_that_of_another() {
+    let mut sim = support::small();
+    let stored = lines_of(1000);
+    sim.writes("request", &stored);
+    let round = sim.round().expect("the plan is entered");
+    let place = sim.version("request");
+    let lines: Vec<&str> = stored.lines().collect();
+    let (first, second) = (
+        "[30 lines, 300 bytes of what it said are left out]",
+        "[31 lines, 310 bytes of what it said are left out]",
+    );
+    // Lines 100 to 129 and 800 to 830 are what two tests said and were cut; each marker has a line break on each side.
+    let mut given = lines[..100].join("\n");
+    let mut marks = Vec::new();
+    for (marker, next) in [(first, &lines[130..800]), (second, &lines[831..])] {
+        let from = given.len();
+        given.push_str(&format!("\n{marker}\n"));
+        marks.push((from, given.len()));
+        given.push_str(&next.join("\n"));
+    }
+    let key = (BlockId::from("request"), Seq(place));
+    let given_as = BTreeMap::from([(key.clone(), given.clone())]);
+    let added = BTreeMap::from([(key, marks)]);
+    let changes = sim.changes(&round);
+    let carried = context::Carried {
+        about: context::sim::FOR,
+        main: None,
+        compared: &sim.compared,
+        changes: &changes,
+        given_as: &given_as,
+        added: &added,
+        named: &sim.named,
+        results: &BTreeMap::new(),
+    };
+    let entered = context::enter(
+        &sim.flow,
+        &sim.words,
+        &sim.work,
+        round.run,
+        round.number,
+        &carried,
+        false,
+    )
+    .expect("the round is entered");
+    let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
+    assert!(
+        body.len() <= BOUND && left_out(body) > 0,
+        "the bound cuts it too: {body}"
+    );
+    assert!(
+        body.contains(first) && !body.contains(second),
+        "the first marker is kept and the second left out:\n{body}"
+    );
+    // What the fence holds of the records: all but the lines of the markers, each with the two line breaks around it.
+    let markers: usize = (body.lines()).filter(|l| l.starts_with('[')).map(|l| l.len() + 2).sum();
+    let (size, shown) = (stored.trim_end_matches('\n').len(), body.len() - markers);
+    assert_eq!(size, 9999);
+    assert_eq!(
+        after,
+        format!(
+            "({} of {size} bytes of `request`, version 1, are left out; the whole is too long to read.)",
+            size - shown
         )
     );
 }

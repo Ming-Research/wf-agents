@@ -645,8 +645,39 @@ pub fn within(text: &str, budget: usize, left: &str) -> String {
 
 /// [`within`], and how many bytes it left out: none where the text is as it was.
 pub fn within_counted(text: &str, budget: usize, left: &str) -> (String, usize) {
+    let cut = within_cut(text, budget, left);
+    (cut.text, cut.out)
+}
+
+/// What [`within`] gave of a text: the text given, how many bytes of the original it left out, and how its two ends
+/// stand in the original: the first `head` bytes and the last `tail` bytes of it are what is given of it, and what the
+/// text given holds besides them, a line with the marker and the line breaks around it, begins at `head` in the text
+/// given. A text as it was has all of it in `head` and none in `tail`, and adds nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cut {
+    pub text: String,
+    pub out: usize,
+    pub head: usize,
+    pub tail: usize,
+}
+
+impl Cut {
+    /// Where the text given holds what it adds to the original, the marker with its line breaks, as the byte it begins
+    /// at and the byte it ends before; none where it adds nothing.
+    pub fn added(&self) -> Option<(usize, usize)> {
+        (self.out > 0).then(|| (self.head, self.text.len() - self.tail))
+    }
+}
+
+/// [`within_counted`], with where the ends of the text stand: see [`Cut`].
+pub fn within_cut(text: &str, budget: usize, left: &str) -> Cut {
     if text.len() <= budget {
-        return (text.to_string(), 0);
+        return Cut {
+            text: text.to_string(),
+            out: 0,
+            head: text.len(),
+            tail: 0,
+        };
     }
     let total = text.lines().count();
     let marker = |bytes: usize, lines: usize| {
@@ -660,7 +691,12 @@ pub fn within_counted(text: &str, budget: usize, left: &str) -> (String, usize) 
     let lines = total.saturating_sub(head.lines().count() + tail.lines().count());
     let (head, tail) = (head.trim_end_matches('\n'), tail.trim_start_matches('\n'));
     let out = text.len() - head.len() - tail.len();
-    (format!("{head}\n{}\n{tail}", marker(out, lines)), out)
+    Cut {
+        text: format!("{head}\n{}\n{tail}", marker(out, lines)),
+        out,
+        head: head.len(),
+        tail: tail.len(),
+    }
 }
 
 /// The most whole lines of a text, each with its line break, that fit in `room` bytes; where the first is longer, the

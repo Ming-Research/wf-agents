@@ -51,6 +51,10 @@ pub struct For<'a> {
 /// itself, by the datum and the earlier version.
 pub type Changes = BTreeMap<(BlockId, Seq), String>;
 
+/// Where in what a version is given in place of the records' content each cut of it put what it added to it, the marker
+/// with the line breaks around it, as the byte it begins at and the byte it ends before, by the datum and the version.
+pub type Added = BTreeMap<(BlockId, Seq), Vec<(usize, usize)>>;
+
 /// What the carrier brings to an entry that neither the flow nor the work's records hold: which work the round is of;
 /// what came of taking main in as the run started, where the cell takes main in and the branch did not hold it
 /// already; what changed in the data whose versions the carrier compares itself; what a version is given as in place
@@ -70,6 +74,9 @@ pub struct Carried<'a> {
     /// that holds test results (`holds_test_results`), the version with what each test said cut. The records keep the
     /// version as it was written.
     pub given_as: &'a Changes,
+    /// Of a version given in `given_as` that is the records' own content cut, where each cut put what it added; a
+    /// version given there that is not here is given in place of content the records do not hold.
+    pub added: &'a Added,
     pub named: &'a flow::system::Settings,
     pub results: &'a BTreeMap<CallId, String>,
 }
@@ -186,7 +193,7 @@ fn entered(
                 place: v.at.0,
                 value: v.value.clone(),
                 content: given_as(work, carried, block, v.at).to_string(),
-                standing: standing(flow, work, carried, block, v.at),
+                standing: standing(work, carried, block, v.at),
                 by: by(flow, &records, block, v),
             })
         };
@@ -362,7 +369,7 @@ fn entered(
                             place: v.at.0,
                             value: v.value.clone(),
                             content: given_as(work, carried, block, v.at).to_string(),
-                            standing: standing(flow, work, carried, block, v.at),
+                            standing: standing(work, carried, block, v.at),
                             by: by(flow, &records, block, v),
                         };
                         values.written_over.push((block.clone(), written));
@@ -462,18 +469,16 @@ fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: S
 }
 
 /// What the content a version of a block is given as is, against what the records hold of it: its own; the records'
-/// content cut, where the block's file says it holds test results and the carrier gave it with what each test said cut;
-/// or what the carrier gives in place of it.
-fn standing(flow: &Compiled, work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Standing {
-    match (
-        carried.given_as.contains_key(&(block.clone(), at)),
-        flow.blocks.get(block),
-    ) {
+/// content cut, where the carrier says where each cut put what it added; or what the carrier gives in place of it.
+fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Standing {
+    let key = (block.clone(), at);
+    match (carried.given_as.contains_key(&key), carried.added.get(&key)) {
         (false, _) => Standing::Own,
-        (true, Some(b)) if b.holds_test_results => Standing::Shortened {
+        (true, Some(added)) => Standing::Shortened {
             stored: content(work, block, at).trim_end_matches('\n').len(),
+            added: added.clone(),
         },
-        (true, _) => Standing::InPlace,
+        (true, None) => Standing::InPlace,
     }
 }
 

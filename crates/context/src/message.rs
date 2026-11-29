@@ -174,14 +174,15 @@ pub struct Version {
 }
 
 /// What the `content` of a version is, against what the records hold of it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Standing {
     /// The version's own content, as the records hold it.
     #[default]
     Own,
     /// What the carrier gives of the content the records hold, shorter than it: `stored` is the bytes the records hold,
-    /// the lines at its end left out as in `content`.
-    Shortened { stored: usize },
+    /// the lines at its end left out as in `content`, and `added` where in `content` each cut put what it added to the
+    /// content, a marker with the line breaks around it, as the byte it begins at and the byte it ends before.
+    Shortened { stored: usize, added: Vec<(usize, usize)> },
     /// What the carrier gives in place of the version's own content, which the records do not hold.
     InPlace,
 }
@@ -1130,16 +1131,30 @@ impl Build<'_> {
         let bound = &self.words.given.bound;
         let number = version.number.to_string();
         let place = version.place.to_string();
-        // A text in its fence, and beneath it, where something was left out, the line that says so in these words:
-        // what the fence leaves out of the bytes the records hold of it, `stored`, or else of the text itself, which
-        // is shorter where the carrier cut what each test said before the bound did.
-        let apart = |said: &str, cut: &str, stored: Option<usize>| match said.trim_end_matches('\n') {
+        // A text in its fence, and beneath it, where something was left out, the line that says so in these words: of
+        // what the records hold of it, `held` with the bytes in what is given of it where each cut put what it added to
+        // it, how many of its bytes the fence leaves out; or else of the text itself.
+        let apart = |said: &str, cut: &str, held: Option<(usize, &[(usize, usize)])>| match said.trim_end_matches('\n')
+        {
             "" => String::new(),
             said => {
-                let (kept, out) = flow::system::within_counted(said, bound.content_bytes, &bound.inside);
-                let fence = text::fenced(&kept);
-                let size = stored.unwrap_or(said.len());
-                let left = size.saturating_sub(said.len() - out);
+                let at = flow::system::within_cut(said, bound.content_bytes, &bound.inside);
+                let fence = text::fenced(&at.text);
+                let (size, shown) = match held {
+                    // What is kept of the text at its two ends, less the bytes the cuts of each test added to it.
+                    Some((stored, added)) => {
+                        let ends = [(0, at.head), (said.len() - at.tail, said.len())];
+                        let own = |(from, to): (usize, usize)| {
+                            let marks: usize = (added.iter())
+                                .map(|&(a, b)| b.min(to).saturating_sub(a.max(from)))
+                                .sum();
+                            (to - from) - marks
+                        };
+                        (stored, ends.into_iter().map(own).sum())
+                    }
+                    None => (said.len(), said.len() - at.out),
+                };
+                let left = size.saturating_sub(shown);
                 if left == 0 {
                     return fence;
                 }
@@ -1155,15 +1170,17 @@ impl Build<'_> {
             }
         };
         // What the records hold of the version, which `query` reads where it is no longer than `readable_bytes`.
-        let (cut, stored) = match version.standing {
+        let (cut, held) = match &version.standing {
             Standing::InPlace => (&bound.cut_given, None),
             Standing::Own if version.content.len() <= bound.readable_bytes => (&bound.cut, None),
             Standing::Own => (&bound.cut_unread, None),
-            Standing::Shortened { stored } if stored <= bound.readable_bytes => (&bound.cut, Some(stored)),
-            Standing::Shortened { stored } => (&bound.cut_unread, Some(stored)),
+            Standing::Shortened { stored, added } if *stored <= bound.readable_bytes => {
+                (&bound.cut, Some((*stored, added.as_slice())))
+            }
+            Standing::Shortened { stored, added } => (&bound.cut_unread, Some((*stored, added.as_slice()))),
         };
         let diff = apart(datum.diff.as_deref().unwrap_or_default(), &bound.cut_change, None);
-        let content = apart(&version.content, cut, stored);
+        let content = apart(&version.content, cut, held);
         let last = datum.last.map(|l| l.to_string()).unwrap_or_default();
         let given = &self.words.given;
         let by = match &version.by {

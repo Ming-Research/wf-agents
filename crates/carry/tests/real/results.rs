@@ -66,9 +66,16 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
         whole.len()
     );
     let (place, line) = place_named(&review.stdin, "found");
+    // The line says how many bytes the records hold, and that of them the bytes the marker in the fence says it left
+    // out are not in the message: no other bytes, such as the marker's own.
+    let marker = (review.stdin.lines())
+        .find(|l| l.starts_with('[') && l.ends_with(" bytes of what it said are left out]"))
+        .expect("the fence holds the marker of the cut");
+    let bytes =
+        (marker.split_once(", ").and_then(|(_, rest)| rest.split(' ').next())).expect("the marker says the bytes");
     assert!(
-        line.contains(&format!("of the {} bytes of `found`", whole.len())),
-        "the line says how many bytes the records hold: {line}"
+        line.starts_with(&format!("({bytes} of the {} bytes of `found`", whole.len())),
+        "the line says what the marker says, and how many bytes the records hold: {line}"
     );
     let left_out = first_line_left_out(&review.stdin, " bytes of what it said are left out]");
     assert!(

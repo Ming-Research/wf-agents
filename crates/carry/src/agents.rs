@@ -244,14 +244,14 @@ async fn entries_given(
 
 /// What the round of this cell is given in place of each version of each block it is given whose text is what the
 /// project's CI found of the tests (`holds_test_results`): the version with what each test said cut as the words of
-/// `run_tests` say, by the block and the version's place. A version that says nothing past those words is not in it,
-/// and the records keep every version whole.
+/// `run_tests` say, and where in it each cut put what it added to what the test said, by the block and the version's
+/// place. A version that says nothing past those words is not in it, and the records keep every version whole.
 fn results_given(
     flow: &flow::Compiled,
     work: &Work,
     cell: &flow::CellSpec,
     tools: &BTreeMap<String, flow::agents::Tool>,
-) -> BTreeMap<(BlockId, Seq), String> {
+) -> BTreeMap<(BlockId, Seq), (String, Vec<(usize, usize)>)> {
     let Some(words) = tools.get(crate::tools::RUN_TESTS).and_then(|tool| tool.result.as_ref()) else {
         return BTreeMap::new();
     };
@@ -263,9 +263,9 @@ fn results_given(
             .contents
             .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)));
         for ((_, at), content) in versions {
-            let shorter = words.given(content);
+            let (shorter, added) = words.given_marked(content);
             if shorter != *content {
-                given.insert((block.clone(), *at), shorter);
+                given.insert((block.clone(), *at), (shorter, added));
             }
         }
     }
@@ -777,14 +777,20 @@ impl Inner {
                 // What the round is given in place of the names a block's lines write, where they name entries of the
                 // design tree: the entries whole, as the tree's latest version has them.
                 let mut given_as = entries_given(flow, work, round.run, round.number, &round.cell, &dir, of).await?;
-                // And in place of each version of what the CI found of the tests, that with what each test said cut.
-                given_as.extend(results_given(flow, work, &round.cell, &of.beside.tools));
+                // And in place of each version of what the CI found of the tests, that with what each test said cut,
+                // and where each cut put what it added.
+                let mut added = BTreeMap::new();
+                for (at, (text, marks)) in results_given(flow, work, &round.cell, &of.beside.tools) {
+                    given_as.insert(at.clone(), text);
+                    added.insert(at, marks);
+                }
                 let carried = context::Carried {
                     about,
                     main: told.as_ref(),
                     compared: &compared,
                     changes: &changes,
                     given_as: &given_as,
+                    added: &added,
                     named: &of.filling.named,
                     results: &results,
                 };
@@ -3126,7 +3132,14 @@ mod tests {
             [&("check".into(), Seq(5))],
             "{given:?}"
         );
-        let cut = &given[&("check".into(), Seq(5))];
+        let (cut, added) = &given[&("check".into(), Seq(5))];
+        assert_eq!(added.len(), 1, "one cut added a marker: {added:?}");
+        let (from, to) = added[0];
+        assert!(
+            cut[from..to].starts_with('\n') && cut[from..to].ends_with('\n') && cut[from..to].contains("are left out]"),
+            "the place is that of the marker with its line breaks: {:?}",
+            &cut[from..to]
+        );
         assert!(
             cut.len() < whole_long.len() / 10 && cut.ends_with(&failed("tests::b", "b panicked")),
             "{}",

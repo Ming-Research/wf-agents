@@ -1685,11 +1685,18 @@ impl ResultWords {
     /// between them where it is longer; the rest of the text, and what said no more than that, as it is. The records
     /// keep the text whole, and one test cannot take the room of the others.
     pub fn given(&self, text: &str) -> String {
+        self.given_marked(text).0
+    }
+
+    /// [`Self::given`], and where in the text given each cut put what it added to what a test said, the marker with
+    /// the line breaks around it, as the byte it begins at and the byte it ends before, in order.
+    pub fn given_marked(&self, text: &str) -> (String, Vec<(usize, usize)>) {
         let before = match self.output.split_once("{said}") {
             Some((before, _)) if !before.is_empty() => before,
-            _ => return text.to_string(),
+            _ => return (text.to_string(), Vec::new()),
         };
         let mut out = String::with_capacity(text.len().min(1 << 20));
+        let mut added = Vec::new();
         let mut rest = text;
         while let Some(at) = at_a_line_start(rest, before) {
             let body = &rest[at + before.len()..];
@@ -1701,11 +1708,15 @@ impl ResultWords {
             };
             out.push_str(fence);
             out.push('\n');
-            out.push_str(&crate::system::within(said, self.output_bytes, &self.output_cut));
+            let cut = crate::system::within_cut(said, self.output_bytes, &self.output_cut);
+            if let Some((from, to)) = cut.added() {
+                added.push((out.len() + from, out.len() + to));
+            }
+            out.push_str(&cut.text);
             rest = after;
         }
         out.push_str(rest);
-        out
+        (out, added)
     }
 }
 
