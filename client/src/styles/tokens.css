@@ -50,7 +50,7 @@
   /* The height of the tab on the window's edge. */
   --chart-tab: 72px;
   /* The most a wide cell of a view's table takes before it is cut; the other cells take half of it. */
-  --wide-cell: 360px;
+  --wide-cell: min(360px, 28vw);
   /* The window that floats over a view (the console's, the flow's): its left edge, thick enough to be seen at the
      screen's side. */
   --window-edge: 2px;
