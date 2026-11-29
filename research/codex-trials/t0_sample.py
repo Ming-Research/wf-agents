@@ -15,7 +15,7 @@ GROUP = "t0"
 
 
 def judge(records, record_verdict=True):
-    say = common.verdict if record_verdict else (lambda g, n, v, e: v)
+    say = common.Says(record_verdict)
     inputs = [r["usage"]["input_tokens"] for r in records if r.get("usage")]
     median = statistics.median(inputs) if inputs else 0
     spread = (max(inputs) - min(inputs)) / median if median else None
@@ -27,7 +27,7 @@ def judge(records, record_verdict=True):
         moves.append((s.get("primary_used_percent"), s.get("secondary_used_percent"),
                       s.get("credits_used_since_series_start")))
     changed = len(set(moves)) > 1
-    resolution = say(GROUP, "t0.window_resolution", "YES" if changed else "NO",
+    say(GROUP, "t0.window_resolution", "YES" if changed else "NO",
                      "(primary percent, secondary percent, credits used since the series began) after each call: %s" % moves)
     sums_ok = True
     for r in records:
@@ -38,14 +38,14 @@ def judge(records, record_verdict=True):
             sums_ok = False
     say(GROUP, "t0.usage_per_call", "YES" if sums_ok else "NO",
         "calls per session %s" % [len((r.get("session") or {}).get("calls") or []) for r in records])
-    return resolution
+    return say.out
 
 
 def main():
     if "--selfcheck" in sys.argv:
         wrong = [{"usage": {"input_tokens": 100}, "session": {"calls": [], "total": {"input_tokens": 100}}},
                  {"usage": {"input_tokens": 900}, "session": {"calls": [], "total": {"input_tokens": 900}}}]
-        common.selfcheck("t0_sample", lambda recs, record_verdict: judge(recs, record_verdict), wrong)
+        common.selfcheck("t0_sample", lambda recs, record_verdict: judge(recs, record_verdict), [wrong])
         return
     base = common.empty_dir(sys.argv[1])
     home = common.home()

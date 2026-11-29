@@ -1,22 +1,30 @@
 {
  "t6.bad_api_key": {
-  "evidence": "exit 1; words 'Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.'; turn.failed in the stream True; same as none",
+  "evidence": "exit 1; final words 'unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fabbfdfcbe050-DFW, request id: req_71d7569f1b0c4280bf7cc912fcb2b115, auth error: 401, auth error code: invalid_api_key'; 9 notices before it (the last: 'Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fabaac8bb6414-LAX, request id: req_8544d8d155a9461dbb6fe4ff49bc7abc, auth error: 401, auth error code: invalid_api_key)'); events ['thread.started', 'turn.started', 'error', 'error', 'error', 'error', 'item.completed', 'error']; same as none",
   "verdict": "YES"
  },
  "t6.bad_model": {
-  "evidence": "exit 1; words \"The 'no-such-model-4711' model is not supported when using Codex with a ChatGPT account.\"; turn.failed in the stream True; same as none",
+  "evidence": "exit 1; final words \"The 'no-such-model-4711' model is not supported when using Codex with a ChatGPT account.\"; 0 notices before it; events ['thread.started', 'item.completed', 'turn.started', 'error', 'turn.failed']; same as none",
   "verdict": "YES"
  },
+ "t6.large_input": {
+  "evidence": "the call did not fail: it ended with exit 0 and used 417611 input tokens",
+  "verdict": "UNKNOWN"
+ },
  "t6.made_up_login": {
-  "evidence": "exit 1; words 'Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faae60d64c6a2-DFW)'; turn.failed in the stream True; same as none",
+  "evidence": "exit 1; final words 'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab475c3ea99d-DFW, request id: req_a026d4f4f0cf419d8669b195337be2ce'; 9 notices before it (the last: 'Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab313c95f2f6-DFW, request id: req_18cd051f47e14df2ae9baacf0eefa131)'); events ['thread.started', 'turn.started', 'error', 'error', 'error', 'error', 'item.completed', 'error']; same as none",
   "verdict": "YES"
  },
  "t6.no_network": {
-  "evidence": "exit -9 (timed out); words 'Reconnecting... 2/5 (stream disconnected before completion: Connection refused (os error 61))'; turn.failed in the stream False; same as none",
+  "evidence": "exit -9 (stopped by the script after its time); final words None; 9 notices before it (the last: 'Reconnecting... waiting for network (Connection failed: error sending request)'); events ['thread.started', 'turn.started', 'error', 'error', 'error', 'error', 'item.completed', 'error']; same as none",
   "verdict": "YES"
  },
+ "t6.past_window": {
+  "evidence": "the call did not fail: it ended with exit 0 and used 479611 input tokens",
+  "verdict": "UNKNOWN"
+ },
  "t6.schema_not_strict": {
-  "evidence": "exit 1; words '{\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format \\'codex_output_schema\\': \\'schema.additionalProperties\\' is required to be supplied and to be false when strict is true.\",\"type\":\"inv'; turn.failed in the stream True; same as none",
+  "evidence": "exit 1; final words '{\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format \\'codex_output_schema\\': \\'schema.additionalProperties\\' is required to be supplied and to be false when strict is true.\",\"type\":\"invalid_request_error\",\"param\":\"text.format.schema\",\"code\":\"invalid_json_schema\"},\"status\":400}'; 0 notices before it; events ['thread.started', 'turn.started', 'error', 'turn.failed']; same as none",
   "verdict": "YES"
  },
  "t6.too_long": {
@@ -24,11 +32,11 @@
   "verdict": "UNKNOWN"
  },
  "t6.too_many_characters": {
-  "evidence": "exit 1; words 'Error: turn/start: turn/start failed: Input exceeds the maximum length of 1048576 characters. (code -32602), data: {\"input_error_code\":\"input_too_large\",\"max_chars\":1048576,\"actual_chars\":1350009}\\n'; turn.failed in the stream False; same as none",
+  "evidence": "exit 1; final words 'Error: turn/start: turn/start failed: Input exceeds the maximum length of 1048576 characters. (code -32602), data: {\"input_error_code\":\"input_too_large\",\"max_chars\":1048576,\"actual_chars\":1350009}'; 0 notices before it; events ['thread.started']; same as none",
   "verdict": "YES"
  },
  "t6.unknown_session": {
-  "evidence": "exit 1; words 'Error: thread/resume: thread/resume failed: no rollout found for thread id 00000000-0000-0000-0000-000000000000 (code -32600)\\n'; turn.failed in the stream False; same as none",
+  "evidence": "exit 1; final words 'Error: thread/resume: thread/resume failed: no rollout found for thread id 00000000-0000-0000-0000-000000000000 (code -32600)'; 0 notices before it; events []; same as none",
   "verdict": "YES"
  },
  "t6.usage_limit": {

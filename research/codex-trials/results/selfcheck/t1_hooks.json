@@ -1,20 +1,27 @@
 {
- "expected": "NO",
- "judged": "NO",
+ "allowed_not_no": [],
+ "judged": {
+  "t1.model_request_usage": "NO",
+  "t1.post_context": "NO",
+  "t1.pre_deny": "NO",
+  "t1.registered": "NO"
+ },
  "ok": true,
  "script": "t1_hooks",
- "wrong_record": {
-  "events": [
-   {
-    "hook_event_name": "SessionStart"
+ "wrong_records": [
+  {
+   "events": [
+    {
+     "hook_event_name": "SessionStart"
+    }
+   ],
+   "marker_exists": true,
+   "message": "CODEWORD=NONE SECOND=ran",
+   "mode": "cli",
+   "session_calls": 2,
+   "session_total": {
+    "input_tokens": 5
    }
-  ],
-  "marker_exists": true,
-  "message": "CODEWORD=NONE SECOND=ran",
-  "mode": "cli",
-  "session_calls": 2,
-  "session_total": {
-   "input_tokens": 5
   }
- }
+ ]
 }

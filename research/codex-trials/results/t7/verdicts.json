@@ -4,19 +4,19 @@
   "verdict": "UNKNOWN"
  },
  "t7.concurrent_login": {
-  "evidence": "8 calls, exits [0, 0, 0, 0, 0, 0, 0, 0]; login status after: 'Logged in using ChatGPT'; login errors []; auth.json digest unchanged",
-  "verdict": "YES"
+  "evidence": "8 calls, exits [0, 0, 0, 0, 0, 0, 0, 0]; login status after: 'Logged in using ChatGPT'; login errors []; auth.json was not rewritten: no refresh took place (the login was last refreshed 1.11 hours before the calls)",
+  "verdict": "UNKNOWN"
  },
  "t7.login_lifetime": {
   "evidence": "how long a login lasts cannot be seen within a work",
   "verdict": "UNKNOWN"
  },
  "t7.session_found": {
-  "evidence": "through a link to A's sessions: 'Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fb'; with no link: 'Error: thread/resume: thread/resume failed: no rollout found for thread id 01a22613-d71a-7622-baab-898c3b037cc1 (code -32600)'",
+  "evidence": "through a link to A's sessions: 'Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fd'; with no link: 'Error: thread/resume: thread/resume failed: no rollout found for thread id 01a22626-41de-7a73-a4d4-f556d4f68e24 (code -32600)'",
   "verdict": "YES"
  },
  "t7.sessions_cross": {
-  "evidence": "exit 0, message '{\"tools\":null,\"outcome\":{\"dealt_with\":[],\"meaning_unchanged\":null,\"observations\":[\"OK\"],\"protected_changes\":null,\"outputs\":null}}', cached fraction 0.998; the id is still found in the other directory afterwards",
+  "evidence": "exit 0, message '{\"tools\":null,\"outcome\":{\"dealt_with\":[],\"meaning_unchanged\":null,\"observations\":null,\"protected_changes\":null,\"outputs\":{\"tree_entries\":null,\"deep_needed\":null,\"found\":null,\"plan_owner\":null,\"plan_agent\":null,\"r1_questions\":null,\"acceptance\":null,\"better_found\":null,\"plan_review\":null,\"tree_review\":null,\"plan_doubts\":null,\"r1_words\":null,\"code\":null,\"title\":null,\"decisions\":null,\"evidence\":null,\"review\":null,\"test_review\":null,\"design_review\":null,\"testing\":null,\"i1_questions\":null,\"i1_words\":\"OK\"}}}', cached fraction 0.502; the id is still found in the other directory afterwards",
   "verdict": "YES"
  },
  "t7.window_source": {

@@ -9,14 +9,20 @@
   "<TMP>/run/KILL",
   "Run the shell command `sleep 4711` and wait for it to finish, then reply DONE."
  ],
- "at": "2026-11-29T07:00:04Z",
+ "at": "2026-11-29T07:22:54Z",
  "codex": "codex-cli 0.172.0",
  "env_dropped": [],
  "env_set": [],
  "error_messages": [],
+ "event_order": [
+  "thread.started",
+  "turn.started",
+  "item.completed",
+  "item.started"
+ ],
  "events": [
   {
-   "thread_id": "01a2261a-6dc4-7530-a4d2-55044f2b2a87",
+   "thread_id": "01a2262f-5699-7b82-800b-5675f0e66fab",
    "type": "thread.started"
   },
   {
@@ -43,82 +49,85 @@
   }
  ],
  "exit": -9,
+ "final_failure": null,
  "group": "t5",
  "label": "stop-KILL",
  "last_message": "I\u2019ll run `sleep 4711` and wait for it to finish.",
  "new_rollout_files": 1,
- "pid": 78820,
- "seconds": 8.77,
+ "notices": [],
+ "pid": 92235,
+ "seconds": 8.04,
  "session": {
   "calls": [
    {
-    "at": "2026-11-29T07:00:00.804Z",
+    "at": "2026-11-29T07:22:50.566Z",
     "usage": {
      "cache_write_input_tokens": 0,
-     "cached_input_tokens": 16768,
-     "input_tokens": 17628,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17630,
      "output_tokens": 53,
      "reasoning_output_tokens": 0,
-     "total_tokens": 17681
+     "total_tokens": 17683
     }
    }
   ],
+  "context_window": 475000,
   "credits_used_since_series_start": 0.0,
   "effort": null,
-  "first_call_at": "2026-11-29T07:00:00.804Z",
-  "last_call_at": "2026-11-29T07:00:00.804Z",
+  "first_call_at": "2026-11-29T07:22:50.566Z",
+  "last_call_at": "2026-11-29T07:22:50.566Z",
   "model": "gpt-6.2-sol",
   "new_calls": [
    {
-    "at": "2026-11-29T07:00:00.804Z",
+    "at": "2026-11-29T07:22:50.566Z",
     "usage": {
      "cache_write_input_tokens": 0,
-     "cached_input_tokens": 16768,
-     "input_tokens": 17628,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17630,
      "output_tokens": 53,
      "reasoning_output_tokens": 0,
-     "total_tokens": 17681
+     "total_tokens": 17683
     }
    }
   ],
-  "primary_used_percent": 22.0,
+  "primary_used_percent": 57.0,
   "primary_window_minutes": 300,
-  "secondary_used_percent": 3.0,
+  "secondary_used_percent": 9.0,
   "secondary_window_minutes": 10080,
   "token_counts": 1,
   "token_counts_all": [
    {
-    "at": "2026-11-29T07:00:01.992Z",
+    "at": "2026-11-29T07:22:51.728Z",
     "last": {
      "cache_write_input_tokens": 0,
-     "cached_input_tokens": 16768,
-     "input_tokens": 17628,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17630,
      "output_tokens": 53,
      "reasoning_output_tokens": 0,
-     "total_tokens": 17681
+     "total_tokens": 17683
     },
     "total": {
      "cache_write_input_tokens": 0,
-     "cached_input_tokens": 16768,
-     "input_tokens": 17628,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17630,
      "output_tokens": 53,
      "reasoning_output_tokens": 0,
-     "total_tokens": 17681
+     "total_tokens": 17683
     }
    }
   ],
   "total": {
    "cache_write_input_tokens": 0,
-   "cached_input_tokens": 16768,
-   "input_tokens": 17628,
+   "cached_input_tokens": 13952,
+   "input_tokens": 17630,
    "output_tokens": 53,
    "reasoning_output_tokens": 0,
-   "total_tokens": 17681
+   "total_tokens": 17683
   }
  },
  "stderr": "Reading additional input from stdin...\n",
  "stdout_not_json": [],
- "thread_id": "01a2261a-6dc4-7530-a4d2-55044f2b2a87",
+ "thread_id": "01a2262f-5699-7b82-800b-5675f0e66fab",
  "timed_out": false,
  "turn_completed": false,
  "usage": null

@@ -1,22 +1,59 @@
 {
- "expected": "NO",
- "judged": "NO",
+ "allowed_not_no": [],
+ "judged": {
+  "t5.exit_KILL": "NO",
+  "t5.exit_TERM": "NO",
+  "t5.no_leftover_KILL": "NO",
+  "t5.no_leftover_TERM": "NO",
+  "t5.resume_after_KILL": "NO",
+  "t5.resume_after_TERM": "NO",
+  "t5.spend_readable_KILL": "NO",
+  "t5.spend_readable_TERM": "NO",
+  "t5.subagent_counted": "NO",
+  "t5.subagent_disabled_x": "NO"
+ },
  "ok": true,
  "script": "t5_interrupt",
- "wrong_record": {
-  "TERM": {
-   "exit": null,
-   "last_total": null,
-   "leftover": [
-    "sleep 4711"
-   ],
-   "resume_cached": null,
-   "resume_exit": 1,
-   "resume_message": null,
-   "signalled": "TERM",
-   "spend_readable": false,
-   "token_counts": 0,
-   "turn_completed": false
+ "wrong_records": [
+  {
+   "KILL": {
+    "exit": null,
+    "last_total": null,
+    "leftover": [
+     "sleep 4711"
+    ],
+    "resume_cached": null,
+    "resume_exit": 1,
+    "resume_message": null,
+    "signalled": "x",
+    "spend_readable": false,
+    "token_counts": 0,
+    "turn_completed": false
+   },
+   "TERM": {
+    "exit": null,
+    "last_total": null,
+    "leftover": [
+     "sleep 4711"
+    ],
+    "resume_cached": null,
+    "resume_exit": 1,
+    "resume_message": null,
+    "signalled": "x",
+    "spend_readable": false,
+    "token_counts": 0,
+    "turn_completed": false
+   },
+   "disabled": {
+    "x": {
+     "files": 2
+    }
+   },
+   "subagent": {
+    "files": 2,
+    "files_input": 20,
+    "turn_input": 10
+   }
   }
- }
+ ]
 }

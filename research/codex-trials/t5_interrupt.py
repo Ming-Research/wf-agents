@@ -7,7 +7,6 @@ Run as `CODEX_TRIAL_HOME=<login directory> python3 -I t5_interrupt.py <empty dir
 import json
 import os
 import signal
-import subprocess
 import sys
 import threading
 import time
@@ -28,33 +27,25 @@ DISABLE = {
 SUBAGENT = "Use a subagent to work out 17 times 23, and reply with only the number it gives you."
 
 
-def leftovers(pgid):
-    """The processes still running that belong to the call's process group or run the trial's own `sleep 4711`, as
-    (pid, command) pairs."""
-    out = subprocess.run(["ps", "-axo", "pid=,pgid=,command="], capture_output=True, text=True).stdout
-    found = []
-    for line in out.splitlines():
-        parts = line.split(None, 2)
-        if len(parts) == 3 and (parts[1] == str(pgid) or SLEEP in parts[2]) and "ps -axo" not in parts[2]:
-            found.append((int(parts[0]), parts[2][:80]))
-    return found
-
-
-def killer(sig, delay):
-    """An `on_line` that sends `sig` to the program's process group `delay` seconds after the sleep command starts."""
+def killer(sig, delay, seen):
+    """An `on_line` that, `delay` seconds after the sleep command starts, notes the processes below the program (the
+    command the model started is one) and sends `sig` to the program's process group."""
     state = {"sent": False}
+
+    def fire(proc):
+        seen.extend(common.descendants(proc.pid))
+        os.killpg(proc.pid, sig)
 
     def on_line(line, proc):
         if not state["sent"] and SLEEP in line and '"item.started"' in line.replace(" ", ""):
             state["sent"] = True
-            threading.Timer(delay, lambda: os.killpg(proc.pid, sig)).start()
+            threading.Timer(delay, fire, args=(proc,)).start()
 
     return on_line
 
 
 def judge(facts, record_verdict=True):
-    say = common.verdict if record_verdict else (lambda g, n, v, e: v)
-    last = "UNKNOWN"
+    say = common.Says(record_verdict)
     for name in ("TERM", "KILL"):
         f = facts.get(name)
         if not f:
@@ -64,7 +55,7 @@ def judge(facts, record_verdict=True):
         say(GROUP, "t5.no_leftover_" + name, "YES" if not f["leftover"] else "NO", "still running: %s" % f["leftover"])
         say(GROUP, "t5.resume_after_" + name, "YES" if f["resume_exit"] == 0 and f["resume_message"] else "NO",
             "resume exit %s, message %r, cached fraction %s" % (f["resume_exit"], f["resume_message"], f["resume_cached"]))
-        last = say(GROUP, "t5.spend_readable_" + name, "YES" if f["spend_readable"] else "NO",
+        say(GROUP, "t5.spend_readable_" + name, "YES" if f["spend_readable"] else "NO",
                    "token_count events %s, last total %s" % (f["token_counts"], f["last_total"]))
     s = facts.get("subagent")
     if s:
@@ -76,7 +67,7 @@ def judge(facts, record_verdict=True):
     for label, d in (facts.get("disabled") or {}).items():
         say(GROUP, "t5.subagent_disabled_" + label, "YES" if d["files"] == 1 else "NO",
             "session files written: %d" % d["files"])
-    return last
+    return say.out
 
 
 def last_totals(path):
@@ -91,14 +82,16 @@ def last_totals(path):
 def interrupt_trial(base, home, name, sig):
     work = base / name
     work.mkdir()
+    seen = []
     record = common.run(
         GROUP, "stop-" + name, ["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-C", str(work), LONG],
-        home_dir=home, timeout=240, on_line=killer(sig, 3))
+        home_dir=home, timeout=240, on_line=killer(sig, 3, seen))
     time.sleep(3)
-    found = leftovers(record["pid"])
+    # only the processes that were below the program when it was signalled, which this script started through it
+    found = [(pid, command) for pid, command in seen if common.alive_with(pid, SLEEP)]
     left = [command for _, command in found]
     for pid, _ in found:
-        os.kill(pid, signal.SIGKILL)  # the trial's own processes, found by the unique command it asked for
+        os.kill(pid, signal.SIGKILL)
     out = {"exit": record["exit"], "turn_completed": record["turn_completed"], "signalled": name, "leftover": left,
            "thread_id": record["thread_id"]}
     path = common.find_session(home, record["thread_id"]) if record["thread_id"] else None
@@ -134,10 +127,12 @@ def subagent_trial(base, home, name, extra):
 
 def main():
     if "--selfcheck" in sys.argv:
-        wrong = {"TERM": {"exit": None, "turn_completed": False, "signalled": "TERM", "leftover": ["sleep 4711"],
-                          "resume_exit": 1, "resume_message": None, "resume_cached": None, "spend_readable": False,
-                          "token_counts": 0, "last_total": None}}
-        common.selfcheck("t5_interrupt", lambda f, record_verdict: judge(f, record_verdict), wrong)
+        stop = {"exit": None, "turn_completed": False, "signalled": "x", "leftover": ["sleep 4711"], "resume_exit": 1,
+                "resume_message": None, "resume_cached": None, "spend_readable": False, "token_counts": 0,
+                "last_total": None}
+        wrong = {"TERM": dict(stop), "KILL": dict(stop), "subagent": {"files": 2, "turn_input": 10, "files_input": 20},
+                 "disabled": {"x": {"files": 2}}}
+        common.selfcheck("t5_interrupt", lambda f, record_verdict: judge(f, record_verdict), [wrong])
         return
     base = common.empty_dir(sys.argv[1])
     home = common.home()

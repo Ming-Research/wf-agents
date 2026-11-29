@@ -1,16 +1,21 @@
 {
- "expected": "NO",
- "judged": "NO",
+ "allowed_not_no": [],
+ "judged": {
+  "t2.strict_accepted": "NO",
+  "t2.whole": "NO"
+ },
  "ok": true,
  "script": "t2_strict_form",
- "wrong_record": [
-  {
-   "error_messages": [],
-   "last_message": "{\"outcome\": {\"outputs\": {\"code\": \"x\"}}}",
-   "turn_completed": true,
-   "usage": {
-    "input_tokens": 1
+ "wrong_records": [
+  [
+   {
+    "error_messages": [
+     "Invalid schema for response_format 'codex_output_schema'"
+    ],
+    "last_message": "{\"outcome\": {\"outputs\": {\"code\": \"x\"}}}",
+    "turn_completed": false,
+    "usage": null
    }
-  }
+  ]
  ]
 }

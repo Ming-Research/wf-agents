@@ -7,18 +7,28 @@
   "--skip-git-repo-check",
   "-C",
   "<TMP>/run/work",
+  "-m",
+  "gpt-6.2-astra",
+  "-c",
+  "model_reasoning_effort=\"high\"",
   "--output-schema",
   "<TMP>/run/strict-form.json",
   "Hand back one JSON object that fills the form. Set `tools` to null. In `outcome` set `dealt_with` to [\"background\"], `protected_changes` to two entries (a file path and a reason of one sentence each), and in `outputs` write, for each of `code`, `decisions`, `evidence`, `review`, `test_review`, `design_review`, `testing` and `plan_doubts`, a text of at least 900 characters of plausible engineering prose about adding a retry with backoff to a job queue; write `title` as one line, `i1_questions` as an empty list, every other field null. Do not use any tool; write only the JSON."
  ],
- "at": "2026-11-29T06:36:39Z",
+ "at": "2026-11-29T07:14:31Z",
  "codex": "codex-cli 0.172.0",
  "env_dropped": [],
  "env_set": [],
  "error_messages": [],
+ "event_order": [
+  "thread.started",
+  "turn.started",
+  "item.completed",
+  "turn.completed"
+ ],
  "events": [
   {
-   "thread_id": "01a22604-7e99-7283-bd38-428f881b526b",
+   "thread_id": "01a22626-b3fc-7ae2-a194-99a0fbba71a0",
    "type": "thread.started"
   },
   {
@@ -27,7 +37,7 @@
   {
    "item": {
     "id": "item_0",
-    "text": "{\n  \"tools\": null,\n  \"outcome\": {\n    \"dealt_with\": [\"background\"],\n    \"meaning_unchanged\": null,\n    \"observations\": null,\n    \"protected_changes\": [\n      {\n        \"key\": \"file_path\",\n        \"value\": \"src/queue/worker.ts\"\n      },\n      {\n        \"key\": \"reason\",\n        \"value\": \"This file owns the transition from an in-flight job to a scheduled retry.\"\n      }\n    ],\n    \"outputs\": {\n      \"tree_entries\": null,\n      \"deep_needed\": null,\n      \"found\": null,\n      \"plan_owner\": null,\n      \"plan_agent\": null,\n      \"r1_questions\": null,\n      \"acceptance\": null,\n      \"better_found\": null,\n      \"plan_review\": null,\n      \"tree_review\": null,\n      \"plan_doubts\": \"The largest open question is how existing jobs behave when they are first claimed after the rollout. If the queue already persists a delivery count, the implementation needs to establish whether that count includes lease recovery and whether it can serve as the retry budget. Treating a missing count as zero is reasonable for a ready legacy job, but doing so for a previously failed job could grant it a fresh budget. The lease protocol also needs inspection. If a worker crashes after a handler succeeds and before it acknowledges the job, a second execution may happen even when backoff is implemented correctly. Handlers that call downstream services should already have a stable idempotency key or another way to detect duplicate work. Finally, confirm whether the storage layer can update the attempt count, job state, and eligibility timestamp in one conditional write. The plan depends on that operation. If lease state and scheduling live in different systems, the design needs a recovery protocol with a durable source of truth before implementation proceeds.\",\n      \"r1_words\": null,\n      \"code\": \"Add the retry transition to the worker's existing failure handler. After a handler throws, classify the error and compute the next eligibility timestamp from the persisted attempt count, the queue clock, and the configured delay bounds. For a retryable failure with attempts remaining, update the job state to scheduled, record the failure summary and eligibility timestamp, and release the lease in a single storage operation conditioned on the current lease token. A worker whose lease has expired should receive a failed update result and discard its local outcome. The ordinary claim query should select scheduled jobs once their eligibility timestamp arrives, using the existing ordering rules for ready work. Keep the delay calculation in a pure function that accepts a random sample so boundary tests can exercise jitter deterministically. Use a saturating calculation before applying jitter so an unusually large counter cannot overflow the delay or timestamp. Route permanent failures and exhausted jobs through the existing dead-letter transition so their final failure information stays available to operators.\",\n      \"title\": \"Add bounded retries with backoff to the job queue\",\n      \"decisions\": \"Count the initial handler invocation as attempt one and define the configured maximum as the total number of invocations allowed by the retry policy. With a maximum of four attempts, a job can receive at most three retries after an initial failure. Use a two-second starting delay and a two-minute ceiling as initial values for evaluation. Double the delay for each subsequent retry and sample uniformly between half the bounded delay and the full bounded delay. This gives each retry a minimum pause while spreading jobs across the available window after a shared dependency fails. Classify explicitly permanent errors as terminal and use the queue's existing failure classification for everything else. Persist the chosen eligibility timestamp and reuse it during polling and lease recovery so a restart cannot move scheduled work forward unexpectedly. Retain the original job identifier through retries so logs and downstream idempotency records can correlate attempts. Evaluate the starting de...[cut, 4032 characters in all]",
+    "text": "{\n  \"tools\": null,\n  \"outcome\": {\n    \"dealt_with\": [\"background\"],\n    \"meaning_unchanged\": null,\n    \"observations\": null,\n    \"protected_changes\": [\n      {\n        \"key\": \"queue/worker.py\",\n        \"value\": \"Preserve the lease ownership check so a worker can schedule a retry only while it owns the current execution.\"\n      },\n      {\n        \"key\": \"queue/store.py\",\n        \"value\": \"Keep the failure record and the next eligibility time in the same transaction so a crash cannot persist half of a retry decision.\"\n      }\n    ],\n    \"outputs\": {\n      \"tree_entries\": null,\n      \"deep_needed\": null,\n      \"found\": null,\n      \"plan_owner\": null,\n      \"plan_agent\": null,\n      \"r1_questions\": null,\n      \"acceptance\": null,\n      \"better_found\": null,\n      \"plan_review\": null,\n      \"tree_review\": null,\n      \"plan_doubts\": \"The main uncertainty is how the existing queue accounts for a worker that disappears after claiming a job. The proposed limit covers every claim, including claims that end in lease expiry. That makes the limit enforceable even when a handler repeatedly kills its worker. Before adopting that rule, inspect a sample of expired leases and determine how many came from routine deployments. A queue that frequently reclaims interrupted work could exhaust a small attempt budget during a rolling restart. A second uncertainty concerns the delay ceiling. An acceptable wait for an overnight reconciliation job may exceed the entire useful life of an interactive notification. Compare the longest possible retry schedule with each queue's delivery deadline before selecting defaults. Finally, inspect handlers that call an external service before recording completion. If the service accepts a request and the response is lost, a retry can repeat the side effect. Those handlers need a stable operation identifier recognized by the receiving service, or a way to reconcile an ambiguous result before issuing another request.\",\n      \"r1_words\": null,\n      \"code\": \"Keep the retry on the existing job row so its identifier survives every attempt. In the claim transaction, select a ready job whose available_at is at or before the database clock, increment its attempt count, and assign a fresh lease token. Return the incremented count to the worker. After a transient failure on attempt n, compute the upper delay bound by starting at the base delay and doubling once per prior attempt, stopping as soon as the configured ceiling is reached. Draw a delay uniformly between half that bound and the full bound, with the lower endpoint rounded up to the queue's clock resolution. In one conditional update, record the failure, set available_at from the database clock plus the sampled delay, clear the lease, and return the job to the ready state. Match both the job identifier and the lease token. A zero-row update means ownership has changed and the worker can discard its result. A permanent failure or a failure on the final allowed attempt takes the terminal path under the same ownership check. Lease expiry uses the same budget and delay calculation, with the expired token identifying the claim being recovered.\",\n      \"title\": \"Retry transient job failures with capped exponential backoff and jitter\",\n      \"decisions\": \"Count the initial claim as attempt one. A limit of three therefore permits two retries, a convention that operators can check directly against three claim records. Store the job's attempt limit, base delay, and ceiling when it enters the queue so a configuration change midway through an incident has a predictable effect on outstanding work. Give preexisting rows the legacy execution policy during migration, and apply the new defaults to newly submitted jobs after all workers understand delayed eligibility. Use the database clock for eligibility and lease expiry because workers can disagree about wall time. Sample the jitter once when the failure is recorded and persist the resulting timestamp. Pollers can then agree about when a job is due, and inspecting a delayed row gives an operator a meaningful time to check again. Classify failures at the handler boundary, where the application knows whether repeating the operation can succeed safely. Treat an unclassified handler error as terminal until its retry semantics are understood. Keep the last failure category and attempt count available on terminal jobs so an operator can distinguish an invalid payload from a dependency that stayed unavailable through the retry window.\",\n      \"evidence\": \"A concrete acceptance trace can establish both the timing rule and the attempt budget. Give a job a four-second base, a thirty-second ceiling, and a three-attempt limit. Claim it at database time 100 and record a transient failure at time 101. With the jitter sampler fixed at its lower endpoint, the stored eligibility time should be 103. A poll at 102 should find no eligible copy of that job, and a poll at 103 should return the original identifier with attempt two and a fresh lease token. If that attempt fails at 105 and the sampler selects the upper endpoint, the next eligibility time should be 113. Failure on the third claim should leave a terminal row with three attempts and the final failure category. Capture the affected-row count when the first worker later submits a completion using its old token. Zero affected rows, together with the terminal row still visible afterward, would demonstrate that the late result had no effect. This is a worked expectation for an integration test. Observed database rows and transaction results would be needed to report it as a passing run.\",\n      \"review\": \"Follow one claim from selection through commit and check where ownership becomes visible to another worker. Selecting an eligible row and assigning its token must be atomic under the queue's actual transaction isolation. Then inspect every operation that can end a claim, including success, handler failure, lease recovery, and cancellation. Each path needs to respect the current state and token so a stale worker cannot revive a cancelled job or overwrite a later success. Review the scheduler query as carefully as the failure handler. A poller that filters on available_at after applying its batch limit can repeatedly fetch delayed rows while eligible work waits farther down the index. Apply eligibility before the limit and inspect the query plan with a backlog dominated by delayed jobs. Trace a lost response to the retry update as well. Reissuing the update with the same token should affect zero rows after the first commit because that commit cleared the lease. The worker must treat that result as the end of its claim. Any fallback that enqueues a fresh copy would defeat the ownership check and give the job a second attempt budget.\",\n      \"test_review\": \"The timing tests should fail for the two most plausible arithmetic mistakes. Using n in place of n minus one doubles the first delay, and applying the ceiling before an unchecked multiplication can allow the next delay to exceed the cap. Exercise both jitter endpoints on the first failure, then exercise a later attempt whose uncapped delay would cross the ceiling. Include a base equal to the ceiling and a one-tick base to expose rounding that could otherwise produce an immediate retry. A single-attempt job should reach terminal failure on its first error without consulting the sampler. For concurrency coverage, control the order of events with database transactions or explicit barriers. Let one worker's lease expire, recover the row, issue a second claim, and then deliver the first worker's success. Check the affected-row count and read the row through a separate connection after commit. A test that only inspects the stale worker's return value can pass while the stored job is already corrupt. Keep the expected eligibility times as literal values in these cases so the tests can detect an error shared by two calls to the production delay helper.\",\n      \"design_review\": \"Persisting eligibility on the job row lets a worker release its execution slot during backoff and lets another worker resume the job after a restart. This choice also puts scheduling pressure on the ready-row index. Evaluate the index against the production selection order, especially if queue priority precedes age. A high-priority job with a distant eligibility time must leave a lower-priority job that is due now discoverable within the scheduler's latency budget. Check how an idle poller wakes when a new submission becomes eligible before its planned wake time. The existing enqueue notification can cover that case if the worker rechecks the database on wake and retains a bounded polling interval for missed notifications. At the handler boundary, the lease token protects queue state while the stable job identifier supplies a candidate idempotency key for external effects. A handler with several external operations may need a distinct key per operation derived from that identifier. Operationally, expose the count of eligible jobs separately from delayed jobs. During a dependency outage, those counts answer different questions about worker capacity and the volume of work scheduled to return.\",\n      \"testing\": \"Start with a deterministic delay test that injects the jitter choice and evaluates whole clock ticks. Cover the base delay, the first doubling, the first capped interval, and a very large attempt count to exercise saturation without overflow. Run the worker and store together against the queue's supported database for the lifecycle cases. Submit jobs through the public enqueue entry point, force a transient error, and inspect the committed eligibility time from a second connection. Make one job due while a neighboring job remains delayed and verify that the normal polling entry point claims only the due job. Restart the worker between attempts to check that the delay and budget survive process loss. Exercise expired-lease recovery on the final allowed claim and verify that a subsequent poll cannot claim the job again. For rollout coverage, seed rows in the prior schema, migrate them, and drain them through the upgraded worker under the legacy policy. Finish with a batch of jobs failing against the same simulated dependency. Record their eligibility times and the latency of an unrelated healthy job to assess whether the chosen jitter range and polling cadence spread retries at the queue's actual clock resolution.\",\n      \"i1_questions\": [],\n      \"i1_words\": null\n    }\n  }\n}",
     "type": "agent_message"
    },
    "type": "item.completed"
@@ -37,82 +47,99 @@
    "usage": {
     "cache_write_input_tokens": 0,
     "cached_input_tokens": 0,
-    "input_tokens": 19063,
-    "output_tokens": 1797,
-    "reasoning_output_tokens": 0
+    "input_tokens": 19016,
+    "output_tokens": 2070,
+    "reasoning_output_tokens": 65
    }
   }
  ],
  "exit": 0,
+ "final_failure": null,
  "group": "t2",
  "label": "run0",
- "last_message": "{\n  \"tools\": null,\n  \"outcome\": {\n    \"dealt_with\": [\"background\"],\n    \"meaning_unchanged\": null,\n    \"observations\": null,\n    \"protected_changes\": [\n      {\n        \"key\": \"file_path\",\n        \"value\": \"src/queue/worker.ts\"\n      },\n      {\n        \"key\": \"reason\",\n        \"value\": \"This file owns the transition from an in-flight job to a scheduled retry.\"\n      }\n    ],\n    \"outputs\": {\n      \"tree_entries\": null,\n      \"deep_needed\": null,\n      \"found\": null,\n      \"plan_owner\": null,\n      \"plan_agent\": null,\n      \"r1_questions\": null,\n      \"acceptance\": null,\n      \"better_found\": null,\n      \"plan_review\": null,\n      \"tree_review\": null,\n      \"plan_doubts\": \"The largest open question is how existing jobs behave when they are first claimed after the rollout. If the queue already persists a delivery count, the implementation needs to establish whether that count includes lease recovery and whether it can serve as the retry budget. Treating a missing count as zero is reasonable for a ready legacy job, but doing so for a previously failed job could grant it a fresh budget. The lease protocol also needs inspection. If a worker crashes after a handler succeeds and before it acknowledges the job, a second execution may happen even when backoff is implemented correctly. Handlers that call downstream services should already have a stable idempotency key or another way to detect duplicate work. Finally, confirm whether the storage layer can update the attempt count, job state, and eligibility timestamp in one conditional write. The plan depends on that operation. If lease state and scheduling live in different systems, the design needs a recovery protocol with a durable source of truth before implementation proceeds.\",\n      \"r1_words\": null,\n      \"code\": \"Add the retry transition to the worker's existing failure handler. After a handler throws, classify the error and compute the next eligibility timestamp from the persisted attempt count, the queue clock, and the configured delay bounds. For a retryable failure with attempts remaining, update the job state to scheduled, record the failure summary and eligibility timestamp, and release the lease in a single storage operation conditioned on the current lease token. A worker whose lease has expired should receive a failed update result and discard its local outcome. The ordinary claim query should select scheduled jobs once their eligibility timestamp arrives, using the existing ordering rules for ready work. Keep the delay calculation in a pure function that accepts a random sample so boundary tests can exercise jitter deterministically. Use a saturating calculation before applying jitter so an unusually large counter cannot overflow the delay or timestamp. Route permanent failures and exhausted jobs through the existing dead-letter transition so their final failure information stays available to operators.\",\n      \"title\": \"Add bounded retries with backoff to the job queue\",\n      \"decisions\": \"Count the initial handler invocation as attempt one and define the configured maximum as the total number of invocations allowed by the retry policy. With a maximum of four attempts, a job can receive at most three retries after an initial failure. Use a two-second starting delay and a two-minute ceiling as initial values for evaluation. Double the delay for each subsequent retry and sample uniformly between half the bounded delay and the full bounded delay. This gives each retry a minimum pause while spreading jobs across the available window after a shared dependency fails. Classify explicitly permanent errors as terminal and use the queue's existing failure classification for everything else. Persist the chosen eligibility timestamp and reuse it during polling and lease recovery so a restart cannot move scheduled work forward unexpectedly. Retain the original job identifier through retries so logs and downstream idempotency records can correlate attempts. Evaluate the starting de...[cut, 4032 characters in all]",
+ "last_message": "{\n  \"tools\": null,\n  \"outcome\": {\n    \"dealt_with\": [\"background\"],\n    \"meaning_unchanged\": null,\n    \"observations\": null,\n    \"protected_changes\": [\n      {\n        \"key\": \"queue/worker.py\",\n        \"value\": \"Preserve the lease ownership check so a worker can schedule a retry only while it owns the current execution.\"\n      },\n      {\n        \"key\": \"queue/store.py\",\n        \"value\": \"Keep the failure record and the next eligibility time in the same transaction so a crash cannot persist half of a retry decision.\"\n      }\n    ],\n    \"outputs\": {\n      \"tree_entries\": null,\n      \"deep_needed\": null,\n      \"found\": null,\n      \"plan_owner\": null,\n      \"plan_agent\": null,\n      \"r1_questions\": null,\n      \"acceptance\": null,\n      \"better_found\": null,\n      \"plan_review\": null,\n      \"tree_review\": null,\n      \"plan_doubts\": \"The main uncertainty is how the existing queue accounts for a worker that disappears after claiming a job. The proposed limit covers every claim, including claims that end in lease expiry. That makes the limit enforceable even when a handler repeatedly kills its worker. Before adopting that rule, inspect a sample of expired leases and determine how many came from routine deployments. A queue that frequently reclaims interrupted work could exhaust a small attempt budget during a rolling restart. A second uncertainty concerns the delay ceiling. An acceptable wait for an overnight reconciliation job may exceed the entire useful life of an interactive notification. Compare the longest possible retry schedule with each queue's delivery deadline before selecting defaults. Finally, inspect handlers that call an external service before recording completion. If the service accepts a request and the response is lost, a retry can repeat the side effect. Those handlers need a stable operation identifier recognized by the receiving service, or a way to reconcile an ambiguous result before issuing another request.\",\n      \"r1_words\": null,\n      \"code\": \"Keep the retry on the existing job row so its identifier survives every attempt. In the claim transaction, select a ready job whose available_at is at or before the database clock, increment its attempt count, and assign a fresh lease token. Return the incremented count to the worker. After a transient failure on attempt n, compute the upper delay bound by starting at the base delay and doubling once per prior attempt, stopping as soon as the configured ceiling is reached. Draw a delay uniformly between half that bound and the full bound, with the lower endpoint rounded up to the queue's clock resolution. In one conditional update, record the failure, set available_at from the database clock plus the sampled delay, clear the lease, and return the job to the ready state. Match both the job identifier and the lease token. A zero-row update means ownership has changed and the worker can discard its result. A permanent failure or a failure on the final allowed attempt takes the terminal path under the same ownership check. Lease expiry uses the same budget and delay calculation, with the expired token identifying the claim being recovered.\",\n      \"title\": \"Retry transient job failures with capped exponential backoff and jitter\",\n      \"decisions\": \"Count the initial claim as attempt one. A limit of three therefore permits two retries, a convention that operators can check directly against three claim records. Store the job's attempt limit, base delay, and ceiling when it enters the queue so a configuration change midway through an incident has a predictable effect on outstanding work. Give preexisting rows the legacy execution policy during migration, and apply the new defaults to newly submitted jobs after all workers understand delayed eligibility. Use the database clock for eligibility and lease expiry because workers can disagree about wall time. Sample the jitter once when the failure is recorded and persist the resulting timestamp. Pollers can then agree about when a job is due, and inspecting a delayed row gives an operator a meaningful time to check again. Classify failures at the handler boundary, where the application knows whether repeating the operation can succeed safely. Treat an unclassified handler error as terminal until its retry semantics are understood. Keep the last failure category and attempt count available on terminal jobs so an operator can distinguish an invalid payload from a dependency that stayed unavailable through the retry window.\",\n      \"evidence\": \"A concrete acceptance trace can establish both the timing rule and the attempt budget. Give a job a four-second base, a thirty-second ceiling, and a three-attempt limit. Claim it at database time 100 and record a transient failure at time 101. With the jitter sampler fixed at its lower endpoint, the stored eligibility time should be 103. A poll at 102 should find no eligible copy of that job, and a poll at 103 should return the original identifier with attempt two and a fresh lease token. If that attempt fails at 105 and the sampler selects the upper endpoint, the next eligibility time should be 113. Failure on the third claim should leave a terminal row with three attempts and the final failure category. Capture the affected-row count when the first worker later submits a completion using its old token. Zero affected rows, together with the terminal row still visible afterward, would demonstrate that the late result had no effect. This is a worked expectation for an integration test. Observed database rows and transaction results would be needed to report it as a passing run.\",\n      \"review\": \"Follow one claim from selection through commit and check where ownership becomes visible to another worker. Selecting an eligible row and assigning its token must be atomic under the queue's actual transaction isolation. Then inspect every operation that can end a claim, including success, handler failure, lease recovery, and cancellation. Each path needs to respect the current state and token so a stale worker cannot revive a cancelled job or overwrite a later success. Review the scheduler query as carefully as the failure handler. A poller that filters on available_at after applying its batch limit can repeatedly fetch delayed rows while eligible work waits farther down the index. Apply eligibility before the limit and inspect the query plan with a backlog dominated by delayed jobs. Trace a lost response to the retry update as well. Reissuing the update with the same token should affect zero rows after the first commit because that commit cleared the lease. The worker must treat that result as the end of its claim. Any fallback that enqueues a fresh copy would defeat the ownership check and give the job a second attempt budget.\",\n      \"test_review\": \"The timing tests should fail for the two most plausible arithmetic mistakes. Using n in place of n minus one doubles the first delay, and applying the ceiling before an unchecked multiplication can allow the next delay to exceed the cap. Exercise both jitter endpoints on the first failure, then exercise a later attempt whose uncapped delay would cross the ceiling. Include a base equal to the ceiling and a one-tick base to expose rounding that could otherwise produce an immediate retry. A single-attempt job should reach terminal failure on its first error without consulting the sampler. For concurrency coverage, control the order of events with database transactions or explicit barriers. Let one worker's lease expire, recover the row, issue a second claim, and then deliver the first worker's success. Check the affected-row count and read the row through a separate connection after commit. A test that only inspects the stale worker's return value can pass while the stored job is already corrupt. Keep the expected eligibility times as literal values in these cases so the tests can detect an error shared by two calls to the production delay helper.\",\n      \"design_review\": \"Persisting eligibility on the job row lets a worker release its execution slot during backoff and lets another worker resume the job after a restart. This choice also puts scheduling pressure on the ready-row index. Evaluate the index against the production selection order, especially if queue priority precedes age. A high-priority job with a distant eligibility time must leave a lower-priority job that is due now discoverable within the scheduler's latency budget. Check how an idle poller wakes when a new submission becomes eligible before its planned wake time. The existing enqueue notification can cover that case if the worker rechecks the database on wake and retains a bounded polling interval for missed notifications. At the handler boundary, the lease token protects queue state while the stable job identifier supplies a candidate idempotency key for external effects. A handler with several external operations may need a distinct key per operation derived from that identifier. Operationally, expose the count of eligible jobs separately from delayed jobs. During a dependency outage, those counts answer different questions about worker capacity and the volume of work scheduled to return.\",\n      \"testing\": \"Start with a deterministic delay test that injects the jitter choice and evaluates whole clock ticks. Cover the base delay, the first doubling, the first capped interval, and a very large attempt count to exercise saturation without overflow. Run the worker and store together against the queue's supported database for the lifecycle cases. Submit jobs through the public enqueue entry point, force a transient error, and inspect the committed eligibility time from a second connection. Make one job due while a neighboring job remains delayed and verify that the normal polling entry point claims only the due job. Restart the worker between attempts to check that the delay and budget survive process loss. Exercise expired-lease recovery on the final allowed claim and verify that a subsequent poll cannot claim the job again. For rollout coverage, seed rows in the prior schema, migrate them, and drain them through the upgraded worker under the legacy policy. Finish with a batch of jobs failing against the same simulated dependency. Record their eligibility times and the latency of an unrelated healthy job to assess whether the chosen jitter range and polling cadence spread retries at the queue's actual clock resolution.\",\n      \"i1_questions\": [],\n      \"i1_words\": null\n    }\n  }\n}",
  "new_rollout_files": 1,
- "seconds": 41.04,
+ "notices": [],
+ "pid": 87044,
+ "seconds": 70.89,
  "session": {
   "calls": [
    {
-    "at": "2026-11-29T06:36:38.094Z",
+    "at": "2026-11-29T07:14:30.397Z",
     "usage": {
      "cache_write_input_tokens": 0,
      "cached_input_tokens": 0,
-     "input_tokens": 19063,
-     "output_tokens": 1797,
-     "reasoning_output_tokens": 0,
-     "total_tokens": 20860
+     "input_tokens": 19016,
+     "output_tokens": 2070,
+     "reasoning_output_tokens": 65,
+     "total_tokens": 21086
     }
    }
   ],
+  "context_window": 258400,
   "credits_used_since_series_start": 0.0,
-  "effort": null,
-  "first_call_at": "2026-11-29T06:36:38.094Z",
-  "last_call_at": "2026-11-29T06:36:38.094Z",
-  "model": "gpt-6.2-sol",
-  "primary_used_percent": 1.0,
+  "effort": "high",
+  "first_call_at": "2026-11-29T07:14:30.397Z",
+  "last_call_at": "2026-11-29T07:14:30.397Z",
+  "model": "gpt-6.2-astra",
+  "new_calls": [
+   {
+    "at": "2026-11-29T07:14:30.397Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 19016,
+     "output_tokens": 2070,
+     "reasoning_output_tokens": 65,
+     "total_tokens": 21086
+    }
+   }
+  ],
+  "primary_used_percent": 29.0,
   "primary_window_minutes": 300,
-  "secondary_used_percent": 0.0,
+  "secondary_used_percent": 4.0,
   "secondary_window_minutes": 10080,
   "token_counts": 1,
   "token_counts_all": [
    {
-    "at": "2026-11-29T06:36:38.095Z",
+    "at": "2026-11-29T07:14:30.398Z",
     "last": {
      "cache_write_input_tokens": 0,
      "cached_input_tokens": 0,
-     "input_tokens": 19063,
-     "output_tokens": 1797,
-     "reasoning_output_tokens": 0,
-     "total_tokens": 20860
+     "input_tokens": 19016,
+     "output_tokens": 2070,
+     "reasoning_output_tokens": 65,
+     "total_tokens": 21086
     },
     "total": {
      "cache_write_input_tokens": 0,
      "cached_input_tokens": 0,
-     "input_tokens": 19063,
-     "output_tokens": 1797,
-     "reasoning_output_tokens": 0,
-     "total_tokens": 20860
+     "input_tokens": 19016,
+     "output_tokens": 2070,
+     "reasoning_output_tokens": 65,
+     "total_tokens": 21086
     }
    }
   ],
   "total": {
    "cache_write_input_tokens": 0,
    "cached_input_tokens": 0,
-   "input_tokens": 19063,
-   "output_tokens": 1797,
-   "reasoning_output_tokens": 0,
-   "total_tokens": 20860
+   "input_tokens": 19016,
+   "output_tokens": 2070,
+   "reasoning_output_tokens": 65,
+   "total_tokens": 21086
   }
  },
  "stderr": "Reading additional input from stdin...\n",
  "stdout_not_json": [],
- "thread_id": "01a22604-7e99-7283-bd38-428f881b526b",
+ "thread_id": "01a22626-b3fc-7ae2-a194-99a0fbba71a0",
  "timed_out": false,
  "turn_completed": true,
  "usage": {
   "cache_write_input_tokens": 0,
   "cached_input_tokens": 0,
-  "input_tokens": 19063,
-  "output_tokens": 1797,
-  "reasoning_output_tokens": 0
+  "input_tokens": 19016,
+  "output_tokens": 2070,
+  "reasoning_output_tokens": 65
  }
 }

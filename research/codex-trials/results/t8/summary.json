@@ -3,62 +3,63 @@
   {
    "cache_write_input_tokens": 0,
    "cached_input_tokens": 0,
-   "input_tokens": 32607,
-   "output_tokens": 87,
-   "reasoning_output_tokens": 0,
-   "total_tokens": 32694
-  },
-  {
-   "cache_write_input_tokens": 0,
-   "cached_input_tokens": 32384,
-   "input_tokens": 32782,
-   "output_tokens": 56,
-   "reasoning_output_tokens": 0,
-   "total_tokens": 32838
+   "input_tokens": 32554,
+   "output_tokens": 143,
+   "reasoning_output_tokens": 9,
+   "total_tokens": 32697
   },
   {
    "cache_write_input_tokens": 0,
    "cached_input_tokens": 32640,
-   "input_tokens": 35411,
-   "output_tokens": 71,
-   "reasoning_output_tokens": 0,
-   "total_tokens": 35482
+   "input_tokens": 33953,
+   "output_tokens": 141,
+   "reasoning_output_tokens": 22,
+   "total_tokens": 34094
   },
   {
    "cache_write_input_tokens": 0,
-   "cached_input_tokens": 35200,
-   "input_tokens": 35584,
-   "output_tokens": 402,
-   "reasoning_output_tokens": 24,
-   "total_tokens": 35986
+   "cached_input_tokens": 34048,
+   "input_tokens": 34300,
+   "output_tokens": 43,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 34343
+  },
+  {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 34304,
+   "input_tokens": 35926,
+   "output_tokens": 66,
+   "reasoning_output_tokens": 10,
+   "total_tokens": 35992
   }
  ],
  "cap_exceeded": false,
- "effort": null,
+ "effort": "high",
  "form_chars": 3569,
  "message_chars": 30501,
- "model": "gpt-6.2-sol",
+ "model": "gpt-6.2-astra",
  "model_calls": 4,
- "secondary_points": null,
- "seconds": 23.38,
+ "primary_points": 6.0,
+ "secondary_points": 0.0,
+ "seconds": 18.91,
  "system_prompt_chars": 30234,
- "thread_id": "01a22613-d71a-7622-baab-898c3b037cc1",
+ "thread_id": "01a22626-41de-7a73-a4d4-f556d4f68e24",
  "timed_out": false,
  "turn_usage": {
   "cache_write_input_tokens": 0,
-  "cached_input_tokens": 100224,
-  "input_tokens": 136384,
-  "output_tokens": 616,
-  "reasoning_output_tokens": 24
+  "cached_input_tokens": 100992,
+  "input_tokens": 136733,
+  "output_tokens": 393,
+  "reasoning_output_tokens": 41
  },
  "windows_after": {
   "credits_used_since_series_start": 0.0,
-  "primary_used_percent": 20.0,
-  "secondary_used_percent": 3.0
+  "primary_used_percent": 29.0,
+  "secondary_used_percent": 4.0
  },
  "windows_before": {
-  "credits_used_since_series_start": null,
-  "primary_used_percent": null,
-  "secondary_used_percent": null
+  "credits_used_since_series_start": 0.0,
+  "primary_used_percent": 23.0,
+  "secondary_used_percent": 4.0
  }
 }

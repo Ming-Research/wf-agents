@@ -1,14 +1,14 @@
 {
  "credits": 0.0,
  "exit": 0,
- "forked_thread": "01a22613-d71a-7622-baab-898c3b037cc1",
- "fraction": 0.999,
- "gap": 0.24,
- "input": 36563,
+ "forked_thread": "01a22626-41de-7a73-a4d4-f556d4f68e24",
+ "fraction": 0.996,
+ "gap": 0.45,
+ "input": 41929,
  "mode": "ping",
  "n": 0,
- "output": 45,
- "previous": 36505,
- "read": 36480,
+ "output": 154,
+ "previous": 41762,
+ "read": 41600,
  "written": 0
 }

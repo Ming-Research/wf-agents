@@ -70,7 +70,8 @@ file; no trial waits.
   `input_tokens` of the session's previous last call (the line of decision a-miss-is-told-from-the-records). The
   fraction is reported with the gap in minutes.
 - `t3.effort_change`: YES if the call with another effort reads at least half, with `cache_write_input_tokens` given.
-- `t3.fork_shares`: YES if the second ask of the same fork reads at least half of its own input.
+- `t3.fork_shares`: YES if a second fork of the same parent reads at least half of its own input.
+- `t3.fork_own_cache`: YES if a `resume` of the thread a fork made reads at least half of the previous call's input.
 - `t3.gap_30`: UNKNOWN unless a gap of 30 minutes or more came by; then YES if that resume read at least half.
 - `t3.ping_cost`: the tokens and credits of one ping (a measurement, no verdict).
 
@@ -109,9 +110,10 @@ group of the program gets SIGTERM (second run: SIGKILL).
 Method: one call for each of: a model name that does not exist; a login that is not valid (a one-off home with a made-up
 `auth.json`); no network (proxy variables to an address that refuses); a message longer than the context window;
 an `--output-schema` that is not strict; a `resume` of an id that does not exist.
-- `t6.<case>`: the exit code, the `error` and `turn.failed` messages and the stderr, recorded; the verdict is YES if
-  the failure is told apart from the other cases by its exit code or by a fixed part of its words, NO if two cases
-  give the same words and exit code.
+- `t6.<case>`: the exit code, the notices (`Reconnecting...`) that come before, the final `turn.failed` message or the
+  `Error:` line of the standard error, and the events in order, recorded; the verdict is YES if the failure is told
+  apart from the other cases by its exit code or by a fixed part of its final words, NO if two cases give the same
+  final words and exit code.
 - `t6.usage_limit`: UNKNOWN unless a session file or stream written during the trials holds a usage-limit report; the
   limit is not reached on purpose.
 
@@ -122,9 +124,10 @@ Method, A the trial directory and B the other one, each logged in by itself to t
   call answers; the cached fraction is reported. The copy is removed and the report says whether B still holds the id.
 - `t7.session_found`: in a one-off home with no login whose `sessions` is a link to A's, `resume <id>` gets an error
   that is not "no rollout found"; YES if the session is found (the error is then about the login).
-- `t7.concurrent_login`: four calls at once in A, two rounds. YES if afterwards `codex login status` still says logged
-  in and no call reports a login error; the `auth.json` is compared by digest before and after (whether it was
-  rewritten), never printed.
+- `t7.concurrent_login`: four calls at once in A, two rounds. NO if afterwards `codex login status` does not say logged
+  in or a call reports a login error. YES if it is clean and `auth.json` was rewritten during the calls (a refresh took
+  place and was safe); UNKNOWN if it is clean but was not rewritten, since a login is at risk only while it is refreshed.
+  `auth.json` is compared by digest before and after and never printed; the age of its `last_refresh` is kept.
 - `t7.window_source`: YES if the session file of every call of this group ends with a `token_count` event that holds
   `used_percent` and `resets_at` of both windows; the credits balance is read from the same event.
 - Not reachable: whether the cache is read after a change to another account, and when a login stops working.
@@ -132,6 +135,8 @@ Method, A the trial directory and B the other one, each logged in by itself to t
 
 ## t8 One real-size round
 
+Model and effort: `gpt-6.2-astra` and `high`, as the owner's everyday directory sets them (t2, t8 and the trials that
+go on in t8's session; the other trials ran on the trial directory's default model).
 Method: the system prompt, the message and the form of return of the largest situation of the engineer's cell I1
 (`wf-agents flow situations`), what the file leaves open filled by fixed sample text kept in `results/inputs/`, run in a
 one-off clone of this repository with the system prompt as `developer_instructions`, the form through
@@ -140,5 +145,7 @@ Cap, set before the run: the run stops further trials on its session if it raise
 by more than 5 points, or took more than 8 minutes.
 - `t8.finished`: YES if the call ended with `turn.completed` and a message that parses against the form.
 - `t8.tokens`: input, cached, written and output tokens, the number of model calls and the seconds (measurements).
-- `t8.quota`: the change of the two windows and of the credits balance over the call (a measurement), and the price of
-  the tokens at the API prices of the pricing page of the day (the page and the date are given).
+- `t8.quota`: the change of the two windows and of the credits balance over the round (a measurement), read as the
+  difference between a minimal call just before and one just after it, since the windows in a call's own session file
+  may not yet hold that call's use; and the price of the tokens at the API prices of the pricing page of the day (the
+  page and the date are given). The cap is not checked, and is said not to be, where a window could not be read.

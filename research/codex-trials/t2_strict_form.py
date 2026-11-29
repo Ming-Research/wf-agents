@@ -14,6 +14,7 @@ import common  # noqa: E402
 import strict  # noqa: E402
 
 GROUP = "t2"
+MODEL_ARGS = ["-m", "gpt-6.2-astra", "-c", 'model_reasoning_effort="high"']
 RUNS = 5
 SITUATION = Path(__file__).resolve().parent / "results" / "inputs" / "i1-situation.md"
 PROMPT = (
@@ -31,7 +32,7 @@ def load_form():
 
 
 def judge(runs, record_verdict=True):
-    say = common.verdict if record_verdict else (lambda g, n, v, e: v)
+    say = common.Says(record_verdict)
     form = load_form()
     accepted = [r for r in runs if not any("invalid_json_schema" in (m or "") or "Invalid schema" in (m or "")
                                           for m in r["error_messages"])]
@@ -50,15 +51,16 @@ def judge(runs, record_verdict=True):
         lengths.append(len(text))
         if not strict.validate(back, form) and r["turn_completed"]:
             good += 1
-    return say(GROUP, "t2.whole", "YES" if runs and good == len(runs) else "NO",
+    say(GROUP, "t2.whole", "YES" if runs and good == len(runs) else "NO",
                "whole and valid after the inverse: %d of %d; message lengths %s" % (good, len(runs), lengths))
+    return say.out
 
 
 def main():
     if "--selfcheck" in sys.argv:
-        wrong = [{"error_messages": [], "usage": {"input_tokens": 1}, "turn_completed": True,
-                  "last_message": '{"outcome": {"outputs": {"code": "x"}}}'}]
-        common.selfcheck("t2_strict_form", lambda r, record_verdict: judge(r, record_verdict), wrong)
+        wrong = [{"error_messages": ["Invalid schema for response_format 'codex_output_schema'"], "usage": None,
+                  "turn_completed": False, "last_message": '{"outcome": {"outputs": {"code": "x"}}}'}]
+        common.selfcheck("t2_strict_form", lambda r, record_verdict: judge(r, record_verdict), [wrong])
         return
     base = common.empty_dir(sys.argv[1])
     home = common.home()
@@ -70,8 +72,8 @@ def main():
     for i in range(RUNS):
         runs.append(common.run(
             GROUP, "run%d" % i,
-            ["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-C", str(work),
-             "--output-schema", str(schema_file), PROMPT], home_dir=home, timeout=600))
+            ["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-C", str(work)] + MODEL_ARGS
+            + ["--output-schema", str(schema_file), PROMPT], home_dir=home, timeout=600))
     judge(runs)
 
 

@@ -43,7 +43,7 @@
  ],
  "exit": 0,
  "group": "t6",
- "label": "too_long",
+ "label": "large_input",
  "last_message": "OK",
  "new_rollout_files": 1,
  "pid": 67108,

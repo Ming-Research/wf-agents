@@ -1,34 +1,46 @@
 {
+ "t3.fork_own_cache": {
+  "evidence": "a resume of the fork's own thread: the first model call read 0.998 of the previous input of 41928 tokens (41856 read, 0 written); gap 0.16 minutes",
+  "verdict": "YES"
+ },
  "t3.fork_shares": {
-  "evidence": "second ask of the fork read 0 of its 36562 input tokens; the first fork's input was 36562 and the program reports 0 tokens written to the cache",
+  "evidence": "a second fork of the same parent read 0 of its 41928 input tokens; the first fork's input was 41928 and the program reports 0 tokens written to the cache",
   "verdict": "NO"
  },
  "t3.gap_30": {
-  "evidence": "no gap of 30 minutes or more came by (this one: 4.38 minutes)",
+  "evidence": "no gap of 30 minutes or more came by (this one: 2.82 minutes)",
   "verdict": "UNKNOWN"
  },
  "t3.ping_cost": {
-  "evidence": "a measurement, no verdict: 36563 tokens in, 36480 read, 45 out, credits used so far 0.0",
+  "evidence": "a measurement, no verdict: 41929 tokens in, 41600 read, 154 out, credits used so far 0.0",
   "verdict": "UNKNOWN"
  },
  "t3.reads_effort_0": {
-  "evidence": "the first model call read 0.994 of the previous input of 36453 tokens (36224 read, 0 written); gap 0.02 minutes",
+  "evidence": "the first model call read 0.994 of the previous input of 41601 tokens (41344 read, 0 written); gap 0.03 minutes",
   "verdict": "YES"
  },
  "t3.reads_fork_0": {
-  "evidence": "the first model call read 0.0 of the previous input of 36505 tokens (0 read, 0 written); gap 0.02 minutes",
+  "evidence": "the first model call read 0.0 of the previous input of 41762 tokens (0 read, 0 written); gap 0.02 minutes",
   "verdict": "NO"
  },
  "t3.reads_gap_0": {
-  "evidence": "the first model call read 0.998 of the previous input of 36563 tokens (36480 read, 0 written); gap 4.38 minutes",
+  "evidence": "the first model call read 0.998 of the previous input of 41929 tokens (41856 read, 0 written); gap 0.02 minutes",
+  "verdict": "YES"
+ },
+ "t3.reads_gap_1": {
+  "evidence": "the first model call read 0.994 of the previous input of 42090 tokens (41856 read, 0 written); gap 2.82 minutes",
   "verdict": "YES"
  },
  "t3.reads_ping_0": {
-  "evidence": "the first model call read 0.999 of the previous input of 36505 tokens (36480 read, 0 written); gap 0.24 minutes",
+  "evidence": "the first model call read 0.996 of the previous input of 41762 tokens (41600 read, 0 written); gap 0.45 minutes",
   "verdict": "YES"
  },
  "t3.reads_resume_0": {
-  "evidence": "the first model call read 0.994 of the previous input of 36426 tokens (36224 read, 0 written); gap 1.05 minutes",
+  "evidence": "the first model call read 0.0 of the previous input of 35926 tokens (0 read, 0 written); gap 6.32 minutes",
+  "verdict": "NO"
+ },
+ "t3.resume_without_system_prompt": {
+  "evidence": "a resume that does not give `developer_instructions` again: the first model call read 0.997 of the previous input of 71363 tokens (71168 read, 0 written); gap 2.54 minutes; developer messages in the session file 16 before, 16 after",
   "verdict": "YES"
  }
 }

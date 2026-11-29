@@ -16,19 +16,19 @@
   "verdict": "NO"
  },
  "t5.resume_after_KILL": {
-  "evidence": "resume exit 0, message '`sleep 4711`\\n\\nDONE', cached fraction 1.009",
-  "verdict": "YES"
- },
- "t5.resume_after_TERM": {
   "evidence": "resume exit 0, message '`sleep 4711`\\n\\nDONE', cached fraction 0.995",
   "verdict": "YES"
  },
+ "t5.resume_after_TERM": {
+  "evidence": "resume exit 0, message '`sleep 4711`\\n\\nDONE', cached fraction 0.989",
+  "verdict": "YES"
+ },
  "t5.spend_readable_KILL": {
-  "evidence": "token_count events 1, last total {'input_tokens': 17628, 'cached_input_tokens': 16768, 'cache_write_input_tokens': 0, 'output_tokens': 53, 'reasoning_output_tokens': 0, 'total_tokens': 17681}",
+  "evidence": "token_count events 1, last total {'input_tokens': 17630, 'cached_input_tokens': 13952, 'cache_write_input_tokens': 0, 'output_tokens': 53, 'reasoning_output_tokens': 0, 'total_tokens': 17683}",
   "verdict": "YES"
  },
  "t5.spend_readable_TERM": {
-  "evidence": "token_count events 1, last total {'input_tokens': 17628, 'cached_input_tokens': 13952, 'cache_write_input_tokens': 0, 'output_tokens': 53, 'reasoning_output_tokens': 0, 'total_tokens': 17681}",
+  "evidence": "token_count events 1, last total {'input_tokens': 17630, 'cached_input_tokens': 16768, 'cache_write_input_tokens': 0, 'output_tokens': 53, 'reasoning_output_tokens': 0, 'total_tokens': 17683}",
   "verdict": "YES"
  },
  "t5.subagent_counted": {

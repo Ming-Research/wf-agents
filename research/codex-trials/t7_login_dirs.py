@@ -27,9 +27,9 @@ LOGIN_WORDS = ("401", "refresh", "log in", "login", "token", "unauthorized", "si
 
 
 def judge(facts, record_verdict=True):
-    say = common.verdict if record_verdict else (lambda g, n, v, e: v)
+    say = common.Says(record_verdict)
     cross = facts["cross"]
-    last = say(GROUP, "t7.sessions_cross", "YES" if cross["exit"] == 0 and cross["message"] else "NO",
+    say(GROUP, "t7.sessions_cross", "YES" if cross["exit"] == 0 and cross["message"] else "NO",
                "exit %s, message %r, cached fraction %s; the id is %s in the other directory afterwards" % (
                    cross["exit"], cross["message"], cross["fraction"], "still found" if cross["residue"] else "not found"))
     link = facts["link"]
@@ -39,12 +39,16 @@ def judge(facts, record_verdict=True):
         "through a link to A's sessions: %r; with no link: %r" % (link["text"][:160], facts["control"]["text"][:160]))
     c = facts["concurrent"]
     bad = [t for t in c["error_texts"] if any(w in t.lower() for w in LOGIN_WORDS)]
-    say(GROUP, "t7.concurrent_login", "YES" if c["status_ok"] and not bad and c["exits"] == [0] * len(c["exits"]) else "NO",
-        "%d calls, exits %s; login status after: %r; login errors %s; auth.json digest %s" % (
-            len(c["exits"]), c["exits"], c["status"], bad[:2], "changed" if c["changed"] else "unchanged"))
+    clean = c["status_ok"] and not bad and c["exits"] == [0] * len(c["exits"])
+    # a login is only at risk while it is refreshed; without a refresh in the calls the answer is not known
+    say(GROUP, "t7.concurrent_login", "NO" if not clean else ("YES" if c["changed"] else "UNKNOWN"),
+        "%d calls, exits %s; login status after: %r; login errors %s; auth.json %s (the login was last refreshed %s hours "
+        "before the calls)" % (len(c["exits"]), c["exits"], c["status"], bad[:2],
+                               "was rewritten, so a refresh took place" if c["changed"] else "was not rewritten: no refresh took place",
+                               c.get("refresh_age_hours")))
     say(GROUP, "t7.window_source", "YES" if c["windows_read"] and all(c["windows_read"]) else "NO",
         "both windows' used_percent and resets_at in the session file of each call: %s" % c["windows_read"])
-    return last
+    return say.out
 
 
 def window_read(record):
@@ -58,7 +62,7 @@ def main():
                  "link": {"text": "no rollout found"}, "control": {"text": "no rollout found"},
                  "concurrent": {"error_texts": ["401 Unauthorized"], "status_ok": False, "exits": [1, 0],
                                 "status": "Not logged in", "changed": True, "windows_read": [False]}}
-        common.selfcheck("t7_login_dirs", lambda f, record_verdict: judge(f, record_verdict), wrong)
+        common.selfcheck("t7_login_dirs", lambda f, record_verdict: judge(f, record_verdict), [wrong])
         return
     base = common.empty_dir(sys.argv[1])
     home_a = common.home()
@@ -68,7 +72,10 @@ def main():
     system, _, form = t8_real_round.parts()
     schema = base / "strict-form.json"
     schema.write_text(json.dumps(strict.to_strict(form)))
-    model = json.loads((common.RESULTS / "t8" / "summary.json").read_text())["model"]
+    summary = json.loads((common.RESULTS / "t8" / "summary.json").read_text())
+    model = summary["model"]
+    # the session's own model and effort, so that only the directory differs
+    effort = ["-c", 'model_reasoning_effort="%s"' % summary["effort"]] if summary.get("effort") else []
     same = ["--json", "--skip-git-repo-check", "-c", 'sandbox_mode="read-only"', "-c",
             "developer_instructions=" + json.dumps(system), "-c", "project_doc_max_bytes=0", "--output-schema", str(schema)]
     previous = common.last_input({"session": common.session_facts(home_a, thread)})
@@ -80,13 +87,20 @@ def main():
     shutil.copy2(source, target)
     try:
         record = common.run(GROUP, "cross-resume", ["exec", "resume", "--ephemeral", "--ignore-user-config", "-m", model]
-                            + same + [thread, "Reply with the single word OK."], home_dir=home_b, cwd=clone, timeout=300)
+                            + effort + same + [thread, "Reply with the single word OK."], home_dir=home_b, cwd=clone, timeout=300)
     finally:
         if target.exists():
             target.unlink()
     residue = subprocess.run(["grep", "-rlF", thread, str(home_b)], capture_output=True, text=True).stdout.split()
     cross = {"exit": record["exit"], "message": record["last_message"], "fraction": common.cached_fraction(record, previous),
              "residue": [Path(p).name for p in residue]}
+
+    if "--only-cross" in sys.argv:
+        facts = json.loads((common.RESULTS / GROUP / "facts.json").read_text())
+        facts["cross"] = cross
+        common.save(GROUP, "facts", facts)
+        judge(facts)
+        return
 
     # found through a link, in a home with no login, against the same home with no link
     linked = base / "linked-home"
@@ -102,6 +116,7 @@ def main():
 
     # four calls at once in A, two rounds
     digest_before = common.digest_of(home_a / "auth.json")
+    age_before = common.refresh_age_hours(home_a)
     records, lock = [], threading.Lock()
 
     def one(round_no, i):
@@ -124,7 +139,7 @@ def main():
                   "error_texts": [" ".join(r["error_messages"] + [r["stderr"]]) for r in records if r["exit"] != 0],
                   "status": (status.stdout + status.stderr).strip()[:80], "status_ok": status.returncode == 0,
                   "changed": common.digest_of(home_a / "auth.json") != digest_before,
-                  "windows_read": [window_read(r) for r in records]}
+                  "windows_read": [window_read(r) for r in records], "refresh_age_hours": age_before}
     facts = {"cross": cross, "link": texts["link"], "control": texts["control"], "concurrent": concurrent}
     common.save(GROUP, "facts", facts)
     judge(facts)

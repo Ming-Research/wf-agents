@@ -9,14 +9,20 @@
   "<TMP>/run/conc-0-3",
   "Reply with the single word OK."
  ],
- "at": "2026-11-29T06:58:42Z",
+ "at": "2026-11-29T07:22:22Z",
  "codex": "codex-cli 0.172.0",
  "env_dropped": [],
  "env_set": [],
  "error_messages": [],
+ "event_order": [
+  "thread.started",
+  "turn.started",
+  "item.completed",
+  "turn.completed"
+ ],
  "events": [
   {
-   "thread_id": "01a22619-3e0f-7ac3-a89c-e325ddc07492",
+   "thread_id": "01a2262e-e7e8-72e1-8619-01433460de20",
    "type": "thread.started"
   },
   {
@@ -42,16 +48,18 @@
   }
  ],
  "exit": 0,
+ "final_failure": null,
  "group": "t7",
  "label": "concurrent-0-3",
  "last_message": "OK",
  "new_rollout_files": 4,
- "pid": 77044,
- "seconds": 4.54,
+ "notices": [],
+ "pid": 91733,
+ "seconds": 5.03,
  "session": {
   "calls": [
    {
-    "at": "2026-11-29T06:58:41.627Z",
+    "at": "2026-11-29T07:22:21.437Z",
     "usage": {
      "cache_write_input_tokens": 0,
      "cached_input_tokens": 13952,
@@ -62,14 +70,15 @@
     }
    }
   ],
+  "context_window": 475000,
   "credits_used_since_series_start": 0.0,
   "effort": null,
-  "first_call_at": "2026-11-29T06:58:41.627Z",
-  "last_call_at": "2026-11-29T06:58:41.627Z",
+  "first_call_at": "2026-11-29T07:22:21.437Z",
+  "last_call_at": "2026-11-29T07:22:21.437Z",
   "model": "gpt-6.2-sol",
   "new_calls": [
    {
-    "at": "2026-11-29T06:58:41.627Z",
+    "at": "2026-11-29T07:22:21.437Z",
     "usage": {
      "cache_write_input_tokens": 0,
      "cached_input_tokens": 13952,
@@ -80,14 +89,14 @@
     }
    }
   ],
-  "primary_used_percent": 21.0,
+  "primary_used_percent": 56.0,
   "primary_window_minutes": 300,
-  "secondary_used_percent": 3.0,
+  "secondary_used_percent": 9.0,
   "secondary_window_minutes": 10080,
   "token_counts": 1,
   "token_counts_all": [
    {
-    "at": "2026-11-29T06:58:41.628Z",
+    "at": "2026-11-29T07:22:21.439Z",
     "last": {
      "cache_write_input_tokens": 0,
      "cached_input_tokens": 13952,
@@ -117,7 +126,7 @@
  },
  "stderr": "Reading additional input from stdin...\n",
  "stdout_not_json": [],
- "thread_id": "01a22619-3e0f-7ac3-a89c-e325ddc07492",
+ "thread_id": "01a2262e-e7e8-72e1-8619-01433460de20",
  "timed_out": false,
  "turn_completed": true,
  "usage": {

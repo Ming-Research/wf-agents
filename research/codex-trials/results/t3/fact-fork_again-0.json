@@ -1,16 +1,16 @@
 {
  "credits": 0.0,
  "exit": 0,
- "first_fork_input": 36562,
+ "first_fork_input": 41928,
  "first_fork_written": 0,
- "forked_thread": "01a22616-9750-77f0-a727-3d5255d26c7f",
+ "forked_thread": "01a2262c-b3c2-72f2-8461-8a670b2fe087",
  "fraction": 0.0,
- "gap": 0.13,
- "input": 36562,
+ "gap": 0.17,
+ "input": 41928,
  "mode": "fork_again",
  "n": 0,
- "output": 85,
- "previous": 36505,
+ "output": 195,
+ "previous": 41762,
  "read": 0,
  "written": 0
 }

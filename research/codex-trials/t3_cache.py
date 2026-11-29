@@ -18,46 +18,61 @@ import strict  # noqa: E402
 import t8_real_round  # noqa: E402
 
 GROUP = "t3"
-MODES = ("resume", "effort", "fork", "fork_again", "ping", "gap")
+MODES = ("resume", "effort", "fork", "fork_again", "fork_resume", "ping", "gap", "resume_bare", "gap_bare")
 ASK = {
     "resume": "Reply with the single word OK.",
     "effort": "Reply with the single word OK.",
     "fork": "In one sentence, what was the task you were given?",
     "fork_again": "In one sentence, what was the task you were given?",
+    "fork_resume": "Reply with the single word OK.",
     "ping": "Reply with the single word OK. Do not use any tool.",
+    "resume_bare": "Reply with the single word OK.",
+    "gap_bare": "Reply with the single word OK.",
     "gap": "Reply with the single word OK.",
 }
 STATE = Path(tempfile.gettempdir()) / "codex-trials-t8-state.json"
 
 
 def judge(fact, record_verdict=True):
-    say = common.verdict if record_verdict else (lambda g, n, v, e: v)
+    say = common.Says(record_verdict)
     fraction = fact["fraction"]
     line = "the first model call read %s of the previous input of %s tokens (%s read, %s written); gap %s minutes" % (
         fraction, fact["previous"], fact["read"], fact["written"], fact["gap"])
     mode = fact["mode"]
     if mode == "fork_again":
         enough = fact["read"] is not None and fact["read"] >= 0.5 * fact["first_fork_input"]
-        return say(GROUP, "t3.fork_shares", "YES" if enough else "NO",
-                   "second ask of the fork read %s of its %s input tokens; the first fork's input was %s and the program "
-                   "reports %s tokens written to the cache" % (
-                       fact["read"], fact["input"], fact["first_fork_input"], fact["first_fork_written"]))
-    if mode == "gap":
+        say(GROUP, "t3.fork_shares", "YES" if enough else "NO",
+            "a second fork of the same parent read %s of its %s input tokens; the first fork's input was %s and the "
+            "program reports %s tokens written to the cache" % (
+                fact["read"], fact["input"], fact["first_fork_input"], fact["first_fork_written"]))
+        return say.out
+    if mode == "fork_resume":
+        say(GROUP, "t3.fork_own_cache", "YES" if fraction is not None and fraction >= 0.5 else "NO",
+            "a resume of the fork's own thread: " + line)
+        return say.out
+    if mode in ("gap", "gap_bare"):
         if fact["gap"] is None or fact["gap"] < 30:
             say(GROUP, "t3.gap_30", "UNKNOWN", "no gap of 30 minutes or more came by (this one: %s minutes)" % fact["gap"])
         else:
             say(GROUP, "t3.gap_30", "YES" if fraction is not None and fraction >= 0.5 else "NO", line)
+    if mode == "resume_bare":
+        say(GROUP, "t3.resume_without_system_prompt", "YES" if fraction is not None and fraction >= 0.5 else "NO",
+            "a resume that does not give `developer_instructions` again: " + line + "; developer messages in the session "
+            "file %s before, %s after" % (fact.get("developer_messages_before"), fact.get("developer_messages_after")))
+        return say.out
     if mode == "ping":
         say(GROUP, "t3.ping_cost", "UNKNOWN", "a measurement, no verdict: %s tokens in, %s read, %s out, credits used so far %s" % (
             fact["input"], fact["read"], fact["output"], fact["credits"]))
-    return say(GROUP, "t3.reads_%s_%s" % (mode, fact["n"]), "YES" if fraction is not None and fraction >= 0.5 else "NO", line)
+    say(GROUP, "t3.reads_%s_%s" % (mode, fact["n"]), "YES" if fraction is not None and fraction >= 0.5 else "NO", line)
+    return say.out
 
 
 def main():
     if "--selfcheck" in sys.argv:
-        wrong = {"mode": "resume", "n": 0, "fraction": 0.05, "previous": 100000, "read": 5000, "written": 95000,
-                 "gap": 1, "input": 100000, "output": 5, "credits": 0}
-        common.selfcheck("t3_cache", lambda f, record_verdict: judge(f, record_verdict), wrong)
+        base = {"n": 0, "fraction": 0.05, "previous": 100000, "read": 5000, "written": 95000, "gap": 40, "input": 100000,
+                "output": 5, "credits": 0, "first_fork_input": 100000, "first_fork_written": 0}
+        wrong = [dict(base, mode=m) for m in MODES]
+        common.selfcheck("t3_cache", lambda f, record_verdict: judge(f, record_verdict), wrong, allow=("t3.ping_cost",))
         return
     if "--rejudge" in sys.argv:
         # the fact of a call already made, judged again after its criterion was corrected (see report.md)
@@ -74,6 +89,8 @@ def main():
     state = json.loads(STATE.read_text())
     thread = state["thread_id"]
     clone = state["clone"]
+    if mode == "fork_resume":
+        thread = json.loads((common.RESULTS / GROUP / "fact-fork-0.json").read_text())["forked_thread"]
     before = common.session_facts(home, thread)
     previous = common.last_input({"session": before})
     gap = common.gap_minutes(home, thread)
@@ -82,9 +99,11 @@ def main():
     schema = base / "strict-form.json"
     schema.write_text(json.dumps(strict.to_strict(form)))
     # the same settings as the round of t8 made the session with, so that only what the trial changes differs
-    args = ["exec", "resume" if mode != "fork" and mode != "fork_again" else "fork", "--json", "--skip-git-repo-check",
-            "-c", 'sandbox_mode="read-only"', "-c", "developer_instructions=" + json.dumps(system),
-            "-c", "project_doc_max_bytes=0", "--output-schema", str(schema)]
+    args = ["exec", "fork" if mode in ("fork", "fork_again") else "resume", "--json", "--skip-git-repo-check",
+            "-c", 'sandbox_mode="read-only"']
+    if mode not in ("resume_bare", "gap_bare"):  # these do not give the system prompt again
+        args += ["-c", "developer_instructions=" + json.dumps(system)]
+    args += ["-c", "project_doc_max_bytes=0", "--output-schema", str(schema)]
     if mode == "effort":
         args += ["-c", 'model_reasoning_effort="low"']
     args += [thread, ASK[mode]]
@@ -94,7 +113,9 @@ def main():
             "read": call.get("cached_input_tokens"), "written": call.get("cache_write_input_tokens"),
             "input": call.get("input_tokens"), "output": call.get("output_tokens"),
             "credits": (record.get("session") or {}).get("credits_used_since_series_start"),
-            "forked_thread": record["thread_id"], "exit": record["exit"]}
+            "forked_thread": record["thread_id"], "exit": record["exit"],
+            "developer_messages_before": (before or {}).get("developer_messages"),
+            "developer_messages_after": (record.get("session") or {}).get("developer_messages")}
     if mode == "fork_again":
         first = json.loads(sorted((common.RESULTS / GROUP).glob("fork-*.json"))[0].read_text())["session"]
         usage = (first["new_calls"] or first["calls"])[0]["usage"]

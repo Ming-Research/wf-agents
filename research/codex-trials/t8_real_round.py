@@ -7,9 +7,7 @@ The system prompt, the message and the form are in results/inputs/i1-situation.m
 situations`); what the file leaves open as `{name}` is filled with the fixed texts of FILL.
 """
 
-import glob
 import json
-import os
 import re
 import subprocess
 import sys
@@ -21,6 +19,7 @@ import common  # noqa: E402
 import strict  # noqa: E402
 
 GROUP = "t8"
+MODEL_ARGS = ["-m", "gpt-6.2-astra", "-c", 'model_reasoning_effort="high"']
 SITUATION = Path(__file__).resolve().parent / "results" / "inputs" / "i1-situation.md"
 SAMPLE = ("The change adds a retry with backoff to the job queue's worker. The worker now waits twice as long after each "
           "failed attempt, up to a bound, and gives the job back to the queue after the last one. The plan asks for a test "
@@ -45,20 +44,8 @@ def parts():
     return fill(system), fill(message), form
 
 
-def windows(home_dir):
-    """The windows and the credits spent since the series began, from the newest session file's last token_count."""
-    files = glob.glob(str(Path(home_dir) / "sessions" / "**" / "rollout-*.jsonl"), recursive=True)
-    for path in sorted(files, key=os.path.getmtime, reverse=True):
-        thread = re.search(r"-([0-9a-f-]{36})\.jsonl$", path).group(1)
-        facts = common.session_facts(home_dir, thread) or {}
-        if facts.get("primary_used_percent") is not None:
-            return {k: facts.get(k) for k in ("primary_used_percent", "secondary_used_percent",
-                                              "credits_used_since_series_start")}
-    return None
-
-
 def judge(facts, record_verdict=True):
-    say = common.verdict if record_verdict else (lambda g, n, v, e: v)
+    say = common.Says(record_verdict)
     form = parts()[2] if "form" not in facts else facts["form"]
     ok = False
     try:
@@ -66,16 +53,17 @@ def judge(facts, record_verdict=True):
         ok = not strict.validate(strict.from_strict(value, form), form)
     except (TypeError, ValueError):
         pass
-    return say(GROUP, "t8.finished", "YES" if facts["turn_completed"] and ok else "NO",
+    say(GROUP, "t8.finished", "YES" if facts["turn_completed"] and ok else "NO",
                "turn.completed %s, exit %s, %s s, message parses against the form %s" % (
                    facts["turn_completed"], facts["exit"], facts["seconds"], ok))
+    return say.out
 
 
 def main():
     if "--selfcheck" in sys.argv:
         common.selfcheck("t8_real_round", lambda f, record_verdict: judge(f, record_verdict),
-                         {"turn_completed": False, "exit": -9, "seconds": 480, "message": None,
-                          "form": {"type": "object"}})
+                         [{"turn_completed": False, "exit": -9, "seconds": 480, "message": None,
+                           "form": {"type": "object"}}])
         return
     base = common.empty_dir(sys.argv[1])
     home = common.home()
@@ -92,13 +80,25 @@ def main():
     subprocess.run(["git", "init", "-q", "-b", "main", str(clone)], check=True)
     common.git(clone, "add", "-A")
     common.git(clone, "-c", "user.name=trial", "-c", "user.email=trial@example.invalid", "commit", "-q", "-m", "one-off")
-    before = windows(home)
+    # The windows read in a call's session file may not yet hold that call's own use, so the round's share is the
+    # difference between two minimal calls, one just before the round and one just after it.
+    probe = base / "probe"
+    probe.mkdir()
+
+    def reading(label):
+        call = common.run(GROUP, label, ["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-C", str(probe),
+                                         common.one_word_prompt()], home_dir=home, timeout=180)
+        s = call.get("session") or {}
+        return {k: s.get(k) for k in ("primary_used_percent", "secondary_used_percent", "credits_used_since_series_start")}
+
+    before = reading("probe-before")
     record = common.run(
         GROUP, "round",
-        ["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-C", str(clone), "--output-schema", str(schema),
-         "-c", "developer_instructions=" + json.dumps(system), "-c", "project_doc_max_bytes=0", "-"],
+        ["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-C", str(clone)] + MODEL_ARGS
+        + ["--output-schema", str(schema), "-c", "developer_instructions=" + json.dumps(system),
+           "-c", "project_doc_max_bytes=0", "-"],
         stdin_text=message, home_dir=home, timeout=LIMIT_SECONDS)
-    after = windows(home)
+    after = reading("probe-after")
     facts = {"turn_completed": record["turn_completed"], "exit": record["exit"], "seconds": record["seconds"],
              "message": record["last_message"] if not record["timed_out"] else None, "form": form}
     session = record.get("session") or {}
@@ -110,17 +110,22 @@ def main():
         "system_prompt_chars": len(system), "message_chars": len(message), "form_chars": len(json.dumps(form)),
         "timed_out": record["timed_out"],
     }
-    points = None
-    if before and after and before.get("secondary_used_percent") is not None and after.get("secondary_used_percent") is not None:
-        points = round(after["secondary_used_percent"] - before["secondary_used_percent"], 2)
-    summary["secondary_points"] = points
-    summary["cap_exceeded"] = bool(record["timed_out"] or (points is not None and points > LIMIT_POINTS))
+    def points(key):
+        if before.get(key) is None or after.get(key) is None:
+            return None
+        return round(after[key] - before[key], 2)
+
+    summary["primary_points"], summary["secondary_points"] = points("primary_used_percent"), points("secondary_used_percent")
+    # None when the windows could not be read before or after: the cap was then not checked
+    summary["cap_exceeded"] = True if record["timed_out"] else (
+        None if summary["secondary_points"] is None else summary["secondary_points"] > LIMIT_POINTS)
     common.save(GROUP, "summary", summary)
     (Path(tempfile.gettempdir()) / "codex-trials-t8-state.json").write_text(
         json.dumps({"thread_id": record["thread_id"], "clone": str(clone)}))
     judge(facts)
     print("t8.tokens", json.dumps(summary["turn_usage"]), "model calls", summary["model_calls"], "seconds", summary["seconds"])
-    print("t8.quota windows", before, "->", after, "cap exceeded", summary["cap_exceeded"])
+    print("t8.quota windows", before, "->", after, "points", summary["primary_points"], summary["secondary_points"],
+          "cap exceeded", summary["cap_exceeded"])
 
 
 if __name__ == "__main__":

@@ -72,14 +72,19 @@ def scrub(value):
         value = re.sub(r"/home/[A-Za-z0-9_.-]+", "<HOME>", value)
         value = re.sub(r"eyJ[A-Za-z0-9_\-.]+", "<JWT>", value)
         value = re.sub(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+", "<EMAIL>", value)
-        if len(value) > TRUNCATE:
-            value = value[:TRUNCATE] + "...[cut, %d characters in all]" % len(value)
         return value
     if isinstance(value, list):
         return [scrub(v) for v in value]
     if isinstance(value, dict):
-        return {scrub(k): scrub(v) for k, v in value.items()}
+        return {scrub(k): _cut(scrub(v)) if k == "aggregated_output" else scrub(v) for k, v in value.items()}
     return value
+
+
+def _cut(text):
+    """The output of a command is cut; what the model wrote and what the program reported are kept whole."""
+    if isinstance(text, str) and len(text) > TRUNCATE:
+        return text[:TRUNCATE] + "...[cut, %d characters in all]" % len(text)
+    return text
 
 
 def now_iso():
@@ -162,16 +167,21 @@ def session_facts(home_dir, thread_id):
     if path is None:
         return None
     events = read_events(path)
-    calls, counts, model, effort = [], [], None, None
+    calls, counts, model, effort, developer = [], [], None, None, 0
     for e in events:
         payload = e.get("payload") or {}
+        if e.get("type") == "response_item" and payload.get("type") == "message" and payload.get("role") == "developer":
+            developer += 1
         if e.get("type") == "token_usage_record":
             calls.append({"at": e.get("timestamp"), "usage": payload.get("usage")})
         if e.get("type") == "turn_context":
             model, effort = payload.get("model"), payload.get("effort")
         if e.get("type") == "event_msg" and payload.get("type") == "token_count" and payload.get("info"):
             counts.append({"at": e.get("timestamp"), "info": payload["info"], "rate": payload.get("rate_limits")})
-    facts = {"calls": calls, "model": model, "effort": effort, "token_counts": len(counts)}
+    facts = {"calls": calls, "model": model, "effort": effort, "token_counts": len(counts),
+             "developer_messages": developer}
+    if counts:
+        facts["context_window"] = counts[-1]["info"].get("model_context_window")
     if counts:
         last = counts[-1]
         facts["total"] = last["info"].get("total_token_usage")
@@ -285,6 +295,11 @@ def run(group, label, args, stdin_text=None, cwd=None, home_dir=None, env_set=No
         "turn_completed": bool(completed), "usage": completed[-1].get("usage") if completed else None,
         "error_messages": [e.get("message") or (e.get("error") or {}).get("message")
                            for e in events if e.get("type") in ("error", "turn.failed")],
+        "event_order": [e.get("type") for e in events],
+        "final_failure": next((((e.get("error") or {}).get("message") or e.get("message"))
+                               for e in reversed(events) if e.get("type") == "turn.failed"), None),
+        "notices": [e.get("message") for e in events if e.get("type") == "error"
+                    and str(e.get("message")).startswith("Reconnecting")],
         "last_message": messages[-1] if messages else None,
         "stdout_not_json": bad, "stderr": "".join(errs),
         "events": events,
@@ -332,6 +347,20 @@ def first_new_call(record):
 # ---------------------------------------------------------------- verdicts
 
 
+class Says:
+    """Collects the verdicts a judging function gives; writes them to results/ only when `record` is true."""
+
+    def __init__(self, record=True):
+        self.record = record
+        self.out = {}
+
+    def __call__(self, group, name, value, evidence):
+        self.out[name] = value
+        if self.record:
+            verdict(group, name, value, evidence)
+        return value
+
+
 def verdict(group, name, value, evidence):
     assert value in ("YES", "NO", "UNKNOWN"), value
     print("%-34s %-8s %s" % (name, value, evidence))
@@ -346,17 +375,52 @@ def verdict(group, name, value, evidence):
     return value
 
 
-def selfcheck(script, judge, wrong_record, expect="NO"):
-    """Judge a deliberately wrong record: the judging must say NO. The record and the output are kept."""
-    got = judge(wrong_record, record_verdict=False)
-    ok = got == expect
-    out = {"script": script, "wrong_record": wrong_record, "judged": got, "expected": expect, "ok": ok}
+def selfcheck(script, judge, wrongs, allow=()):
+    """Judge deliberately wrong inputs, a list of them: every verdict the judging gives, but those named in `allow`, must be NO. The
+    records and the verdicts are kept."""
+    got = {}
+    for wrong in wrongs:
+        got.update(judge(wrong, record_verdict=False))
+    bad = {n: v for n, v in got.items() if v != "NO" and n not in allow}
+    out = {"script": script, "wrong_records": wrongs, "judged": got, "allowed_not_no": sorted(allow), "ok": not bad}
     folder = RESULTS / "selfcheck"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / (script + ".json")).write_text(json.dumps(scrub(out), indent=1, sort_keys=True) + "\n")
-    print("selfcheck %s: judged %s, expected %s" % (script, got, expect))
-    if not ok:
+    print("selfcheck %s: %d verdicts judged %s" % (script, len(got), "NO" if not bad else "NOT ALL NO: %s" % bad))
+    if bad:
         sys.exit(1)
+
+
+def descendants(pid):
+    """The pids of the processes below `pid`, with their commands."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    children = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3:
+            children.setdefault(int(parts[1]), []).append((int(parts[0]), parts[2]))
+    found, stack = [], [pid]
+    while stack:
+        for child, command in children.get(stack.pop(), []):
+            found.append((child, command))
+            stack.append(child)
+    return found
+
+
+def alive_with(pid, word):
+    out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return word in out
+
+
+def refresh_age_hours(home_dir):
+    """Hours since the login in `home_dir` was last refreshed, from the timestamp the program keeps in its login file;
+    nothing else of the file is read."""
+    try:
+        stamp = json.loads((Path(home_dir) / "auth.json").read_text()).get("last_refresh")
+        when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        return round((datetime.datetime.now(datetime.timezone.utc) - when).total_seconds() / 3600, 2)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
 
 
 def one_word_prompt():

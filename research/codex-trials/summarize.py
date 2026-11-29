@@ -95,7 +95,8 @@ def main():
         s = load(summary)
         print("\n## t8 the real-size round\n")
         for key in ("model", "effort", "turn_usage", "model_calls", "calls", "seconds", "system_prompt_chars",
-                    "message_chars", "form_chars", "secondary_points", "windows_after", "cap_exceeded"):
+                    "message_chars", "form_chars", "windows_before", "windows_after", "primary_points", "secondary_points",
+                    "cap_exceeded"):
             print("- %s: %s" % (key, s.get(key)))
 
 

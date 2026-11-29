@@ -1,35 +1,42 @@
 {
- "expected": "NO",
- "judged": "NO",
+ "allowed_not_no": [],
+ "judged": {
+  "t7.concurrent_login": "NO",
+  "t7.session_found": "NO",
+  "t7.sessions_cross": "NO",
+  "t7.window_source": "NO"
+ },
  "ok": true,
  "script": "t7_login_dirs",
- "wrong_record": {
-  "concurrent": {
-   "changed": true,
-   "error_texts": [
-    "401 Unauthorized"
-   ],
-   "exits": [
-    1,
-    0
-   ],
-   "status": "Not logged in",
-   "status_ok": false,
-   "windows_read": [
-    false
-   ]
-  },
-  "control": {
-   "text": "no rollout found"
-  },
-  "cross": {
-   "exit": 1,
-   "fraction": null,
-   "message": null,
-   "residue": true
-  },
-  "link": {
-   "text": "no rollout found"
+ "wrong_records": [
+  {
+   "concurrent": {
+    "changed": true,
+    "error_texts": [
+     "401 Unauthorized"
+    ],
+    "exits": [
+     1,
+     0
+    ],
+    "status": "Not logged in",
+    "status_ok": false,
+    "windows_read": [
+     false
+    ]
+   },
+   "control": {
+    "text": "no rollout found"
+   },
+   "cross": {
+    "exit": 1,
+    "fraction": null,
+    "message": null,
+    "residue": true
+   },
+   "link": {
+    "text": "no rollout found"
+   }
   }
- }
+ ]
 }

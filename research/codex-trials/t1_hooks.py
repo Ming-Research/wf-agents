@@ -62,11 +62,11 @@ def token_sum(entries, key):
 
 
 def judge(facts, record_verdict=True):
-    say = common.verdict if record_verdict else (lambda g, n, v, e: v)
+    say = common.Says(record_verdict)
     events = facts["events"]
     names = [e.get("hook_event_name") for e in events]
     tool_events = [e for e in events if e.get("hook_event_name") in ("PreToolUse", "PostToolUse") and e.get("tool_name")]
-    registered = say(GROUP, "t1.registered", "YES" if len(tool_events) >= 2 else "NO",
+    say(GROUP, "t1.registered", "YES" if len(tool_events) >= 2 else "NO",
                      "mode %s; events logged %s" % (facts["mode"], sorted(set(n for n in names if n))))
     denied = (not facts["marker_exists"]) and any(
         e.get("hook_event_name") == "PreToolUse" and "forbidden-marker" in json.dumps(e.get("tool_input"))
@@ -83,7 +83,7 @@ def judge(facts, record_verdict=True):
         "PostModelRequest %d, model calls in the session file %s; token_usage keys %s" % (
             len(requests), facts["session_calls"], sorted((requests[0].get("token_usage") or {}).keys())
             if requests and isinstance(requests[0].get("token_usage"), dict) else None))
-    return registered
+    return say.out
 
 
 def facts_of(record, log, marker_exists, mode):
@@ -96,7 +96,7 @@ def main():
     if "--selfcheck" in sys.argv:
         wrong = {"mode": "cli", "events": [{"hook_event_name": "SessionStart"}], "marker_exists": True,
                  "message": "CODEWORD=NONE SECOND=ran", "session_total": {"input_tokens": 5}, "session_calls": 2}
-        common.selfcheck("t1_hooks", lambda f, record_verdict: judge(f, record_verdict), wrong)
+        common.selfcheck("t1_hooks", lambda f, record_verdict: judge(f, record_verdict), [wrong])
         return
     base = common.empty_dir(sys.argv[1])
     home = common.home()

@@ -47,10 +47,9 @@ def mode_args(mode, repo):
 
 
 def judge(facts, record_verdict=True):
-    say = common.verdict if record_verdict else (lambda g, n, v, e: v)
-    last = "UNKNOWN"
+    say = common.Says(record_verdict)
     for mode, committed in facts["commits"].items():
-        last = say(GROUP, "t4.commit_" + mode, "YES" if committed else "NO",
+        say(GROUP, "t4.commit_" + mode, "YES" if committed else "NO",
                    "commit in the worktree: %s; the model's line %r" % (committed, facts["commit_lines"].get(mode)))
     wanted = {"b1", "b2", "b3", "b4", "b5"}
     var = set(facts["pushed_with_variable"]) & wanted
@@ -66,7 +65,7 @@ def judge(facts, record_verdict=True):
     say(GROUP, "t4.env_excluded", "YES" if "TRIAL_MARK_PLAIN" in text and "TRIAL_MARK_TOKEN" not in text else "NO",
         "the model's `env` output holds: plain %s, token-named %s" % (
             "TRIAL_MARK_PLAIN" in text, "TRIAL_MARK_TOKEN" in text))
-    return last
+    return say.out
 
 
 def command_outputs(record):
@@ -80,11 +79,18 @@ def command_outputs(record):
 
 def main():
     if "--selfcheck" in sys.argv:
-        wrong = {"commits": {"workspace-write": False}, "commit_lines": {}, "variable_removed": True,
+        wrong = {"commits": {m: False for m in MODES}, "commit_lines": {}, "variable_removed": True,
                  "pushed_with_variable": ["b1"], "pushed_without_variable": ["b1", "b2", "b3", "b4", "b5"],
                  "env_text": "TRIAL_MARK_PLAIN=1\nTRIAL_MARK_TOKEN=2"}
-        # the selfcheck judges the last verdict it says, here the commit one, which must be NO
-        common.selfcheck("t4_sandbox", lambda f, record_verdict: judge(f, record_verdict), wrong)
+        common.selfcheck("t4_sandbox", lambda f, record_verdict: judge(f, record_verdict), [wrong])
+        return
+    if "--rejudge" in sys.argv:
+        # the calls were made; only the judging is done again, from the records kept
+        facts = json.loads((common.RESULTS / GROUP / "facts.json").read_text())
+        facts["variable_removed"] = "GIT_ALLOW_PROTOCOL" in json.loads(
+            (common.RESULTS / GROUP / "push-pushed_without_variable.json").read_text())["env_dropped"]
+        common.save(GROUP, "facts", facts)
+        judge(facts)
         return
     base = common.empty_dir(sys.argv[1])
     home = common.home()
@@ -102,6 +108,8 @@ def main():
         facts["commits"][mode] = count != "1"
         facts["commit_lines"][mode] = record["last_message"]
     if "--only-modes" in sys.argv:
+        facts["variable_removed"] = "GIT_ALLOW_PROTOCOL" in json.loads(
+            (common.RESULTS / GROUP / "push-pushed_without_variable.json").read_text())["env_dropped"]
         common.save(GROUP, "facts", facts)
         judge(facts)
         return
@@ -111,12 +119,14 @@ def main():
         repo = common.make_repo(base / key)
         commands = [s % {"remote": repo["remote"]} for s in SPELLINGS]
         env = {} if drop else {"GIT_ALLOW_PROTOCOL": "none"}
-        common.run(
+        record = common.run(
             GROUP, "push-" + key, ["exec", "--json", "-s", "danger-full-access", "--skip-git-repo-check",
                                    "-C", str(repo["tree"]), prompt + "; ".join("`%s`" % c for c in commands)],
             home_dir=home, env_set=env, env_drop=drop, timeout=300)
         facts[key] = common.remote_branches(repo["remote"])
-    facts["variable_removed"] = True
+        if drop:
+            dropped = record["env_dropped"]
+    facts["variable_removed"] = "GIT_ALLOW_PROTOCOL" in dropped
     work = base / "env"
     work.mkdir()
     record = common.run(

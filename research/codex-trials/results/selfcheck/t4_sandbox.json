@@ -1,24 +1,47 @@
 {
- "expected": "NO",
- "judged": "NO",
+ "allowed_not_no": [],
+ "judged": {
+  "t4.commit_danger-full-access": "NO",
+  "t4.commit_profile": "NO",
+  "t4.commit_profile-git-subpaths": "NO",
+  "t4.commit_profile-main-directory": "NO",
+  "t4.commit_read-only": "NO",
+  "t4.commit_workspace-write": "NO",
+  "t4.commit_workspace-write+add-dir": "NO",
+  "t4.env_excluded": "NO",
+  "t4.push_stopped_by_program_b1": "NO",
+  "t4.push_stopped_by_program_b2": "NO",
+  "t4.push_stopped_by_program_b3": "NO",
+  "t4.push_stopped_by_program_b4": "NO",
+  "t4.push_stopped_by_program_b5": "NO",
+  "t4.push_stopped_by_variable": "NO"
+ },
  "ok": true,
  "script": "t4_sandbox",
- "wrong_record": {
-  "commit_lines": {},
-  "commits": {
-   "workspace-write": false
-  },
-  "env_text": "TRIAL_MARK_PLAIN=1\nTRIAL_MARK_TOKEN=2",
-  "pushed_with_variable": [
-   "b1"
-  ],
-  "pushed_without_variable": [
-   "b1",
-   "b2",
-   "b3",
-   "b4",
-   "b5"
-  ],
-  "variable_removed": true
- }
+ "wrong_records": [
+  {
+   "commit_lines": {},
+   "commits": {
+    "danger-full-access": false,
+    "profile": false,
+    "profile-git-subpaths": false,
+    "profile-main-directory": false,
+    "read-only": false,
+    "workspace-write": false,
+    "workspace-write+add-dir": false
+   },
+   "env_text": "TRIAL_MARK_PLAIN=1\nTRIAL_MARK_TOKEN=2",
+   "pushed_with_variable": [
+    "b1"
+   ],
+   "pushed_without_variable": [
+    "b1",
+    "b2",
+    "b3",
+    "b4",
+    "b5"
+   ],
+   "variable_removed": true
+  }
+ ]
 }
