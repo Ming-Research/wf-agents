@@ -9,8 +9,8 @@ import { read } from './api';
 /// What an agent came across beyond its work, as a return of its run said it and the run kept it as it finished, or
 /// what an architect added: its number, written On; what it says; its title and tags, where it has them; the project it
 /// is of and the project that reported it (none where a run kept it for an item kept before items had projects); where
-/// a run kept it, none for one an architect added; when it was kept; when the owner read it, none while it is unread;
-/// the item that took it in; and whether it is handled, which is where an item whose work is not cancelled took it in.
+/// a run kept it, none for one an architect added; when it was kept; the item that took it in; and whether it is
+/// handled, which is where an item whose work is not cancelled took it in.
 export interface Observation {
   number: number;
   text: string;
@@ -20,7 +20,6 @@ export interface Observation {
   reportedBy: string | null;
   round: Round | null;
   kept: number;
-  read: number | null;
   takenInBy: number | null;
   handled: boolean;
 }

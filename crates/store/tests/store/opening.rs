@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 70);
+    assert_eq!(tables.len(), 69);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -247,8 +247,9 @@ pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptF
             .expect("the new file is attached");
         for table in dump(&old.path).into_keys().filter(|t| t != "schema_version") {
             // A table a new file no longer has holds no row of it: `owner_read` of versions 37 to 40 is replaced by what
-            // version 41 keeps, and a file made with it keeps no reads; the tables of the three switches of versions
-            // before 45 are replaced by `switches`, which a new file holds no row of either.
+            // version 41 keeps, and a file made with it keeps no reads; `observations_read` is dropped by version 45,
+            // which nothing ever wrote a row to; the tables of the three switches of versions before 46 are replaced
+            // by `switches`, which a new file holds no row of either.
             let kept_in_new: bool = file
                 .query_row(
                     "SELECT count(*) > 0 FROM new.sqlite_master WHERE type = 'table' AND name = ?1",
@@ -258,7 +259,14 @@ pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptF
                 .expect("the new file's tables are listed");
             if !kept_in_new {
                 assert!(
-                    ["owner_read", "keep_warm", "moving_on", "everything_paused"].contains(&table.as_str()),
+                    [
+                        "owner_read",
+                        "observations_read",
+                        "keep_warm",
+                        "moving_on",
+                        "everything_paused"
+                    ]
+                    .contains(&table.as_str()),
                     "a new file lacks the table {table}"
                 );
                 continue;
@@ -436,7 +444,7 @@ fn a_file_of_version_10_is_migrated_with_the_observations_of_the_returns_its_run
         "the migrated file has other tables than a new one"
     );
     // Its observations are kept as the file of that version kept them: those of the returns taken, numbered in the
-    // order the runs finished, and unread. A file of this version keeps the sent-back return's too, as its runs
+    // order the runs finished. A file of this version keeps the sent-back return's too, as its runs
     // finish; the past is read as it ran, and the migration does not change it.
     let migrated = super::observations::kept(&old.path);
     assert_eq!(super::observations::kept(&new.path).len(), 4);
@@ -467,11 +475,10 @@ fn a_file_of_version_10_is_migrated_with_the_observations_of_the_returns_its_run
             (1, "The writer's first.", "write")
         ]
     );
-    assert!(migrated.iter().all(|o| o.read.is_none()));
 }
 
 #[test]
-fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migrated() {
+fn a_file_of_version_28_keeps_its_observations_and_loses_the_table_of_their_readings_as_it_is_migrated() {
     let mut d = Driver::new();
     d.wrote("request", Outsider::Person, None);
     d.end(Came {
@@ -479,7 +486,7 @@ fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migra
         ..hands_in(&[("text", None)])
     });
     let (old, new) = kept_in(28, &d.work);
-    // The owner read the first, in the file made before.
+    // A reading of the first, in the file made before: the table that held it is dropped with it.
     (Connection::open(&old.path).expect("the database opens"))
         .execute("INSERT INTO observations_read (observation, at) VALUES (1, 5000)", [])
         .expect("the reading is kept");
@@ -491,12 +498,22 @@ fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migra
         "the migrated file has other tables than a new one"
     );
     let migrated = super::observations::kept(&old.path);
-    let said: Vec<(u64, &str, Option<Time>)> = (migrated.iter()).map(|o| (o.number, o.text.as_str(), o.read)).collect();
+    let said: Vec<(u64, &str)> = (migrated.iter()).map(|o| (o.number, o.text.as_str())).collect();
     assert_eq!(
         said,
-        [(2, "The second.", None), (1, "The first.", Some(Time(5000)))],
-        "the observations or their readings were not kept"
+        [(2, "The second."), (1, "The first.")],
+        "the observations were not kept"
     );
+    for path in [&old.path, &new.path] {
+        let tables: u64 = (Connection::open(path).expect("the database opens"))
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'observations_read'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("the tables are counted");
+        assert_eq!(tables, 0, "the table of the readings is still in {path:?}");
+    }
     assert!(
         migrated
             .iter()
@@ -517,7 +534,7 @@ fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migra
 // The migrated file's foreign keys must name the tables as they are now, which a table made anew under another name and
 // renamed can get wrong. The reference is SQLite's own `PRAGMA foreign_key_check` and its enforcement of the keys.
 #[test]
-fn a_migrated_file_has_sound_foreign_keys_and_takes_the_reading_and_the_changes_of_each_kind_of_observation() {
+fn a_migrated_file_has_sound_foreign_keys_and_takes_the_changes_of_each_kind_of_observation() {
     let mut d = Driver::new();
     d.wrote("request", Outsider::Person, None);
     d.end(Came {
@@ -544,9 +561,7 @@ fn a_migrated_file_has_sound_foreign_keys_and_takes_the_reading_and_the_changes_
         reported_by: "one".to_string(),
     };
     assert_eq!(observations.add(&added, Time(6000)), Ok(2));
-    // Both are read by the owner, and both are changed, in the migrated file, with the keys enforced.
-    assert_eq!(observations.read(1, Time(7000)), Ok(Some(Time(7000))));
-    assert_eq!(observations.read(2, Time(7001)), Ok(Some(Time(7001))));
+    // Both are changed, in the migrated file, with the keys enforced.
     let changes = [
         (1, store::ObservationChange::Titled("Kept".to_string())),
         (1, store::ObservationChange::Tagged("tests".to_string())),
@@ -557,12 +572,12 @@ fn a_migrated_file_has_sound_foreign_keys_and_takes_the_reading_and_the_changes_
         Ok(Ok(vec![true, true, true]))
     );
     let all = observations.all().expect("read");
-    let said: Vec<_> = (all.into_iter()).map(|o| (o.number, o.title, o.tags, o.read)).collect();
+    let said: Vec<_> = (all.into_iter()).map(|o| (o.number, o.title, o.tags)).collect();
     assert_eq!(
         said,
         [
-            (2, Some("Named".to_string()), Vec::new(), Some(Time(7001))),
-            (1, Some("Kept".to_string()), vec!["tests".to_string()], Some(Time(7000)))
+            (2, Some("Named".to_string()), Vec::new()),
+            (1, Some("Kept".to_string()), vec!["tests".to_string()])
         ]
     );
     // A row of the migrated table that is neither a run's nor an architect's is refused by its check.
@@ -762,8 +777,14 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         if table == "schema_version" || table == "ran" || table == "items" || spends.contains(&table.as_str()) {
             continue;
         }
-        // The tables of the three switches are taken out at version 45 and their rows carried into `switches`, which
-        // the test of a file of version 44 in `everything.rs` holds; this file holds no row of them.
+        // Version 45 drops the table of the readings of the observations, which no row was ever written to.
+        if table == "observations_read" {
+            assert!(rows.is_empty(), "the file made before holds a reading");
+            assert_eq!(after.get(table), None, "the table of the readings is still there");
+            continue;
+        }
+        // The tables of the three switches are taken out at version 46 and their rows carried into `switches`, which
+        // the test of a file of version 45 in `everything.rs` holds; this file holds no row of them.
         if ["keep_warm", "moving_on", "everything_paused"].contains(&table.as_str()) {
             assert!(rows.is_empty(), "the file holds rows of {table}");
             assert!(!after.contains_key(table), "the migrated file still has {table}");

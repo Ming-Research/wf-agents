@@ -801,12 +801,6 @@ CREATE TABLE observations (
     )
 );
 
--- The owner read the observation, at `at`: one row for one that was read, and none for one still unread.
-CREATE TABLE observations_read (
-    observation INTEGER PRIMARY KEY REFERENCES observations (number),
-    at INTEGER NOT NULL
-);
-
 -- An observation carries a tag, which classifies it, as it is added.
 CREATE TABLE observation_tagged (
     observation INTEGER NOT NULL REFERENCES observations (number),

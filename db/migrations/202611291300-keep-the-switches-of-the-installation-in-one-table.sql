@@ -1,4 +1,4 @@
--- From version 44 of the schema to version 45: the switches of the installation, whether the sessions of works that wait
+-- From version 45 of the schema to version 46: the switches of the installation, whether the sessions of works that wait
 -- are kept warm, whether the engine may move to another account at a usage limit and whether every work is paused, are
 -- kept in one table, and the three tables that kept one each are taken out. Each row of them is carried across whole, in
 -- the order of its time, and where two have the same time, of the switch (the order they are named in) and then of the
@@ -26,4 +26,4 @@ DROP TABLE keep_warm;
 DROP TABLE moving_on;
 DROP TABLE everything_paused;
 
-UPDATE schema_version SET version = 45;
+UPDATE schema_version SET version = 46;

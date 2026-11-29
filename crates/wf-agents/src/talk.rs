@@ -2628,10 +2628,10 @@ fn cut_title(title: &str) -> String {
     }
 }
 
-/// The observations shown, from the number given down, the newest first, each as a line saying where it came from and
-/// whether the owner read it, a line of what it is of, its title, tags and the item that took it in where there is
-/// anything to say, then its whole text indented; and how many more there are, with the command that gives them. An
-/// observation an item that is not cancelled took in is left out unless `all`.
+/// The observations shown, from the number given down, the newest first, each as a line saying when it was kept and
+/// where it came from, a line of what it is of, its title, tags and the item that took it in where there is anything to
+/// say, then its whole text indented; and how many more there are, with the command that gives them. An observation an
+/// item that is not cancelled took in is left out unless `all`.
 fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u64>, limit: usize) -> String {
     if page.observations.is_empty() {
         return "There are no observations.".to_string();
@@ -2657,10 +2657,6 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
     }
     let mut lines = Vec::new();
     for o in down.iter().take(limit) {
-        let read = match o.read {
-            Some(at) => format!("read {}", utc(at)),
-            None => "unread".to_string(),
-        };
         let came = match &o.round {
             Some(r) => format!(
                 "item {item} \"{}\", {}, cell {}, run {}, round {}",
@@ -2673,7 +2669,7 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
             ),
             None => format!("reported by {}", o.reported_by.as_deref().unwrap_or("no project")),
         };
-        lines.push(format!("O{}, {read}, kept {}: {came}", o.number, utc(o.kept)));
+        lines.push(format!("O{}, kept {}: {came}", o.number, utc(o.kept)));
         let mut facts = Vec::new();
         if o.round.is_none() {
             facts.push(format!("of {}", o.project.as_deref().unwrap_or("no project")));
@@ -3798,7 +3794,7 @@ mod tests {
     }
 
     /// An observation of the plan's first round of this work, kept at this time.
-    fn observation(number: u64, text: &str, read: Option<u64>) -> Observation {
+    fn observation(number: u64, text: &str) -> Observation {
         Observation {
             number,
             text: text.to_string(),
@@ -3815,7 +3811,6 @@ mod tests {
                 round: 1,
             }),
             kept: 1_800_000_000_000,
-            read,
             taken_in_by: None,
             handled: false,
         }
@@ -3827,7 +3822,7 @@ mod tests {
             round: None,
             project: Some(project.to_string()),
             reported_by: Some(reported_by.to_string()),
-            ..observation(number, text, None)
+            ..observation(number, text)
         }
     }
 
@@ -4097,19 +4092,19 @@ mod tests {
     fn observations_are_said_whole_a_bounded_few_at_a_time_with_the_number_to_ask_for_the_rest() {
         let page = ObservationsPage {
             observations: vec![
-                observation(3, "Third.\nIn two lines.", None),
-                observation(2, "Second.", Some(1_800_000_060_000)),
-                observation(1, "First.", None),
+                observation(3, "Third.\nIn two lines."),
+                observation(2, "Second."),
+                observation(1, "First."),
             ],
         };
         assert_eq!(
             observations_said(&page, &Showing::default(), None, 2),
-            "O3, unread, kept 2027-01-15 08:00 UTC: item #2 \"Greet the user\", W3, cell plan, run 4, round 1\n  Third.\n  \
-             In two lines.\nO2, read 2027-01-15 08:01 UTC, kept 2027-01-15 08:00 UTC: item #2 \"Greet the user\", W3, \
-             cell plan, run 4, round 1\n  Second.\nAnd 1 more, older: wf-agents observations --from 1"
+            "O3, kept 2027-01-15 08:00 UTC: item #2 \"Greet the user\", W3, cell plan, run 4, round 1\n  Third.\n  \
+             In two lines.\nO2, kept 2027-01-15 08:00 UTC: item #2 \"Greet the user\", W3, cell plan, run 4, \
+             round 1\n  Second.\nAnd 1 more, older: wf-agents observations --from 1"
         );
         let down = observations_said(&page, &Showing::default(), Some(2), 20);
-        assert!(down.starts_with("O2, read ") && down.ends_with("  First."), "{down}");
+        assert!(down.starts_with("O2, kept ") && down.ends_with("  First."), "{down}");
         assert!(!down.contains("O3") && !down.contains("more"), "{down}");
         assert_eq!(
             observations_said(&page, &Showing::default(), Some(0), 20),
@@ -4134,7 +4129,7 @@ mod tests {
         };
         assert_eq!(
             observations_said(&page, &Showing::default(), None, 20),
-            "O5, unread, kept 2027-01-15 08:00 UTC: reported by compiler\n  of wf-agents; title \"Name the tests\"; tags \
+            "O5, kept 2027-01-15 08:00 UTC: reported by compiler\n  of wf-agents; title \"Name the tests\"; tags \
              flow, tests\n  The merge cell names no tests."
         );
         // An item that is cancelled took it in: it is said, and it is shown without --all.

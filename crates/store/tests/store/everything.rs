@@ -270,15 +270,15 @@ fn the_three_switches_are_one_table_and_a_new_file_has_none_of_the_tables_that_k
 }
 
 #[test]
-fn a_file_of_version_44_keeps_the_rows_of_its_three_switch_tables_in_one_table_in_the_order_of_their_time() {
+fn a_file_of_version_45_keeps_the_rows_of_its_three_switch_tables_in_one_table_in_the_order_of_their_time() {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, 44).expect("the migrations run");
-        assert_eq!(versions(&db.path), [44]);
+        store::migrate(&file, 1, 45).expect("the migrations run");
+        assert_eq!(versions(&db.path), [45]);
         // Each table is written in its own order, the times of the three interleaved, and two rows of two tables at one
         // time, which are carried in the order the switches are named in.
         for (warm, at) in [(0, 1000), (1, 4000), (0, 6000)] {
