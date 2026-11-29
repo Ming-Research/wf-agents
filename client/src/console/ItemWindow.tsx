@@ -317,8 +317,6 @@ export type ItemPanelProps = {
   /// given there.
   loadTalk: (item: number) => Promise<TalkPage>;
   sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
-  /// Whether it is a goal (mock).
-  goal?: boolean;
   /// Whether the window is out, which lets R mark the item read and F follow it.
   open?: boolean;
   /// Tells that the owner marked the item read, up to the latest place of its work the window had seen; told again with
@@ -462,7 +460,6 @@ function ItemView({
   loadVersion = loadVersionOf,
   loadTalk,
   sayInTalk,
-  goal = false,
   open = true,
   onRead,
   onFollow,
@@ -931,7 +928,6 @@ function ItemView({
         </header>
         <ItemLine
           item={item}
-          goal={goal}
           tier={mock.tier}
           level={
             <LevelMark
@@ -1097,13 +1093,11 @@ function CrossSign() {
 /// items it waits for are said once, on its work's line.
 function ItemLine({
   item,
-  goal,
   tier,
   level,
   children,
 }: {
   item: Item;
-  goal: boolean;
   tier: string | null;
   /// The level its work's cell runs at, as the card writes it under its number, after the item's standing.
   level: ReactNode;
@@ -1113,7 +1107,6 @@ function ItemLine({
   return (
     <Line tone={standing} word={STANDING_WORDS[standing]}>
       {level}
-      {goal ? <span className="muted">Goal</span> : null}
       {tier !== null ? <span className="muted">Tier {tier}</span> : null}
       <span className="muted">Added {ago(item.added)} ago</span>
       {children}

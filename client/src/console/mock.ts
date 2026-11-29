@@ -2,7 +2,7 @@
 // shows is mock, and each is replaced by the engine's own once it gives it, without changing the drawing code.
 //
 // Mock, field by field:
-// - In the window's item line: the item's `tier`, and whether it is a `goal`.
+// - In the window's item line: the item's `tier`.
 // - In the window's work tab: the work's `tier`, and the `verdicts` of its judges (item 262 only).
 // - In the item tab: the body (`MOCK_SECTIONS`), and the messages written before (who wrote them, to whom, what they
 //   quote, and the replies). Item 262 has a whole made-up content of its own; the others take one of the
@@ -435,9 +435,6 @@ export type ItemMock = {
 export function itemMock(item: Item): ItemMock {
   return { tier: '2', verdicts: is262(item) ? VERDICTS_262 : [] };
 }
-
-/// Whether an item is a goal: one that has no work of its own going on and items under it.
-export const goalMock = (workDrawn: boolean, children: number): boolean => !workDrawn && children > 0;
 
 /// The work's tier.
 export const workTierMock = (): string => '2 (Sonnet)';
