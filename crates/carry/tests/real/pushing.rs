@@ -13,13 +13,15 @@ use crate::{beside, git_in};
 /// The environment of a command of the agents' program, given the flows' variables or not, with a `home` of its own so
 /// that no configuration of whoever runs the test is read.
 fn environment(home: &Path, refused: &BTreeMap<String, String>) -> Vec<(String, String)> {
-    let settings = carry::Settings::read(include_str!("../../install.sample.toml")).expect("the sample reads");
+    let settings =
+        carry::Settings::read(include_str!("../../install.sample.toml"), &crate::programs()).expect("the sample reads");
     let engine = [
         ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
         ("HOME".to_string(), home.display().to_string()),
     ];
     carry::cli::environment(
         &settings.agents,
+        &claude::Claude,
         &home.join("profile"),
         engine,
         &BTreeMap::new(),

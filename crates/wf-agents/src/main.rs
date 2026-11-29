@@ -22,6 +22,7 @@ mod talk;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use flow::{Fault, FaultKind, Has, Source};
@@ -1118,6 +1119,12 @@ const ACTS: [&str; 5] = ["start", "check", "merge", "deliver", "conclude"];
 /// may name them; the system prompt of its line tells of those its flow names, with their words beside the flows
 /// (`agents/tools/`), and the form of the return holds them.
 const TOOLS: [&str; 2] = ["query", "run_tests"];
+
+/// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
+/// program of every record kept before the records named a program.
+fn programs() -> carry::Registry {
+    carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("each program has a name of its own")
+}
 
 /// What the engine has, by name, for the definition in this directory. Of the parts of a line's system prompt, the
 /// names of those that are not the line's own sets of rules, which no line names and no set of rules takes, are those

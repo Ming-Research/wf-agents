@@ -43,7 +43,7 @@ async fn a_line_that_writes_and_one_that_only_reads_are_each_given_what_they_may
     let temp = std::env::temp_dir();
     let temp = temp.to_string_lossy();
     let temp = temp.trim_end_matches('/');
-    let program = format!("Bash({} *)", real.settings.agents.command);
+    let program = format!("Bash({} *)", real.settings.program().command);
     for call in &calls {
         // The worktree is the directory the round ran in, named absolutely so that the agents' `cd` does not move it.
         let directories = after(call, "--add-dir");
@@ -229,7 +229,7 @@ fn a_declared_value_that_holds_a_nul_is_refused_as_one_no_program_can_be_started
     );
     let faults = |value: &str| {
         let declared = BTreeMap::from([("SOME_VARIABLE".to_string(), value.to_string())]);
-        carry::cli::environment_faults(&declared, &[], &BTreeMap::new())
+        carry::cli::environment_faults(&declared, &[], &BTreeMap::new(), &[std::sync::Arc::new(claude::Claude)])
     };
     assert_eq!(faults("a b\nc"), Vec::<String>::new());
     assert_eq!(faults(""), Vec::<String>::new());

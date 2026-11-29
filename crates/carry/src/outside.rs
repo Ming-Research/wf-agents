@@ -1,8 +1,8 @@
 //! The check of the outside the agents' rounds need, which the engine takes by itself while they wait for it, with no
 //! round and in no work's session, under the account in use: an account to run under; the network to their service,
 //! by a look at its host; and, once both are well, one short request on the cheapest level's model, in a session that
-//! is not kept, with the agents' command, the program's directory and environment, built as a round's is, with the
-//! account's token, at each check. What is down is said by the first of them that is, the short request's failure told
+//! is not kept, with the agents' program in use, as it makes the request ([`program::Program::check`]), its directory
+//! and environment built as a round's is, with the account's token, at each check. What is down is said by the first of them that is, the short request's failure told
 //! apart as a round's is ([`failure`]). With no account in use, the check is down with nothing run, in the words beside
 //! the flows (decision no-default-credential).
 //!
@@ -23,6 +23,8 @@ use service::{Clock, Heard, Network, Outside, SystemClock, Token, Tokens};
 use tokio::process::Command;
 use work::Time;
 
+use program::{CheckStart, Program, Start};
+
 use crate::settings::{Agents, Settings};
 use crate::{account, cli, failure, process};
 
@@ -32,7 +34,9 @@ const REQUEST_WAIT: Duration = Duration::from_secs(120);
 
 /// The check of the outside of the agents' rounds, as the installation's settings say how they run.
 pub struct Check {
-    /// The agents' command line, as `agents.command` names it.
+    /// The agents' program in use.
+    program: Arc<dyn Program>,
+    /// The command that starts it, as its table in the settings names it.
     command: String,
     /// How the agents are run, of which the environment is built at each check, as a round's is
     /// ([`cli::environment`]).
@@ -64,21 +68,29 @@ impl Check {
     /// token of the account it is taken under as what keeps the tokens gives it, the short request on the cheapest
     /// level's model, and the network looked at on the service's host ([`failure::Look`]); what it finds down is said
     /// in the words beside the flows of a program's end and of the check's own, and with the variables every agent's
-    /// program has beside the flows.
+    /// program has beside the flows; all of the agents' program in use, `program`.
     pub fn of(
         settings: &Settings,
         beside: &flow::agents::Agents,
         tokens: Arc<dyn Tokens>,
         profile: &Path,
+        program: Arc<dyn Program>,
     ) -> Result<Check, String> {
         let levels = settings.levels()?;
         let cheapest =
             (levels.levels().first()).ok_or_else(|| "agents.levels: there is at least one level".to_string())?;
-        let model = (settings.agents.levels.get(&cheapest.name))
-            .map(|level| level.model.clone())
-            .ok_or_else(|| format!("agents.levels: there is no level {:?}", cheapest.name))?;
+        let model = (settings.program().models.get(&cheapest.name))
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "agents.programs.{}.models: level {:?} has no model",
+                    settings.agents.program, cheapest.name
+                )
+            })?;
         Ok(Check {
-            command: settings.agents.command.clone(),
+            network: Arc::new(failure::Look(program.clone())),
+            program,
+            command: settings.program().command.clone(),
             agents: settings.agents.clone(),
             profile: profile.to_path_buf(),
             engine: crate::programs::engine().to_vec(),
@@ -86,21 +98,21 @@ impl Check {
             tokens,
             model,
             dir: std::env::temp_dir(),
-            network: Arc::new(failure::Look),
             clock: Arc::new(SystemClock),
             words: beside.cost.program.clone(),
             said: beside.cost.check.clone(),
         })
     }
 
-    /// The agents' command line with these arguments, its environment, with the token, and its directory.
-    fn command(&self, args: &[&str], token: &Token) -> Command {
+    /// The agents' program's command line for this start of it, its environment, with the token, and its directory.
+    fn command(&self, start: &Start, token: &Token) -> Command {
         let mut command = crate::programs::command(&self.command);
         command
-            .args(args)
+            .args(&start.args)
             .env_clear()
             .envs(cli::environment(
                 &self.agents,
+                self.program.as_ref(),
                 &self.profile,
                 self.engine.iter().cloned(),
                 // The program is run for no project's command, so no project's variables are given it.
@@ -175,31 +187,21 @@ impl Check {
     /// What the short request found: well where the service answered it with a message that is no error, else what
     /// is down as its failure tells it; with what its stream said of the usage, where it said anything.
     async fn asked(&self, token: &Token) -> (Found, Option<Said>) {
-        let settings = cli::keeping().to_string();
-        let args = [
-            "-p",
-            "--model",
-            &self.model,
-            "--no-session-persistence",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--max-turns",
-            "1",
-            "--setting-sources",
-            cli::SETTING_SOURCES,
-            "--settings",
-            &settings,
-            &self.said.request,
-        ];
-        let output = match process::output(self.command(&args, token), REQUEST_WAIT).await {
+        let start = self.program.check(&CheckStart {
+            model: &self.model,
+            message: &self.said.request,
+        });
+        let command = self.command(&start, token);
+        let output = match process::output_given(command, &start.stdin, REQUEST_WAIT).await {
             Ok(output) => output,
             Err(unrun) => {
                 // One that did not end in time had no answer from the service; one that cannot be started is the
                 // command line failing to run.
                 let failure = match &unrun {
                     process::Unrun::Timeout(_) => decide::run::Failure::Unavailable,
-                    process::Unrun::Cannot(why) => failure::of(why, &failure::Said::default(), None),
+                    process::Unrun::Cannot(why) => {
+                        failure::of(why, &program::Fields::default(), None, self.program.as_ref())
+                    }
                 };
                 let down = Found::Down {
                     failure,
@@ -209,7 +211,7 @@ impl Check {
                 return (down, None);
             }
         };
-        let mut stream = cli::Stream::default();
+        let mut stream = cli::Stream::of(&self.program);
         for line in output.stdout.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
             stream.line(line);
         }
@@ -235,10 +237,10 @@ impl Check {
             (true, _) | (false, true) => no.report,
             (false, false) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
         };
-        let failure = failure::of(&report, &no.said, no.spent.as_ref());
+        let failure = failure::of(&report, &no.said, no.spent.as_ref(), self.program.as_ref());
         let now = self.clock.now().map_or(0, |now| now.0);
         let resets = (failure == decide::run::Failure::UsageLimit)
-            .then(|| failure::resets(&report, &no.said, now, &failure::zone_offset))
+            .then(|| failure::resets(&report, &no.said, now, &failure::zone_offset, self.program.as_ref()))
             .flatten()
             .map(Time);
         (Found::Down { failure, why, resets }, said)
@@ -296,11 +298,13 @@ mod tests {
         );
         std::fs::write(&command, body).unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let settings = Settings::read(include_str!("../install.sample.toml")).expect("the sample reads");
+        let programs = program::Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
         let kept = service::KeptTokens::new();
         kept.keep("work", &Token::new("sk-ant-oat01-secret".to_string()))
             .unwrap();
         Check {
+            program: Arc::new(claude::Claude),
             command: command.display().to_string(),
             agents: settings.agents,
             profile: dir.join("profile"),

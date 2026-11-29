@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flow::{CellSpec, Compiled, Has};
 
 use super::*;
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, Told as _};
 
 /// The directory that holds the repository's flows.
 fn root() -> PathBuf {
@@ -56,7 +56,9 @@ fn engineer() -> Compiled {
 
 /// The sample's settings on GitHub with a fast CI, whose checks by name the words of `run_tests` name.
 fn settings() -> Settings {
-    let mut settings = Settings::read(include_str!("../../install.sample.toml")).expect("the sample reads");
+    let programs =
+        program::Registry::new(vec![std::sync::Arc::new(claude::Claude)], claude::NAME).expect("one program");
+    let mut settings = Settings::read(include_str!("../../install.sample.toml"), &programs).expect("the sample reads");
     let github = "repository = \"owner/name\"\n";
     settings.projects.get_mut("example").unwrap().github = Some(toml::from_str(github).unwrap());
     settings
