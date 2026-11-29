@@ -85,13 +85,18 @@ const card = (id: number, children: Shown[] = []): Shown => ({
   children,
 });
 const shadow = (id: number): Shown => ({ ...card(id), shadow: true });
-/// An item whose work is `work`, standing as that work does, as the console makes it from the engine's items.
-const worked = (id: number, work: ShownWork): Shown => ({
-  ...card(id),
-  begun: true,
-  stands: { state: work.state, now: work.now, cells: work.cells, waits: work.waits },
-  work,
-});
+/// An item whose work is `made`, with the state the engine would give what it does, standing as that work does, as the
+/// console makes it from the engine's items. A work made from another with its `now` or its `waits` changed is given the
+/// state of what it does, not the one it was made with.
+const worked = (id: number, made: ShownWork): Shown => {
+  const work = keyed(made);
+  return {
+    ...card(id),
+    begun: true,
+    stands: { state: work.state, now: work.now, cells: work.cells, waits: work.waits },
+    work,
+  };
+};
 /// The work numbered `number`, running its implement cell since now.
 const running = (number: number): ShownWork => {
   const now = Date.now();
@@ -687,7 +692,7 @@ describe('the tree', () => {
     ]);
     expect(scene.drawnMap().unread).toEqual([1, 2, 3]);
     // A card with a reply not read among the tags of what waits on the owner draws it after them.
-    const waits = { ...running(5), waits: [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }] };
+    const waits = keyed({ ...running(5), waits: [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }] });
     scene.show([{ ...unread(5, 'none', 3), begun: true, asks: 1, work: waits }]);
     settle(scene);
     expect(scene.drawnTags(5)).toEqual([

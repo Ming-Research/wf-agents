@@ -689,7 +689,7 @@ describe('what a card shows of an item', () => {
       on: [{ kind: 'precondition', test: 'read', words: 'The owner read it', by: [{ kind: 'owner' }] }],
     };
     const ruling: Wait = { key: 'write-read', why: 'plan requires test = read, which read keeps from holding.', ends: { kind: 'write', block: 'read', value: 'yes' } };
-    const waiting: Item = { ...item(3, 'open'), work: { ...work(3, owner), waits: [ruling] } };
+    const waiting: Item = { ...item(3, 'open'), work: keyed({ ...work(3, owner), waits: [ruling] }) };
     // Brought over from elsewhere: its first cell stands done, and no round of it ever ran.
     const held: Now = { kind: 'paused', ran: false, at: 'implement', by: 'owner', why: null };
     const brought: Item = { ...item(5, 'open'), work: { ...work(5, held, ['done', 'notYet', 'notYet']), from: null } };
