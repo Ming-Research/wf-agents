@@ -738,3 +738,47 @@ fn a_stored_main_dependency_that_goes_round_is_kept_until_it_is_taken_away() {
     change(&mut store, 120, 2, ItemChange::NoLongerDependsOn(ItemNumber(1)));
     assert_eq!(store.mains().unwrap(), mains_of(&[(1, 3), (3, 2)]));
 }
+
+// 2 depends on 1 and on 4, 4 on 3 and 3 on 1: 2 reaches 3, which depends on 1, through 4, which does not depend on 1,
+// whatever project 4 is of.
+#[test]
+fn an_item_reaches_another_through_items_that_do_not_depend_on_the_item_depended_on() {
+    for through in ["one", "two"] {
+        let items = [
+            item_of(1, "one", 10, &[]),
+            item_of(2, "one", 20, &[1, 4]),
+            item_of(3, "one", 30, &[1]),
+            item_of(4, through, 40, &[3]),
+        ];
+        assert_eq!(
+            store::detours(&items, &mains_of(&[(1, 2)])),
+            [detour(1, 2, 3)],
+            "through an item of project {through}"
+        );
+        assert_eq!(store::detours(&items, &mains_of(&[(1, 3)])), []);
+        assert_eq!(
+            store::settled(&items, &BTreeSet::new(), &mains_of(&[]))[&ItemNumber(1)],
+            ItemNumber(3),
+            "through an item of project {through}"
+        );
+    }
+}
+
+// 4 depends on 1, 2 and 3, and 2 and 3 depend on 1 and reach nothing else: 4 reaches both, and 1 is to stand under the
+// lowest of them, 2. Of 2 and 3, neither goes round, and the earliest made is chosen.
+#[test]
+fn the_item_to_stand_under_is_the_lowest_of_those_that_reach_no_other_dependent() {
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1]),
+        item_of(3, "one", 30, &[1]),
+        item_of(4, "one", 40, &[1, 2, 3]),
+    ];
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 4)])), [detour(1, 4, 2)]);
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 2)])), []);
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 3)])), []);
+    assert_eq!(
+        store::settled(&items, &BTreeSet::new(), &mains_of(&[]))[&ItemNumber(1)],
+        ItemNumber(2)
+    );
+}

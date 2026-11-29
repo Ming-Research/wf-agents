@@ -164,3 +164,79 @@ fn a_main_dependency_that_goes_round_already_is_kept_and_does_not_refuse_what_le
         .expect("the dependency is taken away");
     assert_eq!(h.d().main_dependent(x), Some(z));
 }
+
+#[test]
+fn a_second_main_dependency_that_goes_round_is_refused_on_an_item_whose_main_one_goes_round_already() {
+    let mut h = H::new();
+    let (x, y, z) = items(&mut h, false);
+    // As in the test above: y, which depends on z, is the main one of x, which it goes round; stored behind the driver.
+    h.reader
+        .change(
+            Time(h.clock + 1),
+            Some("as it was"),
+            &[(y, ItemChange::DependsOn(z)), (y, ItemChange::Main(x))],
+            &[],
+        )
+        .expect("the store keeps it");
+    h.going_round.borrow_mut().insert((x, y));
+    h.reopen();
+    // An item added that depends on x and z is no main dependency, and the one that goes round already is not new: it
+    // is added.
+    let (w, _) = h.add(new_item("w", &[x, z], "short"));
+    assert_eq!(h.d().main_dependent(x), Some(y));
+    // w made the main one of x moves x from one item that goes round z to another: that is new, and is named alone.
+    assert_eq!(
+        refused(&mut h, vec![(w, Asked::Item(ItemChange::Main(x)))]),
+        Failed::Detour(vec![detour(x, w, z)])
+    );
+    assert_eq!(h.d().main_dependent(x), Some(y));
+}
+
+#[test]
+fn a_dependency_taken_away_in_the_act_that_makes_the_main_one_leaves_nothing_going_round_in_either_order() {
+    for taken_first in [false, true] {
+        let mut h = H::new();
+        let (x, y, z) = items(&mut h, true);
+        let main = (y, Asked::Item(ItemChange::Main(x)));
+        let takes = (y, Asked::Item(ItemChange::NoLongerDependsOn(z)));
+        // Alone, the main one is refused: y reaches x through z.
+        assert_eq!(
+            refused(&mut h, vec![main.clone()]),
+            Failed::Detour(vec![detour(x, y, z)])
+        );
+        let asked = if taken_first {
+            vec![takes, main]
+        } else {
+            vec![main, takes]
+        };
+        let (changed, _) = h
+            .changes(asked)
+            .expect("y no more reaches x through z, as the act leaves it");
+        assert_eq!(changed, [true, true]);
+        assert_eq!(h.d().main_dependent(x), Some(y), "taken first: {taken_first}");
+    }
+}
+
+// The rule of the mains (module `mains` of the store): a main dependency stays only while its item is not cancelled, or
+// every item that depends on the item is. A change the driver reports as made, and the store keeps, is a main
+// dependency the driver then shows, or it is not reported as made (principle `nothing-passes-for-normal`).
+#[test]
+fn a_dependency_made_the_main_one_of_a_cancelled_item_beside_an_open_one_is_not_reported_as_made_and_lost() {
+    let mut h = H::new();
+    let (x, _) = h.add(new_item("x", &[], "short"));
+    let (a, _) = h.add(new_item("a", &[x], "short"));
+    let (e, _) = h.add(new_item("e", &[x], "short"));
+    let (_, todos) = h.changes(vec![(e, Asked::Cancel)]).expect("e is cancelled");
+    h.released(todos);
+    assert_eq!(h.d().main_dependent(x), Some(a));
+    let made = h.changes(vec![(e, Asked::Item(ItemChange::Main(x)))]);
+    if let Ok((changed, _)) = made
+        && changed == [true]
+    {
+        assert_eq!(
+            h.d().main_dependent(x),
+            Some(e),
+            "the change was reported as made, and the main dependency is not what was made"
+        );
+    }
+}
