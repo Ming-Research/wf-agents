@@ -9,12 +9,12 @@ import {
   clock,
   dollars,
   duration,
-  freshWords,
   givenAgain,
   isOpen,
   isWayRound,
   itemName,
   itemsWords,
+  newCount,
   nowTone,
   nowWords,
   outageWords,
@@ -78,8 +78,8 @@ describe('what a work does now, in words', () => {
   it('names every state by the one catalogue: the word first, then the cell, then why', () => {
     const since = Date.UTC(2026, 10, 9, 14, 2);
     expect(nowWords(doing({ kind: 'fault', words: 'Two entries at place 3' }))).toBe('Halted · Two entries at place 3');
-    expect(nowWords(doing({ kind: 'merged' }))).toBe('Merged');
-    expect(nowWords(doing({ kind: 'cancelled' }))).toBe('Cancelled');
+    expect(nowWords(doing({ kind: 'merged', time: 5000 }))).toBe('Merged');
+    expect(nowWords(doing({ kind: 'cancelled', time: 5000 }))).toBe('Cancelled');
     // A state the engine could not work out is said as broken, with the engine's words, not as a halt.
     expect(nowWords(doing({ kind: 'broken', words: 'the driver names no turn' }))).toBe(
       'Broken · the driver names no turn',
@@ -590,12 +590,8 @@ describe('what the owner has not read of an item, in words', () => {
     expect(unreadCount(3)).toBe('3 replies you have not read');
   });
 
-  it('says the item is new, or how many passages of it changed, and how many replies are not read, and nothing where nothing is', () => {
-    expect(freshWords('new', 0, 0)).toBe('New to you');
-    expect(freshWords('changed', 0, 0)).toBe('Changed since you last read it');
-    expect(freshWords('changed', 1, 0)).toBe('1 passage changed since you last read it');
-    expect(freshWords('changed', 2, 1)).toBe('2 passages changed since you last read it · 1 reply you have not read');
-    expect(freshWords('none', 0, 2)).toBe('2 replies you have not read');
-    expect(freshWords('none', 0, 0)).toBe('');
+  it('counts the areas new in an item followed in one way, in the singular for one', () => {
+    expect(newCount(1)).toBe('1 area new to you');
+    expect(newCount(3)).toBe('3 areas new to you');
   });
 });

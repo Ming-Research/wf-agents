@@ -625,10 +625,13 @@ pub enum Now {
     /// engine goes on with the work, and the rest of the summary is as worked out.
     Broken { words: String },
     /// It has ended: its last cell, the merge, has a record; or its item was ended as merged by a pull request outside
-    /// the engine, which is said by a step of the history ([`Step::MergedOutside`]).
-    Merged,
-    /// It has ended: its item was cancelled.
-    Cancelled,
+    /// the engine, which is said by a step of the history ([`Step::MergedOutside`]). At this time, the merge's finish or
+    /// the end outside ([`decide::ended_at`]); none where its records hold no such entry, as of a work that ended before
+    /// the engine kept its versions and kept no run.
+    Merged { time: Option<u64> },
+    /// It has ended: its item was cancelled, at this time, the cancel's that stands; none where its records hold no
+    /// cancel.
+    Cancelled { time: Option<u64> },
     /// A round of this run of this cell is under way, since this time; where it is an engine cell's act that runs as
     /// a CI run, the run's link, as the act says as it goes, and the runner its run, or the jobs of it, wait for where
     /// they wait for one.
@@ -2635,7 +2638,7 @@ pub fn asked(driver: &Driver, summary: &Summary) -> Option<service::OfWork> {
     let kept = driver.work(number)?;
     let merged = match (&summary.pull, &summary.now) {
         // What the run that merged the work wrote tells the pull request only of a work the engine merged.
-        (None, Now::Merged) if kept.work.records.merged_outside().is_none() => merge_wrote(&kept),
+        (None, Now::Merged { .. }) if kept.work.records.merged_outside().is_none() => merge_wrote(&kept),
         _ => None,
     };
     Some(service::OfWork::of(&kept, merged))
@@ -2875,7 +2878,7 @@ impl Now {
             Now::Paused { at, .. } | Now::Everything { at, .. } | Now::Waits { at, .. } | Now::Stalled { at, .. } => {
                 Some(at.as_str())
             }
-            Now::Fault { .. } | Now::Broken { .. } | Now::Merged | Now::Cancelled => None,
+            Now::Fault { .. } | Now::Broken { .. } | Now::Merged { .. } | Now::Cancelled { .. } => None,
         }
     }
 
@@ -2964,8 +2967,16 @@ impl Now {
             Decision::Fault(fault) => Now::Fault {
                 words: service::record_fault_words(fault),
             },
-            Decision::Ended(End::Merged | End::MergedOutside) => Now::Merged,
-            Decision::Ended(End::Cancelled) => Now::Cancelled,
+            Decision::Ended(end) => {
+                let time = match decide::ended_at(*end, &work.records) {
+                    Some(place) => Some(time(work, place)?),
+                    None => None,
+                };
+                match end {
+                    End::Merged | End::MergedOutside => Now::Merged { time },
+                    End::Cancelled => Now::Cancelled { time },
+                }
+            }
             Decision::Busy { cell, run } => {
                 let began: Vec<Seq> = (work.records.rounds.iter())
                     .filter(|r| r.run == *run)
@@ -4515,7 +4526,7 @@ pub(crate) mod tests {
             "an engine cell's act runs on no level"
         );
         assert_eq!(
-            of(Some("1"), &Now::Merged),
+            of(Some("1"), &Now::Merged { time: Some(9) }),
             (given("1"), None, None, None),
             "a work that ended stands at no cell"
         );
@@ -5567,7 +5578,10 @@ pub(crate) mod tests {
             panic!("a work the driver gives no turn for was worked out: {worked:?}");
         };
         assert_eq!(Now::or_broken(worked), Now::Broken { words: words.clone() });
-        assert_eq!(Now::or_broken(Ok(Now::Merged)), Now::Merged);
+        assert_eq!(
+            Now::or_broken(Ok(Now::Merged { time: Some(9) })),
+            Now::Merged { time: Some(9) }
+        );
         assert_eq!(Now::Broken { words: words.clone() }.cell(), None);
         let levels = Levels::new(
             [service::Level {

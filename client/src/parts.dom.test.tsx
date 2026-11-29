@@ -121,8 +121,8 @@ describe("the bar's counts beside Console", () => {
 
   it('counts the questions to answer ahead as a card does: those of the works that go on', () => {
     const going = { kind: 'next', cell: 'plan' } as const;
-    expect(aheadCount([{ now: going, ahead: 2 }, { now: { kind: 'merged' }, ahead: 3 }, { now: going }])).toBe(2);
-    expect(aheadOf({ now: { kind: 'cancelled' }, ahead: 1 })).toBe(0);
+    expect(aheadCount([{ now: going, ahead: 2 }, { now: { kind: 'merged', time: 5000 }, ahead: 3 }, { now: going }])).toBe(2);
+    expect(aheadOf({ now: { kind: 'cancelled', time: 5000 }, ahead: 1 })).toBe(0);
   });
 
   it('counts the areas that are new as a card does: those of the works the engine counts them for, however the work stands', () => {

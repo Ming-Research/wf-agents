@@ -44,8 +44,10 @@
 // frame where it has none. Nothing is drawn while the page or the console's view is hidden.
 //
 // A card's second row draws the level the work's cell runs at, the works page's strip of the work's cells, and the
-// lines the work changed; an ended item's one row, the lines its work changed. What is new to the owner in an item
-// is the engine's word (`Summary.news`, the areas new in it); what the interface
+// lines the work changed; an ended item's one row, the lines its work changed. An item the owner follows has a glowing
+// star at its card's top left corner, over everything and as large on the screen whatever size the tree is drawn at
+// (`FOLLOW_STAR`). What is new to the owner in an item, and whether they follow it, is the engine's word
+// (`Summary.news`, the areas new in it, and `Summary.followed`); what the interface
 // has nothing for yet is read from the console's made-up data (`mock.ts`). The colours are read
 // from the page's tokens, so that the canvas follows light and dark; the canvas follows the size of what holds it,
 // besides the window's; the links dim with the items they join while an item is lit (`DIM_LINKS`); and the way from
@@ -63,7 +65,7 @@ import {
 } from 'pixi.js';
 
 import { accentNow, onAccent, turning } from '../accent';
-import { LINES_LOOKS, levelLook, levelPointed, levelWords } from '../marks';
+import { LINES_LOOKS, levelLook, levelPointed, levelWords, starPoints } from '../marks';
 import { MARK, RUN_STATES, type RunState, cellRunState, pulses } from '../works/state-marks';
 import type { CellNow, CellState } from '../works-api';
 import {
@@ -327,6 +329,12 @@ const EDGE_OUT = 110;
 const EDGE_PIECES = 6;
 const EDGE_TAIL = 0.45;
 const EDGE_HOVER = 0.75;
+/// The star of an item the owner follows, at its card's top left corner, in pixels of the screen whatever size the
+/// tree is drawn at: this far out to its points; and its glow, the star this many times as large, blurred this
+/// strongly.
+export const FOLLOW_STAR = 8;
+const FOLLOW_HALO = 1.5;
+const FOLLOW_HALO_BLUR = 6;
 /// How strong the light round the edges of a card whose own work moves is, in its tone, as a part of a lit way's.
 const TONE_EDGE = 0.8;
 /// How bright the glow in yellow is drawn, as a part of the yellow: where the page is dark, the yellow taken this far
@@ -622,13 +630,22 @@ type CardMade = {
   sig: string;
   view: Container;
   strip: { start: number; end: number; count: number } | null;
-  age: { from: number; label: BitmapText; shown: string; row: number } | undefined;
+  age: Age | undefined;
   pulse: Graphics | undefined;
   drawnStrip: DrawnStrip | undefined;
   look: { rows: number; fill: string | number; edge: string | number } | undefined;
   number: DrawnNumber | undefined;
   tags: DrawnTag[] | undefined;
 };
+
+/// A time a card counts from, kept up as time passes ([`age`]): how long its work has gone on, in its age's colour, or
+/// how long ago its work ended, muted; its label, what it shows now, the middle of the row it stands on, and where its
+/// right edge stands from the card's left.
+type Age = { from: number; label: BitmapText; shown: string; row: number; end: number; muted: boolean };
+
+/// The widest label of how long ago a work ended, which its room on a card is made for, so that what stands before it
+/// stays where it is as the label grows.
+const AGE_WIDEST = '000.0d';
 
 /// The number a card wrote and where its title begins from the card's left, for the tests ([`drawnNumbers`]).
 type DrawnNumber = { text: string; titleAt: number };
@@ -1342,6 +1359,11 @@ export class SnapScene {
   /// over from one card to the next rather than going out and coming on elsewhere.
   private edgeLight = litLayer();
   private edgesLit = new Map<number, { reach: number; strength: number }>();
+  /// The stars of the items the owner follows, over everything, and their glow ([`FOLLOW_STAR`]); and where each was
+  /// last drawn, by its item's number, for the tests ([`drawnStars`]).
+  private stars = new Graphics();
+  private starGlow = new Graphics({ filters: [softBlur(FOLLOW_HALO_BLUR)] });
+  private starsDrawn = new Map<number, { x: number; y: number; r: number }>();
   /// The light round the edges of each card whose own work moves, in its tone, as the ways are lit: over the cards,
   /// and a lifted card's over the lifted cards, so that a card drawn over another hides that one's light.
   private toneEdges = litLayer();
@@ -1420,7 +1442,9 @@ export class SnapScene {
   private pulses = new Map<number, Graphics>();
   /// The beat the marks of cells running pulse at ([`beatOf`]).
   private beat = { ms: PULSE_MS, faint: DARK };
-  private ages = new Map<number, { from: number; label: BitmapText; shown: string; row: number }>();
+  private ages = new Map<number, Age>();
+  /// How wide the room of a label of how long ago a work ended is ([`AGE_WIDEST`]), measured once.
+  private ageRoom: number | null = null;
   private styles: Styles | null = null;
   /// The cells' marks in the theme's tokens, read each time the tree is drawn; and each card's strip as drawn, by its
   /// item's number.
@@ -1572,6 +1596,8 @@ export class SnapScene {
       this.edgeLight.near,
       this.edgeLight.line,
       this.marks,
+      this.starGlow,
+      this.stars,
     );
     this.app.stage.addChild(this.world, this.edges, this.map);
     // Nothing is blurred until a frame draws something to blur ([`draw`]).
@@ -2233,9 +2259,9 @@ export class SnapScene {
   /// state's colour, its title, and at the right how many things its work waits for from the owner, white on red; on
   /// the second row, for an item whose work goes on, under the number the level its cell runs at, the strip of the
   /// work's cells as the works page draws it, the lines the work added and removed where it changed any, and how long
-  /// it has gone on. An item whose work has ended has its one row, with the lines its work changed at its right; an
-  /// item whose work has not run a round has its one row too, in the colours of how its work stands. A node is drawn at
-  /// its whole size, and made smaller as a whole while a fold over it turns.
+  /// it has gone on. An item whose work has ended has its one row, with how long ago it ended and the lines its work
+  /// changed at its right; an item whose work has not run a round has its one row too, in the colours of how its work
+  /// stands. A node is drawn at its whole size, and made smaller as a whole while a fold over it turns.
   private node(item: Shown, k: number): Container {
     const s = this.styles as Styles;
     const view = new Container();
@@ -2301,6 +2327,20 @@ export class SnapScene {
     if (item.ahead > 0) tag(String(item.ahead), PALETTE.orange);
     if (item.areasNew > 0) tag(String(item.areasNew), PALETTE.unseen);
     this.tagsDrawn.set(item.id, tags);
+    // Of an item whose work has ended, how long ago it merged or was cancelled, muted, at the right where a running
+    // card's age stands, before the tags; the label is kept up as time passes, in a room as wide as it grows.
+    if (item.work === null && item.endedTime != null) {
+      const label = new BitmapText({ text: '', style: s.mono(PALETTE.muted) });
+      view.addChild(label);
+      this.ages.set(k, { from: item.endedTime, label, shown: '', row: row1, end: right, muted: true });
+      this.age(k);
+      if (this.ageRoom === null) {
+        const probe = new BitmapText({ text: AGE_WIDEST, style: s.mono(PALETTE.muted) });
+        this.ageRoom = probe.width;
+        probe.destroy();
+      }
+      right -= this.ageRoom + 8;
+    }
     // Of an item whose work has ended, the lines that work added and removed, at the right of its one row, each in its
     // colour (`LINES_LOOKS`), as the item's window says them.
     const ended = item.work === null ? item.endedLines : null;
@@ -2387,7 +2427,7 @@ export class SnapScene {
     // How long it has gone on, at the right, its colour by its age; the label is kept up as time passes.
     const label = new BitmapText({ text: '', style: s.mono(PALETTE.muted) });
     view.addChild(label);
-    this.ages.set(k, { from: w.from, label, shown: '', row: row2 });
+    this.ages.set(k, { from: w.from, label, shown: '', row: row2, end: NODE_W - 8, muted: false });
     this.age(k);
     return view;
   }
@@ -2463,6 +2503,20 @@ export class SnapScene {
   /// colour, any with none left out; for the tests. None for an item the tree does not draw, and a shadow.
   drawnTags(id: number): DrawnTag[] | null {
     return this.tagsDrawn.get(id) ?? null;
+  }
+
+  /// What the card of item `id` writes of a time it counts from, for the tests: how long its work has gone on, or how long
+  /// ago its work ended, and whether it is muted. None where it writes none, or the tree does not draw it.
+  drawnAge(id: number): { text: string; muted: boolean } | null {
+    const k = this.real.get(id);
+    const a = k === undefined ? undefined : this.ages.get(k);
+    return a === undefined ? null : { text: a.shown, muted: a.muted };
+  }
+
+  /// Where the star of each item the owner follows was drawn, by the item's number, for the tests: its middle and how far
+  /// out its points go, in the tree's own measure, which the tree's size makes pixels of the screen ([`FOLLOW_STAR`]).
+  drawnStars(): Map<number, { x: number; y: number; r: number }> {
+    return new Map(this.starsDrawn);
   }
 
   /// The number each card of the tree wrote, shadows and deliverables too, in the tree's order, and where its title
@@ -2562,7 +2616,8 @@ export class SnapScene {
     return view;
   }
 
-  /// Puts at the right of an item's second row how long its work has gone on, when the label has changed.
+  /// Writes on a card how long its work has gone on, or how long ago it ended, where the label stands ([`Age`]), when
+  /// the label has changed.
   private age(k: number) {
     const a = this.ages.get(k);
     if (a === undefined || this.styles === null) return;
@@ -2570,8 +2625,8 @@ export class SnapScene {
     if (label === a.shown) return;
     a.shown = label;
     a.label.text = label;
-    a.label.style = this.styles.mono(TONE()[tone]);
-    a.label.position.set(NODE_W - 8 - a.label.width, a.row - a.label.height / 2);
+    a.label.style = this.styles.mono(a.muted ? PALETTE.muted : TONE()[tone]);
+    a.label.position.set(a.end - a.label.width, a.row - a.label.height / 2);
   }
 
   /// Brings the item of rank `rank` in column `d` to the middle of the screen, up and down.
@@ -2985,6 +3040,8 @@ export class SnapScene {
       this.toneEdgesLifted.line,
       this.toneEdgesLifted.near,
       this.toneEdgesLifted.far,
+      this.stars,
+      this.starGlow,
     ];
     const hidden = [...still, this.marks, this.edges, this.map];
     const shown = hidden.map((c) => c.visible);
@@ -4262,6 +4319,22 @@ export class SnapScene {
         lit.far.renderable = drawsAny(lit.far);
         lit.near.renderable = drawsAny(lit.near);
       }
+      // Each item the owner follows has a star at its card's top left corner, over everything, glowing, as large on the
+      // screen at every size the tree is drawn at: white where the page is dark, in the text's colour where it is light.
+      this.stars.clear();
+      this.starGlow.clear();
+      this.starsDrawn.clear();
+      const onScreen = 1 / this.zoom;
+      const starColour = Number.parseInt((this.adds ? PALETTE.glowTo : PALETTE.ink).slice(1), 16);
+      for (const i of drawn) {
+        if (!this.shownItems[i].followed || !isWhole(i)) continue;
+        const b = cardBox(i);
+        const r = FOLLOW_STAR * onScreen;
+        this.starGlow.poly(starPoints(b.x, b.y - b.h, r * FOLLOW_HALO)).fill(starColour);
+        this.stars.poly(starPoints(b.x, b.y - b.h, r)).fill(starColour);
+        this.starsDrawn.set(this.ids[i], { x: b.x, y: b.y - b.h, r });
+      }
+      this.starGlow.renderable = drawsAny(this.starGlow);
       // The item under the pointer and the item selected are lit by the light along their edges, drawn at every frame
       // after the still parts; the selected one's as strong again at the height of its flash.
       this.chosenDrawn = picked >= 0 && isWhole(picked) ? { id: this.ids[picked], out: flare, alpha: 1 + flare } : null;
@@ -4340,6 +4413,7 @@ export class SnapScene {
       this.toneEdges.near,
       this.toneEdgesLifted.far,
       this.toneEdgesLifted.near,
+      this.starGlow,
     ];
   }
 
