@@ -668,6 +668,7 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
     .nightly
     .expect("it names nightly workflows");
     assert_eq!(own.results, "night-results");
+    let mut missed = Vec::new();
     for (wrong, fault) in [
         ("workflows = []", "ci.nightly.workflows: names at least one workflow"),
         (
@@ -695,9 +696,14 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
             "ci.nightly.results: names the artifact",
         ),
     ] {
-        let refused = declared(&ci(&format!("\n[ci.nightly]\n{wrong}\n"))).unwrap_err();
-        assert!(refused.contains(fault), "{wrong}: {refused}");
+        match declared(&ci(&format!("\n[ci.nightly]\n{wrong}\n"))) {
+            Ok(_) => missed.push(format!("{wrong}: accepted")),
+            Err(refused) if !refused.contains(fault) => missed.push(format!("{wrong}: {refused}")),
+            Err(_) => {}
+        }
     }
+    // Every wrong declaration is tried before the test says which was not refused as it should be.
+    assert!(missed.is_empty(), "{missed:#?}");
     let refused = declared(&ci("\n[ci.nightly]\nworkflow = \"nightly.yml\"\n")).unwrap_err();
     assert!(
         refused.contains("unknown field `workflow`") || refused.contains("missing field"),
