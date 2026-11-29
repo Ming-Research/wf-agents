@@ -21,6 +21,12 @@ describe('the route', () => {
     expect(routeOf('#/console/items/141')).toEqual({ view: 'console', item: 141 });
     expect(routeOf('#/console/items/one')).toEqual({ view: 'console' });
     expect(routeOf('#/flow')).toEqual({ view: 'flow' });
+    expect(routeOf('#/flow/engineer')).toEqual({ view: 'flow', name: 'engineer' });
+    expect(routeOf('#/flow/engineer/')).toEqual({ view: 'flow', name: 'engineer' });
+    expect(routeOf('#/flow/a%20b%2Fc')).toEqual({ view: 'flow', name: 'a b/c' });
+    // A name that is not encoded as a name is, and a path under a flow, name no flow.
+    expect(routeOf('#/flow/%E0%A4%A')).toEqual({ view: 'console' });
+    expect(routeOf('#/flow/engineer/cells')).toEqual({ view: 'console' });
     expect(routeOf('#/observations')).toEqual({ view: 'observations' });
     expect(routeOf('#/system')).toEqual({ view: 'system' });
     expect(routeOf('#/system/4w')).toEqual({ view: 'system', period: '4w' });
@@ -34,6 +40,11 @@ describe('the route', () => {
   it('gives each view its hash, and a work, with a run chosen or none, the tab of the works', () => {
     expect(hashOf({ view: 'work', work: 7 })).toBe('#/works/7');
     expect(hashOf({ view: 'flow' })).toBe('#/flow');
+    // A flow's name may hold any character, which the address carries encoded, and its tab is the flows'.
+    expect(hashOf({ view: 'flow', name: 'engineer' })).toBe('#/flow/engineer');
+    expect(hashOf({ view: 'flow', name: 'a b/c' })).toBe('#/flow/a%20b%2Fc');
+    expect(routeOf(hashOf({ view: 'flow', name: 'a b/c' }))).toEqual({ view: 'flow', name: 'a b/c' });
+    expect(tabOf({ view: 'flow', name: 'engineer' })).toBe('#/flow');
     expect(tabOf({ view: 'work', work: 7 })).toBe('#/works');
     expect(hashOf({ view: 'work', work: 7, run: 3 })).toBe('#/works/7/runs/3');
     expect(tabOf({ view: 'work', work: 7, run: 3 })).toBe('#/works');

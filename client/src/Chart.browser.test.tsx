@@ -11,9 +11,9 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Flow } from './api';
-import { Chart, MATRIX_MARKS } from './Chart';
+import { Chart, MATRIX_OWN } from './Chart';
 import { Legend } from './marks';
-import { matrix } from './matrix';
+import { FLOW_SHARED_MARKS, matrix } from './matrix';
 import { cell, everyAgent, flowOf } from './testing';
 
 /// The colour the browser draws a token in, as it gives a colour.
@@ -62,7 +62,7 @@ describe('the way back on the matrix', () => {
     flushSync(() =>
       root.render(
         <>
-          <Legend marks={MATRIX_MARKS} counts={{ wayBack: m.waysBack }} />
+          <Legend marks={FLOW_SHARED_MARKS} own={MATRIX_OWN} counts={{ wayBack: m.waysBack }} />
           <Chart matrix={m} chosen={null} onChoose={() => undefined} />
         </>,
       ),

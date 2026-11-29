@@ -28,7 +28,7 @@ use crate::view::InputKind;
 pub struct Alike {
     /// The directory that holds the flows, beside which is `agents/`.
     pub root: Option<PathBuf>,
-    /// The directory of the flow shown, whose cells' files a part may come from.
+    /// The directory of the flow, whose cells' files a part may come from.
     pub flow: Option<PathBuf>,
     /// The project's own checkout, whose declaration (`wf-agents.toml`) and files the page shows as they are there now;
     /// none where the engine follows a script and has no project.
@@ -151,7 +151,7 @@ pub struct Unknown {
     pub source: String,
 }
 
-/// All of it, for the flow shown.
+/// All of it, for one flow.
 pub fn given(flow: &Compiled, alike: &Alike) -> Given {
     let Some(root) = &alike.root else {
         return Given::Unread {
@@ -336,7 +336,7 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// The path of a file of the flow shown, given from its directory, from the directory that holds the flows'
+    /// The path of a file of the flow, given from its directory, from the directory that holds the flows'
     /// directory: one beside the flows, as `../data/`, from there.
     fn flow_file(&self, file: &str) -> String {
         match file.strip_prefix("../") {

@@ -19,7 +19,7 @@ The engine runs the flows its program carries, built in from the source the prog
 - rejected: an agent proposed that the program carry its commit and the start script take the flow files from that commit; the owner rejected it, because program and flows would stay two things matched by a number, kept by a script outside the repository.
 
 ### decision the-programs-flows-are-named-on-the-command-line
-The program's own flows are named by `--program-flow`, given once for each, in the order given; the first is the one the flow page shows, and `--flow` is refused beside it.
+The program's own flows are named by `--program-flow`, given once for each, in the order given, which is the order the flow page lists them; `--flow` is refused beside it.
 - rejected: an agent proposed an ordered list of flow names in the installation's settings; the owner rejected it, because an argument used as `--flow` is used changes least, where a setting adds a key and a change to the settings page, its example and the checks.
 
 ### decision the-program-says-the-commit-it-was-given

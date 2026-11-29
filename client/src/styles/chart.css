@@ -67,7 +67,7 @@
 }
 
 /* The corner says what runs across: "Cells" with an arrow to the right at its right beside the cells' heads. The
-   rows are of many kinds, each tagged with its own, and the corner names none of them. */
+   rows are of many kinds, each group under a title of its own, and the corner names none of them. */
 .matrix thead th.corner {
   z-index: 3;
   height: var(--cell-least);
@@ -247,19 +247,27 @@ tr.row.chosen > .block-head {
   white-space: nowrap;
 }
 
-/* The bands of rows over the data, the lines', the conditions', the tools' and `[every_agent]`'s, each with a firmer
-   line under its last row, and what each row is after its name, muted: line, test, block, tool, every_agent; and on a
-   datum's row the group whose row its watchers stand on. */
+/* The groups of rows, each under its title: the lines', the conditions', the tools', `[every_agent]`'s and the data's.
+   On a datum's row, after its name, the group whose row its watchers stand on. */
 .row-label {
   margin-left: var(--space-4);
   color: var(--muted);
   font-size: var(--size-small);
 }
 
-.matrix tbody.band tr:last-child > * {
-  border-bottom-color: var(--muted);
+/* A group's title, the first row of the group: its name in the column of the rows' names, which stays at the left, and
+   the rest of the row in the same ground, so that it reads as one line across. */
+.matrix .band-title > * {
+  height: var(--row);
+  background-color: var(--ground);
 }
 
+.matrix .band-title > th {
+  padding: 0 var(--space-8);
+  color: var(--muted);
+  font-size: var(--size-label);
+  white-space: nowrap;
+}
 
 .sign {
   flex: none;
@@ -436,6 +444,12 @@ tr.row.chosen > .block-head {
   display: flex;
   align-items: center;
   gap: var(--space-4);
+}
+
+/* Between the marks both of the flow's charts draw and those only this chart draws. */
+.legend-divider {
+  align-self: stretch;
+  border-left: var(--hairline) solid var(--line);
 }
 
 .legend .glyph {
