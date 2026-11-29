@@ -37,7 +37,7 @@ A work whose item continues a branch or pull request is made on a new branch of 
 - rejected: an agent proposed that the work commit on the old branch itself, the old pull request staying its own; the owner rejected it, because the branch name would no longer come from the work's number alone, the old branch would not stay as it was, and two works could not continue one branch.
 
 ### decision agents-run-by-their-programs-print-mode
-An agent's round is one run of the print mode of the agents' program the installation names, `claude -p` for Claude Code's command line.
+An agent's round is one run of the print mode of the agents' program the installation names, `claude -p` for Claude Code's command line and `codex exec` for Codex's.
 - rejected: an agent proposed running the agents through the Claude Agent SDK; the owner rejected it, because with a print mode he can switch accounts in the terminal or move to another program, since many programs have one, and the SDK showed no advantage that a print mode lacks.
 
 ### decision the-agents-program-is-reached-through-one-interface
@@ -45,17 +45,21 @@ The carrier reaches the agents' program only through the interface of `crates/pr
 - rejected: an agent proposed the interface and Claude's implementation as two modules of the carrier's crate, with no crate of their own; the owner rejected it, because the compiler would then no longer keep the carrier from calling Claude's details directly.
 - rejected: an agent proposed each level naming its own program and model; the owner rejected it, because no concrete problem it solves could be named.
 
+### decision a-call-the-stream-does-not-tell-is-a-line-its-hook-appends
+Where the program's stream tells no call to the model, as Codex's does not, its hook after each call appends the call's report to a file, which the carrier takes into the round's stream as it comes.
+- rejected: an agent proposed following the session's file in the program's directory, which tells the subscription's windows too; the owner rejected it, because its format is the program's own and undocumented, and it is found only by the session's id once the stream names it.
+
 ### decision the-programs-own-system-prompt-stays
 The agents' program keeps its own system prompt, with the line's system prompt appended after it, and keeps its tool for sub-agents.
 - rejected: an agent proposed loading only the tools the agents use and dropping the program's own system prompt and its sub-agent tool; the owner rejected it, because he wanted to keep the prompt, and leaned toward keeping the sub-agents, though he was unsure about them.
 
 ### decision the-agents-program-streams-its-input-and-output
-The agents' program takes its message as a stream of JSON and gives its output as a stream of JSON too, one line for each thing it does.
+The agents' program gives its output as a stream of JSON, one line for each thing it does, and takes its message as a stream of JSON where it takes one: Codex's takes plain text.
 - replaced: One result given at the end of the round was on main; the owner changed it, because the old engine streamed the output and so showed what an agent is doing, and that is to be shown again.
 - replaced: Giving the message as plain input was on main; the owner changed it, because the old engine streamed it, and a stream can carry pictures.
 
 ### decision tool-inputs-are-checked-before-they-stream
-The engine runs the agents' program with `CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING` set to 0, so that the service checks each tool's input as JSON before it streams it.
+The engine runs Claude Code's command line with `CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING` set to 0, so that the service checks each tool's input as JSON before it streams it.
 - replaced: Leaving the program to stream tool inputs as they are made was on main; the owner changed it, because it matters to mend the returns that came back cut off, and with that streaming the service no longer checks a tool's input.
 
 ### decision an-agent-ends-with-the-engine
@@ -63,7 +67,7 @@ An agent's program, like every program the engine runs, is stopped when the engi
 - replaced: Letting the agents' programs outlive the engine, with the next engine stopping them before it runs a round, was on main; the owner changed it, because a program left running spends and changes the worktree unseen: one ran eight seconds after the engine ended and committed.
 
 ### decision the-programs-directory-is-the-engines
-The agents' program keeps its settings and sessions in the engine's `profile/` in the data directory, and every command that runs it tells it to keep a session for a thousand years.
+The agents' program keeps its settings and sessions in the engine's `profile/` in the data directory, and deletes none: Claude Code's is told to keep a session for a thousand years.
 - replaced: A directory for the program named by the installation's `agents.config_dir`, under the data directory's `agents/`, was on main; the owner changed it, because he did not want to keep that `agents` directory.
 - replaced: The program's own cleanup, deleting a session after thirty days, was on main; the owner changed it, because it deleted the agents' transcripts, which he wanted kept.
 
@@ -72,7 +76,7 @@ An agent's git runs only the engine's hook, found through git's own environment 
 - rejected: an agent proposed a forwarding script for each of git's hook names, calling the repository's own hook; the owner rejected it, because a heavy hook would run on the host's processor, and the engine's own git runs no hooks.
 
 ### decision the-program-reads-only-the-users-settings
-Every command that runs the agents' program gives it `--setting-sources user`, so it reads no settings file that a work's worktree holds.
+No command that runs the agents' program lets it read a settings file a work's worktree holds: Claude Code's reads only the user's (`--setting-sources user`), Codex's none (`--ignore-user-config`).
 - replaced: Setting which settings files the program reads in the installation (`agents.setting_sources`) was on main; the owner changed it, because every installation had to keep the same value, and any other would let the program read files an agent can write.
 
 ### decision agents-run-as-the-engines-user
@@ -85,9 +89,10 @@ Asked to stop, the engine begins no round of any work and ends once the rounds u
 - replaced: Stopping at once, with the next start going on from what each cut-off try kept, was on main; the owner changed it, because every stop, and so every install of a new build, lost what was left of each round under way and its return.
 
 ### decision what-a-program-leaves-is-stopped
-As a program the engine runs ends by itself, what it left in its group is stopped, TERM then KILL 3 s later, and its work's records count it with the program, a fork's too.
+As a program the engine runs ends, by itself or stopped, what it left in its group or in one a descendant made is stopped, TERM then KILL 3 s later, and its work's records count it with the program.
 - rejected: an agent proposed waiting for what a program left to end by itself, its time and cost counted in its round; the owner rejected it, because the round would hold its slot for output nobody reads, and a service left running would never let it end.
 - replaced: Leaving what a program left in its group running, unwatched and uncounted, was on main; the owner changed it, because it went on running and spending where nobody saw it, while nobody reads what it does once its program has ended.
+- replaced: Stopping only what was left in the program's own group was on main; the owner changed it, because Codex runs each of its model's commands in a group of its own, which went on running after the program was stopped.
 
 ### decision data-directory-is-made-on-purpose
 The engine makes a data directory's store only when started with `--new`, and refuses `--new` where the directory holds a store, so that a named directory is never taken for a new data directory.

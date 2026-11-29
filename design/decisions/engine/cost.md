@@ -19,7 +19,7 @@ Each time the owner lets on a work the engine paused for its spending, it may sp
 - replaced: Words beside a work paused for its budget that said only how much it had spent over its budget was on main; the owner changed it, because they should say how much letting it run again adds.
 
 ### decision a-miss-is-told-from-the-records
-A round or a fork missed its session's cache if, while it was alive, its first call read under half of what the session held; a round's miss is expected, wf-agents' fault or of unknown cause.
+Where its program's cache life is known, a round or a fork missed its session's cache if, while it lived, its first call read under half of what the session held; it is expected, a fault or not known.
 - rejected: an agent proposed counting a miss in the cost figures a project's architect reads; the owner rejected it, because the project being run need not be wf-agents, and a miss is wf-agents' to fix, so it should come to him.
 - replaced: Saying a fork was not read from the cache when it read under 80% of the session was on main; the owner changed it, because the same thing was then defined in two places, a round's miss and a fork's.
 - rejected: an agent proposed one test for both at 80%; the owner rejected it, because more rounds would be judged as misses, and the history of works already run would be judged again.
@@ -40,6 +40,8 @@ A call of a tool is judged, for its time and for the size of its result, against
 - rejected: an agent proposed judging a call against the earlier calls of its tool whose requests fill the same fields; the owner rejected it, because it is a new rule that also changes how time is judged, thins each kind's history, and still misses a full result as large as the other full ones.
 
 ### decision a-cost-not-reported-is-priced-from-reports-or-not-known
-A call the program reports no cost of is priced from its earlier reports of the work's calls on the model; with none, its cost is kept and shown as not known, and the work waits for the owner.
+A program that reports no cost has its calls priced at its table's prices of their model; another's call it reports no cost of is priced from its reports of the work's calls on it, else not known.
 - replaced: Pricing such a call from a table of each model's list prices, by the model's name, and a model the table did not name at the dearest on it, was on main; the owner changed it, because models are upgraded and a table falls behind.
 - rejected: an agent proposed adding the new models to the table; the owner rejected it, because the table would fall behind again.
+- rejected: an agent proposed a table of OpenAI's prices by model name in Codex's crate; the owner rejected it, because that is the table this decision replaced: models are upgraded, it falls behind, and a new model it does not name is not known.
+- rejected: an agent proposed keeping a Codex call's cost as not known, pausing no work for a program that never reports one; the owner rejected it, because a work's budget and the dollars of the System view would then not hold for Codex, leaving only tokens.

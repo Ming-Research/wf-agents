@@ -29,12 +29,12 @@ The Gone wrong part's tile Rounds sent back unfolds them by item, the most sent 
 - replaced: A list of the rounds sent back one by one, the latest first, with no reason, was on main; the owner changed it, because why and where the returns were sent back could not be seen at a glance.
 
 ### decision the-page-changes-what-is-tuned-while-the-engine-runs
-The Settings view changes the language, the program in use, each program's models and compaction context, the highest level of an item and of a round, and the slots; the rest only in the file.
+The Settings view changes the language, the program in use, each level's model and compaction context, the prices of models of a program that reports no cost, the highest levels, and the slots.
 - replaced: Four settings from the installation's file, shown but not changeable on the page, was on main; the owner changed it, because the page showed too little, and what is tuned while works go on should be changed there.
 - replaced: The levels' models set only in the installation's file was on main; the owner changed it, because he wanted the levels' models, and what goes with them, in the page's settings.
 
 ### decision the-accounts-are-used-removed-and-added-there
-Beside them the Settings view lists the accounts: the one in use marked, each other with Use, which acts at once, and Remove, which asks once; an account is added by its name and its token.
+Beside them the Settings view lists the accounts: the one in use marked, each other with Use, at once, and Remove, asked once; one is added by its name and its token, got as the program in use says.
 - replaced: A table of the program's directories, one for each account, each signed in by hand and switched to only after the owner said yes, was on main; the owner changed it, because switching no longer loses the sessions, so one press may switch.
 
 ### decision the-usage-column-names-the-services-windows

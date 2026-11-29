@@ -3,7 +3,7 @@
 The accounts the agents' program makes its calls under, which the owner adds on the page and switches between.
 
 ### decision an-account-is-a-name-and-a-token-in-the-keychain
-An account is a name the owner gives and a token the program in use makes, one-year from `claude setup-token` for Claude Code, kept in the macOS login keychain and not in any file, setting or record.
+An account is a name the owner gives and a token of the program in use, a year's from `claude setup-token` or a Codex API key with no end, kept in the macOS login keychain and in no file or record.
 - replaced: An account as the program's own directory, signed in by hand, was on main; the owner changed it, because a sign-in lasts about four weeks, so every account had to be signed in again by hand each month.
 
 ### decision the-account-in-use-is-the-engines-own-state

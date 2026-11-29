@@ -172,8 +172,13 @@ describe('the Settings view', () => {
     );
     const slots = box(page, 'agents.slots').closest('tr')!;
     expect(slots.lastElementChild?.textContent).toBe('2');
-    const limit = box(page, 'agents.programs.claude.compact_at').closest('tr')!;
-    expect(limit.lastElementChild?.textContent).toBe('500000 · left out of the file');
+    // Each level's context at which a session is compacted is a box of its own.
+    expect(['1', '2', '3'].map((level) => box(page, `agents.programs.claude.compact_at.${level}`).value)).toEqual([
+      '500000',
+      '500000',
+      '500000',
+    ]);
+    expect(box(page, 'agents.programs.claude.compact_at.2').getAttribute('inputmode')).toBe('numeric');
     const fileOnly = [...part(page, 'Changed in install.toml only').querySelectorAll('.file-table')];
     expect(fileOnly.map((t) => t.querySelector('h4')?.textContent)).toEqual([
       '[agents]',
@@ -236,6 +241,80 @@ describe('the Settings view', () => {
     type(box(page, 'owner.language'), 'English');
     expect(save(page).disabled).toBe(false);
     expect(page.querySelector('ul.failed')).toBeNull();
+  });
+
+  it('changes a level of a program that reports no cost to a model with no prices together with its three prices, in one save', async () => {
+    const page0 = fixtureSettings();
+    page0.programs = ['claude', 'codex'];
+    page0.priced = ['codex'];
+    const price = (written: string) => ({ written, running: null, change: { kind: 'price' as const } });
+    page0.tables.push(
+      {
+        name: 'agents.programs.codex.models',
+        leftOut: false,
+        keys: [{ key: '1', written: '"gpt-6-luna"', running: null, change: { kind: 'name' } }],
+      },
+      {
+        name: 'agents.programs.codex.compact_at',
+        leftOut: false,
+        keys: [{ key: '1', written: '230000', running: null, change: { kind: 'count' } }],
+      },
+      {
+        name: 'agents.programs.codex.prices.gpt-6-luna',
+        leftOut: false,
+        keys: [
+          { key: 'input', ...price('0.25') },
+          { key: 'cached', ...price('0.025') },
+          { key: 'output', ...price('2.0') },
+        ],
+      },
+    );
+    const s = settingsSource(page0);
+    const page = draw(s.source);
+    await settle();
+    // The prices the file gives of the level's model are boxes beside it; none is opened while the model has them.
+    expect(box(page, 'agents.programs.codex.prices.gpt-6-luna.output').value).toBe('2.0');
+    const sol = 'agents.programs.codex.prices."gpt-6.2-sol"';
+    expect(box(page, `${sol}.input`)).toBeNull();
+    type(box(page, 'agents.programs.codex.models.1'), 'gpt-6.2-sol');
+    // The model has no prices: its three are opened right after its level, to be written with it.
+    const rows = [...page.querySelectorAll('table[aria-label="The settings the page changes"] tbody tr')];
+    const at = rows.findIndex((r) => r.querySelector('[aria-label="agents.programs.codex.models.1"]') !== null);
+    expect(rows.slice(at + 1, at + 4).map((r) => r.querySelector('input')?.getAttribute('aria-label'))).toEqual([
+      `${sol}.input`,
+      `${sol}.cached`,
+      `${sol}.output`,
+    ]);
+    expect(rows[at + 1].lastElementChild?.textContent).toBe('written with the model');
+    expect(box(page, `${sol}.input`).getAttribute('inputmode')).toBe('decimal');
+    expect(save(page).disabled).toBe(true);
+    expect([...page.querySelectorAll('ul.failed li')].map((l) => l.textContent)).toEqual(
+      ['input', 'cached', 'output'].map((p) => `${sol}.${p} is a number of dollars a million tokens, none below nothing`),
+    );
+    // Given back a model the file gives prices of, the level opens none, and nothing is changed.
+    type(box(page, `${sol}.input`), '9');
+    type(box(page, 'agents.programs.codex.models.1'), 'gpt-6-luna');
+    expect(box(page, `${sol}.input`)).toBeNull();
+    expect(save(page).title).toBe('Nothing is changed yet');
+    type(box(page, 'agents.programs.codex.models.1'), 'gpt-6.2-sol');
+    expect(box(page, `${sol}.input`).value).toBe('');
+    type(box(page, `${sol}.input`), '1.25');
+    type(box(page, `${sol}.cached`), '0.125');
+    type(box(page, `${sol}.output`), '10');
+    expect(save(page).disabled).toBe(false);
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent).toEqual([
+      {
+        base: 'fixture',
+        set: [
+          { key: 'agents.programs.codex.models.1', value: 'gpt-6.2-sol' },
+          { key: `${sol}.input`, value: 1.25 },
+          { key: `${sol}.cached`, value: 0.125 },
+          { key: `${sol}.output`, value: 10 },
+        ],
+      },
+    ]);
   });
 
   it('keeps what was typed through a refusal, the file changed under it, and a reload, and drops a key the file now has', async () => {
@@ -421,7 +500,36 @@ describe('the Settings view', () => {
     expect(rows[0].children[0].querySelector('.warn-text')).toBeNull();
     expect((rows[0].children[0] as HTMLElement).title).toMatch(/^Added [-\d]+ [:\d]+; its token lasts until [-\d]+ [:\d]+\.$/);
     expect(page.textContent).not.toContain('No account is');
-    expect(page.querySelector('code.command')?.textContent).toBe('claude setup-token');
+    // How to get a token is said in the program's words, its command in the monospace to copy.
+    const adding = page.querySelector('.account-add + p') as HTMLElement;
+    expect(adding.textContent).toBe(
+      'Run claude setup-token while the browser is signed in to that account, and paste the token it prints.',
+    );
+    expect(adding.querySelector('code.mono')?.textContent).toBe('claude setup-token');
+  });
+
+  it("says how to get a token in the words of the program in use, and of a token with no end, no end", async () => {
+    const s = settingsSource();
+    const sentence =
+      "Make an API key on OpenAI's API keys page (platform.openai.com/api-keys) for the account, and paste it: it has " +
+      'no end, and lasts until it is deleted there.';
+    s.accounts = {
+      ...fixtureAccounts(),
+      adding: sentence,
+      accounts: fixtureAccounts().accounts.map((a) => ({ ...a, lasts: null })),
+    };
+    const page = draw(s.source);
+    await settle();
+    const adding = page.querySelector('.account-add + p') as HTMLElement;
+    expect(adding.textContent).toBe(sentence);
+    expect(adding.querySelector('code')).toBeNull();
+    // The token added 350 days ago, which would end within a month were it Claude's, has no end, and no row warns.
+    const rows = accountRows(page);
+    expect(rows.map((r) => r.children[0].querySelector('.warn-text'))).toEqual([null, null, null]);
+    expect((rows[2].children[0] as HTMLElement).title).toMatch(/^Added [-\d]+ [:\d]+\.$/);
+    expect(page.textContent).not.toContain('lasts until');
+    type(accountBox(page, 'name'), 'key');
+    expect(button(page, 'Add').title).toBe("Paste the account's token");
   });
 
   it('looks under the accounts as it opens, says a look under way and one that failed, and reads them again on a change', async () => {

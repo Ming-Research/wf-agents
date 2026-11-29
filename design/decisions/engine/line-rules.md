@@ -42,7 +42,7 @@ A project's declaration names the variables its toolchain reads (`[environment]`
 - replaced: Leaving the variable unset was on main; the owner changed it, because then a round does not download hundreds of megabytes unseen, and a missing toolchain is an error the agent sees.
 
 ### decision permissions-are-rules-not-a-mode
-The engine refuses `permissions.defaultMode` in the program's settings file; permissions are `--allowedTools` rules.
+The engine refuses `permissions.defaultMode` in Claude Code's settings file; its permissions are `--allowedTools` rules.
 - replaced: Accepting --permission-mode in the arguments, and reading bypassPermissions and auto as allowing every command, was on main; the owner changed it, because the program starts in default mode under CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which the engine always sets.
 
 ### decision the-flow-says-what-agents-may-do

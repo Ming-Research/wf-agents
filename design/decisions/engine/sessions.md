@@ -17,7 +17,7 @@ The owner has no action that starts a line's session anew; the records of sessio
 - replaced: An action for the owner to start a line's session anew, a button on the work's page and a command, was on main; the owner changed it, because its page was broken and the action was of no use.
 
 ### decision a-session-is-kept-warm-from-its-own-last-call
-Each session of a line its work can come back to is pinged `agents.programs.<name>.warm_minutes` after its own last call, whoever holds the work, unless a round of its own line is under way.
+Where its program's cache life is known, each session a work can come back to is pinged `agents.programs.<name>.warm_minutes` after its last call, whoever holds the work, but in its line's round.
 - replaced: Leaving a waiting session to let its cache expire was on main; the owner changed it, because while the context is not very large, a ping costs a fortieth of the write an expired cache costs, and almost always pays for itself.
 - replaced: Sending no ping while the engine held every work as it started, or while one work was paused, was on main; the owner changed it, because a hold stops the work from going on, and a cache left to go cold during the hold costs a whole write when the work goes on.
 - replaced: Pinging a session only while none of its work's rounds was under way, a ping holding back every round of its work, was on main; the owner changed it, because a round on one line left the work's other sessions unpinged for its whole length and their caches expired.
@@ -32,12 +32,13 @@ One switch says whether sessions are kept warm at all: the engine's own state, k
 - replaced: Settings of the installation, read when the engine starts, that kept sessions warm through a pause was on main; the owner changed it, because he turns off one switch over every ping to stop the spending at once, and a switch that waits for a restart cannot do that.
 
 ### decision a-session-is-compacted-at-the-installations-number
-Every round's command line gives the agents' program the installation's `agents.programs.<name>.compact_at` as the context to compact the line's session at; no session starts anew for its size.
+Each round's command line gives the agents' program the installation's `agents.programs.<name>.compact_at` of the round's level as the context to compact at; no session starts anew for its size.
 - replaced: A limit lowered to a level worked out from the history of the line's own sessions was on main; the owner changed it, because judging by history is for watching the system's health, and the limit is the owner's number.
 - rejected: an agent proposed starting a line's session anew earlier, since each call of a round reads its whole context from the cache; the owner rejected it, because a large session is normal, and how the program calls its tools within a round is not the system's concern.
 - replaced: The engine starting a new session for a session past its size was on main; the owner changed it, because the line then went back to its loading cell and through many cells again, while a compacted session goes on in its own cell.
 - rejected: an agent proposed keeping the number in the agents' program's own settings file; the owner rejected it, because there the engine could not see the number and the page could not show it.
 - replaced: The number named `sessions.context_limit` was on main; the owner changed it, because the name no longer said that it is where the program compacts the session.
+- replaced: One number for every level of a program was on main; the owner changed it, because the models' windows differ, Codex's `gpt-6.2-astra` and `gpt-6-luna` holding 272,000 tokens, and the number the page shows should be the one in force.
 
 ### decision a-compaction-reopens-the-session-under-its-id
 When a line's session is compacted during a round, the engine records it as the session reopened, which runs no cell, and the session goes on under its id.
