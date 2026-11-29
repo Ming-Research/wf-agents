@@ -77,17 +77,26 @@ fn a_failure_stands_for_as_long_as_the_runs_after_it_judge_nothing() {
     assert_eq!(said.run.map(|run| run.id), Some(2));
 }
 
-// A run that passed after the failure ends it, the runs listed in any order; a passed run is the one a pass rests on.
+// A run that passed after the failure ends it, the runs listed in any order; a passed run is the one a pass rests on. Each
+// of the six orders the three runs may be listed in says so: a list kept in the order GitHub gives it, newest first, is
+// but one of them.
 #[test]
 fn a_pass_after_a_failure_is_the_workflow_passing_in_whatever_order_the_runs_are_listed() {
     let runs = [
-        run(3, Some("success"), 0),
         run(1, Some("success"), 2),
         run(2, Some("failure"), 1),
+        run(3, Some("success"), 0),
     ];
-    let said = classify(&runs, NIGHT, "main");
-    assert_eq!(said.state, NightlyState::Passed);
-    assert_eq!(said.run.map(|run| run.id), Some(3));
+    let mut wrong = Vec::new();
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let listed: Vec<Past> = order.iter().map(|&at| runs[at].clone()).collect();
+        let said = classify(&listed, NIGHT, "main");
+        let id = said.run.map(|run| run.id);
+        if (said.state, id) != (NightlyState::Passed, Some(3)) {
+            wrong.push(format!("listed as {order:?}: {:?} on run {id:?}", said.state));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 fn declaring(workflows: &[&str]) -> impl FnOnce(&mut Config) {
