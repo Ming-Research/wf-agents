@@ -6,7 +6,8 @@
 //! them in red, and each question of a work that has not ended the owner may answer ahead, as the page counts them in
 //! orange; a work at fault, stalled, or whose state cannot be worked out, which the page marks halted; and, from the
 //! records of every work ([`driver::attention`]), the pause of everything, the wait every work shares, a project's red
-//! main, and a pause of the owner's whose items have all ended. Beside them, what holds work back without anyone being
+//! main (its tests, or a nightly workflow that failed), a nightly workflow that has not run on main as it usually does,
+//! and a pause of the owner's whose items have all ended. Beside them, what holds work back without anyone being
 //! asked: a project's turn to check and merge, held by a work whose round or call has been under way longer than
 //! [`Times::turn`] while other works wait for it; a round or call that has waited for a runner longer than
 //! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
@@ -55,7 +56,7 @@ use work::Time;
 
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
-use crate::system::RedTest;
+use crate::system::{NightlyReason, NightlyRed, RedTest};
 use crate::talks::Talks;
 use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, Pauser, QuestionPage, Wait, Waited};
 
@@ -117,6 +118,18 @@ pub enum Line {
         project: String,
         tests: Vec<RedTest>,
         works: Vec<Of>,
+        /// The nightly workflows of the project that failed on main, which no work waits for; what a job's failed step
+        /// printed is left out, which only the System view carries.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        nightly: Vec<NightlyRed>,
+    },
+    /// A nightly workflow of the project has not run on main as it usually does, or GitHub refused what the engine asked
+    /// of it, which no wait mends. It is about no work.
+    NightlyUnknown {
+        since: u64,
+        project: String,
+        workflow: String,
+        reason: NightlyReason,
     },
     /// The work's records cannot be those of a work.
     Fault { of: Of, since: u64, now: Now },
@@ -362,10 +375,15 @@ impl Line {
     /// What tells this thing from every other that stands at once: its kind, its work, and the project or runner where
     /// it names one, as 32 bits of their FNV-1a hash. A mark names by it what it gave in the millisecond of its read.
     pub fn key(&self) -> u32 {
+        let joined: String;
         let (kind, work, name): (u8, u64, &str) = match self {
             Line::Everything { .. } => (0, 0, ""),
             Line::Agents { outage, .. } => (1, outage.work, ""),
             Line::MainRed { project, .. } => (2, 0, project.as_str()),
+            Line::NightlyUnknown { project, workflow, .. } => {
+                joined = format!("{project}\n{workflow}");
+                (18, 0, joined.as_str())
+            }
             Line::Fault { of, .. } => (3, of.work, ""),
             Line::Broken { of, .. } => (4, of.work, ""),
             Line::Stalled { of, .. } => (5, of.work, ""),
@@ -395,6 +413,7 @@ impl Line {
             Line::Everything { since, .. }
             | Line::Agents { since, .. }
             | Line::MainRed { since, .. }
+            | Line::NightlyUnknown { since, .. }
             | Line::Fault { since, .. }
             | Line::Broken { since, .. }
             | Line::Stalled { since, .. }
@@ -552,7 +571,12 @@ pub(crate) fn gather(
                     outage.work.0,
                 ));
             }
-            Heed::MainRed { project, tests, works } => {
+            Heed::MainRed {
+                project,
+                tests,
+                works,
+                nightly,
+            } => {
                 let works = (works.iter())
                     .map(|work| item_of(&by_work, work.0).map(of_item))
                     .collect::<Result<_, _>>()?;
@@ -562,6 +586,26 @@ pub(crate) fn gather(
                         project,
                         tests: tests.iter().map(RedTest::of).collect(),
                         works,
+                        nightly: (nightly.iter())
+                            .map(|failure| NightlyRed::of(failure).without_tails())
+                            .collect(),
+                    },
+                    0,
+                    since,
+                    0,
+                ));
+            }
+            Heed::NightlyUnknown {
+                project,
+                workflow,
+                reason,
+            } => {
+                things.push(thing(
+                    Line::NightlyUnknown {
+                        since: since.0,
+                        project,
+                        workflow,
+                        reason: NightlyReason::of(&reason),
                     },
                     0,
                     since,
@@ -1096,6 +1140,7 @@ mod tests {
             accounts: false,
             observations: false,
             going,
+            nightly: false,
         }
     }
 
@@ -1281,6 +1326,7 @@ mod tests {
                 item: 90,
                 title: "Greet".to_string(),
             }],
+            nightly: Vec::new(),
         };
         let said = serde_json::to_value(&line).expect("it is said");
         assert_eq!(
@@ -1294,6 +1340,51 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<Line>(said).expect("it is read"), line);
+    }
+
+    // A nightly workflow that has not run or that GitHub refused is a line of its own kind, about no work, which names
+    // the project and the workflow and is read back as it was said; two workflows of one project are two things, each with
+    // a key of its own, and neither has the key of the project's red main. Milliseconds; the one test of this line's wire
+    // shape.
+    #[test]
+    fn a_nightly_workflow_not_known_is_a_line_of_its_own_kind_with_a_key_of_its_own() {
+        let line = |workflow: &str| Line::NightlyUnknown {
+            since: 1_700_000_000_000,
+            project: "Firn-wf".to_string(),
+            workflow: workflow.to_string(),
+            reason: NightlyReason::NotRun {
+                why: "it has no run on main".to_string(),
+                last: None,
+            },
+        };
+        let said = serde_json::to_value(line("nightly.yml")).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "kind": "nightlyUnknown",
+                "since": 1_700_000_000_000u64,
+                "project": "Firn-wf",
+                "workflow": "nightly.yml",
+                "reason": { "kind": "notRun", "why": "it has no run on main" },
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Line>(said).expect("it is read"),
+            line("nightly.yml")
+        );
+        assert_eq!(line("nightly.yml").since(), 1_700_000_000_000);
+        let red = Line::MainRed {
+            since: 1_700_000_000_000,
+            project: "Firn-wf".to_string(),
+            tests: Vec::new(),
+            works: Vec::new(),
+            nightly: Vec::new(),
+        };
+        let keys = [line("nightly.yml").key(), line("soak.yml").key(), red.key()];
+        assert!(
+            keys[0] != keys[1] && keys[0] != keys[2] && keys[1] != keys[2],
+            "{keys:?}"
+        );
     }
 
     // A held request is woken by a change that names a work or sets another flag, also where `going` is set with it,

@@ -10,6 +10,7 @@ mod histories;
 mod incremental;
 mod items;
 mod mains;
+mod nightly;
 mod observations;
 mod only_added;
 mod opening;

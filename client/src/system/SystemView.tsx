@@ -33,7 +33,7 @@ import {
 import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
 import { copiesTone, copiesWords } from './copies';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
-import { redMainWords } from './redMain';
+import { nightlyRedWords, nightlyUnknownTone, nightlyUnknownWords, redMainWords } from './redMain';
 import {
   crowdWords,
   endedWords,
@@ -128,6 +128,8 @@ export function SystemView({ period, active = true }: { period: Period; active?:
     if (changed.copies) copies.read();
     if (changed.items || changed.works.length > 0) {
       engine.read();
+      span.read();
+    } else if (changed.nightly === true) {
       span.read();
     }
   }, readAll);
@@ -237,8 +239,47 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
         {/* A project whose main fails a test on its head: its works wait on what no change of theirs mends. */}
         {(system?.redMain ?? []).map((red) => (
           <Fragment key={red.project}>
-            <dt>Main of {red.project}</dt>
-            <dd className="failed">{redMainWords(red)}</dd>
+            {red.tests.length > 0 && (
+              <>
+                <dt>Main of {red.project}</dt>
+                <dd className="failed">{redMainWords(red)}</dd>
+              </>
+            )}
+            {/* A nightly workflow that failed on main: no work waits for it, and the end of what each failed job's step
+                printed is a click away. */}
+            {(red.nightly ?? []).map((nightly) => (
+              <Fragment key={nightly.workflow}>
+                <dt>
+                  Nightly {nightly.workflow} of {red.project}
+                </dt>
+                <dd className="failed">
+                  {nightlyRedWords(nightly, red.since)}{' '}
+                  <a className="link" href={nightly.url} target="_blank" rel="noreferrer">
+                    the run
+                  </a>
+                  {nightly.jobs
+                    .filter((job) => job.tail !== undefined)
+                    .map((job) => (
+                      <details key={job.name}>
+                        <summary>{job.name}</summary>
+                        <pre className="content">{job.tail}</pre>
+                      </details>
+                    ))}
+                </dd>
+              </Fragment>
+            ))}
+          </Fragment>
+        ))}
+        {/* A nightly workflow the engine cannot say as it is: one that has not run as it usually does, one that ran once, and
+            one GitHub could not be read for; orange, but for what GitHub refused. */}
+        {(system?.nightlyUnknown ?? []).map((unknown) => (
+          <Fragment key={`${unknown.project}/${unknown.workflow}`}>
+            <dt>
+              Nightly {unknown.workflow} of {unknown.project}
+            </dt>
+            <dd className={nightlyUnknownTone(unknown) === 'failed' ? 'failed' : 'warn-text'}>
+              {nightlyUnknownWords(unknown)}
+            </dd>
           </Fragment>
         ))}
         {/* An engine that keeps no copies, one that runs a script, has none to show. */}

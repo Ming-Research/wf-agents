@@ -442,3 +442,45 @@ async fn the_open_pull_requests_are_asked_of_the_named_projects_host_and_one_not
         Err(format!("the project held is held: {HELD}"))
     );
 }
+
+// A project whose host is its own repository has no schedule whose runs the engine could read: a declaration that names
+// nightly workflows is refused for it, saying where, and the same declaration is no fault where GitHub is the host. The
+// repository's own declaration, with a command that checks it, is the declaration.
+#[test]
+fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refused_and_one_on_github_is_not() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let beside = flow::agents::read(&root.join("flow")).expect("what is written beside the flows is read");
+    let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
+    let mut declaration = Declaration::read(&text, flow::agents::DECLARATION, &beside).expect("it is a declaration");
+    declaration.local = Some(flow::agents::Local {
+        check: "true".to_string(),
+    });
+    let own = Project {
+        repo: PathBuf::from("."),
+        main: "main".to_string(),
+        allowed_config: Vec::new(),
+        github: None,
+        commits: flow::agents::Commits::default(),
+        tree: String::new(),
+    };
+    assert_eq!(needs_of_its_host(&own, &declaration), Vec::<String>::new());
+    declaration.ci.as_mut().expect("it declares CI").nightly = Some(flow::agents::CiNightly {
+        workflows: vec!["nightly.yml".to_string()],
+        results: "test-results".to_string(),
+    });
+    assert_eq!(
+        needs_of_its_host(&own, &declaration),
+        ["wf-agents.toml [ci.nightly] names workflows GitHub runs, and the project's host is its own repository"]
+    );
+    let hosted = Project {
+        github: Some(crate::settings::GitHub {
+            repository: "owner/name".to_string(),
+            remote: "origin".to_string(),
+            start_minutes: 10,
+            gh: "gh".to_string(),
+            runners: Vec::new(),
+        }),
+        ..own
+    };
+    assert_eq!(needs_of_its_host(&hosted, &declaration), Vec::<String>::new());
+}

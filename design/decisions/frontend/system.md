@@ -7,7 +7,7 @@ The state of the database's copies is shown in the System view's section on what
 - replaced: A grey, red or orange line at the top of the Works page was on main; the owner changed it, because the backup belongs to the installation and not to a work, and the line told him nothing while all was well.
 
 ### decision a-red-main-stands-on-the-system-view-only
-A project whose main is red is a row of the System view's section on what is going on now, in the colour of a failure; the console carries no mark of it.
+A project whose main is red, and each nightly workflow the engine cannot say as it is, are rows of the System view's section on what is going on now, in red or orange; the console marks neither.
 - rejected: an agent proposed a mark beside the project's name in the console's list as well; the owner rejected it, because the same fact would stand in two places, with one more mark to explain, and the list means what waits for the owner, while a red main waits for the architect.
 
 ### decision a-work-whose-state-cannot-be-worked-out-has-a-tile-of-its-own

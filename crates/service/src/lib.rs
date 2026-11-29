@@ -126,6 +126,10 @@ pub enum Message {
         act: Act,
         reply: oneshot::Sender<Result<Acted, Refusal>>,
     },
+    /// What the engine read of a nightly workflow of a project on main.
+    Nightly { read: store::NightlyRead },
+    /// The nightly workflows a project's declaration names, as the engine starts.
+    NightlyDeclared { project: String, workflows: Vec<String> },
     /// The owner sets the pause of everything, or lifts it.
     Everything {
         paused: bool,
@@ -300,7 +304,8 @@ pub struct Acted {
 
 /// Something happened: these works grew, an item was added where `items`, the copies of the database changed where
 /// `copies`, the accounts, their usage or their usage limits changed where `accounts`, and what an agent's round under
-/// way has come to changed where `going`.
+/// way has come to changed where `going`, and what the engine read of a project's nightly workflows changed where
+/// `nightly`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changed {
     pub works: Vec<WorkNumber>,
@@ -312,6 +317,8 @@ pub struct Changed {
     /// What the agents' rounds under way have come to so far changed, which no record of a work holds: only the
     /// reading of it is told, and no work grew.
     pub going: bool,
+    /// What the engine read of a project's nightly workflows on main changed: a reading differed from the one before.
+    pub nightly: bool,
 }
 
 impl Changed {
@@ -319,7 +326,13 @@ impl Changed {
     /// other flag, since no record of a work holds it. What reads a work, an item, the copies, the accounts or the
     /// observations has nothing to read again for it.
     pub fn only_going(&self) -> bool {
-        self.going && self.works.is_empty() && !self.items && !self.copies && !self.accounts && !self.observations
+        self.going
+            && self.works.is_empty()
+            && !self.items
+            && !self.copies
+            && !self.accounts
+            && !self.observations
+            && !self.nightly
     }
 }
 
@@ -516,6 +529,16 @@ impl Service {
                 let todos = (self.driver.outside(now, &project, &source, &content)).map_err(Fault::Driver)?;
                 self.hand(now, todos)?;
             }
+            Message::Nightly { read } => {
+                // A reading that says no more than the one kept is kept nowhere twice, and tells nobody.
+                if self.driver.keep_nightly(read).map_err(Fault::Driver)? {
+                    self.tell_nightly();
+                }
+            }
+            Message::NightlyDeclared { project, workflows } => {
+                self.driver.declare_nightly(&project, &workflows);
+                self.tell_nightly();
+            }
             Message::Due { work, call } => {
                 // A wait withdrawn with its run has its result already, and the timer that went on is told nothing.
                 let open = (self.driver.work(work)).is_some_and(|kept| {
@@ -613,6 +636,7 @@ impl Service {
                         accounts: false,
                         observations: false,
                         going,
+                        nightly: false,
                     });
                 }
                 return Ok(());
@@ -648,6 +672,7 @@ impl Service {
                             accounts: false,
                             observations: false,
                             going: false,
+                            nightly: false,
                         });
                         return Ok(());
                     }
@@ -675,6 +700,7 @@ impl Service {
                             accounts: false,
                             observations: false,
                             going: false,
+                            nightly: false,
                         });
                         return Ok(());
                     }
@@ -702,6 +728,7 @@ impl Service {
                             accounts: false,
                             observations: false,
                             going: false,
+                            nightly: false,
                         });
                         return Ok(());
                     }
@@ -731,6 +758,7 @@ impl Service {
                             accounts: true,
                             observations: false,
                             going: false,
+                            nightly: false,
                         });
                     }
                     Err(failed) => {
@@ -782,6 +810,7 @@ impl Service {
                             accounts: true,
                             observations: false,
                             going: false,
+                            nightly: false,
                         });
                     }
                     Err(failed) => {
@@ -1250,11 +1279,25 @@ impl Service {
                 accounts,
                 observations: false,
                 going: false,
+                nightly: false,
             });
         }
     }
 
     /// Tells whoever listens that the accounts or their usage changed, and nothing else.
+    fn tell_nightly(&self) {
+        // Nobody may be listening.
+        let _ = self.changed.send(Changed {
+            works: Vec::new(),
+            items: false,
+            copies: false,
+            accounts: false,
+            observations: false,
+            going: false,
+            nightly: true,
+        });
+    }
+
     fn tell_accounts(&self) {
         // Nobody may be listening.
         let _ = self.changed.send(Changed {
@@ -1264,6 +1307,7 @@ impl Service {
             accounts: true,
             observations: false,
             going: false,
+            nightly: false,
         });
     }
 }
@@ -1308,6 +1352,7 @@ impl Handle {
             accounts: false,
             observations: false,
             going: false,
+            nightly: false,
         });
     }
 
@@ -1322,6 +1367,7 @@ impl Handle {
             accounts: false,
             observations: false,
             going: false,
+            nightly: false,
         });
     }
 
@@ -1336,6 +1382,7 @@ impl Handle {
             accounts: false,
             observations: true,
             going: false,
+            nightly: false,
         });
     }
 
@@ -1346,6 +1393,21 @@ impl Handle {
             project: project.to_string(),
             source: source.to_string(),
             content: content.to_string(),
+        };
+        let _ = self.to.send(message);
+    }
+
+    /// Says what the engine read of a nightly workflow of a project on main, for the loop to keep; nothing where the loop
+    /// has ended.
+    pub fn nightly(&self, read: store::NightlyRead) {
+        let _ = self.to.send(Message::Nightly { read });
+    }
+
+    /// Says the nightly workflows a project's declaration names, as the engine starts; nothing where the loop has ended.
+    pub fn nightly_declared(&self, project: &str, workflows: Vec<String>) {
+        let message = Message::NightlyDeclared {
+            project: project.to_string(),
+            workflows,
         };
         let _ = self.to.send(message);
     }

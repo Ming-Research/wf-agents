@@ -7,6 +7,7 @@
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
+//! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
 
 mod again;
@@ -14,6 +15,7 @@ mod continued;
 mod ended;
 mod ends;
 mod looks;
+mod nightly;
 mod queued;
 mod red;
 
@@ -88,6 +90,7 @@ fn ci() -> flow::agents::Ci {
             results: "test-results".to_string(),
         },
         measure: std::collections::BTreeMap::new(),
+        nightly: None,
     }
 }
 

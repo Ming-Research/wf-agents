@@ -21,5 +21,5 @@ A question the owner is to answer shows only what it asks, and no line beside it
 - rejected: an agent proposed the line "The merge waits for this answer." under a question's card; the owner rejected it, because the owner had called such a line needless, and the red card and the work's line at the check already say so.
 
 ### decision the-engine-reports-a-red-main-and-fixes-nothing
-The engine reports that a project's main is red on tests, in `wf-agents wait` while it stands and on the System view; it makes no item to fix it and starts no agent.
+The engine reports that main is red on tests, or on a nightly workflow it reads each hour and never runs, in `wf-agents wait` and on the System view; it makes no item to fix it and starts no agent.
 - rejected: the owner proposed reading main's full CI every minute and stopping the merges while it is red, as the old system did; the owner rejected it, because pushes to main no longer run CI, so the check has to work as today's checks do.

@@ -212,6 +212,10 @@ export interface System {
   /// Each project whose main is red on a test, as the checks the engine ran on main's head say: the projects in the order
   /// of their names, none where none is. Absent from an engine that does not say.
   redMain?: RedMain[];
+  /// Each nightly workflow of a project the engine cannot say as it is: one that has not run on main as it usually does,
+  /// one that ran once, and one GitHub could not be read for, with why, in the order of the projects' names and the
+  /// workflows'. A nightly workflow that failed is in `redMain`. Absent from an engine that does not say.
+  nightlyUnknown?: NightlyUnknown[];
   /// What the works waited for over the span, how long CI took them, and how many slots they held. Absent from an engine
   /// that does not say.
   waited?: Waited;
@@ -224,6 +228,65 @@ export interface RedMain {
   since: number;
   tests: RedTest[];
   waiting: number[];
+  /// The nightly workflows of the project that failed on main, which no work waits for. Left out where none did.
+  nightly?: NightlyRed[];
+}
+
+/// A nightly workflow of a project that failed on main: the run its latest result that judged anything is, and why it
+/// failed as far as the engine read it.
+export interface NightlyRed {
+  workflow: string;
+  /// Where a person sees the run.
+  url: string;
+  /// The commit of main the run ran on.
+  commit: string;
+  /// When the run ended.
+  ended: number;
+  jobs: NightlyJob[];
+  /// Why the jobs of the run could not be read, where they could not: `jobs` then says nothing of which failed.
+  jobsUnread?: string;
+  failed: NightlyTest[];
+  /// The units the run did not build, so that none of their tests ran.
+  unbuilt: NightlyUnbuilt[];
+  /// How many failed tests more the run had than `failed` names.
+  more?: number;
+  /// Why the run's results could not be read, where they could not: the tests that failed are then not known.
+  testsUnread?: string;
+}
+
+/// A job of a failed nightly run that failed, and the end of what the step that failed it printed, where it has no
+/// failed test of its own to say why.
+export interface NightlyJob {
+  name: string;
+  url?: string;
+  tail?: string;
+}
+
+export interface NightlyTest {
+  unit: string;
+  name: string;
+}
+
+export interface NightlyUnbuilt {
+  unit: string;
+  why: string;
+}
+
+/// Why the engine cannot say a nightly workflow as it is.
+export type NightlyReason =
+  /// It has not run on main as it usually does, and why; when it last ran, where it did.
+  | { kind: 'notRun'; why: string; last?: number }
+  /// It ran once and passed: with one run there is no gap to tell by whether it runs as it usually does.
+  | { kind: 'cadenceUnknown' }
+  /// GitHub could not be read for it, and why; whether the cause passes by itself, which the engine waits out.
+  | { kind: 'unreadable'; why: string; held: boolean };
+
+/// A nightly workflow of a project the engine cannot say as it is, since when.
+export interface NightlyUnknown {
+  project: string;
+  workflow: string;
+  since: number;
+  reason: NightlyReason;
 }
 
 /// A test that fails on the head of main: its unit and name, and the head it failed on.

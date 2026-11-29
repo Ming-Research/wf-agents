@@ -166,7 +166,8 @@ fn declaration(project: &Project, beside: &flow::agents::Agents) -> Result<(Decl
 
 /// What the project's host needs of its declaration and does not find: the command that checks it where its own
 /// repository is the host, and how its pull requests are merged where GitHub is, and a fast workflow given at least as
-/// long as the CI is given to start. Each is said with where it is written.
+/// long as the CI is given to start; and what its host cannot take of it, nightly workflows where it is its own
+/// repository, which has no schedule to read. Each is said with where it is written.
 fn needs_of_its_host(project: &Project, declaration: &Declaration) -> Vec<String> {
     let at = flow::agents::DECLARATION;
     let mut wrong = Vec::new();
@@ -187,6 +188,9 @@ fn needs_of_its_host(project: &Project, declaration: &Declaration) -> Vec<String
                 ));
             }
         }
+        None if declaration.ci.as_ref().is_some_and(|ci| ci.nightly.is_some()) => wrong.push(format!(
+            "{at} [ci.nightly] names workflows GitHub runs, and the project's host is its own repository"
+        )),
         None => {}
     }
     wrong

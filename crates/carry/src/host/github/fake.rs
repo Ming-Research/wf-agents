@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use super::api::{Api, Check, File, Jobs, Layer, Listed, Pull, Run, Runners, State};
+use super::api::{Api, Check, File, Jobs, Latest, Layer, Listed, Past, Pull, Run, Runners, State};
 use crate::host::Failed;
 
 /// GitHub, as far as the host reaches it.
@@ -66,6 +66,22 @@ struct Kept {
     looked: Vec<Looked>,
     /// The looks at the jobs of a run, in order.
     jobs_looked: Vec<Looked>,
+    /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
+    scheduled: Vec<Scheduled>,
+    /// Why the latest runs of a workflow are refused, where they are.
+    refuses_latest: Option<String>,
+    /// The looks at the latest runs of a workflow, in order.
+    latest_looked: Vec<Looked>,
+}
+
+/// A run another request than the host's started, as a schedule does: of which workflow, on which branch, as GitHub
+/// lists it, with the jobs it has and the artifact it uploaded, with its name, where it uploaded one.
+struct Scheduled {
+    workflow: String,
+    branch: String,
+    past: Past,
+    jobs: Vec<Check>,
+    artifact: Option<(String, Vec<File>)>,
 }
 
 /// A look at the runs of a workflow: whether it was answered with the runs, which GitHub counts against its limit on
@@ -140,6 +156,11 @@ pub(crate) enum Asked {
     Runners,
     Log(u64),
     Pull(u64),
+    Latest {
+        workflow: String,
+        branch: String,
+        tagged: bool,
+    },
 }
 
 impl Fake {
@@ -416,6 +437,42 @@ impl Fake {
         self.kept().jobs_looked.clone()
     }
 
+    /// Lists this run of the workflow on the branch among the latest runs of it, as one a schedule started, with these
+    /// jobs, and this artifact where it uploaded one.
+    pub(crate) fn scheduled(
+        &self,
+        workflow: &str,
+        branch: &str,
+        past: Past,
+        jobs: Vec<Check>,
+        artifact: Option<(&str, Vec<File>)>,
+    ) {
+        self.kept().scheduled.push(Scheduled {
+            workflow: workflow.to_string(),
+            branch: branch.to_string(),
+            past,
+            jobs,
+            artifact: artifact.map(|(name, files)| (name.to_string(), files)),
+        });
+    }
+
+    /// Changes the run of this number that a schedule started, as it goes on: it completes, or GitHub says more of it.
+    pub(crate) fn scheduled_goes(&self, id: u64, change: impl FnOnce(&mut Past)) {
+        for scheduled in (self.kept().scheduled.iter_mut()).filter(|s| s.past.id == id) {
+            change(&mut scheduled.past);
+        }
+    }
+
+    /// Refuses the latest runs of every workflow, with these words, until it is told otherwise.
+    pub(crate) fn refuse_latest(&self, why: Option<&str>) {
+        self.kept().refuses_latest = why.map(str::to_string);
+    }
+
+    /// The looks at the latest runs of a workflow, in order.
+    pub(crate) fn latest_looked(&self) -> Vec<Looked> {
+        self.kept().latest_looked.clone()
+    }
+
     /// The commit the branch is at in the bare repository, where it is there.
     fn head(&self, branch: &str) -> Option<String> {
         let output = std::process::Command::new("git")
@@ -623,6 +680,32 @@ impl Api for Fake {
         })
     }
 
+    async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Latest {
+            workflow: workflow.to_string(),
+            branch: branch.to_string(),
+            tagged: tag.is_some(),
+        });
+        if let Some(why) = &kept.refuses_latest {
+            return Err(answered(why));
+        }
+        let runs: Vec<Past> = (kept.scheduled.iter().rev())
+            .filter(|s| s.workflow == workflow && s.branch == branch)
+            .map(|s| s.past.clone())
+            .collect();
+        // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
+        let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
+        let counted = tag != Some(now.as_str());
+        kept.latest_looked.push(Looked { counted });
+        Ok(match counted {
+            true => Latest::Runs { runs, tag: Some(now) },
+            false => Latest::Unchanged,
+        })
+    }
+
     async fn dispatch(&self, workflow: &str, branch: &str, inputs: &[(String, String)]) -> Result<(), Failed> {
         let input = |name: &str| (inputs.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone());
         let mut kept = self.kept();
@@ -683,7 +766,7 @@ impl Api for Fake {
     async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
         let mut kept = self.kept();
         let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
-            None => Vec::new(),
+            None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
             Some(asked) if asked.another || asked.run.cancelled => {
                 let how = if asked.another { ANOTHER_CALLS } else { "cancelled" };
                 vec![Check {
@@ -735,7 +818,12 @@ impl Api for Fake {
             return Err(answered(why));
         }
         let asked = (kept.runs.iter()).find(|d| d.run.id == run && !d.another && !d.run.cancelled);
-        let artifact = asked.and_then(|d| kept.given(d).and_then(|(_, a)| a.clone()));
+        let artifact = match asked {
+            Some(d) => kept.given(d).and_then(|(_, a)| a.clone()),
+            None => (kept.scheduled.iter())
+                .find(|s| s.past.id == run)
+                .and_then(|s| s.artifact.clone()),
+        };
         Ok(artifact.filter(|(n, _)| n == name).map(|(_, files)| files))
     }
 

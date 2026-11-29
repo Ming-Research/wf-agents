@@ -240,8 +240,21 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // The watch of each project's main writes, through the loop, the block of main of each work of its items: the
         // check before a merge then runs again when main has moved since it passed.
-        for carry::ProjectWatch { project, main, watch } in watches {
+        for carry::ProjectWatch {
+            project,
+            main,
+            watch,
+            nightly,
+        } in watches
+        {
             let (handle, main_says) = (service.handle(), main_says.clone());
+            // The nightly workflows the project's declaration names are read beside main, and the loop is told which
+            // they are, so that what it kept of a workflow the declaration no longer names is not shown.
+            if let Some(nightly) = nightly {
+                handle.nightly_declared(&project, nightly.workflows.clone());
+                let handle = handle.clone();
+                tokio::spawn(nightly.run(move |read| handle.nightly(read)));
+            }
             tokio::spawn(watch.run(move |head| {
                 let says = flow::agents::fill(&main_says, &[("main", &main), ("head", &head)]);
                 handle.outside(&project, carry::MAIN, &says);

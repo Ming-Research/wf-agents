@@ -452,6 +452,32 @@ CREATE TABLE slots_set (
     time INTEGER NOT NULL
 );
 
+-- What the engine read of a nightly workflow of a project (`[ci.nightly]` of its declaration) on the main branch, at
+-- `read_at`, `n` counting from one: a row is kept only where the reading differs from the one before it of the same
+-- project and workflow, so the latest row of a workflow says how it stands. `state` is `Passed`, `Failed` (the latest
+-- run that judged anything failed), `NotRun` (it never ran, ran less lately than it usually does, or its recent runs were
+-- cancelled or skipped and judged nothing; `why` says which), `CadenceUnknown` (it ran once and passed, so there is no
+-- gap to tell by) or `Unreadable` (GitHub could not be read for it: `why` says why, `held` whether the cause passes by
+-- itself). `run`, `url` and `head` are the run the reading rests on, its number, its address and the commit of main it
+-- ran on, and `at` when it ended where it failed and else when it began; all four are null where the workflow never ran
+-- or could not be read. `found` is JSON: for a failed run each job that failed with its address and, for a job with no
+-- failed test of its own, the end of its failed step, and the tests that failed or why they could not be read. It is the
+-- installation's, not a work's, so that a failed nightly run is known on a night when no work is going on.
+CREATE TABLE nightly_reads (
+    n INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('Passed', 'Failed', 'NotRun', 'CadenceUnknown', 'Unreadable')),
+    run INTEGER,
+    url TEXT,
+    head TEXT,
+    at INTEGER,
+    why TEXT, -- Hidden from agents.
+    held INTEGER NOT NULL CHECK (held IN (0, 1)),
+    found TEXT -- Hidden from agents.
+);
+
 -- What the work held outside the engine was let go, once it had ended and nothing of it was under way: a row each time
 -- it ended and did, a work reopened ending again.
 CREATE TABLE released (

@@ -109,6 +109,8 @@ pub mod history;
 
 pub mod judged;
 
+pub mod nightly;
+
 pub mod owner;
 
 pub mod prices;
@@ -292,6 +294,10 @@ pub struct Driver {
     /// Every number the slots were set to, as the store keeps them: each as the driver opened with it or was given it.
     /// What the rounds under way took is read against it ([`Driver::slots_history`]); it decides no step.
     slots_set: Vec<store::SlotsRecord>,
+    /// What the engine read of the nightly workflows of the projects on main, as the store keeps it, and the workflows
+    /// each project declares now: what says whether main is red on one, or what the engine cannot say of it
+    /// ([`nightly`]).
+    nightly: nightly::Nightly,
     /// The pause of everything, while it holds, as the store keeps it.
     paused: Option<EverythingPaused>,
     /// Whether the sessions of works that wait are kept warm, as the store keeps it: the engine's own state, which the
@@ -824,6 +830,7 @@ impl Driver {
             store.keep_slots(&record).map_err(Fault::Store)?;
             slots_set.push(record);
         }
+        let nightly = nightly::Nightly::new(store.nightly_reads().map_err(Fault::Store)?);
         let mut driver = Driver {
             store,
             flows: by_name,
@@ -832,6 +839,7 @@ impl Driver {
             mains: Mains::new(),
             slots,
             slots_set,
+            nightly,
             paused,
             keep_warm,
             moving_on,
@@ -1846,6 +1854,43 @@ impl Driver {
     /// kept them then. None before the first, which the engine that kept them made as it started.
     pub fn slots_history(&self) -> &[store::SlotsRecord] {
         &self.slots_set
+    }
+
+    /// Takes what the engine read of a nightly workflow of a project: kept in the store where it says more than the
+    /// reading kept before it of the same workflow (what differs only in when it was read is kept nowhere twice), and
+    /// held with the rest. Gives whether it was kept.
+    pub fn keep_nightly(&mut self, read: store::NightlyRead) -> Result<bool, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let before = self.nightly.latest(&read.project, &read.workflow);
+        if before.is_some_and(|before| read.same_as(before)) {
+            return Ok(false);
+        }
+        if let Err(fault) = self.store.keep_nightly(&read) {
+            let fault = Fault::Store(fault);
+            self.stop(fault.clone(), false);
+            return Err(fault);
+        }
+        self.nightly.add(read);
+        Ok(true)
+    }
+
+    /// Takes the nightly workflows a project declares now, which the engine says as it starts: only a workflow a project
+    /// declares has what the engine read of it said. None names none, as a project that declares none.
+    pub fn declare_nightly(&mut self, project: &str, workflows: &[String]) {
+        self.nightly.declare(project, workflows);
+    }
+
+    /// Each nightly workflow whose latest run that judged anything failed on main, by its project's name ([`nightly`]).
+    pub fn nightly_failed(&self) -> Vec<(String, nightly::Failure)> {
+        self.nightly.failed()
+    }
+
+    /// Each nightly workflow the engine cannot say as it is ([`nightly`]), in the order of the projects' names and the
+    /// workflows'.
+    pub fn nightly_unknown(&self) -> Vec<nightly::Unknown> {
+        self.nightly.unknown()
     }
 
     /// The accounts the agents' program may run under, as the owner added, removed and took them.

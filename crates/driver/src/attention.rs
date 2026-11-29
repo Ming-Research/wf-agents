@@ -11,8 +11,10 @@
 //! going on. So is the pause of everything, the owner's or the engine's as it started with works going on, its own
 //! line about no work, under which every work is read as if it did not hold: a work held by it alone goes on, and is
 //! no reason for another to be idle. A wait for a slot is going on. Another line is about no work either: the main
-//! branch of a project is red on a test ([`crate::red_main`]), since the red began; a red that comes back after main
-//! moved on, with no test having passed on it between, is the same red, since the same time.
+//! branch of a project is red on a test ([`crate::red_main`]) or on a nightly workflow ([`crate::nightly`]), since the red
+//! began; a red that comes back after main moved on, with no test having passed on it between, is the same red, since the
+//! same time. A nightly workflow that has not run as it usually does, or that GitHub refused, is another line about no
+//! work, since its latest reading.
 //!
 //! Everything here is read from the records (principle state-from-records). How a work stands is what the deciding
 //! code decides on its records; since when it stands so is the first of the moments after which it has stood so
@@ -25,6 +27,7 @@ use std::collections::BTreeMap;
 
 use decide::{CellId, Decision, End, Maker, Pauser, RecordFault, Records, Seq, Waited, decide};
 
+use crate::nightly::{Failure, Reason, Unknown};
 use crate::owner::{self, Shared};
 use crate::red_main::RedTest;
 use store::{ItemNumber, WorkNumber};
@@ -55,6 +58,16 @@ pub enum Heed {
         project: String,
         tests: Vec<RedTest>,
         works: Vec<WorkNumber>,
+        /// The nightly workflows of the project that failed on main, which no work waits for.
+        nightly: Vec<Failure>,
+    },
+    /// A nightly workflow of the project is not known to be as it should be: it has not run on main as it usually does,
+    /// or GitHub refused what the engine asked of it, which no wait mends ([`Unknown::is_for_the_planner`]). It is about no
+    /// work.
+    NightlyUnknown {
+        project: String,
+        workflow: String,
+        reason: Reason,
     },
     /// The work's records cannot be those of a work: nothing is decided on them.
     Fault { work: WorkNumber },
@@ -139,13 +152,30 @@ impl Driver {
                         project: red.project,
                         tests: red.tests,
                         works: red.waiting,
+                        nightly: red.nightly,
                     },
                     since: red.since,
                 },
             )
         });
+        let unknown = (self.nightly_unknown().into_iter())
+            .filter(Unknown::is_for_the_planner)
+            .map(|unknown| {
+                (
+                    0,
+                    Line {
+                        heed: Heed::NightlyUnknown {
+                            project: unknown.project,
+                            workflow: unknown.workflow,
+                            reason: unknown.reason,
+                        },
+                        since: unknown.since,
+                    },
+                )
+            });
         let mut lines: Vec<(u8, Line)> = (everything.into_iter())
             .chain(reds)
+            .chain(unknown)
             .chain(reader.shared(self.outage()))
             .collect();
         for number in &numbers {
@@ -244,7 +274,7 @@ pub fn on_items(waited: &Waited) -> bool {
 /// everything and a red main.
 fn work_of(heed: &Heed) -> Option<WorkNumber> {
     match heed {
-        Heed::Everything { .. } | Heed::MainRed { .. } => None,
+        Heed::Everything { .. } | Heed::MainRed { .. } | Heed::NightlyUnknown { .. } => None,
         Heed::Agents { outage } => Some(outage.work),
         Heed::Fault { work }
         | Heed::ForAPerson { work }

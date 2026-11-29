@@ -34,6 +34,7 @@
 //! - `looks`: the looks at a workflow's runs, which every wait for a run of that workflow shares.
 //! - `machines`: the turns on the machines measurements run on, which every project's host shares.
 //! - `metrics`: what a measurement's run measured, as the CSV file it uploads holds it.
+//! - `nightly`: the workflows the project's schedule runs on main, whose latest results the engine reads and never runs.
 //! - `fake`: GitHub for the tests, with a bare repository on disk to push to.
 
 mod api;
@@ -44,6 +45,7 @@ mod log;
 mod looks;
 pub mod machines;
 mod metrics;
+mod nightly;
 mod output;
 mod results;
 mod workflow;
@@ -67,6 +69,7 @@ pub use api::{Api, Pull, State};
 pub use app::{App, Credential};
 pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
 pub use machines::Machines;
+pub use nightly::{NIGHTLY_EVERY, Nightly};
 
 use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git::{self, With};

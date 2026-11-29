@@ -122,6 +122,14 @@ impl Storage for Unreadable {
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), Fault> {
         self.store.keep_slots(record)
     }
+
+    fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, Fault> {
+        self.store.nightly_reads()
+    }
+
+    fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), Fault> {
+        self.store.keep_nightly(read)
+    }
 }
 
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts: the first ran its plan
