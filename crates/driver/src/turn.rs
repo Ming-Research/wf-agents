@@ -301,7 +301,7 @@ mod tests {
     fn a_work_held_at_fault_holds_the_turn_no_more_and_wants_none() {
         let mut held = holding();
         assert!(
-            held.turned.holds(),
+            matches!(held.turned.now(), Some(Stood::Holds { .. })),
             "its round of a cell that takes the turn is under way"
         );
         let waiting = Turned {
@@ -368,7 +368,7 @@ mod tests {
             Some(TurnWait { holder: 2, since: 400 })
         );
         assert_eq!(
-            standing_of(Some(WorkNumber(1)), WorkNumber(1), stood(&paused, None)),
+            standing_of(Some(WorkNumber(1)), WorkNumber(1), stood(&paused, None), None),
             None
         );
     }

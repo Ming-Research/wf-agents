@@ -998,7 +998,7 @@ impl Driver {
             .collect();
         for (number, write) in wanted {
             for event in write.into_iter().chain([Event::Look]) {
-                let (room, gate) = (driver.room(Some(number), false), driver.gate_of(number));
+                let (room, gate) = (driver.room(Some(number), false, now), driver.gate_of(number));
                 let Driver {
                     store, works, policy, ..
                 } = &mut driver;
