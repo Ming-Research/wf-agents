@@ -29,7 +29,7 @@ import { DEFAULT_ACCENT, pickAccent, PRESETS, tones } from '../accent';
 import { apart, lchOf } from '../colour';
 import { MARKS } from '../marks';
 import { useBarItems } from '../Engine';
-import { NO_LEVEL, STATE, WINDOW_SECTIONS, stateSaid } from '../works/words';
+import { MESSAGE_BOX, NO_LEVEL, STATE, WINDOW_SECTIONS, stateSaid } from '../works/words';
 import type { CellNow, Changed, Items, Now } from '../works-api';
 import { FIXTURES, type Source as PageSource, SourceContext } from '../works/source';
 import { fixtureSource } from './fixtures';
@@ -1746,6 +1746,7 @@ describe('the console page', () => {
       'm / M next / previous area new to you',
       'f follow the item open in the window, or stop following it',
       'r mark what is new in the item open in the window as read',
+      `${MESSAGE_BOX.key} ${MESSAGE_BOX.keyDoes}`,
       '1 – 9 the tree of the project of that place in the list',
       'Space the whole tree on the screen, and back',
       'Shift + scroll larger or smaller, as a pinch does',
