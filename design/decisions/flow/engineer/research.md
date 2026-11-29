@@ -21,7 +21,7 @@ R1 and D1 may make code, data and tests for what they research: a test goes with
 - rejected: an agent proposed bringing back the old research's rules for `research/`, such as deleting empty probes; the owner rejected it, because the engineering rules already say whom a file serves and when it is removed.
 
 ### decision deep-research-only-for-a-fact-or-a-trial
-R1 sets `deep_needed` to yes only when the direction rests on a fact it cannot check in a round or two, or on trying several ways first; a choice for the owner is a question.
+R1 sets `deep_needed` to yes only when the direction rests on a fact it cannot check in a round or two, or on trying several ways first; a choice is made in the plan.
 - replaced: Every work going through research and then a design stage was on main; the owner changed it, because the research concludes simple things itself, and only very complex ones need the deep research.
 - replaced: Entering the deep research on any approval, open choice or contradiction was on main; the owner changed it, because the deep research is used only where it is needed: of ten works that entered it in one night, six should not have.
 

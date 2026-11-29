@@ -15,7 +15,7 @@ Every agent cell names its reasoning effort in the flow's definition, none of th
 - replaced: Searching and judging cells on the cheapest model at the lowest effort was on main; the owner changed it, because the cheapest model at the lowest effort judges too poorly.
 
 ### decision the-research-and-the-code-reviews-think-high
-The initial research and the reviews of the change run at the effort high; the implementation, the deep research, the study and the plan's reviews run at xhigh.
+The research, the plan's and the change's reviews and the questions to the owner run at the effort high; the implementation, the deep research, the looks for a better way and the study run at xhigh.
 - replaced: Running the initial research and the reviews of the change at xhigh was on main; the owner changed it, because high might take a third less time on a research that took 7 to 13 minutes, though that was not measured.
 
 ### decision the-deep-research-and-the-plan-review-run-above

@@ -1,7 +1,7 @@
 # Why this cell exists: so that the change is judged against the design tree by a session that did not make it: what it
-# goes against, what it leaves untrue, and whether what it writes into the tree is what the owner's choices settled and
-# nothing else. One of three reviews of the change on one line, each answering its questions one by one (decision
-# the-change-is-reviewed-in-three).
+# goes against, what it leaves untrue, and whether what it writes into the tree is, faithfully, the choices put to the
+# owner and nothing else. One of three reviews of the change on one line, each answering its questions one by one
+# (decision the-change-is-reviewed-in-three).
 title = "Design tree review of the change"
 kind = "agent"
 line = "code_reviewer"
@@ -11,13 +11,11 @@ Review the change in `code` against the design tree, in a session of your own. R
 main to `head`, and read in full each file of decisions whose topic the change touches. Judge the code and the tests
 only for these questions.
 
-1. Does the change go against a principle or a decision of the tree, where no question asked the owner about that
-   change?
-2. Is the option taken in each question marked `tree` written into the tree, and does every other change of the tree
-   mend an entry the change made untrue?
-3. Did the work make a choice that the tree's rules give the owner, in the plan, in `decisions` or in the code, that no
-   question put to him?
-4. Does the change leave an entry of the tree untrue, or a comment that goes against the tree?
+1. Does the change go against a principle or a decision of the tree, where `plan_owner` does not say that it does?
+2. Is each choice asked about in `q1_questions` or `q2_questions` written into the tree, faithfully and as the tree's
+   rules say, by the option the owner took, or else the one its question recommends; and does every other change of the
+   tree mend an entry the change made untrue?
+3. Does the change leave an entry of the tree untrue, or a comment that goes against the tree?
 
 In the why of `design_ok`, answer each question by its number: what you checked and what you found. A question you did
 not check is a point: say what must be shown. Write every point in `design_review` at once. Leave out preferences: the
