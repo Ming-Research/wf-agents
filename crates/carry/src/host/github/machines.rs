@@ -124,7 +124,7 @@ impl Machines {
         label: &str,
         work: WorkNumber,
         poll: Duration,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Turn>, Failed> {
         let since = self
             .clock
@@ -223,7 +223,7 @@ mod tests {
     async fn requests_for_one_machine_take_their_turns_one_at_a_time_in_the_order_they_came() {
         let machines = Arc::new(Machines::new(Arc::new(Still(7))));
         let first = machines
-            .turn("14900k", WorkNumber(1), POLL, &mut Stop::never())
+            .turn("14900k", WorkNumber(1), POLL, &Stop::never())
             .await
             .unwrap()
             .expect("a turn");
@@ -231,9 +231,7 @@ mod tests {
         for n in 1..=2 {
             let (machines, to) = (machines.clone(), to.clone());
             tokio::spawn(async move {
-                let turn = machines
-                    .turn("14900k", WorkNumber(10 + n), POLL, &mut Stop::never())
-                    .await;
+                let turn = machines.turn("14900k", WorkNumber(10 + n), POLL, &Stop::never()).await;
                 to.send((n, "turn")).expect("sent");
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 to.send((n, "done")).expect("sent");
@@ -243,7 +241,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let other = machines
-            .turn("other", WorkNumber(2), POLL, &mut Stop::never())
+            .turn("other", WorkNumber(2), POLL, &Stop::never())
             .await
             .unwrap();
         assert!(other.is_some(), "another machine waits for none");
@@ -273,8 +271,8 @@ mod tests {
         machines.share("14900k", weak(&whitefoot));
         machines.share("other", weak(&elsewhere));
         whitefoot.going.store(1, Ordering::SeqCst);
-        let mut stop = Stop::never();
-        let waiting = machines.turn("14900k", WorkNumber(1), POLL, &mut stop);
+        let stop = Stop::never();
+        let waiting = machines.turn("14900k", WorkNumber(1), POLL, &stop);
         tokio::pin!(waiting);
         tokio::select! {
             _ = &mut waiting => panic!("the turn is given while a run of whitefoot's is on the machine"),
@@ -296,12 +294,12 @@ mod tests {
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
         let reply = service::CallReply::new(WorkNumber(3), decide::CallId(4), to);
         let saying = reply.saying();
-        let mut stop = held.hold(1, reply).expect("held").saying(saying);
-        let first = (machines.turn("14900k", WorkNumber(9), POLL, &mut Stop::never()).await).unwrap();
+        let stop = held.hold(1, reply).expect("held").saying(saying);
+        let first = (machines.turn("14900k", WorkNumber(9), POLL, &Stop::never()).await).unwrap();
         let second = {
             let machines = machines.clone();
             tokio::spawn(async move {
-                let turn = machines.turn("14900k", WorkNumber(4), POLL, &mut Stop::never()).await;
+                let turn = machines.turn("14900k", WorkNumber(4), POLL, &Stop::never()).await;
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 drop(turn);
             })
@@ -310,7 +308,7 @@ mod tests {
         let waits = {
             let machines = machines.clone();
             tokio::spawn(
-                async move { (machines.turn("14900k", WorkNumber(3), POLL, &mut stop).await).map(|t| t.is_some()) },
+                async move { (machines.turn("14900k", WorkNumber(3), POLL, &stop).await).map(|t| t.is_some()) },
             )
         };
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -334,7 +332,7 @@ mod tests {
         assert!(!waits.await.expect("ends").unwrap(), "told to stop, it has no turn");
         second.abort();
         let _ = second.await;
-        let next = (machines.turn("14900k", WorkNumber(5), POLL, &mut Stop::never()).await).unwrap();
+        let next = (machines.turn("14900k", WorkNumber(5), POLL, &Stop::never()).await).unwrap();
         assert!(next.is_some(), "the line goes on without the one that left it");
     }
 }
