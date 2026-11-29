@@ -656,7 +656,7 @@ fn without_quote(said: &str) -> String {
 /// own thread, is passed over, as [`Read`] passes it over. None where the stream names none; why, where a line after
 /// the last that names one cannot be read, which may have named a later message, so that a fork begun at the one before
 /// it would hold less of the session than it is taken to.
-pub fn last_message(stream: &[u8]) -> Result<Option<String>, String> {
+pub fn last_message(stream: &[u8]) -> std::result::Result<Option<String>, String> {
     let mut last = None;
     let mut unreadable = 0;
     for line in String::from_utf8_lossy(stream).lines() {
