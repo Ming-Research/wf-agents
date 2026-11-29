@@ -346,7 +346,10 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   stillWay: { name: 'way to a work paused after it began', draw: () => <JoinSample look="lit" tone="grey" /> },
-  map: { name: 'map', draw: () => <span className="legend-map" aria-hidden="true" /> },
+  map: {
+    name: 'map; a tick at its left is something new to you',
+    draw: () => <span className="legend-map" aria-hidden="true" />,
+  },
 };
 
 /// How far in the five-pointed star that marks an item the owner follows goes at its waists, as a part of how far out its
