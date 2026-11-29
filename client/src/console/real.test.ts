@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Block as FlowBlock, Flow } from '../api';
 import { outlineOf } from '../testing';
-import type { Step, Version, VersionPage, Wait, WorkPage } from '../works-api';
+import type { Region, Step, Version, VersionPage, Wait, WorkPage } from '../works-api';
 import { FLOW, fixtureItems } from './fixtures';
 import { readBody, readRulings } from './real';
 
@@ -170,6 +170,77 @@ describe("the item's body, where the engine says a latest version holds nothing 
       { title: 'how', parts: [] },
       { title: 'why', parts: [] },
     ]);
+  });
+});
+
+describe("the item's body, with what is read of each section that is new", () => {
+  // The blocks are named so that no other test of the file reads a version of them: the page keeps the text of each
+  // version read by work, block and number (`readBody`), and a test that read a name before would give its text here.
+  const by = { kind: 'run', run: 1, cell: 'research' } as const;
+  const plain = (name: string): FlowBlock => ({
+    name,
+    values: null,
+    default: null,
+    what: null,
+    writtenBy: { cells: ['research'], people: false, note: false, outside: null },
+    readBy: { cells: [], conditions: [], tests: [], shown: true },
+  });
+  const flow: Flow = {
+    ...FLOW,
+    name: 'any',
+    card: ['approach', 'reason'],
+    blocks: [...FLOW.blocks, plain('approach'), plain('reason')],
+  };
+  const contents: Record<string, string> = {
+    'approach/1': 'By hand, first.',
+    'approach/2': 'By hand, then by tool.',
+    'approach/3': 'By tool.',
+    'reason/1': 'Because it was asked.',
+  };
+  const load = (_: number, block: string, number: number): Promise<VersionPage> =>
+    Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' });
+  const pageWith = (news: Region[]): WorkPage => {
+    const item = fixtureItems().items[0];
+    return {
+      summary: { ...item.work, flow: 'any', news },
+      title: item.title,
+      level: item.level,
+      project: item.project,
+      history: item.history,
+      dependencies: { on: [], by: [] },
+      outline: outlineOf(flow),
+      flow,
+      cells: [],
+      blocks: [
+        { name: 'approach', versions: [version(3, 1, by, 15), version(6, 2, by, 22), version(9, 3, by, 8)] },
+        { name: 'reason', versions: [version(4, 1, by, 21)] },
+      ],
+      steps: [],
+    };
+  };
+
+  it("gives a section that is new the text of the version the engine says is read, and no other section", async () => {
+    // The version at 6, the second of `approach`, is the one read, and the third came after.
+    const body = await readBody(pageWith([{ kind: 'section', block: 'approach', read: 6 }]), load);
+    expect(body.sections).toEqual([
+      { title: 'approach', parts: [{ kind: 'text', text: 'By tool.' }], before: 'By hand, then by tool.' },
+      { title: 'reason', parts: [{ kind: 'text', text: 'Because it was asked.' }] },
+    ]);
+  });
+
+  it('gives none where the section is new whole, is not new, or where the engine says nothing of what is read', async () => {
+    for (const news of [[{ kind: 'section', block: 'approach', read: null } as const], [], undefined]) {
+      const page = pageWith(news ?? []);
+      if (news === undefined) delete page.summary.news;
+      const body = await readBody(page, load);
+      expect(body.sections.map((s) => 'before' in s)).toEqual([false, false]);
+    }
+  });
+
+  it('refuses a version the engine says is read that the work does not have', async () => {
+    await expect(readBody(pageWith([{ kind: 'section', block: 'approach', read: 7 }]), load)).rejects.toThrow(
+      'approach has no version at place 7',
+    );
   });
 });
 
