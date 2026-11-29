@@ -196,6 +196,11 @@ n and N go to the next and previous stop, m and M to the next and previous new a
 - replaced: Walking by n and N alone, with no key for the replies the owner had not read, was on main; the owner changed it, because the owner could not find a reply an agent had written to the owner's words after leaving the page, and wanted to go from one unread reply to the next by keys.
 - replaced: m and M going only to the replies not cleared was on main; the owner changed it, because what is new in an item is counted by area, a section of its card as much as a reply (decision what-is-new-in-an-item-is-counted-by-area).
 
+### decision the-map-ticks-what-is-new-at-its-left-edge
+The map marks each item with something new to the owner by a tick in the accent at its left edge, level with the item, and leaves the item's piece in the colour of how its card stands.
+- replaced: A line in the accent across the item's piece was on main; the owner changed it, because the blue hid the colour of the piece, and a red item looked blue.
+- rejected: an agent proposed a glowing white dot beside the piece; the owner rejected it, because the colours did not agree, blue on the card and white on the map, and white already marks an item that is followed.
+
 ### decision the-map-draws-each-item-and-the-screen
 The map, one size for every project, draws the whole tree in its cards' colours, frames what the screen shows, says how large the tree is drawn, and a press on it moves the screen there.
 - replaced: Each column as one light bar, with red marks where works waited for the owner, was on main; the owner changed it, because the map should show how each item stands and where the screen is in the tree.

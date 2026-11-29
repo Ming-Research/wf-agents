@@ -115,6 +115,10 @@ const MAP_CORNER = 6;
 /// ground is in the frame of what the screen shows.
 const MAP_GAP = 0.5;
 const MAP_FRAME_FILL = 0.06;
+/// On the map, the tick of an item new to the owner at the map's left edge, in the accent as the card's count is: this
+/// wide and this tall, in pixels.
+const MAP_TICK_WIDE = 6;
+const MAP_TICK_HIGH = 2;
 /// How far in from the top and the bottom of the screen the tree fades out into the page, in pixels.
 const EDGE = 48;
 /// How large the tree is drawn at most, its full size; and at least, as a part of the size at which the whole tree fits
@@ -3115,8 +3119,9 @@ export class SnapScene {
   }
 
   /// Draws the whole tree on the map, each item where it stands on the tree: a piece as wide as its card and as tall as
-  /// its rows, a hairline apart where there is room, in the colour of how its card stands ([`mapColour`]); in the accent
-  /// across it where an item is new to the owner; and where the item selected stands, the accent over every other mark.
+  /// its rows, a hairline apart where there is room, in the colour of how its card stands ([`mapColour`]); at the map's
+  /// left edge, level with an item new to the owner, a tick in the accent, as the card's count of what is new is; and
+  /// where the item selected stands, the accent over every other mark.
   /// Over them, in a thin light line round a faint ground that they show through, the part of the tree the screen
   /// shows. What it drew is kept, for the tests.
   private drawMap(t: Tree) {
@@ -3135,11 +3140,13 @@ export class SnapScene {
         this.mapBars.rect(x, from, card, Math.max(0.5, tall - gap)).fill(colour);
         pieces.push({ id: this.ids[k], column: d, y: from, height: tall, colour });
       });
-      // Where items are new to the owner, the accent across the piece.
+      // Level with an item new to the owner, a tick at the map's left edge.
       for (const r of this.fresh[d] ?? []) {
         unread.push(this.ids[col[r]]);
-        const [x, at] = this.onMapAt(d * PITCH, this.middle(d, r));
-        this.mapBars.rect(x - 1, at - 1, card + 2, 2).fill(PALETTE.accent);
+        const [, at] = this.onMapAt(d * PITCH, this.middle(d, r));
+        this.mapBars
+          .rect(MAP_PAD, at - MAP_TICK_HIGH / 2, MAP_TICK_WIDE, MAP_TICK_HIGH)
+          .fill(PALETTE.accent);
       }
     });
     // Where the item selected stands, the accent across its piece, over every other mark, a little wider, so that it is
