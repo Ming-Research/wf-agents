@@ -117,6 +117,37 @@ async fn the_check_asks_for_every_full_workflow_before_any_ends() {
     assert_eq!(hub.dispatched().len(), 2);
 }
 
+// A project with six full workflows, as Whitefoot has: all six are asked for before any ends, and each one's failed
+// job is said in the order the workflows are declared, whichever order the runs were asked for or end in. Reference:
+// decision `the-check-before-the-merge-is-the-full-workflows-once`, which says the check runs them together and
+// judges them all; the same runs one after the other gave the declared order.
+#[tokio::test]
+async fn the_check_asks_for_six_full_workflows_before_any_ends_and_says_each_failed_job_in_declared_order() {
+    let names = ["ci.yml", "b.yml", "c.yml", "d.yml", "e.yml", "f.yml"];
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.full.workflows = names.iter().map(|name| name.to_string()).collect();
+    });
+    let head = hub.committed().await;
+    let green = Some(("test-results", junit_green()));
+    for name in names {
+        let job = format!("job-of-{}", name.trim_end_matches(".yml"));
+        let red = super::super::api::Outcome::Failed("failure".into());
+        hub.github()
+            .of_workflow(name, &head, vec![check(&job, red)], green.clone());
+    }
+    hub.github().runs_go_on();
+    let (verdict, ()) = tokio::join!(hub.judged(&head, hub.round()), hub.finished_after_a_while(6));
+    let failed = verdict.unwrap().expect("nothing stopped it").failed.expect("it failed");
+    let at: Vec<Option<usize>> = ["ci", "b", "c", "d", "e", "f"]
+        .iter()
+        .map(|name| failed.find(&format!("job-of-{name}")))
+        .collect();
+    assert!(at.iter().all(Option::is_some), "{failed}");
+    assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{at:?}: {failed}");
+    assert_eq!(hub.dispatched().len(), 6);
+}
+
 // The engine stopped while both full workflows ran: the check, given again as the same round, asks for no other run,
 // waits for both, and its verdict is of both.
 #[tokio::test]
