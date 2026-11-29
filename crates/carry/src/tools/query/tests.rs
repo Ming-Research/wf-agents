@@ -1,6 +1,8 @@
 use super::*;
 
-const SCHEMA: &str = "-- The things.
+const SCHEMA: &str = "-- The test store: a time is a count of milliseconds.
+
+-- The things.
 CREATE TABLE things (
     id INTEGER PRIMARY KEY,
     -- What it is called.
@@ -25,9 +27,11 @@ fn texts() -> BTreeMap<String, String> {
         ("timeout", "Stopped after {ms} ms."),
         ("unavailable", "The store could not be read."),
         ("row_too_long", "A row is over {bytes} bytes."),
-        ("store_table", "### {table}: {comment}\n{columns}"),
-        ("store_column", "- {column} {type}"),
-        ("store_column_commented", "- {column} {type}: {comment}"),
+        ("store", "{opening}\n{tables}"),
+        ("store_table", "### {table}: {columns}"),
+        ("description", "{comment}\n{columns}"),
+        ("description_column", "- {column} {type}"),
+        ("description_column_commented", "- {column} {type}: {comment}"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -91,8 +95,12 @@ fn open_of(kept: &Kept) -> Open {
         limits: on(),
         hidden: vec!["secrets".to_string()],
         hidden_columns: vec![("things".to_string(), "place".to_string())],
+        descriptions: Arc::new(descriptions(SCHEMA, &texts())),
     }
 }
+
+/// What the description of the test schema's one table says, as `texts()` lays it out.
+const THINGS: &str = "The things.\n- id INTEGER\n- name TEXT: What it is called. Plain text.\n- size INTEGER";
 
 /// What the store's files hold, the log of its writes with the file.
 fn bytes_of(kept: &Kept) -> (Vec<u8>, Vec<u8>) {
@@ -116,6 +124,10 @@ fn writes(kept: &Kept) -> Vec<String> {
         "CREATE INDEX at_name ON things (name)",
         "CREATE VIEW v AS SELECT 1",
         "DROP TABLE things",
+        "INSERT INTO table_descriptions (name, description) VALUES ('x', 'y')",
+        "UPDATE table_descriptions SET description = 'x'",
+        "DELETE FROM table_descriptions",
+        "DROP TABLE table_descriptions",
         "ALTER TABLE things ADD COLUMN more TEXT",
         "ALTER TABLE things RENAME TO other",
         "WITH gone AS (SELECT 1) DELETE FROM things",
@@ -177,19 +189,34 @@ fn a_write_of_every_kind_is_refused_by_the_connection_and_changes_nothing_in_the
     // The connection the query runs on is `connect`'s: its own refusals, with the authorizer's, are those above; the
     // refusals that are SQLite's own, with no authorizer, are these.
     let bare = open_read_only(&open).unwrap();
+    // The table of descriptions is on this connection and on the query's, so that its refusals below are of a write,
+    // not of a table that is not there.
+    let described = |conn: &Connection| {
+        conn.query_row("SELECT count(*) FROM table_descriptions", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(described(&bare), 1);
     for sql in [
         "INSERT INTO things (name) VALUES ('x')",
         "UPDATE things SET name = 'x'",
         "DELETE FROM things",
         "CREATE TABLE more (a)",
         "DROP TABLE things",
+        "INSERT INTO table_descriptions (name, description) VALUES ('x', 'y')",
+        "UPDATE table_descriptions SET description = 'x'",
+        "DELETE FROM table_descriptions",
+        "DROP TABLE table_descriptions",
     ] {
-        assert!(bare.execute(sql, []).is_err(), "{sql}");
+        let said = bare.execute(sql, []).unwrap_err().to_string();
+        assert!(said.contains("readonly"), "{sql}: {said}");
     }
+    assert_eq!(described(&bare), 1);
     let used = connect(&open, &Arc::new(Cancel::default())).unwrap();
+    assert_eq!(described(&used), 1);
     for sql in writes(&kept) {
         assert!(used.execute_batch(&sql).is_err(), "{sql}");
     }
+    assert_eq!(described(&used), 1);
 }
 
 #[test]
@@ -477,27 +504,109 @@ fn a_request_that_is_not_a_query_is_said_so() {
 }
 
 #[test]
-fn the_store_is_described_from_the_comments_of_the_schema_with_the_hidden_left_out() {
-    let described = describe(SCHEMA, &texts());
+fn the_store_is_listed_with_the_schemas_opening_and_each_tables_columns_and_nothing_hidden() {
+    let listed = listed(SCHEMA, &texts());
     assert_eq!(
-        described,
-        "### things: The things.\n- id INTEGER\n- name TEXT: What it is called. Plain text.\n- size INTEGER"
+        listed,
+        "The test store: a time is a count of milliseconds.\n### things: id, name, size"
     );
-    assert!(
-        !described.contains("secrets") && !described.contains("hush") && !described.contains("place"),
-        "{described}"
+    for left_out in [
+        "secrets",
+        "hush",
+        "place",
+        "The things.",
+        "What it is called",
+        "INTEGER",
+    ] {
+        assert!(!listed.contains(left_out), "{left_out}: {listed}");
+    }
+    let kept = kept(0, on());
+    assert_eq!(kept.querying.store(), listed);
+    assert_eq!(kept.querying.words(), format!("Words. {listed}"));
+}
+
+#[test]
+fn a_query_reads_a_tables_description_from_table_descriptions_and_one_hidden_has_none() {
+    let kept = kept(1, on());
+    let answer = ask(
+        &kept.querying,
+        "SELECT name, description FROM table_descriptions ORDER BY name",
     );
-    // A comment of the schema changed changes the description.
+    assert_eq!(rows(&answer), [json!({"name": "things", "description": THINGS})]);
+    for left_out in ["secrets", "place", "hush", "/home"] {
+        assert!(!answer.contains(left_out), "{left_out}: {answer}");
+    }
+    // A table is found by a word of its description.
+    let found = ask(
+        &kept.querying,
+        "SELECT name FROM table_descriptions WHERE description LIKE '%called%'",
+    );
+    assert_eq!(rows(&found), [json!({"name": "things"})]);
+    // The schema of the connection stays closed to a query, the descriptions' table with it.
+    let said = ask(&kept.querying, "SELECT name FROM sqlite_temp_master");
+    assert!(said.starts_with("The query failed: "), "{said}");
+}
+
+#[test]
+fn a_tables_comment_changed_leaves_the_prompt_as_it_was_and_changes_its_description() {
+    let kept = kept(0, on());
     let changed = SCHEMA
         .replace("The things.", "What there is.")
         .replace("Plain text.", "Its words.");
+    assert_eq!(listed(&changed, &texts()), listed(SCHEMA, &texts()));
+    let other = Querying::new(on(), Some(&tool("Words. {store}")), kept.dir.path(), &changed);
+    assert_eq!(other.store(), kept.querying.store());
+    assert_eq!(other.words(), kept.querying.words());
+    let description = |querying: &Querying| {
+        rows(&ask(
+            querying,
+            "SELECT description FROM table_descriptions WHERE name = 'things'",
+        ))
+    };
+    assert_eq!(description(&kept.querying), [json!({"description": THINGS})]);
     assert_eq!(
-        describe(&changed, &texts()),
-        "### things: What there is.\n- id INTEGER\n- name TEXT: What it is called. Its words.\n- size INTEGER"
+        description(&other),
+        [json!({
+            "description": "What there is.\n- id INTEGER\n- name TEXT: What it is called. Its words.\n- size INTEGER"
+        })]
     );
-    let kept = kept(0, on());
-    assert_eq!(kept.querying.store(), described);
-    assert_eq!(kept.querying.words(), format!("Words. {described}"));
+}
+
+#[test]
+fn the_opening_is_the_lines_before_a_blank_line_and_never_the_first_tables_comment() {
+    assert_eq!(opening(SCHEMA), "The test store: a time is a count of milliseconds.");
+    assert_eq!(opening("-- A\n--\n-- B\n\nCREATE TABLE a (x)"), "A B");
+    // A comment directly above the first table is that table's.
+    assert_eq!(opening("-- The things.\nCREATE TABLE things (id INTEGER)"), "");
+    assert_eq!(opening("CREATE TABLE things (id INTEGER)"), "");
+    assert_eq!(opening(""), "");
+}
+
+#[test]
+fn a_constraint_over_several_lines_makes_no_column_and_does_not_end_its_table() {
+    let schema = "CREATE TABLE a (
+    one INTEGER,
+    two INTEGER, -- The second.
+    CHECK (
+        (one IS NOT NULL
+            AND two IS NULL)
+        OR (one IS NULL
+            AND two IS NOT NULL)
+    ),
+    three TEXT
+);
+-- A table after it.
+CREATE TABLE b (
+    x INTEGER
+);
+";
+    let found = tables(schema);
+    let named: Vec<(&str, Vec<&str>)> = (found.iter())
+        .map(|t| (t.name.as_str(), t.columns.iter().map(|c| c.name.as_str()).collect()))
+        .collect();
+    assert_eq!(named, [("a", vec!["one", "two", "three"]), ("b", vec!["x"])]);
+    assert_eq!(found[0].columns[1].comment, "The second.");
+    assert_eq!(found[1].comment, "A table after it.");
 }
 
 #[test]
@@ -512,11 +621,54 @@ fn the_real_schema_is_read_table_by_table() {
         "{}",
         items.comment
     );
-    assert_eq!(
-        items.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-        ["number", "title", "added", "level", "project", "continues"]
-    );
-    assert!(all.iter().all(|t| !t.columns.is_empty()));
+}
+
+// SQLite's own `PRAGMA table_info` of each table of a store made from the schema is the oracle of what the parser reads
+// of it: the same tables, and for each the same columns in the same order. Fails where a line of a constraint is read
+// as a column, or a table ends before its end.
+#[test]
+fn every_tables_columns_are_read_as_sqlite_keeps_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(store::FILE);
+    let _store = store::Store::open(&file).unwrap();
+    let conn = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut names = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name")
+        .unwrap();
+    let kept: Vec<String> = names
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let read = tables(store::SCHEMA);
+    let mut read_names: Vec<&str> = read.iter().map(|t| t.name.as_str()).collect();
+    read_names.sort_unstable();
+    assert_eq!(read_names, kept.iter().map(String::as_str).collect::<Vec<_>>());
+    for table in &read {
+        let mut info = conn.prepare(&format!("PRAGMA table_info({})", table.name)).unwrap();
+        let columns: Vec<String> = info
+            .query_map([], |row| row.get(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            table.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+            columns,
+            "{}",
+            table.name
+        );
+    }
+}
+
+// The engine's table of descriptions is a temporary table of each query's connection, which a table of the store of the
+// same name would hide from the query: no table of the store takes its name.
+#[test]
+fn no_table_of_the_store_is_named_as_the_descriptions() {
+    let taken: Vec<String> = (tables(store::SCHEMA).into_iter())
+        .map(|t| t.name)
+        .filter(|name| name.eq_ignore_ascii_case(DESCRIPTIONS))
+        .collect();
+    assert_eq!(taken, Vec::<String>::new());
 }
 
 // The talk between the owner and the architect is the owner's and the architect's alone: its table is not described to the
@@ -534,6 +686,11 @@ fn the_talk_between_the_owner_and_the_architect_is_hidden_from_agents_and_a_quer
     assert!(talk.hidden(), "{}", talk.comment);
     let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), store::SCHEMA);
     assert!(!querying.words().contains("item_talk"), "{}", querying.words());
+    let described = ask(
+        &querying,
+        "SELECT name FROM table_descriptions WHERE name = 'item_talk'",
+    );
+    assert_eq!(rows(&described), Vec::<Value>::new(), "{described}");
     for sql in [
         "SELECT text FROM item_talk",
         "SELECT * FROM item_talk",
@@ -566,7 +723,7 @@ fn the_store_is_always_open_to_the_tool_and_described_without_what_the_schema_hi
     let dir = tempfile::tempdir().unwrap();
     let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), SCHEMA);
     let said = querying.words();
-    assert!(said.contains("### things") && said.contains("- name "), "{said}");
+    assert!(said.contains("### things: id, name, size"), "{said}");
     assert!(!said.contains("secrets") && !said.contains("place"), "{said}");
 }
 
@@ -581,6 +738,7 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
         ("results", "result"),
         ("back", "back"),
         ("calls", "what"),
+        ("pinged", "failed"),
     ] {
         for sql in [
             format!("SELECT {column} FROM {table}"),
@@ -591,7 +749,46 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
             assert!(said.starts_with("The query failed: "), "{sql}: {said}");
         }
     }
+    // Each table agents may read has its description, none of the columns the schema hides is in it, and the table the
+    // schema hides has none.
+    let visible = tables(store::SCHEMA).iter().filter(|t| !t.hidden()).count();
+    assert_eq!(
+        rows(&ask(&querying, "SELECT count(*) AS n FROM table_descriptions")),
+        [json!({"n": visible})]
+    );
+    assert_eq!(
+        rows(&ask(
+            &querying,
+            "SELECT name FROM table_descriptions WHERE name = 'item_talk'"
+        )),
+        Vec::<Value>::new()
+    );
+    for (table, column) in [
+        ("ran", "directory"),
+        ("backup_failures", "why"),
+        ("results", "result"),
+        ("back", "back"),
+        ("calls", "what"),
+        ("pinged", "failed"),
+    ] {
+        let sql = format!("SELECT description FROM table_descriptions WHERE name = '{table}'");
+        let found = rows(&ask(&querying, &sql));
+        assert_eq!(found.len(), 1, "{table}");
+        let description = found[0]["description"].as_str().unwrap();
+        let mine = format!("- {column} ");
+        assert!(
+            description
+                .lines()
+                .any(|l| l.starts_with("- ") && !l.starts_with(&mine)),
+            "the table keeps its other columns: {description}"
+        );
+        assert!(
+            !description.lines().any(|l| l.starts_with(&mine)),
+            "{table}.{column}: {description}"
+        );
+    }
     assert_eq!(rows(&ask(&querying, "SELECT work, run FROM ran")), Vec::<Value>::new());
+
     assert_eq!(
         rows(&ask(&querying, "SELECT count(*) AS n FROM results")),
         [json!({"n": 0})]
