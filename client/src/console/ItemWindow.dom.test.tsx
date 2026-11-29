@@ -17,7 +17,6 @@ import {
   REPLY_READ,
   TALK_WORDS,
   WINDOW_SECTIONS,
-  newCount,
   stateOf,
   stoppedAt,
   waitsItsTurn,
@@ -1311,22 +1310,22 @@ describe('what is new to the owner, in the window', () => {
     expect(mine.querySelector('svg')?.getAttribute('aria-label')).toContain('Not taken yet');
   });
 
-  it('says on a strip over the body how many areas are new, as many as the engine names and the card counts, with Mark as read, and none where none is', async () => {
+  it('draws as new each area the engine names, as many as the card counts, none where none is, and no strip over the body that counts them', async () => {
     const { el } = await panel([]);
-    expect(text(el, '.cw-fresh span')).toEqual([newCount(NEWS.length)]);
     expect(el.querySelectorAll('[data-new]')).toHaveLength(NEWS.length);
+    expect(el.querySelector('.cw-fresh')).toBeNull();
     const one = await panel([], [NEWS[1]]);
-    expect(text(one.el, '.cw-fresh span')).toEqual([newCount(1)]);
+    expect(one.el.querySelectorAll('[data-new]')).toHaveLength(1);
     const none = await panel([], []);
-    expect(none.el.querySelector('.cw-fresh')).toBeNull();
+    expect(none.el.querySelectorAll('[data-new]')).toHaveLength(0);
   });
 
   it('tells the engine to clear the item up to the place the page saw when the owner marks it read, and draws nothing new at once, until the item read again stands past that place', async () => {
     const sent: Sent = [];
     const { el, render, item } = await panel(sent);
-    await act(async () => button(el, 'Mark as read').click());
+    key('r');
+    await act(async () => {});
     expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
-    expect(el.querySelector('.cw-fresh')).toBeNull();
     expect(el.querySelectorAll('[data-new]')).toHaveLength(0);
     expect(
       [...el.querySelectorAll('.cw-message[data-reply] svg')].map((m) => m.getAttribute('aria-label')),
@@ -1535,7 +1534,6 @@ describe('the talk with the architect in the window', () => {
       [false, false, null],
     ]);
     expect(marks(el)[1]).toBe(REPLY_READ.unread);
-    expect(text(el, '.cw-fresh span')).toEqual([newCount(1)]);
     // The section itself is not drawn as new: its head stands as every section's does.
     expect(architect(el).classList.contains('cw-fold-new')).toBe(false);
   });

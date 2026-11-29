@@ -499,7 +499,6 @@ export const unreadCount = (n: number): string => `${n} ${n === 1 ? 'reply' : 'r
 /// How many areas are new to the owner in an item followed, each section of its card with a new version, each new
 /// reply of a cell and each new message of the architect in the item's talk, said one way wherever it is said: the
 /// strip over the item's body, where the card counts them too.
-export const newCount = (n: number): string => `${n} ${n === 1 ? 'area' : 'areas'} new to you`;
 
 /// The word beside the title of an area new to the owner in an item's window: a section of its card, a reply, or a
 /// message of the architect.

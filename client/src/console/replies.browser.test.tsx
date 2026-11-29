@@ -13,7 +13,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { outlineOf } from '../testing';
 import type { Block, Flow } from '../api';
 import type { Act, Changed, Region } from '../works-api';
-import { newCount } from '../works/words';
 import { FLOW, fixtureSource } from './fixtures';
 import { ConsolePage } from './index';
 import type { Source } from './source';
@@ -150,7 +149,6 @@ describe('the replies the owner has not read, in the console', () => {
   const pane = () => container.querySelector<HTMLElement>('.cw-inner');
   const replies = () => [...container.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
   const unread = () => replies().filter((r) => r.hasAttribute('data-new'));
-  const strip = () => container.querySelector('.cw-fresh span')?.textContent ?? null;
   /// How far the top of a reply is below the top of the window's pane.
   const below = (el: HTMLElement) => el.getBoundingClientRect().top - (pane()?.getBoundingClientRect().top ?? 0);
   const drawn = () =>
@@ -182,7 +180,7 @@ describe('the replies the owner has not read, in the console', () => {
     key('m');
     await expect.poll(inAddress).toBe(1);
     await expect.poll(() => replies().length).toBe(2);
-    await expect.poll(() => strip()).toBe(newCount(2));
+    await expect.poll(() => unread().length).toBe(2);
     // The first reply is longer than the window, and brought to its top.
     await expect.poll(() => Math.abs(below(unread()[0]))).toBeLessThan(4);
     // m goes on to the second, which is short, and brings it into view; with the window then read on to its end, the end
@@ -196,11 +194,10 @@ describe('the replies the owner has not read, in the console', () => {
     await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
     expect(acts).toEqual([]);
-    // Cleared with r, both are read and the strip is gone, and the engine is told one clear up to what the page saw.
+    // Cleared with r, both are read, and the engine is told one clear up to what the page saw.
     key('r');
     await expect.poll(() => unread().length, { timeout: 10_000 }).toBe(0);
     expect(acts).toEqual([[expect.any(Number), { kind: 'clear', upto: SEEN }]]);
-    expect(strip()).toBeNull();
     // With nothing left in this item, m goes on to the next item that has a reply not read.
     key('m');
     await expect.poll(inAddress).toBe(7);

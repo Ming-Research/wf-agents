@@ -712,20 +712,6 @@
   font-size: var(--size-small);
 }
 
-/* While something in the item is new to the owner: a line on the accent's tint over the body, saying how many areas are
-   new, and the link that marks the item read. */
-.cw-fresh {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-  margin: 0 0 var(--space-12) calc(-1 * (var(--focus) + var(--space-4)));
-  padding: var(--space-4) var(--space-8) var(--space-4) var(--space-4);
-  border-left: var(--focus) solid var(--accent);
-  background: var(--accent-tint);
-  font-size: var(--size-small);
-}
-
 /* The messages: one under another, a hairline between them, each with a status line of who wrote it, to whom and when;
    the owner's own on the ground. */
 .cw-message {
