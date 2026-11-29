@@ -320,9 +320,23 @@ fn on<H: Host>(
     project: &Project,
     data: &Path,
     tag: &str,
+    given: (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
+    with: (Querying, tools::Said, tools::Locking),
+) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
+    let (acts, tools, watch, main) = parts(host, project, data, tag, given, with);
+    (Arc::new(acts), Arc::new(tools), watch, main)
+}
+
+/// What [`on`] makes, as the types they are: the tools are given the lock of the project's repository that the acts
+/// hold, so that a call of a tool that works there and an act never do at once.
+fn parts<H: Host>(
+    host: H,
+    project: &Project,
+    data: &Path,
+    tag: &str,
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     (query, said, lock): (Querying, tools::Said, tools::Locking),
-) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
+) -> (Acts<H>, Tools<Arc<H>>, Watch, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
     let acts = Acts::new(
@@ -339,8 +353,17 @@ fn on<H: Host>(
     };
     let watch = acts.watch(WATCH);
     let locking = lock.holding(acts.repository());
-    let tools = Tools::new(host, project.clone(), data.to_path_buf(), tag.to_string(), query, said).locking(locking);
-    (Arc::new(acts), Arc::new(tools), watch, main)
+    let tools = Tools::new(
+        host,
+        project.clone(),
+        data.to_path_buf(),
+        tag.to_string(),
+        acts.repository(),
+        query,
+        said,
+    )
+    .locking(locking);
+    (acts, tools, watch, main)
 }
 
 #[cfg(test)]
@@ -462,7 +485,7 @@ mod tests {
         crate::projects::local_words(&mut beside);
         let local = &beside.tools["run_tests"].words;
         assert!(
-            local.contains("your worktree as it is, including what is not committed"),
+            local.contains("on a checkout of `commit`") && local.contains("anything not committed is not run"),
             "{local}"
         );
         assert_ne!(local, &github);

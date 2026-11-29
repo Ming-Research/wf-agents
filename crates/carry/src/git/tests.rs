@@ -6,6 +6,8 @@ use store::WorkNumber;
 
 use super::*;
 
+mod local_host;
+
 /// Why a merge was refused, where it was refused for another cause than a moved main.
 fn failed(refused: NotMerged) -> String {
     match refused {
@@ -556,6 +558,72 @@ async fn untracked_names_a_directory_with_a_tracked_file_by_its_files_and_a_name
     std::fs::write(dir.join("out dir/one"), "1\n").unwrap();
     assert_eq!(untracked(dir).await.unwrap(), "my notes.txt\nout dir/\nsrc/extra.txt");
     assert_eq!(uncommitted(dir).await.unwrap(), "");
+}
+
+// What an agent reads of its worktree names a file as it is written, not as git's escape of its bytes
+// (`"\344\270\255.txt"`), which no one can match to a file: the changes to a tracked file and the files git does not
+// track alike.
+#[tokio::test]
+async fn names_with_characters_outside_ascii_are_listed_as_they_are_written() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    commit(dir, "问好.txt", "Hello.\n");
+    std::fs::write(dir.join("问好.txt"), "Hello, there.\n").unwrap();
+    std::fs::write(dir.join("笔记.txt"), "Notes.\n").unwrap();
+    assert_eq!(uncommitted(dir).await.unwrap(), " M 问好.txt");
+    assert_eq!(untracked(dir).await.unwrap(), "笔记.txt");
+}
+
+// The files in conflict that a call of `run_tests` is told are named as they are written, as every list of files an
+// agent reads is: `git merge-tree` quotes a name outside ASCII as an escape of its bytes unless it is told not to.
+#[tokio::test]
+async fn the_files_in_conflict_are_listed_as_they_are_written() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    commit(dir, "笔记.txt", "Base.\n");
+    run(dir, &["checkout", "-q", "-b", "side"]);
+    let side = commit(dir, "笔记.txt", "Side.\n");
+    run(dir, &["checkout", "-q", "main"]);
+    let main = commit(dir, "笔记.txt", "Main.\n");
+    let conflict = conflicts(&repo.project, &main, &side)
+        .await
+        .unwrap()
+        .expect("the two commits conflict");
+    assert_eq!(conflict.files, "笔记.txt");
+}
+
+// A call of `run_tests` on the local host runs on a checkout of its own beside the work's worktree: a call asked again
+// finds its own place, and the work's end takes away every one a stopped engine left, with the checkout of the check.
+#[tokio::test]
+async fn the_works_end_takes_away_the_checkouts_of_calls_a_stopped_engine_left() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let (one, two) = (
+        checking_of(&started.place, "call-1"),
+        checking_of(&started.place, "call-2"),
+    );
+    assert_ne!(one, two);
+    assert_ne!(one, checking(&started.place));
+    for dir in [&one, &two] {
+        run(
+            &repo.project.repo,
+            &["worktree", "add", "--detach", &dir.display().to_string(), "main"],
+        );
+    }
+    // A checkout of a call asked again is taken away before the next is made at the same place.
+    let made = check_out(&repo.project, &started.place, one.clone(), "main")
+        .await
+        .unwrap();
+    assert_eq!(made, one);
+    assert!(one.exists() && two.exists());
+    remove(&repo.project, &started.place).await.unwrap();
+    assert!(!one.exists() && !two.exists() && !started.place.dir.exists());
+    let worktrees = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        worktrees.lines().filter(|l| l.starts_with("worktree ")).count(),
+        1,
+        "{worktrees}"
+    );
 }
 
 // The engine's merge of main into a work's branch ends with the same two lines as every other commit of the work, and

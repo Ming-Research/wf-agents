@@ -224,7 +224,11 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
         hub.github().finish_runs();
         came
     };
-    let (said, mut came) = tokio::join!(hub.host.run_tests(&branch, &asked, call, &mut stop), watching);
+    let repository = tokio::sync::Mutex::new(());
+    let (said, mut came) = tokio::join!(
+        hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
+        watching
+    );
     let said = said.unwrap().expect("nothing stopped it");
     assert!(said.contains("1 of the 1 tests passed"), "{said}");
     assert!(!said.contains("did not complete within"), "{said}");
@@ -246,7 +250,7 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
 
 // A started run whose jobs wait for a runner where none of its kind is online is not cancelled as one no runner took,
 // since a job of it has run: the time it waits is counted from when the runners were asked after, and it is cut once
-// that time passes the time it may take, said with the job that waits not complete.
+// that time passes the time it may take, said with the job as GitHub ended it once the run was cancelled.
 #[tokio::test]
 async fn a_started_run_whose_jobs_wait_where_no_runner_is_online_is_timed_and_not_cancelled_as_never_started() {
     let hub = on_14900k(Hub::new()).with(|config| {
@@ -266,7 +270,10 @@ async fn a_started_run_whose_jobs_wait_where_no_runner_is_online_is_timed_and_no
         said.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
         "{said}"
     );
-    assert!(said.contains("- test: not complete"), "{said}");
+    assert!(
+        said.contains("- test: ended without judging the code (cancelled)") && !said.contains(": not complete"),
+        "{said}"
+    );
     assert_eq!(cancelled(&hub), [1000]);
 }
 
