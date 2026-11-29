@@ -53,16 +53,17 @@ Every block of the engineer line is at most 60,381 characters long but `check`. 
 to 59, 60 to 99, 100 to 149 and 300 to 376 holds a version `query` cannot read at all, because a stored value over
 64 KiB fails to load (`string or blob too big`, from `Limits::FIXED.max_value_bytes`), even for `substr(content, 1, 1)`.
 So at least five `check` versions besides W377's are over 64 KiB, and W377's (versions 668 and 853) cannot be read either.
-One block of the study line (`conclusion`, `concluded` or `delivered`) has a version over 64 KiB as well; which was not
-looked into.
+`conclusion` of the study line (14 versions) has a version over 64 KiB as well; `concluded` (longest 23) and `delivered`
+(longest 90) do not.
 
 ## What it means for the bounds
 
 - Every version of every other block is at most 60,381 characters, and the `check` versions that can be read at most
   32,465. A bound of 64,000 bytes on one version's content cuts none of them, and cuts only a `check` that is over what
   `query` can read whole, W377's among them.
-- A bound on one version does not bound the sum of the versions of a datum given as `all`; the largest sums seen, about
-  0.6 million characters, were taken by the model.
+- A bound on one version does not bound the sum of the versions of a datum given as `all`. The sums of `test_runs` per
+  work, largest first: W553 546,864 characters in 77 versions (longest 30,180), W413 487,422 in 90, W363 448,200 in 58,
+  W238 401,522 in 94, W525 366,398 in 45, W387 355,472 in 51; the model took each message that held them.
 - A test's own output: no check version that can be read is over 32,465 characters, with its jobs and every other test,
   so one test's output is shorter than that; the per-test sizes cannot be read out of the check, which holds the tests
   in one text.
