@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Block as FlowBlock, Flow } from '../api';
 import { outlineOf } from '../testing';
-import type { Step, Version, VersionPage, Wait, WorkPage } from '../works-api';
+import type { Region, Step, Version, VersionPage, Wait, WorkPage } from '../works-api';
 import { FLOW, fixtureItems } from './fixtures';
 import { readBody, readRulings } from './real';
 
@@ -50,16 +50,18 @@ const version = (
   chars: number,
   saidTo: string | null = null,
   said: { reply?: boolean; read?: boolean } = {},
+  engine: { empty?: boolean; value?: string } = {},
 ): Version => ({
   at,
   number,
   time: at * 1000,
   by,
   meaning: number,
-  value: null,
+  value: engine.value ?? null,
   saidTo,
   chars,
-  empty: chars === 0,
+  // What the engine says of whether it holds nothing: by default, no content and no value.
+  empty: engine.empty ?? (chars === 0 && engine.value === undefined),
   // What the engine says of the version as a reply and as read: a run's version in a words block is a reply unless told.
   reply: said.reply ?? by.kind === 'run',
   read: said.read ?? false,
@@ -118,6 +120,127 @@ describe("the item's body, read from the data the flow's card names", () => {
       { title: 'why', parts: [{ kind: 'text', text: 'Because it was asked.' }] },
       { title: 'later', parts: [] },
     ]);
+  });
+});
+
+describe("the item's body, where the engine says a latest version holds nothing or something", () => {
+  const by = { kind: 'run', run: 1, cell: 'research' } as const;
+  const pageOf = (blocks: WorkPage['blocks']): WorkPage => {
+    const item = fixtureItems().items[0];
+    const flow: Flow = { ...FLOW, card: ['how', 'why'] };
+    return {
+      // Another work than the others: the content of a version, once read, is kept by its work, block and number.
+      summary: { ...item.work, number: item.work.number + 20 },
+      title: item.title,
+      level: item.level,
+      project: item.project,
+      history: item.history,
+      dependencies: { on: [], by: [] },
+      outline: outlineOf(flow),
+      flow,
+      cells: [],
+      blocks,
+      steps: [],
+    };
+  };
+  const load =
+    (contents: Record<string, string>) =>
+    (_: number, block: string, number: number): Promise<VersionPage> =>
+      Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' });
+
+  it('shows the earlier version where the latest holds only whitespace, as the engine says it holds nothing', async () => {
+    const page = pageOf([
+      // Whitespace has length, so a count of characters would list it; the engine says it holds nothing.
+      { name: 'how', versions: [version(3, 1, by, 12), version(6, 2, by, 3, null, {}, { empty: true })] },
+    ]);
+    const body = await readBody(page, load({ 'how/1': 'First words.', 'how/2': ' \n ' }));
+    expect(body.sections).toEqual([
+      { title: 'how', parts: [{ kind: 'text', text: 'First words.' }] },
+      { title: 'why', parts: [] },
+    ]);
+  });
+
+  it('shows no words where the latest holds a value and none, as the engine says it holds something', async () => {
+    const page = pageOf([
+      // No characters, so a count of them would drop it and show the first version's words under it.
+      { name: 'why', versions: [version(4, 1, by, 8), version(7, 2, by, 0, null, {}, { value: 'yes' })] },
+    ]);
+    const body = await readBody(page, load({ 'why/1': 'Because.' }));
+    expect(body.sections).toEqual([
+      { title: 'how', parts: [] },
+      { title: 'why', parts: [] },
+    ]);
+  });
+});
+
+describe("the item's body, with what is read of each section that is new", () => {
+  // The blocks are named so that no other test of the file reads a version of them: the page keeps the text of each
+  // version read by work, block and number (`readBody`), and a test that read a name before would give its text here.
+  const by = { kind: 'run', run: 1, cell: 'research' } as const;
+  const plain = (name: string): FlowBlock => ({
+    name,
+    values: null,
+    default: null,
+    what: null,
+    writtenBy: { cells: ['research'], people: false, note: false, outside: null },
+    readBy: { cells: [], conditions: [], tests: [], shown: true },
+  });
+  const flow: Flow = {
+    ...FLOW,
+    name: 'any',
+    card: ['approach', 'reason'],
+    blocks: [...FLOW.blocks, plain('approach'), plain('reason')],
+  };
+  const contents: Record<string, string> = {
+    'approach/1': 'By hand, first.',
+    'approach/2': 'By hand, then by tool.',
+    'approach/3': 'By tool.',
+    'reason/1': 'Because it was asked.',
+  };
+  const load = (_: number, block: string, number: number): Promise<VersionPage> =>
+    Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' });
+  const pageWith = (news: Region[]): WorkPage => {
+    const item = fixtureItems().items[0];
+    return {
+      summary: { ...item.work, flow: 'any', news },
+      title: item.title,
+      level: item.level,
+      project: item.project,
+      history: item.history,
+      dependencies: { on: [], by: [] },
+      outline: outlineOf(flow),
+      flow,
+      cells: [],
+      blocks: [
+        { name: 'approach', versions: [version(3, 1, by, 15), version(6, 2, by, 22), version(9, 3, by, 8)] },
+        { name: 'reason', versions: [version(4, 1, by, 21)] },
+      ],
+      steps: [],
+    };
+  };
+
+  it("gives a section that is new the text of the version the engine says is read, and no other section", async () => {
+    // The version at 6, the second of `approach`, is the one read, and the third came after.
+    const body = await readBody(pageWith([{ kind: 'section', block: 'approach', read: 6 }]), load);
+    expect(body.sections).toEqual([
+      { title: 'approach', parts: [{ kind: 'text', text: 'By tool.' }], before: 'By hand, then by tool.' },
+      { title: 'reason', parts: [{ kind: 'text', text: 'Because it was asked.' }] },
+    ]);
+  });
+
+  it('gives none where the section is new whole, is not new, or where the engine says nothing of what is read', async () => {
+    for (const news of [[{ kind: 'section', block: 'approach', read: null } as const], [], undefined]) {
+      const page = pageWith(news ?? []);
+      if (news === undefined) delete page.summary.news;
+      const body = await readBody(page, load);
+      expect(body.sections.map((s) => 'before' in s)).toEqual([false, false]);
+    }
+  });
+
+  it('refuses a version the engine says is read that the work does not have', async () => {
+    await expect(readBody(pageWith([{ kind: 'section', block: 'approach', read: 7 }]), load)).rejects.toThrow(
+      'approach has no version at place 7',
+    );
   });
 });
 
@@ -215,6 +338,44 @@ describe("the messages of a work, read from each cell's own words", () => {
     expect(body.messages.map((m) => [m.text, m.taken])).toEqual([
       ['Said 1.', true],
       ['Said 2.', false],
+    ]);
+  });
+
+  it('leave out a cell reply the engine says holds nothing, though it has length', async () => {
+    const item = fixtureItems().items[0];
+    const run = { kind: 'run', run: 3, cell: 'implement' } as const;
+    const page: WorkPage = {
+      summary: { ...item.work, number: item.work.number + 3 },
+      title: item.title,
+      level: item.level,
+      project: item.project,
+      history: item.history,
+      dependencies: { on: [], by: [] },
+      outline: outlineOf(SPOKEN),
+      flow: SPOKEN,
+      cells: [],
+      blocks: [
+        {
+          name: 'implement_words',
+          versions: [
+            version(5, 1, { kind: 'owner' }, 25),
+            version(8, 2, run, 17),
+            version(11, 3, run, 3, null, {}, { empty: true }),
+          ],
+        },
+      ],
+      steps: [],
+    };
+    const load = (_: number, block: string, number: number): Promise<VersionPage> =>
+      Promise.resolve({
+        block,
+        number,
+        content: ['', 'The owner:\n\nOne table.', 'An agent:\n\nDone.', ' \n '][number],
+      });
+    const body = await readBody(page, load);
+    expect(body.messages.map((m) => [m.who, m.text])).toEqual([
+      ['owner', 'One table.'],
+      ['implement', 'Done.'],
     ]);
   });
 
@@ -369,10 +530,58 @@ describe('what the owner may rule of a precondition the work waits for', () => {
       ],
       steps: [],
     };
-    const load = (_: number, block: string, number: number): Promise<VersionPage> =>
-      Promise.resolve({ block, number, content: ' \n ' });
+    const read: string[] = [];
+    const load = (_: number, block: string, number: number): Promise<VersionPage> => {
+      read.push(`${block}/${number}`);
+      return Promise.resolve({ block, number, content: ' \n ' });
+    };
+    // `edits` has length but the engine says it holds nothing, so it is not read and says nothing.
     expect(await readRulings(page, waits, load)).toEqual([
-      { key: 'write-edits', why, block: 'edits', at: 4, values: [], now: null, holding: null, text: ' \n ' },
+      { key: 'write-edits', why, block: 'edits', at: 4, values: [], now: null, holding: null, text: '' },
     ]);
+    expect(read).toEqual([]);
+  });
+
+  it('reads the latest version of a block the engine says holds something, though it has no characters', async () => {
+    const item = fixtureItems().items[0];
+    const flow: Flow = {
+      ...FLOW,
+      blocks: [
+        ...FLOW.blocks,
+        {
+          name: 'verdict',
+          values: ['yes', 'no'],
+          default: null,
+          what: null,
+          writtenBy: { cells: ['research'], people: true, note: false, outside: null },
+          readBy: { cells: [], conditions: [], tests: [], shown: false },
+        },
+      ],
+    };
+    const by = { kind: 'run', run: 1, cell: 'research' } as const;
+    const why = 'research requires a verdict.';
+    const waits: Wait[] = [{ key: 'write-verdict', why, ends: { kind: 'write', block: 'verdict', value: null } }];
+    const page: WorkPage = {
+      summary: { ...item.work, number: item.work.number + 4, waits },
+      title: item.title,
+      level: item.level,
+      project: item.project,
+      history: item.history,
+      dependencies: { on: [], by: [] },
+      outline: outlineOf(flow),
+      flow,
+      cells: [],
+      blocks: [{ name: 'verdict', versions: [version(5, 1, by, 0, null, {}, { value: 'yes' })] }],
+      steps: [],
+    };
+    const read: [number, string, number][] = [];
+    const load = (work: number, block: string, number: number): Promise<VersionPage> => {
+      read.push([work, block, number]);
+      return Promise.resolve({ block, number, content: '' });
+    };
+    expect(await readRulings(page, waits, load)).toEqual([
+      { key: 'write-verdict', why, block: 'verdict', at: 5, values: ['yes', 'no'], now: 'yes', holding: null, text: '' },
+    ]);
+    expect(read).toEqual([[page.summary.number, 'verdict', 1]]);
   });
 });

@@ -195,6 +195,12 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
         engine.refuses(&["set-main", "1", "2", "--why", "Turned round."]),
         "#1 does not depend on #2.\n"
     );
+    // #3 is the main dependency of #1: coming to depend on #2, which depends on #1, it would reach #1 through #2.
+    assert_eq!(
+        engine.refuses(&["add-dependency", "3", "2", "--why", "It uses the greeting."]),
+        "#1 would stand under #3 by its main dependency, but #3 reaches #1 through #2, which depends on #1 too: make \
+         the dependency of #2 on #1 the main one; so nothing was changed.\n"
+    );
     let shown = engine.says(&["show", "1"]);
     assert!(
         shown.contains("\nDepends on: none.\nDepended on by: #2, #3 (by the main dependency).\n"),
