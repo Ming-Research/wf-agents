@@ -1,66 +1,62 @@
 import { describe, expect, it } from 'vitest';
 
-import { paragraphsOf, passagesOf, replySeen } from './window';
+import type { Region } from '../works-api';
+import { replyIsNew, sectionIsNew, shutAtFirst, talkIsNew } from './window';
 
-describe('the paragraphs of a text', () => {
-  it('are the runs of lines between blank lines, however many blank lines part them', () => {
-    expect(paragraphsOf('One.\nStill one.\n\n\nTwo.\n\n  \nThree.')).toEqual(['One.\nStill one.', 'Two.', 'Three.']);
-    expect(paragraphsOf('')).toEqual([]);
+describe('what the window draws as new to the owner', () => {
+  const news: Region[] = [
+    { kind: 'section', block: 'plan' },
+    { kind: 'reply', block: 'research_words', at: 12 },
+  ];
+
+  it('is a section of the card the engine names among the areas new, by its block, and no other', () => {
+    expect(sectionIsNew(news, 'plan')).toBe(true);
+    expect(sectionIsNew(news, 'background')).toBe(false);
+    // A reply in a block of the same name is no section.
+    expect(sectionIsNew([{ kind: 'reply', block: 'plan', at: 3 }], 'plan')).toBe(false);
+    expect(sectionIsNew([], 'plan')).toBe(false);
   });
 
-  it('keep a fenced block whole, the blank lines in it too', () => {
-    const text = 'Before.\n\n```mermaid\nflowchart LR\n\n  A --> B\n```\n\nAfter.';
-    expect(paragraphsOf(text)).toEqual(['Before.', '```mermaid\nflowchart LR\n\n  A --> B\n```', 'After.']);
-  });
-});
-
-describe('a text as the passages the owner has not read', () => {
-  const read = 'The problem.\n\nThe plan, as it was.\n\nThe last word.';
-
-  it('marks changed each run of paragraphs the text read before has no equal of, and the paragraphs between them not', () => {
-    const now = 'The problem.\n\nThe plan, as it is now.\n\nA new paragraph.\n\nThe last word.';
-    expect(passagesOf(now, read)).toEqual([
-      { kind: 'text', text: 'The problem.' },
-      { kind: 'text', text: 'The plan, as it is now.\n\nA new paragraph.', changed: true },
-      { kind: 'text', text: 'The last word.' },
-    ]);
+  it('is a reply the engine names among the areas new, by its block and the place that wrote it, and no other', () => {
+    expect(replyIsNew(news, { block: 'research_words', at: 12 })).toBe(true);
+    // Another reply of the same block, written at another place, is not new.
+    expect(replyIsNew(news, { block: 'research_words', at: 15 })).toBe(false);
+    expect(replyIsNew(news, { block: 'implement_words', at: 12 })).toBe(false);
+    // A section of the same name is no reply.
+    expect(replyIsNew([{ kind: 'section', block: 'research_words' }], { block: 'research_words', at: 12 })).toBe(false);
   });
 
-  it('marks nothing where the text is what was read, and gives it whole, as written', () => {
-    const text = 'The problem.\n\n\nThe plan, as it was.\n\nThe last word.';
-    expect(passagesOf(text, read)).toEqual([{ kind: 'text', text }]);
-  });
-
-  it('marks nothing where nothing was read before: an item read of nothing is new as a whole', () => {
-    expect(passagesOf(read, null)).toEqual([{ kind: 'text', text: read }]);
-  });
-
-  it('takes a paragraph moved or spaced differently for the same paragraph, and a paragraph words changed for another', () => {
-    expect(passagesOf('The last word.  \n\nThe problem.', read)).toEqual([{ kind: 'text', text: 'The last word.  \n\nThe problem.' }]);
-    expect(passagesOf('The problem.\n\nThe last word!', read)).toEqual([
-      { kind: 'text', text: 'The problem.' },
-      { kind: 'text', text: 'The last word!', changed: true },
-    ]);
+  it('is a message of the architect the engine names among the areas new, by its number in the talk, and no other', () => {
+    const talk: Region[] = [...news, { kind: 'talk', n: 2 }];
+    expect(talkIsNew(talk, 2)).toBe(true);
+    expect(talkIsNew(talk, 1)).toBe(false);
+    expect(talkIsNew(news, 2)).toBe(false);
   });
 });
 
-describe('a reply in view of the window', () => {
-  const pane = { top: 100, bottom: 500 };
-
-  it('is seen where all of it is within the pane, and not where any of it is out', () => {
-    expect(replySeen({ top: 120, bottom: 300 }, pane)).toBe(true);
-    expect(replySeen({ top: 50, bottom: 300 }, pane)).toBe(false);
-    expect(replySeen({ top: 400, bottom: 560 }, pane)).toBe(false);
+// Reference: decision what-holds-nothing-new-starts-folded (design/decisions/frontend/item-window.md).
+describe('what the window folds as it opens an item', () => {
+  it('folds each section that holds nothing new where something is new and nothing waits on the owner', () => {
+    const shut = shutAtFirst([{ kind: 'talk', n: 3 }], false);
+    expect([shut.section('plan'), shut.section('background'), shut.talk, shut.agents]).toEqual([true, true, false, true]);
+    const reply = shutAtFirst(
+      [
+        { kind: 'section', block: 'plan' },
+        { kind: 'reply', block: 'research_words', at: 12 },
+      ],
+      false,
+    );
+    expect([reply.section('plan'), reply.section('background'), reply.talk, reply.agents]).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
   });
 
-  it('is seen, where it is taller than the pane, once its end is in view, and not before', () => {
-    expect(replySeen({ top: 100, bottom: 900 }, pane)).toBe(false);
-    expect(replySeen({ top: -300, bottom: 500 }, pane)).toBe(true);
-    // Its end has gone above the pane.
-    expect(replySeen({ top: -900, bottom: 100 }, pane)).toBe(false);
-  });
-
-  it('is not seen where it has no height, as one not drawn has none', () => {
-    expect(replySeen({ top: 0, bottom: 0 }, pane)).toBe(false);
+  it('folds nothing where nothing is new, nor where something waits on the owner, whose questions are not folded away', () => {
+    for (const shut of [shutAtFirst([], false), shutAtFirst([{ kind: 'talk', n: 3 }], true)]) {
+      expect([shut.section('plan'), shut.talk, shut.agents]).toEqual([false, false, false]);
+    }
   });
 });

@@ -16,6 +16,7 @@ import {
   fixtureProjects,
   fixtureRound,
   fixtureSystem,
+  fixtureTalk,
   fixtureTold,
   fixtureVersion,
   fixtureWork,
@@ -92,6 +93,8 @@ function fixtureSource(over: Partial<Source> = {}): TestSource {
     loadDiff: (n) => Promise.reject(new Error(`work ${n} changed no files`)),
     loadSystem: async (n, line, session) => fixtureSystem(n, line, session),
     loadCall: async (n, call) => fixtureCall(n, call),
+    loadTalk: async (item) => fixtureTalk(item),
+    sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async (work, what) => {
       s.acts.push({ work, what });
       return null;
@@ -385,10 +388,10 @@ describe('the list of works', () => {
     expect(row.querySelector('.now-words')?.textContent).toBe('Waiting for you · implement');
     expect(row.querySelector('.now')?.className).toContain('now-owner');
     expect(row.querySelector('.now-paused')).toBeNull();
-    // The cell the work is stopped at is filled in the stop's red, and no other.
+    // The cell the work is stopped at is filled in the stop's red, and no other, and says it is stopped.
     const marks = [...row.querySelectorAll<HTMLElement>('.strip .state-mark')];
     expect(marks.filter((m) => m.style.background === 'var(--red)').map((m) => m.title)).toEqual([
-      'implement: failed, 0 runs finished',
+      'implement: stopped, 0 runs finished',
     ]);
     const fault = page.querySelector('[data-work="49"]') as HTMLElement;
     expect(fault.querySelector('.now-words')?.textContent).toBe('Halted');
@@ -400,8 +403,8 @@ describe('the list of works', () => {
     const pause: Wait = { key: 'pause', why: 'x', ends: { kind: 'resume' } };
     const question: Wait = { key: 'answer-scope', why: 'Which scope?', ends: { kind: 'answer', question: 'scope', version: 3 } };
     const merge: Now = { kind: 'waits', at: 'merge', on: [{ kind: 'precondition', test: 'asked', words: 'asked', by: [{ kind: 'owner' }] }] };
-    expect(pauseDiffers(at({ kind: 'paused', at: 'plan', by: 'owner', why: null }, 'owner'))).toBe(false);
-    const engine = at({ kind: 'paused', at: 'plan', by: 'engine', why: 'A round failed.' }, 'engine', [pause]);
+    expect(pauseDiffers(at({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }, 'owner'))).toBe(false);
+    const engine = at({ kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'A round failed.' }, 'engine', [pause]);
     expect(pauseDiffers(engine)).toBe(false);
     // The owner's pause holds a work that waits for the owner as well: both are said.
     expect(pauseDiffers(at(merge, 'owner', [question]))).toBe(true);
@@ -409,7 +412,11 @@ describe('the list of works', () => {
     expect(pauseDiffers(at(merge, 'engine', [pause, question]))).toBe(false);
     expect(pauseDiffers(at({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }, 'owner'))).toBe(true);
     expect(pauseDiffers(at({ kind: 'round', cell: 'plan', run: 1, round: 1, since: 0 }, 'owner'))).toBe(true);
-    expect(pauseDiffers(at({ kind: 'merged' }, 'owner'))).toBe(false);
+    expect(pauseDiffers(at({ kind: 'merged', time: 5000 }, 'owner'))).toBe(false);
+    // Not started is the state of a pause no round of the work has begun: it says the pause itself, and no `Paused` stands
+    // beside it; a round under way under the pause is something else, and the pause is said beside it.
+    expect(pauseDiffers(at({ kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null }, 'owner'))).toBe(false);
+    expect(pauseDiffers(at({ kind: 'everything', ran: false, at: 'plan', by: 'owner' }, 'owner'))).toBe(false);
     expect(pauseDiffers(at({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }, null))).toBe(false);
     const page = draw(<WorksTable items={fixtureItems()} />, fixtureSource());
     expect(page.querySelector('[data-work="46"] .now-paused')).toBeNull();
@@ -582,6 +589,17 @@ describe('the history of a work', () => {
     expect(rows[7].querySelectorAll('td')[3].getAttribute('title')).toBe('review: outputs opinions_implement v1');
   });
 
+  it('marks on the mark of a run how many times what it handed in was sent back, saying it on pointing, and on no other run', async () => {
+    // In the long history the deep research, the second run, was sent back once.
+    const long = runRows((await drawWork(41)).page).map((r) => r.querySelector('.sent-back'));
+    expect(long.map((m) => m?.textContent ?? null)).toEqual(long.map((_, i) => (i === 1 ? '1' : null)));
+    expect(long[1]?.getAttribute('title')).toBe('sent back 1 time');
+    // In work 44 the implementation, after the plan, was sent back twice.
+    const twice = runRows((await drawWork(44)).page).map((r) => r.querySelector('.sent-back'));
+    expect(twice.map((m) => m?.textContent ?? null)).toEqual([null, '2']);
+    expect(twice[1]?.getAttribute('title')).toBe('sent back 2 times');
+  });
+
   it('says at the right how long each run took, coloured as a card colours its age, and its level, effort and model', async () => {
     const work = structuredClone(fixtureWork(41));
     // The plan's first run made to take two hours, past the hour after which a run is red.
@@ -622,6 +640,18 @@ describe('the history of a work', () => {
     // The run the work is stopped at is marked so.
     expect(runRows(page)[1].querySelector('.state-mark')?.getAttribute('title')).toBe('implement: stopped');
     expect((await drawWork(41)).page.querySelectorAll('tbody tr.divider-row')).toHaveLength(0);
+  });
+
+  it('draws the end of an item as merged outside the engine as a line like a cancel, with its reason, and no pull request in it', async () => {
+    const work = structuredClone(fixtureWork(41));
+    const last = work.steps[work.steps.length - 1];
+    work.steps.push({ kind: 'mergedOutside', at: last.at + 1, time: last.time + 1000, why: 'Done in a session.' });
+    const { page } = await drawWork(work);
+    expect(page.querySelectorAll('tbody tr.divider-row')).toHaveLength(1);
+    const divider = page.querySelector('tbody tr.divider-row') as HTMLElement;
+    expect(divider.querySelector('.divider-words')?.textContent).toBe('merged outside');
+    expect(divider.title).toContain('merged outside the engine: Done in a session.');
+    expect(divider.title).not.toContain('#');
   });
 
   it('draws a work by the version of its flow it ran on, as its outline has it, and needs no flow for one that ended', async () => {
@@ -837,6 +867,21 @@ describe("the Step of the work's item window", () => {
     // The same row pressed again lets it go.
     await chooseRun(container, 2);
     expect(window.location.hash).toBe('#/works/41');
+  });
+
+  // The engine says of the run's cell that its round is to be given again; a pause holds it back, so that it is given
+  // once the pause is lifted, which the first line of the Step says beside why.
+  it('says in the Step that a run to be given again is given once the pause is lifted, where a pause holds it', async () => {
+    const work = structuredClone(fixtureWork(50));
+    work.summary.now = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null };
+    work.summary.paused = 'owner';
+    work.summary.waits = [];
+    const { page } = await drawWork(work);
+    const rows = runRows(page).map((r) => r.textContent?.includes('implement') === true);
+    await chooseRun(page, rows.lastIndexOf(true));
+    expect(step(page).querySelector('.status-word')?.textContent).toBe(
+      'Failed: its last round failed, to be given once the pause is lifted',
+    );
   });
 
   it('shows why a return was sent back, and a way round', async () => {

@@ -202,3 +202,74 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
         "--write takes BLOCK=WHAT, and was given \"request\"\n"
     );
 }
+
+// An item added from the command line is followed, and follow, unfollow and clear are commands of their own: a clear
+// of an item with nothing new says so, an unfollow leaves nothing followed, and an item that merged stays followed in
+// the list of what is followed. What is new in an item and how `show` words it are held by the engine's and the command
+// line's unit tests: the trial flow's card shows nothing, so nothing here is new.
+#[test]
+fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_when_it_ends() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.says(&[
+        "add",
+        "--title",
+        "Greet the user",
+        "--flow",
+        "trial",
+        "--project",
+        "script",
+        "--write",
+        "request=Greet the user, please.",
+    ]);
+    let shown = engine.says(&["show", "1"]);
+    assert!(shown.contains("\nFollowed: yes, and nothing is new.\n"), "{shown}");
+    assert_eq!(
+        plain(&engine.says(&["list", "--followed"])),
+        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial, followed: \
+         paused at plan\n"
+    );
+    // A clear up to a place the work has not reached is refused, and nothing is cleared.
+    let refused = engine.refuses(&["clear", "1", "--upto", "99999"]);
+    assert!(refused.contains("has not reached place 99999"), "{refused}");
+    let cleared = engine.says(&["clear", "1"]);
+    assert!(
+        cleared.starts_with("Cleared what was new in work W1 up to place ")
+            && cleared.ends_with(": 0 areas were new.\n"),
+        "{cleared}"
+    );
+    assert!(
+        engine
+            .says(&["show", "1"])
+            .contains("\nFollowed: yes, and nothing is new.\n")
+    );
+    // Not followed, the item is not in the list of what is followed, and followed again it starts from where it is.
+    assert_eq!(
+        engine.says(&["unfollow", "1", "--why", "Nothing more to look at."]),
+        "The item of work W1 is not followed any more.\n"
+    );
+    assert!(engine.says(&["show", "1"]).contains("\nFollowed: no.\n"));
+    assert_eq!(
+        engine.says(&["list", "--followed"]),
+        "Works go on; 0 of 2 slots taken.\nNo item that is followed.\n"
+    );
+    assert_eq!(engine.says(&["follow", "1"]), "The item of work W1 is followed.\n");
+    assert!(
+        engine
+            .says(&["show", "1"])
+            .contains("\nFollowed: yes, and nothing is new.\n")
+    );
+    // Ended, the item stays followed: a list of what is followed gives it, and a list of what is
+    // not ended does not.
+    engine.says(&["resume", "1"]);
+    engine.until(&["show", "1"], |line| line.starts_with("Now: waits"));
+    engine.says(&["let-go", "1", "--call", "2"]);
+    engine.until(&["list", "--followed"], |line| {
+        plain_line(line) == "#1 (project script) \"Greet the user\" at level 1, W1 on trial, followed: merged"
+    });
+    assert_eq!(
+        engine.says(&["list"]),
+        "Works go on; 0 of 2 slots taken.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
+         wf-agents list --all\n"
+    );
+}

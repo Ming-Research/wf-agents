@@ -60,7 +60,7 @@ pub enum Standing {
 impl Standing {
     fn of(kept: &Kept<'_>) -> Standing {
         match kept.decision() {
-            Decision::Ended(End::Merged) => Standing::Merged,
+            Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
             Decision::Ended(End::Cancelled) => Standing::Cancelled,
             Decision::Fault(_) => Standing::Fault,
             _ => match decide::pause(&kept.work.records).map(|p| p.by) {
@@ -84,6 +84,8 @@ struct Plan {
     on: BTreeMap<u64, Vec<u64>>,
     /// What depends on each item.
     by: BTreeMap<u64, Vec<u64>>,
+    /// The item whose dependency on each item is its main one, of each item some item depends on.
+    mains: BTreeMap<u64, u64>,
     /// The items each item's pause waits for, where the owner paused its work for some.
     waits: BTreeMap<u64, Vec<u64>>,
 }
@@ -112,6 +114,7 @@ impl Plan {
             rows: BTreeMap::new(),
             on: BTreeMap::new(),
             by: BTreeMap::new(),
+            mains: (driver.mains().iter()).map(|(of, main)| (of.0, main.0)).collect(),
             waits: BTreeMap::new(),
         };
         for kept in driver.works() {
@@ -246,6 +249,8 @@ pub struct Graph {
 #[serde(rename_all = "camelCase")]
 pub struct Node {
     pub row: Row,
+    /// The dependency between it and the item the walk reached it from is the main one of the item depended on.
+    pub main: bool,
     /// Shown already higher in the walk: what it reaches is shown there.
     pub again: bool,
     pub next: Vec<Node>,
@@ -307,6 +312,11 @@ impl Walked<'_> {
             }
             self.shown += 1;
             let again = !seen.insert(number);
+            let (dependent, depended) = match way {
+                Way::Up => (from, number),
+                Way::Down => (number, from),
+            };
+            let main = self.plan.mains.get(&depended) == Some(&dependent);
             let (next, beyond) = match (again, depth > 1) {
                 (true, _) => (Vec::new(), 0),
                 (false, true) => (self.from(number, way, depth - 1, seen), 0),
@@ -318,6 +328,7 @@ impl Walked<'_> {
             };
             nodes.push(Node {
                 row: row.clone(),
+                main,
                 again,
                 next,
                 beyond,
@@ -453,6 +464,12 @@ impl Hits {
                 let time = kept.work.time_of(*at).map_or(0, |t| t.0);
                 place(2, Field::Why { time }, why);
             }
+            for merge in &kept.work.records.outside_merges {
+                if let Some(why) = &merge.why {
+                    let time = kept.work.time_of(merge.at).map_or(0, |t| t.0);
+                    place(2, Field::Why { time }, why);
+                }
+            }
         }
         found.sort_by_key(|(rank, item, _)| (*rank, *item));
         let more = found.len().saturating_sub(limit);
@@ -547,6 +564,10 @@ pub enum PlanChange {
         change: ItemChanged,
     },
     Cancelled,
+    /// The item was ended as merged by this pull request, outside the engine.
+    MergedOutside {
+        pull: u64,
+    },
     Reopened,
 }
 
@@ -648,7 +669,7 @@ impl PlanChanges {
             let number = kept.item.number.0;
             let r = &kept.work.records;
             let read = since.read.get(&number).copied().unwrap_or((0, 0));
-            if read.0 > kept.item.changes.len() || read.1 > r.cancels.len() + r.reopens.len() {
+            if read.0 > kept.item.changes.len() || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len() {
                 return Err(Unreadable(format!(
                     "the mark says more was read of {} than it has: it is no mark of this plan",
                     store::ItemNumber(number)
@@ -680,16 +701,23 @@ impl PlanChanges {
                     (change.at.0, line(change.at.0, change.why.clone(), what))
                 })
                 .collect();
-            let mut ends: Vec<(decide::Seq, bool)> = (r.cancels.iter().map(|at| (*at, true)))
-                .chain(r.reopens.iter().map(|at| (*at, false)))
+            // Each end of the work or reopening of it: a cancel, a merge outside the engine with its pull request, or a
+            // reopen, by its place.
+            let mut ends: Vec<(decide::Seq, Option<u64>, bool)> = (r.cancels.iter().map(|at| (*at, None, true)))
+                .chain(r.reopens.iter().map(|at| (*at, None, false)))
+                .chain(r.outside_merges.iter().map(|merge| (merge.at, Some(merge.pull), true)))
                 .collect();
             ends.sort();
             let ends = (ends.into_iter().skip(read.1))
-                .map(|(at, cancel)| {
+                .map(|(at, pull, cancel)| {
                     let time = kept.work.time_of(at).map_or(0, |t| t.0);
-                    let (why, what) = match cancel {
-                        true => (kept.work.why_cancelled.get(&at).cloned(), PlanChange::Cancelled),
-                        false => (kept.work.why_reopened.get(&at).cloned(), PlanChange::Reopened),
+                    let (why, what) = match (pull, cancel) {
+                        (Some(pull), _) => (
+                            (r.outside_merges.iter().find(|merge| merge.at == at)).and_then(|merge| merge.why.clone()),
+                            PlanChange::MergedOutside { pull },
+                        ),
+                        (None, true) => (kept.work.why_cancelled.get(&at).cloned(), PlanChange::Cancelled),
+                        (None, false) => (kept.work.why_reopened.get(&at).cloned(), PlanChange::Reopened),
                     };
                     (time, line(time, why, what))
                 })

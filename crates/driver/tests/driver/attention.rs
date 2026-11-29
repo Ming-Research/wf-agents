@@ -1117,6 +1117,38 @@ fn the_owners_pause_that_waited_for_items_is_a_line_once_each_has_ended_and_neve
     assert_eq!(over(&since(&h, None)), vec![], "let on, its pause waits for nothing");
 }
 
+// The owner's pause that waited for an item is a line once the item was ended as merged outside the engine, since the
+// time it was: the item an item done in a session is ended as is no open item, as a merge or a cancel leaves none.
+#[test]
+fn the_owners_pause_that_waited_for_an_item_is_a_line_once_it_is_merged_outside_the_engine_since_that_time() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "plain"));
+    let (_, wb) = h.add(new_item("b", &[], "plain"));
+    h.on(
+        wb,
+        Event::Paused {
+            by: Pauser::Owner,
+            why: Some("after a".to_string()),
+            waits_for: vec![a.0],
+        },
+    );
+    let first = since(&h, None);
+    assert_eq!(over(&first), vec![], "a has not ended");
+    h.changes(vec![(a, Asked::MergedOutside(559))]).expect("a is ended");
+    let ended = Time(h.clock);
+    let answer = since(&h, Some(&first.mark));
+    assert_eq!(
+        over(&answer),
+        vec![Heed::PauseOver {
+            work: wb,
+            items: vec![a]
+        }]
+    );
+    let line = (answer.lines.iter()).find(|line| matches!(line.heed, Heed::PauseOver { .. }));
+    assert_eq!(line.map(|line| line.since), Some(ended));
+    assert_eq!(over(&since(&h, Some(&answer.mark))), vec![], "it is new once");
+}
+
 // A pause that is over is given again to the same mark after the driver is opened again: the line is read from the
 // records, since the time the item it waited for was cancelled.
 #[test]

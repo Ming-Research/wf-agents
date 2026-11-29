@@ -122,6 +122,22 @@ async fn a_cancelled_work_has_what_the_host_holds_closed_and_its_worktree_taken_
 }
 
 #[tokio::test]
+async fn a_work_whose_item_was_merged_outside_the_engine_has_what_the_host_holds_closed_as_one_that_did_not_merge() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let place = repo.place(WORK);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    acts.inner
+        .release(&release(End::MergedOutside))
+        .await
+        .expect("it lets go");
+    // Its own pull request, if it opened one, was not what merged: the host closes it, as for a cancel.
+    assert_eq!(acts.inner.host.asked(), [Asked::End(place.branch.clone(), false)]);
+    assert!(!place.dir.exists(), "the worktree is taken away");
+}
+
+#[tokio::test]
 async fn a_work_that_never_started_has_nothing_to_take_away() {
     let repo = Repo::new("true");
     let main = run(&repo.project.repo, &["rev-parse", "main"]);

@@ -37,6 +37,7 @@ fn kept(path: &Path) {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         driver.add(at(0), new).unwrap();
     }

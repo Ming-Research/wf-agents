@@ -1051,6 +1051,7 @@ impl Real {
                 title_max: 20,
             },
             backup: None,
+            github_app: None,
             sessions: Default::default(),
             wait: Default::default(),
         };
@@ -1211,6 +1212,7 @@ impl Real {
             writes: request.into_iter().collect(),
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (reply, mut answer) = oneshot::channel();
         self.service

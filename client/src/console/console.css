@@ -47,10 +47,16 @@
   color: var(--red-text);
 }
 
+/* What the tree says where it draws no item: not a fault, so in the muted colour, beside the boxes it names. */
+.console-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
 /* The search, while it is open: one card over the middle of the console's top, a sixth of the way down, so that what
    it finds has room under it, over the tree and the window: with a card's corners, its hairline frame lit with the
-   accent, in a soft light of the accent's colour, which is the focus's, close round it and wider further out (decision
-   what-the-owner-points-at-stands-in-a-soft-light), and the shadow of what floats over a view. In it the page's
+   accent, in a soft light of the accent's colour, which is the focus's, close round it and wider further out, and the
+   shadow of what floats over a view. In it the page's
    field, as wide as the card, with no frame and no ring of the focus of its own, written on the card, the card's light
    saying where the keys are; and under the field what it finds, or that it finds nothing.
    Each item found is a list row of one line, its number, its title cut at the edge, and how it stands: under the
@@ -129,8 +135,10 @@
 }
 
 /* What the marks and keys mean: the page's button with the question mark drawn, at the tree's bottom left corner, and
-   over it, while the pointer or the keys are there, the legend of the console's marks and its keys in a column, on
-   the card in a hairline frame. */
+   over it, while the pointer or the keys are there, the legend of the console's marks and its keys, on the card in a
+   hairline frame. The legend is laid out across, each list in as many columns as its width holds, so that it fits in
+   the window at every size: as wide as the window leaves beside the corner's room, up to a width of its own, and no
+   higher than the window leaves under the bar and the view's line, past which it scrolls. */
 .console-help {
   position: absolute;
   bottom: var(--space-12);
@@ -153,10 +161,12 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  width: min(var(--help-width), calc(100vw - 2 * var(--space-12)));
+  max-height: calc(100vh - var(--bar) - var(--view-line) - var(--control) - 2 * var(--space-12));
+  overflow-y: auto;
   padding: var(--space-8) var(--space-12);
   border: var(--hairline) solid var(--line);
   background: var(--card);
-  white-space: nowrap;
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
@@ -175,10 +185,15 @@
 }
 
 .console-help-panel .legend {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-4);
+  display: block;
+  columns: var(--help-column);
+  column-gap: var(--space-16);
   margin-bottom: var(--space-8);
+}
+
+.console-help-panel .legend li {
+  margin-bottom: var(--space-4);
+  break-inside: avoid;
 }
 
 .console-help-key {
@@ -263,25 +278,13 @@
   margin-bottom: var(--space-12);
 }
 
-/* The body ends a group of sections with a hairline, as the page's panel does (`.panel-part-last`), the messages under it.
-   A passage changed since the owner read the item is marked in the margin at its left, as a card new to the owner is. */
 /* The item's text. No line closes it: the head of the messages under it has its own. */
 .cw-body {
   margin-bottom: 0;
 }
 
-.cw-part {
-  margin-left: calc(-1 * (var(--focus) + var(--space-4)));
-  padding-left: var(--space-4);
-  border-left: var(--focus) solid transparent;
-}
-
 .cw-part + .cw-part {
   margin-top: var(--space-8);
-}
-
-.cw-changed {
-  border-left-color: var(--accent);
 }
 
 /* A text written in Markdown, drawn with the page's own parts: its blocks a small step apart, in an item of a list and
@@ -482,9 +485,7 @@
   background: var(--red-tint);
 }
 
-/* The stop chosen, by n and N or by a click on its frame: in the soft light a card chosen on the console stands in, a
-   blurred glow in the stop's own colour, as far out and as strong as the console's (decision
-   what-the-owner-points-at-stands-in-a-soft-light). */
+/* The stop chosen, by n and N or by a click on its frame: in a soft light, a blurred glow in the stop's own colour. */
 .cw-choice.cw-stop-chosen {
   box-shadow: 0 0 var(--glow-blur) var(--glow-spread) color-mix(in srgb, var(--stop-colour) var(--glow-strength), transparent);
 }
@@ -711,20 +712,6 @@
   font-size: var(--size-small);
 }
 
-/* While something in the item is new to the owner: a line on the accent's tint over the body, its edge in line with
-   the changed passages' marks, saying what changed, and the link that marks the item read. */
-.cw-fresh {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-  margin: 0 0 var(--space-12) calc(-1 * (var(--focus) + var(--space-4)));
-  padding: var(--space-4) var(--space-8) var(--space-4) var(--space-4);
-  border-left: var(--focus) solid var(--accent);
-  background: var(--accent-tint);
-  font-size: var(--size-small);
-}
-
 /* The messages: one under another, a hairline between them, each with a status line of who wrote it, to whom and when;
    the owner's own on the ground. */
 .cw-message {
@@ -735,6 +722,12 @@
 /* The owner's own messages: on the accent's tint, as a question is, so that they stand apart from the answers. */
 .cw-message-owner {
   background: var(--accent-tint);
+}
+
+/* A reply new to the owner: on the ground of what is new, stronger than the owner's own messages' tint, as wide as
+   every message, as the owner's own messages are. */
+.cw-message-new {
+  background: var(--new-ground);
 }
 
 .cw-message .status-line {

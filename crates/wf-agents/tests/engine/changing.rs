@@ -1,7 +1,7 @@
 //! The commands that change items after they were added, against a running engine: each change saying why, several at
-//! once all or none, tags, a cancel that keeps the dependencies on the item, and a reopen; and the commands whoever
-//! plans the work reads the plan with: what changed since a mark, the candidates, a search, a walk of dependencies, the
-//! tags and the text of an item in short.
+//! once all or none, tags, a cancel that keeps the dependencies on the item, a reopen, and an end as merged outside the
+//! engine; and the commands whoever plans the work reads the plan with: what changed since a mark, the candidates, a
+//! search, a walk of dependencies, the tags and the text of an item in short.
 
 use crate::{Engine, Place, SCRIPT, plain_line};
 
@@ -122,6 +122,115 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
     assert_eq!(
         engine.refuses(&["reopen", "2", "--why", "Again."]),
         "#2 is not cancelled: only a cancelled item is reopened.\n"
+    );
+}
+
+#[test]
+fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_command_line() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.says(&add("Tune the page", "request=Please."));
+    engine.says(&add("Use the page", "request=Please."));
+    engine.says(&["add-dependency", "2", "1", "--why", "It uses what is tuned."]);
+    // The pull request that merged it is named by its number: a change that names none, or something else, is refused
+    // saying how, and the item is as it was.
+    for wrong in ["1:merged-outside", "1:merged-outside=x"] {
+        let parse = engine.refuses(&["change", "--why", "Tuned in a session.", wrong]);
+        assert!(parse.contains("the number of the pull request"), "{wrong}: {parse}");
+    }
+    assert_eq!(
+        engine.says(&["change", "--why", "Tuned in a session.", "1:merged-outside=559"]),
+        "#1 is ended as merged by pull request 559, outside the engine.\n"
+    );
+    // It is said among what happened to the item, with why, as what it ended as; it is no cancel.
+    let shown = engine.until(&["show", "1"], |line| {
+        line.contains(": merged outside the engine, because ")
+    });
+    assert!(
+        shown.ends_with(": merged outside the engine, because \"Tuned in a session.\""),
+        "{shown}"
+    );
+    assert!(!shown.contains("cancelled"), "{shown}");
+    // An item that has ended as that takes no change, no cancel and no reopen: a cancel is said as the work's page
+    // reads the work, which has merged.
+    assert_eq!(
+        engine.refuses(&["set-title", "1", "Other", "--why", "Clearer."]),
+        "#1 was ended as merged outside the engine: an item that has ended takes no change, and is what it ended as.\n"
+    );
+    assert_eq!(
+        engine.refuses(&["cancel", "1", "--why", "Again."]),
+        "Work W1 is not cancelled: it has merged.\n"
+    );
+    assert_eq!(
+        engine.refuses(&["reopen", "1", "--why", "Again."]),
+        "#1 is not cancelled: only a cancelled item is reopened.\n"
+    );
+}
+
+#[test]
+fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_say_which_one_is() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.says(&add("Greet the user", "request=Please."));
+    engine.says(&add("Say goodbye", "request=Please."));
+    engine.says(&add("Wave", "request=Please."));
+    engine.says(&["add-dependency", "2", "1", "--why", "It greets first."]);
+    assert_eq!(
+        engine.says(&[
+            "add-dependency",
+            "3",
+            "1",
+            "--main",
+            "--why",
+            "It stands under the wave."
+        ]),
+        "#3 depends on #1: its work waits for it to merge.\n#3 depends on #1 by its main dependency: the page draws #1 \
+         whole under #3.\n"
+    );
+    assert_eq!(
+        engine.says(&["set-main", "3", "1", "--why", "Again."]),
+        "#3 depended on #1 by its main dependency already.\n"
+    );
+    assert_eq!(
+        engine.refuses(&["set-main", "1", "2", "--why", "Turned round."]),
+        "#1 does not depend on #2.\n"
+    );
+    let shown = engine.says(&["show", "1"]);
+    assert!(
+        shown.contains("\nDepends on: none.\nDepended on by: #2, #3 (by the main dependency).\n"),
+        "{shown}"
+    );
+    let shown = engine.says(&["show", "3"]);
+    assert!(
+        shown.contains("\nDepends on: #1 (by the main dependency).\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(": its dependency on #1 made the main one, because \"It stands under the wave.\"\n"),
+        "{shown}"
+    );
+    assert_eq!(
+        engine.says(&["graph", "1", "--down"]),
+        "#1 (project script) \"Greet the user\" at level 1, paused\nWhat depends on it:\n  #2 (project script) \"Say \
+         goodbye\" at level 1, paused\n  #3 (project script) \"Wave\" at level 1, paused, by the main dependency\n"
+    );
+    // Its item cancelled, the main one goes to the earliest made of those left, and `change` makes it the main one
+    // again once the item is reopened.
+    engine.says(&["cancel", "3", "--why", "Joined into item 2."]);
+    let shown = engine.says(&["show", "1"]);
+    assert!(
+        shown.contains("\nDepended on by: #2 (by the main dependency), #3.\n"),
+        "{shown}"
+    );
+    engine.says(&["reopen", "3", "--why", "Not joined after all."]);
+    assert_eq!(
+        engine.says(&["change", "--why", "It stands under the wave.", "3:main=1"]),
+        "#3 depends on #1 by its main dependency: the page draws #1 whole under #3.\n"
+    );
+    let shown = engine.says(&["show", "1"]);
+    assert!(
+        shown.contains("\nDepended on by: #2, #3 (by the main dependency).\n"),
+        "{shown}"
     );
 }
 
@@ -262,7 +371,7 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
     assert_eq!(
         engine.says(&["graph", "1"]),
         "#1 (project script) \"Base\" at level 1, paused\nIt depends on no item.\nWhat depends on it:\n  #2 (project \
-         script) \"On base\" at level 1, paused\n"
+         script) \"On base\" at level 1, paused, by the main dependency\n"
     );
     assert_eq!(
         engine.says(&["graph", "2", "--down"]),
@@ -271,7 +380,7 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
     assert_eq!(
         engine.says(&["graph", "2", "--up"]),
         "#2 (project script) \"On base\" at level 1, paused\nIt depends on:\n  #1 (project script) \"Base\" at level 1, \
-         paused\n"
+         paused, by the main dependency\n"
     );
     let text = engine.says(&["text", "1"]);
     assert!(

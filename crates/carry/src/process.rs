@@ -457,6 +457,17 @@ async fn signal(group: u32, name: &str) {
 /// (`cli::KEPT`, every `LC_*`, and the variables named, which are the settings' `agents.env`): what it prints goes to
 /// an agent and into the records, and the engine's credentials must reach neither.
 pub(crate) fn shell(command: &str, dir: &std::path::Path, named: &[String]) -> Command {
+    shell_given(command, dir, named, &[])
+}
+
+/// A shell command as [`shell`] runs it, given besides those variables the ones in `given`, by name and value: what a
+/// project's declaration names for its toolchain and what every agent's program has beside the flows.
+pub(crate) fn shell_given(
+    command: &str,
+    dir: &std::path::Path,
+    named: &[String],
+    given: &[(String, String)],
+) -> Command {
     let kept =
         |name: &str| crate::cli::KEPT.contains(&name) || name.starts_with("LC_") || named.iter().any(|n| n == name);
     let mut shell = crate::programs::command("sh");
@@ -471,7 +482,8 @@ pub(crate) fn shell(command: &str, dir: &std::path::Path, named: &[String]) -> C
             (crate::programs::engine().iter())
                 .filter(|(name, _)| kept(name))
                 .cloned(),
-        );
+        )
+        .envs(given.iter().cloned());
     shell
 }
 

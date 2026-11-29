@@ -36,9 +36,11 @@ impl Rounds for Repository {
                 added: 10,
                 removed: 3,
             };
-            let pull = of.merged.map(|_| Pull {
-                number: 5,
-                url: "https://github.com/o/r/pull/5".to_string(),
+            // The pull request an item was ended by outside the engine is the one the host gives; one that merged is
+            // named by what its merge wrote.
+            let pull = (of.outside.or(of.merged.map(|_| 5))).map(|number| Pull {
+                number,
+                url: format!("https://github.com/o/r/pull/{number}"),
             });
             Ok(Seen {
                 changed: Some(changed),
@@ -188,6 +190,43 @@ async fn a_work_that_merged_keeping_no_pull_request_is_given_the_one_its_merge_n
     }
     assert_eq!(summary["now"]["kind"], "merged", "{summary}");
     assert_eq!(summary["pull"], pull);
+}
+
+// An item ended as merged outside the engine shows as merged, and its window gives the pull request that merged it, not
+// the one its own work made and the engine closed; its history says it, with the reason.
+#[tokio::test(start_paused = true)]
+async fn a_work_merged_outside_the_engine_is_given_the_pull_request_that_merged_it_and_not_its_own() {
+    let running = with_repository(true);
+    let router = &running.router;
+    greeted(router).await;
+    let own = json!({ "number": 7, "url": "https://github.com/o/r/pull/7" });
+    assert_eq!(get_json(router, "/api/v1/works/1").await["summary"]["pull"], own);
+    let asked = json!({
+        "why": "Done in a session.",
+        "changes": [{ "kind": "mergedOutside", "item": 1, "pull": 9 }],
+    });
+    assert_eq!(
+        post(router, "/api/v1/items/changes", &asked).await,
+        (StatusCode::OK, json!({ "changed": [true] }))
+    );
+    let outside = json!({ "number": 9, "url": "https://github.com/o/r/pull/9" });
+    let mut page = Value::Null;
+    for _ in 0..240 {
+        page = get_json(router, "/api/v1/works/1").await;
+        if page["summary"]["now"]["kind"] == "merged" && page["summary"]["pull"] == outside {
+            break;
+        }
+        pass(250).await;
+    }
+    assert_eq!(page["summary"]["now"]["kind"], "merged", "{page}");
+    assert_eq!(page["summary"]["pull"], outside);
+    let steps = page["steps"].as_array().unwrap();
+    let merged = steps
+        .iter()
+        .find(|s| s["kind"] == "mergedOutside")
+        .expect("a merge outside");
+    assert_eq!(merged["why"], "Done in a session.");
+    assert!(steps.iter().all(|s| s["kind"] != "cancelled"), "it was not cancelled");
 }
 
 #[tokio::test(start_paused = true)]

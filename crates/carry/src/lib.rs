@@ -91,7 +91,7 @@ pub use tools::{QUERY, Querying, RUN_TESTS};
 /// carried out in no way but a failed round that says why ([`projects::declared`]).
 ///
 /// Each project's acts and tools are carried out on the host its settings say: GitHub where they have a table for it,
-/// with the engine's token from its environment, and its local repository where they have none. The tokens of the
+/// as the engine's GitHub App the settings name, and its local repository where they have none. The tokens of the
 /// accounts the agents run under are kept in the login keychain ([`keychain`]).
 pub fn carriers(
     settings: Settings,
@@ -174,8 +174,10 @@ fn carry_keeping(
     let mut declarations = projects::Declarations::new();
     // The network reaches a project's host on GitHub, one look for every such project, and no network a local one.
     let mut host_look: Option<Arc<dyn service::Network>> = None;
+    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires.
+    let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
     // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
-    let machines = Arc::new(host::github::Machines::new(Arc::new(service::SystemClock)));
+    let machines = Arc::new(host::github::Machines::new(clock.clone()));
     let (declared, faults) = projects::declared(&settings, &beside, flows);
     if !faults.is_empty() {
         return Err(faults.join("; "));
@@ -205,6 +207,7 @@ fn carry_keeping(
             paths: declaration.protected.paths.clone(),
             words: Some(beside.asks.protected.clone()),
         };
+        let lock = tools::Locking::of(&declaration, &beside, &settings);
         let (rounds, answers, watch, main) = match &project.github {
             None => {
                 let check = (declaration.local.as_ref())
@@ -219,8 +222,7 @@ fn carry_keeping(
                     &data,
                     &tag,
                     (words.clone(), protecting, None),
-                    query.clone(),
-                    said,
+                    (query.clone(), said, lock),
                 )
             }
             Some(github) => {
@@ -229,9 +231,11 @@ fn carry_keeping(
                 let merging = (declaration.pull_request.as_ref())
                     .ok_or_else(|| format!("projects.{name}: {} has no [pull_request]", flow::agents::DECLARATION))?;
                 let hosting = (tool.clone(), Some(words.check.clone()), beside.pull_request.clone());
-                let ids = (installation, machines.clone());
-                let host = host::GitHub::from_settings(github, &project, &data, ids, env, (ci, merging), hosting)
-                    .map_err(|why| format!("projects.{name}: {why}"))?;
+                let ids = (installation, machines.clone(), clock.clone());
+                let app = settings.github_app.as_ref();
+                let host =
+                    host::GitHub::from_settings((github, app), &project, &data, ids, env, (ci, merging), hosting)
+                        .map_err(|why| format!("projects.{name}: {why}"))?;
                 let host = Arc::new(host);
                 host::GitHub::share_machines(&host);
                 let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
@@ -242,8 +246,7 @@ fn carry_keeping(
                     &data,
                     &tag,
                     (words.clone(), protecting, Some(look)),
-                    query.clone(),
-                    said,
+                    (query.clone(), said, lock),
                 )
             }
         };
@@ -301,8 +304,7 @@ fn on<H: Host>(
     data: &Path,
     tag: &str,
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
-    query: Querying,
-    said: tools::Said,
+    (query, said, lock): (Querying, tools::Said, tools::Locking),
 ) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
@@ -319,7 +321,8 @@ fn on<H: Host>(
         None => acts,
     };
     let watch = acts.watch(WATCH);
-    let tools = Tools::new(host, project.clone(), data.to_path_buf(), tag.to_string(), query, said);
+    let locking = lock.holding(acts.repository());
+    let tools = Tools::new(host, project.clone(), data.to_path_buf(), tag.to_string(), query, said).locking(locking);
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
 
@@ -364,6 +367,71 @@ mod tests {
         assert_eq!((pull.merge_method.as_str(), pull.delete_branch), ("squash", true));
         let tests = project.tests.expect("it declares its tests");
         assert!(!tests.paths.is_empty() && !tests.expected.is_empty());
+    }
+
+    // The lock commands of a project are run as its own declaration, the files beside the flows and the installation's
+    // settings give them: the declaration's `[environment]` and what every agent's program is given (`refused.toml`) are
+    // in their environment, the names of the engine's variables the installation keeps for the agents are theirs to
+    // keep, and the tools `on` makes for the project's host have them. The command here is the tools' own, asked as the
+    // loop asks it, on the repository's own declaration with its commands put in place of its two.
+    #[tokio::test]
+    async fn the_lock_commands_run_with_the_variables_the_declaration_and_the_files_beside_the_flows_give() {
+        use crate::git::tests::{Repo, TAG};
+        use crate::host::fake::Fake;
+        let work = store::WorkNumber(1);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let beside = flow::agents::read(&root.join("flow")).expect("what is written beside the flows is read");
+        let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
+        let mut declaration = flow::agents::Declaration::read(&text, flow::agents::DECLARATION, &beside)
+            .expect("the repository's own declaration is one");
+        declaration.lock = vec![flow::agents::Lock {
+            command: "printenv RUSTUP_AUTO_INSTALL GIT_ALLOW_PROTOCOL > a.lock".to_string(),
+            files: vec!["a.lock".to_string()],
+        }];
+        let mut settings = crate::Settings::read(include_str!("../install.sample.toml")).expect("the sample reads");
+        settings.agents.env = vec!["WF_LOCK_TEST_KEPT".to_string()];
+        let lock = crate::tools::Locking::of(&declaration, &beside, &settings);
+        assert_eq!(lock.named, ["WF_LOCK_TEST_KEPT"]);
+        let repo = Repo::new("true");
+        crate::git::start(&repo.project, &repo.place(work), "main", "main")
+            .await
+            .unwrap();
+        let protecting = crate::acts::Protecting {
+            paths: Vec::new(),
+            words: None,
+        };
+        let (_, answering, _, _) = super::on(
+            Fake::new("main"),
+            &repo.project,
+            &repo.data,
+            TAG,
+            (beside.acts.clone(), protecting, None),
+            (
+                super::querying(&beside, &repo.data),
+                crate::tools::Said::of(&beside).expect("the files say what the tools tell"),
+                lock,
+            ),
+        );
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        let call = crate::tools::tests::lock_call(r#"{"lock": true}"#, false, false);
+        answering.call(call, service::CallReply::new(work, decide::CallId(2), to));
+        let Some(service::Message::Happened {
+            event: engine::Event::Done { result, .. },
+            ..
+        }) = came.recv().await
+        else {
+            panic!("the call is answered");
+        };
+        assert!(
+            result.starts_with("The lock files are as the project's lock commands leave them"),
+            "{result}"
+        );
+        let written =
+            std::fs::read_to_string(repo.place(work).dir.join("a.lock")).expect("the commit reached the worktree");
+        assert_eq!(
+            written, "0\nnone\n",
+            "the declaration's variable, then the one every agent has"
+        );
     }
 
     #[test]

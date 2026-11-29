@@ -13,7 +13,8 @@
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
 //! slots free while items could be let on, as `wf-agents candidates` counts them; an item that has
 //! not ended, is not a deliverable, and that no item that has not ended depends on, so that it stands at a root; and a
-//! work the owner paused without saying why. Two things are said once, as they come, and never again: a work that
+//! work the owner paused without saying why; and, from the talks between the owner and the architect ([`Talks`]), an
+//! item whose owner's words the architect has not answered. Two things are said once, as they come, and never again: a work that
 //! ended, and a work that came to wait for items none of which is going on.
 //!
 //! Everything else stands until it is handled. Each thing is given at once where it came to stand since the read the
@@ -55,6 +56,7 @@ use work::Time;
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::system::RedTest;
+use crate::talks::Talks;
 use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, Pauser, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
@@ -161,8 +163,13 @@ pub enum Line {
     /// The owner may answer these questions of the work ahead, as the page counts them, since the oldest was asked.
     Ahead { of: Of, since: u64, questions: Vec<Asked> },
     /// The owner's pause of the work waited for these items to merge or be cancelled, and each has: the work is paused
-    /// still, and only the owner lets it on.
-    PauseOver { of: Of, since: u64, items: Vec<u64> },
+    /// still, and only the owner lets it on. `now` is the pause, which has the reason it was made for.
+    PauseOver {
+        of: Of,
+        since: u64,
+        items: Vec<u64>,
+        now: Now,
+    },
     /// The owner paused the work, at this time, and said no reason.
     Unexplained { of: Of, since: u64, now: Now },
     /// Of so many slots, so many are free, while so many items could be let on, the first of them since this time.
@@ -182,6 +189,9 @@ pub enum Line {
         now: Now,
         items: Vec<Idle>,
     },
+    /// The owner said something in the item's talk that the architect has not answered, since this time: so many
+    /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
+    Talk { of: Of, since: u64, messages: u64 },
     /// The work ended, merged or cancelled.
     Ended { of: Of, since: u64, now: Now },
 }
@@ -370,6 +380,7 @@ impl Line {
             Line::Idle { of, .. } => (14, of.work, ""),
             Line::Ended { of, .. } => (15, of.work, ""),
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
+            Line::Talk { of, .. } => (17, of.work, ""),
         };
         let bytes = std::iter::once(kind).chain(work.to_le_bytes()).chain(name.bytes());
         let hash = bytes.fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -397,6 +408,7 @@ impl Line {
             | Line::Slots { since, .. }
             | Line::Root { since, .. }
             | Line::Idle { since, .. }
+            | Line::Talk { since, .. }
             | Line::Ended { since, .. } => *since,
         }
     }
@@ -486,8 +498,14 @@ pub(crate) enum Failed {
 }
 
 /// Gathers every thing for the planner from the items as the page reads them, checked against the driver first, and
-/// from the driver's own lines and records, at this time, going by these times.
-pub(crate) fn gather(cache: &Arc<ItemsCache>, driver: &Driver, now: Time, times: &Times) -> Result<Gathered, Failed> {
+/// from the driver's own lines and records, and from how the items' talks stand, at this time, going by these times.
+pub(crate) fn gather(
+    cache: &Arc<ItemsCache>,
+    driver: &Driver,
+    now: Time,
+    times: &Times,
+    talks: &[store::TalkStanding],
+) -> Result<Gathered, Failed> {
     let heeds = driver.attention().map_err(Failed::Stopped)?;
     cache.check(driver, now).map_err(Failed::Broken)?;
     let items = cache.items();
@@ -572,10 +590,12 @@ pub(crate) fn gather(cache: &Arc<ItemsCache>, driver: &Driver, now: Time, times:
                 owner_since.insert(work.0, since);
             }
             Heed::PauseOver { work, items } => {
+                let item = item_of(&by_work, work.0)?;
                 let line = Line::PauseOver {
-                    of: of_item(item_of(&by_work, work.0)?),
+                    of: of_item(item),
                     since: since.0,
                     items: items.iter().map(|item| item.0).collect(),
+                    now: item.work.now.clone(),
                 };
                 things.push(thing(line, 5, since, work.0));
             }
@@ -620,7 +640,7 @@ pub(crate) fn gather(cache: &Arc<ItemsCache>, driver: &Driver, now: Time, times:
     for item in &items {
         let s = &item.work;
         let work = s.number;
-        let going = !matches!(s.now, Now::Merged | Now::Cancelled);
+        let going = !matches!(s.now, Now::Merged { .. } | Now::Cancelled { .. });
         let last = Time(s.last.unwrap_or(s.added));
         if !s.waits.is_empty() {
             let since = (owner_since.get(&work).copied())
@@ -730,6 +750,25 @@ pub(crate) fn gather(cache: &Arc<ItemsCache>, driver: &Driver, now: Time, times:
                 work,
             ));
         }
+    }
+    // What the owner said in an item's talk that the architect has not answered: it came when the newest of it was said,
+    // so that a message said while others stand unanswered is new to a mark that has seen them.
+    for talk in talks {
+        let Some(owner) = talk.owner else {
+            continue;
+        };
+        let item = by_item.get(&talk.item.0).ok_or_else(|| {
+            Failed::Broken(Broken(format!(
+                "item {number} has a talk and the engine has no such item",
+                number = talk.item
+            )))
+        })?;
+        let line = Line::Talk {
+            of: of_item(item),
+            since: owner.first.0,
+            messages: owner.count,
+        };
+        things.push(thing(line, 2, owner.last, item.work.number));
     }
     for (holder, waiting) in turns {
         let held = item_of(&by_work, holder)?;
@@ -843,8 +882,9 @@ fn under_way(now: &Now) -> Option<Time> {
 
 /// Whether no item that has not ended depends on the item.
 fn root(item: &Item, items: &[Item]) -> bool {
-    !(items.iter())
-        .any(|other| !matches!(other.work.now, Now::Merged | Now::Cancelled) && other.depends_on.contains(&item.number))
+    !(items.iter()).any(|other| {
+        !matches!(other.work.now, Now::Merged { .. } | Now::Cancelled { .. }) && other.depends_on.contains(&item.number)
+    })
 }
 
 /// Since when the item has stood at a root: since it was added, or since the last item that depended on it ended or
@@ -913,6 +953,7 @@ pub(crate) async fn attention(
     State(handle): State<Handle>,
     cache: Arc<ItemsCache>,
     times: Times,
+    talks: Talks,
     asked: Result<Query<Wanted>, QueryRejection>,
 ) -> Response {
     let asked = match asked {
@@ -941,9 +982,19 @@ pub(crate) async fn attention(
             );
         }
     };
-    // Listened to before the works are read, so that nothing that happens between is missed.
+    // Listened to before the works and the talks are read, so that nothing that happens between is missed: a message said
+    // in a talk is an entry of its item's work, so its notice is the work's.
     let mut changes = handle.changes();
     loop {
+        let standing = match talks.standing().await {
+            Ok(standing) => standing,
+            Err(words) => {
+                return fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("The talks cannot be read: {words}."),
+                );
+            }
+        };
         let (cache, since) = (cache.clone(), mark.clone());
         let read = handle.read_at(move |driver, now| -> Result<(Given, Option<Time>, Time), Failed> {
             if let Some(since) = &since
@@ -951,7 +1002,7 @@ pub(crate) async fn attention(
             {
                 return Err(Failed::Later);
             }
-            let gathered = gather(&cache, driver, now, &times)?;
+            let gathered = gather(&cache, driver, now, &times, &standing)?;
             Ok((
                 answer(gathered.things, since.as_ref(), now, times.again),
                 gathered.next,
@@ -1012,15 +1063,16 @@ pub(crate) async fn attention(
 enum Woken {
     /// The time waited for passed.
     TimedOut,
-    /// Something that the works are read again for happened, or more than the listener keeps.
+    /// Something that the works are read again for happened, a message said in a talk among it, or more than the
+    /// listener keeps.
     Changed,
     /// The engine's loop ended.
     Gone,
 }
 
-/// Waits until `until` for a change the works are read again for. What the rounds under way have come to is no such
-/// change: it comes at every call of every round, and nothing a request is answered with depends on it, so each such
-/// notice would make the engine's loop read every work for nothing.
+/// Waits until `until` for a change the works are read again for, a message said in a talk among them. What the rounds
+/// under way have come to is no such change: it comes at every call of every round, and nothing a request is answered
+/// with depends on it, so each such notice would make the engine's loop read every work for nothing.
 async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Woken {
     loop {
         match tokio::time::timeout_at(until, changes.recv()).await {
@@ -1075,7 +1127,7 @@ mod tests {
                     title: format!("item {work}"),
                 },
                 since,
-                now: Now::Merged,
+                now: Now::Merged { time: Some(9) },
             },
             rank: 8,
             came: Time(since),
