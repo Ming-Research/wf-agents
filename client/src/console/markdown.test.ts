@@ -69,6 +69,20 @@ describe('what changed in a passage since an earlier version', () => {
     expect(changed('A.\n\nB.\n\nC.', 'B.\n\nC.\n\nA.')).toEqual([2]);
   });
 
+  it('finds the edited blocks of a long passage, and none where two long ones have nothing in common', () => {
+    const paragraphs = (n: number, word: string) => Array.from({ length: n }, (_, i) => `The ${word} paragraph ${i}.`);
+    const before = paragraphs(500, 'old');
+    const now = [...before];
+    const edited: number[] = [];
+    for (let i = 12; i < now.length; i += 25) {
+      now[i] = `Edited paragraph ${i}.`;
+      edited.push(i);
+    }
+    expect(changed(before.join('\n\n'), now.join('\n\n'))).toEqual(edited);
+    // Nothing in common is the longest comparison there is: each block of the one against each of the other.
+    expect(changedSince(before.join('\n\n'), paragraphs(500, 'new').join('\n\n'))).toBeNull();
+  });
+
   it('is none where every block changed or the text has none, so that the whole of it stands as new', () => {
     expect(changedSince('One.\n\nTwo.', 'Three.\n\nFour.')).toBeNull();
     expect(changedSince('One.', 'Two.')).toBeNull();

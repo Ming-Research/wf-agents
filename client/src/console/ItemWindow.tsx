@@ -1379,12 +1379,15 @@ function Section({
   /// The cell a choice belongs to, and the line it is on; none where it belongs to no cell.
   askedBy?: (c: Choice) => { cell: string; line: string | null } | undefined;
 }) {
-  if (parts.length === 0 && !keep && empty === undefined) return null;
   const text = parts.findIndex((p) => p.kind === 'text');
-  const lit = (() => {
-    const part = parts[text];
-    return isNew && before !== undefined && part?.kind === 'text' ? changedSince(before, part.text) : null;
-  })();
+  const part = parts[text];
+  const written = part?.kind === 'text' ? part.text : undefined;
+  // What changed is worked out once for the texts, not at each draw of the window, which draws often.
+  const lit = useMemo(
+    () => (isNew && before !== undefined && written !== undefined ? changedSince(before, written) : null),
+    [isNew, before, written],
+  );
+  if (parts.length === 0 && !keep && empty === undefined) return null;
   const drawn = (
     <>
       {parts.length === 0 && empty !== undefined ? <p className="muted">{empty}</p> : null}
