@@ -68,9 +68,8 @@ not_a_test = "`{path}` is not one of the project's tests, which are the only fil
 # not committed. A file git does not track is none.
 uncommitted = "The worktree has changes to tracked files that are not committed:\n{changes}\nCommit what belongs to your change, and take back the rest."
 merging = "A merge is under way in the worktree and is not committed:\n{changes}\nFinish the merge and commit it, or take it back."
-# A question of the work, `{name}`, marked `tree`, with the owner's answer to its latest version, where the return
-# writes a block whose file says `answers_in_the_tree` and the work's change against main changes nothing in the
-# project's design tree.
+# Of a return read before the design tree had no gate of its own: a question, `{name}`, marked `tree`, whose answer the
+# work's change had not written into the tree.
 tree_unchanged = "`{name}` is marked `tree` and has the owner's answer, but the work's change against main changes nothing in the design tree: write the option taken into the tree, as its rules say."
 # A line, `{line}`, of a block whose file says `names_tree_entries`, that is not written as the tree's format
 # (`agents/tree.toml`) refers to an entry, or that names one the design tree at the head of the work's branch does not

@@ -10,7 +10,8 @@ Every agent is given the old system's general and engineering rules, with their 
 - rejected: an agent proposed deleting that rule; the owner rejected it, because the old rules keep their meaning, and the rule worded for every project holds for each of them.
 
 ### decision the-rules-name-no-block-to-ask-in
-Where the rules send an agent to the owner or to something it must wait for, they name no block: the agent asks the owner, or says it cannot ask, and tells the engine in its return what it waits for.
+Where the rules meet what an agent cannot settle or must wait for, they name no block: the agent says it in what it hands in, and tells the engine in its return what it waits for.
+- replaced: The agent asking the owner, or saying that it cannot ask, was on main; the owner changed it, because what is asked is settled in one cell, and the rules sent every line to the owner.
 - replaced: Rules telling an agent to ask the owner in `questions` was on main; the owner changed it, because the cells of the review lines cannot ask, and the rules describe how agents work, not the flow.
 - replaced: The rule that what must be waited for goes in the return as a tool or a question was on main; the owner changed it, because the review lines cannot ask, and each cell learns from its own words how to ask for what it waits for.
 
