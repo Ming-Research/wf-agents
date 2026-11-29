@@ -1,9 +1,13 @@
 //! A block that holds what the CI found of the tests (`holds_test_results` of its file) as a round is given it: with
-//! what each test said cut in the bytes the words of `run_tests` allow, while the work keeps it whole.
+//! what each test said cut in the bytes the words of `run_tests` allow, while the work keeps it whole; and a version cut
+//! as a round is given it, which says where the store keeps the whole.
 
+use std::sync::Arc;
+
+use serde_json::{Value, json};
 use service::Act;
 
-use crate::{BIG_LINES, Fake, On, Real, ended, tests_said};
+use crate::{BIG_LINES, Fake, LONG_LINES, On, Real, beside, ended, long_said, tests_said};
 
 // The plan writes what the CI found of two tests, one of which said six hundred lines; the review, which reads it, is
 // given the test that said much as its beginning and its end with what was left out said, and the other test whole,
@@ -52,5 +56,68 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
             .contains("- tests::small: failed\n  What it said:\n```\nsmall panicked\n```"),
         "the other test is given whole:\n{}",
         review.stdin
+    );
+}
+
+// A version longer than a round is given of one and no longer than `query` reads is given as its beginning and its end,
+// and a line after it says the place of the whole in the records. The place is the version the store keeps the whole
+// under (`contents.version`), and `query`, on the store the work is kept in, reads by `substr` what the message left
+// out. The one test that the number the message names is the number of a row of the real store, and of the row that
+// holds what was left out.
+#[tokio::test]
+async fn the_place_a_cut_version_names_is_where_the_store_keeps_it_and_query_reads_what_was_left_out_there() {
+    let fake = Fake {
+        says_long: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Entries, fake, None, "true");
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.until(|real| ended(&real.decision(work))).await;
+    let calls = real.calls();
+    let review = (calls.iter()).find(|c| c.of("Review")).expect("the review ran");
+    let said: Vec<&str> = review
+        .stdin
+        .lines()
+        .filter(|l| l.contains("are left out above"))
+        .collect();
+    let words = "The whole is in this work's records as version ";
+    let line = (said.iter())
+        .find(|l| l.contains("`long`"))
+        .unwrap_or_else(|| panic!("the message says what it left out of `long`: {said:?}"));
+    let at = line
+        .find(words)
+        .unwrap_or_else(|| panic!("the line names the place: {line}"));
+    let place: u64 = (line[at + words.len()..].chars())
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .expect("the place is a number");
+    // The middle of the version is what the message leaves out: its beginning and its end are given.
+    let middle = format!("line {:05}", LONG_LINES / 2);
+    assert!(
+        review.stdin.contains("line 00000") && review.stdin.contains(&format!("line {:05}", LONG_LINES - 1)),
+        "the beginning and the end of the version are given"
+    );
+    assert!(
+        !review.stdin.contains(&middle),
+        "the middle of the version is not given: {middle}"
+    );
+    let tool = beside()
+        .tools
+        .remove("query")
+        .expect("query is a tool of the flow's files");
+    let querying = carry::Querying::new(carry::Limits::FIXED, Some(&tool), &real.data, store::SCHEMA);
+    let sql = format!(
+        "SELECT length(content) AS size, substr(content, instr(content, '{middle}'), 10) AS part FROM contents \
+         WHERE work = {} AND block = 'long' AND version = {place}",
+        work.0
+    );
+    let answer = querying.answer(&json!({ "sql": sql }).to_string(), &Arc::new(carry::Cancel::default()));
+    let answer: Value = serde_json::from_str(&answer).unwrap_or_else(|e| panic!("{e}: {answer}"));
+    assert_eq!(
+        answer["rows"],
+        json!([{ "size": long_said().len(), "part": middle }]),
+        "the row the place names holds the whole version, and `substr` reads what the message left out of it: {answer}"
     );
 }

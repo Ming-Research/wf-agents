@@ -35,7 +35,7 @@ use crate::settings::Project;
 pub use lock::Locking;
 #[cfg(test)]
 pub(crate) use query::tables;
-pub use query::{Limits, QUERY, Querying};
+pub use query::{Cancel, Limits, QUERY, Querying};
 
 /// The name of the tool that runs the work's tests and checks.
 pub const RUN_TESTS: &str = "run_tests";

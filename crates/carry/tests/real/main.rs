@@ -158,6 +158,9 @@ pub struct Fake {
     /// Whether the plan writes, in `found` ([`On::Entries`]), what the CI found of two tests that failed, one of which
     /// said a great deal ([`tests_said`]).
     pub says_tests: bool,
+    /// Whether the plan writes, in `long` ([`On::Entries`]), a version longer than a round is given of one and no
+    /// longer than `query` reads ([`long_said`]).
+    pub says_long: bool,
     /// Whether the build writes a decision of the design tree that is not in the forms of the tree's rules, until a
     /// round of it is told its return was sent back for that, when it writes it as they say.
     pub ill_formed_tree: bool,
@@ -167,6 +170,16 @@ pub struct Fake {
     /// Whether the build, once told its return was sent back for a change not committed, takes the change back and
     /// returns nothing else, whatever else it was told: what it returned before is to stand for the rest.
     pub build_mends_the_edit_and_nothing_else: bool,
+}
+
+/// The lines of [`long_said`].
+pub const LONG_LINES: usize = 5910;
+
+/// A version of 65,010 bytes, one line of eleven bytes to each of [`LONG_LINES`] numbers: longer than the 64,000 bytes a
+/// round is given of a version, and no longer than the 65,536 bytes `query` reads, so that what a round is given of it
+/// names the place of the whole in the records.
+pub fn long_said() -> String {
+    (0..LONG_LINES).map(|n| format!("line {n:05}\n")).collect()
 }
 
 /// The file of the design tree that holds the entry the fake's plan names, where it names entries.
@@ -257,6 +270,7 @@ impl Default for Fake {
             tree_question: false,
             names_entries: false,
             says_tests: false,
+            says_long: false,
             ill_formed_tree: false,
             review_commits_an_ill_formed_tree: false,
             build_mends_the_edit_and_nothing_else: false,
@@ -455,22 +469,22 @@ fn compiled(on: On) -> Compiled {
     }
     if let On::Entries = on {
         source.flow.push_str(&format!(
-            "\n[blocks.tree]\noutside = \"{}\"\nshown = true\n\n[blocks.entries]\nnames_tree_entries = true\n\n[blocks.found]\nholds_test_results = true\n",
+            "\n[blocks.tree]\noutside = \"{}\"\nshown = true\n\n[blocks.entries]\nnames_tree_entries = true\n\n[blocks.found]\nholds_test_results = true\n\n[blocks.long]\n",
             carry::tree::TREE
         ));
         let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
         let outputs = "outputs = [\"plan\"]";
         assert!(plan.contains(outputs), "the plan writes the plan");
-        *plan = plan.replacen(outputs, "outputs = [\"plan\", \"entries\", \"found\"]", 1);
+        *plan = plan.replacen(outputs, "outputs = [\"plan\", \"entries\", \"found\", \"long\"]", 1);
         let review = source.cells.get_mut("review").expect("the trial flow has a review");
         let kinds = "[kinds]\n";
         assert!(
             review.contains(kinds),
             "the review says the kind of each datum it is given"
         );
-        *review = format!("reads = [\"entries\", \"found\"]\n{review}").replacen(
+        *review = format!("reads = [\"entries\", \"found\", \"long\"]\n{review}").replacen(
             kinds,
-            "[kinds]\nentries = \"latest\"\nfound = \"latest\"\n",
+            "[kinds]\nentries = \"latest\"\nfound = \"latest\"\nlong = \"latest\"\n",
             1,
         );
     }
@@ -709,6 +723,9 @@ case "$first" in
         fi
         if [ '{says_tests}' = yes ]; then
             out="$out"',"found":"{tests_said}"'
+        fi
+        if [ '{says_long}' = yes ]; then
+            out="$out"',"long":"{long_said}"'
         fi ;;
     Build)
         takes_back
@@ -906,6 +923,8 @@ fi
         tree_mark = fake.tree_question,
         names_entries = yes(fake.names_entries),
         says_tests = yes(fake.says_tests),
+        says_long = yes(fake.says_long),
+        long_said = serde_json::to_string(&long_said()).expect("a text is JSON").trim_matches('"'),
         tests_said = serde_json::to_string(&tests_said()).expect("a text is JSON").trim_matches('"'),
         ill_formed = yes(fake.ill_formed_tree),
         review_commits_tree = yes(fake.review_commits_an_ill_formed_tree),
