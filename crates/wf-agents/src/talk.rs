@@ -1197,21 +1197,6 @@ pub struct Listing {
     pub followed: bool,
 }
 
-/// Every state a work is in, in the order a count of them says them.
-const STATES: [State; 11] = [
-    State::Owner,
-    State::Running,
-    State::Calling,
-    State::Items,
-    State::Waiting,
-    State::Paused,
-    State::NotStarted,
-    State::Halted,
-    State::Broken,
-    State::Merged,
-    State::Cancelled,
-];
-
 /// A state, in the command line's words: its reader is whoever plans the work, so what waits on the owner is said as
 /// waiting for the owner, not as the page says it to the owner.
 fn state_words(state: State) -> &'static str {
@@ -1231,35 +1216,41 @@ fn state_words(state: State) -> &'static str {
 }
 
 /// How many items are in each state, a line for each project, by its name, none where it names none, the projects in
-/// the order of their names: its items that have not ended and in which states they are, and, where `ended`, how many
-/// have merged and been cancelled.
+/// the order of their names: its items that have not ended and in which states they are, in the order of
+/// [`State::place`], and, where `ended`, how many have merged and been cancelled. Every state an item is in is counted:
+/// what the states say adds up to the count of the items that have not ended.
 fn counts_said(items: &[&web::works::Item], ended: bool) -> Vec<String> {
-    let mut projects: std::collections::BTreeMap<Option<&str>, Vec<State>> = std::collections::BTreeMap::new();
+    type Counts = std::collections::BTreeMap<usize, (State, usize)>;
+    let mut projects: std::collections::BTreeMap<Option<&str>, Counts> = std::collections::BTreeMap::new();
     for item in items {
+        let state = item.work.state;
         projects
             .entry(item.project.as_deref())
             .or_default()
-            .push(item.work.state);
+            .entry(state.place())
+            .or_insert((state, 0))
+            .1 += 1;
     }
-    let over = |state: &State| matches!(state, State::Merged | State::Cancelled);
-    let said = |states: &[State], of: &dyn Fn(&State) -> bool| -> Vec<String> {
-        (STATES.iter().filter(|state| of(state)))
-            .filter_map(|state| {
-                let n = states.iter().filter(|s| *s == state).count();
-                (n > 0).then(|| format!("{n} {}", state_words(*state)))
-            })
+    let over = |state: State| matches!(state, State::Merged | State::Cancelled);
+    let said = |counts: &Counts, wanted: bool| -> Vec<String> {
+        (counts.values())
+            .filter(|(state, _)| over(*state) == wanted)
+            .map(|(state, n)| format!("{n} {}", state_words(*state)))
             .collect()
     };
     projects
         .into_iter()
-        .map(|(project, states)| {
-            let open = states.iter().filter(|state| !over(state)).count();
+        .map(|(project, counts)| {
+            let open: usize = (counts.values())
+                .filter(|(state, _)| !over(*state))
+                .map(|(_, n)| n)
+                .sum();
             let mut line = format!("{}: {open} not ended", project.unwrap_or("no project"));
-            let kinds = said(&states, &|state| !over(state));
+            let kinds = said(&counts, false);
             if !kinds.is_empty() {
                 line.push_str(&format!(" ({})", kinds.join(", ")));
             }
-            let done = if ended { said(&states, &over) } else { Vec::new() };
+            let done = if ended { said(&counts, true) } else { Vec::new() };
             if !done.is_empty() {
                 line.push_str(&format!("; {}", done.join(", ")));
             }
@@ -7020,11 +7011,59 @@ mod tests {
         assert_eq!(tagged.lines().take(2).collect::<Vec<_>>().join("|"), open);
     }
 
-    // The words of every state are different from each other.
+    /// Every state a work is in.
+    const EVERY_STATE: [State; 11] = [
+        State::Owner,
+        State::Running,
+        State::Calling,
+        State::Items,
+        State::Waiting,
+        State::Paused,
+        State::NotStarted,
+        State::Halted,
+        State::Broken,
+        State::Merged,
+        State::Cancelled,
+    ];
+
+    // The words of every state are different from each other, and each state has a place of its own in a count.
     #[test]
-    fn each_state_has_words_of_its_own_in_the_command_line() {
-        let words: std::collections::BTreeSet<&str> = STATES.iter().map(|state| state_words(*state)).collect();
-        assert_eq!(words.len(), STATES.len());
+    fn each_state_has_words_and_a_place_of_its_own_in_the_command_line() {
+        let words: std::collections::BTreeSet<&str> = EVERY_STATE.iter().map(|state| state_words(*state)).collect();
+        assert_eq!(words.len(), EVERY_STATE.len());
+        let places: Vec<usize> = EVERY_STATE.iter().map(|state| state.place()).collect();
+        assert_eq!(places, (0..EVERY_STATE.len()).collect::<Vec<_>>());
+    }
+
+    // What a line of the counts says of each state adds up to the items it counts as not ended, whichever states they
+    // are in: no state is left out of the count. Fails where a state has no place in the count.
+    #[test]
+    fn the_counts_name_every_state_an_item_is_in() {
+        let some = items(
+            EVERY_STATE
+                .iter()
+                .enumerate()
+                .flat_map(|(k, state)| (0..=k as u64).map(move |n| in_state(100 * k as u64 + n + 1, "a", *state)))
+                .collect(),
+        );
+        let said = counts_said(&some.items.iter().collect::<Vec<_>>(), true);
+        assert_eq!(said.len(), 1);
+        let line = &said[0];
+        let not_ended = line.split(" not ended").next().unwrap().trim_start_matches("a: ");
+        let (inside, after) = line.split_once('(').unwrap().1.split_once(')').unwrap();
+        let sum: usize = inside
+            .split(", ")
+            .map(|part| part.split(' ').next().unwrap().parse::<usize>().unwrap())
+            .sum();
+        assert_eq!(not_ended.parse::<usize>().unwrap(), sum, "{line}");
+        // The ended are named after them, merged and cancelled each.
+        assert!(after.contains("10 merged, 11 cancelled"), "{line}");
+        for state in EVERY_STATE
+            .iter()
+            .filter(|s| !matches!(s, State::Merged | State::Cancelled))
+        {
+            assert!(inside.contains(state_words(*state)), "{line}");
+        }
     }
 
     // A list of a project gives its items and counts alone, and says to go on in the same project.

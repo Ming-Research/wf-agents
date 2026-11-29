@@ -2498,6 +2498,24 @@ pub enum State {
 }
 
 impl State {
+    /// Where the state stands among the states in a count of them: the order the command line says them in. An
+    /// exhaustive match, so that a state added is not built until it is given its place.
+    pub const fn place(self) -> usize {
+        match self {
+            State::Owner => 0,
+            State::Running => 1,
+            State::Calling => 2,
+            State::Items => 3,
+            State::Waiting => 4,
+            State::Paused => 5,
+            State::NotStarted => 6,
+            State::Halted => 7,
+            State::Broken => 8,
+            State::Merged => 9,
+            State::Cancelled => 10,
+        }
+    }
+
     /// The state of a work that does `now`, waits on the owner for `waits` and has these `cells`, the first of these
     /// that is so: a wait on the owner is `Owner`; a round under way or about to begin is `Calling` where the cell it
     /// stands at carries out a call, else `Running`; a wait is `Calling` where it is for the result of a tool the engine
