@@ -693,17 +693,17 @@ pub(crate) mod tests {
         // The 40th byte is inside a character, so the cut is before it.
         let size = long.len();
         assert_eq!(
-            cut(&long, long.len(), Some(&words), "/t/1.txt"),
+            cut(&long, long.len(), false, Some(&words), "/t/1.txt"),
             format!("{}\n\n(Cut: 39 of {size} bytes; whole in /t/1.txt.)", "a".repeat(39))
         );
         let short = "b".repeat(40);
-        assert_eq!(cut(&short, short.len(), Some(&words), "/t/1.txt"), short);
+        assert_eq!(cut(&short, short.len(), false, Some(&words), "/t/1.txt"), short);
         // The size is the bytes the record holds, the whitespace at its end among them.
         let padded = format!("{}\n\n\n", "c".repeat(41));
         let said = format!("(Cut: 40 of {} bytes;", padded.len());
-        assert!(cut(&padded, padded.len(), Some(&words), "/t/1.txt").contains(&said));
+        assert!(cut(&padded, padded.len(), false, Some(&words), "/t/1.txt").contains(&said));
         // A tool whose words give no bound is given whole, its end of whitespace left off.
-        assert_eq!(cut(&format!("{long}\n"), long.len() + 1, None, "/t/1.txt"), long);
+        assert_eq!(cut(&format!("{long}\n"), long.len() + 1, false, None, "/t/1.txt"), long);
     }
 
     /// A test that failed, as a result of `run_tests` says it, saying `said`, in the words of the repository's file.
