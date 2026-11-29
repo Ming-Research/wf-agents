@@ -23,12 +23,18 @@ pub(super) async fn asked_for(hub: &Hub, runs: usize) {
 /// Drives what asks for a run until GitHub was asked for one more, and drops it there, as the engine that stops
 /// drops what it waits for: the run goes on on GitHub.
 async fn cut_off<T>(hub: &Hub, asking: impl Future<Output = T>) {
+    cut_off_after(hub, asking, 1).await;
+}
+
+/// The same where it asks for this many runs together, as the check does for its full workflows: they are all asked for
+/// as it is first driven, so that it is dropped with all of them asked for, not one.
+async fn cut_off_after<T>(hub: &Hub, asking: impl Future<Output = T>, runs: usize) {
     let before = hub.dispatched().len();
     tokio::select! {
-        _ = asking => panic!("it waits for the run it asked for"),
-        () = asked_for(hub, before + 1) => {}
+        _ = asking => panic!("it waits for the runs it asked for"),
+        () = asked_for(hub, before + runs) => {}
     }
-    assert_eq!(hub.dispatched().len(), before + 1, "a run was asked for");
+    assert_eq!(hub.dispatched().len(), before + runs, "{runs} runs were asked for");
 }
 
 impl Hub {
@@ -207,9 +213,7 @@ async fn a_check_given_again_after_one_full_run_ended_and_the_other_goes_on_asks
     hub.green(&head);
     hub.github().runs_go_on();
     let round = hub.round();
-    cut_off(&hub, hub.judged(&head, round)).await;
-    asked_for(&hub, 2).await;
-    assert_eq!(hub.dispatched().len(), 2, "both runs were asked for");
+    cut_off_after(&hub, hub.judged(&head, round), 2).await;
     hub.github().finish_workflow("ci.yml");
     let (verdict, ()) = tokio::join!(hub.judged(&head, round), hub.finished_after_a_while(2));
     let verdict = verdict.unwrap().expect("nothing stopped it");
@@ -232,8 +236,7 @@ async fn a_check_given_again_whose_full_runs_were_cancelled_asks_for_another_of_
     hub.green(&head);
     hub.github().runs_go_on();
     let round = hub.round();
-    cut_off(&hub, hub.judged(&head, round)).await;
-    asked_for(&hub, 2).await;
+    cut_off_after(&hub, hub.judged(&head, round), 2).await;
     hub.github().cancel_runs();
     let finishing = async {
         asked_for(&hub, 4).await;
@@ -278,6 +281,11 @@ async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on
     let (place, main, repository, round) = (hub.place(), hub.main_on_github(), Mutex::new(()), hub.round());
     let stopping = async {
         asked_for(&hub, 2).await;
+        assert_eq!(
+            hub.dispatched().len(),
+            2,
+            "both runs were asked for before the first ended"
+        );
         hub.github().finish_workflow("ci.yml");
         tokio::time::sleep(Duration::from_millis(100)).await;
         held.stop(1, ());
