@@ -1085,3 +1085,123 @@ fn a_503_that_says_when_to_ask_again_is_not_asked_again_before_then() {
     let held = refused(&included(out).expect("an answer")).hindrance.expect("held");
     assert_eq!(held.retry, Some(Retry::In(120)));
 }
+
+/// A `gh` in this directory that answers every question with this whole answer, status line and body.
+fn gh_answering(dir: &std::path::Path, whole: &str) -> Gh {
+    std::fs::write(dir.join("answer.out"), whole).unwrap();
+    let text = "#!/bin/sh\ncat '{dir}/answer.out'\n".replace("{dir}", &dir.display().to_string());
+    let script = dir.join("gh");
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir,
+    )
+}
+
+/// What each place that reads a 200 answer as JSON says of the body `whole` is answered with.
+async fn read_as_json(whole: &str) -> Vec<(&'static str, Failed)> {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_answering(dir.path(), whole);
+    let mut failed = Vec::new();
+    failed.extend(
+        gh.json("GET", "repos/o/r/pulls", None, &[200])
+            .await
+            .err()
+            .map(|f| ("json", f)),
+    );
+    failed.extend(gh.pull(7).await.err().map(|f| ("pull", f)));
+    failed.extend(gh.runs("fast.yml", "main", None).await.err().map(|f| ("runs", f)));
+    failed.extend(gh.jobs(11, None).await.err().map(|f| ("jobs", f)));
+    failed
+}
+
+// A 200 whose body ends where a value is still open was cut as it came, as GitHub's answers to the runs of a workflow
+// were in the engine's records (`research/transient-github-failures.md`): the connection was lost after the status was
+// given, and the same request is answered whole when it is asked again. Each place that reads an answer as JSON holds
+// what asked, as the network's, so that the look at the host and the wait of every work follow.
+#[tokio::test]
+async fn a_200_whose_body_was_cut_is_held_as_the_networks_in_each_place_that_reads_one() {
+    use decide::{Obstacle, run::Failure};
+    for body in [
+        r#"{"total_count":2,"workflow_runs":[{"id":11,"display_title":"fast 0f"#,
+        r#"{"id":7,"state":"open","#,
+        r#"{"jobs":["#,
+        "[",
+    ] {
+        let failed = read_as_json(&answer("200 OK", body)).await;
+        assert_eq!(failed.len(), 4, "{body}: {failed:?}");
+        for (place, failed) in failed {
+            assert!(
+                failed.why.contains("is not JSON: EOF while parsing"),
+                "{place}: {failed:?}"
+            );
+            assert_eq!(failed.kind, Some(Failure::Held), "{place}: {body}");
+            assert_eq!(
+                failed.hindrance.map(|held| held.obstacle),
+                Some(Obstacle::Network),
+                "{place}: {body}"
+            );
+        }
+    }
+}
+
+// An empty body, a body of white space, a body that is not JSON for another reason and a body of another shape are no
+// answer GitHub is known to cut: each is said as it is, with no kind, so that a fault of GitHub's or of this code is
+// not waited out as if it passed.
+#[tokio::test]
+async fn a_200_whose_body_is_empty_or_wrong_is_not_held_in_any_place_that_reads_one() {
+    for body in ["", "  \n", r#"{"a" 1}"#, "<html>bad gateway</html>"] {
+        let failed = read_as_json(&answer("200 OK", body)).await;
+        assert_eq!(failed.len(), 4, "{body:?}: {failed:?}");
+        for (place, failed) in failed {
+            assert!(failed.why.contains("is not JSON"), "{place}: {failed:?}");
+            assert_eq!((failed.kind, failed.hindrance), (None, None), "{place}: {body:?}");
+        }
+    }
+}
+
+// RFC 8259 defines a JSON text as one value, so every proper prefix of an object is a text that ends where the value is
+// still open: wherever the connection was lost, in a string, an escape, a number, a literal or between members, the
+// body is a cut one and is held as the network's. Cut at every byte (a character cut in two reads as the replacement
+// character, as a body read from a pipe does), so that no point of the body is left to a reading that calls it a
+// syntax error.
+#[test]
+fn a_body_cut_at_any_point_is_held_as_the_networks() {
+    use decide::{Obstacle, run::Failure};
+    let whole =
+        r#"{"total_count":2,"ok":true,"none":null,"n":-1.5e+3,"s":"a\"b\\cé é","workflow_runs":[{"id":11},{"id":12}]}"#;
+    assert!(serde_json::from_str::<Value>(whole).is_ok());
+    for at in 1..whole.len() {
+        let body = String::from_utf8_lossy(&whole.as_bytes()[..at]).into_owned();
+        let failed = read_json(&body, |e| format!("not JSON: {e}")).expect_err(&body);
+        assert_eq!(failed.kind, Some(Failure::Held), "{body}: {failed:?}");
+        assert_eq!(failed.hindrance.map(|h| h.obstacle), Some(Obstacle::Network), "{body}");
+    }
+    assert_eq!(read_json(whole, |e| e.to_string()).unwrap()["total_count"], 2);
+}
+
+// A body that holds a whole value and then more, one that is a syntax fault where it stands, and a whole value of a
+// shape no place reads are no cut body: each is said as it is, in every place that reads one, with no kind.
+#[tokio::test]
+async fn a_200_whose_body_is_whole_json_or_a_fault_beyond_a_cut_is_not_held() {
+    for body in [r#"{"a":1}{"#, "[1,]", r#"{"a":1}x"#, r#"{"a":01}"#, "nul1"] {
+        let failed = read_as_json(&answer("200 OK", body)).await;
+        assert_eq!(failed.len(), 4, "{body:?}: {failed:?}");
+        for (place, failed) in failed {
+            assert_eq!((failed.kind, failed.hindrance), (None, None), "{place}: {body:?}");
+        }
+    }
+    for body in ["[]", "{}", r#"{"id":"seven"}"#, "null", "7"] {
+        for (place, failed) in read_as_json(&answer("200 OK", body)).await {
+            assert_eq!(
+                (failed.kind, failed.hindrance),
+                (None, None),
+                "{place}: {body:?}: {failed:?}"
+            );
+        }
+    }
+}
