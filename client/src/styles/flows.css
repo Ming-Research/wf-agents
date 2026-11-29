@@ -1,0 +1,57 @@
+/* The list of the flows (FlowsList.tsx): one table, a row for each flow, laid out as the list of works is (works.css,
+   `.works`). Each column is as wide as what it holds until the owner drags it, but the cells column, whose words are as
+   long as a flow has cells: it takes what the others leave and is cut at its edge. */
+.flows .col-flow-name {
+  width: var(--col-flow-name);
+  max-width: var(--col-flow-name);
+  min-width: var(--col-flow-name);
+}
+
+.flows .col-flow-version {
+  width: var(--col-flow-version);
+  max-width: var(--col-flow-version);
+  min-width: var(--col-flow-version);
+}
+
+.flows .col-flow-cells {
+  width: var(--col-flow-cells, 100%);
+  max-width: var(--col-flow-cells, 0);
+  min-width: var(--col-flow-cells);
+}
+
+.flows .col-flow-lines {
+  width: var(--col-flow-lines);
+  max-width: var(--col-flow-lines);
+  min-width: var(--col-flow-lines);
+}
+
+.flows .col-flow-tools {
+  width: var(--col-flow-tools);
+  max-width: var(--col-flow-tools);
+  min-width: var(--col-flow-tools);
+}
+
+.flows .col-flow-limits {
+  width: var(--col-flow-limits);
+  max-width: var(--col-flow-limits);
+  min-width: var(--col-flow-limits);
+}
+
+.flow-row {
+  cursor: pointer;
+  transition: background-color var(--hover-time);
+}
+
+.flow-row:hover {
+  background: var(--step);
+}
+
+.flow-name a {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+}
+
+.flow-name a:hover {
+  text-decoration: underline;
+}

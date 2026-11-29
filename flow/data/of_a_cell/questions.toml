@@ -10,13 +10,14 @@ what = "The questions the cell asks the owner, each under its name, and the owne
 from = "answer"
 shown = true
 words = '''
-`{cell}_questions`: what you ask the owner. Ask what your task tells you to ask, and otherwise only what you cannot go
+`{cell}_questions`: what you ask the owner. Ask what your task tells you to, and otherwise only what you cannot go
 on without; decide the rest yourself. A question asks what to do, not how to change the design tree. Set `tree` if the
-answer settles a choice the design tree's rules give the owner: the option taken goes into the tree. Set `waits` if you
-cannot go on without the answer, or if going on by your recommendation would likely have to be undone at a cost: the
-work stops at this cell, and you are run again with the answer. Otherwise the work goes on by your recommendation. In a
-text, point to a question as `{{name}}`; `recommends` counts the options from 1. To rewrite a question, write it again
-under its name; to withdraw it, give its name and why. A question you do not write again stands, with its answer.'''
+answer settles a choice the design tree's rules give the owner. Set `waits` if you cannot go on without the answer, or
+going on by your recommendation would likely have to be undone at a cost: the work stops at this cell until the answer
+runs you again. Otherwise the work goes on by your recommendation. In a text, point to a question as `{{name}}`;
+`recommends` counts the options from 1. To rewrite a question, write it again under its name; to withdraw it, give its
+name and why, once the owner's words show it was not needed. A question you do not write again stands, with its
+answer.'''
 # Told after the words, only to a cell that hands in a block every time.
 words_if_marked = '''
 A return with a question you wait for may leave out the blocks marked "hand it in every time", since the work stops at this cell until the answer comes.'''

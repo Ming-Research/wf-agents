@@ -574,6 +574,7 @@ fn what_the_host_says_beside_its_verdict_is_written_with_the_check() {
         held: None,
         by: None,
         took_in: false,
+        set_aside: Vec::new(),
         notes: vec!["test: its latest run on this commit passed; its earlier runs on it: failure.".to_string()],
         observations: Vec::new(),
         asks: None,
