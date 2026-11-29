@@ -1545,7 +1545,8 @@ describe('the talk with the architect in the window', () => {
     const { el, follows, sent } = await talkPanel({ followed: false, talk: t });
     const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
     expect(box.getAttribute('aria-label')).toBe(TALK_WORDS.box);
-    expect(text(architect(el), '.write-readers')).toEqual([TALK_WORDS.goes]);
+    // Whom the words go to is the section's own name, and no line under the box says it again.
+    expect(text(architect(el), '.write-readers')).toEqual([]);
     expect(button(architect(el), 'Send').disabled).toBe(true);
     type(box, '  Merge it after the review.  ');
     act(() => button(architect(el), 'Send').click());
@@ -1570,7 +1571,7 @@ describe('the talk with the architect in the window', () => {
     expect(followed.follows).toEqual([]);
   });
 
-  it('sends from the box on Command and Enter, or Control and Enter, as Send does, names those keys after Send, and sends nothing on Enter alone, with a word still composed, or with nothing typed', async () => {
+  it('sends from the box on Command and Enter, or Control and Enter, as Send does, names those keys in Send, and sends nothing on Enter alone, with a word still composed, or with nothing typed', async () => {
     const t = talking(TALK);
     const { el } = await talkPanel({ talk: t });
     const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
@@ -1578,7 +1579,7 @@ describe('the talk with the architect in the window', () => {
       act(() => {
         box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...keys }));
       });
-    expect(text(architect(el), '.write-line .key')).toEqual([MESSAGE_BOX.key]);
+    expect(button(architect(el), 'Send').dataset.keys).toBe(MESSAGE_BOX.key);
     press({ metaKey: true });
     type(box, 'Merge it after the review.');
     press({});
