@@ -27,7 +27,7 @@ share a line. A line says the function, a class, and why.
 
 ## What it came to
 
-1262 lines: 627 default is right, 517 not a fallback, 118 fixed here. No line stands as changed with no test, or as found and not fixed.
+1330 lines: 650 default is right, 559 not a fallback, 121 fixed here. No line stands as changed with no test, or as found and not fixed.
 
 ## The lines
 
@@ -307,6 +307,44 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/tree/forms.rs:Read::file — not a fallback: a file with no text is a `NotText` fault, a missing first heading is a fault, and a kind with no rule has no further check.
 - crates/carry/src/tree/forms.rs:matched — not a fallback: it is a text matcher, and a stripped `#` that is not there just leaves the digits to be read.
 - crates/carry/src/tree/forms.rs:data_of — not a fallback: a marker that is not closed is skipped and the scan goes on, which gives no path.
+- crates/carry/src/account.rs:token_of — not a fallback: an account of none is refused with the words for it (`Err(none)`), and no token is made up.
+- crates/carry/src/acts.rs:latest_check — not a fallback: `is_some_and` asks whether the latest started run is the check's; a work with no started run has no check to give, and no value is made up for it.
+- crates/carry/src/agents.rs:heard — default is right: a round that is not among the tellings was told nothing to take (it ended, or its line takes no words), so the arm returns with nothing to say.
+- crates/carry/src/agents.rs:let_run — not a fallback: it answers whether the round before failed of this kind and the owner let the work on since: no failed round before is `false`, which is the answer and not a replaced value.
+- crates/carry/src/agents.rs:lost_in — default is right: `began_at` is the place of the record that began the round; a round whose records hold no beginning did not begin, and a session lost is lost in a round that began before it, so `false` is the answer.
+- crates/carry/src/agents.rs:results_given — default is right: where the flow gives no words for the result of `run_tests`, no text of a test result is cut or marked, so no change is given and none is replaced: an empty change is what no words mean.
+- crates/carry/src/changed.rs:changed — default is right: a work with no head has no branch yet and so changed nothing: `Ok(None)` is no change, and the page shows a work with no head as one with no change.
+- crates/carry/src/cli.rs:take_back — default is right: nothing waiting to be taken back is `false`, the answer to whether anything was taken; a failed read of the file is the `?` before it.
+- crates/carry/src/commit_lines.rs:co_author — default is right: a trailer is written only for a name and an address that git reads as such; one that is not is none, which is what the function is for.
+- crates/carry/src/git.rs:is_a_works_branch — not a fallback: a predicate on a branch name: a name that does not have the shape is not a work's branch, and no value is replaced.
+- crates/carry/src/git/aside.rs:in_the_way — default is right: a `merge-tree` that exits with a failure says why in what the caller does next, which is the merge itself, and a merge that finds a file standing in its way refuses and says so; with no tree printed there is no list of files to set aside, and the merge that follows is the one that says what it finds.
+- crates/carry/src/head.rs:base — default is right: a main version that is not held means the work's own head is the base, which is what `Base::Work` says; a failed read is the `?` before it.
+- crates/carry/src/head.rs:clean — not a fallback: `merged` gives none for a merge with a conflict, which is `false` (not clean); a failed git is the `?` before it.
+- crates/carry/src/held.rs:part_ended — default is right: a say with no part has nothing to say once a part ends; the first part that exists is said.
+- crates/carry/src/held.rs:say_part — default is right: a say with no part has no first part to say, and what is carried out then stands nowhere it says.
+- crates/carry/src/held.rs:says — default is right: `unwrap_or_else(PoisonError::into_inner)` takes the lock of a mutex a panicking thread poisoned, whose data are plain says that a panic cannot leave half written.
+- crates/carry/src/host.rs:commit_to_run — not a fallback: a worktree on no branch is told apart by whether a merge is under way, and refuses with it in that case; no value is replaced.
+- crates/carry/src/host/github/fast.rs:ended_jobs — not a fallback: `Ok(None)` is a look that has not found the run's jobs yet, which the caller asks again; a failed read is the `?` before it.
+- crates/carry/src/host/github/fast.rs:job_said — default is right: a job with no end record has nothing to add to its line, so the line is given as it is.
+- crates/carry/src/host/github/fast.rs:refused_for_time — not a fallback: no budget for the asking is no refusal for time and a test over its budget is refused with the test named; a failed read of the history is the `?` before it.
+- crates/carry/src/host/github/fast.rs:run_measurement — not a fallback: `Ok(None)` is a look that has not found the runs yet, which the caller asks again; a failed read is the `?` before it.
+- crates/carry/src/host/github/fast.rs:run_role — not a fallback: `Ok(None)` is a role that was not run yet, which the caller asks again; a failed run is the `?` before it.
+- crates/carry/src/host/github/log.rs:is_stamp — not a fallback: a predicate on a word of a log line: a word that does not end in `Z` is not a time stamp, and no value is replaced.
+- crates/carry/src/host/github/workflow.rs:jobs — default is right: a workflow file with no `jobs:` line has no jobs by the format, and the caller names the job it looks for, so a missing one is refused where it is looked for.
+- crates/carry/src/protected.rs:change — fixed here: an entry of `git diff --raw -z` with no blob was skipped, and the file it named was left out of what the owner is asked; `raw_files` now refuses it and a field with no path after it; test: a_raw_entry_git_gave_with_no_blob_or_no_path_is_an_error_and_not_a_file_left_out.
+- crates/carry/src/protected.rs:let_merge — not a fallback: `is_some_and` over the standing of an earlier question: no standing is no let to merge, which is the answer; no value is replaced.
+- crates/carry/src/protected.rs:of — not a fallback: a predicate: a question that no longer stands, or whose text does not hold the line, does not stand for the file.
+- crates/carry/src/protected.rs:unexplained — not a fallback: a file with no standing answer that merges it as it is, and no reason from a round, is unexplained, which is listed for the round to explain; nothing is replaced.
+- crates/carry/src/returns.rs:outputs_of — default is right: a `CellSpec` is made only from the cells of the flow that is looked in, so its place is found; a cell the flow did not have would write no blocks, which is the answer to what it writes.
+- crates/carry/src/returns.rs:questions — not a fallback: a `recommends` that is absent or not an option of the question is pushed as `Unmet::NotAnOption`, which sends the return back saying so.
+- crates/carry/src/tests_only.rs:outside — default is right: `now` is none, by the doc of the function, where the branch holds no change of its own, and then no file was changed; a failed git is an `Err`.
+- crates/carry/src/tools.rs:cut — default is right: a call with no words that say how to cut its result gives the result whole, as the flow says nothing of cutting it.
+- crates/carry/src/tools.rs:may_change — not a fallback: a predicate over the cell of the call: a call from no cell is not one of a line that may change the work.
+- crates/carry/src/tools/query.rs:columns — not a fallback: a count of the columns that share a name, to tell them apart with a prefix; no value is replaced.
+- crates/carry/src/tree.rs:entries — not a fallback: `or_default().insert(e)` builds the set of entries each file holds; a file with no entry is not in the map, and a reference to an entry that is gone is said in `gone`.
+- crates/carry/src/tree/forms.rs:boundary_before — not a fallback: a predicate on the character before a word: at the start of the text there is none, and that is a boundary.
+- crates/carry/src/tree/forms.rs:rejected — not a fallback: a line that does not begin `- rejected: ` is not a rejected line, and the check of the forms reports each line that no form takes.
+- crates/carry/src/tree/forms.rs:replaced — not a fallback: a line that does not begin `- replaced: ` is not a replaced line, and the check of the forms reports each line that no form takes.
 
 ### claude
 
@@ -336,6 +374,8 @@ share a line. A line says the function, a class, and why.
 - crates/claude/src/start.rs:words_of — default is right: a hook that printed nothing or no JSON gives no words (`None`), which the doc says for a hook that gives none.
 - crates/claude/src/start.rs:arguments — default is right: the program names no session for itself (`Naming::Engine`), so the engine always gives the id and `None` is only for a program that names its own.
 - crates/claude/src/start.rs:refusing — not a fallback: the settings string was made by `arguments` as JSON just before (both its callers pass `arguments`' output straight in), so the parse cannot fail and the `{}` is never used.
+- crates/claude/src/failure.rs:month_of — not a fallback: `flatten` over the position of a word in the names of the months: a word that is none gives no reset, and the reset is then said as not known by the caller.
+- crates/claude/src/failure.rs:weekday_of — not a fallback: `flatten` over the position of a word in the names of the days: a word that is none gives no reset, and the reset is then said as not known by the caller.
 
 ### service
 
@@ -404,6 +444,11 @@ share a line. A line says the function, a class, and why.
 - crates/service/src/scripted.rs:Inner::held — default is right: a poisoned lock is taken as it is, since each change to what it holds is one insert or take and it stays whole.
 - crates/service/src/words.rs:crowded_words — default is right: `Crowded::item` is `None` only for the item an act adds, which has no number yet, so "The new item" is true.
 - crates/service/src/words.rs:unchangeable_words — not a fallback: `_ =>` only picks the plural wording for any count other than one of dependants that are merging.
+- crates/service/src/lib.rs:begins — not a fallback: `or_default() += 1` counts the pings begun of a line from zero.
+- crates/service/src/lib.rs:changes_of — default is right: a work the loop does not hold has no changes to give, and the route that asks answers that it is not found.
+- crates/service/src/lib.rs:diff — default is right: a work the loop does not hold has no diff to give, and the route that asks answers that it is not found.
+- crates/service/src/lib.rs:looked — fixed here: a look at the acts' host that panicked was no look at all (`.ok()`), which left the last look standing, perhaps that the host was reached; it is now taken as not reached, which the wait for the host and the System view say; test: a_look_at_the_acts_host_that_panics_found_it_not_reached.
+- crates/service/src/script.rs:check — not a fallback: a flow of the script that is not among those given is pushed as a fault naming it, and the loop goes on to the next.
 
 ### client
 
@@ -776,6 +821,13 @@ share a line. A line says the function, a class, and why.
 - crates/web/src/works.rs:in_detail — default is right: a round or call with no judgment of its history is unjudged, and the line of a cell is none where its version puts it on none.
 - crates/web/src/works.rs:runs — default is right: an ended round that took nothing is refused as `Broken`, and a round under way has no spend, context or compactions yet while the run's spend sums the ended rounds.
 - crates/web/src/works.rs:of — not a fallback: `Outage::of` gives the work that goes first only where there is one.
+- crates/web/src/given.rs:ticked_names — not a fallback: a predicate on a word between backticks: a word with other characters is not a name, and no value is replaced.
+- crates/web/src/guard.rs:guard — not a fallback: a header that is absent or not one of those allowed is refused with the page's refusal; nothing is replaced.
+- crates/web/src/items_cache.rs:waited_for — not a fallback: a predicate: an entry that was never looked at is waited for, and none is not.
+- crates/web/src/plan.rs:paused_free — default is right: an item that a paused item waits on and that has no row is not ended, so the paused item is not taken as free and goes on waiting.
+- crates/web/src/pulls.rs:keeps — not a fallback: a predicate: an item with no pull request keeps none, so it does not keep this number.
+- crates/web/src/system.rs:held_slots — default is right: a round of a cell the work's flow version does not have is not counted as holding a slot, as the past is read by the flow it ran on and that flow names the cell of each of its rounds.
+- crates/web/src/works.rs:delivers — not a fallback: a work on no version has no outline, and is then not a work whose flow has no agent, which is `false`.
 
 ### wf-agents
 
@@ -872,6 +924,14 @@ share a line. A line says the function, a class, and why.
 - crates/wf-agents/src/names.rs:imports — not a fallback: a line with no import in it names no file.
 - crates/wf-agents/src/names.rs:named — not a fallback: a token that is no name of the flows is skipped because it names nothing.
 - crates/wf-agents/src/names.rs:no_source_names_a_cell_line_group_or_block_of_a_flow — default is right: a path outside the root is shown whole in a message, which only names the place.
+- crates/wf-agents/src/names.rs:character — not a fallback: the guard's reader of source text; a quoted character that runs to the end of the text ends there, as the end of the text ends the read. It reads the text it is given, and a file it cannot read stops the guard (a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over).
+- crates/wf-agents/src/names.rs:code — not a fallback: the guard's reader of source text; a comment that runs to the end of the text ends there. It reads the text it is given, and a file it cannot read stops the guard (a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over).
+- crates/wf-agents/src/names.rs:key — not a fallback: the guard's reader of source text; a key that runs to the end of the text ends there. It reads the text it is given, and a file it cannot read stops the guard (a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over).
+- crates/wf-agents/src/names.rs:key_begins — not a fallback: the guard's reader of source text; a key cannot begin at the start of the text or after an identifier character, and none before is neither. It reads the text it is given, and a file it cannot read stops the guard (a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over).
+- crates/wf-agents/src/names.rs:raw_begins — not a fallback: the guard's reader of source text; no character before the start of the text is not an identifier character. It reads the text it is given, and a file it cannot read stops the guard (a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over).
+- crates/wf-agents/src/names.rs:regex — not a fallback: the guard's reader of source text; a name that runs to the end of the text ends there. It reads the text it is given, and a file it cannot read stops the guard (a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over).
+- crates/wf-agents/src/names.rs:regex_begins — not a fallback: the guard's reader of source text; white space is skipped back to the start of the text, where there is none to skip. It reads the text it is given, and a file it cannot read stops the guard (a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over).
+- crates/wf-agents/src/names.rs:test_module — not a fallback: the guard's reader of source text; white space is skipped to the end of the text, where there is none to skip. It reads the text it is given, and a file it cannot read stops the guard (a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over).
 
 ### context
 
@@ -1168,6 +1228,12 @@ share a line. A line says the function, a class, and why.
 - crates/driver/src/warm.rs:next — fixed here: a round with a spend that is not known is kept warm as a round that called the model, and over budget; test: a_session_whose_last_round_has_a_cost_not_known_is_kept_warm_as_one_that_called_the_model; a missing time is refused at load.
 - crates/driver/src/warm.rs:coming_back — not a fallback: `_ => {}` handles the other decisions alike and the last started cell is the documented stand-in; lines with no cell line are no lines.
 - crates/driver/src/warm.rs:lines — not a fallback: `filter_map` keeps only the cells that have a line; a cell without one has none.
+- crates/driver/src/attention.rs:began — not a fallback: the `_` arm is the case of a work that stood otherwise at some moment, found from the latest; `first` is the first moment where it never did, and no value is replaced.
+- crates/driver/src/attention.rs:rests_on — not a fallback: the `_` arm is every standing that is not a pause or a stall, whose waits are read from the records.
+- crates/driver/src/attention.rs:stood_since — fixed here: a work with no moment at all stood so since the start of 1970 (`Time::default()`), and now stands so since it was added; test: a_work_with_no_moment_has_stood_so_since_it_was_added.
+- crates/driver/src/cache.rs:miss_of — default is right: a round with no spent record has no compaction to excuse a miss, so the miss stands as it is and is told as one nothing explained, which is the conservative reading and the one the owner sees.
+- crates/driver/src/cache.rs:unexplained — not a fallback: `flatten` over the optional miss of each round: a round with no miss is no unexplained miss.
+- crates/driver/src/lib.rs:held_to_what_it_leaves — default is right: no children limit set is no limit to hold the work to, which is the meaning of the setting being off.
 
 ### engine
 
@@ -1320,6 +1386,8 @@ share a line. A line says the function, a class, and why.
 - crates/store/src/talks.rs:Talks::standing — not a fallback: `filter_map` drops only an item with no messages, which `rows` never gives, since it holds only items that have rows.
 - crates/store/src/talks.rs:Talks::listed — fixed here: a talk whose item the store does not hold is a fault in the listing, where it was skipped; test: a_talk_of_an_item_the_store_does_not_hold_is_a_fault_in_the_listing_and_not_left_out.
 - crates/store/src/talks.rs:Talks::whole — default is right: no item of the number gives none, as the doc says; an item with no message has a talk of none.
+- crates/store/src/mains.rs:detours — not a fallback: `or_default().push` builds the list of the items that depend on one; an item no one depends on is not in the map.
+- crates/store/src/mains.rs:from — default is right: an item that depends on none is an empty list of the items it depends on.
 
 ### work
 

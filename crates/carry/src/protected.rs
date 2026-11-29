@@ -96,14 +96,8 @@ pub(crate) async fn change(
     args.extend(["--raw", "-z", "--no-abbrev", base, head, "--"]);
     args.extend(paths.iter().map(String::as_str));
     let raw = git::git(&place.dir, &args).await?;
-    // `:<mode> <mode> <blob> <blob> <status>` and the path, each ended by a NUL.
-    let mut parts = raw.split('\0');
     let mut files = Vec::new();
-    while let (Some(fields), Some(path)) = (parts.next(), parts.next()) {
-        let fields: Vec<&str> = fields.split_whitespace().collect();
-        let Some(blob) = fields.get(3) else {
-            continue;
-        };
+    for (blob, path) in raw_files(&raw)? {
         let literal = format!(":(literal){path}");
         let mut args: Vec<&str> = vec!["diff"];
         args.extend(SAFE_DIFF);
@@ -116,6 +110,29 @@ pub(crate) async fn change(
         });
     }
     Ok(Change { files })
+}
+
+/// The new blob and the path of each file that `git diff --raw -z` printed: `:<mode> <mode> <blob> <blob> <status>` and
+/// the path, each ended by a NUL. An entry that has no new blob, or a field with no path after it, is an error: the file
+/// it names would be left out of what the owner is asked.
+fn raw_files(raw: &str) -> Result<Vec<(&str, &str)>, String> {
+    let mut parts = raw.split('\0');
+    let mut files = Vec::new();
+    while let Some(fields) = parts.next() {
+        let Some(path) = parts.next() else {
+            // What follows the NUL that ends the last path is nothing.
+            if fields.is_empty() {
+                break;
+            }
+            return Err(format!(
+                "git diff --raw ended in {fields:?}, which has no path after it"
+            ));
+        };
+        let blob = (fields.split_whitespace().nth(3))
+            .ok_or_else(|| format!("git diff --raw gave {fields:?} for {path}, which has no blob"))?;
+        files.push((blob, path));
+    }
+    Ok(files)
 }
 
 /// The work's own change under the protected paths at this commit, against where it left main as `main` holds it.
@@ -322,6 +339,25 @@ pub(crate) mod tests {
     use crate::git::tests::{Repo, commit, marking, run};
 
     const WORK: WorkNumber = WorkNumber(1);
+
+    // What `git diff --raw -z` printed is read whole: an entry with no blob, or a field with no path after it, is an
+    // error, and no file is left out of what the owner is asked. Fails where such an entry is skipped.
+    #[test]
+    fn a_raw_entry_git_gave_with_no_blob_or_no_path_is_an_error_and_not_a_file_left_out() {
+        let whole = ":100644 100644 aaa bbb M\0AGENTS.md\0:100644 000000 ccc 0000 D\0flow/a.toml\0";
+        assert_eq!(
+            raw_files(whole),
+            Ok(vec![("bbb", "AGENTS.md"), ("0000", "flow/a.toml")]),
+            "a deleted file has its new blob, the zeros"
+        );
+        assert_eq!(raw_files(""), Ok(Vec::new()), "no change is no file");
+        let no_blob = ":100644 100644 M\0AGENTS.md\0";
+        let why = raw_files(no_blob).expect_err("an entry with no blob");
+        assert!(why.contains("AGENTS.md") && why.contains("no blob"), "{why}");
+        let no_path = ":100644 100644 aaa bbb M\0AGENTS.md\0:100644 100644 ccc ddd M";
+        let why = raw_files(no_path).expect_err("a field with no path");
+        assert!(why.contains("no path"), "{why}");
+    }
 
     /// The paths the tests' project protects.
     fn paths() -> Vec<String> {
