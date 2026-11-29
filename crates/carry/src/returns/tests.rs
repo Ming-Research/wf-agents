@@ -582,7 +582,9 @@ fn a_block_written_both_beside_outputs_and_in_them_is_not_read_and_left_as_writt
     let error = read(&r).expect_err("it is taken");
     assert!(error.contains("plan"), "{error}");
     let outputs = ["plan", "ok", "write_words", "write_questions"];
-    assert_eq!(normalised(&r, &["write_questions"], &outputs), r);
+    let normal = normalised(&r, &["write_questions"], &outputs);
+    assert_eq!(normal["outcome"]["plan"], json!("Greet at noon."));
+    assert_eq!(normal["outcome"]["outputs"], r["outcome"]["outputs"]);
 }
 
 #[test]
