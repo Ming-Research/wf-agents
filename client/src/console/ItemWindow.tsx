@@ -62,7 +62,7 @@ import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
 import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
 import { mocksShown } from '../mock-data';
-import { Button, Coded, Confirm, Fold, ListRow, NewMark, Switch, TICK, Tabs } from '../parts';
+import { Button, Coded, Confirm, Fold, FoldLine, ListRow, NewMark, Switch, SwitchTaken, TICK, Tabs } from '../parts';
 import {
   type Act,
   type ChangesPage,
@@ -91,6 +91,7 @@ import {
   CANCEL_DOES,
   CANCEL_WHY,
   ENDS_WORDS,
+  FOLD_WORDS,
   MESSAGE_BOX,
   OWN_PAUSE,
   REPLY_READ,
@@ -1303,7 +1304,7 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
   const words = ENDS_WORDS[ends.kind as keyof typeof ENDS_WORDS];
   return (
     <div className="cw-stop-acts">
-      <Button primary title={words.title} disabled={waiting} onClick={() => send(todo)}>
+      <Button title={words.title} disabled={waiting} onClick={() => send(todo)}>
         {words.label}
       </Button>
     </div>
@@ -1572,11 +1573,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
         <Markdown text={p.question} pointers={links} />
       </div>
       {p.skipped !== undefined ? <div className="muted small cw-choice-skipped">{p.skipped}</div> : null}
-      {!open ? (
-        <button type="button" className="cw-choice-turn" onClick={turn}>
-          Show it all
-        </button>
-      ) : null}
+      {!open ? <FoldLine open={false} says={FOLD_WORDS.show} onTurn={turn} /> : null}
       {open &&
         p.options.length > 0 &&
         (p.confirmed === true ? (
@@ -1612,9 +1609,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
       {stopKey !== undefined && p.asks !== undefined ? <SendRefused at={stopKey} /> : null}
       {!foot && <NextStop at={stopKey} />}
       {open ? (
-        <button type="button" className="cw-choice-turn" onClick={turn}>
-          Fold it
-        </button>
+        <FoldLine open says={FOLD_WORDS.fold} onTurn={turn} />
       ) : null}
     </fieldset>
   );
@@ -1676,7 +1671,6 @@ function RulingBox({ ruling, act, links }: {
           {options.length > 0 && (
             <div className="cw-stop-acts">
               <Button
-                primary
                 title={value === null ? WRITE_WORDS.none : WRITE_WORDS.writes(ruling.block, value)}
                 disabled={waiting || value === null}
                 onClick={() => {
@@ -1793,6 +1787,7 @@ function Agents({ work, page, messages, isNew, section, shut, onTurn, pointers, 
       ) : (
         <div className="write-box cw-compose">
           <div className="cw-to switch" role="radiogroup" aria-label="Whom the message goes to">
+            <SwitchTaken value={target?.line} />
             {targets.map((t) => {
               const refused = refusedOn(t);
               const chosen = t.line === target?.line;
@@ -1921,7 +1916,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
       <div className="write-line">
         {/* Only the cell the engine chooses: a name written with `@` is the owner's words, and reaches no one of itself. */}
         <span className="muted small write-readers">Goes to {title(reaches)}</span>
-        <Button primary disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
+        <Button disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
       </div>
@@ -2041,7 +2036,7 @@ function TalkBox({ item, after, say, sent }: {
         onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
       />
       <div className="write-line write-line-end">
-        <Button primary disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
+        <Button disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
       </div>

@@ -41,6 +41,7 @@
   --glow-spread: 4px;
   --glow-strength: 45%;
   --hover-time: 100ms;
+  --slide-time: 180ms;
   /* The beat of a running cell's mark, and how faint it goes at its faintest, wherever it is drawn: the works page's
      marks and the console's cards, whose canvas reads them. */
   --pulse: 750ms;
@@ -287,6 +288,29 @@
   --code-keyword: #b48cff;
   --code-literal: #b6e0ff;
   color-scheme: dark;
+}
+
+/* What can be pressed: the edge of a button in the accent, its ground under the pointer and while it is pressed; a
+   switch's choices under the pointer, and the fill that slides to the one taken, darker where the page is dark. Worked
+   out from the colours above, so that they follow the theme and the accent the owner picks. */
+:root {
+  --button-edge: color-mix(in srgb, var(--accent) 70%, var(--line));
+  --button-hover: color-mix(in srgb, var(--accent) 26%, var(--card));
+  --button-press: color-mix(in srgb, var(--accent) 40%, var(--card));
+  --choice-hover: color-mix(in srgb, var(--accent) 12%, var(--card));
+  --choice-press: color-mix(in srgb, var(--accent) 24%, var(--card));
+  --taken: color-mix(in srgb, var(--accent) 40%, var(--card));
+  --turn-line: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --taken: color-mix(in srgb, var(--accent) 36%, black);
+  }
+}
+
+:root[data-theme='dark'] {
+  --taken: color-mix(in srgb, var(--accent) 36%, black);
 }
 
 /* Tints: a colour at about a tenth over the card, for a fill that says the colour's meaning. Worked out from the
