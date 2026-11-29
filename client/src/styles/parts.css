@@ -797,6 +797,12 @@ textarea:disabled {
   background: var(--new-ground);
 }
 
+/* Where only what changed in a new section is lit, the ground is not under the whole of it but under the blocks that
+   changed (`.cw-md-edit`, in the text's own styles), and the section's body keeps the room its words stand in. */
+.cw-fold-edits > .cw-fold-body {
+  background: none;
+}
+
 /* What marks an area new to the owner after its name: the word New, bold, in the accent's text. */
 .new-mark {
   color: var(--accent-text);

@@ -111,7 +111,7 @@ import {
 } from '../works/words';
 import { Diff } from './diff';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
-import { Markdown, type Pointers } from './markdown';
+import { changedSince, Markdown, type Pointers } from './markdown';
 import {
   firstBody,
   itemOf,
@@ -124,6 +124,7 @@ import {
 import { barOf, barSpans, TimeTrack } from './track';
 import {
   type Body,
+  type BodySection,
   type Choice,
   heldAt,
   type Message,
@@ -786,7 +787,9 @@ function ItemView({
   }, [area, tab, chosenTab, setOwnTab, bodyRead, talkRead, newReplies, newTalk, redrawn, onArea]);
   // The sections the card of the version the work runs on names: as read, or, until the body is read, each with nothing
   // in it yet.
-  const sections = bodyRead ? body.sections : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
+  const sections: BodySection[] = bodyRead
+    ? body.sections
+    : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
   // What a section with nothing in it says.
   const nothingYet = bodyRead ? 'Nothing is written yet' : 'Reading';
   // The questions put to the owner that stand, once the texts that may point to them are read, or could not be; each
@@ -973,6 +976,7 @@ function ItemView({
                     title={s.title}
                     {...folds(s.title, shut.section(s.title))}
                     isNew={sectionIsNew(news, s.title)}
+                    before={s.before}
                     parts={s.parts}
                     empty={nothingYet}
                     pointers={(i) => pointersOf(partKey(s.title, i))}
@@ -984,6 +988,7 @@ function ItemView({
                   title={last?.title}
                   {...(last === undefined ? {} : folds(last.title, shut.section(last.title)))}
                   isNew={last !== undefined && sectionIsNew(news, last.title)}
+                  before={last?.before}
                   parts={asked}
                   keep={rulings.length > 0 || toAnswer.length > 0}
                   empty={last === undefined ? undefined : nothingYet}
@@ -1327,6 +1332,7 @@ function writeDraft(key: string, text: string) {
 function Section({
   title,
   isNew = false,
+  before,
   shut = false,
   onTurn,
   parts,
@@ -1345,6 +1351,9 @@ function Section({
   title?: string;
   /// Whether the engine says it is new to the owner: its fold then stands as new (`Fold`).
   isNew?: boolean;
+  /// The text of the version of it the engine counts as read, where it says there is one: a new section is then lit
+  /// only where its text differs from it (`changedSince`), and whole where it does not differ in every part.
+  before?: string;
   /// Whether its fold is drawn folded at first, and what is told of each press of its head (`Fold`).
   shut?: boolean;
   onTurn?: (open: boolean) => void;
@@ -1370,6 +1379,14 @@ function Section({
   /// The cell a choice belongs to, and the line it is on; none where it belongs to no cell.
   askedBy?: (c: Choice) => { cell: string; line: string | null } | undefined;
 }) {
+  const text = parts.findIndex((p) => p.kind === 'text');
+  const part = parts[text];
+  const written = part?.kind === 'text' ? part.text : undefined;
+  // What changed is worked out once for the texts, not at each draw of the window, which draws often.
+  const lit = useMemo(
+    () => (isNew && before !== undefined && written !== undefined ? changedSince(before, written) : null),
+    [isNew, before, written],
+  );
   if (parts.length === 0 && !keep && empty === undefined) return null;
   const drawn = (
     <>
@@ -1377,7 +1394,7 @@ function Section({
       {parts.map((p, i) => (
         <div key={i} className="cw-part">
           {p.kind === 'text' ? (
-            <Markdown text={p.text} pointers={pointers?.(i)} />
+            <Markdown text={p.text} pointers={pointers?.(i)} lit={i === text ? (lit ?? undefined) : undefined} />
           ) : (
             <ChoiceBox
               p={p}
@@ -1397,7 +1414,7 @@ function Section({
   return title === undefined ? (
     drawn
   ) : (
-    <Fold title={title} isNew={isNew} shut={shut} onTurn={onTurn}>
+    <Fold title={title} isNew={isNew} edits={lit !== null} shut={shut} onTurn={onTurn}>
       {drawn}
     </Fold>
   );
