@@ -1001,6 +1001,7 @@ mod tests {
         run_tests.given = Some(flow::agents::ResultGiven {
             bound: 16,
             cut: "(cut: {given} of {size}, in {file})".to_string(),
+            cut_each: "(cut above, in {file})".to_string(),
         });
         assert_eq!(
             runs(&work, &texts, Some(&run_tests)),

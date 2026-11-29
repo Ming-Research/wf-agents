@@ -125,7 +125,8 @@ new session lacks it.
     said where they were and, after it, where the whole is kept: so that no one version makes a message longer than the
     model takes. A block whose file says it holds test results (`holds_test_results`) is filled with what each test said
     cut as well, to the bytes the words of the tool `run_tests` allow, so that one test does not take the room of the
-    others; its result is given the same way. The records hold every version whole, and each test's output whole.
+    others, and is told, as any version cut, where the records hold the whole; a result of that tool is given the same
+    way, with the file that holds the whole result. The records hold every version whole, and each test's output whole.
 
 18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
 

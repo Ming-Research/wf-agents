@@ -31,10 +31,13 @@ additionalProperties = false
 
 # How much of a result is given, after what each test said is cut as `[result]` says. The engine keeps it whole in its
 # records, and in a file in the temporary directory, and gives a round the first `bound` bytes of it, then `cut`:
-# `{given}` the bytes given, `{size}` the bytes the result is whole, `{file}` the file that holds it whole.
+# `{given}` the bytes given, `{size}` the bytes the result is whole, `{file}` the file that holds it whole. Where what a
+# test said was cut and the result is not cut at `bound`, it is followed by `cut_each` instead, with `{size}` and `{file}`
+# the same.
 [given]
 bound = 20000
 cut = "(The result is cut here: {given} of its {size} bytes are given. The whole result is in the file {file}.)"
+cut_each = "(What some tests said is cut above. The whole result, {size} bytes, is in the file {file}.)"
 
 # What a result says of what a workflow found, whatever the host. A workflow reports each test as JUnit XML, and the
 # engine reads no log to guess a result. `{...}` are filled in a run.

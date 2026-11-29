@@ -266,12 +266,17 @@ pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> B
             let file = file_of(dir, *call).display().to_string();
             let given = match tool.and_then(|t| t.given_bytes) {
                 Some(bytes) if name == QUERY => Querying::cut(result.trim_end(), input, bytes, &file),
-                _ => cut(
-                    &shortened(result, tool),
-                    result.len(),
-                    tool.and_then(|t| t.given.as_ref()),
-                    &file,
-                ),
+                _ => {
+                    let shown = shortened(result, tool);
+                    let each_cut = shown != result.as_str();
+                    cut(
+                        &shown,
+                        result.len(),
+                        each_cut,
+                        tool.and_then(|t| t.given.as_ref()),
+                        &file,
+                    )
+                }
             };
             Some((*call, given))
         })
@@ -293,12 +298,16 @@ fn file_of(dir: &Path, call: CallId) -> PathBuf {
     dir.join(format!("{}.txt", call.0))
 }
 
-/// Whether a message gives this result of the tool cut at its bound.
+/// Whether a message gives this result of the tool cut: at its bound, or, of a tool whose file says what a test said,
+/// with what some test said cut, so that the whole is in a file either way.
 fn is_cut(name: &str, result: &str, tool: Option<&Tool>) -> bool {
     let Some(tool) = tool else { return false };
     match (name == QUERY, tool.given_bytes, &tool.given) {
         (true, Some(bytes), _) => result.trim_end().len() > bytes,
-        (_, _, Some(given)) => shortened(result, Some(tool)).len() > given.bound,
+        (_, _, Some(given)) => {
+            let shown = shortened(result, Some(tool));
+            shown != result || shown.len() > given.bound
+        }
         _ => false,
     }
 }
@@ -368,17 +377,27 @@ pub async fn sweep(root: &Path, now: std::time::SystemTime) {
 /// A result as it is given, `shown` being what a message gives of the `size` bytes the record holds: its end of
 /// whitespace left off, and cut at the most bytes the tool's words allow, at a whole character, with the words that
 /// follow a cut one saying how much was given, how many bytes the record holds, and the `file` that holds it whole; as
-/// it is where they allow it all.
-fn cut(shown: &str, size: usize, given: Option<&ResultGiven>, file: &str) -> String {
+/// it is where they allow it all, except that where `each_cut` says some test's words were cut in `shown`, the words
+/// for that, saying the same of the file, follow it.
+fn cut(shown: &str, size: usize, each_cut: bool, given: Option<&ResultGiven>, file: &str) -> String {
     let Some(given) = given else {
         return shown.trim_end().to_string();
     };
-    given.cut_with(shown, |kept, _| {
+    let text = given.cut_with(shown, |kept, _| {
         fill(
             &given.cut,
             &[("given", kept), ("size", &size.to_string()), ("file", file)],
         )
-    })
+    });
+    // What some test said is cut and the result is not cut at its bound, so no words after it say the file that holds
+    // the whole: these do.
+    match each_cut && shown.len() <= given.bound {
+        true => {
+            let words = fill(&given.cut_each, &[("size", &size.to_string()), ("file", file)]);
+            format!("{text}\n\n{words}")
+        }
+        false => text,
+    }
 }
 
 /// What a result of `answer` says that is the flow's: the words the tools say, and the tools the flow gives its agents.
@@ -668,6 +687,7 @@ pub(crate) mod tests {
         let words = ResultGiven {
             bound: 40,
             cut: "(Cut: {given} of {size} bytes; whole in {file}.)".to_string(),
+            cut_each: "(Each cut: {size} bytes whole in {file}.)".to_string(),
         };
         let long = format!("{}é{}", "a".repeat(39), "b".repeat(60));
         // The 40th byte is inside a character, so the cut is before it.
@@ -698,8 +718,9 @@ pub(crate) mod tests {
 
     // What each test that failed said is given in the bytes the tool's words allow, so that one test does not take the
     // room of the others, and the whole is what the records hold. A result that the cuts bring under the bound of the
-    // result is given with no cut at its bound and no file; a result that is longer still is given cut at it, the words
-    // after it saying how many bytes the whole result has, and the file holds the whole.
+    // result is given with no cut at its bound, but with words saying that what a test said is cut and where the whole
+    // is, a file that holds it; a result that is longer still is given cut at its bound, the words after it saying how
+    // many bytes the whole result has and where it is, and the file holds the whole.
     #[tokio::test]
     async fn a_result_is_given_with_what_each_test_said_cut_and_then_cut_at_its_bound_where_it_is_still_longer() {
         let temp = tempfile::tempdir().unwrap();
@@ -719,22 +740,42 @@ pub(crate) mod tests {
         let work = work_with(&one, "{}");
         let shown = given(&work, &tools, &dir);
         let text = &shown[&CallId(1)];
-        assert_eq!(*text, words.given(&one).trim_end());
+        let file = dir.join("1.txt");
+        let each = format!(
+            "(What some tests said is cut above. The whole result, {} bytes, is in the file {}.)",
+            one.len(),
+            file.display()
+        );
+        assert_eq!(*text, format!("{}\n\n{each}", words.given(&one).trim_end()));
         assert!(
             text.len() < 3 * words.output_bytes && text.contains("c panicked"),
             "{} bytes",
             text.len()
         );
         assert!(!text.contains("The result is cut here"), "{text}");
-        assert!(
-            wholes(&work, &tools, &dir).is_empty(),
-            "nothing is cut at the bound, so no file holds a whole"
+        let held = wholes(&work, &tools, &dir);
+        assert_eq!(held.len(), 1, "what a test said is cut, so a file holds the whole");
+        assert_eq!(held[0].1, one);
+        keep_wholes(&work, &tools, &dir).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            one,
+            "the file the words name holds the whole result"
         );
         assert_eq!(
             work.results[&CallId(1)],
             one,
             "the records hold what each test said whole"
         );
+        // A result in which no test said more than the words allow is given as it is, and has no file.
+        let small = format!(
+            "{}\n{}",
+            failed_saying(&tool, "tests::a", "a panicked"),
+            failed_saying(&tool, "tests::c", "c panicked")
+        );
+        let work = work_with(&small, "{}");
+        assert_eq!(given(&work, &tools, &dir)[&CallId(1)], small.trim_end());
+        assert!(wholes(&work, &tools, &dir).is_empty());
         // Ten such tests still bring the result past its bound: it is cut there, saying the whole it is the part of.
         let many = (0..10)
             .map(|n| failed_saying(&tool, &format!("tests::t{n}"), long.trim_end()))

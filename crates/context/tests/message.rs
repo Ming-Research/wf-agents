@@ -1653,6 +1653,67 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
     );
 }
 
+// A version of a block that holds test results, which the carrier gives with what each test said cut, is told as the
+// version the records hold whole, not as the text given: wherever the bytes given are fewer than the bytes the records
+// hold, a line after the fence says how many are left out and where the whole is, in the words for a place `query`
+// reads or for one it cannot, by the bytes the records hold; and where what is given is cut at the bound too, the bytes
+// left out are those of both. A version no cut touches has no line, as before.
+#[test]
+fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_and_where() {
+    // (the lines the records hold, the lines given): the given text is in the bytes allowed; the records' is readable;
+    // it is not; and the given text is longer than the bound too.
+    for (held, given) in [(600, 50), (900, 50), (1000, 700)] {
+        let mut sim = support::small();
+        let blocks = &mut std::sync::Arc::make_mut(&mut sim.flow).blocks;
+        blocks
+            .get_mut(&BlockId::from("request"))
+            .expect("the flow has the block")
+            .holds_test_results = true;
+        let stored = lines_of(held);
+        sim.writes("request", &stored);
+        let round = sim.round().expect("the plan is entered");
+        let place = sim.version("request");
+        let shorter = lines_of(given);
+        let given_as = BTreeMap::from([((BlockId::from("request"), Seq(place)), shorter.clone())]);
+        let changes = sim.changes(&round);
+        let carried = context::Carried {
+            about: context::sim::FOR,
+            main: None,
+            compared: &sim.compared,
+            changes: &changes,
+            given_as: &given_as,
+            named: &sim.named,
+            results: &BTreeMap::new(),
+        };
+        let entered = context::enter(
+            &sim.flow,
+            &sim.words,
+            &sim.work,
+            round.run,
+            round.number,
+            &carried,
+            false,
+        )
+        .expect("the round is entered");
+        let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
+        assert!(body.len() <= BOUND, "{} bytes", body.len());
+        let (size, shorter) = (stored.trim_end_matches('\n').len(), shorter.trim_end_matches('\n'));
+        let cut_at_bound = shorter.len() > BOUND;
+        let shown = shorter.len() - if cut_at_bound { left_out(body) } else { 0 };
+        assert_eq!(cut_at_bound, given == 700, "the third is cut at the bound too");
+        let left = size - shown;
+        let want = match size <= READABLE {
+            true => format!(
+                "({left} of {size} bytes of `request`, version 1, are left out; the whole is version {place} of the block in the records.)"
+            ),
+            false => format!(
+                "({left} of {size} bytes of `request`, version 1, are left out; the whole is too long to read.)"
+            ),
+        };
+        assert_eq!(after, want, "the records hold {held} lines, {given} are given");
+    }
+}
+
 // A version of one very long line, which has no whole line to leave out, is given as the beginning and the end of that
 // line cut at characters, in the bytes allowed, with no line of it counted as left out, and the line after the fence says
 // the whole is too long to read.

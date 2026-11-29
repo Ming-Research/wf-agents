@@ -31,10 +31,12 @@ gone = "{reference}: the design tree's latest version on the work's branch holds
 # `inside` between them (`{lines}` how many whole lines and `{bytes}` how many bytes were left out), and after it a line
 # of what was left out, in the words of the case: `cut` where the version is no longer than `readable_bytes`, which the
 # tool `query` reads whole (`{place}` the place of the version in the records, `contents.version`), `cut_unread` where
-# it is longer, `cut_given` where what is given is what stands in place of the version's own (`entries` for the design
-# tree; the version of a datum of what the CI found of the tests, with what each test said cut), `cut_change` where it
-# is what changed in a version. `{left}` is the bytes left out, `{size}` the bytes there were, `{block}`, `{number}` as
-# in the headings.
+# it is longer, `cut_given` where what is given is what stands in place of the version's own and the records do not
+# hold it (`entries` for the design tree), `cut_change` where it is what changed in a version. A version of a datum of
+# what the CI found of the tests is given with what each test said cut, and is told as the version is: `cut` or
+# `cut_unread` by the bytes the records hold, saying that much of it is left out, however much of it the bound or the
+# cutting of each test left out. `{left}` is the bytes left out, `{size}` the bytes there were, `{block}`, `{number}`
+# as in the headings.
 [bound]
 content_bytes = 64000
 readable_bytes = 65536

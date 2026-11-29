@@ -1868,6 +1868,9 @@ pub struct ResultGiven {
     /// What follows a result cut: `{given}` the bytes of it given, `{size}` the bytes it is whole, `{file}` the file
     /// that holds it whole.
     pub cut: String,
+    /// What follows a result in which what a test said was cut and which is not cut at its bound: `{size}` the bytes it
+    /// is whole, `{file}` the file that holds it whole.
+    pub cut_each: String,
 }
 
 impl ResultGiven {

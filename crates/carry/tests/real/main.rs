@@ -190,7 +190,7 @@ pub const GREETING_ENTRY: &str = "decision greet-by-name";
 pub const NO_SUCH_ENTRY: &str = "decision greet-with-a-song";
 
 /// The lines the test `tests::big` of [`tests_said`] says.
-pub const BIG_LINES: usize = 600;
+pub const BIG_LINES: usize = 2700;
 
 /// What the CI found of two tests that failed, as a result of `run_tests` says it: `tests::big` said [`BIG_LINES`]
 /// lines, many more bytes than a round is given of one test, and `tests::small` said one.

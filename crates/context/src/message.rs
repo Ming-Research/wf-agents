@@ -167,10 +167,23 @@ pub struct Version {
     /// Its value, where the datum is a choice.
     pub value: Option<String>,
     pub content: String,
-    /// Whether `content` is what the carrier gives in place of the version's own content, which the records do not hold.
-    pub given_in_place: bool,
+    /// What `content` is, against what the records hold of the version.
+    pub standing: Standing,
     /// Who wrote it, as the round is told it.
     pub by: By,
+}
+
+/// What the `content` of a version is, against what the records hold of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Standing {
+    /// The version's own content, as the records hold it.
+    #[default]
+    Own,
+    /// What the carrier gives of the content the records hold, shorter than it: `stored` is the bytes the records hold,
+    /// the lines at its end left out as in `content`.
+    Shortened { stored: usize },
+    /// What the carrier gives in place of the version's own content, which the records do not hold.
+    InPlace,
 }
 
 /// Who wrote a version, as a round is told it (design document `data-and-context`, 29): the line of the cell whose run
@@ -1117,16 +1130,20 @@ impl Build<'_> {
         let bound = &self.words.given.bound;
         let number = version.number.to_string();
         let place = version.place.to_string();
-        // A text in its fence, and beneath it, where something was left out, the line that says so in these words.
-        let apart = |said: &str, cut: &str| match said.trim_end_matches('\n') {
+        // A text in its fence, and beneath it, where something was left out, the line that says so in these words:
+        // what the fence leaves out of the bytes the records hold of it, `stored`, or else of the text itself, which
+        // is shorter where the carrier cut what each test said before the bound did.
+        let apart = |said: &str, cut: &str, stored: Option<usize>| match said.trim_end_matches('\n') {
             "" => String::new(),
             said => {
-                let (kept, left) = flow::system::within_counted(said, bound.content_bytes, &bound.inside);
+                let (kept, out) = flow::system::within_counted(said, bound.content_bytes, &bound.inside);
                 let fence = text::fenced(&kept);
+                let size = stored.unwrap_or(said.len());
+                let left = size.saturating_sub(said.len() - out);
                 if left == 0 {
                     return fence;
                 }
-                let (left, size) = (left.to_string(), said.len().to_string());
+                let (left, size) = (left.to_string(), size.to_string());
                 let slots = [
                     ("left", left.as_str()),
                     ("size", size.as_str()),
@@ -1137,13 +1154,16 @@ impl Build<'_> {
                 format!("{fence}\n\n{}", text::as_written(&text::fill(cut, &slots)))
             }
         };
-        let cut = match (version.given_in_place, version.content.len() <= bound.readable_bytes) {
-            (true, _) => &bound.cut_given,
-            (false, true) => &bound.cut,
-            (false, false) => &bound.cut_unread,
+        // What the records hold of the version, which `query` reads where it is no longer than `readable_bytes`.
+        let (cut, stored) = match version.standing {
+            Standing::InPlace => (&bound.cut_given, None),
+            Standing::Own if version.content.len() <= bound.readable_bytes => (&bound.cut, None),
+            Standing::Own => (&bound.cut_unread, None),
+            Standing::Shortened { stored } if stored <= bound.readable_bytes => (&bound.cut, Some(stored)),
+            Standing::Shortened { stored } => (&bound.cut_unread, Some(stored)),
         };
-        let diff = apart(datum.diff.as_deref().unwrap_or_default(), &bound.cut_change);
-        let content = apart(&version.content, cut);
+        let diff = apart(datum.diff.as_deref().unwrap_or_default(), &bound.cut_change, None);
+        let content = apart(&version.content, cut, stored);
         let last = datum.last.map(|l| l.to_string()).unwrap_or_default();
         let given = &self.words.given;
         let by = match &version.by {

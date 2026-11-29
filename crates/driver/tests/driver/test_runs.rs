@@ -182,6 +182,7 @@ fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
     tool.given = Some(flow::agents::ResultGiven {
         bound: 20,
         cut: "(cut here, the rest is in {file})".to_string(),
+        cut_each: "(some tests are cut above; the whole is in {file})".to_string(),
     });
     h.tests_tool = Some(tool);
     h.restart();
