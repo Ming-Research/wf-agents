@@ -871,5 +871,9 @@ fn the_words_of_what_a_cell_returns_naming_a_setting_with_no_value_are_refused_a
     let lacks = "flow engineer: flow/agents/return/return.toml, [outputs]: names the setting `project.research`, which \
                  has no value";
     let found = faults(&settings(), &beside, &declaration, &flow);
-    assert!(found.of_project.iter().any(|f| f == lacks), "{found:#?}");
+    assert!(
+        found.of_project.iter().any(|f| f == lacks),
+        "{}",
+        test_support::short(&found)
+    );
 }

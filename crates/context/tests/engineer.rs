@@ -1428,7 +1428,11 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
     );
     let e = Seq(sim.version("plan_review"));
     check(&sim, &mut failures, &[a_and_b, a_and_c, d], &[answer, e], d, e);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{}",
+        test_support::cut(&failures.join("\n"), 3_000)
+    );
 }
 
 /// A question the work does not wait for, which recommends its first option.

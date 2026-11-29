@@ -131,7 +131,8 @@ fn asking() -> Compiled {
         acts: ["merge".to_string()].into(),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+    compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 /// The question the engine itself asks in these histories.

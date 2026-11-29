@@ -61,7 +61,8 @@ fn has_all() -> Has {
 
 /// The definition compiled against [`has_all`].
 fn compiled_all(source: &Source) -> Compiled {
-    flow::compile(source, &has_all()).unwrap_or_else(|faults| panic!("the definition should compile: {faults:#?}"))
+    flow::compile(source, &has_all())
+        .unwrap_or_else(|faults| panic!("the definition should compile: {}", test_support::short(&faults)))
 }
 
 /// The twin with the data each cell has its own of, the questions it asks the owner and the owner's words to it, and
