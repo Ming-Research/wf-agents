@@ -223,6 +223,7 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
     hub.github()
         .fast(&head, vec![check("test", Outcome::Queued)], results());
     hub.github().lists_runners(online(), None);
+    hub.github().hold_runners();
     hub.github().runs_go_on();
     let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
     let reply = service::CallReply::new(WORK, CallId(2), to);
@@ -244,12 +245,13 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
     let mut said = Vec::new();
     let watching = async {
         // The first thing the engine says of the run names the runner it waits for: it says it at its first look, before
-        // it asks after the runners, which it does only once the window has passed.
-        until("the engine saying the run", || {
-            said.extend(along(&mut came));
-            !said.is_empty()
+        // it asks after the runners, which it does only once the window has passed. The answer of the runners is held, so
+        // that the engine goes no further than its question: what it has said by then it said before it asked.
+        until("the engine asking after the runners", || {
+            hub.github().runners_asked() >= 1
         })
         .await;
+        said.extend(along(&mut came));
         assert_eq!(
             said.first(),
             Some(&Some(service::Along::Runs {
@@ -258,6 +260,7 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
             })),
             "{said:?}"
         );
+        hub.github().release_runners();
         // Past the time a run may take, and more than a hundred looks at its jobs, with no job under way: it is not cut
         // for its time. The engine looks once more after that time has passed, and has not cut it.
         tokio::time::sleep(Duration::from_millis(1100)).await;

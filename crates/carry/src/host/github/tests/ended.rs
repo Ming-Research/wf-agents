@@ -99,11 +99,10 @@ async fn a_full_run_with_no_result_that_was_read_says_so_in_its_first_line() {
 
 // Each full run is timed from its own asking and cancelled alone: of three full workflows, one ends within the limit and
 // the other two never end, with a limit of one second; the check cancels the two at their limit and not the one that
-// ended, and is over after about one limit, not after two as a wait that began once the first run had ended would take.
+// ended, and cancels the two together, not a limit apart as a wait that began once the first run had ended would.
 // The same run with all three never ending would not tell a check that cancels every run at the limit from one that
 // cancels each that is over it. Reference: the time the project's declaration gives (`ci.full.too_long`) and decision
-// `a-run-is-given-back-only-once-its-jobs-have-ended`. Real time: about one second; a check that waited for
-// the runs in turn would take three.
+// `a-run-is-given-back-only-once-its-jobs-have-ended`. Real time: about one second.
 #[tokio::test]
 async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_not_two() {
     let hub = Hub::new().with(|config| {
@@ -125,7 +124,15 @@ async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_
     let failed = verdict.unwrap().unwrap().failed;
     assert!(failed.is_some(), "runs that went over their limit fail the check");
     assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
-    assert!(began.elapsed() < Duration::from_millis(2000), "{:?}", began.elapsed());
+    // Each run is timed from its own asking: the two over their limit were cancelled together, not a limit apart as they
+    // would be if the second's time began once the first was cancelled. A slow machine moves both cancels together.
+    let cancels = hub.github().cancels_at();
+    assert_eq!(cancels.len(), 2, "{cancels:?}");
+    let apart = cancels[1].1.saturating_duration_since(cancels[0].1);
+    assert!(
+        apart < Duration::from_millis(500),
+        "the two runs were cancelled {apart:?} apart"
+    );
     // Runs are numbered from 1000 in the order they were asked for: ci.yml's is 1000, the other two are 1001 and 1002.
     let mut gone = super::cancelled(&hub);
     gone.sort_unstable();

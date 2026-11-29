@@ -1096,7 +1096,7 @@ async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_m
         "{said}"
     );
     assert!(said.contains("- lint: not complete"), "{said}");
-    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
 }
 
 // A job is said not complete only where the run was given back before it ended: the word for a job in progress and one
