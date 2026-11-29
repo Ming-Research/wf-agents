@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread;
 
 use crate::difference::cut;
@@ -42,6 +42,10 @@ thread_local! {
 /// The one hold on the process's panic hook at a time.
 static HOLD: Mutex<()> = Mutex::new(());
 
+/// The panic hook that was there when the hold was taken, to which every panic outside [`Panics::catch`] goes, and
+/// which is put back when the hold ends.
+static ORIGINAL: RwLock<Option<Box<Hook>>> = RwLock::new(None);
+
 /// What a caught panic said and where it was.
 pub struct Panicked {
     /// The file and line of the panic, as the compiler gave them.
@@ -54,7 +58,6 @@ pub struct Panicked {
 /// [`Panics::catch`] prints nothing, and any other panic goes to the hook that was there. Held by one test at a time,
 /// and put back as it was when dropped.
 pub struct Panics {
-    previous: Arc<Hook>,
     _hold: MutexGuard<'static, ()>,
 }
 
@@ -66,20 +69,19 @@ impl Panics {
 
     /// Puts the hook in place of the one there, while `hold` is held.
     fn install(hold: MutexGuard<'static, ()>) -> Self {
-        let previous: Arc<Hook> = Arc::from(panic::take_hook());
-        let before = Arc::clone(&previous);
-        panic::set_hook(Box::new(move |info| {
+        *ORIGINAL.write().unwrap_or_else(PoisonError::into_inner) = Some(panic::take_hook());
+        panic::set_hook(Box::new(|info| {
             if CATCHING.with(Cell::get) {
                 let place = info.location().map_or_else(
                     || "an unknown place".to_string(),
                     |at| format!("{}:{}", at.file(), at.line()),
                 );
                 PLACE.with(|cell| *cell.borrow_mut() = Some(place));
-            } else {
-                (*before)(info);
+            } else if let Some(original) = ORIGINAL.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
+                original(info);
             }
         }));
-        Self { previous, _hold: hold }
+        Self { _hold: hold }
     }
 
     /// Runs `f` and gives what it returns, or what it panicked with and where, on whichever thread it is called.
@@ -104,11 +106,23 @@ impl Panics {
 
 impl Drop for Panics {
     fn drop(&mut self) {
-        // Setting the hook of a thread that is panicking is itself a panic.
-        if !thread::panicking() {
-            let previous = Arc::clone(&self.previous);
-            panic::set_hook(Box::new(move |info| (*previous)(info)));
+        // Setting the hook is itself a panic on a thread that is panicking, so another thread puts it back.
+        if thread::panicking() {
+            thread::scope(|scope| {
+                scope.spawn(put_the_hook_back);
+            });
+        } else {
+            put_the_hook_back();
         }
+    }
+}
+
+/// Gives the process the hook that was there before the hold.
+fn put_the_hook_back() {
+    let original = ORIGINAL.write().unwrap_or_else(PoisonError::into_inner).take();
+    drop(panic::take_hook());
+    if let Some(original) = original {
+        panic::set_hook(original);
     }
 }
 
@@ -343,9 +357,12 @@ mod tests {
         assert!(said == ["thread 0", "thread 1", "thread 2", "thread 3"]);
     }
 
-    #[test]
-    fn a_panic_outside_catch_goes_to_the_hook_that_was_there_and_the_hook_is_put_back() {
-        let hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    /// The tests that replace the process's hook run one at a time, so that each finds the hook as the last left it.
+    static HOOK_TESTS: Mutex<()> = Mutex::new(());
+
+    /// Puts a hook that writes every panic it gets into the text given in place of the one there, and gives that one
+    /// back. Called while [`HOLD`] is held.
+    fn record_panics() -> (Arc<Mutex<String>>, Box<Hook>) {
         let original = panic::take_hook();
         let seen = Arc::new(Mutex::new(String::new()));
         let sink = Arc::clone(&seen);
@@ -354,6 +371,26 @@ mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push_str(&format!("{info}\n"));
         }));
+        (seen, original)
+    }
+
+    /// A panic of this thread while it is marked as inside `catch`: the hook of a hold would keep it from the hook
+    /// that was there, and so shows whether a hold is in place.
+    fn a_panic_marked_as_caught() {
+        CATCHING.with(|catching| catching.set(true));
+        let _ = panic::catch_unwind(|| panic!("marked as caught"));
+        CATCHING.with(|catching| catching.set(false));
+    }
+
+    fn said(seen: &Mutex<String>) -> String {
+        seen.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    #[test]
+    fn a_panic_outside_catch_goes_to_the_hook_that_was_there_and_the_hook_is_put_back() {
+        let _alone = HOOK_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        let (seen, original) = record_panics();
         let panics = Panics::install(hold);
         thread::scope(|scope| {
             scope
@@ -365,15 +402,37 @@ mod tests {
         });
         let caught = panics.catch(|| panic!("inside the catch")).expect_err("it panicked");
         assert!(caught.message == "inside the catch", "{}", caught.message);
+        a_panic_marked_as_caught();
         drop(panics);
         let hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = panic::catch_unwind(|| panic!("after the hold"));
+        a_panic_marked_as_caught();
         panic::set_hook(original);
         drop(hold);
-        let seen = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let seen = said(&seen);
         assert!(seen.contains("outside the catch"), "{seen}");
         assert!(!seen.contains("inside the catch"), "{seen}");
-        assert!(seen.contains("after the hold"), "{seen}");
+        // Held, the marked panic is kept from the hook; once dropped, it reaches it: exactly once of the two.
+        assert!(seen.matches("marked as caught").count() == 1, "{seen}");
+    }
+
+    #[test]
+    fn the_hook_is_put_back_when_a_hold_ends_by_a_panic() {
+        let _alone = HOOK_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        let (seen, original) = record_panics();
+        drop(hold);
+        let ended = panic::catch_unwind(|| {
+            let _panics = Panics::hold();
+            panic!("while held");
+        });
+        assert!(ended.is_err());
+        let hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        a_panic_marked_as_caught();
+        panic::set_hook(original);
+        drop(hold);
+        let seen = said(&seen);
+        assert!(seen.contains("while held"), "{seen}");
+        assert!(seen.contains("marked as caught"), "{seen}");
     }
 
     #[test]
