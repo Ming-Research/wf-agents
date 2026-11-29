@@ -109,7 +109,13 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
         hindrance: None,
         spent: Spent::default(),
     });
-    assert_eq!(w.round().1, "T1", "the reviews run first, on the head the check read");
+    assert_eq!(
+        w.round().1,
+        "I2",
+        "the look at whether the work merges is first, on the head the check read"
+    );
+    w.looks();
+    assert_eq!(w.round().1, "T1", "the reviews run next, on the head the check read");
     w.reviews_pass();
     assert_eq!(seen(&w), all_saw("c3"));
     let wait = (pending(&w.flow, &w.work).into_iter())

@@ -908,7 +908,7 @@ pub(crate) mod tests {
         else {
             unreachable!()
         };
-        assert!(ask.contains("`flow/cell.toml`: The cell is another."), "{ask}");
+        assert!(ask.contains("- flow/cell.toml. Why: The cell is another.\n"), "{ask}");
         assert!(ask.contains("+title = \"Another cell\""), "{ask}");
         assert!(!ask.contains("AGENTS.md") && !ask.contains("+Rules."), "{ask}");
         assert_eq!(reasons, &said);
