@@ -8,7 +8,6 @@ import type {
   CallRow,
   Cause,
   Failure,
-  Fresh,
   HeldCall,
   Limit,
   Line,
@@ -497,27 +496,46 @@ export const aheadCount = (n: number): string =>
 /// How many replies of the cells the owner has not read, said one way wherever it is said.
 export const unreadCount = (n: number): string => `${n} ${n === 1 ? 'reply' : 'replies'} you have not read`;
 
-/// What the strip over an item's body says the owner has not read of it: that it is new, or how many of its passages
-/// changed, and how many replies are not read; nothing where there is nothing.
-export function freshWords(fresh: Fresh, changes: number, replies: number): string {
-  const item =
-    changes === 1
-      ? '1 passage changed since you last read it'
-      : changes > 1
-        ? `${changes} passages changed since you last read it`
-        : fresh === 'new'
-          ? 'New to you'
-          : fresh === 'changed'
-            ? 'Changed since you last read it'
-            : null;
-  return [item, replies > 0 ? unreadCount(replies) : null].filter((part) => part !== null).join(' · ');
-}
+/// How many areas are new to the owner in an item followed, each section of its card with a new version, each new
+/// reply of a cell and each new message of the architect in the item's talk, said one way wherever it is said: the
+/// strip over the item's body, where the card counts them too.
 
-/// What pointing at the mark of a cell's reply says: whether the owner read it, in the words that say whether the one a
-/// message is for has taken it in.
+/// The word beside the title of an area new to the owner in an item's window: a section of its card, a reply, or a
+/// message of the architect.
+export const NEW_WORD = 'New';
+
+/// What pointing at the mark of a cell's reply, or of a message of the architect in the item's talk, says: whether the
+/// owner read it, in the words that say whether the one a message is for has taken it in.
 export const REPLY_READ = {
-  unread: 'Not read yet: it is read once it has been in view in this window for a moment',
-  read: 'You have read this reply',
+  unread: 'New to you: it stays new until you mark the item as read',
+  read: 'You have read it',
+} as const;
+
+/// The names of the sections of an item's window that are no datum of its card: the talk between the owner and the
+/// architect, and under it what the owner says to the work's cells and their answers, each named for the one the owner
+/// speaks with there.
+export const WINDOW_SECTIONS = { talk: 'Architect', agents: 'Agents' } as const;
+
+/// Whether the page runs on a Mac, whose keyboard has the Command key that others lack.
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+/// The box the owner writes a message in, in either of those sections: what it says while empty, its button, and the
+/// keys that press the button from the box, by the signs a Mac's keys carry, with what they do.
+export const MESSAGE_BOX = {
+  empty: 'Write a message',
+  send: 'Send',
+  key: MAC ? '⌘↩' : 'Ctrl ↩',
+  keyDoes: 'send the message typed in a box of the item window',
+} as const;
+
+/// What the item's talk with the architect says: while it is read, where it could not be, what its box is for, and on
+/// pointing at the mark of the owner's own message, whether the architect has answered it.
+export const TALK_WORDS = {
+  reading: 'Reading the talk',
+  unread: (why: string): string => `The page could not read the talk: ${why}`,
+  box: 'What to say to the architect',
+  answered: 'The architect has answered it',
+  waiting: 'The architect has not answered it yet',
 } as const;
 
 /// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
@@ -594,6 +612,27 @@ export function callsWaited(s: Pick<Summary, 'now' | 'cells'>): CallWaited[] {
         ]
       : [],
   );
+}
+
+/// Whether every call of a tool a work waits for the result of only waits its turn, none of them carried out now: its
+/// run waits for a runner, or its measurement for the turn of its machine, or the host could not take it for now and
+/// the engine asks again later.
+export function callQueued(s: Pick<Summary, 'now'>): boolean {
+  const now = s.now;
+  if (now.kind === 'round') return (now.queuedFor ?? null) !== null;
+  if (now.kind !== 'waits') return false;
+  const calls = now.on.filter(engineToolCall);
+  const waitsTurn = (w: (typeof calls)[number]) =>
+    (w.queuedFor ?? null) !== null || (w.machine ?? null) !== null || (w.held ?? null) !== null;
+  return calls.length > 0 && calls.every(waitsTurn);
+}
+
+/// Whether a work waits its turn, nothing carried out for it now and nothing it waits for the owner's or other items':
+/// it waits for whoever gives it what it waits for, or every call it waits for waits its turn ([`callQueued`]). The
+/// console colours such a work yellow, and the cell it stands at in its strip.
+export function waitsItsTurn(s: Pick<Summary, 'now' | 'cells' | 'waits'>): boolean {
+  const { which } = stateOf(s);
+  return which === 'waiting' || (which === 'calling' && callQueued(s));
 }
 
 /// Whether a wait is for the result of a tool's call the engine carries out.

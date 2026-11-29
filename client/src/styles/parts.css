@@ -349,6 +349,11 @@ button {
   color: var(--on-colour);
 }
 
+/* The keys that press a button, in brackets after its words, as its words are written. */
+.button[data-keys]::after {
+  content: '\00a0(' attr(data-keys) ')';
+}
+
 /* A button that cannot be pressed yet, or whose act is on its way: on the ground, muted, and no hover. */
 .button:disabled {
   border-color: var(--line);
@@ -724,6 +729,20 @@ textarea:disabled {
   margin-bottom: var(--space-12);
 }
 
+/* What a section new to the owner holds, as the engine says: on the ground of what is new, as wide as a message and
+   its words set in as a message's are (`.cw-message`). The section's head stays on the window's own ground, the word
+   New after its name. */
+.cw-fold-new > .cw-fold-body {
+  padding: var(--space-4) var(--space-8);
+  background: var(--new-ground);
+}
+
+/* What marks an area new to the owner after its name: the word New, bold, in the accent's text. */
+.new-mark {
+  color: var(--accent-text);
+  font-weight: var(--weight-strong);
+}
+
 /* The section the owner was brought to, as by a link to a round: in the soft light a stop chosen stands in
    (`.cw-stop-chosen`), in the accent. */
 .cw-fold-chosen {
@@ -1091,9 +1110,9 @@ textarea:disabled {
 
 /* Where a work's time went: one block for each stretch of a model or of the tools, and one for each stretch nothing
    ran in, on a muted ground; the console's item window and a work's usage draw it alike. A stretch nothing ran in
-   takes, in the console's, the colour of what the work waited for: the owner's red, a pause's muted grey, a teal of its
-   own for the project's turn to check and merge, and the light grey of nothing running for the items it depends on as
-   for anything else. */
+   takes, in the console's, the colour of what the work waited for: the owner's red, a pause's muted grey, the yellow
+   of waiting its turn for the project's turn to check and merge and for a slot, and the light grey of nothing running
+   for the items it depends on as for anything else. */
 .us-track {
   position: relative;
   height: var(--space-8);
@@ -1117,12 +1136,12 @@ textarea:disabled {
 }
 
 .us-gap,
-.us-items,
-.us-slot {
+.us-items {
   background: var(--track-gap);
 }
 
-.us-turn {
+.us-turn,
+.us-slot {
   background: var(--track-turn);
 }
 

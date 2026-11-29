@@ -13,6 +13,7 @@ mod observing;
 mod pulling;
 mod starting;
 mod studying;
+mod talking;
 mod waiting;
 
 use std::io::{BufRead, BufReader, Read};

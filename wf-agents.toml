@@ -132,3 +132,16 @@ commands = ["cargo", "rustc", "rustup", "npm", "npx", "node --test", "tsc", "vit
 # (`CLAUDE_*`, `ANTHROPIC_*`) are refused here.
 [environment]
 RUSTUP_AUTO_INSTALL = "0"
+
+# The commands that bring the project's lock files up to date, which the engine runs for an agent that asks for it (`"lock":
+# true` in a request of `run_tests`), each with the files it may change. The agents may not run `cargo` or `npm`, and CI
+# reads both lock files strictly (`--locked`, `npm ci`), so a work that adds a dependency would otherwise wait for the
+# owner. The engine runs each command, in the order written, on a checkout of the work's head, and commits the files named
+# here and no others. Neither command builds anything: they resolve the dependencies and write the lock.
+[[lock]]
+command = "cargo metadata --format-version 1 > /dev/null"
+files = ["Cargo.lock"]
+
+[[lock]]
+command = "cd client && npm install --package-lock-only"
+files = ["client/package-lock.json"]

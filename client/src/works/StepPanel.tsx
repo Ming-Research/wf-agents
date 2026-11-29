@@ -515,10 +515,12 @@ const ACT_WORDS = {
   paused: 'Paused',
   resumed: 'Resumed',
   cancelled: 'Cancelled',
+  mergedOutside: 'Merged outside the engine',
   reopened: 'Reopened',
 } as const;
 
-/// An act on the work: a let-go, a pause, a let-on, a cancel or a reopening of the owner's, or a pause of the engine's.
+/// An act on the work: a let-go, a pause, a let-on, a cancel, an end as merged outside the engine or a reopening of the
+/// owner's, or a pause of the engine's.
 function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
   const what = {
     letGo: step.kind === 'letGo' ? `The owner let ${step.cell} go on past its limit of ways round, and its count started anew` : '',
@@ -529,6 +531,9 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
     resumed: 'The work was let on: its rounds begin again',
     cancelled: `The work's item was cancelled: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${
       step.kind === 'cancelled' && step.why ? sentence(step.why) : ''
+    }`,
+    mergedOutside: `The work's item was ended as merged by a pull request outside the engine: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${
+      step.kind === 'mergedOutside' && step.why ? sentence(step.why) : ''
     }`,
     reopened:
       step.kind === 'reopened'

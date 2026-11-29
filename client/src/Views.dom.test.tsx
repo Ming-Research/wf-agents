@@ -19,6 +19,7 @@ import {
   fixtureTold,
   fixtureDoing,
   fixtureSystem,
+  fixtureTalk,
   fixtureVersion,
   fixtureWork,
 } from './works/fixtures';
@@ -51,6 +52,8 @@ const source: Source = {
   },
   loadSystem: async (n, line, session) => fixtureSystem(n, line, session),
   loadCall: async (n, call) => fixtureCall(n, call),
+  loadTalk: async (item) => fixtureTalk(item),
+  sayInTalk: () => Promise.reject(new Error('not said here')),
   act: async () => null,
   changes: () => () => undefined,
 };
