@@ -5155,7 +5155,7 @@ pub(crate) mod tests {
             cache_written_tokens,
             cached_tokens: 100,
             output_tokens: 3,
-            ..Default::default()
+            ..work::Spent::NOTHING
         };
         let told = |spent: Spent| {
             (
@@ -5204,7 +5204,7 @@ pub(crate) mod tests {
                 cache_written_tokens: None,
                 cached_tokens: 100,
                 output_tokens: 1,
-                ..Default::default()
+                ..work::Spent::NOTHING
             },
             failed: None,
         });

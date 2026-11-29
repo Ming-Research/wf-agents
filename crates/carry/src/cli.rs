@@ -1352,7 +1352,7 @@ mod tests {
             cache_written_tokens: Some(5),
             cached_tokens: 100,
             output_tokens: 20,
-            ..Default::default()
+            ..Spent::NOTHING
         };
         let refused = read(error.as_bytes(), &program()).expect_err("an error is not taken");
         assert_eq!(refused.spent, Some(spent));

@@ -1954,7 +1954,7 @@ mod tests {
                 usd_micros: 20_000,
                 uncached_tokens: 5,
                 cache_written_tokens: Some(2),
-                ..Default::default()
+                ..work::Spent::NOTHING
             },
             failed: None,
         });

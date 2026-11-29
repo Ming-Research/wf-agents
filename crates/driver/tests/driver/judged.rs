@@ -67,7 +67,7 @@ fn ends(h: &mut H, work: WorkNumber, ms: u64, usd: u64, came: Came) -> Vec<Todo>
     h.clock = began + ms - 1000;
     let spent = Spent {
         usd_micros: usd,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     h.on(work, Event::Returned { run, came, spent })
 }

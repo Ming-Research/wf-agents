@@ -563,7 +563,7 @@ impl Driver {
             uncached_tokens: self.clock % 997,
             cached_tokens: 0,
             output_tokens: 1,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     }
 

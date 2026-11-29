@@ -376,7 +376,7 @@ impl S {
                 hindrance: None,
                 spent: Spent {
                     context_tokens: Some(500),
-                    ..Default::default()
+                    ..Spent::NOTHING
                 },
             },
         ];
@@ -480,7 +480,7 @@ impl S {
             context_tokens: Some(context),
             usd_micros: self.usd,
             compactions: self.compactions,
-            ..Default::default()
+            ..Spent::NOTHING
         };
         self.on(Event::Returned { run, came, spent });
     }
@@ -669,7 +669,7 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     let spent = Spent {
         uncached_tokens: 10,
         context_tokens: Some(100),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.on(Event::Failed {
         run: review,
@@ -722,7 +722,7 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
     let spent = Spent {
         uncached_tokens: 10,
         context_tokens: Some(100),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.on(Event::Failed {
         run: review,
@@ -932,7 +932,7 @@ fn a_flagged_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_ag
     let spent = Spent {
         uncached_tokens: 10,
         context_tokens: Some(100),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.on(Event::Failed {
         run: build,
@@ -1445,7 +1445,7 @@ fn a_line_that_waits_has_its_session_pinged_before_the_cache_lets_it_go_as_often
     let read = Spent {
         cached_tokens: 100,
         context_tokens: Some(120),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     assert_eq!(s.kept().pinged.len(), 1);
@@ -1569,7 +1569,7 @@ fn a_session_a_ping_compacted_counts_as_reopened() {
     s.clock = at + 1_000;
     let compacted = Spent {
         compactions: 1,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver
         .happened(Time(s.clock), s.work, pinged(compacted, None))
@@ -1627,7 +1627,7 @@ fn a_wake_goes_through_no_works_sessions_again_while_nothing_changed() {
     s.clock = at + 1_000;
     let read = Spent {
         cached_tokens: 100,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     let asked_then = asked.load(SeqCst);
@@ -2052,7 +2052,7 @@ fn a_round_of_another_line_begins_while_a_session_is_pinged() {
     let read = Spent {
         cached_tokens: 100,
         context_tokens: Some(120),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     assert_eq!(s.round().1, "look");
@@ -2273,7 +2273,7 @@ fn a_ping_that_compacted_the_session_while_the_work_rests_runs_no_cell() {
     s.clock = at + 1_000;
     let compacted = Spent {
         compactions: 1,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver
         .happened(Time(s.clock), s.work, pinged(compacted, None))
@@ -2311,7 +2311,7 @@ fn a_round_due_while_its_lines_ping_is_under_way_begins_after_the_ping_and_what_
     s.clock += 1_000;
     let compacted = Spent {
         compactions: 1,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver
         .happened(Time(s.clock), s.work, pinged(compacted, None))
@@ -2358,7 +2358,7 @@ fn read_the_session() -> Spent {
     Spent {
         cached_tokens: 100,
         context_tokens: Some(120),
-        ..Default::default()
+        ..Spent::NOTHING
     }
 }
 
@@ -2424,7 +2424,7 @@ fn a_ping_that_compacted_its_session_beside_a_round_of_another_line_leaves_that_
     let rounds = s.kept().records.rounds.len();
     let compacted = Spent {
         compactions: 1,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     let todos = s
         .driver

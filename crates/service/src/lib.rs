@@ -1902,7 +1902,7 @@ mod tests {
         let spent = work::Spent {
             usd_micros: 400_000,
             uncached_tokens: 120,
-            ..Default::default()
+            ..Spent::NOTHING
         };
         let forked = |left| Forked {
             answer: None,

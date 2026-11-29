@@ -202,7 +202,7 @@ impl History {
             cache_written_tokens: (self.clock / 1000).is_multiple_of(2).then_some(self.clock % 13),
             cached_tokens: self.clock % 991,
             output_tokens: 1,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     }
 

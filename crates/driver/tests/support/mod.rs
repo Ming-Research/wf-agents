@@ -2176,7 +2176,7 @@ pub fn spent(n: u64) -> Spent {
         uncached_tokens: 11 * n,
         cached_tokens: 13 * n,
         output_tokens: 17 * n,
-        ..Default::default()
+        ..Spent::NOTHING
     }
 }
 

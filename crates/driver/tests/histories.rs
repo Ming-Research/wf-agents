@@ -737,7 +737,7 @@ impl History {
             uncached_tokens: self.step as u64,
             cached_tokens: 0,
             output_tokens: 1,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     }
 
