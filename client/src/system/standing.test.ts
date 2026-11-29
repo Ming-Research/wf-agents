@@ -136,6 +136,20 @@ describe('what the span adds up to', () => {
   });
 });
 
+describe('what a sum of spends says of the cost that is not known', () => {
+  it('counts the rounds whose cost is more than it says, and says none where no round does', () => {
+    const sum = summed([
+      { spent: { ...spent(10), unpriced: 1 } },
+      { spent: null },
+      { spent: { ...spent(5), unpriced: 2 } },
+      { spent: spent(1) },
+    ]);
+    expect(sum.usdMicros).toBe(16);
+    expect(sum.unpriced).toBe(3);
+    expect(summed([{ spent: spent(10) }, { spent: spent(5) }]).unpriced).toBeUndefined();
+  });
+});
+
 describe('the settings the page changes', () => {
   it('are the keys the engine lets the page change, each with its value as the box shows it', () => {
     const keys = changeables(fixtureSettings());

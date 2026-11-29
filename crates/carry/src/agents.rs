@@ -484,7 +484,7 @@ impl Rounds for Agents {
             let dir = git::place(&self.inner.data, &git::tag(&self.inner.installation), round.work).dir;
             let inner = self.inner.clone();
             tokio::spawn(async move {
-                process::stop_left(&group, &dir).await;
+                let left = process::stop_left(&group, &dir).await;
                 let teller = reply.teller();
                 let spent = inner.left_spent(&round, (!here).then_some(&teller)).await;
                 // What the hook gave a try a process that ended left is the round's, as for a round given again; a
@@ -492,7 +492,10 @@ impl Rounds for Agents {
                 if !here {
                     inner.hook_gave(&round, &teller).await;
                 }
-                reply.ended(Came::hands_in(Vec::new()), spent);
+                match left {
+                    Ok(()) => reply.ended(Came::hands_in(Vec::new()), spent),
+                    Err(why) => reply.failed(why, spent),
+                }
             });
         }
     }
@@ -644,7 +647,7 @@ impl Inner {
         // A program a process of the engine that ended left running for the round is stopped before anything that can
         // end the round here, so that a round that now fails, as for a level the settings no longer have, leaves no
         // program running unseen.
-        process::stop_left(&group, &place.dir).await;
+        process::stop_left(&group, &place.dir).await?;
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
         // A round given again after the process of the engine that gave it ended while a try of it ran goes on from
         // that try, where its program said it began, reached the service or printed its result: what the try kept of
@@ -2873,7 +2876,11 @@ async fn last_message_of(base: &Path, program: &dyn Program) -> Result<Option<St
         let at = kept::stream_at(base, n);
         match tokio::fs::read(&at).await {
             Ok(stream) => {
-                if let Some(id) = program.last_message(&stream) {
+                let name = at.file_name().unwrap_or_default().to_string_lossy().to_string();
+                if let Some(id) = program
+                    .last_message(&stream)
+                    .map_err(|why| format!("The round's stream {name}: {why}"))?
+                {
                     return Ok(Some(id));
                 }
             }

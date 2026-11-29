@@ -31,8 +31,7 @@ share a line. A line says the function, a class, and why.
 
 ## What it came to
 
-
-1236 lines: 612 default is right, 510 not a fallback, 67 fixed here, 16 changed here with no test yet, 31 found and not fixed here.
+1236 lines: 616 default is right, 510 not a fallback, 85 fixed here, 14 changed here with no test yet, 11 found and not fixed here.
 
 The last two classes are open work: the sweep found more than one round can fix and prove, and this record keeps what
 it did not. Nothing in the `found, not fixed here` class is said to be right.
@@ -107,7 +106,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/carry/src/changed.rs:base — not a fallback: any exit code of `merge-base --is-ancestor` other than 0 or 1 is returned as an error.
 - crates/carry/src/changed.rs:numstat — default is right: git prints `-` for both counts of a binary file, which is shown as binary with no counts, and `--numstat -z` records always have three fields.
 - crates/carry/src/changed.rs:merged_commit — not a fallback: `map_or` only trims the words around `{head}`, and a commit name that cannot be read back gives none.
-- crates/carry/src/cli.rs:Stream::spent — fixed here: a stream with no call but a line that could not be read now gives not known and not nothing, and `NOTHING` is kept only for a stream every line of which was read; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known.
+- crates/carry/src/cli.rs:Stream::spent — fixed here: a stream with no call but a line that could not be read now gives not known and not nothing, and `NOTHING` is kept only for a stream every line of which was read; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known; and, with calls read and a line that cannot be read, test: a_stream_with_calls_read_and_a_line_that_cannot_be_read_took_what_is_not_all_known.
 - crates/carry/src/cli.rs:Stream::cost — default is right: a call of a model the earlier reports do not price adds nothing to the dollars, and `Stream::unpriced` says its cost is not known.
 - crates/carry/src/cli.rs:Stream::unpriced — default is right: a call whose span has no result before it was not priced by a result, so `false` is the true answer for "told", and the unread or unpriced call is then flagged.
 - crates/carry/src/cli.rs:Stream::what_it_took — fixed here: with no readable result it falls to `Stream::spent`, which now says not known where lines were unreadable; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known.
@@ -128,8 +127,8 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/carry/src/git.rs:merged_as — not a fallback: a head that is not the engine's merge gives none, which is the documented answer, and git's own failures are errors.
 - crates/carry/src/git.rs:conflicts — not a fallback: any exit code of `merge-tree` other than 0 or 1 is returned as an error.
 - crates/carry/src/git.rs:refused — not a fallback: `map_or` only cuts the key off an entry, and only lines of the local and worktree scopes are of the repository's own configuration.
-- crates/carry/src/git/aside.rs:directories — found, not fixed here: a `<worktree>.aside` directory that cannot be read, for any reason but being absent, reads as nothing set aside, so `set_aside_for` and `put_back` say none where files may stand.
-- crates/carry/src/git/aside.rs:files_under — found, not fixed here: a directory under the aside directory that cannot be read lists no files, so the files set aside inside it are not said to stand anywhere.
+- crates/carry/src/git/aside.rs:directories — fixed here: an aside directory that is there and cannot be read is why, and only an absent one is nothing set aside; test: an_aside_directory_that_cannot_be_read_is_why_and_not_nothing_set_aside.
+- crates/carry/src/git/aside.rs:files_under — fixed here: a directory under the aside directory that cannot be read is why and no longer lists no files; test: an_aside_directory_that_cannot_be_read_is_why_and_not_nothing_set_aside.
 - crates/carry/src/git/aside.rs:set_aside — default is right: a failing `remove_dir` of a parent only ends the pruning of directories left empty, as a directory that is not empty does.
 - crates/carry/src/git/aside.rs:relocate — default is right: a failed rename falls to the copy and removal, which returns its own error, and a destination whose metadata cannot be read is not one where something is known to stand.
 - crates/carry/src/git/aside.rs:copy_then_remove — default is right: the cleanup of a partial copy is best effort after the copy's own error, which is returned, and the original is left as it was.
@@ -219,7 +218,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/carry/src/kept.rs:back — default is right: a program that failed and gave no reason is said with the words for no reason given, not shown as a pass.
 - crates/carry/src/kept.rs:doing — not a fallback: the strip of the data directory only shortens the name of a file in a message.
 - crates/carry/src/keychain.rs:Keychain::run — default is right: an output pipe whose reader thread was lost reads as empty, and an empty token is refused by `token` and an empty message is filled with the program's exit status.
-- crates/carry/src/keychain.rs:reader — found, not fixed here: a failed read of the child's pipe is dropped and what was read so far is taken as the whole output, which could cut a token short.
+- crates/carry/src/keychain.rs:reader — fixed here: a pipe that cannot be read to its end is why and no longer the part read taken as the whole; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
 - crates/carry/src/keychain.rs:waited — default is right: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill and wait after the time is up are a best-effort clean-up of a process already given up on.
 - crates/carry/src/keychain.rs:Keychain::token — not a fallback: only a trailing newline is stripped, and an empty or non-text token is refused.
 - crates/carry/src/keychain.rs:Keychain::let_go — not a fallback: only an item that is not there (the NOT_FOUND code) counts as let go and every other end is the error.
@@ -227,18 +226,18 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/carry/src/outside.rs:Check::found — fixed here: a look at the network that panicked was read as a network that does not reach the service and is now said to have failed, with the panic; test: a_look_at_the_network_that_panics_is_said_so_and_not_taken_for_a_network_that_is_down.
 - crates/carry/src/outside.rs:Check::asked — fixed here: a clock that cannot be read no longer makes the reset of a usage limit from time 0: the reset is none and the words say why; test: a_limit_whose_reset_is_a_time_of_day_has_no_reset_where_the_clock_cannot_be_read_and_the_words_say_so.
 - crates/carry/src/process.rs:ended — default is right: a status with no exit code always carries a signal on Unix, so the empty signal text is never reached.
-- crates/carry/src/process.rs:run_with — changed here, no test yet: a group file that cannot be written or a start that cannot be read is said on stderr, where the start was taken as empty, but no test gives it an unwritable file or an unreadable start.
+- crates/carry/src/process.rs:run_with — fixed here: a group that cannot be written down, or whose start `ps` cannot say, stops the program as it begins and fails the run, where it was only said on stderr; test: a_group_that_cannot_be_written_down_is_stopped_as_its_program_begins_and_the_run_fails.
 - crates/carry/src/process.rs:wait — changed here, no test yet: a failed read of the standard error, a failed join of its reader and a failed count of what the program left go into the result, but no test gives `wait` such a failure.
 - crates/carry/src/process.rs:Overseer::let_go — default is right: killing a shell that has already ended is no fault and nothing more is to be done with it.
-- crates/carry/src/process.rs:stop_left — changed here, no test yet: a group file that cannot be read or names no group is said on stderr, where both were taken as nothing to stop, but no test gives it an unreadable or garbled file.
+- crates/carry/src/process.rs:stop_left — fixed here: a group file that cannot be read, or names no group, or a group the system cannot tell is ours, is why and is no longer a group with nothing to stop; test: a_file_of_a_left_group_that_cannot_be_read_or_names_no_group_fails_saying_so.
 - crates/carry/src/process.rs:stop_what_is_left — fixed here: a failed listing of the group's processes is now returned as why and no longer counted as none left, test: a_listing_of_the_processes_that_cannot_be_made_is_why_and_not_a_group_with_none_left (it fails the listing this reads through `members`, not this function itself); the timeouts are `is_err` checks that lead to KILL.
 - crates/carry/src/process.rs:ours — fixed here: a failed listing of the group's processes is now said and the group left, where it was taken as no member working in the directory, test: a_listing_of_the_processes_that_cannot_be_made_is_why_and_not_a_group_with_none_left (it fails the listing this reads through `members`); a directory that cannot be resolved still reads as no match, which only leaves the group alone.
-- crates/carry/src/process.rs:ps — found, not fixed here: a `ps` that cannot be run or that fails reads as no such process, so `ours` takes a live group for not ours and leaves it with nothing said.
+- crates/carry/src/process.rs:ps — fixed here: a `ps` that cannot be run or ends in a way of its own is why and not no such process; test: a_process_that_cannot_be_asked_about_is_why_and_not_a_process_that_is_not_there.
 - crates/carry/src/process.rs:group_of — default is right: an unreadable group only skips the extra guard against signalling the engine's own group, which `ours` backs with the written start time.
 - crates/carry/src/process.rs:listing — fixed here: a program that cannot run, one that fails, and a line that is no process and its group (the `_ =>` arm) are each an error with why, never a group with none in it, test: a_listing_of_the_processes_that_cannot_be_made_is_why_and_not_a_group_with_none_left.
-- crates/carry/src/process.rs:cwd — found, not fixed here: a process whose directory neither `/proc` nor `lsof` gives reads as one that works elsewhere, so `ours` finds no member in the directory and leaves the group.
-- crates/carry/src/process.rs:alive_process — found, not fixed here: a `kill -0` that cannot be run at all reads as the process being gone, the same as one that says there is none.
-- crates/carry/src/process.rs:alive — found, not fixed here: a `kill -0` that cannot be run at all reads as no process of the group left, which ends the wait for the group to stop.
+- crates/carry/src/process.rs:cwd — fixed here: a directory that neither `/proc` nor `lsof` can give is why and not a process that works elsewhere; test: a_process_that_cannot_be_asked_about_is_why_and_not_a_process_that_is_not_there.
+- crates/carry/src/process.rs:alive_process — fixed here: a `kill -0` that cannot be run is why and not a process that is gone; test: a_process_that_cannot_be_asked_about_is_why_and_not_a_process_that_is_not_there.
+- crates/carry/src/process.rs:alive — fixed here: a `kill -0` that cannot be run is why and not a group with nothing left; test: a_process_that_cannot_be_asked_about_is_why_and_not_a_process_that_is_not_there.
 - crates/carry/src/process.rs:signal — default is right: a signal to a group that has ended is documented as no fault, and the callers' `alive` checks and the KILL that follows show whether it ended.
 - crates/carry/src/process.rs:output_given — default is right: a program that ends before reading its input closes the pipe, which is its own to do, and the elapsed timeout is turned into the Timeout error that says so.
 - crates/carry/src/programs.rs:path — not a fallback: a poisoned lock of the table of found paths is recovered, as the table is only ever whole inserted entries.
@@ -322,16 +321,16 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/claude/src/read.rs:reported — fixed here: missing input or output counts in a result's usage now set `uncounted`; test: a_usage_that_gives_no_count_of_tokens_is_said_not_to_be_counted (a result with no `num_turns` still reads as 0 turns, which only the page shows).
 - crates/claude/src/read.rs:Read::line — fixed here: a line that is no text or no JSON is now counted in `unreadable` (the carrier prices the round as not known) instead of being passed over; test: a_line_that_is_no_text_or_no_json_is_counted_as_unreadable (the `Said::Own` prompt counts still read a missing count as 0, but each call's cost is flagged by `started`).
 - crates/claude/src/read.rs:Read::refusal — default is right: a result that cannot be read gives no refusal (`None`), and the unreadable result is told elsewhere, by `returned` and `Reported::unreadable`.
-- crates/claude/src/read.rs:Read::used — found, not fixed here: a `tool_use` with no `id` or `name` is said with an empty id and name, and a second one with no id is dropped as already said.
+- crates/claude/src/read.rs:Read::used — default is right: the live feed of what the agent did is shown and read by nothing else: a tool use with no id or name is shown without them, and a line nobody can read is counted by the reader (`unreadable`), which prices the round not known.
 - crates/claude/src/read.rs:Read::called — fixed here: a usage with no input or output count now flags the call `unread` (priced as not known), and the empty model of a call that names none has no learned price so it is priced as not known too; test: a_usage_that_gives_no_count_of_tokens_is_said_not_to_be_counted
 - crates/claude/src/read.rs:Read::started — fixed here: a start whose usage has no count now flags the call `unread`, and an unnamed model stays empty and unpriced; test: a_usage_that_gives_no_count_of_tokens_is_said_not_to_be_counted
 - crates/claude/src/read.rs:last_attempt — default is right: where the command line's refusal text is none, the words that quote it are left empty, which is a legal part of the sentence.
 - crates/claude/src/read.rs:Attempts::event — default is right: a block with no id is keyed by an empty id that only pairs the attempt with a refusal text, and `_ => false` says an event is no part of an input.
 - crates/claude/src/read.rs:refusals — default is right: a refused tool result of no known shape gives an empty text, which `last_attempt` leaves out of the words, so nothing false is said.
-- crates/claude/src/read.rs:last_message — found, not fixed here: a line that is no JSON is skipped, so where the last message line is torn the message before it is given as the last, and a fork begins there.
+- crates/claude/src/read.rs:last_message — fixed here: a line after the last message that cannot be read is why, where the message before it was given as the last and a fork began there; test: a_line_after_the_last_message_that_cannot_be_read_is_why_and_not_the_message_before_it.
 - crates/claude/src/shown.rs:ending — fixed here: a line that is no JSON is now `Ending::Unreadable`, no longer `Other` (a stream that has no result yet); test: a_line_that_is_no_json_is_unreadable_and_a_line_of_the_programs_is_not
 - crates/claude/src/shown.rs:shown — not a fallback: the `.ok()` only compares the result text with the structured return, and a text that is no JSON is simply not the same, so it is kept.
-- crates/claude/src/shown.rs:done — found, not fixed here: a line that is no JSON says no action done, and a `tool_use` with no name is shown with an empty name.
+- crates/claude/src/shown.rs:done — default is right: the live feed of what the agent did is shown and read by nothing else: a line nobody can read is counted by the reader (`unreadable`), which prices the round not known, and a tool use with no name is shown without one.
 - crates/claude/src/start.rs:words_of — default is right: a hook that printed nothing or no JSON gives no words (`None`), which the doc says for a hook that gives none.
 - crates/claude/src/start.rs:arguments — default is right: the program names no session for itself (`Naming::Engine`), so the engine always gives the id and `None` is only for a program that names its own.
 - crates/claude/src/start.rs:refusing — not a fallback: the settings string was made by `arguments` as JSON just before (both its callers pass `arguments`' output straight in), so the parse cannot fail and the `{}` is never used.
@@ -375,7 +374,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/service/src/levels.rs:Levels::of_round — default is right: an item with no level runs at the default as the doc says, and a count too big for the type saturates and is capped by the highest level a round may run at.
 - crates/service/src/lib.rs:Service::open — default is right: tokens of removed accounts that could not be let go of are said on stderr and stay listed as removed, to be tried again at the next removal and the next open.
 - crates/service/src/lib.rs:Service::take — default is right: `_ => None` finds a line only for a ping event, and every `let _ = ...send(..)` is a reply whose asker went away, a notice nobody listens to, or a message to a loop that has ended.
-- crates/service/src/lib.rs:Service::set_wake — changed here, no test yet: a panic of the look at the acts' host is said as a failure of the look and no longer dropped, but no test makes `host.reached()` panic.
+- crates/service/src/lib.rs:Service::set_wake — fixed here: a look at the acts' host that panics found it not reached, where it was no look and left the last look standing; test: a_look_at_the_acts_host_that_panics_found_it_not_reached.
 - crates/service/src/lib.rs:Service::until — default is right: a clock that cannot be read takes the time to have come, as the doc says, and the next thing the loop takes reads the clock with `?` and stops on its fault.
 - crates/service/src/lib.rs:Service::act — not a fallback: `receiver(..).ok()` only fills `reached`, and where it is an error the `Said` event that follows is refused by the engine with the `NoOneSpokenTo` reason.
 - crates/service/src/lib.rs:Service::hand — not a fallback: `_ => {}` covers the effects that no ping holds back or tracks, which are done beside it.
@@ -461,7 +460,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - client/src/console/fixtures.ts:fixtureSource — not a fallback: each `catch` turns an exception of the made-up source into a rejected promise that the page draws as a refusal.
 - client/src/console/index.tsx:keptOrder — default is right: the order of the list of projects is the browser's own saved choice, and none saved or an unreadable one means the default order (documented "or none").
 - client/src/console/index.tsx:ConsolePage — default is right: `seen`, `news` are optional wire fields documented as none when absent, a ref not mounted has width 0 for layout, an item outside the tree order has no stops, and no items yet means no counts.
-- client/src/console/index.tsx:ConsolePage — found, not fixed here: a rejected read of the installation's project names is taken as none, so a project with no item yet is left out of the list and nobody is told.
+- client/src/console/index.tsx:ConsolePage — fixed here: a failed read of the installation's projects is said in the console's own `console-message` look, with why and that the list holds only the projects of the items; test (browser): the console page, when the installation's projects cannot be read > says so, and that the list holds only the projects of the items.
 - client/src/console/index.tsx:ConsolePage — not a fallback: a scene that cannot be drawn is said in its place (`setUndrawn`), a failed read of the items is drawn (`items.failed`), and a failed read of the work is kept as `failed` and drawn.
 - client/src/console/items.ts:withReads — default is right: `seen` and `news` are optional wire fields, and absent means no place seen and no news.
 - client/src/console/items.ts:shownTree — default is right: `from`, `bar`, `sentBack`, `level`, `raise`, `cellLevel`, `held` are optional wire fields documented as none or 0 when absent, `fresh`/`areasNew` come from the engine's `news` (none where no news), and the `?? []` are lists being built.
@@ -582,10 +581,10 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - client/src/system/standing.ts:mergeAverages — not a fallback: `m.from ?? m.at` sits in a list filtered to those with a `from`, and the average is none where none has one.
 - client/src/system/standing.ts:reasonOf — not a fallback: a reason that names no block or name is counted by its key alone.
 - client/src/system/standing.ts:sentBackByItem — not a fallback: `?? []` and `?? 0` start the counts of a map being filled, and the rounds still under way are counted in `underWay`.
-- client/src/system/standing.ts:summed — found, not fixed here: a round with no spend yet is added as nothing to the total the tiles show, and only the per-item rows say that some rounds are still under way.
+- client/src/system/standing.ts:summed — fixed here: the sum carries how many of what it sums cost more than it says (`unpriced`) and the Cost, keep-warm and Gone wrong tiles say `and more not known` by `costWords`, where the sum had dropped it; tests: what a sum of spends says of the cost that is not known > counts the rounds whose cost is more than it says, and says none where no round does, and what a cost says where some of it is not known > says $0.42 where all of it is known and says more is not known where some of it is not.
 - client/src/system/waited.ts:endedWords — not a fallback: a stop that has not ended has no median or longest, and says nothing of them rather than a number.
-- client/src/system/waited.ts:waitedBy — found, not fixed here: a cause the engine gave no figures for is taken as no stops and no time, though the engine lists every cause, so only a short answer would show as none.
-- client/src/system/waited.ts:weekCells — found, not fixed here: a week whose list of waits lacks a cause is shown as none for it, and a week with no waits at all is a blank cell and not said as not given.
+- client/src/system/waited.ts:waitedBy — default is right: the engine leaves out a cause with no stops and the figures of it are none, as its test says (puts each cause in its place and gives one the engine left out as none, not as nothing said).
+- client/src/system/waited.ts:weekCells — default is right: a week's figures are an array of one number for each cause that the engine fills for every cause, a cause with no waits being 0, and a week with no waits at all is left blank on purpose, as its test says.
 - client/src/testing.ts:outlineOf — default is right: a test and fixture builder, where a block with no `writes` has none.
 - client/src/testing.ts:cell — default is right: a test and fixture builder that fills a cell's kind, kinds and `do` as the compiler does, so the short fixtures stay short.
 - client/src/testing.ts:flowOf — default is right: a test and fixture builder that fills a block's optional fields and given kinds as the compiler does.
@@ -680,7 +679,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/web/src/items_cache.rs:lock — default is right: each entry is whole once it is in, so a poisoned lock is taken over.
 - crates/web/src/items_cache.rs:check — not a fallback: a work that cannot be shown is carried as `Now::Broken` on its item (the eprintln only adds to that), and the entry just made is always there.
 - crates/web/src/items_cache.rs:look — not a fallback: a look that returns nothing becomes the failed look "nothing came of the look".
-- crates/web/src/items_cache.rs:ended — found, not fixed here: a look that fails, or an item that cannot be written out, is only printed to the engine's standard error, and the item is given with no lines of what git says.
+- crates/web/src/items_cache.rs:ended — found, not fixed here: a failed look at git, or an item that cannot be written out, is only printed on the engine's standard error and the item is given with no lines of what git says; saying it on the page needs a field in the item and a place in the item window, which is a change of what the owner sees.
 - crates/web/src/items_cache.rs:read — default is right: a cursor that is not this engine's gives everything, and the answer says so with `full`.
 - crates/web/src/items_cache.rs:quoted — not a fallback: a string cannot fail to be written as JSON, so the default text is never taken.
 - crates/web/src/lib.rs:dirs — found, not fixed here: a flow directory with no final name gives the flow the empty name; only tests call this helper, and the engine's own flows come in through `Offered::dir` with a name.
@@ -744,7 +743,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/web/src/view.rs:of — not a fallback: in `Flow::of` a cell with no line is in no line, and each line an agent cell names exists in a compiled flow (`NoSuchLine` refuses otherwise), so the empty file, system and rules are never taken.
 - crates/web/src/view.rs:of — not a fallback: `Test::of` finds the file of a test the flow declares, and each test a cell uses is declared with its file.
 - crates/web/src/works.rs:all — not a fallback: `Speaking::all` gives both the cell and the refusal of a receiver, and each of the two is given only where it is.
-- crates/web/src/works.rs:all — found, not fixed here: in `QuestionPage::all` a question version with no question kept for it is given with no ask, no options and no withdrawal instead of being refused.
+- crates/web/src/works.rs:all — found, not fixed here: in `QuestionPage::all` a question version with no question kept is given with no ask and no options; refusing it makes the work's page Broken, and the existing page tests build questions in the records with none kept, so it needs its own fixture and a look at old works first.
 - crates/web/src/works.rs:of — not a fallback: `Item::of` gives a work whose summary cannot be worked out as `Now::Broken` with the reason.
 - crates/web/src/works.rs:of — not a fallback: `Summary::of` gives the optional fields as none where there is none (no round, no pull, no call), and the unfinished state is `Now`.
 - crates/web/src/works.rs:asked — not a fallback: only a work the engine merged with no pull request has what its merge wrote looked up.
@@ -769,7 +768,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/web/src/works.rs:chars — not a fallback: a version with no content is refused as `Broken`.
 - crates/web/src/works.rs:cell_of — not a fallback: a run that never started is refused as `Broken`.
 - crates/web/src/works.rs:outside — not a fallback: a run that never finished or wrote no block is refused as `Broken`.
-- crates/web/src/works.rs:held_call — found, not fixed here: a call the records hold whose wait call is not among the work's calls is taken as not held.
+- crates/web/src/works.rs:held_call — fixed here: a call held whose wait is not among the work's calls is a record that cannot be read (`Broken`), where it was taken as not held; test: a_call_held_is_said_with_its_wait_until_the_wait_has_its_result.
 - crates/web/src/works.rs:wait_obstacle — default is right: the obstacle is given only where the round the wait follows was kept from running for now, and none otherwise.
 - crates/web/src/works.rs:in_detail — default is right: a round or call with no judgment of its history is unjudged, and the line of a cell is none where its version puts it on none.
 - crates/web/src/works.rs:runs — default is right: an ended round that took nothing is refused as `Broken`, and a round under way has no spend, context or compactions yet while the run's spend sums the ended rounds.
@@ -780,11 +779,11 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/wf-agents/src/carried.rs:names — not a fallback: `filter_map` over `strip_suffix` keeps the paths that are a flow's file in a directory of its own, and those that are not are no flow.
 - crates/wf-agents/src/main.rs:main — not a fallback: every `eprintln!` of a refused command or an unreadable file is followed by `ExitCode::FAILURE`, `println!` prints results, and the `_` arms of resume and pause only reach `--all` because clap makes the work and `--all` exclusive with one required.
 - crates/wf-agents/src/main.rs:main — default is right: an omitted `--settings` is documented as `install.toml` in the data directory, neither `--down` nor `--up` asks for both ways, and `write` with only `--value` has empty content because the command is documented to write a value alone.
-- crates/wf-agents/src/main.rs:has — found, not fixed here: files beside the flows that cannot be read are taken as no reserved part names, so `flow check` prints that the flow compiles with that check skipped.
+- crates/wf-agents/src/main.rs:has — fixed here: files beside the flows that are there and cannot be read fail `flow check` saying so, where the check passed with the parts of the system prompt unchecked, and where there is no `agents` directory the check is made without them; test: a_definition_beside_what_cannot_be_read_does_not_pass_unchecked.
 - crates/wf-agents/src/main.rs:check — not a fallback: an unreadable flow is printed with `eprintln!` and returns `ExitCode::FAILURE`, faults are printed one per line, and `println!` only reports a flow that compiled.
 - crates/wf-agents/src/main.rs:listed_as — default is right: the name is only a list label (documented as the directory's name where the flow does not compile), and the page shows the unreadable or faulty definition itself when it is opened.
 - crates/wf-agents/src/main.rs:page — not a fallback: each `eprintln!` (flows offered twice, runtime, bind and server failures) is followed by `ExitCode::FAILURE`, and `println!` prints the address of the page.
-- crates/wf-agents/src/main.rs:page — found, not fixed here: a failed `local_addr()` is taken as the address asked for, so with port 0 a page address that cannot be reached is printed with nothing said.
+- crates/wf-agents/src/main.rs:page — changed here, no test yet: a failed `local_addr()` of a bound listener now fails the command with why, where it printed the address asked for; no test: the system call cannot be made to fail in a test.
 - crates/wf-agents/src/repair.rs:run — not a fallback: each failure is printed on standard error and the command exits with failure, and what is said on success is printed.
 - crates/wf-agents/src/running.rs:run — not a fallback: every `eprintln!` (directory, flows, store, levels, carriers, talks, engine and server ended) is followed by `ExitCode::FAILURE` or states why the engine stopped, and the `let Some(..) else` arms say why or follow a `read` that has said what is wrong.
 - crates/wf-agents/src/running.rs:run — default is right: a script has no settings so `Wait::default()` is what the settings take where the table is left out (as its comment says), and where no flow has a block of main there is no block to take the head, so `None => head` says it as it is.
@@ -837,7 +836,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/wf-agents/src/talk.rs:heed — default is right: an optional project is left out of the turn line, the `_ => String::new()` arms leave out " at CELL" for states that have no cell, and `_ => "none of which is going on"` is the plural wording.
 - crates/wf-agents/src/talk.rs:observations_said — default is right: `from.unwrap_or_default()` is only reached when a `from` was given (with none every observation is kept), and an observation with no project or reporter is said as "no project" in words.
 - crates/wf-agents/src/talk.rs:first_line — default is right: an empty text has no first line, and the empty line is what it says.
-- crates/wf-agents/src/talk.rs:clock — found, not fixed here: a system clock set before 1970 is taken as time 0 and one past what a u64 holds as `u64::MAX`, so every `ago` of the report is worked out from it, where the engine's `SystemClock` refuses such a clock.
+- crates/wf-agents/src/talk.rs:clock — fixed here: a system clock set before 1970, or past what a count of milliseconds holds, stops the command saying so, where every `ago` was worked out from time 0; test: the_clock_is_read_as_milliseconds_since_1970_and_one_set_before_it_stops_the_command.
 - crates/wf-agents/src/talk.rs:failure — not a fallback: `_ => None` is for rounds that came back asking for calls or handing in blocks, which did not fail.
 - crates/wf-agents/src/talk.rs:run_or_none — default is right: a missing run is said as "none" in words.
 - crates/wf-agents/src/talk.rs:reason_clause — default is right: a pause that gave no reason, or a blank one, adds no clause, and the line says what the pause is.
@@ -870,7 +869,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/context/src/message.rs:defined — default is right: `text` gives none only where a run has nothing to send of the part, which the doc says, and the page shows that part empty.
 - crates/context/src/message.rs:message — default is right: a datum the situation has no entry for is taken as lacked, which sends it whole, the safe side.
 - crates/context/src/message.rs:kept — not a fallback: a part with nothing to send is not kept, which is the documented none.
-- crates/context/src/message.rs:Build::text — found, not fixed here: a `taken` part whose `each` words are missing from `message.toml` tells each block handed in as an empty item, and nothing checks the file for it.
+- crates/context/src/message.rs:Build::text — fixed here: a `taken` part with no `each` words is refused when the files beside the flows are read, where each block was told as an empty item; test: a_part_that_tells_each_item_and_gives_no_words_for_one_is_refused.
 - crates/context/src/message.rs:Build::named — not a fallback: a setting with no value leaves the text as it is, and `system::check` says it and the engine refuses to start.
 - crates/context/src/message.rs:Build::own — default is right: a cell with no task (an engine cell) has an empty task, and a part with no `text` in the file has no own words.
 - crates/context/src/message.rs:Build::held — default is right: a part with no `held` words has nothing sent in its place, which the file format allows.
@@ -882,7 +881,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/context/src/message.rs:Build::results — not a fallback: a call with no result is told with the `none` words of `results.toml` ("It has no result."), so it is said.
 - crates/context/src/message.rs:Build::sent_back — not a fallback: `is_some_and` picks the ending words, and the page form without a run has places left open.
 - crates/context/src/message.rs:Build::fault — not a fallback: a block with no values has none to list, a version's number is always set in a run for a version written over, and the empty number is the page's open form.
-- crates/context/src/message.rs:Build::watched — found, not fixed here: a `new` part whose `each` words are missing from `message.toml` tells each datum new to the cell as an empty line, and nothing checks the file for it.
+- crates/context/src/message.rs:Build::watched — fixed here: a `new` part with no `each` words is refused when the files beside the flows are read, where each datum was told as an empty line; test: a_part_that_tells_each_item_and_gives_no_words_for_one_is_refused.
 - crates/context/src/message.rs:Build::datum — default is right: a block with no values has no choice words, and a kind's `whole` or `unread` words are optional.
 - crates/context/src/message.rs:Build::filled_by — default is right: a datum with no diff, no last version or no value fills those places empty, which is what they are for such a version.
 - crates/context/src/message.rs:Build::versions — default is right: a text with no `{each_version}` place or one version only is given as it is.

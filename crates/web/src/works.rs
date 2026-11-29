@@ -3073,7 +3073,7 @@ impl Now {
                     .map(|waited| {
                         Ok(match waited {
                             WaitedOf::Call { call, on } => {
-                                let held = held_call(work, *call);
+                                let held = held_call(work, *call)?;
                                 let said = (along.iter())
                                     .find(|(under, _)| *under == Under::Call(*call))
                                     .map(|(_, said)| *said);
@@ -3907,20 +3907,28 @@ fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Wai
 
 /// The call as held, where the host could not carry it out for now and the engine's wait for asking again is not over:
 /// the wait it was last held until, how many times it was held in a row, and why.
-fn held_call(work: &Work, call: CallId) -> Option<HeldCall> {
+fn held_call(work: &Work, call: CallId) -> Result<Option<HeldCall>, Broken> {
     let records = &work.records;
     if !records.is_held(call) {
-        return None;
+        return Ok(None);
     }
-    let held = records.held.iter().rev().find(|held| held.call == call)?;
-    let Some(CallOf::Wait { until, .. }) = work.calls.get(&held.wait) else {
-        return None;
+    let Some(held) = records.held.iter().rev().find(|held| held.call == call) else {
+        return Err(Broken(format!(
+            "the call {} is held, and no hold of it is kept",
+            call.0
+        )));
     };
-    Some(HeldCall {
+    let Some(CallOf::Wait { until, .. }) = work.calls.get(&held.wait) else {
+        return Err(Broken(format!(
+            "the call {} is held until the wait {}, which the work does not keep as a wait",
+            call.0, held.wait.0
+        )));
+    };
+    Ok(Some(HeldCall {
         until: until.0,
         failed: u32::try_from(records.holds(call)).unwrap_or(u32::MAX),
         obstacle: Obstacle::of(held.obstacle),
-    })
+    }))
 }
 
 /// What kept the host from running the act's round that the engine's wait is for, where the round the wait follows was
@@ -4400,7 +4408,7 @@ pub(crate) mod tests {
                 failed: 1,
             },
         );
-        assert_eq!(held_call(&work, CallId(2)), None, "never held");
+        assert_eq!(held_call(&work, CallId(2)), Ok(None), "never held");
         work.records.held = vec![Held {
             call: CallId(2),
             wait: CallId(3),
@@ -4409,17 +4417,26 @@ pub(crate) mod tests {
         }];
         assert_eq!(
             held_call(&work, CallId(2)),
-            Some(HeldCall {
+            Ok(Some(HeldCall {
                 until: 9_000,
                 failed: 1,
                 obstacle: Obstacle::Fault,
-            })
+            }))
         );
         work.records.done.push(Done {
             call: CallId(3),
             at: Seq(5),
         });
-        assert_eq!(held_call(&work, CallId(2)), None, "its wait has its result");
+        assert_eq!(held_call(&work, CallId(2)), Ok(None), "its wait has its result");
+        // A hold whose wait the work does not keep is a record that cannot be read, which is not a call that is not held.
+        work.records.done.pop();
+        work.calls.remove(&CallId(3));
+        let broken = held_call(&work, CallId(2)).expect_err("the wait of the hold is not kept");
+        assert!(
+            broken.0.contains("which the work does not keep as a wait"),
+            "{}",
+            broken.0
+        );
     }
 
     /// A call recorded as a question for a person, which the engine no longer makes, is read as it was recorded.

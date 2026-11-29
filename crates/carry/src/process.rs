@@ -125,27 +125,40 @@ async fn run_with(
             return Err(format!("{program} was stopped as it began: {why}"));
         }
     };
-    if let (Some(file), Some(group)) = (group_file, group) {
-        // A group not written down is not stopped after a stop of the engine (see [`stop_left`]): it is said, as it
-        // leaves what the program starts running where nothing counts or stops it.
-        match started(group).await {
-            Some(started) => {
-                if let Err(why) = tokio::fs::write(file, format!("{group}\n{started}\n")).await {
-                    eprintln!(
-                        "{program}'s group {group} is not written down, so a stop of the engine leaves it: {why}"
-                    );
-                }
-            }
-            None => eprintln!(
-                "{program}'s group {group} is not written down, as its start could not be read: a stop of the engine leaves it"
-            ),
+    if let (Some(file), Some(group)) = (group_file, group)
+        && let Err(why) = written_down(file, group).await
+    {
+        // A group not written down is not stopped after a stop of the engine (see [`stop_left`]), and nothing counts or
+        // stops what the program starts: so it is not run on.
+        signal(group, "KILL").await;
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        if let Some(overseer) = overseer {
+            overseer.let_go().await;
         }
+        return Err(format!(
+            "{program} was stopped as it began, as its group {group} could not be written down, which a stop of the engine would leave it running by: {why}"
+        ));
     }
     let ran = wait(child, stdin, group, overseer, &program, stop, halt, lines).await;
     if let Some(file) = group_file {
         let _ = tokio::fs::remove_file(file).await;
     }
     ran
+}
+
+/// Writes the group and the time its first process started into the file, which [`stop_left`] reads; or why it cannot be
+/// written.
+async fn written_down(file: &Path, group: u32) -> Result<(), String> {
+    let Some(started) = started(group).await? else {
+        return Err(format!("`ps` knows no process {group}, so its start cannot be read"));
+    };
+    if let Some(dir) = file.parent() {
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    (tokio::fs::write(file, format!("{group}\n{started}\n")).await).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// Waits for the child to end, writing its input and reading its output, each line of it given to `lines` where
@@ -313,39 +326,49 @@ impl Overseer {
 /// signalled, only where its first process is alive and started when the file says, or where it is gone and a process
 /// left in the group works in `dir`, the round's worktree: what a program started, a build or its tests, outlives it in
 /// its group. Otherwise the number now names another group, after a restart of the machine or numbers that came
-/// round again, and nothing is signalled; nor is the engine's own group ever.
-pub(crate) async fn stop_left(file: &Path, dir: &Path) {
+/// round again, and nothing is signalled; nor is the engine's own group ever. Why, where the file cannot be read, or
+/// the system cannot tell whether the group is ours or whether it is gone: what the file names is then left running,
+/// and the file stays but where it names no group at all, which no look would mend.
+pub(crate) async fn stop_left(file: &Path, dir: &Path) -> Result<(), String> {
     let text = match tokio::fs::read_to_string(file).await {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => {
-            eprintln!(
+            return Err(format!(
                 "{} could not be read, so what it names is left running: {e}",
                 file.display()
-            );
-            return;
+            ));
         }
     };
     let mut lines = text.lines();
     let group = lines.next().and_then(|line| line.trim().parse::<u32>().ok());
     let written = lines.next().unwrap_or_default().trim().to_string();
-    if group.is_none() {
-        eprintln!("{} names no process group, so nothing is stopped by it", file.display());
-    }
-    if let Some(group) = group
-        && ours(group, &written, dir).await
-    {
+    let Some(group) = group else {
+        let _ = tokio::fs::remove_file(file).await;
+        return Err(format!(
+            "{} named no process group, so it stopped nothing, and it is taken away",
+            file.display()
+        ));
+    };
+    if ours(group, &written, dir).await? {
         signal(group, "TERM").await;
         let gone = async {
-            while alive(group).await {
+            while alive(group).await? {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
+            Ok::<(), String>(())
         };
-        if tokio::time::timeout(STOP_WAIT, gone).await.is_err() {
-            signal(group, "KILL").await;
+        match tokio::time::timeout(STOP_WAIT, gone).await {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => {
+                signal(group, "KILL").await;
+                return Err(why);
+            }
+            Err(_) => signal(group, "KILL").await,
         }
     }
     let _ = tokio::fs::remove_file(file).await;
+    Ok(())
 }
 
 /// Stops what is left running in the group of a program that has ended and been reaped: TERM, then KILL once
@@ -356,69 +379,97 @@ async fn stop_what_is_left(group: u32) -> Result<usize, String> {
     if counted == Ok(0) {
         return Ok(0);
     }
-    if counted.is_err() && !alive(group).await {
+    if counted.is_err() && !alive(group).await? {
         return counted;
     }
     signal(group, "TERM").await;
     let gone = async {
-        while alive(group).await {
+        while alive(group).await? {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        Ok::<(), String>(())
     };
-    if tokio::time::timeout(STOP_WAIT, gone).await.is_err() {
-        signal(group, "KILL").await;
+    match tokio::time::timeout(STOP_WAIT, gone).await {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => {
+            signal(group, "KILL").await;
+            return Err(why);
+        }
+        Err(_) => signal(group, "KILL").await,
     }
     counted
 }
 
-/// Whether the group is the one a round of ours started: see [`stop_left`].
-async fn ours(group: u32, written: &str, dir: &Path) -> bool {
-    if group == 0 || Some(group) == group_of(std::process::id()).await {
-        return false;
+/// Whether the group is the one a round of ours started: see [`stop_left`]; or why the system cannot tell.
+async fn ours(group: u32, written: &str, dir: &Path) -> Result<bool, String> {
+    if group == 0 || Some(group) == group_of(std::process::id()).await? {
+        return Ok(false);
     }
-    if alive_process(group).await {
-        return !written.is_empty() && started(group).await.as_deref() == Some(written);
+    if alive_process(group).await? {
+        return Ok(!written.is_empty() && started(group).await?.as_deref() == Some(written));
     }
-    let dir = std::fs::canonicalize(dir).ok();
-    let members = match members(group).await {
-        Ok(members) => members,
-        Err(why) => {
-            eprintln!("whether the process group {group} is one of ours could not be told, so it is left: {why}");
-            return false;
+    let dir = match std::fs::canonicalize(dir) {
+        Ok(dir) => Some(dir),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(format!(
+                "{} cannot be looked at, so whether the process group {group} is one of ours is not known: {e}",
+                dir.display()
+            ));
         }
     };
+    let members = members(group).await.map_err(|why| {
+        format!("whether the process group {group} is one of ours could not be told, so it is left: {why}")
+    })?;
     for member in members {
-        if let (Some(cwd), Some(dir)) = (cwd(member).await, &dir)
+        if let (Some(cwd), Some(dir)) = (cwd(member).await?, &dir)
             && std::fs::canonicalize(&cwd).ok().as_ref() == Some(dir)
         {
-            return true;
+            return Ok(true);
         }
     }
-    false
+    Ok(false)
 }
 
-/// What `ps` prints of a process, or none where it has no such process.
-async fn ps(args: &[&str]) -> Option<String> {
-    let shown = Command::new("ps")
+/// What `ps` prints of a process, or none where it has no such process; why where `ps` cannot be run or fails.
+async fn ps(args: &[&str]) -> Result<Option<String>, String> {
+    ps_of("ps", args).await
+}
+
+/// What this program, which prints as `ps` does, prints of a process: none where it has no such process, which `ps`
+/// says by ending with 1 and printing nothing; why where it cannot be run or ends otherwise than so.
+async fn ps_of(program: &str, args: &[&str]) -> Result<Option<String>, String> {
+    let shown = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .await
-        .ok()?;
+        .map_err(|e| format!("{program} could not be run: {e}"))?;
     let text = String::from_utf8_lossy(&shown.stdout).trim().to_string();
-    (shown.status.success() && !text.is_empty()).then_some(text)
+    match (shown.status.success(), text.is_empty()) {
+        (true, false) => Ok(Some(text)),
+        (true, true) => Ok(None),
+        (false, true) if shown.status.code() == Some(1) => Ok(None),
+        (false, _) => Err(format!("{program} failed: {}", shown.status)),
+    }
 }
 
-/// When the process started, as `ps -o lstart=` prints it.
-async fn started(process: u32) -> Option<String> {
+/// When the process started, as `ps -o lstart=` prints it; none where it has no such process.
+async fn started(process: u32) -> Result<Option<String>, String> {
     let started = ps(&["-o", "lstart=", "-p", &process.to_string()]).await?;
-    Some(started.split_whitespace().collect::<Vec<_>>().join(" "))
+    Ok(started.map(|started| started.split_whitespace().collect::<Vec<_>>().join(" ")))
 }
 
-/// The process group of the process.
-async fn group_of(process: u32) -> Option<u32> {
-    ps(&["-o", "pgid=", "-p", &process.to_string()]).await?.parse().ok()
+/// The process group of the process; none where it has no such process.
+async fn group_of(process: u32) -> Result<Option<u32>, String> {
+    match ps(&["-o", "pgid=", "-p", &process.to_string()]).await? {
+        None => Ok(None),
+        Some(group) => group
+            .parse()
+            .map(Some)
+            .map_err(|_| format!("`ps` said a group of the process {process} that is no number: {group}")),
+    }
 }
 
 /// The processes of the group, or why the system's `ps` could not list the processes, which is not that none is left.
@@ -458,47 +509,58 @@ async fn listing(program: &str, group: u32) -> Result<Vec<u32>, String> {
     Ok(members)
 }
 
-/// The directory the process works in: from `/proc` where the system has it, from `lsof` where it does not; none
-/// where neither can be read.
-async fn cwd(process: u32) -> Option<std::path::PathBuf> {
-    if let Ok(dir) = tokio::fs::read_link(format!("/proc/{process}/cwd")).await {
-        return Some(dir);
+/// The directory the process works in: from `/proc` where the system has it, from `lsof` where it does not; none where
+/// the process is gone, or `lsof` names no directory for it; why where neither can be read.
+async fn cwd(process: u32) -> Result<Option<std::path::PathBuf>, String> {
+    cwd_by(process, std::path::Path::new("/proc"), "lsof").await
+}
+
+/// [`cwd`], reading the directory of the system's process files from `proc` and running this program, which prints as
+/// `lsof` does, where there is none.
+async fn cwd_by(process: u32, proc: &Path, lsof: &str) -> Result<Option<std::path::PathBuf>, String> {
+    if proc.is_dir() {
+        let link = proc.join(process.to_string()).join("cwd");
+        return match tokio::fs::read_link(&link).await {
+            Ok(dir) => Ok(Some(dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{} cannot be read: {e}", link.display())),
+        };
     }
-    let listed = Command::new("lsof")
+    let listed = Command::new(lsof)
         .args(["-a", "-d", "cwd", "-p", &process.to_string(), "-Fn"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .await
-        .ok()?;
+        .map_err(|e| format!("{lsof} could not be run: {e}"))?;
     let text = String::from_utf8_lossy(&listed.stdout);
-    text.lines()
+    Ok(text
+        .lines()
         .find_map(|line| line.strip_prefix('n'))
-        .map(std::path::PathBuf::from)
+        .map(std::path::PathBuf::from))
 }
 
-/// Whether the process is alive.
-async fn alive_process(process: u32) -> bool {
-    let status = Command::new("kill")
-        .args(["-0", &process.to_string()])
+/// Whether this program, run with these arguments as `kill -0` is, succeeds; why where it cannot be run.
+async fn signalled(program: &str, args: &[&str]) -> Result<bool, String> {
+    let status = Command::new(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .await;
-    status.is_ok_and(|status| status.success())
+        .await
+        .map_err(|e| format!("{program} could not be run: {e}"))?;
+    Ok(status.success())
 }
 
-/// Whether any process of the group is left.
-async fn alive(group: u32) -> bool {
-    let status = Command::new("kill")
-        .args(["-0", "--", &format!("-{group}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
-    status.is_ok_and(|status| status.success())
+/// Whether the process is alive; why where `kill` cannot be run, which is not that it is gone.
+async fn alive_process(process: u32) -> Result<bool, String> {
+    signalled("kill", &["-0", &process.to_string()]).await
+}
+
+/// Whether any process of the group is left; why where `kill` cannot be run.
+async fn alive(group: u32) -> Result<bool, String> {
+    signalled("kill", &["-0", "--", &format!("-{group}")]).await
 }
 
 /// Sends the signal to the process group, with the system's `kill`. A group that has ended already is no fault.
@@ -616,6 +678,27 @@ pub(crate) fn tail(output: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The tests ask about processes of the machine they run on, where `ps` and `kill` run: a failure to run them stops the
+    // test, as it would be no answer.
+    async fn ps(args: &[&str]) -> Option<String> {
+        super::ps(args).await.expect("ps runs")
+    }
+
+    async fn started(process: u32) -> Option<String> {
+        super::started(process).await.expect("ps runs")
+    }
+
+    async fn alive_process(process: u32) -> bool {
+        super::alive_process(process).await.expect("kill runs")
+    }
+
+    async fn alive(group: u32) -> bool {
+        super::alive(group).await.expect("kill runs")
+    }
+
+    /// A process number no process has: above what a system gives, and below what a signed number holds.
+    const NO_SUCH: u32 = 2_000_000_000;
 
     /// The variable that has the test binary, run again, play a process of the engine running a program, its group
     /// named in the directory the variable gives.
@@ -1075,7 +1158,7 @@ mod tests {
         let file = dir.path().join("left.pgid");
         std::fs::write(&file, format!("{leader}\nMon Jan  1 00:00:00 2001\n")).unwrap();
         assert!(alive(leader).await, "the child is alive in the group");
-        stop_left(&file, dir.path()).await;
+        stop_left(&file, dir.path()).await.expect("the left group is stopped");
         assert!(!file.exists());
         let began = std::time::Instant::now();
         while alive(leader).await {
@@ -1103,6 +1186,114 @@ mod tests {
         assert!(echoing.contains("no process and its group"), "{echoing}");
     }
 
+    // What `ps`, `kill` and `lsof` cannot say is why, and is not that there is no such process: a program that cannot be
+    // run and one that ends in a way of its own are each a failure, while `ps` ending with 1 and printing nothing is its
+    // way of saying there is no such process. Fails where a failure to ask is read as a process that is not there.
+    #[tokio::test]
+    async fn a_process_that_cannot_be_asked_about_is_why_and_not_a_process_that_is_not_there() {
+        let not_there = ps_of("/nonexistent/ps", &["-p", "1"])
+            .await
+            .expect_err("no such program");
+        assert!(not_there.contains("could not be run"), "{not_there}");
+        let other = ps_of("sh", &["-c", "exit 2"])
+            .await
+            .expect_err("a program that ends with 2");
+        assert!(other.contains("failed"), "{other}");
+        assert_eq!(
+            ps_of("sh", &["-c", "exit 1"]).await,
+            Ok(None),
+            "ps's own word for no such process"
+        );
+        assert_eq!(ps_of("echo", &["a  b"]).await, Ok(Some("a b".to_string())));
+        assert_eq!(super::group_of(NO_SUCH).await, Ok(None), "no process has that number");
+        assert!(super::started(std::process::id()).await.expect("ps runs").is_some());
+        let no_kill = signalled("/nonexistent/kill", &["-0", "1"])
+            .await
+            .expect_err("no such program");
+        assert!(no_kill.contains("could not be run"), "{no_kill}");
+        assert_eq!(signalled("true", &[]).await, Ok(true));
+        assert_eq!(signalled("false", &[]).await, Ok(false));
+        assert_eq!(super::alive_process(std::process::id()).await, Ok(true));
+        assert_eq!(super::alive_process(NO_SUCH).await, Ok(false));
+        let dir = tempfile::tempdir().unwrap();
+        let none = dir.path().join("no-proc");
+        let no_lsof = cwd_by(1, &none, "/nonexistent/lsof")
+            .await
+            .expect_err("no /proc and no lsof");
+        assert!(no_lsof.contains("could not be run"), "{no_lsof}");
+        assert_eq!(
+            cwd_by(1, dir.path(), "/nonexistent/lsof").await,
+            Ok(None),
+            "no such process in /proc"
+        );
+        std::fs::create_dir_all(dir.path().join("7")).unwrap();
+        std::os::unix::fs::symlink("/somewhere", dir.path().join("7").join("cwd")).unwrap();
+        assert_eq!(
+            cwd_by(7, dir.path(), "/nonexistent/lsof").await,
+            Ok(Some(std::path::PathBuf::from("/somewhere")))
+        );
+        let own = super::cwd(std::process::id()).await.expect("the directory is read");
+        assert_eq!(
+            own.map(|own| std::fs::canonicalize(own).unwrap()),
+            Some(std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap())
+        );
+    }
+
+    // A group file the engine cannot write is a group nothing would stop after a stop of the engine: the program is stopped
+    // as it begins and the run fails saying so, where it was only said on the engine's standard error.
+    #[tokio::test]
+    async fn a_group_that_cannot_be_written_down_is_stopped_as_its_program_begins_and_the_run_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("pid");
+        let under_a_file = dir.path().join("a-file");
+        std::fs::write(&under_a_file, b"").unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("echo $$ > '{}'; exec sleep 30", pid.display())]);
+        let why = run(
+            command,
+            None,
+            Some(&under_a_file.join("group.pgid")),
+            &mut Stop::never(),
+        )
+        .await
+        .expect_err("the run fails");
+        assert!(why.contains("could not be written down"), "{why}");
+        let began = std::time::Instant::now();
+        if let Ok(text) = std::fs::read_to_string(&pid) {
+            let pid: u32 = text.trim().parse().expect("the program's number");
+            while runs(pid).await {
+                assert!(
+                    began.elapsed() < Duration::from_secs(10),
+                    "the program was left running"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+
+    // A file that names the group is read or it is why: one that cannot be read leaves what it names running and says so,
+    // and one that names no group is taken away and says that nothing was stopped by it.
+    #[tokio::test]
+    async fn a_file_of_a_left_group_that_cannot_be_read_or_names_no_group_fails_saying_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let unreadable = dir.path().join("unreadable.pgid");
+        std::fs::create_dir(&unreadable).unwrap();
+        let why = stop_left(&unreadable, dir.path())
+            .await
+            .expect_err("a directory is no file to read");
+        assert!(
+            why.contains("could not be read, so what it names is left running"),
+            "{why}"
+        );
+        assert!(unreadable.exists(), "the file is left where it cannot be read");
+        let garbled = dir.path().join("garbled.pgid");
+        std::fs::write(&garbled, "not a number\n").unwrap();
+        let why = stop_left(&garbled, dir.path()).await.expect_err("it names no group");
+        assert!(why.contains("named no process group"), "{why}");
+        assert!(!garbled.exists(), "a file no look would mend is taken away");
+        assert_eq!(stop_left(&dir.path().join("none.pgid"), dir.path()).await, Ok(()));
+    }
+
     #[tokio::test]
     async fn a_file_naming_a_group_that_is_not_ours_is_taken_away_and_nothing_signalled() {
         let dir = tempfile::tempdir().unwrap();
@@ -1114,14 +1305,16 @@ mod tests {
         let file = dir.path().join("stale.pgid");
         // Its number, with a start time it does not have: the number came round to another group.
         std::fs::write(&file, format!("{group}\nMon Jan  1 00:00:00 2001\n")).unwrap();
-        stop_left(&file, dir.path()).await;
+        stop_left(&file, dir.path())
+            .await
+            .expect("a group that is not ours is let be");
         assert!(!file.exists(), "the stale file is taken away");
         assert!(alive(group).await, "the other group was let be");
         // Nor is the engine's own group signalled, whatever the file says.
         let own = group_of(std::process::id());
         let started = started(std::process::id()).await.unwrap_or_default();
         std::fs::write(&file, format!("{own}\n{started}\n")).unwrap();
-        stop_left(&file, dir.path()).await;
+        stop_left(&file, dir.path()).await.expect("our own group is let be");
         assert!(alive(own).await);
         other.kill().unwrap();
         other.wait().unwrap();

@@ -653,13 +653,29 @@ fn without_quote(said: &str) -> String {
 
 /// The last message of a round in its session, as the round's stream names it: the id of the last message the program
 /// said it wrote to the session, of the session's own agent or given to it; a subagent's, which is not of the session's
-/// own thread, is passed over, as [`Read`] passes it over. None where the stream names none.
-pub fn last_message(stream: &[u8]) -> Option<String> {
-    (String::from_utf8_lossy(stream).lines())
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| (v["type"] == "assistant" || v["type"] == "user") && v["parent_tool_use_id"].is_null())
-        .filter_map(|v| v["uuid"].as_str().map(str::to_string))
-        .next_back()
+/// own thread, is passed over, as [`Read`] passes it over. None where the stream names none; why, where a line after
+/// the last that names one cannot be read, which may have named a later message, so that a fork begun at the one before
+/// it would hold less of the session than it is taken to.
+pub fn last_message(stream: &[u8]) -> Result<Option<String>, String> {
+    let mut last = None;
+    let mut unreadable = 0;
+    for line in String::from_utf8_lossy(stream).lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            unreadable += 1;
+            continue;
+        };
+        let own = (value["type"] == "assistant" || value["type"] == "user") && value["parent_tool_use_id"].is_null();
+        if let (true, Some(uuid)) = (own, value["uuid"].as_str()) {
+            last = Some(uuid.to_string());
+            unreadable = 0;
+        }
+    }
+    match unreadable {
+        0 => Ok(last),
+        n => Err(format!(
+            "{n} lines after its last message cannot be read, so its last message is not known"
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -771,10 +787,10 @@ mod tests {
         // The real stream's last message of its own is the result of the tool that took the return; a subagent's message
         // after it is not the session's own.
         let taken = Some("ebcbcfba-6b99-4d90-b5d8-667683894910");
-        assert_eq!(last_message(STREAM.as_bytes()).as_deref(), taken);
+        assert_eq!(last_message(STREAM.as_bytes()).unwrap().as_deref(), taken);
         let sub = json!({ "type": "assistant", "uuid": "sub-1", "parent_tool_use_id": "toolu_9", "message": {} });
         let with_sub = format!("{}\n{sub}\n", STREAM.trim_end());
-        assert_eq!(last_message(with_sub.as_bytes()).as_deref(), taken);
+        assert_eq!(last_message(with_sub.as_bytes()).unwrap().as_deref(), taken);
         let stream = [
             r#"{"type":"system","subtype":"init","uuid":"s-1"}"#,
             r#"{"type":"assistant","uuid":"a-1"}"#,
@@ -784,8 +800,24 @@ mod tests {
             r#"{"type":"result","subtype":"success","uuid":"r-1"}"#,
         ]
         .join("\n");
-        assert_eq!(last_message(stream.as_bytes()).as_deref(), Some("u-1"));
-        assert_eq!(last_message(br#"{"type":"result","uuid":"r-1"}"#), None);
+        assert_eq!(last_message(stream.as_bytes()).unwrap().as_deref(), Some("u-1"));
+        assert_eq!(last_message(br#"{"type":"result","uuid":"r-1"}"#), Ok(None));
+    }
+
+    // A line after the last message that cannot be read may name a later one: the last message is then not known, and a
+    // fork is not begun at the one before. A line before the last message that cannot be read hides nothing after it.
+    // Fails where the torn line is passed over.
+    #[test]
+    fn a_line_after_the_last_message_that_cannot_be_read_is_why_and_not_the_message_before_it() {
+        let torn_after = [
+            r#"{"type":"user","uuid":"u-1"}"#,
+            r#"{"type":"assistant","uuid":"a-2","mess"#,
+        ]
+        .join("\n");
+        let why = last_message(torn_after.as_bytes()).expect_err("the last line may name a later message");
+        assert!(why.contains("1 lines after its last message cannot be read"), "{why}");
+        let torn_before = [r#"{"type":"user","uu"#, r#"{"type":"assistant","uuid":"a-2"}"#].join("\n");
+        assert_eq!(last_message(torn_before.as_bytes()), Ok(Some("a-2".to_string())));
     }
 
     #[test]

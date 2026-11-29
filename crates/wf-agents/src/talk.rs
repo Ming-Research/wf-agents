@@ -2741,10 +2741,18 @@ fn duration(ms: u64) -> String {
     }
 }
 
-/// The time now, in milliseconds since the start of 1970, to say how long ago what is given happened.
+/// The time now, in milliseconds since the start of 1970, to say how long ago what is given happened. A clock set before
+/// 1970, or past what a count of milliseconds holds, stops the command saying so: every "ago" of a report is worked out
+/// from it, and one worked out from time 0 would be wrong without a word.
 fn clock() -> u64 {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+    millis(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+}
+
+/// The milliseconds of a time since the start of 1970, as [`clock`] reads them; the command stops where there is no such
+/// time.
+fn millis(since: Result<std::time::Duration, std::time::SystemTimeError>) -> u64 {
+    let since = since.expect("the system clock is set before 1970, so no report of how long ago is made");
+    u64::try_from(since.as_millis()).expect("the system clock is past what a count of milliseconds holds")
 }
 
 /// Why the run's last round failed, where it did: nothing came back of it.
@@ -3712,6 +3720,20 @@ mod tests {
     use web::works::{FirstItem, Item, ItemHistory, Summary};
 
     use super::*;
+
+    // The clock is read as the milliseconds since 1970, and a clock set before 1970 stops the command saying so, where it
+    // was read as time 0. Fails where the failed reading is taken as 0.
+    #[test]
+    fn the_clock_is_read_as_milliseconds_since_1970_and_one_set_before_it_stops_the_command() {
+        assert_eq!(millis(Ok(std::time::Duration::from_millis(1_234))), 1_234);
+        let before = std::time::UNIX_EPOCH
+            .duration_since(std::time::UNIX_EPOCH + std::time::Duration::from_secs(5))
+            .expect_err("a time before 1970");
+        let stopped = std::panic::catch_unwind(|| millis(Err(before)));
+        let said = stopped.expect_err("the command stops");
+        let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(said.contains("set before 1970"), "{said}");
+    }
 
     // What rounds took is said with the part of it that is not known, never as if what is known were all of it.
     #[test]

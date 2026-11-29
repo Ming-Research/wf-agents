@@ -91,8 +91,8 @@ impl program::Program for StandIn {
         Box::new(Read::default())
     }
 
-    fn last_message(&self, _: &[u8]) -> Option<String> {
-        None
+    fn last_message(&self, _: &[u8]) -> Result<Option<String>, String> {
+        Ok(None)
     }
 
     fn ending(&self, line: &[u8]) -> Ending {

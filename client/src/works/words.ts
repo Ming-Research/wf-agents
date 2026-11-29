@@ -166,8 +166,12 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /// What was taken, in one line: `$0.42 · 14k tokens`, or `$0.42 and more not known · 14k tokens` where some of the
 /// cost is not known; how long it took is said where it began.
 export function spentWords(spent: Spent): string {
-  const cost = spent.unpriced ? `${dollars(spent.usdMicros)} and more not known` : dollars(spent.usdMicros);
-  return [cost, `${tokens(allTokens(spent))} tokens`].join(' · ');
+  return [costWords(spent), `${tokens(allTokens(spent))} tokens`].join(' · ');
+}
+
+/// What was spent, in dollars, `$0.42`, or `$0.42 and more not known` where some of the cost is not known.
+export function costWords(spent: Pick<Spent, 'usdMicros' | 'unpriced'>): string {
+  return spent.unpriced ? `${dollars(spent.usdMicros)} and more not known` : dollars(spent.usdMicros);
 }
 
 /// The tokens apart, for a panel: `12k in, 3k written to the cache, 8.1k from the cache, 2.1k out`; with, where the

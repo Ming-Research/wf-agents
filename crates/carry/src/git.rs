@@ -662,7 +662,16 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
         }
         let had = set_aside_for(dir, main);
         let left = aside::put_back(dir, main);
-        return Err(failed_with(why, had.len(), &left));
+        return Err(match (had, left) {
+            (Ok(had), Ok(left)) => failed_with(why, had.len(), &left),
+            (had, left) => {
+                let unread: Vec<String> = [had.err(), left.err()].into_iter().flatten().collect();
+                format!(
+                    "{why}\nWhat the engine set aside for the merge could not be read, so whether it is back where it was is not known: {}",
+                    unread.join("; ")
+                )
+            }
+        });
     }
     git(dir, &["rev-parse", "HEAD"]).await
 }

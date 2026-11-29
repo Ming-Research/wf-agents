@@ -7,6 +7,7 @@ import {
   callsWaited,
   causeWords,
   clock,
+  costWords,
   dollars,
   duration,
   givenAgain,
@@ -594,5 +595,14 @@ describe('what the owner has not read of an item, in words', () => {
   it('counts the replies not read in one way, in the singular for one', () => {
     expect(unreadCount(1)).toBe('1 reply you have not read');
     expect(unreadCount(3)).toBe('3 replies you have not read');
+  });
+});
+
+describe('what a cost says where some of it is not known', () => {
+  it('says $0.42 where all of it is known and says more is not known where some of it is not', () => {
+    expect(costWords({ usdMicros: 420_000 })).toBe('$0.42');
+    expect(costWords({ usdMicros: 420_000, unpriced: 0 })).toBe('$0.42');
+    expect(costWords({ usdMicros: 420_000, unpriced: 2 })).toBe('$0.42 and more not known');
+    expect(costWords({ usdMicros: 0, unpriced: 1 })).toBe('$0.00 and more not known');
   });
 });

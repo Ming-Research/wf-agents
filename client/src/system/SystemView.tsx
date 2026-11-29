@@ -20,6 +20,7 @@ import { waitingCount } from '../works/waiting';
 import {
   allTokens,
   clock,
+  costWords,
   dollars,
   duration,
   failureWords,
@@ -659,7 +660,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
   return (
     <PanelPart label="Spent">
       <Tiles>
-        <Tile value={dollars(s.spent.usdMicros)} label="Cost" />
+        <Tile value={costWords(s.spent)} label="Cost" />
         <Tile value={s.spent.rounds} label="Rounds" />
         <Tile value={duration(s.spent.workingMs)} label="Under way" title="How long the rounds were under way" />
         <Tile value={tokens(allTokens(s.spent))} label="Tokens" more={tokensWords(s.spent)} />
@@ -670,7 +671,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
         />
         {s.pinged && s.pinged.rounds > 0 && (
           <Tile
-            value={dollars(s.pinged.usdMicros)}
+            value={costWords(s.pinged)}
             label="Keep-warm pings"
             title={`${s.pinged.rounds} pings, which keep the sessions of lines that wait in the prompt cache`}
           />
@@ -813,7 +814,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         <Tile
           value={s.sentBack.length}
           label="Rounds sent back"
-          more={s.sentBack.length > 0 ? dollars(sentBack.usdMicros) : undefined}
+          more={s.sentBack.length > 0 ? costWords(sentBack) : undefined}
           title="Rounds given back what the round before handed in, which did not meet what the flow requires; pressed, they are listed by item"
           open={openSent}
           onOpen={s.sentBack.length > 0 ? () => setOpenSent(!openSent) : undefined}
@@ -821,7 +822,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         <Tile
           value={s.failed.length}
           label="Rounds failed"
-          more={s.failed.length > 0 ? dollars(failed.usdMicros) : undefined}
+          more={s.failed.length > 0 ? costWords(failed) : undefined}
         />
       </Tiles>
       {openSent && (

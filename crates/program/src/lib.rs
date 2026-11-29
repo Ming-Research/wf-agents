@@ -441,8 +441,9 @@ pub trait Program: Send + Sync {
     /// A reader of its stream.
     fn reader(&self) -> Box<dyn Reader>;
     /// The last message of a round in its session, as the round's whole stream names it: where a fork of the session
-    /// begins that holds nothing of what came after.
-    fn last_message(&self, stream: &[u8]) -> Option<String>;
+    /// begins that holds nothing of what came after. None where the stream names none; why, where a line after the last
+    /// that names one cannot be read, as it may name a later message.
+    fn last_message(&self, stream: &[u8]) -> Result<Option<String>, String>;
     /// What a line at the end of a kept stream is ([`Ending`]).
     fn ending(&self, line: &[u8]) -> Ending;
     /// What the page shows of a result the program printed; or why it is no result.

@@ -1153,6 +1153,17 @@ fn check(dir: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Where there is an `agents` directory beside the flows, what is in it names the parts of the system prompt the
+    // definition may use: where it cannot be read, the parts are not checked, which the check does not say as it passes.
+    if let Some(beside) = dir.parent().filter(|beside| beside.join("agents").is_dir())
+        && let Err(why) = flow::agents::read(beside)
+    {
+        eprintln!(
+            "{}: what is beside the flows cannot be read, so the parts of the system prompt are not checked: {why}",
+            beside.display()
+        );
+        return ExitCode::FAILURE;
+    }
     match flow::compile(&source, &has(dir)) {
         Ok(compiled) => {
             let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -1500,7 +1511,13 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
             }
         };
         // The address bound, which is not the one asked for where the port asked for is 0.
-        let address = listener.local_addr().unwrap_or(address);
+        let address = match listener.local_addr() {
+            Ok(bound) => bound,
+            Err(e) => {
+                eprintln!("{address} is bound, and the address it is bound to cannot be read: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
         println!("The flow page of {shown} is at {}", flow_page(address));
         match web::serve(listener, web::router(flows)).await {
             Ok(()) => ExitCode::SUCCESS,

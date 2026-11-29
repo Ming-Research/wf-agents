@@ -2473,6 +2473,17 @@ pub fn read(root: &Path) -> Result<Agents, String> {
                 .is_some()
                 .then(|| format!("the part {} has an `order`, which only context has", part.part.name())),
         };
+        // The parts that tell an item for each block taken or each datum new say it in `each`: without it each would be
+        // told as an empty line.
+        let wrong = wrong.or_else(|| {
+            let lists = matches!(part.part, Part::Taken | Part::New);
+            (lists && part.each.as_deref().is_none_or(|each| each.trim().is_empty())).then(|| {
+                format!(
+                    "the part {} has no `each`, the words of each item it tells",
+                    part.part.name()
+                )
+            })
+        });
         if let Some(wrong) = wrong {
             return Err(format!("{}: {wrong}", message_file.display()));
         }

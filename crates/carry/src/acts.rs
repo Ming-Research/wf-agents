@@ -753,7 +753,7 @@ pub(crate) async fn check(
         // What the engine moved out of the worktree for its merge is read where it stands, so that a check made again
         // after the engine stopped says it as the first did.
         let set_aside = if took_in {
-            git::set_aside_for(&dir, &main)
+            git::set_aside_for(&dir, &main)?
         } else {
             Vec::new()
         };
@@ -2493,7 +2493,11 @@ mod tests {
         );
         let said = std::fs::read_to_string(dir.join("weather.txt"));
         assert_eq!(said.as_deref().ok(), Some("Mine.\n"));
-        assert!(git::set_aside_for(dir, &main).is_empty());
+        assert!(
+            git::set_aside_for(dir, &main)
+                .expect("the aside directory is read")
+                .is_empty()
+        );
     }
 
     #[tokio::test]

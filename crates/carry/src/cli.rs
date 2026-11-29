@@ -532,10 +532,18 @@ impl Stream {
         self.took_or_not_known().unwrap_or(Spent::NOTHING)
     }
 
-    /// What the stream's calls came to ([`Stream::took`]); not known where it made none but holds lines that could not
-    /// be read, which may have held calls; none where it made none and every line was read.
+    /// What the stream's calls came to ([`Stream::took`]), not all of it known where it holds lines that could not be
+    /// read, which may have held calls too, so that what is counted is at least what was spent; not known where it made
+    /// none but holds such lines; none where it made none and every line was read.
     pub fn took_or_not_known(&self) -> Option<Spent> {
-        self.took().or((self.reader.unreadable() > 0).then(Spent::not_known))
+        let unreadable = self.reader.unreadable() > 0;
+        match self.took() {
+            Some(took) => Some(Spent {
+                unpriced: took.unpriced || unreadable,
+                ..took
+            }),
+            None => unreadable.then(Spent::not_known),
+        }
     }
 
     /// What the stream's calls came to: their tokens, the context of the last, and what they cost as [`Stream::cost`]
@@ -1696,6 +1704,29 @@ mod tests {
             !whole.spent().unpriced,
             "a stream read whole, whose result says what it cost"
         );
+    }
+
+    // A line that cannot be read in a stream whose calls were read may have held a call too: what the calls came to is then
+    // at least what was spent, and is said not all known, where no result says it. Fails where the unreadable line is
+    // dropped and the calls' sum is taken as the whole.
+    #[test]
+    fn a_stream_with_calls_read_and_a_line_that_cannot_be_read_took_what_is_not_all_known() {
+        let mut cut: Vec<String> = real_message().into_iter().take(result_at(&real_message())).collect();
+        let mut whole = feed(&cut);
+        whole.learned = haiku();
+        let known = whole.took_or_not_known().expect("calls were read");
+        assert!(!known.unpriced, "every call is priced by what the model's reports say");
+        cut.push("a line torn in two {\"type\":".to_string());
+        let mut torn = feed(&cut);
+        torn.learned = haiku();
+        let took = torn.took_or_not_known().expect("calls were read");
+        assert!(took.unpriced, "a call may be in the line nobody can read");
+        assert_eq!(
+            (took.uncached_tokens, took.cached_tokens, took.output_tokens),
+            (known.uncached_tokens, known.cached_tokens, known.output_tokens),
+            "what was read is still counted"
+        );
+        assert!(torn.spent().unpriced);
     }
 
     // A result that does not give the tokens sent and returned is a result of a round whose tokens are not known, and

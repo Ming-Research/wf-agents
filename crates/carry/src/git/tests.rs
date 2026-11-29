@@ -739,7 +739,10 @@ async fn an_untracked_link_at_a_path_main_adds_is_set_aside_as_a_link_and_what_i
     take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
     let kept = aside::aside_of(&dir).join(&main).join("weather.txt");
     assert_eq!(std::fs::read_link(&kept).unwrap(), target, "kept as a link");
-    assert_eq!(set_aside_for(&dir, &main), [kept.to_string_lossy().into_owned()]);
+    assert_eq!(
+        set_aside_for(&dir, &main).expect("the aside directory is read"),
+        [kept.to_string_lossy().into_owned()]
+    );
     let said = std::fs::read_to_string(dir.join("weather.txt")).unwrap();
     assert_eq!(said, "Sunny.\n", "the worktree holds main's file");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "Target.\n");
@@ -763,7 +766,11 @@ async fn a_link_set_aside_goes_back_as_a_link_where_the_merge_then_fails() {
     assert!(failed.contains("would be overwritten by merge"), "{failed}");
     let back = std::fs::read_link(dir.join("weather.txt")).unwrap();
     assert_eq!(back, Path::new("nowhere/at/all"));
-    assert!(set_aside_for(&dir, &main).is_empty());
+    assert!(
+        set_aside_for(&dir, &main)
+            .expect("the aside directory is read")
+            .is_empty()
+    );
     assert!(!aside::aside_of(&dir).exists(), "no directory is left");
 }
 
@@ -807,7 +814,10 @@ async fn a_deep_directory_where_main_adds_a_file_goes_whole_and_a_directory_main
         assert_eq!(read, format!("Mine {file}.\n"), "{file} kept as it was");
     }
     assert!(!kept.join("docs/b.txt").exists(), "docs/b.txt was not in the way");
-    assert_eq!(set_aside_for(&dir, &main).len(), 3);
+    assert_eq!(
+        set_aside_for(&dir, &main).expect("the aside directory is read").len(),
+        3
+    );
     assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "A file.\n");
     assert_eq!(std::fs::read_to_string(dir.join("docs/a.txt")).unwrap(), "Guide.\n");
     assert_eq!(

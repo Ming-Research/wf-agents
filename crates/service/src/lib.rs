@@ -879,13 +879,7 @@ impl Service {
             };
             // A host no network reaches is reached.
             let host_reached = match (wake.look_at_host, host) {
-                (true, Some(host)) => match tokio::task::spawn_blocking(move || host.reached()).await {
-                    Ok(reached) => Some(reached),
-                    Err(e) => {
-                        eprintln!("the look at the acts' host failed: {e}");
-                        None
-                    }
-                },
+                (true, Some(host)) => Some(looked(move || host.reached()).await),
                 (true, None) => Some(true),
                 (false, _) => None,
             };
@@ -1904,6 +1898,19 @@ fn stopped(refusal: &Refusal) -> Option<Fault> {
     }
 }
 
+/// What a look at the acts' host found, run in a task of its own: whether it reached the host. A look that panicked
+/// found it not reached, and says so: the wait for the host goes on and the System view says it is not reached, where
+/// taking it as no look at all would leave the last look standing, which may be that it was reached.
+async fn looked(look: impl FnOnce() -> bool + Send + 'static) -> bool {
+    match tokio::task::spawn_blocking(look).await {
+        Ok(reached) => reached,
+        Err(e) => {
+            eprintln!("the look at the acts' host failed, so it is taken as not reached: {e}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Which carrier a round of a work is read from, and what a fork of it reads its session by, as the version of the
@@ -1917,6 +1924,15 @@ mod tests {
     use work::Work;
 
     use super::*;
+
+    // A look at the acts' host that panics found the host not reached, and is not no look: the driver is told it was not
+    // reached. Fails where the panic is dropped as no look, which leaves the last look standing.
+    #[tokio::test]
+    async fn a_look_at_the_acts_host_that_panics_found_it_not_reached() {
+        assert!(looked(|| true).await);
+        assert!(!looked(|| false).await);
+        assert!(!looked(|| panic!("the look at the host broke")).await);
+    }
 
     // What the work keeps of a fork is what it took where its program ran, whether it answered or not, with what its
     // program left running before it where it left any, and nothing of one refused before it ran.

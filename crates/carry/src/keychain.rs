@@ -61,7 +61,7 @@ impl Keychain {
                 .write_all(text.as_bytes())
                 .map_err(|e| format!("{} could not be told: {e}", self.program.display()))?;
         }
-        let readers = [child.stdout.take().map(reader), child.stderr.take().map(reader)];
+        let (stdout, stderr) = (child.stdout.take().map(reader), child.stderr.take().map(reader));
         let status = waited(&mut child).ok_or_else(|| {
             format!(
                 "{} did not answer within {} seconds: the login keychain may be locked",
@@ -69,8 +69,34 @@ impl Keychain {
                 WAIT.as_secs()
             )
         })?;
-        let [stdout, stderr] = readers.map(|r| r.and_then(|r| r.join().ok()).unwrap_or_default());
-        Ok(Output { status, stdout, stderr })
+        Ok(Output {
+            status,
+            stdout: self.pipe(stdout, "output")?,
+            stderr: self.pipe(stderr, "error")?,
+        })
+    }
+
+    /// What the thread that read one of the program's pipes read, all of it; or why it could not: a token cut short
+    /// would be one that is wrong.
+    fn pipe(
+        &self,
+        read: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+        name: &str,
+    ) -> Result<Vec<u8>, String> {
+        let Some(read) = read else {
+            return Ok(Vec::new());
+        };
+        match read.join() {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(e)) => Err(format!(
+                "the standard {name} of {} could not be read to its end: {e}",
+                self.program.display()
+            )),
+            Err(_) => Err(format!(
+                "the thread that read the standard {name} of {} ended in a panic",
+                self.program.display()
+            )),
+        }
     }
 
     /// What the program said, its standard error, with this token taken out of it, in one line.
@@ -86,12 +112,12 @@ impl Keychain {
     }
 }
 
-/// Reads all of a pipe on a thread of its own.
-fn reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+/// Reads all of a pipe on a thread of its own: what it read, or why it could not read to the end.
+fn reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
     std::thread::spawn(move || {
         let mut read = Vec::new();
-        let _ = pipe.read_to_end(&mut read);
-        read
+        pipe.read_to_end(&mut read)?;
+        Ok(read)
     })
 }
 
@@ -193,6 +219,41 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    /// A pipe that gives some bytes and then fails.
+    struct Breaks(bool);
+
+    impl Read for Breaks {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            if self.0 {
+                return Err(std::io::Error::other("the pipe broke"));
+            }
+            self.0 = true;
+            into[..3].copy_from_slice(b"sk-");
+            Ok(3)
+        }
+    }
+
+    // A pipe that cannot be read to its end is why, and not what was read of it as the whole: a token cut short is a wrong
+    // token. Fails where the failed read is dropped and the part read is the output.
+    #[test]
+    fn a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole() {
+        let keychain = Keychain::new(
+            Path::new("/usr/bin/security"),
+            &uuid::Uuid::nil(),
+            "make".to_string(),
+            1,
+        );
+        let why = keychain
+            .pipe(Some(reader(Breaks(false))), "output")
+            .expect_err("the read failed");
+        assert!(why.contains("could not be read to its end: the pipe broke"), "{why}");
+        assert_eq!(
+            keychain.pipe(Some(reader(&b"all of it"[..])), "output"),
+            Ok(b"all of it".to_vec())
+        );
+        assert_eq!(keychain.pipe(None, "error"), Ok(Vec::new()));
+    }
 
     /// A stand-in for the program, which keeps each item as a file named by its account in the directory, its
     /// arguments, a line a call, in `args`, and what it read on its standard input in `stdin`. As the program does, it
