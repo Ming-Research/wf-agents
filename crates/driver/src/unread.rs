@@ -13,6 +13,9 @@
 //! record of something that came from elsewhere. Nor is what the owner said in the talk, as the owner's words to a cell
 //! are not: they are the owner's own. A message of the talk stands at a place in the order of what happened to the work
 //! as every other entry does (crate `work`, module `talk`), so that the one place the owner clears up to covers it.
+//!
+//! A new section also says the version of its block the owner last cleared (decision
+//! a-new-section-says-the-version-the-owner-last-cleared), so that the page can show only what changed in it since.
 
 use decide::{BlockId, Records, Seq};
 use work::Work;
@@ -22,8 +25,12 @@ use crate::Kept;
 /// One area of what is new in an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Region {
-    /// A section of the item's card: a block that has a new version.
-    Section { block: BlockId },
+    /// A section of the item's card: a block that has a new version. `cleared` is the place of the entry that wrote the
+    /// version of the block the owner last cleared, the latest with something in it at or before the place they cleared
+    /// up to: what the section is compared with to find what changed in it. None where the owner never cleared the item
+    /// or the block had nothing then, and the whole section is new. The follow's baseline is no clear, though it
+    /// bounds what is new.
+    Section { block: BlockId, cleared: Option<Seq> },
     /// A cell's reply to the owner, by its words block and the place of the entry that wrote it.
     Reply { block: BlockId, version: Seq },
     /// A message the architect said in the item's talk, by its number in the talk.
@@ -129,9 +136,17 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
     let after = |at: Seq| records.is_after_baseline(at);
     let mut regions = Vec::new();
     for block in card {
-        let region = Region::Section { block: block.clone() };
-        let new = (versions(records, block).iter())
-            .any(|version| !version.empty && after(version.at) && version.by != By::Outside);
+        let all = versions(records, block);
+        let new = (all.iter()).any(|version| !version.empty && after(version.at) && version.by != By::Outside);
+        let region = Region::Section {
+            block: block.clone(),
+            cleared: records.cleared().and_then(|upto| {
+                (all.iter())
+                    .filter(|version| !version.empty && version.at <= upto)
+                    .map(|version| version.at)
+                    .max()
+            }),
+        };
         if new && !regions.contains(&region) {
             regions.push(region);
         }
@@ -318,7 +333,7 @@ mod tests {
     fn sections(news: &News) -> Vec<&str> {
         (news.regions.iter())
             .filter_map(|region| match region {
-                Region::Section { block } => Some(block.as_str()),
+                Region::Section { block, .. } => Some(block.as_str()),
                 _ => None,
             })
             .collect()
@@ -358,10 +373,12 @@ mod tests {
             news_of(&work).regions,
             [
                 Region::Section {
-                    block: block("background")
+                    block: block("background"),
+                    cleared: None,
                 },
                 Region::Section {
-                    block: block("plan_owner")
+                    block: block("plan_owner"),
+                    cleared: None,
                 },
             ],
             "the background a person wrote and what a run wrote"
@@ -405,6 +422,82 @@ mod tests {
         follow(&mut empty, 1, true, FollowCause::Asked { why: None }, Some(1));
         run(&mut empty, "plan_owner", 3, true);
         assert!(news_of(&empty).regions.is_empty());
+    }
+
+    /// The version each new section of the news says the owner last cleared, by the section's block.
+    fn cleared_versions(news: &News) -> Vec<(&str, Option<u64>)> {
+        (news.regions.iter())
+            .filter_map(|region| match region {
+                Region::Section { block, cleared } => Some((block.as_str(), cleared.map(|at| at.0))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // Reference: #589 as the owner settled it: a new section is compared with the version the owner last cleared, and
+    // whole where they never cleared the item. The follow's baseline bounds what is new but is no clear.
+    #[test]
+    fn a_section_says_no_version_cleared_where_the_owner_never_cleared_the_item() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 3, false);
+        assert_eq!(cleared_versions(&news_of(&work)), [("plan_owner", None)]);
+        // A follow asked for later begins from its own place, which reads what stands before it, and still clears nothing.
+        follow(&mut work, 4, false, FollowCause::Asked { why: None }, None);
+        follow(&mut work, 5, true, FollowCause::Asked { why: None }, Some(5));
+        run(&mut work, "plan_owner", 6, false);
+        assert_eq!(cleared_versions(&news_of(&work)), [("plan_owner", None)]);
+    }
+
+    #[test]
+    fn a_section_says_the_latest_version_with_something_in_it_at_or_before_the_clear() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 2, false);
+        run(&mut work, "plan_owner", 3, false);
+        // A version with nothing in it is no version the owner read.
+        person(&mut work, "background", 4, false);
+        run(&mut work, "plan_owner", 5, true);
+        clear(&mut work, 6, 5);
+        // Written after the clear, which are new and are not what the owner read.
+        run(&mut work, "plan_owner", 7, false);
+        run(&mut work, "plan_owner", 8, false);
+        run(&mut work, "background", 9, false);
+        assert_eq!(
+            cleared_versions(&news_of(&work)),
+            [("background", Some(4)), ("plan_owner", Some(3))]
+        );
+        // A section the block had nothing in before the clear is new whole.
+        let mut late = Work::default();
+        follow(&mut late, 1, true, FollowCause::Added, None);
+        clear(&mut late, 2, 1);
+        run(&mut late, "plan_owner", 3, false);
+        assert_eq!(cleared_versions(&news_of(&late)), [("plan_owner", None)]);
+    }
+
+    #[test]
+    fn a_section_says_the_version_at_the_clear_and_not_the_one_at_a_later_follows_baseline() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 2, false);
+        clear(&mut work, 3, 2);
+        run(&mut work, "plan_owner", 4, false);
+        // The item is let go and followed again from a place after the version the owner did not clear: what stands
+        // before the follow is read, but the owner cleared the version at 2 and no other.
+        follow(&mut work, 5, false, FollowCause::Asked { why: None }, None);
+        follow(&mut work, 6, true, FollowCause::Asked { why: None }, Some(6));
+        run(&mut work, "plan_owner", 7, false);
+        assert_eq!(cleared_versions(&news_of(&work)), [("plan_owner", Some(2))]);
+    }
+
+    #[test]
+    fn a_version_the_outside_wrote_can_be_the_one_the_owner_cleared() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        spoken(&mut work, "plan_owner", 2, false);
+        clear(&mut work, 3, 2);
+        run(&mut work, "plan_owner", 4, false);
+        assert_eq!(cleared_versions(&news_of(&work)), [("plan_owner", Some(2))]);
     }
 
     #[test]
@@ -484,7 +577,8 @@ mod tests {
             news_of(&work).regions,
             [
                 Region::Section {
-                    block: block("plan_owner")
+                    block: block("plan_owner"),
+                    cleared: None,
                 },
                 Region::Reply {
                     block: block("r1_words"),
@@ -550,7 +644,8 @@ mod tests {
             news_of(&work).regions,
             [
                 Region::Section {
-                    block: block("plan_owner")
+                    block: block("plan_owner"),
+                    cleared: None,
                 },
                 Region::Reply {
                     block: block("r1_words"),
@@ -690,7 +785,10 @@ mod tests {
         assert_eq!(
             kept(&work).regions,
             [
-                Region::Section { block: block("text") },
+                Region::Section {
+                    block: block("text"),
+                    cleared: None
+                },
                 Region::Reply {
                     block: block("write_words"),
                     version: Seq(5)

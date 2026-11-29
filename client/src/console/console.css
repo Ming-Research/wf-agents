@@ -344,6 +344,30 @@
   font-size: var(--size-small);
 }
 
+/* A block of a text that changed since the owner last cleared it, in a section new to them: on the ground of what is
+   new, as wide as the section (`.cw-fold-edits`), where the rest of the text stands on the window's own ground. A list
+   item and a row of a table keep the ground inside their own box. */
+.cw-md .cw-md-edit {
+  margin-inline: calc(-1 * var(--space-8));
+  padding-inline: var(--space-8);
+  background: var(--new-ground);
+}
+
+.cw-md li.cw-md-edit {
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+.cw-md tr.cw-md-edit {
+  margin-inline: 0;
+  padding-inline: 0;
+  background: none;
+}
+
+.cw-md tr.cw-md-edit > :is(th, td) {
+  background: var(--new-ground);
+}
+
 /* A change of files (diff.tsx): in the look of code (`.content`), the text it changes as it reads after the change,
    each passage removed struck through in red on the red tint and each passage added on the green tint, so that the
    colour of its words stays their kind's; what the diff says of a file beside its lines, and its path where it changes

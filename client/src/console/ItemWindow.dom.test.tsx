@@ -1208,6 +1208,12 @@ describe('what is new to the owner, in the window', () => {
   });
   /// The latest place the made-up work has, which the page clears up to.
   const SEEN = 41;
+  /// The solution as the owner last cleared it, and as it stands now: a paragraph, a list item, a table row and a block
+  /// of code changed, a list item added; a paragraph at each end and the first row of the table unchanged.
+  const BEFORE =
+    'Intro stays.\n\nThe old way.\n\n1. one\n2. two\n\n| a | b |\n| - | - |\n| x | 1 |\n| y | 2 |\n\n```text\ncode\n```\n\nEnd stays.';
+  const NOW =
+    'Intro stays.\n\nThe new way.\n\n1. one\n2. two changed\n3. three added\n\n| a | b |\n| - | - |\n| x | 1 |\n| y | 9 |\n\n```text\ncode2\n```\n\nEnd stays.';
   const CONTENTS: Record<string, string> = {
     'research_words/1': 'Please check.',
     'research_words/2': 'First reply.',
@@ -1215,6 +1221,9 @@ describe('what is new to the owner, in the window', () => {
     'research_words/4': 'Third reply.',
     'request/1': 'What the owner asked for.',
     'solution/1': 'How it is done.',
+    'solution/2': BEFORE,
+    'solution/3': NOW,
+    'solution/4': 'Nothing here is as it was.\n\n| c |\n| - |\n| z |',
   };
   const load = (_: number, block: string, number: number): Promise<VersionPage> =>
     Promise.resolve({ block, number, content: CONTENTS[`${block}/${number}`] ?? '' });
@@ -1222,13 +1231,13 @@ describe('what is new to the owner, in the window', () => {
   const VERSIONS = [said(5, 1, { kind: 'owner' }), said(9, 2, run), said(12, 3, run), said(15, 4, run)];
   /// The areas the engine says are new: the card's solution, and the last two replies.
   const NEWS: Region[] = [
-    { kind: 'section', block: 'solution' },
+    { kind: 'section', block: 'solution', cleared: null },
     { kind: 'reply', block: 'research_words', at: 12 },
     { kind: 'reply', block: 'research_words', at: 15 },
   ];
   /// Item 12, followed as `followed` says, its card the request and the solution, its research's words these versions,
   /// and what the engine says is new in it these areas.
-  const spoken = (news: Region[], followed = true): { item: Item; page: PageState } => {
+  const spoken = (news: Region[], followed = true, solution?: Version[]): { item: Item; page: PageState } => {
     const i = itemOf(12);
     const item = { ...i, work: { ...i.work, followed, seen: SEEN, news } };
     const base = pageOf(item);
@@ -1243,7 +1252,7 @@ describe('what is new to the owner, in the window', () => {
           blocks: [
             { name: 'research_words', versions: VERSIONS },
             { name: 'request', versions: [said(2, 1, by, { reply: false })] },
-            { name: 'solution', versions: [said(7, 1, by, { reply: false })] },
+            { name: 'solution', versions: solution ?? [said(7, 1, by, { reply: false })] },
           ],
         },
       },
@@ -1252,8 +1261,15 @@ describe('what is new to the owner, in the window', () => {
   type Ask = { way: 1 | -1; begin: boolean; seq: number };
 
   /// Draws the panel of item 12 with these areas new, and gives how to draw it again as another area is asked for.
-  async function panel(sent: Sent, news = NEWS, told: boolean[] = [], followed = true, follows: boolean[] = []) {
-    const { item, page } = spoken(news, followed);
+  async function panel(
+    sent: Sent,
+    news = NEWS,
+    told: boolean[] = [],
+    followed = true,
+    follows: boolean[] = [],
+    solution?: Version[],
+  ) {
+    const { item, page } = spoken(news, followed, solution);
     if (root !== undefined) act(() => root?.unmount());
     document.body.innerHTML = '';
     container = document.createElement('div');
@@ -1307,6 +1323,47 @@ describe('what is new to the owner, in the window', () => {
       ['request', false, false],
       ['solution', false, false],
     ]);
+  });
+
+  // Reference: #589 as the owner settled it: a new section holds on the ground only the blocks that changed since the
+  // owner last cleared it. Fails where the whole section stands on the ground, where an unchanged block does, where a
+  // changed one is left out, or where a lit block counts as an area of its own.
+  it('lights only the blocks of a new section that changed since the owner cleared it, and counts the section once', async () => {
+    const by = { kind: 'run', run: 1, cell: 'research' } as const;
+    const solution = [
+      said(7, 1, by, { reply: false }),
+      said(10, 2, by, { reply: false }),
+      said(30, 3, by, { reply: false }),
+    ];
+    const news: Region[] = [{ kind: 'section', block: 'solution', cleared: 10 }];
+    const { el } = await panel([], news, [], true, [], solution);
+    const fold = el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
+    expect([fold.classList.contains('cw-fold-edits'), fold.hasAttribute('data-new')]).toEqual([true, true]);
+    expect(el.querySelectorAll('[data-new]')).toHaveLength(1);
+    const lit = [...fold.querySelectorAll('.cw-md-edit')];
+    expect(lit.map((e) => [e.tagName, e.textContent, e.hasAttribute('data-edit')])).toEqual([
+      ['P', 'The new way.', true],
+      ['LI', 'two changed', true],
+      ['LI', 'three added', true],
+      ['TR', 'y9', true],
+      ['DIV', 'code2', true],
+    ]);
+    // What did not change stands as it did: the paragraphs at each end, the first item and the table's head and first row.
+    const unlit = (selector: string) => [...fold.querySelectorAll(selector)].map((e) => e.textContent);
+    expect(unlit('.cw-md > p:not(.cw-md-edit)')).toEqual(['Intro stays.', 'End stays.']);
+    expect(unlit('.cw-md li:not(.cw-md-edit)')).toEqual(['one']);
+    expect(unlit('.cw-md tr:not(.cw-md-edit)')).toEqual(['ab', 'x1']);
+    // The section the owner has no earlier version of stands whole on the ground, with no block lit by itself.
+    const whole = await panel([], [{ kind: 'section', block: 'solution', cleared: null }], [], true, [], solution);
+    const wholeFold = whole.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
+    expect(wholeFold.classList.contains('cw-fold-edits')).toBe(false);
+    expect(wholeFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
+    // So does one that changed in every block.
+    const every = [said(7, 1, by, { reply: false }), said(10, 2, by, { reply: false }), said(40, 4, by, { reply: false })];
+    const all = await panel([], news, [], true, [], every);
+    const allFold = all.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
+    expect(allFold.classList.contains('cw-fold-edits')).toBe(false);
+    expect(allFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
   });
 
   it('draws each reply the engine says is new across the window with the word New and a clock, the others with a tick, and the owner\'s words with neither', async () => {
@@ -1701,7 +1758,7 @@ describe('what the window folds as it opens an item', () => {
 
   it('folds each section that holds nothing new where something is new and nothing waits on the owner, and keeps open what the owner opens from tab to tab', async () => {
     const el = opened(2, [
-      { kind: 'section', block: 'solution' },
+      { kind: 'section', block: 'solution', cleared: null },
       { kind: 'reply', block: 'implement_words', at: 9 },
     ]);
     await act(async () => undefined);

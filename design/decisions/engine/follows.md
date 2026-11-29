@@ -27,3 +27,7 @@ What is new in a followed item is not told apart by who wrote a version: a cell'
 The upgrade that brought in follows followed each item that had a reply the owner had not read, from just before its earliest, and no other; the old record of the versions read was dropped.
 - rejected: an agent proposed counting every existing version as read and unread only from then on; the owner rejected it, because the old replies, the one the owner could not find among them, would not be marked, and the owner would still have to look for them by other means.
 - rejected: an agent proposed following every item that had not ended; the owner rejected it, because there are many, and the owner would have to unfollow them one by one.
+
+### decision a-new-section-says-the-version-the-owner-last-cleared
+A new section says the version of its block the owner last cleared: the latest with something in it at or before their latest clear, none if they never did; a follow's baseline is no clear.
+- replaced: Telling only that a section of the card is new, with nothing of the version the owner last cleared, was on main; the owner changed it, because the page could not show what changed in a long section, only that it changed.

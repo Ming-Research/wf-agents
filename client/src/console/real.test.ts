@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Block as FlowBlock, Flow } from '../api';
 import { outlineOf } from '../testing';
-import type { Step, Version, VersionPage, Wait, WorkPage } from '../works-api';
+import type { Region, Step, Version, VersionPage, Wait, WorkPage } from '../works-api';
 import { FLOW, fixtureItems } from './fixtures';
 import { readBody, readRulings } from './real';
 
@@ -118,6 +118,70 @@ describe("the item's body, read from the data the flow's card names", () => {
       { title: 'why', parts: [{ kind: 'text', text: 'Because it was asked.' }] },
       { title: 'later', parts: [] },
     ]);
+  });
+});
+
+describe("the item's body, with what the owner cleared of each section that is new", () => {
+  const by = { kind: 'run', run: 1, cell: 'research' } as const;
+  const plain = (name: string): FlowBlock => ({
+    name,
+    values: null,
+    default: null,
+    what: null,
+    writtenBy: { cells: ['research'], people: false, note: false, outside: null },
+    readBy: { cells: [], conditions: [], tests: [], shown: true },
+  });
+  const flow: Flow = { ...FLOW, name: 'any', card: ['how', 'why'], blocks: [...FLOW.blocks, plain('how'), plain('why')] };
+  const contents: Record<string, string> = {
+    'how/1': 'By hand, first.',
+    'how/2': 'By hand, then by tool.',
+    'how/3': 'By tool.',
+    'why/1': 'Because it was asked.',
+  };
+  const load = (_: number, block: string, number: number): Promise<VersionPage> =>
+    Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' });
+  const pageWith = (news: Region[]): WorkPage => {
+    const item = fixtureItems().items[0];
+    return {
+      summary: { ...item.work, flow: 'any', news },
+      title: item.title,
+      level: item.level,
+      project: item.project,
+      history: item.history,
+      dependencies: { on: [], by: [] },
+      outline: outlineOf(flow),
+      flow,
+      cells: [],
+      blocks: [
+        { name: 'how', versions: [version(3, 1, by, 15), version(6, 2, by, 22), version(9, 3, by, 8)] },
+        { name: 'why', versions: [version(4, 1, by, 21)] },
+      ],
+      steps: [],
+    };
+  };
+
+  it("gives a section that is new the text of the version the engine says the owner cleared, and no other section", async () => {
+    // The owner cleared the item up to the version at 6, the second of `how`, and the third came after.
+    const body = await readBody(pageWith([{ kind: 'section', block: 'how', cleared: 6 }]), load);
+    expect(body.sections).toEqual([
+      { title: 'how', parts: [{ kind: 'text', text: 'By tool.' }], before: 'By hand, then by tool.' },
+      { title: 'why', parts: [{ kind: 'text', text: 'Because it was asked.' }] },
+    ]);
+  });
+
+  it('gives none where the section is new whole, is not new, or where the engine says nothing of what was cleared', async () => {
+    for (const news of [[{ kind: 'section', block: 'how', cleared: null } as const], [], undefined]) {
+      const page = pageWith(news ?? []);
+      if (news === undefined) delete page.summary.news;
+      const body = await readBody(page, load);
+      expect(body.sections.map((s) => 'before' in s)).toEqual([false, false]);
+    }
+  });
+
+  it('refuses a version the engine says the owner cleared that the work does not have', async () => {
+    await expect(readBody(pageWith([{ kind: 'section', block: 'how', cleared: 7 }]), load)).rejects.toThrow(
+      'how has no version at place 7',
+    );
   });
 });
 
