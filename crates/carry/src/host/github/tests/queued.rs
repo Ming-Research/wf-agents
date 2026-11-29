@@ -125,7 +125,7 @@ async fn a_run_that_waits_where_no_runner_of_its_kind_is_online_is_cancelled_say
 }
 
 // Two full runs that no runner takes are each cancelled as never started, once, after the one window both waited: the
-// check asks for both and watches both from their asking, so that it is over after about one window, not two, and the
+// check asks for both and watches both from their asking, so that it cancels both together, not a window apart, and the
 // run of the second workflow is not left queued behind the first's refusal. The failure said is the first workflow's
 // in declared order. Reference: decisions `a-queued-run-is-cancelled-only-where-no-runner-is-online` (each run is
 // cancelled where none of its label is online) and `the-check-before-the-merge-is-the-full-workflows-once`. Real time:
@@ -151,9 +151,14 @@ async fn two_full_runs_no_runner_takes_are_each_cancelled_as_never_started_after
         "{why}"
     );
     assert!(took >= window, "{took:?}");
+    // Each run kept its own window: the two were cancelled together, not a window apart as they would be if the second's
+    // window began once the first was cancelled. A slow machine moves both cancels together.
+    let cancels = hub.github().cancels_at();
+    assert_eq!(cancels.len(), 2, "{cancels:?}");
+    let apart = cancels[1].1.saturating_duration_since(cancels[0].1);
     assert!(
-        took < window * 2,
-        "the second run kept its own window, not one after the first's: {took:?}"
+        apart < window / 2,
+        "the second run kept its own window, not one after the first's: the two were cancelled {apart:?} apart"
     );
     let mut gone = cancelled(&hub);
     gone.sort_unstable();
