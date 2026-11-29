@@ -93,15 +93,25 @@ async fn the_place_a_cut_version_names_is_where_the_store_keeps_it_and_query_rea
         .collect::<String>()
         .parse()
         .expect("the place is a number");
-    // The middle of the version is what the message leaves out: its beginning and its end are given.
-    let middle = format!("line {:05}", LONG_LINES / 2);
+    // What the message leaves out is between the line before the mark `inside` says and the line after it: the first
+    // line left out is the one that follows the last line given before the mark.
+    let lines: Vec<&str> = review.stdin.lines().collect();
+    let mark = (lines.iter())
+        .position(|l| l.starts_with('[') && l.ends_with(" bytes left out]"))
+        .unwrap_or_else(|| panic!("the version is given with what was left out said: {said:?}"));
+    let last_given = lines[mark - 1];
+    let n: usize = last_given
+        .strip_prefix("line ")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("the line before the mark is a line of the version: {last_given}"));
+    let left_out = format!("line {:05}", n + 1);
     assert!(
         review.stdin.contains("line 00000") && review.stdin.contains(&format!("line {:05}", LONG_LINES - 1)),
         "the beginning and the end of the version are given"
     );
     assert!(
-        !review.stdin.contains(&middle),
-        "the middle of the version is not given: {middle}"
+        !review.stdin.contains(&left_out),
+        "the first line left out is not given: {left_out}"
     );
     let tool = beside()
         .tools
@@ -109,7 +119,7 @@ async fn the_place_a_cut_version_names_is_where_the_store_keeps_it_and_query_rea
         .expect("query is a tool of the flow's files");
     let querying = carry::Querying::new(carry::Limits::FIXED, Some(&tool), &real.data, store::SCHEMA);
     let sql = format!(
-        "SELECT length(content) AS size, substr(content, instr(content, '{middle}'), 10) AS part FROM contents \
+        "SELECT length(content) AS size, substr(content, instr(content, '{left_out}'), 10) AS part FROM contents \
          WHERE work = {} AND block = 'long' AND version = {place}",
         work.0
     );
@@ -117,7 +127,7 @@ async fn the_place_a_cut_version_names_is_where_the_store_keeps_it_and_query_rea
     let answer: Value = serde_json::from_str(&answer).unwrap_or_else(|e| panic!("{e}: {answer}"));
     assert_eq!(
         answer["rows"],
-        json!([{ "size": long_said().len(), "part": middle }]),
+        json!([{ "size": long_said().len(), "part": left_out }]),
         "the row the place names holds the whole version, and `substr` reads what the message left out of it: {answer}"
     );
 }
