@@ -523,16 +523,13 @@ impl<'a> Waits<'a> {
             };
             // What kept the work from the turn is the room the work was left, the walk deciding it as the driver did.
             let room = Room { turn, ..Room::FREE };
-            let records = match place {
-                Some(place) => Cow::Owned(work.records.before(place)),
-                None => Cow::Borrowed(&work.records),
-            };
-            waited(&kept, &records, then, stopping, outside, room)
+            waited(&kept, place, then, stopping, outside, room)
         }))
     }
 }
 
-/// What a work on these records waited for, with what held every work at once then: the owner, where the one
+/// What the work waited for on its records as they stood before `place`, or as they stand where there is none, with
+/// what held every work at once then: the owner, where the one
 /// definition of that says it waited on them ([`owner::waits`]); a pause, its own or the pause of everything; the stop
 /// of the engine, where `stopping`, which holds a work that would begin a round or waits for a slot or for the turn;
 /// the turn of its project, which another work holds; what held the rounds of the service the round it would begin is
@@ -542,12 +539,17 @@ impl<'a> Waits<'a> {
 /// installed decides on them, in the room the engine left the work.
 fn waited(
     kept: &Kept<'_>,
-    records: &Cow<'_, Records>,
+    place: Option<Seq>,
     then: owner::Shared<'_>,
     stopping: bool,
     outside: Outside,
     room: Room,
 ) -> Went {
+    let read = match place {
+        Some(place) => Cow::Owned(kept.work.records.before(place)),
+        None => Cow::Borrowed(&kept.work.records),
+    };
+    let records: &Records = &read;
     let decision = decide::decide_in(&kept.flow.flow, records, room);
     let paused = decide::paused(records);
     let begins = matches!(&decision, Decision::Run { .. } | Decision::GoOn { .. })
@@ -571,7 +573,7 @@ fn waited(
             Went::Stopping
         }
         Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]) => Went::Turn,
-        Decision::GoOn { cell, .. } if kept_from_turn(kept, records, &cell, room) => Went::Turn,
+        Decision::GoOn { cell, .. } if kept_from_turn(kept, place, records, &cell, room) => Went::Turn,
         Decision::Run { .. } | Decision::GoOn { .. } if outside_of.is_some() => outside_of.unwrap_or(Went::Other),
         Decision::Wait { on, .. } if on.iter().any(on_items) => Went::Items,
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if takes_slot(kept, &cell) => Went::Slot,
@@ -603,14 +605,14 @@ fn takes_turn(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
 /// as it is, and where they are what it recorded before a place ([`Records::before`]) the work is copied once with
 /// those records in place of its own ([`Work::on_records`]); only a run at a cell that takes the turn in a room that
 /// keeps the work from it needs either.
-fn kept_from_turn(kept: &Kept<'_>, records: &Cow<'_, Records>, cell: &decide::CellId, room: Room) -> bool {
+fn kept_from_turn(kept: &Kept<'_>, place: Option<Seq>, records: &Records, cell: &decide::CellId, room: Room) -> bool {
     if room.turn.is_none() || !takes_turn(kept, cell) {
         return false;
     }
     let before;
-    let then = match records {
-        Cow::Borrowed(_) => kept.work,
-        Cow::Owned(records) => {
+    let then = match place {
+        None => kept.work,
+        Some(_) => {
             before = kept.work.on_records(records.clone());
             &before
         }
@@ -735,14 +737,7 @@ mod tests {
             cannot_run: None,
         };
         with_kept(flow, work, |kept| {
-            waited(
-                kept,
-                &Cow::Borrowed(&work.records),
-                then,
-                false,
-                Outside::default(),
-                Room::FREE,
-            )
+            waited(kept, None, then, false, Outside::default(), Room::FREE)
         })
     }
 
@@ -1500,14 +1495,7 @@ mod tests {
         let held_by = |flow: &Compiled, outside: Outside| {
             let work = requested(None);
             with_kept(flow, &work, |kept| {
-                waited(
-                    kept,
-                    &Cow::Borrowed(&work.records),
-                    owner::Shared::default(),
-                    false,
-                    outside,
-                    Room::FREE,
-                )
+                waited(kept, None, owner::Shared::default(), false, outside, Room::FREE)
             })
         };
         let act = act_flow();
