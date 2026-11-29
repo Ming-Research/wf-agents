@@ -98,8 +98,14 @@ async fn a_run_waiting_as_its_line_begins_a_new_session_is_told_its_task_and_its
     real.until(|real| real.waited_question(work).is_some()).await;
     // The settings give level 1 another model while the build waits for the owner's answer: the engineer's line
     // begins a new session with its next round, and no cell runs for it.
-    let level = real.settings.agents.levels.get_mut("1").expect("level 1");
-    level.model = "claude-opus-5-5".to_string();
+    let models = &mut real
+        .settings
+        .agents
+        .programs
+        .get_mut(claude::NAME)
+        .expect("claude")
+        .models;
+    models.insert("1".to_string(), "claude-opus-5-5".to_string());
     real.restart();
     let waits = |real: &Real| {
         let decision = real.decision(work);

@@ -737,10 +737,17 @@ fn a_check_taken_under_another_account_than_the_one_in_use_is_no_check_of_it() {
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
 }
 
-/// Each wait the driver gives in which the agents' command line could not run, from when and until when.
+/// Each stretch the driver gives in which the agents' command line could not run, from when and until when: of those
+/// in which a cause every work shares held the rounds of agents, the ones a round that could not run began.
 fn cannot_runs(h: &H) -> Vec<(Time, Option<Time>)> {
-    (h.d().cannot_runs(&h.d().at_once()).into_iter())
-        .map(|wait| (wait.from, wait.until))
+    (h.d().outside_spans().into_iter())
+        .filter(|span| span.service == driver::Service::Agents)
+        .filter(|span| {
+            span.failures
+                .iter()
+                .any(|(_, failure, _)| *failure == Failure::CannotRun)
+        })
+        .map(|span| (span.from, span.until))
         .collect()
 }
 
@@ -792,4 +799,55 @@ fn failures_in_one_wait_are_one_wait_and_a_cause_that_is_not_the_command_line_s_
     let first = next_check(&h);
     h.tick(first, Some(Found::Well));
     assert_eq!(cannot_runs(&h), []);
+}
+
+// What a work waited for while a cause outside every work held the agents' rounds is that cause, and is read from the
+// records of the rounds alone: the same after the engine stops and starts again, though the service answered the round
+// that went first while it was under way, which the engine keeps only in memory, and the wait is one wait, not the one
+// that stood and the one that is over. Fails where the wait is read as anything else (`Other`, or a wait for a slot),
+// or where a restart gives another wait, or two. Milliseconds, in memory.
+#[test]
+fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_restart() {
+    for (failure, went) in [
+        (Failure::UsageLimit, work::Went::UsageLimit),
+        (Failure::Offline, work::Went::Offline),
+        (Failure::Unavailable, work::Went::Unavailable),
+    ] {
+        let (mut h, a, _) = two();
+        fails(&mut h, a, failure, None);
+        let failed = Time(h.clock);
+        let first = next_check(&h);
+        h.tick(first, Some(Found::Well));
+        h.service_answers(a);
+        let read = |h: &H| {
+            let d = h.d();
+            let kept = d.work(a).expect("the work is there");
+            let spans = d.outside_spans();
+            let stretches = driver::time::stretches(
+                &kept,
+                d.everything_spans(),
+                &d.stop_spans(),
+                &spans,
+                Vec::new(),
+                Time(h.clock),
+            );
+            (stretches, spans)
+        };
+        let over = |stretches: Vec<work::Stretch>| -> Vec<work::Stretch> {
+            stretches.into_iter().filter(|s| s.until <= first).collect()
+        };
+        let (stretches, spans) = read(&h);
+        assert_eq!(spans.len(), 1, "{failure:?}: {spans:?}");
+        assert_eq!((spans[0].from, spans[0].until), (failed, Some(first)), "{failure:?}");
+        let wait = work::Stretch {
+            from: failed,
+            until: first,
+            went,
+        };
+        assert!(stretches.contains(&wait), "{failure:?}: {stretches:?}");
+        h.restart();
+        let (after, spans_after) = read(&h);
+        assert_eq!(spans_after, spans, "{failure:?}");
+        assert_eq!(over(after), over(stretches), "{failure:?}");
+    }
 }

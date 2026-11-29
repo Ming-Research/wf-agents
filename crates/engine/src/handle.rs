@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, BlockId, CallId, Called, CellId, Decision, Done, End, Finished, Held, LetGo, Obstacle, Outsider,
-    OwnerRead, Pause, Pauser, PutIn, Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who, Write, Written,
-    decide, decide_in, hold_in, told,
+    Abandoned, BlockId, CallId, Called, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, Held,
+    LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Retry, Returned, Room, Round, RunId, Seq, Started,
+    Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -16,8 +16,8 @@ use crate::event::{Effect, Event, Gate, Hold, Refused};
 use crate::handed_in;
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, Session,
-    ShortOfTime, Time, Timed, Work,
+    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, SaidSession,
+    Session, ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -104,7 +104,7 @@ pub fn handle_then(
         && let Some(told) = told(&flow.flow, &work.records, run)
     {
         let choices = choices(flow);
-        let nothing_but = nothing_but(flow);
+        let rules = return_rules(flow, work, run);
         let answers = answers(flow, work, run);
         let log = log(flow, work, run, &told);
         let stuck =
@@ -112,7 +112,7 @@ pub fn handle_then(
         if let Some(requires) = requires(
             flow,
             &choices,
-            &nothing_but,
+            &rules,
             &answers,
             &told,
             Some(run::Stuck(&stuck)),
@@ -289,11 +289,9 @@ fn to_let_go(end: Option<End>, work: &Work) -> Option<End> {
         return None;
     }
     let end = end?;
-    // Where the work ended: its cancel that stands, or its merge's finish, the last of all.
-    let end_at = match end {
-        End::Cancelled => r.cancelled(),
-        End::Merged => r.finished.last().map(|f| f.at),
-    };
+    // Where the work ended: its cancel that stands, its end as merged outside the engine, or its merge's finish, the
+    // last of all.
+    let end_at = decide::ended_at(end, r);
     let failed =
         (r.pauses.iter()).rposition(|p| p.paused && p.by == Pauser::Engine && end_at.is_some_and(|e| p.at > e));
     if let Some(failed) = failed
@@ -318,13 +316,17 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
     match event {
         event @ (Event::Look
         | Event::Paused { .. }
-        | Event::Read { .. }
+        | Event::Followed { .. }
+        | Event::Unfollowed { .. }
+        | Event::Cleared { .. }
+        | Event::Talked { .. }
         | Event::Resumed
         | Event::Done { .. }
         | Event::Ran { .. }
         | Event::Filled { .. }
         | Event::Measured { .. }
         | Event::LeftBehind { .. }
+        | Event::SaidSession { .. }
         | Event::Forked { .. }
         | Event::Pulled { .. }
         | Event::Timed { .. }
@@ -425,6 +427,9 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             work.records.let_go.push(LetGo { cell, at });
         }
         Event::Cancelled { why } => {
+            if work.records.merged_outside().is_some() {
+                return Err(Refused::AlreadyStopped);
+            }
             if work.records.cancelled().is_none() {
                 let at = work.tick();
                 work.records.cancels.push(at);
@@ -432,6 +437,19 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     work.why_cancelled.insert(at, why);
                 }
             }
+        }
+        Event::MergedOutside { pull, why } => {
+            // A work that is stopped, or whose last cell has a run, takes no merge outside the engine: it has ended, or
+            // merges as that run finishes.
+            let r = &work.records;
+            let merged = flow.flow.cells().last().is_some_and(|last| {
+                (r.started.iter()).any(|s| s.cell == last.id && !r.abandoned.iter().any(|a| a.run == s.run))
+            });
+            if work.records.stopped().is_some() || merged {
+                return Err(Refused::AlreadyStopped);
+            }
+            let at = work.tick();
+            work.records.outside_merges.push(OutsideMerge { at, pull, why });
         }
         Event::Reopened { why } => {
             if work.records.cancelled().is_none() {
@@ -641,26 +659,71 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 waits_for,
             });
         }
-        Event::Read { versions } => {
-            // Each version is named by its number among the block's versions; the entry names it by its place, once
-            // each, in the order the store reads them back.
-            let mut read = Vec::with_capacity(versions.len());
-            for (block, number) in versions {
-                let Some(version) = work.records.place([&block], number) else {
-                    return Err(Refused::NoSuchBlockVersion { block, version: number });
-                };
-                read.push((block, version));
-            }
-            read.sort();
-            read.dedup();
-            // What the owner has read already is not kept again, and an entry with nothing new adds nothing.
-            let read: Vec<(BlockId, Seq)> = read
-                .into_iter()
-                .filter(|version| !work.records.owner_reads.iter().any(|r| r.versions.contains(version)))
-                .collect();
-            if !read.is_empty() {
+        Event::Followed { added, why } => {
+            // One followed already adds nothing: the entry that stands keeps its baseline.
+            if !work.records.followed() {
                 let at = work.tick();
-                work.records.owner_reads.push(OwnerRead { versions: read, at });
+                // What is added with the follow option is wholly new to the owner; what someone asks to follow later is
+                // new from the moment it is followed.
+                let (cause, baseline) = match added {
+                    true => (FollowCause::Added, None),
+                    false => (FollowCause::Asked { why }, Some(at)),
+                };
+                work.records.follows.push(Follow {
+                    at,
+                    followed: true,
+                    cause,
+                    baseline,
+                });
+            }
+        }
+        Event::Unfollowed { why } => {
+            if work.records.followed() {
+                let at = work.tick();
+                work.records.follows.push(Follow {
+                    at,
+                    followed: false,
+                    cause: FollowCause::Asked { why },
+                    baseline: None,
+                });
+            }
+        }
+        Event::Cleared { upto } => {
+            if upto >= work.tick() {
+                return Err(Refused::NoSuchPlace { upto: upto.0 });
+            }
+            // What was cleared already is not cleared again.
+            if work.records.clears.iter().all(|c| c.upto < upto) {
+                let at = work.tick();
+                work.records.clears.push(Cleared { at, upto });
+            }
+        }
+        Event::Talked { who, after, text } => {
+            if text.trim().is_empty() {
+                return Err(Refused::SaysNothing);
+            }
+            let latest = work::talk::latest(work);
+            if after > latest {
+                return Err(Refused::ReadTooFar { after, latest });
+            }
+            let at = work.tick();
+            work.talked.push(Talked {
+                at,
+                n: latest + 1,
+                who,
+                after,
+                text,
+            });
+            // The owner's words follow the item where it is not followed, from this follow on: what the architect
+            // answers after them is new to the owner. One followed already keeps the follow that stands.
+            if who == work::talk::Who::Owner && !work.records.followed() {
+                let at = work.tick();
+                work.records.follows.push(Follow {
+                    at,
+                    followed: true,
+                    cause: FollowCause::Talked,
+                    baseline: Some(at),
+                });
             }
         }
         Event::Resumed => {
@@ -757,6 +820,20 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             let at = work.tick();
             work.left_behind.push(LeftBehind { at, of, processes });
+        }
+        Event::SaidSession { run, attempt, id } => {
+            let number = began(work, run);
+            if number == ended(work, run) {
+                return Err(Refused::NoRoundUnderWay(run));
+            }
+            let at = work.tick();
+            work.said_sessions.push(SaidSession {
+                at,
+                run,
+                round: number,
+                attempt,
+                id,
+            });
         }
         Event::Forked { run, round, spent } => {
             // A round that began, at the place its run's entry says; a work that has ended has its fork's cost too.
@@ -945,7 +1022,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
 /// a wait made or came to rest for the owner at a limit, and not when a round of it began or is held.
 fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut Vec<Effect>) -> bool {
     let choices = choices(flow);
-    let nothing_but = nothing_but(flow);
+    let rules = return_rules(flow, work, run);
     let answers = answers(flow, work, run);
     let Some(told) = told(&flow.flow, &work.records, run) else {
         return false;
@@ -954,7 +1031,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let Some(requires) = requires(
         flow,
         &choices,
-        &nothing_but,
+        &rules,
         &answers,
         &told,
         Some(run::Stuck(&stuck)),
@@ -1227,13 +1304,14 @@ pub(crate) fn choices(flow: &Compiled) -> BTreeMap<BlockId, Vec<String>> {
         .collect()
 }
 
-/// Of each choice of the flow that says it, by a value of it, the other blocks a return that writes it with that value
-/// may hold, and no more of what its cell may write (`with_nothing_but`).
-pub(crate) fn nothing_but(flow: &Compiled) -> BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>> {
-    (flow.blocks.iter())
-        .filter(|(_, declared)| !declared.with_nothing_but.is_empty())
-        .map(|(block, declared)| (block.clone(), declared.with_nothing_but.clone()))
-        .collect()
+/// The rules of which blocks a return of the run's cell holds, as its rounds are told them
+/// ([`Compiled::return_rules`]); none where the run's cell is not in the flow.
+pub(crate) fn return_rules(flow: &Compiled, work: &Work, run: RunId) -> run::ReturnRules {
+    (work.records.started.iter())
+        .find(|s| s.run == run)
+        .and_then(|started| flow.flow.place(&started.cell))
+        .map(|place| flow.return_rules(place))
+        .unwrap_or_default()
 }
 
 /// What the flow requires of what the run's cell returns, with what its round was told; none where the run's cell is
@@ -1242,7 +1320,7 @@ pub(crate) fn nothing_but(flow: &Compiled) -> BTreeMap<BlockId, BTreeMap<String,
 pub(crate) fn requires<'a>(
     flow: &'a Compiled,
     choices: &'a BTreeMap<BlockId, Vec<String>>,
-    nothing_but: &'a BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>>,
+    rules: &'a run::ReturnRules,
     answered_by: &'a BTreeMap<BlockId, Answer>,
     told: &'a Told,
     stuck: Option<run::Stuck<'a>>,
@@ -1255,14 +1333,12 @@ pub(crate) fn requires<'a>(
     Some(Requires {
         outputs: &flow.flow.cells()[place].outputs,
         groups: &flow.flow.cells()[place].groups,
-        must_write: &spec.must_write,
+        rules,
         choices,
         returns: spec.returns,
         told,
         answered_by,
         dialogues: &flow.flow.cells()[place].dialogues,
-        verdicts: &flow.flow.cells()[place].verdicts,
-        nothing_but,
         questions: asked::questions_of(flow, &spec.id),
         words: spoken::words_of(flow, &spec.id),
         stuck,

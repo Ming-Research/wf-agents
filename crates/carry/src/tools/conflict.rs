@@ -78,12 +78,25 @@ mod tests {
             said: &said,
             tools: &[],
         };
+        let locking = super::super::Locking::none();
         let call = Call {
             id: CallId(1),
             name: RUN_TESTS,
             input,
+            locking: &locking,
+            may_change: true,
         };
-        match answer(&host, &repo.project, &branch, &told, &call, &mut Stop::never()).await {
+        match answer(
+            &host,
+            &repo.project,
+            &branch,
+            &told,
+            &call,
+            &tokio::sync::Mutex::new(()),
+            &mut Stop::never(),
+        )
+        .await
+        {
             Answer::Result(said) => (said, host.asked()),
             Answer::Withdrawn => panic!("nothing withdrew it"),
             Answer::Held(_) => panic!("nothing held it"),

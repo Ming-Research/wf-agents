@@ -160,12 +160,19 @@ const ACCOUNT: &str = "work";
 fn warm() -> driver::Policy {
     driver::Policy {
         samples: 3,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(MODEL.to_string())),
         changed: None,
         warm: Some(driver::Warm {
             life_ms: 3_600_000,
             after_ms: 3_300_000,
             unmeasured_pings: 2,
+            shape: driver::prices::Shape {
+                written: 2.0,
+                output: 5.0,
+                read_most: 0.1,
+            },
             budget: None,
         }),
     }
@@ -387,6 +394,7 @@ impl History {
             writes,
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let let_on = self.room.chance(33);
         self.act(Act::Add(new));
@@ -626,6 +634,7 @@ impl History {
                     .any(|c| c.id.as_str() == cell.as_str() && c.kind == flow::Kind::Agent);
                 if agent && self.warming {
                     let on = engine::RanOn {
+                        program: "claude".to_string(),
                         level: "1".to_string(),
                         model: MODEL.to_string(),
                         effort: None,

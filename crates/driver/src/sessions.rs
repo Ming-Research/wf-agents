@@ -1,8 +1,10 @@
 //! When a line of a work begins a new session, as the driver works it out of the work's records after each thing that
 //! happened and before the walk: so that a new session is recorded before the line's next round is given.
 //!
-//! With the installation's [`Policy`], a line begins a new session at its next round when the model its session's
-//! rounds ran on, as the work's records say, is not the one its rounds run on now; or when what a new session of it
+//! With the installation's [`Policy`], a line begins a new session at its next round when the agents' program its
+//! session's rounds ran on, as the work's records say, is not the one the rounds run with now, which keeps nothing of a
+//! session another program made; when the model its session's rounds ran on is not the one its rounds run on now; or
+//! when what a new session of it
 //! would begin with now, its system prompt or its form of return, as the carriers make it from the flow and the work's
 //! worktree, is not what its session began with, or cannot be made ([`Policy::changed`]): a session keeps what it
 //! began with, so a flow installed since, main taken in or the work's own change of the project's files reaches the
@@ -39,6 +41,13 @@ use crate::budget::Budget;
 pub struct Policy {
     /// How many values of a history a line is worked out from at least ([`crate::history`]).
     pub samples: usize,
+    /// The agents' program the rounds run with now, by its name.
+    pub program: String,
+    /// The model a try ran on, by its program's name and the program's name of the model: the name of the model
+    /// whatever the program writes beside it for how it runs it, by which the history, the prices and the judgments
+    /// tell the model. The program says it; the driver names none.
+    #[allow(clippy::type_complexity)]
+    pub model_of: Box<dyn Fn(&str, &str) -> String + Send>,
     /// The model a round of the cell, for the item, runs on now; none where it cannot run.
     #[allow(clippy::type_complexity)]
     pub model: Box<dyn Fn(&Item, &CellSpec) -> Option<String> + Send>,
@@ -52,15 +61,18 @@ pub struct Policy {
 }
 
 /// How the sessions of lines that wait for their next round are kept warm ([`crate::warm`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Warm {
     /// How long the agents' program's prompt cache keeps a session after its last call, in milliseconds.
     pub life_ms: u64,
     /// How long after a session's last call it is sent a keep-warm ping, in milliseconds: less than the life.
     pub after_ms: u64,
     /// How many pings one wait of a session is worth where the work's own reports do not yet tell its model's prices,
-    /// which tell it otherwise ([`crate::prices`]): [`crate::prices::UNMEASURED_PINGS`], the fewest any model is worth.
+    /// which tell it otherwise ([`crate::prices`]): as many as the program's shape makes at the dearest read
+    /// ([`crate::prices::Shape::unmeasured_pings`]), the fewest any model is worth.
     pub unmeasured_pings: u32,
+    /// How the service the program in use calls prices a model's tokens, by which the work's reports tell its prices.
+    pub shape: crate::prices::Shape,
     /// The most a work may spend, as the installation says ([`crate::budget`]); none where it sets no budget. A work
     /// the engine paused past the bar its budget sets is pinged no more, a ping counting in its spend.
     pub budget: Option<Budget>,
@@ -106,7 +118,9 @@ fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a st
 }
 
 /// The new session the line of the work of this number begins at its next round, as the policy says: where its
-/// session's rounds ran on another model than the line's rounds run on now; or where a new session of it would begin
+/// session's rounds ran on another agents' program than the one the rounds run with now, which can go on in no
+/// session another program made; where they ran on another model than the line's rounds run on now; or where a new
+/// session of it would begin
 /// with another system prompt or form of return than its session began with, or with one that cannot be made, the
 /// record holding the context of the session it leaves where one was told. One whose rounds ran under another account
 /// goes on (decision a-line-goes-on-in-its-session-under-another-account), and a session past the installation's
@@ -123,6 +137,16 @@ pub fn due(
     let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
     let session = number_at(work, line, work.tick());
     let began = began_on(work, line, on_line, session);
+    if let Some(began) = began
+        && began.program != policy.program
+    {
+        return Some(Event::Anew {
+            line: line.to_string(),
+            why: Why::Program {
+                was: began.program.clone(),
+            },
+        });
+    }
     // What a round of the line runs on now, as the policy says for a cell of the line; none where it cannot run, which
     // its round says when it fails. Any cell of the line will do: the levels above the item's that a round runs at are
     // the line's, so a line's model does not depend on which cell runs.

@@ -36,9 +36,9 @@ fn has(dir: &Path) -> Has {
 
 /// The flows the engine runs.
 pub enum Flows {
-    /// The flows in these directories, the first being the one the flow page shows.
+    /// The flows in these directories, in the order the flow page lists them.
     Directories(Vec<PathBuf>),
-    /// These flows of the ones the program carries, by name, the first being the one the flow page shows: the engine
+    /// These flows of the ones the program carries, by name, in the order the flow page lists them: the engine
     /// takes the files they are carried in out into the data directory as it starts.
     Program(Vec<String>),
 }
@@ -86,8 +86,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         },
     };
     let dirs = &dirs[..];
-    // The flow page shows the first flow given.
-    let Some(shown) = dirs.first() else {
+    // The flows are all beside one directory, so the first one's tells which project's checkout holds them.
+    let Some(first) = dirs.first() else {
         eprintln!("no flow is given: the engine runs on at least one");
         return ExitCode::FAILURE;
     };
@@ -176,12 +176,12 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             Read::Script(_) => scripted,
             Read::Settings(settings, _) => Projects::new(settings.projects.keys().cloned()),
         };
-        // The checkout of the project whose repository holds the flows shown, for what the page shows an agent is sent,
+        // The checkout of the project whose repository holds the flows, for what the page shows an agent is sent,
         // its declaration (`wf-agents.toml`) and its files being read there; none where no project's does, as with a
         // script.
         let project = match &with {
             Read::Script(_) => None,
-            Read::Settings(settings, _) => holding(settings, shown),
+            Read::Settings(settings, _) => holding(settings, first),
         };
         // What the block of main says as a watch reads its head, in the words its definition gives: the same in every
         // flow, whose engine's data are shared. Filled with the name of the project's main branch, which the settings give.
@@ -212,7 +212,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                         return ExitCode::FAILURE;
                     }
                 }
-                match carry::carry(*settings, data, *beside, &flows) {
+                match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
                     Ok((carriers, watches, declarations)) => {
                         // The page shows each project's declaration as the carriers read it, or why it is held.
                         if let Some(install) = install.as_mut() {
@@ -227,8 +227,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
             }
         };
-        // The version of the flow shown that the engine starts with, which the page says beside the files it reads.
-        let installed = web::installed_version(&flows);
+        // The version of each flow that the engine starts with, which the page says beside the files it reads.
+        let installed: Vec<(String, String)> = (flows.iter())
+            .map(|flow| (flow.name.clone(), web::installed_version(flow)))
+            .collect();
         let (service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock)) {
             Ok(opened) => opened,
             Err(fault) => {
@@ -245,12 +247,19 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 handle.outside(&project, carry::MAIN, &says);
             }));
         }
-        // The page lays out what an agent is sent as a cell is entered, read from beside the flow shown, with the
-        // project's own files as its checkout holds them.
-        let in_dir = shown.clone();
-        let mut flows_shown = web::Flows::dirs(shown.clone(), Box::new(move |_: &Source| has(&in_dir)));
-        flows_shown.alike.project = project;
-        flows_shown.installed = installed;
+        // The page lays out what an agent is sent as a cell is entered, read from beside each flow, with the project's own
+        // files as its checkout holds them. The flows are offered in the order they were given, each by the name the
+        // engine keeps it under.
+        let offered = (dirs.iter().zip(installed))
+            .map(|(dir, (name, version))| {
+                let in_dir = dir.clone();
+                let mut offered = web::Offered::dir(name, dir.clone(), Box::new(move |_: &Source| has(&in_dir)));
+                offered.alike.project = project.clone();
+                offered.installed = Some(version);
+                offered
+            })
+            .collect();
+        let flows_shown = web::Flows(offered);
         // One task keeps the copies, a step at a time, with the time the loop reads from its clock; an engine that
         // keeps none says so on the route of the copies.
         let handle = service.handle();
@@ -260,7 +269,19 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             about
         });
         let (levels_of_observations, projects_of_observations) = (levels.clone(), projects.clone());
-        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, about);
+        // The talks between the owner and the architect are kept in the store's file, which the loop has opened, each
+        // message with its item's work: they are read from the file through connections of their own.
+        let talks = match web::talks::Talks::open(data.join(store::FILE)) {
+            Ok(talks) => talks,
+            Err(fault) => {
+                eprintln!(
+                    "The talks of the items cannot be read: {}.",
+                    service::store_fault_words(&fault)
+                );
+                return ExitCode::FAILURE;
+            }
+        };
+        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, talks, about);
         // The observations are read, added to, changed and marked read through connections of their own to the store's
         // file.
         let router = router.merge(web::observations::router(
@@ -332,7 +353,7 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
     Ok(web::settings::Install {
         file,
         read: Box::new(|text| {
-            let settings = carry::Settings::read(text)?;
+            let settings = carry::Settings::read(text, &crate::programs())?;
             settings.levels()?;
             serde_json::to_value(&settings).map_err(|e| e.to_string())
         }),
@@ -464,7 +485,7 @@ fn script_projects(with: &With) -> Projects {
     Projects::one(&name.unwrap_or_default())
 }
 
-/// The checkout of the project whose repository holds the directory of the flow shown, where one does.
+/// The checkout of the project whose repository holds this directory of a flow, where one does.
 fn holding(settings: &carry::Settings, shown: &Path) -> Option<PathBuf> {
     let shown = std::fs::canonicalize(shown).ok()?;
     (settings.projects.values())
@@ -556,6 +577,17 @@ fn read(dirs: &[PathBuf], with: &With) -> Option<(Vec<Compiled>, Read)> {
             }
         }
     }
+    // The engine keeps its flows, and the page finds them, by their names: a name given twice would leave one of them
+    // unused.
+    for (at, flow) in flows.iter().enumerate() {
+        if flows[..at].iter().any(|earlier| earlier.name == flow.name) {
+            eprintln!(
+                "{}: two of the flows given have this name, and the engine keeps its flows by their names",
+                flow.name
+            );
+            wrong = true;
+        }
+    }
     // What the driver and the watch of main write of a flow, whatever carries its works out, checked once the flows
     // compiled: a text they fill that the flow does not give would be written empty.
     for fault in (flows.iter()).flat_map(|flow| [driver::faults(flow), carry::main_faults(flow)].concat()) {
@@ -564,7 +596,10 @@ fn read(dirs: &[PathBuf], with: &With) -> Option<(Vec<Compiled>, Read)> {
     }
     let read = match with {
         With::Script(script) => read_script(script, &flows, compiled_all, &mut wrong).map(Read::Script),
-        With::Settings(settings) => match (carry::Settings::load(settings), beside(dirs, &flows)) {
+        With::Settings(settings) => match (
+            carry::Settings::load(settings, &crate::programs()),
+            beside(dirs, &flows),
+        ) {
             (Ok(settings), Ok(beside)) => {
                 // What the real acts need of a flow and of their words, checked once the flows compiled; what the
                 // system prompts of its lines are made of, its texts' settings with their values and its places
@@ -604,8 +639,8 @@ struct Start {
 }
 
 /// What keeps the real carriers from carrying out the flows, every fault at once: what the acts need of a flow and of
-/// their words beside the flows; what every agent is refused whatever its project, beside the flows, and the program
-/// the installation names ([`carry::permissions::faults`]), and the variables the installation keeps for the agents
+/// their words beside the flows; what every agent is refused whatever its project, beside the flows, and the command of
+/// each program the installation names ([`carry::permissions::faults`]), and the variables the installation keeps for the agents
 /// where the flows give them ([`carry::cli::kept_faults`]), the same for every project and said once; what the texts
 /// sent to the agents name and hold where it is the flows', the same for every project; and two projects in one
 /// repository, each said with the projects' keys. Of each project, what is wrong with its declaration on its main, with the files it names, its heavy
@@ -617,12 +652,15 @@ fn start(settings: &carry::Settings, beside: &flow::agents::Agents, flows: &[Com
         .collect();
     let words = carry::word_faults(&beside.acts.check).into_iter();
     faults.extend(words.map(|fault| format!("{}/{fault}", beside.root.display())));
-    faults.extend(carry::permissions::faults(beside, &settings.agents.command));
+    let commands: Vec<(String, String)> = (settings.agents.programs.iter())
+        .map(|(name, program)| (name.clone(), program.command.clone()))
+        .collect();
+    faults.extend(carry::permissions::faults(beside, &commands));
     faults.extend(carry::cli::kept_faults(
         &settings.agents.env,
         &beside.refused.environment,
     ));
-    let (declared, wrong) = carry::projects::declared(settings, beside, flows);
+    let (declared, wrong) = carry::projects::declared(settings, &crate::programs(), beside, flows);
     faults.extend(wrong);
     let held = (declared.iter())
         .filter_map(|(name, declared)| {
@@ -806,7 +844,7 @@ mod tests {
     /// The sample's settings, on a repository of their own whose main holds the files its declaration names, and the
     /// declaration at its root.
     fn settings(dir: &Path) -> carry::Settings {
-        let mut settings = carry::Settings::read(SAMPLE).expect("it reads");
+        let mut settings = carry::Settings::read(SAMPLE, &crate::programs()).expect("it reads");
         let repo = dir.join("repo");
         repository(&repo, Some(&declaration()));
         settings.projects.get_mut("example").expect("the sample's project").repo = repo;
@@ -822,7 +860,7 @@ mod tests {
                  repository = \"owner/{name}\"\n\n[github_app]\napp_id = 1\ninstallation_id = 2\n\
                  private_key = \"/the/app.private-key.pem\"\n"
             );
-            carry::Settings::read(&format!("{SAMPLE}{table}"))
+            carry::Settings::read(&format!("{SAMPLE}{table}"), &crate::programs())
                 .expect("it reads")
                 .projects[name]
                 .clone()
@@ -961,7 +999,7 @@ mod tests {
     #[test]
     fn the_engine_starts_with_its_only_project_held_and_says_why() {
         let dir = tempfile::tempdir().expect("a directory");
-        let mut settings = carry::Settings::read(SAMPLE).expect("it reads");
+        let mut settings = carry::Settings::read(SAMPLE, &crate::programs()).expect("it reads");
         let repo = dir.path().join("repo");
         repository(&repo, None);
         settings.projects.get_mut("example").expect("the sample's project").repo = repo;
@@ -987,7 +1025,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let mut settings = settings(dir.path());
         let good = declaration();
-        let unprotected = good.replace(", \"wf-agents.toml\"]", "]");
+        let unprotected = good.replace("\"wf-agents.toml\", ", "");
         assert_ne!(unprotected, good, "the declaration lists itself as protected");
         with_project(
             &mut settings,
@@ -1085,11 +1123,11 @@ mod tests {
         // The program the installation names is refused as an entry is, so that one holding a `*` would refuse more than
         // it names: the start is kept from going on, and says the setting.
         let mut starred = settings.clone();
-        starred.agents.command = "co*dex".to_string();
+        (starred.agents.programs.get_mut("claude").expect("the sample's program")).command = "co*dex".to_string();
         let started = start(&starred, &beside, &compiled);
         assert_eq!(started.faults.len(), 1, "{:?}", started.faults);
         assert!(
-            started.faults[0].starts_with("agents.command: "),
+            started.faults[0].starts_with("agents.programs.claude.command: "),
             "{:?}",
             started.faults
         );
@@ -1127,7 +1165,7 @@ mod tests {
     #[test]
     fn the_page_reads_the_settings_as_the_engine_reads_them() {
         let sample = include_str!("../../carry/install.sample.toml");
-        let settings = carry::Settings::read(sample).expect("the sample reads");
+        let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
         let install = installed(PathBuf::from("install.toml"), &settings).expect("it is made");
         assert_eq!((install.read)(sample), Ok(install.running.clone()));
         assert_eq!(install.running["agents"]["slots"], 2);
@@ -1156,7 +1194,7 @@ mod tests {
             sample.contains("\nsubagents = {}"),
             "the sample's table of subagents is written in part"
         );
-        let settings = carry::Settings::read(&sample).expect("it reads");
+        let settings = carry::Settings::read(&sample, &crate::programs()).expect("it reads");
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, &sample).unwrap();

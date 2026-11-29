@@ -26,7 +26,26 @@ pub enum Went {
     Items,
     /// The work waited for its turn to check and merge: another work of its project held the turn.
     Turn,
-    /// Anything else, a stalled work among it.
+    /// The work would begin a round that takes a slot, and no round of it began: the engine had no slot free for it.
+    /// The walk, asked in a room with every slot free, says the round would begin; that it did not is the slots'.
+    Slot,
+    /// The work would begin a round and the account's usage limit held every round of an agent, of any work.
+    UsageLimit,
+    /// The work would begin a round and no network held the rounds of the service it would begin it with: the agents',
+    /// or the acts' host.
+    Offline,
+    /// The work would begin a round of an agent and the agents' service did not serve: it failed, was overloaded,
+    /// throttled the account's requests or did not answer in time.
+    Unavailable,
+    /// The engine held a call of a tool, or a round of an act, until GitHub's limit on its requests passed.
+    HostLimit,
+    /// The engine held a call of a tool, or a round of an act, until a fault of GitHub's own passed.
+    HostFault,
+    /// The engine held a call of a tool, or a round of an act, until a machine of the project's CI took the run asked for.
+    NoRunner,
+    /// Anything else, a stalled work among it. In what was kept before `Slot` was told apart ([`KeptTime::separated`]) a
+    /// wait for a slot is here too, and in what was kept before the waits on the outside were told apart each of them
+    /// is.
     Other,
 }
 
@@ -56,4 +75,8 @@ pub struct KeptTime {
     /// Each stretch the work held the turn, in order, as the flow it ended on decided it. None for a work that kept its
     /// time before the turn was worked out from records: it is read as one that never held it.
     pub turn: Option<Vec<TurnSpan>>,
+    /// Whether the stretches tell a wait for a slot apart from the other waits ([`Went::Slot`]): what was kept before
+    /// that was told apart has such waits among its `Other`, and they cannot be told again, the version it ended on no
+    /// longer being compiled.
+    pub separated: bool,
 }

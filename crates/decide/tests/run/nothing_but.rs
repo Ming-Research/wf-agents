@@ -9,7 +9,7 @@ use super::*;
 fn alone() -> Spec {
     let mut s = spec();
     s.outputs.extend(["found".into(), "asking".into(), "spoken".into()]);
-    s.nothing_but = BTreeMap::from([(
+    s.rules.nothing_but = BTreeMap::from([(
         "verdict".into(),
         BTreeMap::from([("yes".to_string(), vec!["found".into()])]),
     )]);

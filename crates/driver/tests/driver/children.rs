@@ -1,9 +1,10 @@
 //! How many open children an act leaves an item with: an item's children are the items whose main dependency is on it,
-//! and a child is open while its work has neither merged nor been cancelled. An act that leaves an item with more than
-//! it had, and more than the warning, is done and says so; more than the most, it is refused and changes nothing. An
-//! act that lowers a count, or leaves an item past a limit no higher, is never refused. Every act that can move a
-//! child is held to it: an item added with its dependencies, a dependency added, taken away or made the main one, a
-//! cancel and a reopen, each alone or asked together with others.
+//! and a child is open while its work has neither merged, in the engine or outside it, nor been cancelled. An act that
+//! leaves an item with more than it had, and more than the warning, is done and says so; more than the most, it is
+//! refused and changes nothing. An act that lowers a count, or leaves an item past a limit no higher, is never refused.
+//! Every act that can move a child or end one is held to it: an item added with its dependencies, a dependency added,
+//! taken away or made the main one, a cancel, an end as merged outside the engine and a reopen, each alone or asked
+//! together with others.
 
 use driver::{Asked, Children, Crowded};
 use store::ItemChange;
@@ -140,6 +141,33 @@ fn a_reopen_is_held_to_the_children_it_opens_again() {
     // Reopened as b4 is cancelled, q is left with three.
     let (_, todos, warned) =
         (h.changes_crowding(vec![(b[3], Asked::Cancel), (b[2], Asked::Reopen)])).expect("the changes are taken");
+    assert_eq!(warned, []);
+    h.released(todos);
+}
+
+#[test]
+fn a_child_ended_as_merged_outside_the_engine_is_open_no_more_and_stays_where_it_stands() {
+    let mut h = held();
+    let b = free(&mut h, &["b1", "b2", "b3", "b4", "b5"]);
+    let (q, _, _) = h.add_crowding(new_item("q", &b[0..3], "short"));
+    // b1 ended, q has two open children, and b4 is its third.
+    let (_, todos, warned) =
+        (h.changes_crowding(vec![(b[0], Asked::MergedOutside(559))])).expect("b1 is ended as merged outside");
+    assert_eq!(warned, []);
+    h.released(todos);
+    assert_eq!(h.d().main_dependent(b[0]), Some(q));
+    assert_eq!(
+        taken(&mut h, vec![(q, Asked::Item(ItemChange::DependsOn(b[3])))]),
+        [crowded(Some(q), 3, LIMITS.warn)]
+    );
+    // b5 would be its fourth, and is its third where b2 is ended in the same act, which leaves q no higher.
+    let on_b5 = (q, Asked::Item(ItemChange::DependsOn(b[4])));
+    assert_eq!(
+        refused(&mut h, vec![on_b5.clone()]),
+        Failed::Crowded(vec![crowded(Some(q), 4, LIMITS.most)])
+    );
+    let (_, todos, warned) =
+        (h.changes_crowding(vec![on_b5, (b[1], Asked::MergedOutside(560))])).expect("the changes are taken");
     assert_eq!(warned, []);
     h.released(todos);
 }

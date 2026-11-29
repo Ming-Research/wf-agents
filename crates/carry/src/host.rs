@@ -5,7 +5,8 @@
 //! host it is.
 //!
 //! - [`Local`]: the local repository is the host: its own main branch, the project's check command, and a merge in its
-//!   checkout; an agent's check runs the command on the worktree as it stands.
+//!   checkout; an agent's check runs the command on a checkout of the commit it names, or else of the last commit of its
+//!   work's branch.
 //! - [`GitHub`]: the repository on GitHub is the host: its main branch, the full workflows the engine runs by hand on
 //!   the commit that its pull request merges, and that merge; an agent's `run_tests` runs the tests it names by the
 //!   fast workflow, on the commit it names or else the last commit of its work's branch, which the engine pushes to a
@@ -272,12 +273,14 @@ pub trait Host: Send + Sync + 'static {
     /// and asks for no publishing is run as nothing, and said so. An `Err` is why it could not run them, for the agent
     /// too, except where it is [held](Failed::held): GitHub's limit, a fault of GitHub's, no machine taking the run and
     /// a fault of the network keep it from running them for now, and the call is asked again after a wait. What failed
-    /// is said as [`Host::verdict`] says it.
+    /// is said as [`Host::verdict`] says it. `repository` is the lock of [`Host::verdict`]: a host whose tool works in
+    /// the project's repository holds it for that work alone, never while the tests run.
     fn run_tests(
         &self,
         branch: &Branch<'_>,
         named: &Named,
         asking: Asking,
+        repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Option<String>, Failed>> + Send;
 
@@ -303,8 +306,85 @@ pub trait Host: Send + Sync + 'static {
     fn open_pulls(&self) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send;
 }
 
+/// The commit a call of `run_tests` runs, and what the worktree holds that is not in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ToRun {
+    pub(crate) commit: String,
+    /// The files and directories git does not track, one to a line, which are in no commit and so not in the run; none
+    /// where a commit was named, whatever the worktree holds then.
+    pub(crate) untracked: String,
+}
+
+/// Why a call of `run_tests` has no commit to run, with what the worktree holds that shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// A merge is under way in the worktree and is not committed: these are its changes.
+    MergeUnderWay(String),
+    /// The worktree has these changes to tracked files that are not committed.
+    Uncommitted(String),
+    /// The commit named is none git finds in the worktree, for this reason.
+    CommitUnknown(String),
+}
+
+impl Refusal {
+    /// What the agent is told, in the words of the tool's file.
+    pub(crate) fn said(&self, words: &flow::agents::CommitWords) -> String {
+        use flow::agents::fill;
+        match self {
+            Refusal::MergeUnderWay(changes) => fill(&words.merge_under_way, &[("changes", changes)]),
+            Refusal::Uncommitted(changes) => fill(&words.uncommitted, &[("changes", changes)]),
+            Refusal::CommitUnknown(why) => fill(&words.commit_unknown, &[("why", why)]),
+        }
+    }
+}
+
+/// The commit a call of `run_tests` runs, whichever host runs it: the commit named, as git names one in the work's
+/// worktree, whatever the worktree holds; or else the last commit of the work's branch, where no merge is under way and
+/// no tracked file has a change that is not committed, and with the files git does not track named, which are in no
+/// commit. A refusal is the agent's to answer; an `Err` is why git could not say.
+pub(crate) async fn commit_to_run(
+    project: &crate::settings::Project,
+    place: &Place,
+    name: Option<&str>,
+) -> Result<Result<ToRun, Refusal>, String> {
+    use crate::git;
+    let dir = git::worktree(place)?;
+    let Some(name) = name else {
+        if git::merging(&dir).await? {
+            return Ok(Err(Refusal::MergeUnderWay(git::uncommitted(&dir).await?)));
+        }
+        let changes = git::uncommitted(&dir).await?;
+        if !changes.is_empty() {
+            return Ok(Err(Refusal::Uncommitted(changes)));
+        }
+        let untracked = git::untracked(&dir).await?;
+        let commit = git::git(&project.repo, &["rev-parse", &place.reference()]).await?;
+        return Ok(Ok(ToRun { commit, untracked }));
+    };
+    // A name that begins with a dash would be read as an option by git, whatever follows it.
+    if name.starts_with('-') {
+        return Ok(Err(Refusal::CommitUnknown(format!(
+            "{name}: a name does not begin with a dash"
+        ))));
+    }
+    let spec = format!("{name}^{{commit}}");
+    let found = git::said(&dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec]).await?;
+    if found.ok && !found.out.is_empty() {
+        return Ok(Ok(ToRun {
+            commit: found.out,
+            untracked: String::new(),
+        }));
+    }
+    let why = if found.err.is_empty() {
+        format!("{name} is no commit")
+    } else {
+        found.err
+    };
+    Ok(Err(Refusal::CommitUnknown(why)))
+}
+
 /// The tests, the checks and the measurements an agent names to `run_tests`, each as it wrote it, the commit it names
-/// to run them on, and whether it asks for the commit to be left on the host.
+/// to run them on, whether it asks for the commit to be left on the host, and whether it asks for the lock files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Named {
     pub tests: Vec<String>,
@@ -316,6 +396,9 @@ pub struct Named {
     /// Whether the commit is to be left on the host, on a reference of the work's own, for as long as the work lasts, so
     /// that a workflow the agent starts itself can be given it.
     pub publish: bool,
+    /// Whether the project's lock files are to be brought up to date first, which the tool does before it asks the host
+    /// for anything: a host reads nothing of it.
+    pub lock: bool,
 }
 
 /// A measurement an agent names: the name the project's declaration gives it, and the inputs of its workflow the agent
@@ -331,6 +414,11 @@ impl Named {
     /// does not make a request to run anything.
     pub fn is_empty(&self) -> bool {
         self.tests.is_empty() && self.checks.is_empty() && self.measure.is_empty() && !self.publish
+    }
+
+    /// Whether the lock files are asked for and nothing else is: there is nothing to ask the host to run.
+    pub fn asks_only_lock(&self) -> bool {
+        self.lock && self.is_empty()
     }
 }
 
@@ -379,9 +467,10 @@ impl<H: Host> Host for Arc<H> {
         branch: &Branch<'_>,
         named: &Named,
         asking: Asking,
+        repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
-        (**self).run_tests(branch, named, asking, stop).await
+        (**self).run_tests(branch, named, asking, repository, stop).await
     }
 
     async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {

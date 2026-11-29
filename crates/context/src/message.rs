@@ -81,6 +81,13 @@ pub struct Situation {
     /// could not be read, so the round is told to give it whole (`sent_back.toml`, `again_whole`). Only where
     /// `sent_back`.
     pub whole: bool,
+    /// The round completes the return its own reasons were sent back for: it gives only what they list, and is told
+    /// no rule of what its return holds. Only where `sent_back`, and never with `whole`.
+    pub completes: bool,
+    /// The round's cell still waits for the results of calls, or for the answer to a question, as the round begins
+    /// ([`decide::run::Told::waits`]): its return is held to no block its cell must hand in every time and to no
+    /// verdict, and is told neither.
+    pub waits: bool,
 }
 
 /// What fills the places of a message filled in a run. Either way, each setting that the cell's task, what the cell
@@ -177,10 +184,13 @@ pub enum By {
 /// branch's name and `main` the commit of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Main {
+    /// It was merged as the commit `merge`; `set_aside` is where each file the engine moved out of the worktree to merge
+    /// it, because it stood where the merge writes a file and no commit holds it, now stands: none where it moved none.
     TookIn {
         name: String,
         main: String,
         merge: String,
+        set_aside: Vec<String>,
     },
     Conflict {
         name: String,
@@ -195,15 +205,14 @@ pub enum Main {
         merging: bool,
     },
     /// It could not be taken in, for a cause the round is not told.
-    Failed {
-        name: String,
-    },
+    Failed { name: String },
 }
 
 impl Main {
     /// The key of its words in the part `main` of `message.toml`.
     pub fn key(&self) -> &'static str {
         match self {
+            Main::TookIn { set_aside, .. } if !set_aside.is_empty() => "set_aside",
             Main::TookIn { .. } => "text",
             Main::Conflict { .. } => "conflict",
             Main::Uncommitted { merging: true, .. } => "merging",
@@ -245,7 +254,7 @@ impl Called {
 
 /// The keys of the words of the part `main` of `message.toml`, and of those of a call in `results.toml`, in the
 /// order the files write them.
-pub const MAIN: [&str; 5] = ["text", "conflict", "uncommitted", "merging", "failed"];
+pub const MAIN: [&str; 6] = ["text", "set_aside", "conflict", "uncommitted", "merging", "failed"];
 pub const CALLS: [&str; 4] = ["tool", "tool_alone", "at_limit", "unknown"];
 
 /// In which of its forms a part is sent.
@@ -417,6 +426,8 @@ pub fn defined(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Defined>
                     ..made(build.text(part).unwrap_or_default())
                 });
             }
+            // Every rule the cell's returns are held to; nothing for a cell held to none.
+            Part::HandsIn => out.extend(build.text(part).map(made)),
             _ => out.push(made(build.text(part).unwrap_or_default())),
         }
     }
@@ -485,6 +496,7 @@ pub fn message(
             }
             Part::Results if situation.results.is_empty() => {}
             Part::SentBack if !situation.sent_back => {}
+            Part::HandsIn if situation.completes => {}
             _ if part.kind.is_some() && situation.holds.iter().any(|h| h == part.part.name()) => {
                 let held = build.held(part);
                 if !held.is_empty() {
@@ -619,6 +631,7 @@ impl Build<'_> {
             Part::Outputs => self.outputs(),
             Part::Results => self.results(),
             Part::SentBack => self.sent_back(),
+            Part::HandsIn => self.hands_in()?,
             Part::Heading | Part::Task | Part::Context | Part::New => own,
         })
     }
@@ -631,6 +644,7 @@ impl Build<'_> {
         };
         let text = match key {
             "text" => &part.text,
+            "set_aside" => &part.set_aside,
             "conflict" => &part.conflict,
             "uncommitted" => &part.uncommitted,
             "merging" => &part.merging,
@@ -647,9 +661,17 @@ impl Build<'_> {
         let part = self.words.message.parts.iter().find(|p| p.part == Part::Main);
         let between = part.and_then(|p| p.between.as_deref()).unwrap_or_default();
         let places: Vec<(&str, String)> = match main {
-            Main::TookIn { name, main, merge } => {
-                vec![("name", name.clone()), ("main", main.clone()), ("merge", merge.clone())]
-            }
+            Main::TookIn {
+                name,
+                main,
+                merge,
+                set_aside,
+            } => vec![
+                ("name", name.clone()),
+                ("main", main.clone()),
+                ("merge", merge.clone()),
+                ("files", set_aside.join(between)),
+            ],
             Main::Conflict { name, main, files } => vec![
                 ("name", name.clone()),
                 ("main", main.clone()),
@@ -667,10 +689,10 @@ impl Build<'_> {
     }
 
     /// What the cell writes, with its task: its blocks, each on a line with its marks and its words, as `[outputs]` of
-    /// `return.toml` says; after the list its `owner_reads`, once, where a block of it is one the owner reads, and its
-    /// `every_time`, once, where a block of it is one the cell must hand in every time; then what the cell is told of
-    /// writing each block whose file says it, each a paragraph, in the order of the list, with what its file says
-    /// after it where the cell has such a block; that it writes none, where it writes none.
+    /// `return.toml` says; after the list its `owner_reads`, once, where a block of it is one the owner reads; then
+    /// what the cell is told of writing each block whose file says it, each a paragraph, in the order of the list,
+    /// with what its file says after it where the cell has a block it must hand in every time; that it writes none,
+    /// where it writes none.
     fn outputs(&self) -> Vec<Piece> {
         let told = &self.words.returns.outputs;
         let place = self.flow.flow.place(&self.cell.id);
@@ -712,7 +734,6 @@ impl Build<'_> {
         let shown = (outputs.iter()).any(|block| self.flow.blocks.get(block).is_some_and(|b| b.readers.shown));
         let reads = shown.then(|| told.owner_reads.trim().to_string());
         let marked = (outputs.iter()).any(|block| self.cell.must_write.contains(block));
-        let every_time = marked.then(|| told.every_time.trim().to_string());
         let words = (outputs.iter())
             .filter_map(|block| self.flow.blocks.get(block))
             .flat_map(|block| {
@@ -723,10 +744,65 @@ impl Build<'_> {
         let parts: Vec<String> = [told.heading.clone(), list]
             .into_iter()
             .chain(reads)
-            .chain(every_time)
             .chain(words)
             .collect();
         written(&self.named(&parts.join("\n\n")))
+    }
+
+    /// The rules of which blocks the round's return holds, from the list the check of a return reads
+    /// ([`Compiled::return_rules`]), as `[hands_in]` of `return.toml` words them: for each block the cell writes, in
+    /// their order, that it hands the block in every time, each value of it that stands with nothing but some blocks,
+    /// and where its points go where it is a verdict; then what follows a block handed in every time. A round whose
+    /// cell waits is told no block it hands in every time and no verdict, as the check holds it to neither; the page,
+    /// which shows no round, every rule. None where nothing is left to tell.
+    fn hands_in(&self) -> Option<Vec<Piece>> {
+        let told = &self.words.returns.hands_in;
+        let place = self.flow.flow.place(&self.cell.id)?;
+        let rules = self.flow.return_rules(place);
+        let waits = self.situation.is_some_and(|s| s.waits);
+        let tick = |block: &BlockId| text::as_written(&fill(&told.only, &[("block", block.as_str())]));
+        let mut lines: Vec<String> = Vec::new();
+        let mut every_time = false;
+        for block in &self.flow.flow.cells()[place].outputs {
+            let name = block.as_str();
+            if !waits && rules.must_write.contains(block) {
+                every_time = true;
+                lines.push(text::as_written(&fill(&told.every_time, &[("block", name)])));
+            }
+            for (value, only) in rules.nothing_but.get(block).into_iter().flatten() {
+                let line = match only.is_empty() {
+                    true => fill(&told.alone, &[("block", name), ("value", value.as_str())]),
+                    false => {
+                        let only: Vec<String> = only.iter().map(tick).collect();
+                        let only = only.join(&told.between);
+                        fill(
+                            &told.nothing_but,
+                            &[("block", name), ("value", value.as_str()), ("only", only.as_str())],
+                        )
+                    }
+                };
+                lines.push(text::as_written(&line));
+            }
+            if let Some(verdict) = rules.verdicts.get(block).filter(|_| !waits) {
+                let places = [
+                    ("block", name),
+                    ("fails", verdict.fails.as_str()),
+                    ("dialogue", verdict.dialogue.as_str()),
+                ];
+                lines.push(text::as_written(&fill(&told.verdict, &places)));
+            }
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        let items: Vec<String> = (lines.iter())
+            .map(|line| text::as_written(&fill(&told.item, &[("text", line.as_str())])))
+            .collect();
+        let parts: Vec<String> = [told.heading.clone(), items.join("\n")]
+            .into_iter()
+            .chain(every_time.then(|| told.every_time_after.trim().to_string()))
+            .collect();
+        Some(written(&parts.join("\n\n")))
     }
 
     /// What comes before the results of the calls, in the words of `results.toml`.

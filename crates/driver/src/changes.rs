@@ -20,11 +20,11 @@
 //! [`store::Mains`]).
 //!
 //! An item's children are the items whose main dependency is on it, which the owner's page draws under it; a child is
-//! open while its work has neither merged nor been cancelled. An act, an item added or changes asked together, is held
-//! to how many open children it leaves each item with ([`Children`], [`crowding`]): past the most, it is refused; past
-//! the warning, it is done and warned of. Only an item the act leaves with more open children than it had counts, so
-//! that an act that lowers a count, or leaves an item already past a limit no higher, is never refused (decision
-//! `an-item-has-few-open-children`).
+//! open while its work has neither merged, in the engine or outside it, nor been cancelled. An act, an item added or
+//! changes asked together, is held to how many open children it leaves each item with ([`Children`], [`crowding`]):
+//! past the most, it is refused; past the warning, it is done and warned of. Only an item the act leaves with more
+//! open children than it had counts, so that an act that lowers a count, or leaves an item already past a limit no
+//! higher, is never refused (decision `an-item-has-few-open-children`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,6 +42,9 @@ pub enum Asked {
     Item(ItemChange),
     /// Its work is cancelled, and ends.
     Cancel,
+    /// Its work ends as merged by this pull request, which was merged outside the engine (decision
+    /// `an-item-may-end-by-a-merge-outside-the-engine`). The reason asked with it is kept with it.
+    MergedOutside(u64),
     /// It is reopened: it was cancelled, and its work goes on again once it is let on.
     Reopen,
 }
@@ -74,6 +77,9 @@ pub enum Unchangeable {
     /// Its work has a run of its last cell open, and merges as it finishes: it is not to depend on an item that has not
     /// ended, which would leave a merged item depending on one.
     Merging(ItemNumber),
+    /// Its work has a run of its last cell that is not abandoned: it merges as that run finishes, and a merge outside
+    /// the engine would end it twice.
+    MergingItself,
     /// Its work has made its branch: what an item continues is what its branch was made from.
     Placed,
     /// It would depend on an item that depends on it already, by this way: from the item it was to depend on,
@@ -109,6 +115,8 @@ pub enum Refused {
     BadContinues(Continues),
     /// It was to continue something, and its flow has no cell that starts a work, which would read it.
     NoStart,
+    /// The pull request it was to be merged by has no number a host gives one: 0.
+    BadPull,
     Unchangeable(Unchangeable),
 }
 
@@ -291,7 +299,7 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
                 .map(|other| other.item.number)
                 .collect()
         };
-        let merged = dependants(|other| other.ended == Some(End::Merged));
+        let merged = dependants(|other| matches!(other.ended, Some(End::Merged | End::MergedOutside)));
         if !merged.is_empty() {
             return refused(Unchangeable::MergedDependants(merged));
         }
@@ -306,6 +314,9 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
     }
     match asked {
         Asked::Reopen | Asked::Cancel => Ok(true),
+        Asked::MergedOutside(pull) if *pull == 0 => Err(Refused::BadPull),
+        Asked::MergedOutside(_) if planned.merging => refused(Unchangeable::MergingItself),
+        Asked::MergedOutside(_) => Ok(true),
         Asked::Item(change) => match change {
             ItemChange::Title(title) if title.trim().is_empty() => Err(Refused::BlankTitle),
             ItemChange::Title(title) => Ok(*title != item.title),
@@ -380,6 +391,11 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
         // with the cancel would come while it lets go.
         Asked::Cancel => {
             planned.ended = Some(End::Cancelled);
+            planned.letting_go = true;
+        }
+        // Ended as merged outside the engine, its work lets go of what it held in the same way, and is never reopened.
+        Asked::MergedOutside(_) => {
+            planned.ended = Some(End::MergedOutside);
             planned.letting_go = true;
         }
         Asked::Reopen => planned.ended = None,

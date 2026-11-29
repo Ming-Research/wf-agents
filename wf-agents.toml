@@ -112,12 +112,13 @@ too_long = "2h"
 merge_method = "squash"
 delete_branch = true
 
-# The paths that govern the project's agents, which the owner changes: where a work's change against main touches one,
-# the work says why each such change is needed (`flow/agents/return/fields/protected_changes.toml`) or takes it back,
-# and the engine asks the owner whether the change stays (`flow/agents/asks.toml`). A path ending in `/` is a
-# directory and everything in it. The declaration is listed, since it names commands the engine runs.
+# The paths that govern the project's agents and the store's tables, which the owner changes: where a work's change
+# against main touches one, the work says why each such change is needed (`flow/agents/return/fields/protected_changes.toml`)
+# or takes it back, and the engine asks the owner whether the change stays (`flow/agents/asks.toml`). A path ending in `/`
+# is a directory and everything in it. The declaration is listed, since it names commands the engine runs. The schema
+# defines the store's tables, so a change to a table is the owner's to see before it merges.
 [protected]
-paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", "wf-agents.toml"]
+paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", "wf-agents.toml", "db/schema.sql"]
 
 # The project's heavy commands, which take the host's processor, such as building, testing and measuring, each a command
 # with the start of its arguments: no agent runs them, and the project's tests are had through `run_tests` (principle
@@ -132,3 +133,16 @@ commands = ["cargo", "rustc", "rustup", "npm", "npx", "node --test", "tsc", "vit
 # (`CLAUDE_*`, `ANTHROPIC_*`) are refused here.
 [environment]
 RUSTUP_AUTO_INSTALL = "0"
+
+# The commands that bring the project's lock files up to date, which the engine runs for an agent that asks for it (`"lock":
+# true` in a request of `run_tests`), each with the files it may change. The agents may not run `cargo` or `npm`, and CI
+# reads both lock files strictly (`--locked`, `npm ci`), so a work that adds a dependency would otherwise wait for the
+# owner. The engine runs each command, in the order written, on a checkout of the work's head, and commits the files named
+# here and no others. Neither command builds anything: they resolve the dependencies and write the lock.
+[[lock]]
+command = "cargo metadata --format-version 1 > /dev/null"
+files = ["Cargo.lock"]
+
+[[lock]]
+command = "cd client && npm install --package-lock-only"
+files = ["client/package-lock.json"]

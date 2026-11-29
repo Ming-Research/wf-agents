@@ -1,11 +1,12 @@
 // Where a work's time went, as the item window draws it: one block for each stretch of a model or of the tools, and one
-// for each stretch no round ran between them in the colour of what the work waited for, from the work's first round to
-// its last, on a muted ground. The stretches waited through are the engine's (`Summary.bar`).
+// for each stretch no round ran between them in the colour of what the work waited for, from the first time the owner
+// let the work on, or its first round where that came first, to its last round, on a muted ground. The stretches waited
+// through are the engine's (`Summary.bar`).
 
 import type { CSSProperties } from 'react';
 
 import type { WorkPage } from '../works-api';
-import { STATE } from '../works/words';
+import { failureWords, obstacleWords, STATE } from '../works/words';
 
 /// What a stretch of a work's time was: a model at work, the tools running, or no round running while the work waited
 /// for the owner, was paused, waited for the items its item depends on, waited for its project's turn to check and
@@ -13,33 +14,57 @@ import { STATE } from '../works/words';
 /// not having been kept.
 export type TrackKind = 'model' | 'tool' | 'owner' | 'paused' | 'items' | 'turn' | 'gap' | 'unknown';
 
-/// Every kind a track draws, in the order its legend lists them.
+/// A wait on the outside, which the engine lifts by itself, by what held back the work: the agents' account's usage
+/// limit, no network, the agents' service not serving, GitHub's limit on its requests, a fault of GitHub's own, no
+/// machine of the project's CI taking the run.
+export type OutsideKind = 'usage-limit' | 'offline' | 'unavailable' | 'host-limit' | 'host-fault' | 'no-runner';
+
+/// What a block of a track may be: any of the kinds the legend lists, a wait for a slot and each wait on the outside,
+/// which are drawn as the turn is, in the yellow of waiting its turn, and say what they are only on pointing at them, so
+/// that they have no entry of their own in the legend.
+export type BarKind = TrackKind | 'slot' | OutsideKind;
+
+/// Every kind a track draws a colour for, in the order its legend lists them.
 export const TRACK_KINDS: TrackKind[] = ['model', 'tool', 'owner', 'paused', 'items', 'turn', 'gap', 'unknown'];
 
 /// One stretch of a track, from `left` for `width`, both in percent of the track.
-export type TrackSpan = { key: string; kind: TrackKind; left: number; width: number };
+export type TrackSpan = { key: string; kind: BarKind; left: number; width: number };
 
 /// The kind of each character of the engine's bar (`Summary.bar`).
-export const BAR_KINDS: Record<string, TrackKind> = {
+export const BAR_KINDS: Record<string, BarKind> = {
   m: 'model',
   t: 'tool',
   o: 'owner',
   p: 'paused',
   w: 'items',
   q: 'turn',
+  s: 'slot',
+  l: 'usage-limit',
+  n: 'offline',
+  u: 'unavailable',
+  g: 'host-limit',
+  f: 'host-fault',
+  r: 'no-runner',
   '.': 'gap',
   '?': 'unknown',
 };
 
 /// What each kind of stretch is, said on pointing at it: where nothing ran, the state the work stood in, in the words
 /// every view names a state by.
-export const TRACK_WORDS: Record<TrackKind, string> = {
+export const TRACK_WORDS: Record<BarKind, string> = {
   model: 'A model ran',
   tool: "The tools or the engine's acts ran",
   owner: STATE.owner,
   paused: STATE.paused,
   items: STATE.items,
   turn: STATE.turn,
+  slot: 'Waiting for a slot: the engine would have begun a round, and every slot was taken',
+  'usage-limit': `Waiting on the outside: ${failureWords('usageLimit')}`,
+  offline: `Waiting on the outside: ${failureWords('offline')}`,
+  unavailable: `Waiting on the outside: ${failureWords('unavailable')}`,
+  'host-limit': `Waiting on the outside: ${obstacleWords('limit')}`,
+  'host-fault': `Waiting on the outside: ${obstacleWords('fault')}`,
+  'no-runner': `Waiting on the outside: ${obstacleWords('noRunner')}`,
   gap: 'Nothing ran',
   unknown: 'Nothing ran; what the work waited for is not known, the version of the flow it ran on not having been kept',
 };
@@ -48,7 +73,7 @@ const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 :
 
 /// One block of a track, in the colour of what it was, saying what it is on pointing at it: the track draws it where
 /// the time was, and the legend draws it as a sample of the colour.
-export function TrackBlock({ kind, style }: { kind: TrackKind; style?: CSSProperties }) {
+export function TrackBlock({ kind, style }: { kind: BarKind; style?: CSSProperties }) {
   return <span className={`us-block us-${kind}`} title={TRACK_WORDS[kind]} style={style} />;
 }
 
@@ -66,16 +91,17 @@ export function TimeTrack({ spans }: { spans: TrackSpan[] }) {
 
 /// The stretches of a track from the bar the engine lays a work's time out in (`Summary.bar`): one character for each
 /// cell of equal width, `m` where a model worked, `t` where the tools did, and where neither did what the work waited
-/// for, `o` the owner, `p` a pause, `w` the items it depends on, `q` its project's turn to check and merge, `.` anything
-/// else, `?` not known. A run of the same character is one block; the ends before the first block that is not `.` and
-/// after the last are left bare.
+/// for, `o` the owner, `p` a pause, `w` the items it depends on, `q` its project's turn to check and merge, `s` a slot,
+/// `l` the account's usage limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit, `f` a fault of
+/// GitHub's, `r` no machine to run the project's CI, `.` anything else, `?` not known. A run of the same character is
+/// one block; the bar begins where the work's time does, so that its first cells are what the work waited for before its
+/// first round, and ends where its last round does: the end after the last block that is not `.` is left bare.
 export function barSpans(bar: string): TrackSpan[] {
   const cells = [...bar];
-  const first = cells.findIndex((c) => c !== '.');
-  if (first < 0) return [];
   const last = cells.length - 1 - [...cells].reverse().findIndex((c) => c !== '.');
+  if (last >= cells.length) return [];
   const spans: TrackSpan[] = [];
-  for (let i = first; i <= last; ) {
+  for (let i = 0; i <= last; ) {
     let j = i;
     while (j < last && cells[j + 1] === cells[i]) j++;
     const kind = BAR_KINDS[cells[i]];

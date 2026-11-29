@@ -17,13 +17,13 @@ The owner has no action that starts a line's session anew; the records of sessio
 - replaced: An action for the owner to start a line's session anew, a button on the work's page and a command, was on main; the owner changed it, because its page was broken and the action was of no use.
 
 ### decision a-session-is-kept-warm-from-its-own-last-call
-Each session of a line its work can come back to is pinged `sessions.warm_minutes` after its own last call, whoever holds the work, unless a round of its own line is under way.
+Each session of a line its work can come back to is pinged `agents.programs.<name>.warm_minutes` after its own last call, whoever holds the work, unless a round of its own line is under way.
 - replaced: Leaving a waiting session to let its cache expire was on main; the owner changed it, because while the context is not very large, a ping costs a fortieth of the write an expired cache costs, and almost always pays for itself.
 - replaced: Sending no ping while the engine held every work as it started, or while one work was paused, was on main; the owner changed it, because a hold stops the work from going on, and a cache left to go cold during the hold costs a whole write when the work goes on.
 - replaced: Pinging a session only while none of its work's rounds was under way, a ping holding back every round of its work, was on main; the owner changed it, because a round on one line left the work's other sessions unpinged for its whole length and their caches expired.
 
 ### decision a-wait-is-worth-the-pings-its-works-reports-tell
-A wait is worth as many keep-warm pings as the prices that the work's own reports of the session's model tell make worth, and 19 where they tell none yet; no model is named.
+A wait is worth as many keep-warm pings as the prices the work's reports of the session's model tell make worth, else as many as its program's dearest read makes worth; no model is named.
 - replaced: Reading the pings a wait is worth from a table of models by their names, a model it did not name getting none, was on main; the owner changed it, because models are upgraded and the table falls behind: Fable 5.2, which it did not name, was never pinged.
 - rejected: an agent proposed adding the new models to the table and giving a model it does not name the pings of the dearest; the owner rejected it, because models are upgraded and the table would fall behind again.
 
@@ -32,7 +32,7 @@ One switch says whether sessions are kept warm at all: the engine's own state, k
 - replaced: Settings of the installation, read when the engine starts, that kept sessions warm through a pause was on main; the owner changed it, because he turns off one switch over every ping to stop the spending at once, and a switch that waits for a restart cannot do that.
 
 ### decision a-session-is-compacted-at-the-installations-number
-Every round's command line gives the agents' program `sessions.compact_at`, the installation's own number, as the context size to compact the line's session at; no session starts anew for its size.
+Every round's command line gives the agents' program the installation's `agents.programs.<name>.compact_at` as the context to compact the line's session at; no session starts anew for its size.
 - replaced: A limit lowered to a level worked out from the history of the line's own sessions was on main; the owner changed it, because judging by history is for watching the system's health, and the limit is the owner's number.
 - rejected: an agent proposed starting a line's session anew earlier, since each call of a round reads its whole context from the cache; the owner rejected it, because a large session is normal, and how the program calls its tools within a round is not the system's concern.
 - replaced: The engine starting a new session for a session past its size was on main; the owner changed it, because the line then went back to its loading cell and through many cells again, while a compacted session goes on in its own cell.

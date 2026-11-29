@@ -188,6 +188,7 @@ impl Host for Fake {
         branch: &Branch<'_>,
         named: &Named,
         asking: Asking,
+        _: &tokio::sync::Mutex<()>,
         _: &mut Stop,
     ) -> Result<Option<String>, Failed> {
         self.given(branch);

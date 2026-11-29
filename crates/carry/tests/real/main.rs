@@ -20,6 +20,7 @@ mod going;
 mod left;
 mod levels;
 mod permissions;
+mod program;
 mod projects;
 mod protected;
 mod pushing;
@@ -374,6 +375,8 @@ pub struct Real {
     pub title: String,
     /// What keeps the tokens of the accounts, in place of the login keychain.
     pub tokens: Arc<service::KeptTokens>,
+    /// The agents' programs the carriers are made with, as the engine's binary registers its own.
+    pub programs: carry::Registry,
 }
 
 /// Runs git in the directory, which must pass, and gives its output.
@@ -902,11 +905,12 @@ impl Rounds for Deaf {
     }
 }
 
-/// The loop with the real carriers of the settings, on an empty store or the one in the data directory, the calls of
-/// `query` answered by the tests, the tokens of the accounts kept by `tokens`; with agents whose stops are dropped
-/// where `deaf`.
+/// The loop with the real carriers of the settings and the programs registered, on an empty store or the one in the
+/// data directory, the calls of `query` answered by the tests, the tokens of the accounts kept by `tokens`; with
+/// agents whose stops are dropped where `deaf`.
 fn open(
     settings: &Settings,
+    programs: &carry::Registry,
     data: &Path,
     flow: &Compiled,
     deaf: bool,
@@ -914,8 +918,8 @@ fn open(
 ) -> (Service, Inbox) {
     let kept: Arc<dyn service::Tokens> = tokens.clone();
     let flows = std::slice::from_ref(flow);
-    let mut carriers =
-        carry::carriers_keeping(settings.clone(), data, beside(), flows, kept).expect("the carriers are made");
+    let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), flows, kept)
+        .expect("the carriers are made");
     if deaf {
         carriers.agents = Arc::new(Deaf(carriers.agents));
     }
@@ -977,6 +981,25 @@ pub const PROJECT_FILES: [(&str, &str); 2] = [
     ("design/constitution.md", "# Its constitution\n"),
 ];
 
+/// The table of the program `claude` that the tests run, by the fake at `command`: the model of each level, and the
+/// numbers the sample gives where it names none.
+fn program(command: &Path) -> carry::settings::Program {
+    let mut sample = (Settings::read(include_str!("../../install.sample.toml"), &programs()))
+        .expect("the sample reads")
+        .program()
+        .clone();
+    sample.command = command.display().to_string();
+    sample.models = [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
+        .map(|(level, model)| (level.to_string(), model.to_string()))
+        .into();
+    sample
+}
+
+/// The agents' programs the engine's binary registers: `claude`, the one the tests' fake stands for.
+pub fn programs() -> carry::Registry {
+    carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("one program")
+}
+
 /// A project in the repository at `repo`, hosted in its local repository.
 fn project(repo: &Path) -> Project {
     Project {
@@ -1026,12 +1049,12 @@ impl Real {
             },
             projects: [(PROJECT.to_string(), project(&repo))].into(),
             agents: Agents {
-                command: command.display().to_string(),
-                levels: [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
-                    .map(|(name, model)| {
+                program: claude::NAME.to_string(),
+                programs: [(claude::NAME.to_string(), program(&command))].into(),
+                levels: ["1", "2"]
+                    .map(|name| {
                         let level = Level {
                             desc: format!("Work of level {name}"),
-                            model: model.to_string(),
                         };
                         (name.to_string(), level)
                     })
@@ -1054,12 +1077,12 @@ impl Real {
             },
             backup: None,
             github_app: None,
-            sessions: Default::default(),
             wait: Default::default(),
         };
         let flow = compiled(on);
         let tokens = Arc::new(service::KeptTokens::new());
-        let (service, inbox) = open(&settings, &data, &flow, false, &tokens);
+        let programs = programs();
+        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens);
         Real {
             _dir: dir,
             data,
@@ -1076,6 +1099,7 @@ impl Real {
             project: PROJECT.to_string(),
             title: "Greet the user".to_string(),
             tokens,
+            programs,
         }
     }
 
@@ -1098,7 +1122,14 @@ impl Real {
     /// would, the owner lifting at once the pause of everything it makes as it starts on works going on. What the old
     /// carriers run goes on running.
     pub fn restart(&mut self) {
-        let (service, inbox) = open(&self.settings, &self.data, &self.flow, false, &self.tokens);
+        let (service, inbox) = open(
+            &self.settings,
+            &self.programs,
+            &self.data,
+            &self.flow,
+            false,
+            &self.tokens,
+        );
         self.service = service;
         self.inbox = inbox;
         self.lift_the_starts_pause();
@@ -1107,7 +1138,14 @@ impl Real {
     /// Starts the loop again on the same store with agents that drop every stop they are given, the owner lifting at
     /// once the pause of everything it makes as it starts on works going on.
     pub fn deafen(&mut self) {
-        let (service, inbox) = open(&self.settings, &self.data, &self.flow, true, &self.tokens);
+        let (service, inbox) = open(
+            &self.settings,
+            &self.programs,
+            &self.data,
+            &self.flow,
+            true,
+            &self.tokens,
+        );
         self.service = service;
         self.inbox = inbox;
         self.lift_the_starts_pause();
@@ -1214,6 +1252,7 @@ impl Real {
             writes: request.into_iter().collect(),
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (reply, mut answer) = oneshot::channel();
         self.service

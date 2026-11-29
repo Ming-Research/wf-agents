@@ -16,6 +16,7 @@ fn rebuilt(work: &Work) -> Work {
         moments: work.moments.clone(),
         sessions: work.sessions.clone(),
         ran: work.ran.clone(),
+        said_sessions: work.said_sessions.clone(),
         observed: work.observed.clone(),
         measured: work.measured.clone(),
         left_behind: work.left_behind.clone(),
@@ -29,6 +30,7 @@ fn rebuilt(work: &Work) -> Work {
         kept_time: work.kept_time.clone(),
         timed: work.timed.clone(),
         short_of_time: work.short_of_time.clone(),
+        talked: work.talked.clone(),
     }
 }
 

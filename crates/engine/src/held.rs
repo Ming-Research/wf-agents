@@ -12,7 +12,7 @@ use decide::{BlockId, Decision, Holder, Room, RunId, Write, decide_in, hold_in, 
 use flow::Compiled;
 use work::Work;
 
-use crate::handle::{answers, choices, log, nothing_but, requires, stuck_blocks};
+use crate::handle::{answers, choices, log, requires, return_rules, stuck_blocks};
 
 /// What holds back the round the work would begin next, in the room the engine leaves it; none where nothing does, or
 /// where the work would begin no round. Of the holders, the work's own pause is given first, for only the owner lifts
@@ -73,7 +73,7 @@ fn with_run<R>(
 ) -> Option<R> {
     let records = &work.records;
     let choices = choices(flow);
-    let nothing_but = nothing_but(flow);
+    let rules = return_rules(flow, work, run);
     let answers = answers(flow, work, run);
     let told = told(&flow.flow, records, run)?;
     // As the loop asks it: a round the pause holds back is held whether the return before it was sent back for what it
@@ -82,7 +82,7 @@ fn with_run<R>(
     let requires = requires(
         flow,
         &choices,
-        &nothing_but,
+        &rules,
         &answers,
         &told,
         Some(run::Stuck(&stuck)),

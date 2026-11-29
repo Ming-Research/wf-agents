@@ -41,6 +41,7 @@
   --glow-spread: 4px;
   --glow-strength: 45%;
   --hover-time: 100ms;
+  --slide-time: 180ms;
   /* The beat of a running cell's mark, and how faint it goes at its faintest, wherever it is drawn: the works page's
      marks and the console's cards, whose canvas reads them. */
   --pulse: 750ms;
@@ -109,7 +110,8 @@
      one's), the glow round the tree of the project that was chosen in the overview (blur and spread), the height of the
      map at the top left, which the canvas reads too (snap.ts, MAP_HIGH), the column of a line's number in a diff and the
      room after it, the height of a question folded, and a key of the keyboard drawn as a cap: its size, the thicker
-     edge at its foot, its corner and its line (as high as its letters, so that they sit in the middle of the cap). */
+     edge at its foot, its corner and its line (as high as its letters, so that they sit in the middle of the cap); and
+     the legend of its marks and keys: the most it is wide, and the least width of each of its columns. */
   --find-width: 600px;
   --find-glow-near: 12px;
   --find-glow-near-spread: 4px;
@@ -125,6 +127,8 @@
   --key-edge: 2px;
   --key-corner: 4px;
   --key-line: 1;
+  --help-width: 1040px;
+  --help-column: 240px;
 
   /* Colour, light. The ground the page is laid on, and the white of what is read on it, as the console's paper. */
   --ground: #f6f7f9;
@@ -141,12 +145,17 @@
   --accent: var(--own-accent, #3673f5);
   --accent-text: var(--own-accent-text, #3163d9);
   --accent-tint: var(--own-accent-tint, #e9efff);
+  /* The ground of what is new to the owner in an item's window, a section or a reply: the accent mixed into the card,
+     clearly stronger than its tint, which the owner's own messages stand on, so that a new reply is not taken for the
+     owner's words. The dark ground takes more of the accent for the same strength. */
+  --new-ground: color-mix(in srgb, var(--accent) 24%, var(--card));
   /* The head of a section, its name and the line after it, in the panel and the console's window: a deeper step of the
      accent than its text step, so that the heads stand over the text. */
   --head: var(--own-head, #285bb2);
   /* The marks of a work's cells, in the accent's hue: a cell done a light step of it, the cell running a deep one. */
   --mark-done: var(--own-mark-done, #a0bffd);
   --mark-running: var(--own-mark-running, #134dcb);
+  --mark-handed-in: #a1d3be;
   /* What a hover adds to a row under it, and to a control filled already: one step. What can be pressed is filled with
      the accent's tint instead (principle quiet-motion). */
   --step: rgb(0 0 0 / 4%);
@@ -172,16 +181,15 @@
   --red-text: #c53030;
   --on-colour: #ffffff;
 
-  /* Where a work's time went: a model's stretches in the accent, the tools' in the yellow of a call under way, as a
-     cell's mark says a call, those nothing ran in a light grey, on a muted ground. A stretch nothing
-     ran in takes the colour of what the work waited for: the owner's red, a pause's muted grey, this light grey for
-     the items it depends on as for anything else, and a teal of its own for the project's turn to check and merge,
-     which another work holds. The teal stands in the band of hues around the green of a work done that the accent
-     keeps clear of (accent.ts), so that no accent picked is taken for it. */
+  /* Where a work's time went, in the colours a card takes for who moves it: what the system did in the accent, a
+     model's stretches in the accent itself and the tools' in its light step; those nothing ran in a light grey, on a
+     muted ground. A stretch nothing ran in takes the colour of what the work waited for: the owner's red, a pause's
+     muted grey, the yellow of waiting its turn for the project's turn to check and merge, which another work holds,
+     and for a slot, and this light grey for the items it depends on as for anything else. */
   --track-ground: #818b981f;
   --track-model: var(--accent);
-  --track-tool: var(--yellow);
-  --track-turn: #2a9d91;
+  --track-tool: color-mix(in srgb, var(--track-model) 45%, var(--card));
+  --track-turn: var(--yellow);
   --track-gap: #e8ecf2;
 
   /* The lines of the flow told apart in a chart of them, each in its colour, in the order the flow lists its lines: who
@@ -214,11 +222,13 @@
     --accent: var(--own-accent-dark, #739ffa);
     --accent-text: var(--accent);
     --accent-tint: var(--own-accent-tint-dark, #192845);
+    --new-ground: color-mix(in srgb, var(--accent) 32%, var(--card));
     /* On the dark ground the heads are as light as the accent, the panel's tab: a deeper step reads as too dark. */
     --head: var(--accent);
     /* On the dark ground the cell done stands back and the cell running is the bright one. */
     --mark-done: var(--own-mark-done-dark, #3f6093);
     --mark-running: var(--own-mark-running-dark, #8fb3ff);
+    --mark-handed-in: #34785d;
     --step: rgb(255 255 255 / 5%);
     --window-shadow: 0 0 0 1px #3d444d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
     --green: #45c08a;
@@ -231,8 +241,6 @@
     --red-text: #ff6b70;
     --on-colour: #0f1012;
     --track-ground: #656c7633;
-    --track-tool: var(--yellow);
-    --track-turn: #4eb9ad;
     --track-gap: #2a2d33;
     --flow-line-1: #3987e5;
     --flow-line-2: #d95926;
@@ -254,9 +262,11 @@
   --accent: var(--own-accent-dark, #739ffa);
   --accent-text: var(--accent);
   --accent-tint: var(--own-accent-tint-dark, #192845);
+  --new-ground: color-mix(in srgb, var(--accent) 32%, var(--card));
   --head: var(--accent);
   --mark-done: var(--own-mark-done-dark, #3f6093);
   --mark-running: var(--own-mark-running-dark, #8fb3ff);
+  --mark-handed-in: #34785d;
   --step: rgb(255 255 255 / 5%);
   --window-shadow: 0 0 0 1px #3d444d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
   --green: #45c08a;
@@ -269,8 +279,6 @@
   --red-text: #ff6b70;
   --on-colour: #0f1012;
   --track-ground: #656c7633;
-  --track-tool: var(--yellow);
-  --track-turn: #4eb9ad;
   --track-gap: #2a2d33;
   --flow-line-1: #3987e5;
   --flow-line-2: #d95926;
@@ -280,6 +288,29 @@
   --code-keyword: #b48cff;
   --code-literal: #b6e0ff;
   color-scheme: dark;
+}
+
+/* What can be pressed: the edge of a button in the accent, its ground under the pointer and while it is pressed; a
+   switch's choices under the pointer, and the fill that slides to the one taken, darker where the page is dark. Worked
+   out from the colours above, so that they follow the theme and the accent the owner picks. */
+:root {
+  --button-edge: color-mix(in srgb, var(--accent) 70%, var(--line));
+  --button-hover: color-mix(in srgb, var(--accent) 26%, var(--card));
+  --button-press: color-mix(in srgb, var(--accent) 40%, var(--card));
+  --choice-hover: color-mix(in srgb, var(--accent) 12%, var(--card));
+  --choice-press: color-mix(in srgb, var(--accent) 24%, var(--card));
+  --taken: color-mix(in srgb, var(--accent) 40%, var(--card));
+  --turn-line: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --taken: color-mix(in srgb, var(--accent) 36%, black);
+  }
+}
+
+:root[data-theme='dark'] {
+  --taken: color-mix(in srgb, var(--accent) 36%, black);
 }
 
 /* Tints: a colour at about a tenth over the card, for a fill that says the colour's meaning. Worked out from the

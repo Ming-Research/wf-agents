@@ -47,11 +47,18 @@ A cell's task is given once per session, after the data, under `## Your task`; i
 - replaced: Sending the task again in full when a return was sent back was on main; the owner changed it, because the agent had done the work and only handed it in wrongly, and should be told only that.
 
 ### decision a-cell-is-told-its-own-blocks-once-a-session
-A cell is told the blocks it writes, each with the flow's words for it, once per session with its task; the system prompt says only how every cell returns, the same for the whole flow.
+A cell is told the blocks it writes, each with the flow's words for it, once per session with its task, and their rules every round; the system prompt says only how every cell returns.
 - rejected: an agent proposed a system prompt listing the line's whole set of fields, with each cell told the part it may use; the owner rejected it, because the agent would be left to match the two.
 - rejected: an agent proposed giving each cell its own form of return every time it is entered; the owner rejected it, because it is given once per session, like any other material.
 - replaced: Sending the words on how to return beside each cell's task, three times in a session of the engineer line, was on main; the owner changed it, because they belong in the line's system prompt, after the engine's own words.
 - replaced: Telling every cell in the system prompt how to ask the owner was on main; the owner changed it, because cells that may not ask were told they may, and a question from one of them got the whole return sent back.
+
+### decision the-rules-of-a-return-are-told-every-round
+Each round is told, from the list the engine checks returns by, the rules that hold for it: blocks handed in every time, values standing with nothing but some blocks, and where a fail's points go.
+- replaced: Telling which blocks a cell hands in every time only in its list of blocks, once a session, was on main; the owner changed it, because R1 left them out in 21.6% of runs told the list earlier in its session, against 3.3% of runs told it (data: `research/return-conditions-measured.md`).
+- replaced: R1's rule for `deep_needed` at yes written by hand in its task was on main; the owner changed it, because a rule written apart from the definition the engine checks returns by can come to differ from it.
+- rejected: an agent proposed making every rule part of that list, still told once a session; the owner rejected it, because the misses came in the rounds whose session was told the list long before (data: `research/return-conditions-measured.md`).
+- rejected: an agent proposed giving the whole list of a cell's blocks, with their words, every round; the owner rejected it, because R1's list, 4,615 characters against 235 for its rules, would be sent every round for words unrelated to the misses (data: `research/return-conditions-measured.md`).
 
 ### decision a-version-is-told-by-the-line-that-wrote-it
 Each version a round is given names the line of the cell whose run wrote it, or says the owner wrote it, as the records and the outline of the work's version say; it is never stored.

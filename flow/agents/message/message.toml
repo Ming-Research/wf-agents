@@ -46,15 +46,18 @@ text = "Work {work}, on the item {item} \"{item_title}\"."
 
 # The engine writes it in one line, in these words: `text` where main was merged into the work's branch, `{main}` its head
 # merged in and `{merge}` the commit of the merge; `conflict` where it does not merge, `{files}` the files in conflict;
-# `uncommitted` where the worktree holds changes not committed, and `merging` where a merge is under way in it,
-# `{changes}` the files it holds changes of; `failed` for any other cause, which it does not say. In each, `{name}` is
-# the main branch's name. Nothing is said where the work's branch held main already. `between` stands between the
-# items of a list. Kept as the session keeps a part, it is said once for the run in a session.
+# `set_aside` in place of `text` where the engine also moved files out of the worktree to merge main, because they stood
+# where the merge writes a file and no commit holds them, `{files}` where each now stands, each ending with the path it
+# had in the worktree; `uncommitted` where the worktree holds changes not committed, and `merging` where a merge is
+# under way in it, `{changes}` the files it holds changes of; `failed` for any other cause, which it does not say. In
+# each, `{name}` is the main branch's name. Nothing is said where the work's branch held main already. `between` stands
+# between the items of a list. Kept as the session keeps a part, it is said once for the run in a session.
 [[parts]]
 part = "main"
 kind = "latest"
 only = "takes_main"
 text = "{name} at {main} was merged into the work's branch as the commit {merge}; `git diff --name-only {merge}^1 {merge}` shows what it changed."
+set_aside = "{name} at {main} was merged into the work's branch as the commit {merge}; `git diff --name-only {merge}^1 {merge}` shows what it changed. Files of the worktree that no commit holds stood where that merge writes a file, and the engine moved them out of the worktree as they were: each now stands at one of {files}, which end with the path it had in the worktree."
 conflict = "{name} at {main} was not merged into the work's branch: it conflicts in {files}."
 uncommitted = "{name} at {main} was not merged into the work's branch: the worktree has changes that are not committed, {changes}."
 merging = "{name} at {main} was not merged into the work's branch: a merge is under way in the worktree and is not committed, {changes}."
@@ -90,6 +93,12 @@ part = "results"
 
 [[parts]]
 part = "sent_back"
+
+# The rules of which blocks the round's return holds, as `[hands_in]` in `../return/return.toml` words them: told
+# every round, though the session holds the cell's blocks already, since a round told them long before in its session
+# left out a block it must hand in every time (decision the-rules-of-a-return-are-told-every-round).
+[[parts]]
+part = "hands_in"
 
 # Each datum the cell watches that is new to it (design document `data-and-context`, 10 and 11): its name, the version
 # the cell last worked from (`since`, none where it worked from none), each version new to it that changed the datum's
