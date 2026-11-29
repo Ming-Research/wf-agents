@@ -2,6 +2,9 @@
 //! entry in the session of its line names each datum the session holds already, with its version; and the owner's
 //! words reach the cell the engine chooses, as a version of that cell's own words.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use context::Stands;

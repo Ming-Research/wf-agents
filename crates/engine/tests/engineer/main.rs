@@ -120,6 +120,9 @@
 //! batch after which each was reached in `FLOOR` is the last. A failing case prints its seed and its steps;
 //! `one_history(&flow, seed, ..)` replays it.
 
+#[macro_use]
+extern crate test_support;
+
 // The histories use only part of the driver the tests of histories share.
 #[allow(dead_code)]
 #[path = "../support/mod.rs"]

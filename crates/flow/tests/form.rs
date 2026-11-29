@@ -3,6 +3,9 @@
 //! line write, each in its shape; and the tools the flow names, in the kind that asks for tools and nothing beside them;
 //! with no choice at its top, and the same for every cell of the line.
 
+#[macro_use]
+extern crate test_support;
+
 // The compile's tests use all of the support; these use what builds a definition and compiles it.
 #[allow(dead_code)]
 #[path = "support/mod.rs"]

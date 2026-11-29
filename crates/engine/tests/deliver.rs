@@ -32,6 +32,9 @@
 //! the one cell of an act with a precondition on an outside block, which those do not draw. The engineer's histories
 //! (`engineer/`) need a check and judges, which this flow has none of, so they are not run on it.
 
+#[macro_use]
+extern crate test_support;
+
 #[allow(dead_code)]
 mod support;
 

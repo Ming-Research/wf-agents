@@ -56,6 +56,9 @@
 //!
 //! A failing case prints its seed and the steps it took; `one_history(seed, ..)` replays it.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};

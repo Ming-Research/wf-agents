@@ -2,6 +2,9 @@
 //! crate's tests: what the session lacks is filled, what it holds is not, and the line of a datum it holds that is new
 //! to the cell says so.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::BTreeMap;

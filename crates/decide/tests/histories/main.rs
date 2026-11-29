@@ -62,6 +62,9 @@
 //! A failing case prints its seed, the properties it broke and the steps it took; `one_history(seed, drawn, ..)`
 //! replays it, `drawn` being what its test draws from.
 
+#[macro_use]
+extern crate test_support;
+
 // The histories use only part of the helper the rule tests share.
 #[allow(dead_code)]
 #[path = "../support/mod.rs"]

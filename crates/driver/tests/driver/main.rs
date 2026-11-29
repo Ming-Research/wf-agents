@@ -4,6 +4,9 @@
 //! code. The harness in `support` checks after every call what must always hold. The tests are kept in modules by
 //! subject, so that a new test goes into the module of what it tests.
 
+#[macro_use]
+extern crate test_support;
+
 #[allow(dead_code)]
 #[path = "../support/mod.rs"]
 mod support;

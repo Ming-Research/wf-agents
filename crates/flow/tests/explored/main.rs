@@ -32,6 +32,9 @@
 //! numbers. The search runs once, in one test that checks every property on what it found and names each that fails,
 //! with every breach of it.
 
+#[macro_use]
+extern crate test_support;
+
 #[allow(dead_code)]
 #[path = "../../../decide/tests/support/mod.rs"]
 mod support;

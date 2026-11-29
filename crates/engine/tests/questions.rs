@@ -24,6 +24,9 @@
 //!
 //! A failing case prints its seed and the steps it took.
 
+#[macro_use]
+extern crate test_support;
+
 // The driver's counts of the engine's own histories are not read here.
 #[allow(dead_code)]
 mod support;

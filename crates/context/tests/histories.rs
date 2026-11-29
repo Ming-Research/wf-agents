@@ -40,6 +40,9 @@
 //! rounds of one session, what random steps reach too seldom; each says where the work stands if it does not come to
 //! the round it is for.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};

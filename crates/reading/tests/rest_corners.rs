@@ -7,6 +7,9 @@
 //! decision `conditions-are-values-of-blocks` in `design/decisions/flow.md` (a block counts as its default before
 //! anyone writes it).
 
+#[macro_use]
+extern crate test_support;
+
 // The tests use only part of the helper the tests of the deciding code share.
 #[allow(dead_code)]
 #[path = "../../decide/tests/support/mod.rs"]
