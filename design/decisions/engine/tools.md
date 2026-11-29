@@ -27,6 +27,13 @@ A request of `run_tests` may ask to publish a commit: the engine pushes it to a 
 - rejected: an agent proposed a tool `publish` that only pushes; the owner rejected it, because every round of every session would carry one more tool's words and one more shape of request and result.
 - rejected: an agent proposed letting an agent push to the branches under a prefix of its work's own, swept when the work ends; the owner rejected it, because pushing is the engine's alone, and an agent allowed a prefix could push more than a commit.
 
+### decision the-lock-is-updated-by-a-request-of-run-tests
+A request of `run_tests` with `lock` has the engine run the project's lock commands on a checkout of the work's head and commit the files they change; a cell that only reads or tests is refused it.
+- rejected: an agent proposed a tool `update_lock` that only updates the lock files and commits them; the owner rejected it, because every session and round would carry one more tool's words and form, and updating, then testing, would take two rounds.
+- rejected: an agent proposed a cell of the engine in the flow that updates the lock files once the implementation hands in a changed manifest; the owner rejected it, because the agent would not ask in its return, and every work would pass one more cell, whether it adds a dependency or not.
+- rejected: an agent proposed running the commands in CI by a workflow of the project, the engine reading the files back; the owner rejected it, because the step only resolves dependencies, takes seconds and is rare, and a round of CI for each request is not worth waiting for.
+- rejected: an agent proposed replacing, before the commands run, the files of the checkout that name programs with main's, as the project's declaration lists them; the owner rejected it, because a list of such files cannot be kept complete, so it lowers the risk and does not keep the principle.
+
 ### decision the-flow-names-its-tools
 The tools a cell may ask for are those its flow names in `flow.toml`, the same for every cell of the flow.
 - replaced: Giving tools cell by cell, in each cell's file, was on main; the owner changed it, because then the part of what a session is sent that every cell shares no longer varies with the cell.
