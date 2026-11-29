@@ -797,35 +797,38 @@ fn a_work_cancelled_while_it_wants_or_holds_the_turn_leaves_no_stretch_of_it_ope
 // place again.
 #[test]
 fn the_work_that_has_the_turn_and_waits_for_a_slot_draws_the_slot_and_passes_the_turn_on_while_it_is_paused() {
-    let mut h = H::with_slots(vec![turning()], 1);
+    // The writer is an act of the engine, which takes no slot: both come to the check with a round of it run, and the one
+    // slot is taken by a work of another project, so that a bar can be drawn for each.
+    let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true)], 1);
     let (_, c) = h.add_let_on(driver::NewItem {
         project: "two".to_string(),
         ..new_item("c", &[], "turning")
     });
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
-    assert_eq!(
-        begun(&h.outside_of("two", "main", "Main is at 1.")),
-        [(c, "check".to_string(), 1)]
-    );
-    assert_eq!(begun(&h.outside("main", "Main is at 1.")), []);
-    let wanted = Time(h.clock);
+    begun(&h.outside_of("two", "main", "Main is at 1."));
+    assert_eq!(finishes(&mut h, c, "text"), [(c, "check".to_string(), 1)]);
+    begun(&h.outside("main", "Main is at 1."));
+    assert_eq!(finishes(&mut h, a, "text"), []);
+    let a_came = Time(h.clock);
+    assert_eq!(finishes(&mut h, b, "text"), []);
+    let b_came = Time(h.clock);
     let waits_for_a_slot = Decision::Wait {
         at: "check".into(),
         on: vec![Waited::Slot],
     };
     assert_eq!(h.decision(a), waits_for_a_slot);
-    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
-    // Neither has run a round, so only the bar of a work going on, drawn up to now, has a stretch to say.
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, b_came));
     let now = Time(h.clock + 1000);
-    assert_eq!(waits_from(&h, a, wanted, true), [(wanted, now, work::Went::Slot)]);
-    assert_eq!(waits_from(&h, b, wanted, true), [(wanted, now, work::Went::Turn)]);
-    // The first is paused: the second has the turn, and waits for a slot, since it wanted it from the same time.
+    assert_eq!(waits_from(&h, a, a_came, true), [(a_came, now, work::Went::Slot)]);
+    assert_eq!(waits_from(&h, b, b_came, true), [(b_came, now, work::Went::Turn)]);
+    // The first is paused: the second has the turn, and waits for a slot.
     pauses(&mut h, a);
     assert!(matches!(h.decision(a), Decision::Paused { .. }));
     assert_eq!(h.decision(b), waits_for_a_slot);
-    // Let on, the first has it again, as the one that wanted it first, and the second waits for its turn from the same time.
+    // Let on, the first has it again, as the one that wanted it first, and the second waits for its turn since it came to
+    // want it, which the first's pause did not change.
     h.let_on(a);
     assert_eq!(h.decision(a), waits_for_a_slot);
-    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, b_came));
 }
