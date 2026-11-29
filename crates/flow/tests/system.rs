@@ -491,3 +491,99 @@ fn the_engineers_check_block_holds_test_results_and_the_cell_that_fixes_what_it_
         holding.iter().map(|(name, _)| name).collect::<Vec<_>>()
     );
 }
+
+// Every test that failed keeps the ends of what it said, however many of them said a great deal: each one's first and
+// last line are in what is given, each is cut once, and the result is no longer than the tests' bounds add up to, so
+// the first long test does not take the room of those after it.
+#[test]
+fn each_of_many_tests_that_said_a_great_deal_is_given_its_own_beginning_and_end() {
+    let words = result_words();
+    let tests = 12;
+    let result: String = (0..tests)
+        .map(|n| {
+            let said = format!("BEGIN {n}\n{}\nEND {n}", lines_of(5000));
+            failed_saying(&words, &format!("tests::t{n}"), &said)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let given = words.given(&result);
+    for n in 0..tests {
+        assert!(
+            given.contains(&format!("BEGIN {n}\n")) && given.contains(&format!("\nEND {n}\n")),
+            "test {n} lost an end: {given}"
+        );
+    }
+    assert_eq!(given.matches(" of what it said are left out]").count(), tests);
+    // Each is at most its bound with the words around it: a name line, the words of the output, two fences.
+    assert!(
+        given.len() < tests * (words.output_bytes + 400),
+        "{} bytes of {tests} tests",
+        given.len()
+    );
+}
+
+// What a test said in one line, as a program that prints its whole state on one line does, is given as the beginning
+// and the end of that line, cut at characters, and the marker says no whole line was left out: the bytes before, the
+// bytes left out and the bytes after are the bytes the line had.
+#[test]
+fn a_test_that_said_three_and_a_half_million_bytes_in_one_line_is_given_its_two_ends_at_characters() {
+    let words = result_words();
+    let said = format!("{{\"state\":\"{}\"}}", "é".repeat(1_750_000));
+    assert!(!said.contains('\n'));
+    let given = words.given(&failed_saying(&words, "tests::one_line", &said));
+    let inside = given.split_once("```\n").expect("a fence opens").1;
+    let inside = inside.rsplit_once("\n```").expect("a fence closes").0;
+    assert!(inside.len() <= words.output_bytes, "{} bytes", inside.len());
+    let parts: Vec<&str> = inside.split('\n').collect();
+    assert_eq!(parts.len(), 3, "{inside}");
+    let (head, marker, tail) = (parts[0], parts[1], parts[2]);
+    assert!(head.starts_with("{\"state\":\"é") && tail.ends_with("é\"}"), "{inside}");
+    let left = words
+        .output_cut
+        .replace("{lines}", "0")
+        .replace("{bytes}", &(said.len() - head.len() - tail.len()).to_string());
+    assert_eq!(
+        marker, left,
+        "the marker says the bytes between the two ends, and no line"
+    );
+}
+
+// The words of the test's own output that read as a fence or as a marker do not change what is cut: a test that printed
+// fenced code of every length, and a line like the marker, is given as its two ends with one marker, and the test after
+// it is whole.
+#[test]
+fn what_a_test_printed_with_fences_of_its_own_is_cut_in_one_piece_and_the_next_test_is_whole() {
+    let words = result_words();
+    let block = "```rust\nlet x = 1;\n```\n`````\nfive\n`````\n";
+    let said = format!(
+        "{}{}\n{}",
+        block.repeat(600),
+        words.output_cut.replace("{lines}", "9").replace("{bytes}", "99"),
+        block.repeat(600)
+    );
+    let next = failed_saying(&words, "tests::next", "next panicked\n```\nwith a fence\n```");
+    let result = format!("{}\n{next}", failed_saying(&words, "tests::fenced", &said));
+    let given = words.given(&result);
+    assert!(given.ends_with(&format!("\n{next}")), "{given}");
+    assert!(given.len() < 3 * words.output_bytes, "{} bytes", given.len());
+    // The line like the marker stood in the middle, which was left out, so the one marker there is the engine's.
+    let fake = words.output_cut.replace("{lines}", "9").replace("{bytes}", "99");
+    assert_eq!(given.matches(&fake).count(), 0, "{given}");
+    assert_eq!(given.matches(" of what it said are left out]").count(), 1, "{given}");
+}
+
+// A result that was given is within the words already: giving it again, as a text that was given once and is given
+// through another place, changes nothing.
+#[test]
+fn what_was_given_cut_is_given_again_as_it_is() {
+    let words = result_words();
+    let result = format!(
+        "{}\n{}\n{}",
+        failed_saying(&words, "tests::a", &lines_of(9000)),
+        failed_saying(&words, "tests::b", &"é".repeat(100_000)),
+        failed_saying(&words, "tests::c", "short"),
+    );
+    let once = words.given(&result);
+    assert!(once.len() < result.len() / 10);
+    assert_eq!(words.given(&once), once);
+}

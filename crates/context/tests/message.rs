@@ -1376,6 +1376,9 @@ fn a_judge_s_point_the_owner_ruled_on_is_held_as_no_change_to_its_maker() {
 /// The bytes a version is given in, in the words of the tests: `content_bytes` of their `given.toml`.
 const BOUND: usize = 4000;
 
+/// The bytes `query` is said to read, in the words of the tests: `readable_bytes` of their `given.toml`.
+const READABLE: usize = 8000;
+
 /// Lines of ten bytes each, each different.
 fn lines_of(n: usize) -> String {
     (0..n).map(|i| format!("line {i:04}\n")).collect()
@@ -1648,4 +1651,61 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
         after,
         format!("({left} of {size} bytes given of `tree`, version 1, are left out.)")
     );
+}
+
+// A version of one very long line, which has no whole line to leave out, is given as the beginning and the end of that
+// line cut at characters, in the bytes allowed, with no line of it counted as left out, and the line after the fence says
+// the whole is too long to read.
+#[test]
+fn a_version_of_one_line_of_three_and_a_half_million_bytes_is_given_as_two_ends_of_it_at_characters() {
+    let long = "é".repeat(1_750_000);
+    let mut sim = support::small();
+    sim.writes("request", &long);
+    let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
+    let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
+    assert!(body.len() <= BOUND, "{} bytes", body.len());
+    let (lines, left) = left_out_with_lines(body);
+    assert_eq!(lines, 0, "the only line is kept in part");
+    let parts: Vec<&str> = body.split('\n').collect();
+    assert_eq!(parts.len(), 3, "{body}");
+    assert!(parts[0].starts_with('é') && parts[2].ends_with('é'), "{body}");
+    assert_eq!(parts[0].len() + left + parts[2].len(), long.len());
+    assert_eq!(
+        after,
+        format!(
+            "({left} of {} bytes of `request`, version 1, are left out; the whole is too long to read.)",
+            long.len()
+        )
+    );
+}
+
+// The two edges of the words: a version of exactly the bytes allowed is given whole, one byte more is cut; one of
+// exactly the bytes `query` reads is said to be readable at its place in the records, one byte more is said to be too
+// long to read.
+#[test]
+fn a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_the_same_at_the_bytes_query_reads() {
+    let at = |bytes: usize| {
+        let mut sim = support::small();
+        sim.writes("request", &"x".repeat(bytes));
+        let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
+        let place = sim.version("request");
+        let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
+        (body.to_string(), after.to_string(), place)
+    };
+    let (body, after, _) = at(BOUND);
+    assert_eq!(body.len(), BOUND);
+    assert!(!after.starts_with('('), "{after}");
+    let (body, after, place) = at(BOUND + 1);
+    assert!(body.len() <= BOUND && left_out(&body) > 0, "{body}");
+    assert!(
+        after.ends_with(&format!("the whole is version {place} of the block in the records.)")),
+        "{after}"
+    );
+    let (_, after, place) = at(READABLE);
+    assert!(
+        after.ends_with(&format!("the whole is version {place} of the block in the records.)")),
+        "{after}"
+    );
+    let (_, after, _) = at(READABLE + 1);
+    assert!(after.ends_with("the whole is too long to read.)"), "{after}");
 }
