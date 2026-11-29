@@ -201,17 +201,21 @@ describe('the views', () => {
   it('opens another flow of the list as that flow, with what its agents are sent, not as the one before it', async () => {
     const { container, go, flowsRead } = drawViews({ view: 'flow', name: 'small' });
     await settle();
-    const panelOf = () => shown(container).querySelector('section[aria-label="Cell plan"]')?.textContent ?? '';
-    const chooseThePlan = () =>
+    // The task the plan cell's panel says its agent is sent, with the text of the task shown.
+    const taskOfThePlan = () => {
       act(() => (shown(container).querySelector('thead .cell-head .head-button') as HTMLElement).click());
-    chooseThePlan();
-    expect(panelOf()).toContain('Task of the flow small.');
+      const panel = shown(container).querySelector('section[aria-label="Cell plan"]') as HTMLElement;
+      const show = [...panel.querySelectorAll('button')].find((b) => b.textContent === 'Show the text');
+      if (show !== undefined) act(() => show.click());
+      return panel.textContent ?? '';
+    };
+    expect(taskOfThePlan()).toContain('Task of the flow small.');
     go({ view: 'flow', name: 'other' });
     await settle();
-    chooseThePlan();
+    const other = taskOfThePlan();
     expect(flowsRead).toEqual(['small', 'other']);
-    expect(panelOf()).toContain('Task of the flow other.');
-    expect(panelOf()).not.toContain('Task of the flow small.');
+    expect(other).toContain('Task of the flow other.');
+    expect(other).not.toContain('Task of the flow small.');
   });
 
   it('chooses the round a link names again however the owner chose after it, and draws the work anew for none of them', async () => {
