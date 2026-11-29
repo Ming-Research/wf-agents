@@ -54,6 +54,7 @@ import {
   standingOf,
   walkOrder,
   withFollows,
+  withReads,
 } from './items';
 import { ItemPanel, type PageState } from './ItemWindow';
 import { SnapScene } from './snap';
@@ -151,8 +152,22 @@ export function ConsolePage({
   // What the owner asked of following an item from its window, by the item's number, until the items read say the same:
   // the tree draws it at once, before the engine is read again (`withFollows`).
   const [follows, setFollows] = useState<ReadonlyMap<number, boolean>>(new Map());
+  // What the owner marked as read from an item's window, by the item's number and the place its window had seen, until
+  // the items read stand past it: the tree drops the card's count at once, as the window does (`withReads`).
+  const [reads, setReads] = useState<ReadonlyMap<number, number>>(new Map());
   const itemsRead = items.value;
-  const data = useMemo(() => (itemsRead == null ? undefined : withFollows(itemsRead, follows)), [itemsRead, follows]);
+  const data = useMemo(
+    () => (itemsRead == null ? undefined : withReads(withFollows(itemsRead, follows), reads)),
+    [itemsRead, follows, reads],
+  );
+  useEffect(() => {
+    if (itemsRead == null || reads.size === 0) return;
+    const past = [...reads].filter(([n, upto]) => {
+      const i = itemsRead.items.find((x) => x.number === n);
+      return i === undefined || (i.work.seen ?? -Infinity) > upto;
+    });
+    if (past.length > 0) setReads((was) => new Map([...was].filter(([n]) => !past.some(([m]) => m === n))));
+  }, [itemsRead, reads]);
   useEffect(() => {
     if (itemsRead == null || follows.size === 0) return;
     const said = [...follows].filter(([n, on]) => {
@@ -1002,10 +1017,13 @@ export function ConsolePage({
             wait={wait}
             goal={selected !== null && goalMock(selected.work !== null, selected.children.length)}
             open={open && active}
-            onRead={() =>
-              latestData.current !== undefined &&
-              projectNow.current !== null &&
-              scene.current?.show(treeOf(latestData.current, projectNow.current))
+            onRead={(upto) =>
+              setReads((was) => {
+                const now = new Map(was);
+                if (upto === null) now.delete(item.number);
+                else now.set(item.number, upto);
+                return now;
+              })
             }
             onTitle={() => {
               scene.current?.reveal(item.number, room(open));
