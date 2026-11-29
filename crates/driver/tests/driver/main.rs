@@ -18,6 +18,7 @@ mod children;
 mod continuing;
 mod delivering;
 mod dependencies;
+mod detours;
 mod events;
 mod faults;
 mod following;

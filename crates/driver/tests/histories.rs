@@ -142,6 +142,9 @@ struct Seen {
     /// Changes of an item the driver made, and those it refused or that changed nothing.
     changed: usize,
     change_refused: usize,
+    /// Changes refused for a main dependency that would go round, and for one asked for that the change does not leave.
+    detours_refused: usize,
+    not_main_refused: usize,
     /// Works reopened, their items cancelled before.
     reopened: usize,
     /// Openings on works going on, at which the driver paused everything until the owner lifted it.
@@ -411,8 +414,58 @@ impl History {
         }
     }
 
-    /// Whoever plans the work changes items, one or two together: a title or a level, what one depends on, a cancel
-    /// or the reopening of a cancelled one, which may be refused.
+    /// A change that would make a main dependency go round, where the items stand so that one can: an item that
+    /// depends on the main dependent of another item is made to depend on that other item too. None where no item
+    /// stands so. Without this the draws all but never make the main dependency of an item reach another item that
+    /// depends on it.
+    fn round_about(&mut self) -> Option<(ItemNumber, Asked)> {
+        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.d().works())
+            .map(|k| (k.head.item, k.item.depends_on.clone()))
+            .collect();
+        let mut made = Vec::new();
+        for (of, main) in self.h.d().mains() {
+            for other in depends.get(main).into_iter().flatten().filter(|other| *other != of) {
+                if !depends.get(other).is_some_and(|on| on.contains(of)) {
+                    made.push((*other, *of));
+                }
+            }
+        }
+        if made.is_empty() {
+            return None;
+        }
+        let (item, on) = made[self.changes.below(made.len())];
+        Some((item, Asked::Item(ItemChange::DependsOn(on))))
+    }
+
+    /// A change that asks for a main dependency the store would not keep, where the items stand so that one can: the
+    /// dependency of a cancelled item on an item that another item that is not cancelled depends on, made the main
+    /// one. None where no item stands so.
+    fn main_on_a_cancelled_item(&mut self, cancelled: &[ItemNumber]) -> Option<(ItemNumber, Asked)> {
+        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.d().works())
+            .map(|k| (k.head.item, k.item.depends_on.clone()))
+            .collect();
+        let mut asked = Vec::new();
+        for cancel in cancelled {
+            for on in depends.get(cancel).into_iter().flatten() {
+                let beside = depends
+                    .iter()
+                    .any(|(other, of)| other != cancel && of.contains(on) && !cancelled.contains(other));
+                if beside {
+                    asked.push((*cancel, *on));
+                }
+            }
+        }
+        if asked.is_empty() {
+            return None;
+        }
+        let (item, on) = asked[self.changes.below(asked.len())];
+        Some((item, Asked::Item(ItemChange::Main(on))))
+    }
+
+    /// Whoever plans the work changes items, one or two together: a title or a level, what one depends on, which of the
+    /// items depending on one is its main one, a cancel or the reopening of a cancelled one, which may be refused; and,
+    /// three times in ten, a change that would make a main dependency go round, and, one time in six, one that asks for
+    /// a main dependency of a cancelled item, where the items stand so.
     fn change(&mut self) {
         let items: Vec<ItemNumber> = self.h.d().works().map(|k| k.head.item).collect();
         if items.is_empty() {
@@ -424,13 +477,25 @@ impl History {
             .collect();
         let mut asked = Vec::new();
         for _ in 0..1 + usize::from(self.changes.chance(25)) {
+            if self.changes.chance(30)
+                && let Some(round_about) = self.round_about()
+            {
+                asked.push(round_about);
+                continue;
+            }
+            if self.changes.chance(15)
+                && let Some(main) = self.main_on_a_cancelled_item(&cancelled)
+            {
+                asked.push(main);
+                continue;
+            }
             let item = items[self.changes.below(items.len())];
             let on = items[self.changes.below(items.len())];
             let depends_on = (self.h.d().works())
                 .find(|k| k.head.item == item)
                 .map(|k| k.item.depends_on.clone())
                 .unwrap_or_default();
-            let change = match self.changes.below(12) {
+            let change = match self.changes.below(13) {
                 0..=2 => Asked::Item(ItemChange::Title(format!("retitled at step {}", self.step))),
                 3 => Asked::Item(ItemChange::Level(["1", "2"][self.changes.below(2)].to_string())),
                 4..=6 => Asked::Item(ItemChange::DependsOn(on)),
@@ -439,6 +504,10 @@ impl History {
                     some => some[self.changes.below(some.len())],
                 })),
                 9 => Asked::Cancel,
+                10 => Asked::Item(ItemChange::Main(match depends_on.as_slice() {
+                    [] => on,
+                    some => some[self.changes.below(some.len())],
+                })),
                 _ => match cancelled.as_slice() {
                     [] => Asked::Reopen,
                     some => {
@@ -455,7 +524,11 @@ impl History {
             })
         };
         let before = counts(&self.h);
-        if self.act(Act::Change(asked)).is_some() {
+        let (refused, not_left) = (self.h.detours_refused, self.h.not_main_refused);
+        let acted = self.act(Act::Change(asked));
+        self.seen.detours_refused += self.h.detours_refused - refused;
+        self.seen.not_main_refused += self.h.not_main_refused - not_left;
+        if acted.is_some() {
             let after = counts(&self.h);
             if after.1 > before.1 {
                 self.seen.reopened += after.1 - before.1;
@@ -1060,6 +1133,8 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
                 seen.given_again += s.given_again;
                 seen.changed += s.changed;
                 seen.change_refused += s.change_refused;
+                seen.detours_refused += s.detours_refused;
+                seen.not_main_refused += s.not_main_refused;
                 seen.reopened += s.reopened;
                 seen.held_at_start += s.held_at_start;
                 seen.pinged += s.pinged;
@@ -1115,6 +1190,14 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
         ("items changed", seen.changed),
         ("items reopened", seen.reopened),
         ("changes of items refused or changing nothing", seen.change_refused),
+        (
+            "changes refused for a main dependency that would go round",
+            seen.detours_refused,
+        ),
+        (
+            "changes refused for a main dependency asked for and not left",
+            seen.not_main_refused,
+        ),
     ];
     let never: Vec<&str> = counts.iter().filter(|(_, n)| *n == 0).map(|(what, _)| *what).collect();
     assert!(never.is_empty(), "never put to the test: {never:?} ({seen:?})");
