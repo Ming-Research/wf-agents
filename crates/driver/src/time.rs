@@ -364,6 +364,9 @@ pub struct Waits<'a> {
     /// When the last of what ran ended.
     pub until: Option<Time>,
     decided: BTreeMap<Then, Went>,
+    /// The work, copied once with the records of the place being decided in place of its own, for the engine to read
+    /// what holds a run at rest back ([`kept_from_turn`]): made when a decision first needs it.
+    scratch: Option<Work>,
 }
 
 /// What a wait is decided by: the place of the first entry after the time, who set the pause of everything then (whether
@@ -460,6 +463,7 @@ impl<'a> Waits<'a> {
             busy: merged,
             ordered: work.moments.is_sorted_by_key(|moment| moment.at),
             decided: BTreeMap::new(),
+            scratch: None,
         }
     }
 
@@ -523,7 +527,7 @@ impl<'a> Waits<'a> {
             };
             // What kept the work from the turn is the room the work was left, the walk deciding it as the driver did.
             let room = Room { turn, ..Room::FREE };
-            waited(&kept, place, then, stopping, outside, room)
+            waited(&kept, place, then, stopping, outside, room, &mut self.scratch)
         }))
     }
 }
@@ -544,6 +548,7 @@ fn waited(
     stopping: bool,
     outside: Outside,
     room: Room,
+    scratch: &mut Option<Work>,
 ) -> Went {
     let read = match place {
         Some(place) => Cow::Owned(kept.work.records.before(place)),
@@ -573,7 +578,7 @@ fn waited(
             Went::Stopping
         }
         Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]) => Went::Turn,
-        Decision::GoOn { cell, .. } if kept_from_turn(kept, place, records, &cell, room) => Went::Turn,
+        Decision::GoOn { cell, .. } if kept_from_turn(kept, place, records, &cell, room, scratch) => Went::Turn,
         Decision::Run { .. } | Decision::GoOn { .. } if outside_of.is_some() => outside_of.unwrap_or(Went::Other),
         Decision::Wait { on, .. } if on.iter().any(on_items) => Went::Items,
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if takes_slot(kept, &cell) => Went::Slot,
@@ -602,19 +607,26 @@ fn takes_turn(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
 /// engine says it of the same records in the same room ([`engine::held`]): the room keeps the work from the turn, the
 /// cell takes it, and what the run does next is a round, for a run that sends back what it returned or ends begins
 /// none and waits for nothing. The engine reads a whole work, so where the records are the work's own the work is read
-/// as it is, and where they are what it recorded before a place ([`Records::before`]) the work is copied once with
-/// those records in place of its own ([`Work::on_records`]); only a run at a cell that takes the turn in a room that
-/// keeps the work from it needs either.
-fn kept_from_turn(kept: &Kept<'_>, place: Option<Seq>, records: &Records, cell: &decide::CellId, room: Room) -> bool {
+/// as it is, and where they are what it recorded before a place ([`Records::before`]) the work is read from `scratch`,
+/// which is copied once with the records of the first place that needs it ([`Work::on_records`]) and has them replaced
+/// at each place after; only a run at a cell that takes the turn in a room that keeps the work from it needs either.
+fn kept_from_turn(
+    kept: &Kept<'_>,
+    place: Option<Seq>,
+    records: &Records,
+    cell: &decide::CellId,
+    room: Room,
+    scratch: &mut Option<Work>,
+) -> bool {
     if room.turn.is_none() || !takes_turn(kept, cell) {
         return false;
     }
-    let before;
     let then = match place {
         None => kept.work,
         Some(_) => {
-            before = kept.work.on_records(records.clone());
-            &before
+            let copy = scratch.get_or_insert_with(|| kept.work.on_records(Records::default()));
+            copy.records = records.clone();
+            &*copy
         }
     };
     matches!(engine::held(kept.flow, then, room), Some(Holder::Turn(_)))
@@ -737,7 +749,7 @@ mod tests {
             cannot_run: None,
         };
         with_kept(flow, work, |kept| {
-            waited(kept, None, then, false, Outside::default(), Room::FREE)
+            waited(kept, None, then, false, Outside::default(), Room::FREE, &mut None)
         })
     }
 
@@ -1513,7 +1525,15 @@ mod tests {
         let held_by = |flow: &Compiled, outside: Outside| {
             let work = requested(None);
             with_kept(flow, &work, |kept| {
-                waited(kept, None, owner::Shared::default(), false, outside, Room::FREE)
+                waited(
+                    kept,
+                    None,
+                    owner::Shared::default(),
+                    false,
+                    outside,
+                    Room::FREE,
+                    &mut None,
+                )
             })
         };
         let act = act_flow();
