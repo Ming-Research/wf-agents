@@ -145,6 +145,9 @@ pub struct Fake {
     /// Whether the build, as it hands in, deletes the reference of the work's branch after it commits, so that the
     /// branch cannot be read as its round ends.
     pub build_loses_its_branch: bool,
+    /// Whether the build, as it hands in, takes its whole worktree away after it commits, so that no git command can be
+    /// run in the worktree as its round ends.
+    pub build_loses_its_worktree: bool,
     /// Whether every call says, before its result, how much of the account's week is used: [`USED`].
     pub says_usage: bool,
     /// Whether the build's question, where it asks one (`question_first`), is marked `tree`, the owner's answer going
@@ -266,6 +269,7 @@ impl Default for Fake {
             build_leaves_a_merge: false,
             review_leaves_an_edit: false,
             build_loses_its_branch: false,
+            build_loses_its_worktree: false,
             says_usage: false,
             tree_question: false,
             names_entries: false,
@@ -836,6 +840,11 @@ case "$first" in
             if [ '{loses_branch}' = yes ]; then
                 git update-ref -d "$(git symbolic-ref HEAD)"
             fi
+            if [ '{loses_worktree}' = yes ]; then
+                top=$(pwd)
+                cd /
+                rm -rf "$top"
+            fi
             out="\"code\":\"A greeting, in commit $head.\""
             # Where the cell writes the name of the work's merge, it names it.
             if printf '%s\n' "$text" | grep -q '^- `title`'; then
@@ -918,6 +927,7 @@ fi
         leaves_merge = yes(fake.build_leaves_a_merge),
         review_leaves = yes(fake.review_leaves_an_edit),
         loses_branch = yes(fake.build_loses_its_branch),
+        loses_worktree = yes(fake.build_loses_its_worktree),
         says_usage = yes(fake.says_usage),
         tree_question = yes(fake.tree_question),
         tree_mark = fake.tree_question,
