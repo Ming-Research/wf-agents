@@ -1250,6 +1250,7 @@ impl Real {
             writes: request.into_iter().collect(),
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (reply, mut answer) = oneshot::channel();
         self.service

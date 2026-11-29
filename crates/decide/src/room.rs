@@ -108,7 +108,7 @@ pub fn keeps_turn(flow: &Flow, records: &Records) -> bool {
     let Some(started) = records.started.iter().find(|s| s.run == latest.run) else {
         return false;
     };
-    if !takes_turn(flow, &started.cell) || records.cancelled().is_some() {
+    if !takes_turn(flow, &started.cell) || records.stopped().is_some() {
         return false;
     }
     let last = &flow.cells()[flow.cells().len() - 1].id;

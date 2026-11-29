@@ -60,6 +60,7 @@ pub fn new_item(title: &str, depends_on: &[u64]) -> NewItem {
         }],
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     }
 }
 

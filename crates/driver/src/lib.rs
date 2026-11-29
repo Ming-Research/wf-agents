@@ -145,7 +145,7 @@ use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, Vie
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{ResultGiven, fill};
-pub use outage::{Candidate, CannotRun, Checked, Found, Limit, Move, Outage, Service, Until};
+pub use outage::{Candidate, CannotRun, Checked, Down, Found, Limit, Move, Outage, Service, Until};
 use store::{
     AccountAct, AccountRecord, AccountTaker, Change, Continues, EverythingPaused, First, Item, ItemChange, ItemNumber,
     Mains, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
@@ -289,6 +289,9 @@ pub struct Driver {
     /// How many rounds of cells that take a slot may go on at once, as the driver opened with them or was last given
     /// them ([`Driver::set_slots`]).
     slots: usize,
+    /// Every number the slots were set to, as the store keeps them: each as the driver opened with it or was given it.
+    /// What the rounds under way took is read against it ([`Driver::slots_history`]); it decides no step.
+    slots_set: Vec<store::SlotsRecord>,
     /// The pause of everything, while it holds, as the store keeps it.
     paused: Option<EverythingPaused>,
     /// Whether the sessions of works that wait are kept warm, as the store keeps it: the engine's own state, which the
@@ -500,6 +503,13 @@ impl AtOnce {
         (failure == Failure::CannotRun).then_some((outage.since, why))
     }
 
+    /// Since when the agents' wait holds the rounds now, whatever cause every work shares it is: a usage limit, a command
+    /// line that cannot run, no network, or a service that does not serve.
+    pub fn down(&self) -> Option<Time> {
+        let outage = self.agents.as_ref().filter(|outage| outage.holds())?;
+        Some(outage.since)
+    }
+
     /// Which rounds may begin now, as these waits say ([`Driver::gate`]).
     pub fn gate(&self) -> Gate {
         gate_of_waits(self.agents.as_ref(), self.host.as_ref())
@@ -657,6 +667,8 @@ pub struct NewItem {
     pub why: Option<String>,
     /// The items its work's pause waits for, to merge or be cancelled, where whoever adds it says.
     pub waits_for: Vec<ItemNumber>,
+    /// Whether the owner follows it from the start (decision the-items-the-architect-adds-are-followed).
+    pub follow: bool,
 }
 
 /// A block people write as an item is added.
@@ -805,6 +817,14 @@ impl Driver {
             store.keep_stop(&over).map_err(Fault::Store)?;
             stops.push(over);
         }
+        // The slots this driver opens with are kept where they are not the latest kept: the engine started with them, or
+        // the owner changed them while it was stopped.
+        let mut slots_set = store.slots_set().map_err(Fault::Store)?;
+        if slots_set.last().is_none_or(|last| last.slots != slots) {
+            let record = store::SlotsRecord { slots, at: now };
+            store.keep_slots(&record).map_err(Fault::Store)?;
+            slots_set.push(record);
+        }
         let mut driver = Driver {
             store,
             flows: by_name,
@@ -812,6 +832,7 @@ impl Driver {
             of_item: BTreeMap::new(),
             mains: Mains::new(),
             slots,
+            slots_set,
             paused,
             keep_warm,
             moving_on,
@@ -990,6 +1011,9 @@ impl Driver {
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
+    ///
+    /// An item added with `follow` set is followed from its first entry, after its pause (decision
+    /// an-item-is-followed-until-the-owner-says-not).
     pub fn add(&mut self, now: Time, new: NewItem) -> Result<(ItemNumber, WorkNumber, Vec<Todo>), Failed> {
         self.going()?;
         if new.title.trim().is_empty() {
@@ -1028,6 +1052,9 @@ impl Driver {
             why: new.why,
             waits_for,
         }];
+        if new.follow {
+            first.push(Event::Followed { added: true, why: None });
+        }
         first.extend(self.block(&flow, &depends_on, &work));
         first.extend(new.writes.into_iter().map(|write| Event::Wrote {
             block: write.block,
@@ -1091,9 +1118,10 @@ impl Driver {
     /// says whether each changed its item, with what is to be done: a change that leaves its item as it is keeps
     /// nothing. The changes are refused where [`changes::judge`] refuses any, and a level is one whoever asks has
     /// checked against the installation's levels. Everything the changes keep is kept in one transaction before
-    /// anything follows from it: the changes of the items, as their own records, and each cancel and reopen, as the
-    /// records of the item's work, the work cancelled ending and abandoning what it had under way, the work reopened
-    /// being paused by the owner, as a work added is. Then each work whose item came to depend on another or no longer
+    /// anything follows from it: the changes of the items, as their own records, and each cancel, each end as merged
+    /// outside the engine and each reopen, as the records of the item's work, the work cancelled or merged outside the
+    /// engine ending and abandoning what it had under way, the work reopened being paused by the owner, as a work added
+    /// is. Then each work whose item came to depend on another or no longer
     /// does, or that was reopened, and each that waits for an item that was cancelled or reopened, has its block of
     /// [`DEPENDENCIES`] written to say what it now waits for, and is looked at; a level, a title or a tag decides
     /// nothing now: the work's rounds handed out from now on run on the new level, and where it gives a line another
@@ -1142,6 +1170,10 @@ impl Driver {
                     continue;
                 }
                 Asked::Cancel => Event::Cancelled {
+                    why: why.map(str::to_string),
+                },
+                Asked::MergedOutside(pull) => Event::MergedOutside {
+                    pull,
                     why: why.map(str::to_string),
                 },
                 Asked::Reopen => Event::Reopened {
@@ -1386,14 +1418,15 @@ impl Driver {
         if numbers.is_empty() {
             return Ok(());
         }
-        let cannot_run = self.cannot_runs(&self.at_once());
+        let at_once = self.at_once();
+        let (cannot_run, down) = self.shared_waits(&at_once);
         let stops = self.stop_spans();
         for number in numbers {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
             let turns = self.turns_of_others(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &cannot_run, turns, now);
+            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &cannot_run, &down, turns, now);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
@@ -1403,6 +1436,7 @@ impl Driver {
                 at,
                 stretches,
                 turn: Some(turn),
+                separated: true,
             });
             held.work.moments.push(Moment { from: at, at: now });
             held.revision = next_revision();
@@ -1689,15 +1723,26 @@ impl Driver {
     /// Sets how many rounds of cells that take a slot may go on at once, at the time the caller's clock gives, and gives
     /// what is to be done: with more, the slots free now go to the works that wait for one, in the engine's order; with
     /// fewer, no round under way is stopped, and none begins until fewer are under way than there are slots. The store
-    /// keeps no slots: whoever sets them keeps them, so that the driver is opened with them again. Setting them as they
-    /// stand changes nothing.
+    /// keeps each number the slots are set to, with when, which no step reads: whoever sets them keeps them, so that
+    /// the driver is opened with them again. Setting them as they stand changes nothing.
     pub fn set_slots(&mut self, now: Time, slots: usize) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if slots == self.slots {
             return Ok(Vec::new());
         }
+        let record = store::SlotsRecord { slots, at: now };
+        if let Err(fault) = self.store.keep_slots(&record) {
+            return Err(self.stop(Fault::Store(fault), false));
+        }
+        self.slots_set.push(record);
         self.slots = slots;
         self.filled_after(now, Vec::new())
+    }
+
+    /// Every number the slots were set to, in order, with when: what the slots in use at a time were, where the engine
+    /// kept them then. None before the first, which the engine that kept them made as it started.
+    pub fn slots_history(&self) -> &[store::SlotsRecord] {
+        &self.slots_set
     }
 
     /// The accounts the agents' program may run under, as the owner added, removed and took them.
@@ -2613,17 +2658,33 @@ impl Driver {
         &self.spans
     }
 
-    /// Each wait in which the agents' command line could not run, in order, as a bar reads them: those that are over,
-    /// worked out from the records of every work, and the one that stands now, where one does, from what every work
-    /// reads alike ([`AtOnce::cannot_run`]).
-    pub fn cannot_runs(&self, at_once: &AtOnce) -> Vec<CannotRun> {
-        let mut waits = outage::cannot_run_spans(self.rounds());
-        waits.extend(at_once.cannot_run().map(|(since, why)| CannotRun {
+    /// What holds every work at once as far as the agents' wait goes ([`AtOnce`] with none of the rest): what
+    /// [`Driver::shared_waits`] reads, for a reader of the waits that asks nothing of the slots taken, the turns and the
+    /// acts' host, whose worth is a scan of the records of every work each.
+    pub fn agents_at_once(&self) -> AtOnce {
+        AtOnce {
+            everything: None,
+            stopping: None,
+            agents: self.agents_wait(),
+            host: None,
+            taking: BTreeSet::new(),
+            turn: BTreeMap::new(),
+        }
+    }
+
+    /// Each wait in which the agents' command line could not run, and each stretch in which a cause every work shares held
+    /// the rounds of agents, in order, as a bar reads them: those that are over, worked out from the records of every
+    /// work once, and the one of each that stands now, where one does, from what every work reads alike
+    /// ([`AtOnce::cannot_run`], [`AtOnce::down`]).
+    pub fn shared_waits(&self, at_once: &AtOnce) -> (Vec<CannotRun>, Vec<Down>) {
+        let (mut cannot_run, mut down) = outage::shared_spans(self.rounds());
+        cannot_run.extend(at_once.cannot_run().map(|(since, why)| CannotRun {
             from: since,
             until: None,
             why: why.to_string(),
         }));
-        waits
+        down.extend(at_once.down().map(|from| Down { from, until: None }));
+        (cannot_run, down)
     }
 
     /// Each stretch another work of the work's project held the turn to check and merge, which what the work waited for
@@ -3372,6 +3433,7 @@ mod tests {
                 writes: Vec::new(),
                 why: None,
                 waits_for: Vec::new(),
+                follow: false,
             };
             let (_, work, _) = driver.add(now, new).expect("the item is added");
             (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
@@ -3450,8 +3512,8 @@ mod tests {
         Event::Timed { reading }
     }
 
-    /// A work added and let on whose writer hands in its text, the CI's full run on it having read its one test.
-    fn written(driver: &mut Driver, now: &mut Time) -> WorkNumber {
+    /// A work added and let on, its writer's round given to be done.
+    fn added(driver: &mut Driver, now: &mut Time) -> WorkNumber {
         now.0 += 1_000;
         let new = NewItem {
             title: "Work".to_string(),
@@ -3464,9 +3526,16 @@ mod tests {
             writes: Vec::new(),
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = driver.add(*now, new).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
+        work
+    }
+
+    /// A work added and let on whose writer hands in its text, the CI's full run on it having read its one test.
+    fn written(driver: &mut Driver, now: &mut Time) -> WorkNumber {
+        let work = added(driver, now);
         hands_in(driver, now, work, "text");
         let full = reading(work, &format!("run/{}", work.0), work::Source::Full);
         (driver.happened(*now, work, full)).expect("the reading is taken");
@@ -3544,5 +3613,44 @@ mod tests {
             (0, 1),
             "the project's checks are worked out once after a work of it merged"
         );
+    }
+
+    // The merged checks of a project are those of the works the engine merged: a work whose item was ended as merged
+    // outside the engine adds none, though the CI read its test before. Fails where such a work is counted among them.
+    #[test]
+    fn a_work_merged_outside_the_engine_adds_nothing_to_the_merged_checks_of_its_project() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let policy = Policy {
+            samples: 2,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
+            model: Box::new(|_, _| Some("opus".to_string())),
+            changed: None,
+            warm: None,
+        };
+        let (mut driver, _) =
+            Driver::open(Box::new(store), vec![flow()], 10, Some(policy), None, now).expect("the driver opens");
+        let work = added(&mut driver, &mut now);
+        let full = reading(work, &format!("run/{}", work.0), work::Source::Full);
+        (driver.happened(now, work, full)).expect("the reading is taken");
+        let run = round_of(&driver, work);
+        let item = driver.work(work).expect("the work is kept").item.number;
+        now.0 += 1_000;
+        let ended = vec![(item, Asked::MergedOutside(559))];
+        (driver.change(now, Some("Done in a session."), ended)).expect("the item is ended");
+        let returned = Event::Returned {
+            run,
+            came: engine::Came::default(),
+            spent: engine::Spent::default(),
+        };
+        (driver.happened(now, work, returned)).expect("the return is taken");
+        assert_eq!(
+            driver.works[&work].standing,
+            Standing::Ended(End::MergedOutside),
+            "the work has ended as merged outside the engine"
+        );
+        assert_eq!(driver.tested(), Vec::new(), "no merged check of the project");
     }
 }

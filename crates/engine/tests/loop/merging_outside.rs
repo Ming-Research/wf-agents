@@ -1,0 +1,111 @@
+//! A merge outside the engine (decision an-item-may-end-by-a-merge-outside-the-engine): the work's item was done in a
+//! session and its pull request merged there, so nothing of the work goes on. As a cancel does, it abandons each open
+//! run, stopping the round under way, withdraws the calls a cell waits for, and lets go of what the work holds once
+//! nothing is under way; but it ends as that and not as a cancel, and a work takes only one of the two.
+
+use super::*;
+
+const MERGED_OUTSIDE: Effect = Effect::Release {
+    end: decide::End::MergedOutside,
+};
+
+/// The merge outside the engine of pull request 559, with its reason.
+fn outside() -> Event {
+    Event::MergedOutside {
+        pull: 559,
+        why: Some("Done in a session.".to_string()),
+    }
+}
+
+/// The runs recorded as abandoned, in order.
+fn abandoned(w: &W) -> Vec<RunId> {
+    w.work.records.abandoned.iter().map(|a| a.run).collect()
+}
+
+#[test]
+fn a_merge_outside_the_engine_stops_the_round_under_way_abandons_its_run_and_keeps_the_pull_request_and_why() {
+    let (mut w, write, _) = W::requested();
+    let stop = vec![Effect::Stop { run: write }];
+    assert_eq!(w.on(outside()), stop);
+    assert_eq!(abandoned(&w), vec![write]);
+    assert_eq!(pending(&w.flow, &w.work), stop);
+    let kept = w.work.records.merged_outside().expect("the merge is kept");
+    assert_eq!((kept.pull, kept.why.as_deref()), (559, Some("Done in a session.")));
+    assert_eq!(w.work.records.cancelled(), None, "it is no cancel");
+}
+
+/// The judge waits for a tool it asked for, and the writer, before it, runs again for a new request.
+fn two_open() -> (W, CallId, RunId) {
+    let (mut w, write, _) = W::requested();
+    let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
+    let call = calls_of(&w.returns(judge, Came::asks(vec![tool("a")])))[0].0;
+    let (effects, _) = w.person_writes("request");
+    (w, call, round(&effects).0)
+}
+
+#[test]
+fn a_merge_outside_the_engine_ends_every_open_run_withdraws_the_calls_and_lets_go_once_nothing_is_under_way() {
+    let (mut w, call, again) = two_open();
+    assert_eq!(
+        w.on(outside()),
+        vec![Effect::Stop { run: again }, Effect::Withdraw { call }]
+    );
+    // The round stopped has returned, and the call has no result yet: it is still to be withdrawn.
+    assert_eq!(w.returns(again, hands_in(&[("text", None)])), vec![]);
+    assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { call }]);
+    // Nothing is under way then, and what the work holds is let go as one that did not merge.
+    assert_eq!(w.done(call), vec![MERGED_OUTSIDE]);
+    assert_eq!(w.decision(), decide::Decision::Ended(decide::End::MergedOutside));
+    assert_eq!(pending(&w.flow, &w.work), vec![MERGED_OUTSIDE]);
+}
+
+#[test]
+fn a_merge_outside_the_engine_is_refused_for_a_work_cancelled_already_and_leaves_it_as_it_was() {
+    let (mut w, ..) = W::requested();
+    w.on(Event::Cancelled { why: None });
+    assert_eq!(w.refused(outside()), Refused::AlreadyStopped);
+}
+
+#[test]
+fn a_merge_outside_the_engine_is_refused_for_a_work_whose_merge_has_a_run_under_way_or_ended() {
+    let (mut w, write, _) = W::requested();
+    w.lets_merge();
+    let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
+    let merge = round(&w.returns(judge, hands_in(&[("verdict", Some("yes"))]))).0;
+    // The merge's run is under way: the work merges as it finishes, or not at all.
+    assert_eq!(w.refused(outside()), Refused::AlreadyStopped);
+    w.returns(merge, hands_in(&[("merged", None)]));
+    assert_eq!(w.decision(), decide::Decision::Ended(decide::End::Merged));
+    assert_eq!(w.refused(outside()), Refused::AlreadyStopped);
+}
+
+#[test]
+fn after_a_merge_outside_the_engine_a_cancel_a_second_merge_and_a_reopen_are_refused_and_change_nothing() {
+    let (mut w, ..) = W::requested();
+    w.on(outside());
+    assert_eq!(w.refused(Event::Cancelled { why: None }), Refused::AlreadyStopped);
+    assert_eq!(w.refused(outside()), Refused::AlreadyStopped);
+    let reopened = Event::Reopened {
+        why: "It was wanted after all.".to_string(),
+    };
+    assert_eq!(w.refused(reopened), Refused::NotCancelled);
+}
+
+#[test]
+fn what_could_not_be_let_go_of_a_work_merged_outside_the_engine_pauses_it_and_letting_it_on_tries_again() {
+    let (mut w, write, _) = W::requested();
+    w.on(outside());
+    assert_eq!(w.returns(write, hands_in(&[("text", None)])), vec![MERGED_OUTSIDE]);
+    assert_eq!(
+        w.on(Event::NotReleased {
+            why: "the worktree is locked".to_string()
+        }),
+        vec![]
+    );
+    let pause = decide::pause(&w.work.records).expect("the work is paused");
+    assert_eq!(pause.by, Pauser::Engine);
+    assert_eq!(pending(&w.flow, &w.work), vec![], "it waits for the owner");
+    assert_eq!(w.on(Event::Resumed), vec![MERGED_OUTSIDE], "let on, it is tried again");
+    assert_eq!(w.on(Event::Released), vec![]);
+    assert!(w.work.records.released().is_some());
+}

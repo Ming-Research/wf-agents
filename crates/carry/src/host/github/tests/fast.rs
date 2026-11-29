@@ -445,6 +445,7 @@ async fn what_did_not_pass_and_the_jobs_are_said_before_the_tests_that_passed_ea
     let head = hub.committed().await;
     let lint = Check {
         took: Some(192),
+        queued: None,
         ..passed("lint")
     };
     let jobs = vec![lint, job("test", Outcome::Failed("failure".into()), 5)];
@@ -492,6 +493,7 @@ async fn each_job_is_said_with_how_it_ended_and_its_wall_time_or_why_it_has_none
     let jobs = vec![
         Check {
             took: Some(192),
+            queued: None,
             ..passed("lint")
         },
         check("page", Outcome::Broken("cancelled".into())),
@@ -499,6 +501,7 @@ async fn each_job_is_said_with_how_it_ended_and_its_wall_time_or_why_it_has_none
         check("deploy", Outcome::Pending),
         Check {
             took: None,
+            queued: None,
             ..passed("test")
         },
     ];
@@ -527,6 +530,7 @@ async fn the_fast_workflows_run_says_every_job_of_it_and_a_check_named_that_it_h
     let jobs = vec![
         Check {
             took: Some(95),
+            queued: None,
             ..passed("test")
         },
         check("lint", Outcome::Skipped),
@@ -640,6 +644,61 @@ async fn the_workflow_is_run_by_mains_file_with_the_commit_given_and_nothing_sta
             .iter()
             .any(|a| matches!(a, Asked::Delete(name) if name.starts_with("wf-try/"))),
         "it was deleted by asking GitHub"
+    );
+}
+
+// A request that asks for the lock files beside tests has the engine make the lock commit first, which the work's branch
+// is then at: the host, asked for the tests and for the commit to be published, runs and publishes that commit and none
+// before it. The host here is GitHub's, its API in memory over a repository on disk; the lock step is the engine's own.
+#[tokio::test]
+async fn tests_named_after_the_lock_files_run_and_publish_the_commit_the_lock_step_made() {
+    use crate::tools::Locking;
+    use crate::tools::lock::{Update, Updated, update};
+    let hub = Hub::new();
+    let before = hub.committed().await;
+    let locking = Locking {
+        entries: vec![flow::agents::Lock {
+            command: "echo resolved > a.lock".to_string(),
+            files: vec!["a.lock".to_string()],
+        }],
+        ..Locking::none()
+    };
+    let words = tool()
+        .lock
+        .expect("the file of run_tests says what it tells of the lock files");
+    let place = hub.place();
+    let work = branch(&place);
+    let request = Update {
+        project: &hub.repo.project,
+        branch: &work,
+        words: &words,
+        may_change: true,
+        asking: hub.call(),
+    };
+    let lock = Named {
+        lock: true,
+        ..Named::default()
+    };
+    let made = update(&locking, &request, &lock, &mut Stop::never())
+        .await
+        .expect("the lock step is carried out");
+    assert!(matches!(made, Updated::Standing(_)), "{made:?}");
+    let after = run(&place.dir, &["rev-parse", "HEAD"]);
+    assert_ne!(after, before, "the lock step made a commit");
+    hub.github().fast(&after, vec![], Some(("test-results", junit())));
+    let asked = Named {
+        publish: true,
+        ..named(&["tools::tests::a"], &[])
+    };
+    let said = hub.named_check(&asked).await.unwrap().expect("run");
+    assert!(
+        said.contains(&format!("The fast workflow ran on the commit {after}")),
+        "{said}"
+    );
+    assert_eq!(
+        hub.trials(),
+        [kept(&after, &hub)],
+        "the lock commit is what is left published"
     );
 }
 

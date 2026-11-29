@@ -435,6 +435,48 @@ pub struct Declaration {
     /// declaration names them, none where its project needs none, as it names its heavy commands, so that one that
     /// leaves them out is refused rather than taken to need none.
     pub environment: BTreeMap<String, String>,
+    /// The commands that bring the project's lock files up to date, each with the files it may change, which the
+    /// engine runs for an agent that asks for it (`lock` of a request of `run_tests`). None where the project has no
+    /// lock file.
+    #[serde(default)]
+    pub lock: Vec<Lock>,
+}
+
+/// An entry of `[[lock]]` of the declaration: a command that brings lock files up to date, and the files it may change.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lock {
+    /// A shell command, run on a checkout of the work's head by the engine, which writes the lock files without
+    /// building anything.
+    pub command: String,
+    /// The files the command may change, from the root of the checkout: the engine commits these and no other.
+    pub files: Vec<String>,
+}
+
+impl Lock {
+    /// What is wrong with the entry numbered `n` from one, each in words with its key: a command that names none, no
+    /// file, and a file that is no path inside the checkout.
+    fn faults(&self, n: usize) -> Vec<String> {
+        let mut faults = Vec::new();
+        if self.command.trim().is_empty() {
+            faults.push(format!("lock[{n}].command: names a command"));
+        }
+        if self.files.is_empty() {
+            faults.push(format!("lock[{n}].files: names a file"));
+        }
+        for file in &self.files {
+            let inside = !file.trim().is_empty()
+                && !file.starts_with('/')
+                && !file.contains('\0')
+                && !file.split('/').any(|part| part == "..");
+            if !inside {
+                faults.push(format!(
+                    "lock[{n}].files: {file:?} is no path inside the checkout, which is relative and holds no `..`"
+                ));
+            }
+        }
+        faults
+    }
 }
 
 /// `[local]` of the declaration: how the project is checked where its own repository is the host.
@@ -484,7 +526,7 @@ impl Declaration {
 
     /// What is wrong with the declaration whatever the project's host is, each in words with its key: a format of the
     /// design tree that is not the flow's, a file the session names that it does not have, a merge method the host
-    /// does not take, a check that names no command, a workflow's time limit that is not a time, and what is wrong with
+    /// does not take, a check or a lock command that names none, a lock file that is no path inside the checkout, a workflow's time limit that is not a time, and what is wrong with
     /// a measurement ([`Measurement::faults`]).
     pub fn faults(&self, beside: &Agents) -> Vec<String> {
         let mut faults = Vec::new();
@@ -516,6 +558,9 @@ impl Declaration {
         }
         if self.local.as_ref().is_some_and(|local| local.check.trim().is_empty()) {
             faults.push("local.check: names a command".to_string());
+        }
+        for (n, lock) in self.lock.iter().enumerate() {
+            faults.extend(lock.faults(n + 1));
         }
         if let Some(ci) = &self.ci {
             for (key, text) in [
@@ -1493,6 +1538,8 @@ pub struct Tool {
     pub github: Option<GithubWords>,
     /// What it says where the host is the local repository.
     pub local: Option<LocalWords>,
+    /// What it says of a request for the lock files, whatever the host.
+    pub lock: Option<LockWords>,
     /// How the fast workflow is run for it, the same for every project.
     pub fast: Option<FastRun>,
 }
@@ -1664,6 +1711,34 @@ pub struct LocalWords {
     pub no_measure: String,
     /// A commit is to be published, and there is no host to leave it on: nothing was run.
     pub no_publish: String,
+}
+
+/// What `run_tests` says of a request for the lock files (`lock`), whatever the host. `{...}` are filled in a run.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockWords {
+    /// The asking cell may not change the work's branch beyond its tests: nothing was run.
+    pub not_its_to_change: String,
+    /// The project declares no lock command: nothing was run.
+    pub none_declared: String,
+    /// A commit is named, and the lock files follow the branch's head: nothing was run.
+    pub commit_named: String,
+    /// The worktree is not on the work's branch, `{why}`: nothing was run.
+    pub not_on_branch: String,
+    /// A merge is under way in the worktree: nothing was run.
+    pub merging: String,
+    /// The worktree holds changes to tracked files that are not committed, `{changes}`: nothing was run.
+    pub uncommitted: String,
+    /// A lock file the project declares has changes in the worktree, or is not tracked, `{files}`: nothing was run.
+    pub declared_changed: String,
+    /// A command failed: `{command}`, `{status}` how it ended, `{said}` the end of what it printed.
+    pub failed: String,
+    /// A command could not be run: `{command}`, `{why}`.
+    pub could_not: String,
+    /// Where the lock files stand: `{commit}` the work's head.
+    pub standing: String,
+    /// Said after it, where the worktree holds files git does not track, which the commands did not see: `{files}`.
+    pub untracked: String,
 }
 
 /// How much of a tool's result a round is given: the result is kept whole, and given cut where it is longer.
@@ -1906,6 +1981,8 @@ pub struct Commits {
     pub item_line: String,
     /// The line that names the work, which every commit of a work ends with: `{work}` its number as it is written.
     pub work_line: String,
+    /// The commit of the lock files an agent's request for them makes.
+    pub lock: String,
 }
 
 /// The place in `item_line` that the engine fills with the item's number alone: no other text of the engine's writes an

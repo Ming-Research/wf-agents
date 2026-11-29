@@ -39,8 +39,8 @@ describe('where a work stands', () => {
   });
 
   it('is in one place, what needs the owner first, and nowhere once it has ended', () => {
-    expect(standingOf(work({ kind: 'merged' }))).toBeNull();
-    expect(standingOf(work({ kind: 'cancelled' }))).toBeNull();
+    expect(standingOf(work({ kind: 'merged', time: 5000 }))).toBeNull();
+    expect(standingOf(work({ kind: 'cancelled', time: 5000 }))).toBeNull();
     expect(standingOf(work({ kind: 'fault', words: 'broken' }))).toBe('halted');
     expect(standingOf(work({ kind: 'broken', words: 'the driver names no turn' }))).toBe('broken');
     // What the engine's list holds waits for the owner, the engine's pause and its pause of everything among it.

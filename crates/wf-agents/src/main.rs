@@ -142,7 +142,8 @@ enum Command {
     /// Makes several changes of items at once, for one reason: in the order given, each judged against what those
     /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
     /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
-    /// continue-pull=PULL, no-longer-continues, cancel and reopen. Every refusal is said at once, by the change's place
+    /// continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL (the item's work was done and merged
+    /// outside the engine by that pull request) and reopen. Every refusal is said at once, by the change's place
     /// among them.
     Change {
         #[command(flatten)]
@@ -257,6 +258,10 @@ enum Command {
         /// The items that ended, merged or cancelled, as well.
         #[arg(long)]
         all: bool,
+        /// Only the items the owner follows, those that ended among them: each says how many areas are new to the
+        /// owner in it.
+        #[arg(long)]
+        followed: bool,
         #[command(flatten)]
         at: At,
     },
@@ -381,6 +386,58 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// The items the owner follows that have a talk between the owner and the architect, the items whose owner's words
+    /// the architect has not answered first, the one that waited longest first, then the others, the newest talk first;
+    /// an item that is not followed is left out. Each is a line with the item, its title, how many messages its talk
+    /// holds, who spoke last and when, and what is unanswered; the architect's first step in a session is to read it and
+    /// answer what the owner said. At most twenty are given; the line after them says how many more there are and the
+    /// command that gives them.
+    Talks {
+        /// The number in the list to give from, the first being one; the first where none is given.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<usize>,
+        /// The most items to give.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Only the items of this project.
+        #[arg(long)]
+        project: Option<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// One item's talk between the owner and the architect: each message with its number, who said it, when, how far into
+    /// the talk its speaker had read, whether the other side has answered it, and its whole text. The latest twenty
+    /// messages are given; the line before them says how many earlier there are and the command that gives them.
+    Talk {
+        item: u64,
+        /// The number of the message to give from, going on to the latest.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<u64>,
+        /// The most messages to give.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Says something in an item's talk, as the architect, with a work that goes on or none: what it answers is what the
+    /// message says it read, up to the message numbered `--after`, which is the latest the architect has read with
+    /// `wf-agents talk`; a message the owner said after that stays unanswered, as `wf-agents talks` and `wf-agents wait`
+    /// say. The talk is the owner's and the architect's alone: no agent is given it and no cell reads it. Its message
+    /// has the next number, and is new to the owner where the owner follows the item.
+    TalkSay {
+        item: u64,
+        /// The number of the latest message of the talk the architect has read, none (0) where it has read none.
+        #[arg(long)]
+        after: u64,
+        /// What it says.
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        text: Option<String>,
+        /// A file that holds what it says.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        at: At,
+    },
     /// The tags items and observations carry, each with how many items carry it and how many of those have not ended,
     /// and how many observations carry it and how many of those are not handled: one list of the names in use.
     Tags {
@@ -465,6 +522,37 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// Follows a work's item for the owner: what is written to it from now on is new to them, counted by area, and stays
+    /// new until it is cleared. An item added with `wf-agents add` is followed already. Follow what the owner should
+    /// look at; an item that is followed already is left as it is.
+    Follow {
+        work: u64,
+        /// Why it is followed, in a sentence: kept with the follow.
+        #[arg(long)]
+        why: Option<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Stops following a work's item: nothing in it is new to the owner any more. Unfollowing is the owner's alone: the
+    /// architect never does it, and the owner's assistant does it on the owner's word.
+    Unfollow {
+        work: u64,
+        /// Why it is not followed any more, in a sentence: kept with the unfollow.
+        #[arg(long)]
+        why: Option<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Clears what is new in a work's item: everything written up to the place given, or up to what the work holds now
+    /// where none is, is read. What is written after stays new.
+    Clear {
+        work: u64,
+        /// The place to clear up to, as `wf-agents show` says the work's latest.
+        #[arg(long, value_name = "PLACE")]
+        upto: Option<u64>,
+        #[command(flatten)]
+        at: At,
+    },
     /// Writes a block of a work that people write: with a text, the content of a file, or nothing but a value.
     Write {
         work: u64,
@@ -538,7 +626,8 @@ enum Command {
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
     /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root and is
     /// no deliverable, a work the owner paused with no reason, and one whose pause waited for items (`wf-agents pause
-    /// --waits-for`) each of which has merged or been cancelled. A work that ended, and one that came to wait for items
+    /// --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
+    /// the architect has not answered (`wf-agents talks`). A work that ended, and one that came to wait for items
     /// none of which is going on, are said once, as they come. It answers as soon as something came to stand since the
     /// mark, and gives everything that stands, whole and most pressing first, at the first call and again each time
     /// `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is gone; it
@@ -784,7 +873,21 @@ fn main() -> ExitCode {
         Command::Tag { item, tag, why, at } => one(at, why, ChangeAsked::Tag { item, tag }),
         Command::Untag { item, tag, why, at } => one(at, why, ChangeAsked::Untag { item, tag }),
         Command::Reopen { item, why, at } => one(at, why, ChangeAsked::Reopen { item }),
-        Command::List { tag, from, all, at } => talk::ask(at.port, Asked::List(talk::Listing { tag, from, all })),
+        Command::List {
+            tag,
+            from,
+            all,
+            followed,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::List(talk::Listing {
+                tag,
+                from,
+                all,
+                followed,
+            }),
+        ),
         Command::Changes { since, at } => talk::ask(at.port, Asked::Changes { since }),
         Command::Pulls { project, from, at } => talk::ask(at.port, Asked::Pulls { project, from }),
         Command::Candidates { at } => talk::ask(at.port, Asked::Candidates),
@@ -817,6 +920,26 @@ fn main() -> ExitCode {
         },
         Command::ChangeObservations { why, changes, at } => match talk::observation_changes(&changes) {
             Ok(changes) => talk::ask(at.port, Asked::ChangeObservations { why: why.why, changes }),
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Talks {
+            from,
+            limit,
+            project,
+            at,
+        } => talk::ask(at.port, Asked::Talks { from, limit, project }),
+        Command::Talk { item, from, limit, at } => talk::ask(at.port, Asked::Talk { item, from, limit }),
+        Command::TalkSay {
+            item,
+            after,
+            text,
+            file,
+            at,
+        } => match talk::words_of(text, file.as_deref(), "A message") {
+            Ok(text) => talk::ask(at.port, Asked::TalkSay { item, after, text }),
             Err(why) => {
                 eprintln!("{why}");
                 ExitCode::FAILURE
@@ -855,6 +978,9 @@ fn main() -> ExitCode {
         },
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),
+        Command::Follow { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Follow { why })),
+        Command::Unfollow { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Unfollow { why })),
+        Command::Clear { work, upto, at } => talk::ask(at.port, Asked::Clear { work, upto }),
         Command::Write {
             work,
             block,

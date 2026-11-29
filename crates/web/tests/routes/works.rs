@@ -43,6 +43,8 @@ fn at_limit() -> Value {
 async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on() {
     let running = running();
     greeted(&running.router).await;
+    let seen = get_json(&running.router, "/api/v1/works/1").await["summary"]["seen"].clone();
+    assert!(seen.as_u64().is_some_and(|seen| seen > 0), "{seen}");
     let (resumed, asked) = (START + 1000, START + 5500);
     let not_yet = |cell: &str| json!({ "cell": cell, "state": "notYet", "finished": 0, "record": null, "open": null });
     let input =
@@ -115,9 +117,11 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 "waits": [{ "key": "limit", "why": WHY, "ends": { "kind": "goOn", "call": 2 } }],
                 // The call holds the work, and no question of its own stands to be answered ahead.
                 "ahead": 0,
-                // The trial's cells have no words of their own, and no card: nothing is new, and no reply is unread.
-                "fresh": "none",
-                "repliesUnread": 0,
+                // The item was added without follow, so it is not followed and has no news. The place its news is cleared up
+                // to is the latest the work has.
+                "followed": false,
+                "news": [],
+                "seen": seen,
                 // Its rounds run at its item's level, and the plan's line raises it no higher.
                 "level": "2",
                 "cellLevel": "2",
@@ -188,9 +192,9 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                         "saidTo": null,
                         "chars": 42,
                         "empty": false,
-                        // Neither is a cell's reply to the owner, and the owner has read neither.
+                        // Neither is a cell's reply to the owner, and neither is news to them: the item is not followed.
                         "reply": false,
-                        "read": false,
+                        "read": true,
                     }],
                 },
                 {
@@ -205,9 +209,9 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                         "saidTo": null,
                         "chars": 23,
                         "empty": false,
-                        // Neither is a cell's reply to the owner, and the owner has read neither.
+                        // Neither is a cell's reply to the owner, and neither is news to them: the item is not followed.
                         "reply": false,
-                        "read": false,
+                        "read": true,
                     }],
                 },
             ],
