@@ -306,9 +306,9 @@ fn querying(beside: &flow::agents::Agents, data: &Path) -> Querying {
     Querying::new(tools::Limits::FIXED, beside.tools.get(QUERY), data, store::SCHEMA)
 }
 
-/// What fills `{store}` in the words of the tool `query`, which the line's system prompt holds: the store as the
-/// comments of its schema describe it. It is made outside the tools, which the loop holds as one trait object, so that
-/// the prompt, made from the same files, can be given it.
+/// What fills `{store}` in the words of the tool `query`, which the line's system prompt holds: the schema's opening and
+/// each table of the store with its columns' names, as the comments of its schema give them. It is made outside the
+/// tools, which the loop holds as one trait object, so that the prompt, made from the same files, can be given it.
 pub fn store(beside: &flow::agents::Agents) -> String {
     querying(beside, Path::new("")).store()
 }
