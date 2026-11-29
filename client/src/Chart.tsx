@@ -38,7 +38,6 @@ import {
   type LineRow,
   type LineSpot,
   type Mark,
-  FLOW_SHARED_MARKS,
   type Matrix,
   type Spot,
   type ToolRow,
@@ -217,11 +216,8 @@ function conditionParts({ when, value, requires }: ConditionSpot): ReactNode[] {
 }
 
 /// The marks only the matrix draws, which its legend lists after the marks both charts draw (`FLOW_SHARED_MARKS` in
-/// marks.tsx): the line, the conditions' marks, the tools, what a cell writes and the sign of what is shown.
+/// matrix.ts): the line, the conditions' marks, the tools, what a cell writes and the sign of what is shown.
 export const MATRIX_OWN: MarkKey[] = ['line', 'whenYes', 'whenNo', 'tools', 'outputs', 'shown'];
-
-/// The marks the chart draws, in the order its legend lists them (`Legend` in marks.tsx).
-export const MATRIX_MARKS: MarkKey[] = [...FLOW_SHARED_MARKS, ...MATRIX_OWN];
 
 /// The widths the columns of a chart take, in pixels: the names' column at first and as dragged, and a cell's column at
 /// most when dragged. Kept in step with tokens.css.
