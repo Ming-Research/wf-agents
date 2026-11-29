@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Definition } from './api';
+import type { Definition, Listed } from './api';
 import { Views } from './App';
 import type { Route } from './route';
 import type { Serves } from './serves';
@@ -64,13 +64,24 @@ async function settle() {
   });
 }
 
-/// Draws the views and gives the way to go to another route, and how often the flow was read.
+/// The flows the engine of these tests runs.
+const LISTED: Listed = {
+  flows: [
+    { name: 'small', state: 'compiled', cells: ['plan'], lines: ['engineer'], tools: [], limits: small().limits },
+  ],
+};
+
+/// Draws the views and gives the way to go to another route, and how often the flows were read, the list of them and
+/// each flow by its name.
 function drawViews(first: Route, serves: Serves | null = 'all') {
   let reads = 0;
-  const loadFlow = async (): Promise<{ definition: Definition }> => {
+  const flowsRead: string[] = [];
+  const loadFlow = async (name: string): Promise<{ definition: Definition }> => {
     reads += 1;
+    flowsRead.push(name);
     return { definition: { state: 'compiled', flow: small() } };
   };
+  const loadList = async (): Promise<Listed> => LISTED;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -78,13 +89,13 @@ function drawViews(first: Route, serves: Serves | null = 'all') {
     act(() =>
       root.render(
         <SourceContext.Provider value={source}>
-          <Views route={route} loadFlow={loadFlow} serves={serves} />
+          <Views route={route} loadFlow={loadFlow} loadList={loadList} serves={serves} />
         </SourceContext.Provider>,
       ),
     );
   go(first);
   unmount = () => act(() => root.unmount());
-  return { container, go, reads: () => reads };
+  return { container, go, reads: () => reads, flowsRead };
 }
 
 const shown = (container: HTMLElement) => container.querySelector('.view:not([hidden])') as HTMLElement;
@@ -103,8 +114,11 @@ describe('the views on a server that gives the flow alone', () => {
     expect(links()).toEqual(['#/flow', '?fixtures#/works/43']);
   });
 
-  it('still show the flow', async () => {
-    const { container } = drawViews({ view: 'flow' }, 'flow');
+  it('still show the list of the flows, and a flow opened from it', async () => {
+    const { container, go } = drawViews({ view: 'flow' }, 'flow');
+    await settle();
+    expect(shown(container).querySelector('tr.flow-row')).not.toBeNull();
+    go({ view: 'flow', name: 'small' });
     await settle();
     expect(shown(container).querySelector('.matrix')).not.toBeNull();
   });
@@ -129,11 +143,14 @@ describe('the views', () => {
     expect(shown(container).querySelector('.view-name')?.textContent).toBe('List every work');
     go({ view: 'flow' });
     await settle();
+    expect(shown(container).querySelector('table.flows')).not.toBeNull();
+    go({ view: 'flow', name: 'small' });
+    await settle();
     expect(shown(container).querySelector('.matrix')).not.toBeNull();
   });
 
   it('keeps the flow as the owner left it while another tab is shown, and does not read it again', async () => {
-    const { container, go, reads } = drawViews({ view: 'flow' });
+    const { container, go, reads } = drawViews({ view: 'flow', name: 'small' });
     await settle();
     const plan = () =>
       [...container.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('.block-name')?.textContent === 'plan');
@@ -146,10 +163,34 @@ describe('the views', () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
-    go({ view: 'flow' });
+    go({ view: 'flow', name: 'small' });
     await settle();
     expect(reads()).toBe(1);
     expect(plan()?.className).toContain('chosen');
+  });
+
+  it('keeps the last flow opened while the list of the flows is shown, and reads each flow by its name', async () => {
+    const { container, go, flowsRead } = drawViews({ view: 'flow', name: 'small' });
+    await settle();
+    const plan = () =>
+      [...container.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('.block-name')?.textContent === 'plan');
+    act(() => (plan()?.querySelector('.head-button') as HTMLElement).click());
+    go({ view: 'flow' });
+    await settle();
+    expect(shown(container).querySelector('table.flows')).not.toBeNull();
+    expect(container.querySelector('.matrix')?.closest('.view')?.hasAttribute('hidden')).toBe(true);
+    go({ view: 'flow', name: 'small' });
+    await settle();
+    expect(plan()?.className).toContain('chosen');
+    expect(flowsRead).toEqual(['small']);
+  });
+
+  it('opens another flow of the list as that flow, not as the one before it', async () => {
+    const { go, flowsRead } = drawViews({ view: 'flow', name: 'small' });
+    await settle();
+    go({ view: 'flow', name: 'other' });
+    await settle();
+    expect(flowsRead).toEqual(['small', 'other']);
   });
 
   it('chooses the round a link names again however the owner chose after it, and draws the work anew for none of them', async () => {

@@ -707,15 +707,15 @@ describe('what an agent is sent', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (path: string) =>
-        path === '/api/v1/flow'
+        path === '/api/v1/flows/small'
           ? new Response(JSON.stringify({ state: 'compiled', flow }), { status: 200 })
           : new Response('the flows are not known', { status: 500 }),
       ),
     );
     try {
-      const { definition, given } = await load();
+      const { definition, given } = await load('small');
       expect(definition.state).toBe('compiled');
-      expect(given).toEqual({ state: 'unread', why: '/api/v1/flow/given answered 500: the flows are not known' });
+      expect(given).toEqual({ state: 'unread', why: '/api/v1/flows/small/given answered 500: the flows are not known' });
     } finally {
       vi.unstubAllGlobals();
     }

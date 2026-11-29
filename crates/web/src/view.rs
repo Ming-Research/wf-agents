@@ -9,8 +9,8 @@ use decide::{Condition as Applies, FlowFault, TestName};
 use flow::{Compiled, FaultKind, Kind as CellKind, TestKind as KindOfTest};
 use serde::{Deserialize, Serialize};
 
-/// What `GET /api/v1/flow` answers: the definition shown, and where an engine runs, which version of the flow it runs
-/// on beside whether the files of the directory shown still make that version (decision
+/// What `GET /api/v1/flows/{name}` answers: the definition of a flow, and where an engine runs, which version of the
+/// flow it runs on beside whether the files of the directory shown still make that version (decision
 /// `the-flow-view-says-which-flow-the-engine-runs`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Shown {
@@ -42,6 +42,59 @@ pub enum Definition {
     Faults { faults: Vec<Fault> },
     /// The definition's directory cannot be read, and why.
     Unreadable { reason: String },
+}
+
+/// What `GET /api/v1/flows` answers: every flow the engine runs, in the order the engine was given them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    pub flows: Vec<Row>,
+}
+
+/// A flow as one row of the list of the flows: its name, the version the engine runs it on, and what its definition
+/// writes of it, as that definition says it (decision `the-flow-view-is-a-list-of-the-flows`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Row {
+    /// The name the flow is found by, which the address of its page holds.
+    pub name: String,
+    /// The flow the engine runs; none where no engine runs beside the page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed: Option<Installed>,
+    #[serde(flatten)]
+    pub summary: Summary,
+}
+
+/// What a row says of the definition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Summary {
+    /// The definition compiles: its cells in the order of the walk, its lines by name, its tools in the order it
+    /// names them, and its limits.
+    Compiled {
+        cells: Vec<String>,
+        lines: Vec<String>,
+        tools: Vec<String>,
+        limits: Limits,
+    },
+    /// The definition does not compile: how many faults it has.
+    Faults { faults: usize },
+    /// The definition's directory cannot be read, and why.
+    Unreadable { reason: String },
+}
+
+impl Summary {
+    /// What a row says of a definition as the page shows it.
+    pub fn of(definition: &Definition) -> Self {
+        match definition {
+            Definition::Compiled { flow } => Summary::Compiled {
+                cells: flow.cells.iter().map(|c| c.id.clone()).collect(),
+                lines: flow.lines.iter().map(|l| l.name.clone()).collect(),
+                tools: flow.tools.clone(),
+                limits: flow.limits,
+            },
+            Definition::Faults { faults } => Summary::Faults { faults: faults.len() },
+            Definition::Unreadable { reason } => Summary::Unreadable { reason: reason.clone() },
+        }
+    }
 }
 
 /// A compiled flow.
