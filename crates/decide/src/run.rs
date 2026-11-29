@@ -777,13 +777,25 @@ impl Unmet {
             _ => None,
         }
     }
+
+    /// The name this says was wrongly named in `dealt_with`: a later return is not held to it, and names it again
+    /// only where it deals with it.
+    fn wrongly_dealt_with(&self) -> Option<&str> {
+        match self {
+            Unmet::NotAnswered { name } => Some(name),
+            _ => None,
+        }
+    }
 }
 
 impl Together {
-    /// What of this the faults it was sent back for do not name: the blocks and questions they name are left out, and
-    /// what it found as it was read is the return's own. With `unfit` the blocks whose write a later return would
-    /// recheck are left out too ([`Unmet::blocks`]).
+    /// What of this the faults it was sent back for do not name: the blocks, questions and dealt-with names they name
+    /// are left out, and what it found as it was read is the return's own. With `unfit` the blocks whose write a later
+    /// return would recheck are left out too ([`Unmet::blocks`]).
     fn without(mut self, faults: &[Unmet], asked_in: Option<&BlockId>, unfit: bool) -> Together {
+        let dealt_with: Vec<&str> = faults.iter().filter_map(Unmet::wrongly_dealt_with).collect();
+        self.dealt_with
+            .retain(|d| !dealt_with.contains(&d.to_string().as_str()));
         let mut wrong: Vec<&BlockId> = Vec::new();
         for fault in faults {
             let (named, besides) = fault.blocks();
