@@ -12,7 +12,7 @@ The project's setting `project.test_names`, which the tool's words name, says ho
 - replaced: The project's guide telling the engine's agents how to name tests to the engine's checks was on main; the owner changed it, because the guide holds what belongs to the project, and is not to be coupled to the engine.
 
 ### decision a-project-declares-what-is-its-own
-What is one project's alone (its files, tests, workflows, heavy commands, check command, how its pull requests merge) is in its declaration; the installation keeps what is of its machine.
+What is one project's alone (its files, tests, workflows, heavy, check and lock commands, how its pull requests merge) is in its declaration; the installation keeps what is of its machine.
 - replaced: Keeping the local check command, the merge method, branch deletion and the fast workflow's time limit in the installation's settings was on main; the owner changed it, because each installation had to copy them, and it was not clear whose they were.
 
 ### decision a-declaration-is-wf-agents-toml-at-the-root
