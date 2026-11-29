@@ -1,6 +1,6 @@
 //! The observations: a run keeps, as it finishes, those of each return of it, the ones sent back and the one it was
-//! taken on, each once, with where it came from and unread; an architect adds others; each has a title and tags, and is
-//! changed with a reason, taken in by an item or deleted; and the owner reads each once.
+//! taken on, each once, with where it came from; an architect adds others; each has a title and tags, and is changed
+//! with a reason, taken in by an item or deleted.
 
 use store::{
     FromRound, ItemNumber, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, TagCount,
@@ -38,7 +38,7 @@ fn running(d: &Driver) -> RunId {
 }
 
 #[test]
-fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from_and_unread() {
+fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from() {
     let mut d = Driver::saved();
     d.wrote("request", Outsider::Person, None);
     let run = running(&d);
@@ -69,7 +69,6 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from_and_u
             round: 1,
         }),
         kept: at,
-        read: None,
         taken_in_by: None,
         handled: false,
     };
@@ -134,30 +133,6 @@ fn each_return_of_a_run_keeps_its_own_observations_the_one_sent_back_and_the_one
     let s = d.saving.as_mut().expect("saved after each event");
     s.store.save(s.work, &d.work).expect("the work is saved again");
     assert_eq!(kept_now(&path).len(), 2);
-}
-
-#[test]
-fn an_observation_is_unread_until_the_owner_reads_it_and_stays_read_as_first_read() {
-    let mut d = Driver::saved();
-    d.wrote("request", Outsider::Person, None);
-    d.end(handing_in(&[("text", None)], &["The first.", "The second."]));
-    let path = d.saving.as_ref().expect("saved").db.path.clone();
-    let observations = Observations::open(&path).expect("the observations open");
-    let read = |e: &Observations, number: u64, at: u64| e.read(number, Time(at)).expect("the read is kept");
-    assert_eq!(read(&observations, 1, START + 50_000), Some(Time(START + 50_000)));
-    // Read again later, on a connection of its own, it keeps the time it was first read.
-    let again = Observations::open(&path).expect("the observations open");
-    assert_eq!(read(&again, 1, START + 60_000), Some(Time(START + 50_000)));
-    // There is no observation of this number, nor of one past the numbers the store gives: nothing is kept.
-    for none in [3, i64::MAX.unsigned_abs() + 1, u64::MAX] {
-        assert_eq!(read(&again, none, START + 60_000), None, "{none}");
-    }
-    let states: Vec<(u64, Option<Time>)> = (kept(&path).iter()).map(|o| (o.number, o.read)).collect();
-    assert_eq!(states, [(2, None), (1, Some(Time(START + 50_000)))]);
-    let reads: u64 = (Connection::open(&path).expect("the database opens"))
-        .query_row("SELECT count(*) FROM observations_read", [], |row| row.get(0))
-        .expect("the reads are counted");
-    assert_eq!(reads, 1);
 }
 
 #[test]
@@ -238,7 +213,6 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
             reported_by: Some("two".to_string()),
             round: None,
             kept: Time(7_000),
-            read: None,
             taken_in_by: None,
             handled: false,
         }
@@ -560,31 +534,6 @@ fn an_item_number_past_what_the_store_can_number_is_no_item() {
 // The tests below are the testing's own. Their references: SQLite's documented transaction and foreign-key behaviour,
 // the tag rule the owner chose for observations (the one item tags have: 1 to 40 characters, no whitespace, no comma),
 // and the definition of a cancelled work in `db/schema.sql` (more `cancelled` rows than `reopened` rows).
-
-#[test]
-fn the_owner_reads_an_added_observation_once_and_the_reading_stays_through_a_change() {
-    let (db, _store, _) = with_an_item();
-    let observations = Observations::open(&db.path).expect("the observations open");
-    observations.add(&adding("Added."), Time(1)).expect("added");
-    observations.add(&adding("Other."), Time(2)).expect("added");
-    assert_eq!(observations.read(1, Time(50)), Ok(Some(Time(50))));
-    assert_eq!(observations.read(1, Time(60)), Ok(Some(Time(50))));
-    let titled = [(1, ObservationChange::Titled("Named".to_string()))];
-    assert_eq!(observations.change("Naming.", &titled, Time(70)), Ok(Ok(vec![true])));
-    let now: Vec<(u64, Option<Time>, Option<String>)> = (observations.all().expect("read").into_iter())
-        .map(|o| (o.number, o.read, o.title))
-        .collect();
-    assert_eq!(now, [(2, None, None), (1, Some(Time(50)), Some("Named".to_string()))]);
-    // The reading of a deleted observation is kept in the records, and the observation is listed no more.
-    let deleted = [(1, ObservationChange::Deleted)];
-    assert_eq!(observations.change("Gone.", &deleted, Time(80)), Ok(Ok(vec![true])));
-    let numbers: Vec<u64> = observations.all().expect("read").iter().map(|o| o.number).collect();
-    assert_eq!(numbers, [2]);
-    let reads: u64 = (Connection::open(&db.path).expect("the database opens"))
-        .query_row("SELECT count(*) FROM observations_read", [], |row| row.get(0))
-        .expect("the reads are counted");
-    assert_eq!(reads, 1);
-}
 
 #[test]
 fn changes_given_together_are_judged_in_the_order_given_each_against_those_before_it() {
