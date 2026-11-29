@@ -1377,7 +1377,12 @@ mod tests {
                 output: Some(15.0)
             }
         );
-        // A model two levels name, not next to each other, is said once.
+        // A model two levels name is said once, with another model with no prices named by a level between them.
+        let refused = Settings::read(&priced(opus), &both).expect_err("refused");
+        for model in ["claude-sonnet-5-5", "claude-haiku-5-5"] {
+            let said = format!("the model \"{model}\" has no prices");
+            assert_eq!(refused.matches(&said).count(), 1, "{refused}");
+        }
         let refused = Settings::read(&priced(&format!("{haiku}{opus}")), &both).expect_err("refused");
         assert_eq!(
             refused,
