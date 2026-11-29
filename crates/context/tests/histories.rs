@@ -1528,7 +1528,11 @@ impl History {
                 Stands::Unread => {
                     let sent = sent.expect("the tree the session has read none of");
                     let text = as_written(&sent.pieces);
-                    assert!(text.contains("this session has read none of it"), "{text}");
+                    assert!(
+                        text.contains("this session has read none of it"),
+                        "{}",
+                        test_support::cut(&text, 2_000)
+                    );
                     reached.unread += 1;
                 }
             }

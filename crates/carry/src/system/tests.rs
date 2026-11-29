@@ -114,7 +114,11 @@ fn of(line: &str) -> String {
 #[test]
 fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_name() {
     let engineer = of("engineer");
-    let at = |text: &str| engineer.find(text).unwrap_or_else(|| panic!("{text}:\n{engineer}"));
+    let at = |text: &str| {
+        engineer
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}:\n{}", test_support::cut(&engineer, 2_000)))
+    };
     let order = [
         "# `AGENTS.md`\n\n# Working here\n\nThe guide.",
         "# `design/constitution.md`\n\n# The constitution",

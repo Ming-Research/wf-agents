@@ -49,5 +49,5 @@ wf-agents' tests compare with the `assert_eq!` and `assert_ne!` of the crate `te
 - replaced: Comparing with the standard library's `assert_eq!` and `assert_ne!`, which print both sides whole, was on main; the owner changed it, because a test that compared two nearly equal states printed 1.74 million bytes, and the one place that differed was lost in them.
 
 ### decision wf-agents-histories-say-each-place-once
-A test of random histories that fails says a line for each place a property broke and the one shortest history whole, in at most 4,000 bytes, as the crate `test_support` writes it.
+A failing test of random histories says a line for each place a property broke, then the message of the history with the fewest steps once and the end of its steps, in at most 4,000 bytes.
 - replaced: Each failed seed's whole message, said again with every step of the first failed seed, was on main; the owner changed it, because one test printed 1.74 million bytes, the same text twice, and the round that read it grew too long and the work stopped for him.
