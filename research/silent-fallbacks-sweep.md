@@ -27,7 +27,7 @@ share a line. A line says the function, a class, and why.
 
 ## What it came to
 
-1236 lines: 617 default is right, 513 not a fallback, 106 fixed here. No line stands as changed with no test, or as found and not fixed.
+1236 lines: 617 default is right, 512 not a fallback, 107 fixed here. No line stands as changed with no test, or as found and not fixed.
 
 ## The lines
 
@@ -1162,7 +1162,7 @@ share a line. A line says the function, a class, and why.
 - crates/engine/src/handle.rs:reopened_since — not a fallback: no reopen since the last cancel gives false, which is refused as NotToRelease.
 - crates/engine/src/handle.rs:At::time_of — fixed here: an earlier entry whose time the records lack is refused as `RunLacks`, where it was read as now; test: a_run_whose_failed_round_has_no_record_of_what_it_was_given_is_refused_when_let_on.
 - crates/engine/src/handle.rs:advance — not a fallback: Fault, Ended, Busy, Paused, Wait and Stalled end the loop because nothing more is to be done, and the deciding code says a record fault when asked.
-- crates/engine/src/handle.rs:step — not a fallback: each `RunLacks` arm refuses a run that `decide` named from the same records (`told` and `requires` read the run's start through the walk that named it; the end of the failed round and its time are the records the wait was worked out from), so no work can be made whose records name a run and lack what the step reads without `decide` disagreeing with the records first; the arm that can be reached is tested (a_run_whose_failed_round_has_no_record_of_what_it_was_given_is_refused_when_let_on).
+- crates/engine/src/handle.rs:step — fixed here: a run with no start record (which `told` and the start were each read for, now one refusal), a run of a cell the flow lacks, a failed round with no record of its end and one whose end has no time the work keeps are each refused as `RunLacks` naming what the records lack, and the arm for what the last round was given has its test; tests: handle::tests::a_run_with_no_start_record_is_refused_naming_its_start, a_run_of_a_cell_the_flow_does_not_have_is_refused_naming_its_cell, a_run_whose_failed_round_has_no_record_of_its_end_is_refused_and_makes_no_wait, a_run_whose_failed_round_ended_at_no_time_the_work_keeps_is_refused_and_makes_no_wait (with a_run_whose_failed_round_has_its_end_and_its_time_makes_its_wait for the wait itself) and a_run_whose_failed_round_has_no_record_of_what_it_was_given_is_refused_when_let_on.
 - crates/engine/src/handle.rs:finish — default is right: only a return that came reaches here, so the taken-together returns exist, and a write with no handed content is what the round read from the branch.
 - crates/engine/src/handle.rs:latest_handed — not a fallback: rounds that handed nothing in (asked, failed, no return kept) are passed over to find the latest that did, and none means the block was not handed in.
 - crates/engine/src/handle.rs:hold_call — default is right: the u32 count clamps an impossible overflow, and a host that names no retry time gives the wait no lower bound.

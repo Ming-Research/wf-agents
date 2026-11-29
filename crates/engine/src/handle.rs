@@ -1067,11 +1067,11 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let choices = choices(flow);
     let rules = return_rules(flow, work, run);
     let answers = answers(flow, work, run);
-    let Some(told) = told(&flow.flow, &work.records, run) else {
-        return Err(Refused::RunLacks {
-            run,
-            what: "what its round was told",
-        });
+    // What the round was told is read from the run's start, and the deciding code names no run it has no start of: a run
+    // with no start record is refused here, saying so.
+    let started = work.records.started.iter().find(|s| s.run == run);
+    let (Some(started), Some(told)) = (started, told(&flow.flow, &work.records, run)) else {
+        return Err(Refused::RunLacks { run, what: "its start" });
     };
     let stuck = |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
     let Some(requires) = requires(
@@ -1088,9 +1088,6 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
             run,
             what: "its cell in the flow",
         });
-    };
-    let Some(started) = work.records.started.iter().find(|s| s.run == run) else {
-        return Err(Refused::RunLacks { run, what: "its start" });
     };
     let cell = started.cell.clone();
     // A run entered for the results of its cell's calls is given them in its first round.
@@ -1688,5 +1685,166 @@ fn pausing_words(words: &flow::agents::PausedWords, pausing: &Pausing, why: &str
         Pausing::FlaggedAgain => fill(&words.flagged_again, None),
         // The carrier's reason says that it stopped the round again, in the words beside the flows.
         Pausing::GuardedAgain => why.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! What `step` refuses where the records of a run lack what it reads. The deciding code names a run only from the
+    //! same records, so each test gives `step` the run and the records the refusal is of, as a store that holds records
+    //! another way would.
+
+    use flow::{Has, Source, compile};
+
+    use super::*;
+
+    /// One agent cell, `write`, on one line.
+    fn flow() -> Compiled {
+        let text = r#"
+            name = "step"
+            order = ["write"]
+            [limits]
+            runs = 3
+            returns = 2
+            calls = 3
+            [lines.main]
+            [blocks.request]
+            people = true
+            [blocks.text]
+        "#;
+        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Do it.\"\n\
+                     watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
+        let source = Source {
+            flow: text.to_string(),
+            cells: [("write".to_string(), write.to_string())].into(),
+            files: [(
+                flow::waits_file(),
+                include_str!("../../../flow/agents/waits.toml").to_string(),
+            )]
+            .into(),
+            ..Source::default()
+        };
+        compile(&source, &Has::default()).expect("the definition compiles")
+    }
+
+    const RUN: RunId = RunId(7);
+
+    /// The work of a run of this cell, started and with its first round begun and ended in a failure that is in passing,
+    /// which the engine waits out: the next step of the run is a wait counted from the end of that round.
+    fn failed_round_of(cell: &str) -> Work {
+        let mut work = Work::default();
+        work.records.started.push(Started {
+            run: RUN,
+            cell: cell.into(),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        work.records.rounds.push(Round { run: RUN, at: Seq(2) });
+        work.back.insert(
+            (RUN, 1),
+            Back::Failed {
+                why: "the program could not start".to_string(),
+                failure: Failure::Passing,
+                resets: None,
+                hindrance: None,
+            },
+        );
+        work
+    }
+
+    /// What `step` says of the run, the work being taken at a place after every entry it holds.
+    fn stepped(flow: &Compiled, work: &mut Work) -> Result<bool, Refused> {
+        let hold = Hold::default();
+        let at = At {
+            from: Seq(100),
+            now: Time(1_800_000_000_000),
+            room: Room::FREE,
+            hold: &hold,
+        };
+        step(flow, work, RUN, at, &mut Vec::new())
+    }
+
+    // A run the records have no start of is refused naming its start, and the work is left as it was. Fails where the
+    // run is stepped as one that started with no cell or no round told.
+    #[test]
+    fn a_run_with_no_start_record_is_refused_naming_its_start() {
+        let mut work = Work::default();
+        let before = work.clone();
+        let why = stepped(&flow(), &mut work).expect_err("the run is refused");
+        assert_eq!(
+            why,
+            Refused::RunLacks {
+                run: RUN,
+                what: "its start"
+            }
+        );
+        assert_eq!(work, before);
+    }
+
+    // A run started at a cell the flow does not have is refused naming its cell, and the work is left as it was.
+    #[test]
+    fn a_run_of_a_cell_the_flow_does_not_have_is_refused_naming_its_cell() {
+        let mut work = failed_round_of("gone");
+        let before = work.clone();
+        let why = stepped(&flow(), &mut work).expect_err("the run is refused");
+        assert_eq!(
+            why,
+            Refused::RunLacks {
+                run: RUN,
+                what: "its cell in the flow"
+            }
+        );
+        assert_eq!(work, before);
+    }
+
+    // The wait before a failed round is tried again is counted from the end of that round: a run whose failed round has
+    // no record of its end is refused naming it, and makes no wait.
+    #[test]
+    fn a_run_whose_failed_round_has_no_record_of_its_end_is_refused_and_makes_no_wait() {
+        let mut work = failed_round_of("write");
+        let before = work.clone();
+        let why = stepped(&flow(), &mut work).expect_err("the run is refused");
+        assert_eq!(
+            why,
+            Refused::RunLacks {
+                run: RUN,
+                what: "the end of the round that failed"
+            }
+        );
+        assert_eq!(work, before);
+    }
+
+    // The same wait ends at a time the records keep of the end of the round: where no moment of the work covers that
+    // entry, the run is refused naming it, and makes no wait.
+    #[test]
+    fn a_run_whose_failed_round_ended_at_no_time_the_work_keeps_is_refused_and_makes_no_wait() {
+        let mut work = failed_round_of("write");
+        work.records.returned.push(Returned { run: RUN, at: Seq(3) });
+        let before = work.clone();
+        let why = stepped(&flow(), &mut work).expect_err("the run is refused");
+        assert_eq!(
+            why,
+            Refused::RunLacks {
+                run: RUN,
+                what: "the time of the end of the round that failed"
+            }
+        );
+        assert_eq!(work, before);
+    }
+
+    // The two refusals above are of the records, not of the wait: with the end of the round and a moment that covers it,
+    // the same run makes its wait, so that each test's refusal is for what it lacks. Fails where the wait is refused
+    // whatever the records hold.
+    #[test]
+    fn a_run_whose_failed_round_has_its_end_and_its_time_makes_its_wait() {
+        let mut work = failed_round_of("write");
+        work.records.returned.push(Returned { run: RUN, at: Seq(3) });
+        work.moments.push(Moment {
+            from: Seq(0),
+            at: Time(1_700_000_000_000),
+        });
+        assert_eq!(stepped(&flow(), &mut work), Ok(true));
+        assert_eq!(work.records.called.len(), 1);
     }
 }
