@@ -5,7 +5,7 @@
 
 use store::{
     AccountAct, AccountRecord, AccountTaker, EverythingPaused, PauseOfEverything, SCHEMA_VERSION, SlotsRecord, StopAct,
-    StopRecord,
+    StopRecord, Switch,
 };
 
 use super::opening::{SCHEMA_1, columns, versions};
@@ -251,4 +251,151 @@ fn every_account_added_removed_and_taken_is_given_back_in_order_with_its_name_an
     assert_eq!(store.accounts(), Ok(kept.to_vec()));
     drop(store);
     assert_eq!(db.open().accounts(), Ok(kept.to_vec()));
+}
+
+/// The tables a file holds, by their names.
+fn table_names(path: &Path) -> BTreeSet<String> {
+    columns(path).into_keys().collect()
+}
+
+#[test]
+fn the_three_switches_are_one_table_and_a_new_file_has_none_of_the_tables_that_kept_them() {
+    let db = Db::new();
+    db.open();
+    let tables = table_names(&db.path);
+    assert!(tables.contains("switches"), "{tables:?}");
+    for old in ["keep_warm", "moving_on", "everything_paused"] {
+        assert!(!tables.contains(old), "a new file has the table {old}");
+    }
+}
+
+#[test]
+fn a_file_of_version_44_keeps_the_rows_of_its_three_switch_tables_in_one_table_in_the_order_of_their_time() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        store::migrate(&file, 1, 44).expect("the migrations run");
+        assert_eq!(versions(&db.path), [44]);
+        // Each table is written in its own order, the times of the three interleaved, and two rows of two tables at one
+        // time, which are carried in the order the switches are named in.
+        for (warm, at) in [(0, 1000), (1, 4000), (0, 6000)] {
+            file.execute(
+                "INSERT INTO keep_warm (warm, time) VALUES (?1, ?2)",
+                rusqlite::params![warm, START + at],
+            )
+            .expect("a row is kept");
+        }
+        for (moving, at) in [(1, 2000), (0, 6000)] {
+            file.execute(
+                "INSERT INTO moving_on (moving, time) VALUES (?1, ?2)",
+                rusqlite::params![moving, START + at],
+            )
+            .expect("a row is kept");
+        }
+        for (paused, pauser, at) in [(1, "Owner", 500), (0, "Owner", 3000), (1, "Engine", 5000)] {
+            file.execute(
+                "INSERT INTO everything_paused (paused, pauser, time) VALUES (?1, ?2, ?3)",
+                rusqlite::params![paused, pauser, START + at],
+            )
+            .expect("a row is kept");
+        }
+    }
+    let new = Db::new();
+    new.open();
+    let store = db.open();
+    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    let file = Connection::open(&db.path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT n, switch, is_on, by, time FROM switches ORDER BY n")
+        .expect("the switches are read");
+    let rows: Vec<(u64, String, bool, String, u64)> = (query.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+    }))
+    .expect("the switches are read")
+    .collect::<Result<_, _>>()
+    .expect("the switches are read");
+    let row =
+        |n: u64, switch: &str, on: bool, by: &str, at: u64| (n, switch.to_string(), on, by.to_string(), START + at);
+    assert_eq!(
+        rows,
+        [
+            row(1, "everything_paused", true, "Owner", 500),
+            row(2, "keep_warm", false, "Owner", 1000),
+            row(3, "moving_on", true, "Owner", 2000),
+            row(4, "everything_paused", false, "Owner", 3000),
+            row(5, "keep_warm", true, "Owner", 4000),
+            row(6, "everything_paused", true, "Engine", 5000),
+            row(7, "keep_warm", false, "Owner", 6000),
+            row(8, "moving_on", false, "Owner", 6000),
+        ]
+    );
+    // What each switch stood at is what its latest row said before.
+    assert_eq!(store.keeping_warm(), Ok(false));
+    assert_eq!(store.moving_on(), Ok(false));
+    assert_eq!(
+        store.everything_paused(),
+        Ok(Some(EverythingPaused {
+            since: Time(START + 5000),
+            by: Pauser::Engine,
+        }))
+    );
+    let pause = |paused: bool, by: Pauser, at: u64| PauseOfEverything {
+        paused,
+        by,
+        at: Time(START + at),
+    };
+    assert_eq!(
+        store.everything_pauses(),
+        Ok(vec![
+            pause(true, Pauser::Owner, 500),
+            pause(false, Pauser::Owner, 3000),
+            pause(true, Pauser::Engine, 5000),
+        ])
+    );
+    let tables = table_names(&db.path);
+    for old in ["keep_warm", "moving_on", "everything_paused"] {
+        assert!(!tables.contains(old), "the migrated file still has the table {old}");
+    }
+    assert_eq!(
+        columns(&db.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+}
+
+#[test]
+fn the_table_of_the_switches_refuses_a_name_a_person_and_a_state_it_has_not_each_for_its_own_check() {
+    let db = Db::new();
+    db.open();
+    let file = Connection::open(&db.path).expect("the database opens");
+    let keep = |switch: &str, on: i64, by: &str| {
+        file.execute(
+            "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![switch, on, by, START],
+        )
+    };
+    for (refused, check) in [
+        (keep("keep_cool", 1, "Owner"), "switch IN"),
+        (keep("keep_warm", 2, "Owner"), "is_on IN"),
+        (keep("keep_warm", 1, "Architect"), "by IN"),
+    ] {
+        let message = refused.expect_err("the row is refused").to_string();
+        assert!(
+            message.contains("CHECK constraint failed") && message.contains(check),
+            "{message}"
+        );
+    }
+    // The name of every switch the code has is one the table takes, so that one added to the code without the table's
+    // check being widened fails here.
+    for switch in Switch::ALL {
+        assert_eq!(keep(switch.name(), 1, "Owner"), Ok(1), "{switch:?} is refused");
+    }
+    assert_eq!(
+        Switch::ALL.map(Switch::name).iter().collect::<BTreeSet<_>>().len(),
+        Switch::ALL.len(),
+        "two switches have one name"
+    );
 }

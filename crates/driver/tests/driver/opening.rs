@@ -163,12 +163,8 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     };
     assert_eq!(h.d().everything_paused(), Some(held));
     let mut after = h.state();
-    let rows = after
-        .file
-        .get_mut("everything_paused")
-        .expect("the table of the pause of everything");
+    let rows = take_the_pauses_of_everything(&mut after.file);
     assert_eq!(rows.len(), 1, "the driver paused everything once: {rows:?}");
-    rows.clear();
     assert_eq!(after, before, "opened again, the driver holds otherwise");
     // Never started by the owner, it has nothing new to run its first cell.
     assert!(matches!(h.decision(e), Decision::Stalled { .. }), "{:?}", h.decision(e));
