@@ -1569,6 +1569,18 @@ pub struct Tool {
     pub fast: Option<FastRun>,
 }
 
+impl Tool {
+    /// A result of the tool as a round is given it before it is cut at the bound of its `given`: where the tool's file
+    /// says what a test said, with what each test said cut as [`ResultWords::given`] says; any other result as it is.
+    /// The result of a call is given this way wherever it is given, a round and a datum alike.
+    pub fn shortened<'a>(&self, result: &'a str) -> std::borrow::Cow<'a, str> {
+        match &self.result {
+            Some(words) => std::borrow::Cow::Owned(words.given(result)),
+            None => std::borrow::Cow::Borrowed(result),
+        }
+    }
+}
+
 /// `[fast]` of `agents/tools/run_tests.toml`: what every project's fast workflow is run with for a request of
 /// `run_tests`, where its declaration sets nothing else.
 #[derive(Clone, Debug, Deserialize)]

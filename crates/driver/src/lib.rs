@@ -144,7 +144,7 @@ use decide::run::Failure;
 use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, View, begun, decide, taking_slot};
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
-use flow::agents::{ResultGiven, fill};
+use flow::agents::{Tool, fill};
 pub use outage::{Candidate, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
 use store::{
     AccountAct, AccountRecord, AccountTaker, Change, Continues, EverythingPaused, First, Item, ItemChange, ItemNumber,
@@ -312,9 +312,9 @@ pub struct Driver {
     fault: Option<Fault>,
     /// When a line begins a new session; with none, only what others record of sessions is followed.
     policy: Option<Policy>,
-    /// How much of a result of `run_tests` a round is given, which the datum `test_runs` gives of each call too; with
-    /// none, a result is given whole.
-    tests_given: Option<ResultGiven>,
+    /// The tool `run_tests` as the words beside the flows say it, by which a result of it is given a round, and by
+    /// which the datum `test_runs` gives each call's too; with none, a result is given whole.
+    tests_tool: Option<Tool>,
     /// The checks of the outside taken while the agents' rounds wait for it, by the account each was taken under, none
     /// where none was in use, with when the wait they were taken in began ([`Outage::since`]): a check speaks only of
     /// its own account, and checks of a wait that ended are of no other. A check under an account that is not the one
@@ -748,8 +748,9 @@ pub enum Failed {
 
 impl Driver {
     /// Opens the driver on a store, with the flows the works run on, this many slots, the policy of when a line
-    /// begins a new session and how much of a result of `run_tests` is given, and gives everything that is to be done: what was to be done before and is not known as
-    /// done, and what follows from looking at every work now, the free slots given in the engine's order.
+    /// begins a new session and the tool `run_tests`, by which a result of it is given, and gives everything that is to
+    /// be done: what was to be done before and is not known as done, and what follows from looking at every work now,
+    /// the free slots given in the engine's order.
     ///
     /// Where a work is going on, one that has not ended and that its own pause does not hold, and nothing pauses
     /// everything, the driver pauses everything itself before it looks at any work, and keeps that it did: nothing
@@ -762,7 +763,7 @@ impl Driver {
         flows: Vec<Compiled>,
         slots: usize,
         policy: Option<Policy>,
-        tests_given: Option<ResultGiven>,
+        tests_tool: Option<Tool>,
         now: Time,
     ) -> Result<(Driver, Vec<Todo>), Fault> {
         let mut given = BTreeMap::new();
@@ -834,7 +835,7 @@ impl Driver {
             stops,
             fault: None,
             policy,
-            tests_given,
+            tests_tool,
             checked: BTreeMap::new(),
             looked_at_host: None,
             ticked: None,
@@ -1382,7 +1383,7 @@ impl Driver {
         };
         let block = block.clone();
         let had = decide::versions(&held.work.records).get(&block).map_or(0, Vec::len);
-        let missing: Vec<String> = timed::runs(&held.work, &declared.writes, self.tests_given.as_ref())
+        let missing: Vec<String> = timed::runs(&held.work, &declared.writes, self.tests_tool.as_ref())
             .into_iter()
             .skip(had)
             .collect();

@@ -658,21 +658,21 @@ pub fn open_on_slots(
     open_with_policy(db, plan, flows, slots, None, None, now)
 }
 
-/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions and how much of a result of
-/// `run_tests` is given.
+/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions and the tool `run_tests`, by which a
+/// result of it is given.
 pub fn open_with_policy(
     db: &Db,
     plan: Plan,
     flows: Vec<Compiled>,
     slots: usize,
     policy: Option<driver::Policy>,
-    tests_given: Option<flow::agents::ResultGiven>,
+    tests_tool: Option<flow::agents::Tool>,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
     let (store, calls) = Failing::new(db.open());
     calls.lock().expect("the calls are noted").plan = plan;
     (
-        Driver::open(Box::new(store), flows, slots, policy, tests_given, now),
+        Driver::open(Box::new(store), flows, slots, policy, tests_tool, now),
         calls,
     )
 }
@@ -766,8 +766,9 @@ pub struct H {
     pub begun: usize,
     /// What makes the policy of the lines' sessions the driver is opened with, each time; none for no policy.
     pub policy: Option<fn() -> driver::Policy>,
-    /// How much of a result of `run_tests` the driver is opened with as given, each time; none for a result whole.
-    pub tests_given: Option<flow::agents::ResultGiven>,
+    /// The tool `run_tests` the driver is opened with, by which a result of it is given, each time; none for a result
+    /// whole.
+    pub tests_tool: Option<flow::agents::Tool>,
 }
 
 /// What the driver answered to a call that the store of the tests may have stopped.
@@ -821,7 +822,7 @@ impl H {
             slots,
             begun: 0,
             policy,
-            tests_given: None,
+            tests_tool: None,
         }
     }
 
@@ -1127,7 +1128,7 @@ impl H {
             self.flows.clone(),
             self.slots,
             policy,
-            self.tests_given.clone(),
+            self.tests_tool.clone(),
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens on the flows installed");
@@ -1172,7 +1173,7 @@ impl H {
             self.flows.clone(),
             self.slots,
             policy,
-            self.tests_given.clone(),
+            self.tests_tool.clone(),
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens again");

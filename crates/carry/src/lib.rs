@@ -295,7 +295,7 @@ fn carry_keeping(
         host: host_look,
         tokens,
         calls: beside.calls.clone(),
-        tests_given: beside.tools.get(tools::RUN_TESTS).and_then(|tool| tool.given.clone()),
+        tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
     };
     Ok((carriers, watches, declarations))
 }

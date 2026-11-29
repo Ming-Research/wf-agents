@@ -304,8 +304,8 @@ fn is_cut(name: &str, result: &str, tool: Option<&Tool>) -> bool {
 /// A result of a tool whose file says what a test said, with what each test said cut as those words say, which a
 /// message gives in place of the whole the records hold; any other as it is.
 fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, str> {
-    match tool.and_then(|t| t.result.as_ref()) {
-        Some(words) => std::borrow::Cow::Owned(words.given(result)),
+    match tool {
+        Some(tool) => tool.shortened(result),
         None => std::borrow::Cow::Borrowed(result),
     }
 }

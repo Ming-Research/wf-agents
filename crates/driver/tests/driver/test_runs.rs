@@ -164,15 +164,26 @@ fn a_call_is_written_once_however_often_the_engine_starts_again() {
     );
 }
 
+/// The tool `run_tests` as the repository's file says it.
+fn run_tests_tool() -> flow::agents::Tool {
+    let file = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../flow/agents/tools/run_tests.toml"
+    ));
+    toml::from_str(file).expect("the file of run_tests reads")
+}
+
 // A result longer than the tool's bound is a version cut as the engineer's round is given it: at the bound, at a whole
 // character, with the datum's own words and no file; one no longer than the bound is whole, with its trailing blanks left off.
 #[test]
 fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
     let mut h = H::with(vec![runs()]);
-    h.tests_given = Some(flow::agents::ResultGiven {
+    let mut tool = run_tests_tool();
+    tool.given = Some(flow::agents::ResultGiven {
         bound: 20,
         cut: "(cut here, the rest is in {file})".to_string(),
     });
+    h.tests_tool = Some(tool);
     h.restart();
     let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
     let long = format!("{}é{}", "a".repeat(19), "b".repeat(30));
@@ -196,5 +207,68 @@ fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
     assert!(
         kept.results.values().any(|r| r == &long),
         "the whole result is kept in the work's records"
+    );
+}
+
+/// A test that failed, as a result of `run_tests` says it, saying `said`, in the words of the repository's file.
+fn failed_saying(tool: &flow::agents::Tool, name: &str, said: &str) -> String {
+    let words = tool.result.as_ref().expect("run_tests says a result");
+    let line = flow::agents::fill(&words.test, &[("name", name), ("became", &words.failed), ("time", "")]);
+    format!(
+        "{line}\n{}",
+        flow::agents::fill(&words.output, &[("said", &flow::system::fenced(said))])
+    )
+}
+
+// The version is the result as the engineer's round is given it: what each test that failed said is cut to the bytes
+// the tool's words allow before the result is cut at its bound, so that a test that said a great deal does not take the
+// room of the tests after it, and the version names the bytes the record holds where the result is still longer; the
+// records keep the result whole.
+#[test]
+fn what_each_test_said_is_cut_in_the_version_as_in_a_round_and_the_records_keep_the_result_whole() {
+    let tool = run_tests_tool();
+    let words = tool.result.clone().expect("run_tests says a result");
+    let mut h = H::with(vec![runs()]);
+    h.tests_tool = Some(tool.clone());
+    h.restart();
+    let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
+    let long = (0..40_000).map(|n| format!("state {n:06}\n")).collect::<String>();
+    let long = long.trim_end();
+    let one = [
+        failed_saying(&tool, "tests::a", "a panicked"),
+        failed_saying(&tool, "tests::b", long),
+        failed_saying(&tool, "tests::c", "c panicked"),
+    ]
+    .join("\n");
+    let many = (0..10)
+        .map(|n| failed_saying(&tool, &format!("tests::t{n}"), long))
+        .collect::<Vec<_>>()
+        .join("\n");
+    calls(&mut h, work, driver::timed::RUN_TESTS, "{}", &one);
+    calls(&mut h, work, driver::timed::RUN_TESTS, "{}", &many);
+    let shown = versions(&h, work);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(
+        shown[0],
+        format!("Call 1, asked as {{}}. It gave:\n{}", words.given(&one)),
+        "each test's words cut, and the result under its bound, so no cut at the bound"
+    );
+    assert!(
+        shown[0].contains("a panicked")
+            && shown[0].contains("c panicked")
+            && shown[0].contains("bytes of what it said are left out]")
+            && shown[0].len() < 3 * words.output_bytes + 400,
+        "{} bytes",
+        shown[0].len()
+    );
+    assert!(
+        shown[1].ends_with(&format!("(cut: 20000 of {})", many.len())),
+        "a result still longer than the bound is cut there, and says the bytes the record holds: {}",
+        &shown[1][shown[1].len() - 60..]
+    );
+    let kept = h.d().work(work).expect("the work").work;
+    assert!(
+        kept.results.values().any(|r| r == &one) && kept.results.values().any(|r| r == &many),
+        "the whole results are kept in the work's records"
     );
 }
