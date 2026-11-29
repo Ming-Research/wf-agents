@@ -82,6 +82,13 @@ describe('what changed in a passage since an earlier version', () => {
     expect(changed('Stays.\n\nA **bold  word** here.', 'Stays.\n\nA **bold word** here.')).toEqual([]);
   });
 
+  // A quote is drawn with its lines kept (`.cw-quote` is `white-space: pre-line`), so a line ending in it is drawn.
+  it('keeps a line ending in a quote, where it is drawn, and drops the blanks round it', () => {
+    expect(changed('Stays.\n\n> one\n> two', 'Stays.\n\n> one two')).toEqual([1]);
+    expect(changed('Stays.\n\n> one\n> two', 'Stays.\n\n> one\n>   two')).toEqual([]);
+    expect(changed('Stays.\n\n> one  two', 'Stays.\n\n> one two')).toEqual([]);
+  });
+
   it('counts a block that moved as changed in its new place, and the ones that stayed as not', () => {
     expect(changed('A.\n\nB.\n\nC.', 'B.\n\nC.\n\nA.')).toEqual([2]);
   });

@@ -64,6 +64,13 @@ describe('a passage drawn with the blocks that changed lit', () => {
     ]);
   });
 
+  // A pointer that draws no card (a link, or the words as written) leaves nothing to stand outside the ground.
+  it('lights a list item that is one block alone as the item where its pointer draws no card', () => {
+    const pointers: Pointers = { hold: () => null, link: () => <a className="question-link">the question</a> };
+    const el = drawn('- Before.\n- Words {{ask}} more.', '- Before.\n- Words changed {{ask}} more.', pointers);
+    expect(litOf(el).map(([tag]) => tag)).toEqual(['LI']);
+  });
+
   it('lights the row of a table that changed, and the head where it did', () => {
     const table = (head: string, row: string) => `${head}\n| - |\n${row}\n| same |`;
     const el = drawn(table('| h |', '| a |'), table('| H |', '| b |'));
