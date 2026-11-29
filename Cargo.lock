@@ -294,6 +294,7 @@ dependencies = [
  "rusqlite",
  "store",
  "tempfile",
+ "toml",
  "work",
 ]
 

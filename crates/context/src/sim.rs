@@ -201,6 +201,7 @@ impl Sim {
             compared: &self.compared,
             changes,
             given_as: &BTreeMap::new(),
+            added: &BTreeMap::new(),
             named: &self.named,
             results: &BTreeMap::new(),
         };

@@ -34,7 +34,6 @@ import { replaceHash } from '../route';
 import { WIDTH_KEYS } from '../sizes';
 import type { Items, WorkPage } from '../works-api';
 import { useItemsOf } from '../works/source';
-import { goalMock } from './mock';
 import { fakeShown } from './fake';
 import { Find } from './find';
 import { ConsoleHelp } from './help';
@@ -1015,7 +1014,6 @@ export function ConsolePage({
             loadTalk={source.loadTalk}
             sayInTalk={source.sayInTalk}
             wait={wait}
-            goal={selected !== null && goalMock(selected.work !== null, selected.children.length)}
             open={open && active}
             onRead={(upto) =>
               setReads((was) => {

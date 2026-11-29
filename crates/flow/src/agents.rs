@@ -1573,6 +1573,18 @@ pub struct Tool {
     pub fast: Option<FastRun>,
 }
 
+impl Tool {
+    /// A result of the tool as a round is given it before it is cut at the bound of its `given`: where the tool's file
+    /// says what a test said, with what each test said cut as [`ResultWords::given`] says; any other result as it is.
+    /// The result of a call is given this way wherever it is given, a round and a datum alike.
+    pub fn shortened<'a>(&self, result: &'a str) -> std::borrow::Cow<'a, str> {
+        match &self.result {
+            Some(words) => std::borrow::Cow::Owned(words.given(result)),
+            None => std::borrow::Cow::Borrowed(result),
+        }
+    }
+}
+
 /// `[fast]` of `agents/tools/run_tests.toml`: what every project's fast workflow is run with for a request of
 /// `run_tests`, where its declaration sets nothing else.
 #[derive(Clone, Debug, Deserialize)]
@@ -1617,8 +1629,13 @@ pub struct ResultWords {
     pub not_run: String,
     /// A name asked for, no test of the run has it, and a unit was not built: `{why}`.
     pub not_built: String,
-    /// What a test that failed said, as the results hold it: `{said}`.
+    /// What a test that failed said, as the results hold it, whole: `{said}`.
     pub output: String,
+    /// The most bytes of what a test that failed said that a round is given of a result ([`ResultWords::given`]): its
+    /// beginning and its end, where it is longer, and between them `output_cut`, in which `{lines}` is how many whole
+    /// lines and `{bytes}` how many bytes were left out.
+    pub output_bytes: usize,
+    pub output_cut: String,
     /// Said beneath the line of a test that failed and is red on the main of the project as well, as the engine knows
     /// it from the checks it ran on main's head: `{main}` the main branch's name, `{head}` the head it failed on.
     pub also_on_main: String,
@@ -1662,6 +1679,76 @@ pub struct ResultWords {
     pub stopped: String,
     /// A test the run did not start, its budget used up, said as `{became}` of `test`.
     pub not_started: String,
+}
+
+impl ResultWords {
+    /// A text made as a result is, as a round is given it: what each test that failed said, which `output` puts in a
+    /// fence after its first words, is given in at most `output_bytes`, its beginning and its end, with `output_cut`
+    /// between them where it is longer; the rest of the text, and what said no more than that, as it is. The records
+    /// keep the text whole, and one test cannot take the room of the others.
+    pub fn given(&self, text: &str) -> String {
+        self.given_marked(text).0
+    }
+
+    /// [`Self::given`], and where in the text given each cut put what it added to what a test said, the marker with
+    /// the line breaks around it, as the byte it begins at and the byte it ends before, in order.
+    pub fn given_marked(&self, text: &str) -> (String, Vec<(usize, usize)>) {
+        let before = match self.output.split_once("{said}") {
+            Some((before, _)) if !before.is_empty() => before,
+            _ => return (text.to_string(), Vec::new()),
+        };
+        let mut out = String::with_capacity(text.len().min(1 << 20));
+        let mut added = Vec::new();
+        let mut rest = text;
+        while let Some(at) = at_a_line_start(rest, before) {
+            let body = &rest[at + before.len()..];
+            out.push_str(&rest[..at + before.len()]);
+            let Some((fence, said, after)) = fenced_after(body) else {
+                // Not what a test said, or never closed: left as it is.
+                rest = body;
+                continue;
+            };
+            out.push_str(fence);
+            out.push('\n');
+            let cut = crate::system::within_cut(said, self.output_bytes, &self.output_cut);
+            if let Some((from, to)) = cut.added() {
+                added.push((out.len() + from, out.len() + to));
+            }
+            out.push_str(&cut.text);
+            rest = after;
+        }
+        out.push_str(rest);
+        (out, added)
+    }
+}
+
+/// What a fenced text, as [`crate::system::fenced`] writes it, is at the start of `body`: its fence, what the fence
+/// holds, and `body` from the line that closes the fence. None where `body` does not begin with one that is closed. The
+/// fence is longer than any run of backquotes in what it holds, so the first line that is the fence closes it.
+fn fenced_after(body: &str) -> Option<(&str, &str, &str)> {
+    let fence = body.split('\n').next()?;
+    if fence.len() < 3 || !fence.bytes().all(|b| b == b'`') {
+        return None;
+    }
+    let held = body[fence.len()..].strip_prefix('\n')?;
+    let end = held.find(&format!("\n{fence}"))?;
+    Some((fence, &held[..end], &held[end..]))
+}
+
+/// Where `words` begin in `text` at the start of a line, the first such place.
+fn at_a_line_start(text: &str, words: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find(words) {
+        let at = from + i;
+        if at == 0 || text.as_bytes()[at - 1] == b'\n' {
+            return Some(at);
+        }
+        from = at + 1;
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    None
 }
 
 /// What a result of `run_tests` says of a measurement it ran: its run, how its jobs ended, as `[result]` says jobs, and
@@ -1794,6 +1881,9 @@ pub struct ResultGiven {
     /// What follows a result cut: `{given}` the bytes of it given, `{size}` the bytes it is whole, `{file}` the file
     /// that holds it whole.
     pub cut: String,
+    /// What follows a result in which what a test said was cut and which is not cut at its bound: `{size}` the bytes it
+    /// is whole, `{file}` the file that holds it whole.
+    pub cut_each: String,
 }
 
 impl ResultGiven {
@@ -1960,6 +2050,8 @@ pub struct Given {
     pub by_owner: String,
     /// How a block whose lines name entries of the design tree (`names_tree_entries`) is given in place of its names.
     pub entries: Entries,
+    /// How much of a version's content a round is given.
+    pub bound: Bound,
     pub latest: GivenKind,
     pub last_and_latest: GivenKind,
     pub all: GivenKind,
@@ -1972,6 +2064,26 @@ pub struct Given {
 pub struct Entries {
     pub file: String,
     pub gone: String,
+}
+
+/// How much of a version of a datum, and of what changed in it, a round is given: at most `content_bytes`, its
+/// beginning and its end where it is longer, with `inside` between them (`{lines}` how many whole lines and `{bytes}`
+/// how many bytes were left out), and after it, outside what the datum holds, one line of words: `cut` where the
+/// content is a version's own and no longer than `readable_bytes`, the most the tool `query` reads of a stored value,
+/// `cut_unread` where it is longer, `cut_given` where it is what the carrier gives in place of the version's own, and
+/// `cut_change` where it is what changed. In them `{left}` is the bytes left out, `{size}` the bytes there were,
+/// `{block}` the datum, `{number}` the version's number among the datum's, and, in `cut`, `{place}` the place of the
+/// version in the records, which is `contents.version`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bound {
+    pub content_bytes: usize,
+    pub readable_bytes: usize,
+    pub inside: String,
+    pub cut: String,
+    pub cut_unread: String,
+    pub cut_given: String,
+    pub cut_change: String,
 }
 
 /// How a datum given in one kind is put in.

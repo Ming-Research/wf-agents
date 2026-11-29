@@ -10,3 +10,4 @@ additionalProperties = false
 [given]
 bound = 40
 cut = "(Cut: {given} of {size} bytes.)"
+cut_each = "(Some cut: {size} bytes.)"
