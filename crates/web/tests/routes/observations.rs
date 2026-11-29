@@ -146,7 +146,6 @@ async fn adding_an_observation_checks_both_projects_and_the_title_length() {
             "reportedBy": "other",
             "round": null,
             "kept": START + 3000,
-            "read": null,
             "takenInBy": null,
             "handled": false,
         })
