@@ -1593,8 +1593,16 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
     one.github().runs_go_on();
     let (_, other_said) = tokio::join!(
         async {
+            let one_asks = one.named_check(&asked);
+            tokio::pin!(one_asks);
+            // Its run is asked for first, and then it goes on for a while: the window in which it must not end begins
+            // once it is asked for, however long that takes.
             tokio::select! {
-                _ = one.named_check(&asked) => panic!("its run goes on"),
+                _ = &mut one_asks => panic!("its run goes on"),
+                () = until("one's run", || !one.dispatched().is_empty()) => {}
+            }
+            tokio::select! {
+                _ = &mut one_asks => panic!("its run goes on"),
                 () = tokio::time::sleep(Duration::from_millis(300)) => {}
             }
         },
