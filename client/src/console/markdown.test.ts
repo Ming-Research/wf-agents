@@ -65,6 +65,23 @@ describe('what changed in a passage since an earlier version', () => {
     expect(changed('Stays.\n\nBefore {{q}} after.', 'Stays.\n\nBefore {{other}} after.')).toEqual([1]);
   });
 
+  // Reference: CommonMark 0.31 section 6.8 (a line ending inside a paragraph that is not a hard break is a soft line
+  // break) and the CSS `white-space: normal` the page draws a paragraph with: a line ending and a run of blanks are
+  // drawn as one space, so a paragraph wrapped at other places, or spaced otherwise, is drawn as it was.
+  it('is nothing where a paragraph was wrapped at other places, and a hard break is still a change', () => {
+    expect(changed('Stays.\n\nOne two\nthree four.', 'Stays.\n\nOne two three\nfour.')).toEqual([]);
+    expect(changed('Stays.\n\nOne two three four.', 'Stays.\n\nOne two\nthree four.')).toEqual([]);
+    expect(changed('- one two\n  three', '- one\n  two three')).toEqual([]);
+    expect(changed('Stays.\n\nOne \ntwo.', 'Stays.\n\nOne\ntwo.')).toEqual([]);
+    // A hard break is drawn as a break.
+    expect(changed('Stays.\n\nOne two.', 'Stays.\n\nOne  \ntwo.')).toEqual([1]);
+  });
+
+  it('is nothing where a paragraph has a run of blanks for a blank', () => {
+    expect(changed('Stays.\n\nOne two.', 'Stays.\n\nOne   two.')).toEqual([]);
+    expect(changed('Stays.\n\nA **bold  word** here.', 'Stays.\n\nA **bold word** here.')).toEqual([]);
+  });
+
   it('counts a block that moved as changed in its new place, and the ones that stayed as not', () => {
     expect(changed('A.\n\nB.\n\nC.', 'B.\n\nC.\n\nA.')).toEqual([2]);
   });

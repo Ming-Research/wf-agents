@@ -99,4 +99,22 @@ describe('a passage drawn with the blocks that changed lit', () => {
     expect(el.querySelector('.card')?.closest('.cw-md-edit')).toBeNull();
     expect([...el.querySelectorAll('.cw-md > p:not(.cw-md-edit)')].map((p) => p.textContent)).toEqual(['Before.', 'After.']);
   });
+
+  // Reference: acceptance 6 of #589 and the plan's step 6, the card a lit paragraph is cut by is not lit; a list item
+  // is a place a card can stand (`pointersIn` holds those of its paragraphs). Fails where the item that is one block
+  // alone is lit as the item, so that the card stands inside the ground.
+  it('does not light the card of a question that stands in a list item that changed', () => {
+    const pointers: Pointers = {
+      hold: (name) => (name === 'ask' ? <div className="card">the card</div> : null),
+      link: () => null,
+    };
+    const el = drawn('- Before.\n- Words {{ask}} more.', '- Before.\n- Words changed {{ask}} more changed.', pointers);
+    expect(el.querySelector('.card')?.closest('.cw-md-edit')).toBeNull();
+    expect(el.querySelector('.card')?.hasAttribute('data-edit')).toBe(false);
+    const lit = (text: string) =>
+      [...el.querySelectorAll('.cw-md p')].find((p) => p.textContent === text)?.closest('.cw-md-edit') ?? null;
+    expect(lit('Words changed ')).not.toBeNull();
+    expect(lit(' more changed.')).not.toBeNull();
+    expect(lit('Before.')).toBeNull();
+  });
 });
