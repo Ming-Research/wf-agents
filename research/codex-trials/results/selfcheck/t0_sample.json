@@ -1,0 +1,30 @@
+{
+ "expected": "NO",
+ "judged": "NO",
+ "ok": true,
+ "script": "t0_sample",
+ "wrong_record": [
+  {
+   "session": {
+    "calls": [],
+    "total": {
+     "input_tokens": 100
+    }
+   },
+   "usage": {
+    "input_tokens": 100
+   }
+  },
+  {
+   "session": {
+    "calls": [],
+    "total": {
+     "input_tokens": 900
+    }
+   },
+   "usage": {
+    "input_tokens": 900
+   }
+  }
+ ]
+}

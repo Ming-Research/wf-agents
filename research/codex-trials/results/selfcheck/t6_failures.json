@@ -1,0 +1,26 @@
+{
+ "expected": "NO",
+ "judged": "NO",
+ "ok": true,
+ "script": "t6_failures",
+ "wrong_record": {
+  "bad_model": {
+   "error_messages": [
+    "boom"
+   ],
+   "events": [],
+   "exit": 1,
+   "stderr": "",
+   "timed_out": false
+  },
+  "unknown_session": {
+   "error_messages": [
+    "boom"
+   ],
+   "events": [],
+   "exit": 1,
+   "stderr": "",
+   "timed_out": false
+  }
+ }
+}

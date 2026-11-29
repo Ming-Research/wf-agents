@@ -1,0 +1,18 @@
+{
+ "expected": "NO",
+ "judged": "NO",
+ "ok": true,
+ "script": "t3_cache",
+ "wrong_record": {
+  "credits": 0,
+  "fraction": 0.05,
+  "gap": 1,
+  "input": 100000,
+  "mode": "resume",
+  "n": 0,
+  "output": 5,
+  "previous": 100000,
+  "read": 5000,
+  "written": 95000
+ }
+}

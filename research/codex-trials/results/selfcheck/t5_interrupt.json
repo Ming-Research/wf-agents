@@ -1,0 +1,22 @@
+{
+ "expected": "NO",
+ "judged": "NO",
+ "ok": true,
+ "script": "t5_interrupt",
+ "wrong_record": {
+  "TERM": {
+   "exit": null,
+   "last_total": null,
+   "leftover": [
+    "sleep 4711"
+   ],
+   "resume_cached": null,
+   "resume_exit": 1,
+   "resume_message": null,
+   "signalled": "TERM",
+   "spend_readable": false,
+   "token_counts": 0,
+   "turn_completed": false
+  }
+ }
+}

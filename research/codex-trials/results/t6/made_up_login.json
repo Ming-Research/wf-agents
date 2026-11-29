@@ -1,0 +1,112 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--skip-git-repo-check",
+  "-s",
+  "read-only",
+  "-C",
+  "<TMP>/run/work",
+  "Reply with the single word OK."
+ ],
+ "at": "2026-11-29T06:48:51Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [
+  "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faae60d64c6a2-DFW)",
+  "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faaeac8a66af5-DFW)",
+  "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faaf22aef133e-DFW)",
+  "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faafee982c3d9-DFW)",
+  "Reconnecting... 1/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab155ed3b1c9-DFW, request id: req_315f2e1cccbd406997697d29d4e1dfd8)",
+  "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab193d9b6701-DFW, request id: req_600e90604ed541998a6c18a56beaa997)",
+  "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab1d991ca2d6-LAX, request id: req_791cdae26bd04510bcf3d831d07dd481)",
+  "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab252cbcfbed-LAX, request id: req_df2a8c9d3185409588393003922f9356)",
+  "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab313c95f2f6-DFW, request id: req_18cd051f47e14df2ae9baacf0eefa131)",
+  "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab475c3ea99d-DFW, request id: req_a026d4f4f0cf419d8669b195337be2ce",
+  "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab475c3ea99d-DFW, request id: req_a026d4f4f0cf419d8669b195337be2ce"
+ ],
+ "events": [
+  {
+   "thread_id": "01a22610-068d-7400-a801-55f1afdb57e3",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faae60d64c6a2-DFW)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faaeac8a66af5-DFW)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faaf22aef133e-DFW)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61faafee982c3d9-DFW)",
+   "type": "error"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "message": "Falling back from WebSockets to HTTPS transport. unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fab136e7cdb8a-LAX",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "message": "Reconnecting... 1/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab155ed3b1c9-DFW, request id: req_315f2e1cccbd406997697d29d4e1dfd8)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab193d9b6701-DFW, request id: req_600e90604ed541998a6c18a56beaa997)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab1d991ca2d6-LAX, request id: req_791cdae26bd04510bcf3d831d07dd481)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab252cbcfbed-LAX, request id: req_df2a8c9d3185409588393003922f9356)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab313c95f2f6-DFW, request id: req_18cd051f47e14df2ae9baacf0eefa131)",
+   "type": "error"
+  },
+  {
+   "message": "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab475c3ea99d-DFW, request id: req_a026d4f4f0cf419d8669b195337be2ce",
+   "type": "error"
+  },
+  {
+   "error": {
+    "message": "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fab475c3ea99d-DFW, request id: req_a026d4f4f0cf419d8669b195337be2ce"
+   },
+   "type": "turn.failed"
+  }
+ ],
+ "exit": 1,
+ "group": "t6",
+ "label": "made_up_login",
+ "last_message": null,
+ "new_rollout_files": 1,
+ "pid": 65343,
+ "seconds": 17.7,
+ "session": {
+  "calls": [],
+  "effort": null,
+  "model": "gpt-6.2-sol",
+  "token_counts": 0,
+  "token_counts_all": []
+ },
+ "stderr": "Reading additional input from stdin...\n2026-11-29T06:48:34.718288Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:35.041008Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:35.558956Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:36.321913Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:37.493486Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:39.548204Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:42.815994Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22610-068d-7400-a801-55f1afdb57e3",
+ "timed_out": false,
+ "turn_completed": false,
+ "usage": null
+}

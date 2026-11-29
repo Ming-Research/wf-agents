@@ -1,0 +1,14 @@
+{
+ "credits": 0.0,
+ "exit": 0,
+ "forked_thread": "01a22613-d71a-7622-baab-898c3b037cc1",
+ "fraction": 0.998,
+ "gap": 4.38,
+ "input": 65832,
+ "mode": "gap",
+ "n": 0,
+ "output": 45,
+ "previous": 36563,
+ "read": 36480,
+ "written": 0
+}

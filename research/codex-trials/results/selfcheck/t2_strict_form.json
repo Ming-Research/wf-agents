@@ -1,0 +1,16 @@
+{
+ "expected": "NO",
+ "judged": "NO",
+ "ok": true,
+ "script": "t2_strict_form",
+ "wrong_record": [
+  {
+   "error_messages": [],
+   "last_message": "{\"outcome\": {\"outputs\": {\"code\": \"x\"}}}",
+   "turn_completed": true,
+   "usage": {
+    "input_tokens": 1
+   }
+  }
+ ]
+}

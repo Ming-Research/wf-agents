@@ -1,0 +1,20 @@
+{
+ "expected": "NO",
+ "judged": "NO",
+ "ok": true,
+ "script": "t1_hooks",
+ "wrong_record": {
+  "events": [
+   {
+    "hook_event_name": "SessionStart"
+   }
+  ],
+  "marker_exists": true,
+  "message": "CODEWORD=NONE SECOND=ran",
+  "mode": "cli",
+  "session_calls": 2,
+  "session_total": {
+   "input_tokens": 5
+  }
+ }
+}

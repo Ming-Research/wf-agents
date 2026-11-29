@@ -1,0 +1,45 @@
+{
+ "concurrent": {
+  "changed": false,
+  "error_texts": [],
+  "exits": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "status": "Logged in using ChatGPT",
+  "status_ok": true,
+  "windows_read": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true
+  ]
+ },
+ "control": {
+  "exit": 1,
+  "text": "Error: thread/resume: thread/resume failed: no rollout found for thread id 01a22613-d71a-7622-baab-898c3b037cc1 (code -32600)"
+ },
+ "cross": {
+  "exit": 0,
+  "fraction": 0.998,
+  "message": "{\"tools\":null,\"outcome\":{\"dealt_with\":[],\"meaning_unchanged\":null,\"observations\":[\"OK\"],\"protected_changes\":null,\"outputs\":null}}",
+  "residue": [
+   "thread_history_1.sqlite-wal",
+   "state_5.sqlite"
+  ]
+ },
+ "link": {
+  "exit": 1,
+  "text": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fb92c288f9bd4-LAX) Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fb9308a296719-DFW) Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fb9380e0b416c-DFW) Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fb943dba3f038-DFW) Reconnecting... 1/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fb95a0d4fc3a4-DFW, request id: req_3de3bc25e0c84a91a183071d8aacec1d) Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fb95eaacc3166-DFW, request id: req_aff0b3d4cc8d44e9a36c365f59fa072b) Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fb9645a2c839f-DFW, request id: req_df30eece020b4b58b4bedf82700999bd) Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fb96c898a6c1a-DFW, request id: req_fef020f7d4294281a6260f63b378b69d) Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fb97a2cb3f0a8-DFW, request id: req_2ce62a1acea1467f8d87d8b62f6cc713) unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fb990db6812ff-DFW, request id: req_4b54846fb1d44f95a787b8c527223582 unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fb990db6812ff-DFW, request id: req_4b54846fb1d44f95a787b8c527223582 2026-11-29T06:58:19.392695Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:58:19.740102Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:58:20.212557Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:58:20.926213Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:58:22.120315Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:58:24.007815Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:58:27.240026Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown"
+ }
+}

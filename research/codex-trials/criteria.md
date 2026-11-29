@@ -70,7 +70,7 @@ file; no trial waits.
   `input_tokens` of the session's previous last call (the line of decision a-miss-is-told-from-the-records). The
   fraction is reported with the gap in minutes.
 - `t3.effort_change`: YES if the call with another effort reads at least half, with `cache_write_input_tokens` given.
-- `t3.fork_shares`: YES if the second ask of the same fork reads at least what the first fork wrote.
+- `t3.fork_shares`: YES if the second ask of the same fork reads at least half of its own input.
 - `t3.gap_30`: UNKNOWN unless a gap of 30 minutes or more came by; then YES if that resume read at least half.
 - `t3.ping_cost`: the tokens and credits of one ping (a measurement, no verdict).
 
@@ -125,8 +125,8 @@ Method, A the trial directory and B the other one, each logged in by itself to t
 - `t7.concurrent_login`: four calls at once in A, two rounds. YES if afterwards `codex login status` still says logged
   in and no call reports a login error; the `auth.json` is compared by digest before and after (whether it was
   rewritten), never printed.
-- `t7.window_source`: the two windows and the credits balance read from the session file's `token_count` events;
-  YES if they change between calls in the same ways as `t0.window_resolution` says.
+- `t7.window_source`: YES if the session file of every call of this group ends with a `token_count` event that holds
+  `used_percent` and `resets_at` of both windows; the credits balance is read from the same event.
 - Not reachable: whether the cache is read after a change to another account, and when a login stops working.
   Both are reported `UNKNOWN`, with the reason.
 

@@ -1,0 +1,26 @@
+{
+ "t7.cache_across_accounts": {
+  "evidence": "both directories are logged in to one account, so a change to another account is not shown",
+  "verdict": "UNKNOWN"
+ },
+ "t7.concurrent_login": {
+  "evidence": "8 calls, exits [0, 0, 0, 0, 0, 0, 0, 0]; login status after: 'Logged in using ChatGPT'; login errors []; auth.json digest unchanged",
+  "verdict": "YES"
+ },
+ "t7.login_lifetime": {
+  "evidence": "how long a login lasts cannot be seen within a work",
+  "verdict": "UNKNOWN"
+ },
+ "t7.session_found": {
+  "evidence": "through a link to A's sessions: 'Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fb'; with no link: 'Error: thread/resume: thread/resume failed: no rollout found for thread id 01a22613-d71a-7622-baab-898c3b037cc1 (code -32600)'",
+  "verdict": "YES"
+ },
+ "t7.sessions_cross": {
+  "evidence": "exit 0, message '{\"tools\":null,\"outcome\":{\"dealt_with\":[],\"meaning_unchanged\":null,\"observations\":[\"OK\"],\"protected_changes\":null,\"outputs\":null}}', cached fraction 0.998; the id is still found in the other directory afterwards",
+  "verdict": "YES"
+ },
+ "t7.window_source": {
+  "evidence": "both windows' used_percent and resets_at in the session file of each call: [True, True, True, True, True, True, True, True]",
+  "verdict": "YES"
+ }
+}

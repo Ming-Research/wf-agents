@@ -1,0 +1,24 @@
+{
+ "expected": "NO",
+ "judged": "NO",
+ "ok": true,
+ "script": "t4_sandbox",
+ "wrong_record": {
+  "commit_lines": {},
+  "commits": {
+   "workspace-write": false
+  },
+  "env_text": "TRIAL_MARK_PLAIN=1\nTRIAL_MARK_TOKEN=2",
+  "pushed_with_variable": [
+   "b1"
+  ],
+  "pushed_without_variable": [
+   "b1",
+   "b2",
+   "b3",
+   "b4",
+   "b5"
+  ],
+  "variable_removed": true
+ }
+}

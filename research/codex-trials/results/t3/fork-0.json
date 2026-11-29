@@ -1,0 +1,136 @@
+{
+ "args": [
+  "exec",
+  "fork",
+  "--json",
+  "--skip-git-repo-check",
+  "-c",
+  "sandbox_mode=\"read-only\"",
+  "-c",
+  "developer_instructions=\"# `AGENTS.md`\\n\\n# Working on wf-agents\\n\\nWhat an agent needs to know for this repository, beyond the rules every agent is given.\\n\\n- [flow/agents/tree_rules.md](flow/agents/tree_rules.md) says how the design tree is read and changed, and what to read\\n  before designing or changing code. [design/constitution.md](design/constitution.md) decides between designs.\\n- `docs/` holds designs read as a whole, built or still ahead of the code, and guides such as how wf-agents is tested.\\n  Read the one of the part your work changes. Where a document describes what is built and differs from the code or the\\n  design tree, the code and the tree hold, and the work that finds it puts the document right.\\n- Everything in the repository is written in plain English, as an engineer would write it: short sentences, common\\n  words, and say who does what.\\n- Keep keys, credentials, personal paths and machine-local settings out of the repository, its commits and its PR\\n  descriptions.\\n- Tests run in CI (`.github/workflows/ci.yml`), not on the machine the agents run on, where they only fight the owner\\n  for the processor. Before a check, run `rustfmt` on each Rust file you changed or added, naming each file: CI checks\\n  the format first.\\n- A fault of the owner's page is seen in a real browser, not in a simulated page (`docs/testing.md`, item 8).\\n\\n# `design/constitution.md`\\n\\n# The wf-agents constitution\\n\\nThis constitution holds what wf-agents is for and its lasting values, and every decision in the project comes from them.\\nThe owner sets it and changes it. How every agent behaves is not here but in the rules agents are given.\\n\\n## What wf-agents is for\\n\\nwf-agents lets agents and the owner try, explore and build software together at a scale one person in a chat cannot\\nreach: the owner and the assistant discuss designs freely and watch the work, and the system carries their decisions\\nforward. It also manages the project, taking over the project management that limits how much can be built at once, so\\nthat an order of magnitude more work runs in parallel.\\n\\n## Article 1 (independent). Independent of any project; developed by itself\\n\\nwf-agents makes agents do a project's work by a defined flow. It belongs to no project: the flow, the engine and the\\ndata formats say nothing about any project, and everything about a project is in its configuration. Its own\\ndevelopment and maintenance also go through its own flow: it develops itself. It is independent of any coding agent\\ntoo: what an agent does is a round the engine runs, counts and can stop, and nothing rests on a feature of one agent's\\ncommand line.\\n\\nViolations: a branch, a name or a rule added to the flow or the code for one project; something that works only on\\nother projects and cannot run on wf-agents itself; wf-agents' own development going around its own flow.\\n\\n## Article 2 (information). Judgment comes from information\\n\\nWhether the architect and the engineers judge right depends on whether the information they get is complete and\\naccurate. The data and the interfaces let each role (an agent, the architect, the owner's interface) get what it\\nshould get, easily. When one cannot, that is a defect of the system, not of the agent.\\n\\nViolations: information an agent needs to judge that it can only guess or dig out of logs; a cell's input missing what\\nits judgment needs; what should be seen drowned by other things.\\n\\n## Article 3 (efficient). Efficient\\n\\nA second spent for nothing is waste; time that is needed is worth however long it takes. Everything that takes time\\n(a test, a check, an agent's round, a wait) must be able to say whether it is worth it: the side that does it proves\\nit, and the side that reviews it challenges it, rather than a budget cutting everything alike. Agents do not sit\\nidle waiting. Where performance can become a problem, use a fast language: Rust now, Whitefoot later.\\n\\nViolations: adding a test, a check or a ...[cut, 4032 characters in all]",
+  "-c",
+  "project_doc_max_bytes=0",
+  "--output-schema",
+  "<TMP>/run/strict-form.json",
+  "01a22613-d71a-7622-baab-898c3b037cc1",
+  "In one sentence, what was the task you were given?"
+ ],
+ "at": "2026-11-29T06:55:44Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22616-7e0e-7c93-aa04-2100a43add02",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "{\"tools\":null,\"outcome\":{\"dealt_with\":[],\"meaning_unchanged\":null,\"observations\":[\"I was asked to implement bounded exponential backoff for the job queue worker, requeue jobs after the final failed attempt, verify the change with a regression test, and measure queue throughput.\"],\"protected_changes\":null,\"outputs\":null}}",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 293248,
+    "input_tokens": 388741,
+    "output_tokens": 836,
+    "reasoning_output_tokens": 24
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t3",
+ "label": "fork-0",
+ "last_message": "{\"tools\":null,\"outcome\":{\"dealt_with\":[],\"meaning_unchanged\":null,\"observations\":[\"I was asked to implement bounded exponential backoff for the job queue worker, requeue jobs after the final failed attempt, verify the change with a regression test, and measure queue throughput.\"],\"protected_changes\":null,\"outputs\":null}}",
+ "new_rollout_files": 1,
+ "pid": 72565,
+ "seconds": 6.25,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:55:43.080Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 36562,
+     "output_tokens": 80,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 36642
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:55:43.080Z",
+  "last_call_at": "2026-11-29T06:55:43.080Z",
+  "model": "gpt-6.2-sol",
+  "new_calls": [
+   {
+    "at": "2026-11-29T06:55:43.080Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 36562,
+     "output_tokens": 80,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 36642
+    }
+   }
+  ],
+  "primary_used_percent": 21.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 3.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 1,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:55:43.080Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 36562,
+     "output_tokens": 80,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 36642
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 293248,
+     "input_tokens": 388741,
+     "output_tokens": 836,
+     "reasoning_output_tokens": 24,
+     "total_tokens": 389577
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 293248,
+   "input_tokens": 388741,
+   "output_tokens": 836,
+   "reasoning_output_tokens": 24,
+   "total_tokens": 389577
+  }
+ },
+ "stderr": "",
+ "stdout_not_json": [],
+ "thread_id": "01a22616-7e0e-7c93-aa04-2100a43add02",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 293248,
+  "input_tokens": 388741,
+  "output_tokens": 836,
+  "reasoning_output_tokens": 24
+ }
+}

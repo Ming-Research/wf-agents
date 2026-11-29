@@ -1,0 +1,130 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "-s",
+  "read-only",
+  "--skip-git-repo-check",
+  "-C",
+  "<TMP>/run/conc-0-3",
+  "Reply with the single word OK."
+ ],
+ "at": "2026-11-29T06:58:42Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22619-3e0f-7ac3-a89c-e325ddc07492",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "OK",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 13952,
+    "input_tokens": 17622,
+    "output_tokens": 5,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t7",
+ "label": "concurrent-0-3",
+ "last_message": "OK",
+ "new_rollout_files": 4,
+ "pid": 77044,
+ "seconds": 4.54,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:58:41.627Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17622,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17627
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:58:41.627Z",
+  "last_call_at": "2026-11-29T06:58:41.627Z",
+  "model": "gpt-6.2-sol",
+  "new_calls": [
+   {
+    "at": "2026-11-29T06:58:41.627Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17622,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17627
+    }
+   }
+  ],
+  "primary_used_percent": 21.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 3.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 1,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:58:41.628Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17622,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17627
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17622,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17627
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 13952,
+   "input_tokens": 17622,
+   "output_tokens": 5,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 17627
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22619-3e0f-7ac3-a89c-e325ddc07492",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 13952,
+  "input_tokens": 17622,
+  "output_tokens": 5,
+  "reasoning_output_tokens": 0
+ }
+}

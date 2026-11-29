@@ -1,0 +1,68 @@
+{
+ "KILL": {
+  "exit": -9,
+  "last_total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 16768,
+   "input_tokens": 17628,
+   "output_tokens": 53,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 17681
+  },
+  "leftover": [
+   "sleep 4711"
+  ],
+  "resume_cached": 1.009,
+  "resume_exit": 0,
+  "resume_message": "`sleep 4711`\n\nDONE",
+  "signalled": "KILL",
+  "spend_readable": true,
+  "thread_id": "01a2261a-6dc4-7530-a4d2-55044f2b2a87",
+  "token_counts": 1,
+  "turn_completed": false
+ },
+ "TERM": {
+  "exit": -15,
+  "last_total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 13952,
+   "input_tokens": 17628,
+   "output_tokens": 53,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 17681
+  },
+  "leftover": [
+   "sleep 4711"
+  ],
+  "resume_cached": 0.995,
+  "resume_exit": 0,
+  "resume_message": "`sleep 4711`\n\nDONE",
+  "signalled": "TERM",
+  "spend_readable": true,
+  "thread_id": "01a2261a-2c03-7a23-b564-87556a5e9258",
+  "token_counts": 1,
+  "turn_completed": false
+ },
+ "disabled": {
+  "max_threads_1": {
+   "files": 2,
+   "files_input": 71498,
+   "turn_input": 53118
+  },
+  "multi_agent": {
+   "files": 2,
+   "files_input": 71486,
+   "turn_input": 53110
+  },
+  "multi_agent_and_v2": {
+   "files": 2,
+   "files_input": 71510,
+   "turn_input": 53128
+  }
+ },
+ "subagent": {
+  "files": 2,
+  "files_input": 71583,
+  "turn_input": 53172
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "expected": "NO",
+ "judged": "NO",
+ "ok": true,
+ "script": "t8_real_round",
+ "wrong_record": {
+  "exit": -9,
+  "form": {
+   "type": "object"
+  },
+  "message": null,
+  "seconds": 480,
+  "turn_completed": false
+ }
+}
