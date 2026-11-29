@@ -162,11 +162,29 @@ pub struct NewVersions {
 pub struct Version {
     /// Its number among the versions of its datum, the first being 1.
     pub number: u64,
+    /// Its place in the records, the place of the entry that wrote it, which is `contents.version`.
+    pub place: u64,
     /// Its value, where the datum is a choice.
     pub value: Option<String>,
     pub content: String,
+    /// What `content` is, against what the records hold of the version.
+    pub standing: Standing,
     /// Who wrote it, as the round is told it.
     pub by: By,
+}
+
+/// What the `content` of a version is, against what the records hold of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Standing {
+    /// The version's own content, as the records hold it.
+    #[default]
+    Own,
+    /// What the carrier gives of the content the records hold, shorter than it: `stored` is the bytes the records hold,
+    /// the lines at its end left out as in `content`, and `added` where in `content` each cut put what it added to the
+    /// content, a marker with the line breaks around it, as the byte it begins at and the byte it ends before.
+    Shortened { stored: usize, added: Vec<(usize, usize)> },
+    /// What the carrier gives in place of the version's own content, which the records do not hold.
+    InPlace,
 }
 
 /// Who wrote a version, as a round is told it (design document `data-and-context`, 29): the line of the cell whose run
@@ -909,7 +927,7 @@ impl Build<'_> {
                     for (block, version) in &run.written_over {
                         let latest = self.datum(block, InputKind::Latest).text;
                         let datum = Datum::default();
-                        let written = text::as_written(&self.filled_by(latest, &datum, version));
+                        let written = text::as_written(&self.filled_by(latest, block, &datum, version));
                         text.push_str(&format!("{written}\n\n"));
                     }
                     text.push_str(again);
@@ -1054,19 +1072,19 @@ impl Build<'_> {
         let form = |text: &str| fill(&text.replace("{choice}", choice), &[("block", block.as_str())]);
         let datum = self.run().and_then(|run| run.data.get(block));
         let text = match (kind, datum) {
-            (InputKind::All, Some(datum)) => self.versions(&form(&words.text), &datum.versions),
-            (_, Some(datum)) => self.filled_by(form(&words.text), datum, &datum.latest),
+            (InputKind::All, Some(datum)) => self.versions(&form(&words.text), block, &datum.versions),
+            (_, Some(datum)) => self.filled_by(form(&words.text), block, datum, &datum.latest),
             (_, None) => form(&words.text),
         };
         let whole_of = |text: Option<&str>| {
             text.map_or_else(Vec::new, |whole| match datum {
-                Some(datum) => self.filled_by(form(whole), datum, &datum.latest),
+                Some(datum) => self.filled_by(form(whole), block, datum, &datum.latest),
                 None => form(whole),
             })
         };
         let (whole, unread) = (whole_of(words.whole.as_deref()), whole_of(words.unread.as_deref()));
         let held_as = |text: &str| match datum {
-            Some(datum) => self.filled_by(form(text), datum, &datum.latest),
+            Some(datum) => self.filled_by(form(text), block, datum, &datum.latest),
             None => form(text),
         };
         DatumForms {
@@ -1107,15 +1125,62 @@ impl Build<'_> {
     /// A text of a datum with the places of this version of it filled: its content and what changed in it, each set
     /// apart from the message's own words in a fence, so that no heading or list in what an agent wrote reads as the
     /// message's own structure (principle agent-writing-is-data), the lines at its end left out; a content with nothing
-    /// in it stays empty.
-    fn filled_by(&self, pieces: Vec<Piece>, datum: &Datum, version: &Version) -> Vec<Piece> {
-        let apart = |said: &str| match said.trim_end_matches('\n') {
-            "" => String::new(),
-            said => text::fenced(said),
-        };
-        let diff = apart(datum.diff.as_deref().unwrap_or_default());
-        let content = apart(&version.content);
+    /// in it stays empty. Each is at most the bytes `bound` allows, its beginning and its end where it is longer, and
+    /// after its fence, as the message's own words, what was left out.
+    fn filled_by(&self, pieces: Vec<Piece>, block: &BlockId, datum: &Datum, version: &Version) -> Vec<Piece> {
+        let bound = &self.words.given.bound;
         let number = version.number.to_string();
+        let place = version.place.to_string();
+        // A text in its fence, and beneath it, where something was left out, the line that says so in these words: of
+        // what the records hold of it, `held` with the bytes in what is given of it where each cut put what it added to
+        // it, how many of its bytes the fence leaves out; or else of the text itself.
+        let apart = |said: &str, cut: &str, held: Option<(usize, &[(usize, usize)])>| match said.trim_end_matches('\n')
+        {
+            "" => String::new(),
+            said => {
+                let at = flow::system::within_cut(said, bound.content_bytes, &bound.inside);
+                let fence = text::fenced(&at.text);
+                let (size, shown) = match held {
+                    // What is kept of the text at its two ends, less the bytes the cuts of each test added to it.
+                    Some((stored, added)) => {
+                        let ends = [(0, at.head), (said.len() - at.tail, said.len())];
+                        let own = |(from, to): (usize, usize)| {
+                            let marks: usize = (added.iter())
+                                .map(|&(a, b)| b.min(to).saturating_sub(a.max(from)))
+                                .sum();
+                            (to - from) - marks
+                        };
+                        (stored, ends.into_iter().map(own).sum())
+                    }
+                    None => (said.len(), said.len() - at.out),
+                };
+                let left = size.saturating_sub(shown);
+                if left == 0 {
+                    return fence;
+                }
+                let (left, size) = (left.to_string(), size.to_string());
+                let slots = [
+                    ("left", left.as_str()),
+                    ("size", size.as_str()),
+                    ("block", block.as_str()),
+                    ("number", number.as_str()),
+                    ("place", place.as_str()),
+                ];
+                format!("{fence}\n\n{}", text::as_written(&text::fill(cut, &slots)))
+            }
+        };
+        // What the records hold of the version, which `query` reads where it is no longer than `readable_bytes`.
+        let (cut, held) = match &version.standing {
+            Standing::InPlace => (&bound.cut_given, None),
+            Standing::Own if version.content.len() <= bound.readable_bytes => (&bound.cut, None),
+            Standing::Own => (&bound.cut_unread, None),
+            Standing::Shortened { stored, added } if *stored <= bound.readable_bytes => {
+                (&bound.cut, Some((*stored, added.as_slice())))
+            }
+            Standing::Shortened { stored, added } => (&bound.cut_unread, Some((*stored, added.as_slice()))),
+        };
+        let diff = apart(datum.diff.as_deref().unwrap_or_default(), &bound.cut_change, None);
+        let content = apart(&version.content, cut, held);
         let last = datum.last.map(|l| l.to_string()).unwrap_or_default();
         let given = &self.words.given;
         let by = match &version.by {
@@ -1138,7 +1203,7 @@ impl Build<'_> {
     /// The text of a datum given `all` with each of these versions: the first as the text says, and in place of
     /// `{each_version}` each later one as the first, as what stands before that place says it, and between two of them
     /// what stands between the first and that place.
-    fn versions(&self, pieces: &[Piece], versions: &[Version]) -> Vec<Piece> {
+    fn versions(&self, pieces: &[Piece], block: &BlockId, versions: &[Version]) -> Vec<Piece> {
         let each = pieces
             .iter()
             .position(|p| matches!(p, Piece::Slot { name } if name == "each_version"));
@@ -1154,9 +1219,9 @@ impl Build<'_> {
             return pieces.to_vec();
         };
         let later: Vec<String> = (later.iter())
-            .map(|v| text::as_written(&self.filled_by(one.clone(), &datum, v)))
+            .map(|v| text::as_written(&self.filled_by(one.clone(), block, &datum, v)))
             .collect();
-        let filled = self.filled_by(pieces.to_vec(), &datum, first);
+        let filled = self.filled_by(pieces.to_vec(), block, &datum, first);
         put(filled, "each_version", &written(&later.join(&between)))
     }
 }
