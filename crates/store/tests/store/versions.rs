@@ -267,7 +267,7 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         cache_written_tokens: Some(100),
         cached_tokens: 18_100,
         output_tokens: 30,
-        ..Spent::default()
+        ..Spent::NOTHING
     };
     d.on(Event::Forked {
         run,
@@ -312,7 +312,7 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
         round: 1,
         spent: Spent {
             usd_micros: 400_000,
-            ..Spent::default()
+            ..Spent::NOTHING
         },
     });
     d.work

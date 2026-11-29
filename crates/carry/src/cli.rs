@@ -525,6 +525,19 @@ impl Stream {
         self.reader.answered()
     }
 
+    /// What the stream took as the round's spend where no result says it: what its calls came to ([`Stream::took`]),
+    /// nothing where it made none, and not known where it made none but holds lines that could not be read, which may
+    /// have held calls.
+    pub fn spent(&self) -> Spent {
+        self.took_or_not_known().unwrap_or(Spent::NOTHING)
+    }
+
+    /// What the stream's calls came to ([`Stream::took`]); not known where it made none but holds lines that could not
+    /// be read, which may have held calls; none where it made none and every line was read.
+    pub fn took_or_not_known(&self) -> Option<Spent> {
+        self.took().or((self.reader.unreadable() > 0).then(Spent::not_known))
+    }
+
     /// What the stream's calls came to: their tokens, the context of the last, and what they cost as [`Stream::cost`]
     /// says; none where it made none.
     pub fn took(&self) -> Option<Spent> {
@@ -535,7 +548,7 @@ impl Stream {
             unpriced: self.unpriced(),
             context_tokens: Some(cost::Tokens::from(last.tokens).prompt()),
             cache_written_tokens: Some(0),
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         for call in calls {
             let tokens = cost::Tokens::from(call.tokens);
@@ -590,7 +603,7 @@ impl Stream {
             .collect();
         (self.reader.calls().iter())
             .filter(|call| !told.get(call.span).copied().unwrap_or(false))
-            .any(|call| self.price(call).is_none())
+            .any(|call| call.unread || self.price(call).is_none())
     }
 
     /// What the call cost at its model's prices as the program's earlier reports tell them; none where they do not
@@ -641,15 +654,17 @@ impl Stream {
     }
 
     /// What the round took, as the stream says: what its last result says where it printed one that can be read, else
-    /// what its calls came to ([`Stream::took`]); none where it made none. For where the words of why there is no
-    /// return are of no use.
-    pub fn what_it_took(&self) -> Option<Spent> {
+    /// what its calls came to ([`Stream::spent`]). For where the words of why there is no return are of no use.
+    pub fn what_it_took(&self) -> Spent {
         match self.last_and_earlier() {
-            (Some(last), earlier) if last.unreadable.is_none() => Some(Spent {
-                unpriced: self.unpriced(),
-                ..spent_of_result(&last, &earlier, self.cost().0)
-            }),
-            _ => self.took(),
+            (Some(last), earlier) if last.unreadable.is_none() => {
+                let spent = spent_of_result(&last, &earlier, self.cost().0);
+                Spent {
+                    unpriced: self.unpriced() || spent.unpriced,
+                    ..spent
+                }
+            }
+            _ => self.spent(),
         }
     }
 
@@ -660,7 +675,7 @@ impl Stream {
     pub fn read(self, words: &ProgramWords) -> std::result::Result<Read, Box<NoResult>> {
         let (usd_micros, _) = self.cost();
         let unpriced = self.unpriced();
-        let took = self.took();
+        let took = self.took_or_not_known();
         let fields = self.reader.fields();
         let (last, earlier) = self.last_and_earlier();
         let Some(last) = last else {
@@ -679,9 +694,10 @@ impl Stream {
                 said: fields,
             }));
         }
+        let spent = spent_of_result(&last, &earlier, usd_micros);
         let spent = Spent {
-            unpriced,
-            ..spent_of_result(&last, &earlier, usd_micros)
+            unpriced: unpriced || spent.unpriced,
+            ..spent
         };
         match self.reader.returned(words) {
             Ok(structured) => Ok(Read { structured, spent }),
@@ -702,11 +718,7 @@ impl Stream {
 
 /// What a whole stream says the round took, as [`Stream::what_it_took`] does, a call the program reported no cost of
 /// priced at what the program's earlier reports tell of its model ([`Stream::learned`]).
-pub fn took(
-    program: &Arc<dyn Program>,
-    stream: &[u8],
-    learned: BTreeMap<String, driver::prices::Prices>,
-) -> Option<Spent> {
+pub fn took(program: &Arc<dyn Program>, stream: &[u8], learned: BTreeMap<String, driver::prices::Prices>) -> Spent {
     let mut read = Stream {
         learned,
         ..Stream::of(program)
@@ -741,7 +753,8 @@ fn spent_of_result(result: &Reported, earlier: &[Reported], usd_micros: u64) -> 
     let usage = &result.usage;
     let mut spent = Spent {
         usd_micros,
-        unpriced: false,
+        // A result that does not say the tokens it took leaves what the round took not known, not nothing.
+        unpriced: result.uncounted || earlier.iter().any(|earlier| earlier.uncounted),
         uncached_tokens: usage.input + usage.written,
         cache_written_tokens: Some(usage.written),
         cached_tokens: usage.read,

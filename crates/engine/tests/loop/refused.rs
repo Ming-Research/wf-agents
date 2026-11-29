@@ -84,7 +84,7 @@ fn a_return_of_a_run_with_no_round_under_way_is_refused() {
         w.refused(Event::Returned {
             run: write,
             came: wanting(),
-            spent: Spent::default()
+            spent: Spent::NOTHING
         }),
         Refused::NoRoundUnderWay(write)
     );
@@ -93,7 +93,7 @@ fn a_return_of_a_run_with_no_round_under_way_is_refused() {
         w.refused(Event::Returned {
             run: unknown,
             came: wanting(),
-            spent: Spent::default()
+            spent: Spent::NOTHING
         }),
         Refused::NoRoundUnderWay(unknown)
     );
@@ -108,7 +108,7 @@ fn a_return_of_a_run_that_finished_is_refused() {
         w.refused(Event::Returned {
             run: write,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         }),
         Refused::NoRoundUnderWay(write)
     );
@@ -127,7 +127,7 @@ fn a_return_that_read_a_block_no_source_outside_writes_is_refused() {
         Event::Returned {
             run: write,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         }
     };
     for (block, why) in [

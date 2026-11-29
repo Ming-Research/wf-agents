@@ -107,7 +107,7 @@ async fn each_round_takes_the_time_the_script_gives_it() {
     assert_eq!(kept.spent[&(plan, 1)].usd_micros, 21000);
     // The engine's own act takes no cost.
     let merge = kept.records.started.last().unwrap().run;
-    assert_eq!(kept.spent[&(merge, 1)], work::Spent::default());
+    assert_eq!(kept.spent[&(merge, 1)], work::Spent::NOTHING);
 }
 
 #[tokio::test(start_paused = true)]

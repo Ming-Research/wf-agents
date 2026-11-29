@@ -352,7 +352,7 @@ fn returned(flow: &Compiled, work: &mut Work, run: RunId, drawn: &Drawn) -> Vec<
     let event = Event::Returned {
         run,
         came,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     };
     handle(flow, work, Time(0), event).expect("the loop takes it")
 }

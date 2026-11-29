@@ -2027,9 +2027,12 @@ impl Driver {
         let (Some(policy), Some(held)) = (&self.policy, self.works.get(&work)) else {
             return history::Lines::default();
         };
-        let model = ((policy.model)(&held.item, cell))
-            .map(|model| (policy.model_of)(&policy.program, &model))
-            .unwrap_or_default();
+        // A cell whose level has no model has no round to judge: the round's start is refused for it
+        // (`paused.no_model`), so that none of its rounds is under way and no line is given.
+        let Some(model) = ((policy.model)(&held.item, cell)).map(|model| (policy.model_of)(&policy.program, &model))
+        else {
+            return history::Lines::default();
+        };
         let mut lines = history::Lines::of(&self.history(&held.head.flow), &cell.id, &model, policy.samples);
         // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
         let others: Vec<(f64, f64)> = (self.works.iter())
@@ -3570,7 +3573,7 @@ mod tests {
         let returned = Event::Returned {
             run,
             came: engine::Came::hands_in(vec![handed]),
-            spent: engine::Spent::default(),
+            spent: engine::Spent::NOTHING,
         };
         (driver.happened(*now, work, returned)).expect("the return is taken");
     }
@@ -3724,7 +3727,7 @@ mod tests {
         let returned = Event::Returned {
             run,
             came: engine::Came::default(),
-            spent: engine::Spent::default(),
+            spent: engine::Spent::NOTHING,
         };
         (driver.happened(now, work, returned)).expect("the return is taken");
         assert_eq!(

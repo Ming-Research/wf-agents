@@ -1264,7 +1264,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         failure: decide::run::Failure::NoModel,
         resets: None,
         hindrance: None,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     let paused = |work: WorkNumber| decide::paused(&s.driver.work(work).expect("the work").work.records);
     assert!(paused(s.work), "the round's own work is paused");
@@ -1296,7 +1296,7 @@ fn a_round_the_run_guard_stopped_is_tried_again_in_a_new_session_and_a_second_pa
             failure: decide::run::Failure::Guarded,
             resets: None,
             hindrance: None,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     };
     guarded(&mut s, build);
@@ -1475,7 +1475,7 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
         cached_tokens: read,
         output_tokens: output,
         context_tokens: Some(1_000),
-        ..Spent::default()
+        ..Spent::NOTHING
     };
     s.hands_in(100, true);
     // The build's round reports what it cost, and waits on a tool's result.
@@ -1534,7 +1534,7 @@ fn a_ping_that_failed_is_tried_again_a_minute_after_and_none_past_the_caches_lif
     let at = woken(&s);
     s.driver.tick(Time(at), None, None).unwrap();
     s.clock = at + 1_000;
-    let failed = pinged(Spent::default(), Some("no network"));
+    let failed = pinged(Spent::NOTHING, Some("no network"));
     s.driver.happened(Time(s.clock), s.work, failed).unwrap();
     let kept = kept_warm(&s);
     assert_eq!(kept.len(), 1);
@@ -2216,7 +2216,7 @@ fn the_wait_every_work_shares_stops_every_ping_until_a_check_finds_the_outside_w
         failure: decide::run::Failure::Offline,
         resets: None,
         hindrance: None,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     };
     s.driver
         .happened(Time(s.clock), other, failed)
@@ -2491,7 +2491,7 @@ fn a_stop_holds_neither_a_call_nor_a_ping() {
     assert!(!s.driver.may_end(), "a ping is under way");
     s.clock = at + 5_000;
     s.driver
-        .happened(Time(s.clock), s.work, pinged(Spent::default(), None))
+        .happened(Time(s.clock), s.work, pinged(Spent::NOTHING, None))
         .unwrap();
     assert!(s.driver.may_end(), "nothing is under way once the ping has ended");
 }

@@ -5058,7 +5058,7 @@ pub(crate) mod tests {
         });
         r.written.push(wrote("write_questions", Outsider::Outside, 7));
         work.given.insert((run, 1), GivenOf::Task);
-        work.spent.insert((run, 1), work::Spent::default());
+        work.spent.insert((run, 1), work::Spent::NOTHING);
         work.moments.push(Moment {
             from: Seq(1),
             at: Time(0),
@@ -5299,7 +5299,7 @@ pub(crate) mod tests {
                 failure: Failure::Other,
                 resets: None,
                 hindrance: None,
-                spent: work::Spent::default(),
+                spent: work::Spent::NOTHING,
             };
             engine::handle(&flow, &mut work, Time(t), failed).expect("the round fails");
             t += 400 + 90 * i;
@@ -5391,7 +5391,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            spent: work::Spent::default(),
+            spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
         let span = |from: u64, until: u64, failure| driver::OutsideSpan {
@@ -5504,7 +5504,7 @@ pub(crate) mod tests {
                 failure,
                 resets: None,
                 hindrance,
-                spent: work::Spent::default(),
+                spent: work::Spent::NOTHING,
             };
             let at = Time(1_000 * (n as u64 + 1));
             let effects = engine::handle(&flow, &mut work, at, failed).expect("the round fails");
@@ -5563,7 +5563,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            spent: work::Spent::default(),
+            spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(1000), failed()).expect("the round fails");
         let free = decide::Room::FREE;

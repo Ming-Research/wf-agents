@@ -239,12 +239,12 @@ impl<H: Host> Rounds for Acts<H> {
             match done {
                 Ok(Done::HandsIn(came)) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(*came, Spent::default());
+                        reply.ended(*came, Spent::NOTHING);
                     }
                 }
                 Ok(Done::Stopped) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(Came::hands_in(Vec::new()), Spent::default());
+                        reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
                     }
                 }
                 Err(failed) => {
@@ -265,9 +265,9 @@ impl<H: Host> Rounds for Acts<H> {
                     match inner.held.fail(key) {
                         // An act of the engine's takes no cost and no tokens, failed or not.
                         Some(Failing::Fail(reply)) => {
-                            reply.failed_as(kind, None, hindrance, failed.why, Spent::default())
+                            reply.failed_as(kind, None, hindrance, failed.why, Spent::NOTHING)
                         }
-                        Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::default()),
+                        Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING),
                         None => {}
                     }
                 }
@@ -279,7 +279,7 @@ impl<H: Host> Rounds for Acts<H> {
         prune(&self.inner.held, &round);
         let key = (round.work, round.run, round.number);
         if let Some(reply) = self.inner.held.stop(key, reply) {
-            reply.ended(Came::hands_in(Vec::new()), Spent::default());
+            reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
         }
     }
 

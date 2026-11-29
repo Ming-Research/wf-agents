@@ -145,10 +145,7 @@ pub trait Rounds: Send + Sync {
     /// a ping fails, saying so.
     fn ping(&self, ping: Ping, reply: PingReply) {
         let _ = ping;
-        reply.failed(
-            "these rounds are carried out in no session".to_string(),
-            Spent::default(),
-        );
+        reply.failed("these rounds are carried out in no session".to_string(), Spent::NOTHING);
     }
 
     /// Lets go of what the rounds of this kind made for the work outside the engine, the work having ended and nothing

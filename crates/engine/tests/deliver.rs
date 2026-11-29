@@ -191,7 +191,7 @@ fn a_work_waits_at_its_cell_until_its_items_have_merged_then_runs_it_once_and_ha
         Event::Returned {
             run: *run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         },
     );
     assert_eq!(effects, vec![Effect::Release { end: End::Merged }]);

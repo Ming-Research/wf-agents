@@ -434,7 +434,7 @@ impl Script {
             CACHE_WRITTEN_TOKENS,
         );
         let spent = match cell.kind {
-            Kind::Engine => Spent::default(),
+            Kind::Engine => Spent::NOTHING,
             Kind::Agent => Spent {
                 usd_micros: or(took.usd_micros, self.took.usd_micros, USD_MICROS),
                 uncached_tokens: or(took.input_tokens, self.took.input_tokens, INPUT_TOKENS) + written,

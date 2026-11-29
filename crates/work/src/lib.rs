@@ -161,7 +161,7 @@ impl Work {
                 cache_written_tokens: f.cache_written_tokens,
                 cached_tokens: f.cached_tokens,
                 output_tokens: f.output_tokens,
-                ..Spent::default()
+                ..Spent::NOTHING
             },
         });
         let mut all: Vec<SpentBeside> = pings.chain(forks).collect();
@@ -226,8 +226,10 @@ pub struct Moment {
 }
 
 /// What a round took, as whatever ran it reports (principle `measure-speed-and-cost`). An act of the engine's own
-/// takes none of these: its round is reported with all of them at nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// takes none of these: its round is reported with [`Spent::NOTHING`]. What a program that may have run took and was
+/// not read is [`Spent::not_known`]: the type has no default, so that a spend not read cannot be written as nothing
+/// (principle `nothing-passes-for-normal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spent {
     /// Its cost, in millionths of a dollar: what the agents' program reported, and what the calls it reported no cost
     /// of came to at their model's prices, as earlier reports of the model tell them ([`unpriced`](Spent::unpriced)).
@@ -254,6 +256,29 @@ pub struct Spent {
     /// How often the agents' program compacted the session during the round.
     #[serde(default)]
     pub compactions: u32,
+}
+
+impl Spent {
+    /// What was taken where no program ran: the start of a sum, and the round of an act of the engine's own.
+    pub const NOTHING: Spent = Spent {
+        usd_micros: 0,
+        unpriced: false,
+        uncached_tokens: 0,
+        cache_written_tokens: None,
+        cached_tokens: 0,
+        output_tokens: 0,
+        context_tokens: None,
+        compactions: 0,
+    };
+
+    /// What was taken where a program may have run and what it took was not read: its cost is not known, and counts
+    /// as nothing more in `usd_micros` (decision `a-cost-not-reported-is-priced-from-reports-or-not-known`).
+    pub const fn not_known() -> Spent {
+        Spent {
+            unpriced: true,
+            ..Spent::NOTHING
+        }
+    }
 }
 
 /// What a round is given.

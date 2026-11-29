@@ -887,7 +887,7 @@ impl History {
                 let returned = Event::Returned {
                     run: RunId(10_000),
                     came: Came::asks(vec![]),
-                    spent: Spent::default(),
+                    spent: Spent::NOTHING,
                 };
                 d.happened(now, work, returned).map(drop)
             }

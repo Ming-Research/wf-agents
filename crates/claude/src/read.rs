@@ -59,6 +59,12 @@ pub fn tokens(usage: &Value) -> Tokens {
     }
 }
 
+/// Whether a `usage` says the tokens sent and the tokens that came back, as every call and every result the command
+/// line gives does; one that does not says nothing of what was taken, and is not read as nothing taken.
+fn counted(usage: &Value) -> bool {
+    usage["input_tokens"].is_u64() && usage["output_tokens"].is_u64()
+}
+
 /// The command line's result, as much of it as is read.
 #[derive(Debug, Deserialize)]
 struct Result {
@@ -152,6 +158,7 @@ fn reported(result: &Value) -> Reported {
             context,
         },
         unreadable: Result::deserialize(result).err().map(|e| e.to_string()),
+        uncounted: !counted(usage),
     }
 }
 
@@ -179,6 +186,8 @@ fn names(list: &Value) -> Option<Vec<String>> {
 pub struct Read {
     /// How many lines it gave.
     lines: usize,
+    /// How many of them were no text or no JSON.
+    unreadable: usize,
     /// Its result: the last it gave, of the message being answered.
     result: Option<Value>,
     /// The results of the messages answered before it, where the program was given more than one message: each ended
@@ -216,6 +225,7 @@ impl program::Reader for Read {
         self.lines += 1;
         let kept = |said| Line { kept: true, said };
         let Ok(text) = std::str::from_utf8(line) else {
+            self.unreadable += 1;
             return kept(Vec::new());
         };
         // The first partial message of each call tells its prompt, whether or not it rebuilds an attempt at a return.
@@ -228,6 +238,7 @@ impl program::Reader for Read {
             return Line::default();
         }
         let Ok(v) = serde_json::from_str::<Value>(text) else {
+            self.unreadable += 1;
             return kept(Vec::new());
         };
         let own_message = matches!(v["type"].as_str(), Some("assistant" | "user")) && v["parent_tool_use_id"].is_null();
@@ -289,6 +300,10 @@ impl program::Reader for Read {
 
     fn is_empty(&self) -> bool {
         self.lines == 0
+    }
+
+    fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     fn calls(&self) -> &[Call] {
@@ -427,12 +442,15 @@ impl Read {
             return;
         };
         let model = message["model"].as_str().unwrap_or_default().to_string();
-        let tokens = tokens(usage);
+        let (unread, tokens) = (!counted(usage), tokens(usage));
         match self.place(id) {
             // The end of a call has its final tokens, which nothing after it changes; the model it does not say.
             Some(n) if self.called[n].ended => self.calls[n].model = Self::model_of(&self.calls[n].model, model),
-            Some(n) => (self.calls[n].model, self.calls[n].tokens) = (model, tokens),
-            None => self.call(id, model, tokens, false),
+            Some(n) => {
+                (self.calls[n].model, self.calls[n].tokens) = (model, tokens);
+                self.calls[n].unread = unread;
+            }
+            None => self.call(id, model, tokens, false, unread),
         }
     }
 
@@ -446,7 +464,8 @@ impl Read {
             self.calls[n].model = Self::model_of(&self.calls[n].model, model);
             return;
         }
-        self.call(id, model, tokens(&message["usage"]), false);
+        let usage = &message["usage"];
+        self.call(id, model, tokens(usage), false, !counted(usage));
     }
 
     /// The model of a call: the one it has, or, where its end came before any line that names it, the one a later line
@@ -467,7 +486,7 @@ impl Read {
         };
         match self.place(id) {
             Some(n) => (self.calls[n].tokens.output, self.called[n].ended) = (output, true),
-            None => self.call(id, String::new(), tokens(usage), true),
+            None => self.call(id, String::new(), tokens(usage), true, !counted(usage)),
         }
     }
 
@@ -476,9 +495,14 @@ impl Read {
         self.called.iter().position(|call| call.id == id)
     }
 
-    fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool) {
+    fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool, unread: bool) {
         let span = self.earlier.len() + usize::from(self.result.is_some());
-        self.calls.push(Call { model, tokens, span });
+        self.calls.push(Call {
+            model,
+            tokens,
+            span,
+            unread,
+        });
         self.called.push(Called {
             id: id.to_string(),
             ended,

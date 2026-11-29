@@ -130,15 +130,16 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
             ));
         }
         for case in root.descendants().filter(|n| n.has_tag_name("testcase")) {
+            // A testcase that names no test may be a failed one: no test is read as passed for it.
             let Some(name) = case.attribute("name") else {
-                continue;
+                return Err(format!("{path} holds a testcase with no name"));
             };
             // A testcase is of the innermost testsuite it is in.
             let unit = case
                 .ancestors()
                 .find(|a| a.has_tag_name("testsuite"))
                 .and_then(|s| s.attribute("name"))
-                .unwrap_or_default();
+                .ok_or_else(|| format!("{path}: the testcase {name} is in no testsuite"))?;
             let child = |tag: &str| case.children().find(|c| c.has_tag_name(tag));
             let failed = child("failure").or_else(|| child("error"));
             let text = |node: roxmltree::Node| -> String {

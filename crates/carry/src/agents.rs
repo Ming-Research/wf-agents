@@ -398,7 +398,7 @@ impl Rounds for Agents {
                 }
                 Ok(Carried::Stopped) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(Came::hands_in(Vec::new()), Spent::default());
+                        reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
                     }
                 }
                 Ok(Carried::Failed(why, failure, said, spent)) => match inner.held.fail(key) {
@@ -413,12 +413,16 @@ impl Rounds for Agents {
                             Some(over) => {
                                 // The two reasons are joined in the project's words, as two reasons to wait are, the
                                 // failure with its cause after a colon.
-                                let (between, failed) = (crate::projects::of(&inner.projects, &round.item))
-                                    .map(|of| (of.beside.cost.work.between.clone(), of.beside.cost.work.failed.clone()))
-                                    .unwrap_or_default();
                                 let cause = flow::agents::sentence(&why);
-                                let pause =
-                                    format!("{}{between}{over}", flow::agents::fill(&failed, &[("why", &cause)]));
+                                let pause = match crate::projects::of(&inner.projects, &round.item) {
+                                    Ok(of) => {
+                                        let words = &of.beside.cost.work;
+                                        let failed = flow::agents::fill(&words.failed, &[("why", &cause)]);
+                                        format!("{failed}{}{over}", words.between)
+                                    }
+                                    // The project's words are not there to join the reasons in.
+                                    Err(not) => format!("{cause} {over} ({not})"),
+                                };
                                 reply.failed_and_paused(failure, resets, why, spent, pause);
                             }
                             None => reply.failed_as(failure, resets, None, why, spent),
@@ -427,11 +431,10 @@ impl Rounds for Agents {
                     Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), spent),
                     None => {}
                 },
-                // What a round that failed before its program printed a result took is not known: it is kept as
-                // nothing.
+                // What a round took whose carrying failed, which may have been after its program ran, is not known.
                 Err(why) => match inner.held.fail(key) {
-                    Some(Failing::Fail(reply)) => reply.failed(why, Spent::default()),
-                    Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::default()),
+                    Some(Failing::Fail(reply)) => reply.failed(why, Spent::not_known()),
+                    Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::not_known()),
                     None => {}
                 },
             }
@@ -652,7 +655,7 @@ impl Inner {
                             why,
                             Failure::CannotRun,
                             program::Fields::default(),
-                            Spent::default(),
+                            Spent::NOTHING,
                         ));
                     }
                 }
@@ -674,8 +677,17 @@ impl Inner {
             main: of.main.clone(),
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
-        if main.is_some() && round.number == 1 {
-            looking.tell(&place, teller, true).await;
+        if main.is_some()
+            && round.number == 1
+            && let Err(why) = looking.tell(&place, teller, true).await
+        {
+            // No program has run: the round took nothing.
+            return Ok(Carried::Failed(
+                format!("the work's branch could not be read: {why}"),
+                Failure::Other,
+                program::Fields::default(),
+                Spent::NOTHING,
+            ));
         }
         if let Some(parent) = base.parent() {
             tokio::fs::create_dir_all(parent)
@@ -772,7 +784,7 @@ impl Inner {
                     // The round takes what its last try took, so it counts that try's compactions alone: an earlier
                     // try's, or a try's before the engine stopped, are not its.
                     let _ = tokio::fs::remove_file(&compacted.marks).await;
-                    let (n, told_at, stream_at) = attempt(&base).await;
+                    let (n, told_at, stream_at) = attempt(&base).await?;
                     // What the try runs on is said before its message is written, which makes the try one that was
                     // kept, and what its message fills, before the program is given it. Both are kept beside the try
                     // first, so that what the loop has not recorded when its process ends is told from there.
@@ -888,7 +900,7 @@ impl Inner {
                     // way, however the try ended; and so is what the calls of a try whose program ran came to. A round
                     // the guard stopped printed no result: what it took is its calls at their models' prices. So is
                     // what a try took whose program ended of itself with no result to say it, as one that crashed.
-                    let compactions = marked(&compacted.marks).await;
+                    let compactions = marked(&compacted.marks).await?;
                     let halted = crossed.is_some() && guard.stops();
                     let ended = matches!(&ran, Ok(Ran::Ended { .. }));
                     let priced = halted || (ended && kept.stream.estimated());
@@ -911,7 +923,7 @@ impl Inner {
                         Err(why) => {
                             let said = program::Fields::default();
                             let kind = failure::of(&why, &said, None, self.programs.in_use().as_ref());
-                            return Ok(Carried::Failed(why, kind, said, Spent::default()));
+                            return Ok(Carried::Failed(why, kind, said, kept.stream.spent()));
                         }
                     };
                     let Ran::Ended { status, stderr, .. } = ran else {
@@ -950,19 +962,10 @@ impl Inner {
         // by none of the round's ends: what it holds is that cell's, handed in by the run entered for its results.
         let began = looking.head().map(str::to_string);
         let committed = if round.cell.reads_only {
-            looking.tell(&place, teller, false).await;
-            Ok(Vec::new())
+            looking.tell(&place, teller, false).await.map(|()| Vec::new())
         } else {
             looking.handed_in(&place).await
         };
-        // The work's head as the round ended, where the branch could be read.
-        let ended = (committed.as_ref())
-            .map(|_| looking.head().map(str::to_string))
-            .map_err(String::clone);
-        let committed = committed.unwrap_or_else(|why| {
-            eprintln!("the work's branch could not be read: {why}");
-            Vec::new()
-        });
         let had_result = stream.has_result();
         let read = stream.read(&of.beside.cost.program).map(|mut read| {
             read.spent.compactions = compactions;
@@ -1025,6 +1028,21 @@ impl Inner {
         match returns::came(&read.structured, flow, &round.cell, &of.beside) {
             Ok(reading) => {
                 let mut came = reading.came;
+                // A branch that cannot be read fails the round: what it holds is not nothing, and a return taken with
+                // nothing handed in would lose what the round committed.
+                let committed = match committed {
+                    Ok(committed) => committed,
+                    Err(why) => {
+                        return Ok(Carried::Failed(
+                            format!("the work's branch could not be read: {why}"),
+                            Failure::Other,
+                            program::Fields::default(),
+                            read.spent,
+                        ));
+                    }
+                };
+                // The work's head as the round ended.
+                let ended = looking.head().map(str::to_string);
                 came.read = committed;
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong, which the look at the protected paths and the tree check hold what it says to as well as what
@@ -1042,7 +1060,17 @@ impl Inner {
                         said.entry(path.clone()).or_insert_with(|| why.clone());
                     }
                 }
-                let looked = self.protected(round, &place, of, said_why.as_ref()).await;
+                let looked = match self.protected(round, &place, of, said_why.as_ref()).await {
+                    Ok(looked) => looked,
+                    Err(why) => {
+                        return Ok(Carried::Failed(
+                            format!("the change under the protected paths could not be looked at: {why}"),
+                            Failure::Other,
+                            program::Fields::default(),
+                            read.spent,
+                        ));
+                    }
+                };
                 came.engine.extend(looked.asks);
                 let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
                 came.found.extend(unexplained);
@@ -1132,13 +1160,9 @@ impl Inner {
                 // the head it left.
                 if round.cell.tests_only {
                     let tests = tests_only::paths(&of.declaration);
-                    let outside = match &ended {
-                        Ok(now) => {
-                            let (began, now) = (began.as_deref(), now.as_deref());
-                            tests_only::outside(&of.project, &place, &of.main, began, now, tests).await
-                        }
-                        Err(why) => Err(format!("the work's branch could not be read: {why}")),
-                    };
+                    let outside =
+                        tests_only::outside(&of.project, &place, &of.main, began.as_deref(), ended.as_deref(), tests)
+                            .await;
                     match outside {
                         Ok(outside) => came
                             .found
@@ -1185,29 +1209,20 @@ impl Inner {
     /// What the engine finds of the work's change under the paths the project protects, as the round ends, where its
     /// line may change the work, the return saying why the work changes each file where it does the cell's work
     /// (`given`) ([`protected`]): what it asks the owner, the early notice of what the check before the merge holds the
-    /// work to, and each file the return is sent back for, as nothing says why. A look that fails is said on the
-    /// standard error, asks nothing and sends nothing back, the check being what holds the merge.
+    /// work to, and each file the return is sent back for, as nothing says why. A look that fails is the error, which
+    /// fails the round as the look at the design tree's forms does, and does not pass for a change with nothing to ask.
     async fn protected(
         &self,
         round: &Round,
         place: &git::Place,
         of: &Of,
         given: Option<&BTreeMap<String, String>>,
-    ) -> protected::Looked {
+    ) -> Result<protected::Looked, String> {
         if round.cell.reads_only {
-            return protected::Looked::default();
+            return Ok(protected::Looked::default());
         }
         let (paths, words) = (&of.declaration.protected.paths, &of.beside.asks.protected);
-        match protected::look(&of.project, place, &of.main, paths, words, &round.kept, given).await {
-            Ok(looked) => looked,
-            Err(why) => {
-                eprintln!(
-                    "{}: the change under the protected paths could not be looked at: {why}",
-                    round.work
-                );
-                protected::Looked::default()
-            }
-        }
+        protected::look(&of.project, place, &of.main, paths, words, &round.kept, given).await
     }
 
     /// The program's command line for a start of it, `start`, as the program in use makes it, in the worktree `dir`,
@@ -1318,7 +1333,7 @@ impl Inner {
         // under; and what its message filled, which the records lack where the process of the engine that began it
         // ended before it recorded it.
         let ran = (work.ran.iter()).rfind(|r| r.run == round.run && r.round == round.number && r.attempt == n);
-        let entered = entered_of(&kept::entered_at(&base, n), self.programs.registered().earlier().name()).await;
+        let entered = entered_of(&kept::entered_at(&base, n), self.programs.registered().earlier().name()).await?;
         let ran_on = ran.map(|ran| &ran.on).or(entered.as_ref().map(|e| &e.on));
         let account = match ran_on {
             Some(on) => on.account.clone(),
@@ -1352,7 +1367,7 @@ impl Inner {
         // What the try was given, and how the run guard judges its calls.
         let told = tokio::fs::read_to_string(kept::at(&base, n).0)
             .await
-            .unwrap_or_default();
+            .map_err(|e| format!("{}: {e}", kept::at(&base, n).0.display()))?;
         let returned = driver::history::last_return(flow, work, line, round.run, round.number).map_or(0, chars_of);
         let given = told.chars().count() as u64 + returned;
         let last = driver::history::last_prompt(flow, work, line, round.run, round.number);
@@ -1366,7 +1381,7 @@ impl Inner {
         let compacted = (work::sessions::of_line(work, line))
             .filter(|s| s.why == Why::Compacted && since.is_some_and(|at| at < s.at))
             .count();
-        let compactions = marked(&base.with_extension("compacted")).await;
+        let compactions = marked(&base.with_extension("compacted")).await?;
         let more = compactions.saturating_sub(u32::try_from(compacted).unwrap_or(u32::MAX));
         let measured = (work.measured.iter()).any(|m| m.run == round.run && m.round == round.number && m.attempt == n);
         // A stream kept before the start of each call was kept with it tells the calls' cost and not their prompts:
@@ -1421,14 +1436,14 @@ impl Inner {
     /// What a round stopped with nothing carrying it out took: what its last try took, as what it kept of its stream
     /// says ([`Inner::left`]); nothing where it kept none. Where `teller` is given, as for a round this process never
     /// gave, what came of the try is told as well; a round this process gave had it told by its carrying, which has
-    /// ended. What cannot be read is said on the standard error, and taken as nothing.
+    /// ended. What cannot be read is not known.
     async fn left_spent(&self, round: &Round, teller: Option<&Teller>) -> Spent {
         match self.left(round, teller).await {
             Ok(Some(left)) => spent_of(left),
-            Ok(None) => Spent::default(),
+            Ok(None) => Spent::NOTHING,
             Err(why) => {
                 eprintln!("{}: what the stopped round's try took was not read: {why}", round.work);
-                Spent::default()
+                Spent::not_known()
             }
         }
     }
@@ -1520,7 +1535,10 @@ impl Inner {
             .collect();
         // Two reasons are joined in the project's words, which the second, of the history, is said in.
         let between = (crate::projects::of(&self.projects, &round.item)).map(|of| of.beside.cost.work.between.clone());
-        (!reasons.is_empty()).then(|| reasons.join(&between.unwrap_or_default()))
+        (!reasons.is_empty()).then(|| match between {
+            Ok(between) => reasons.join(&between),
+            Err(not) => format!("{} ({not})", reasons.join(" ")),
+        })
     }
 
     /// Why the work is to wait for the owner, where what it has spent, or the time its rounds have taken, since it
@@ -1588,7 +1606,7 @@ impl Inner {
     /// after the engine paused it, cost is not known: of the round, or of a keep-warm ping or fork that ended since,
     /// calls the program reported no cost of, of a model no earlier report of the work prices. What the work has spent
     /// then cannot be held to its budget or its history, so it goes on only where the owner lets it; in the project's
-    /// words, which a work whose project the settings no longer have, and whose rounds do not run, has none of.
+    /// words, or, where the project has none, in why it has none.
     fn unpriced(&self, round: &Round, spent: &Spent) -> Option<String> {
         let work = &round.kept;
         let since = stretch(work);
@@ -1596,14 +1614,17 @@ impl Inner {
         if !spent.unpriced && !beside {
             return None;
         }
-        let of = crate::projects::of(&self.projects, &round.item).ok()?;
-        Some(of.beside.cost.work.unpriced.clone())
+        // Where the project's words are not there, the work waits all the same, saying why they are not.
+        Some(match crate::projects::of(&self.projects, &round.item) {
+            Ok(of) => of.beside.cost.work.unpriced.clone(),
+            Err(not) => not,
+        })
     }
 
     /// Why the work is to wait for the owner, where the round took it over what it may spend: everything its rounds
     /// have spent, this one with them, is more than the bar its budget sets it, which each letting-on after a pause
-    /// for the budget raises (`driver::budget`); in the project's words, which a work whose project the settings no
-    /// longer have, and whose rounds do not run, has none of. The words say the bar, which is what the work may spend
+    /// for the budget raises (`driver::budget`); in the project's words, or, where the project has none, in why it has
+    /// none. The words say the bar, which is what the work may spend
     /// and what the owner reads beside what it has spent, and what letting the work on allows it beyond the bar, which
     /// is what the owner's button buys.
     fn over_budget(&self, round: &Round, spent: &Spent) -> Option<String> {
@@ -1617,7 +1638,7 @@ impl Inner {
             .sum::<u64>();
         let total = round.kept.spent.values().map(|s| s.usd_micros).sum::<u64>() + spent.usd_micros + beside;
         let dollars = |micros: u64| format!("{:.2}", micros as f64 / 1_000_000.0);
-        let of = crate::projects::of(&self.projects, &round.item).ok()?;
+        let of = crate::projects::of(&self.projects, &round.item);
         (total > bar).then(|| {
             let (value, bar, more) = (dollars(total), dollars(bar), dollars(budget.let_on));
             let places = [
@@ -1625,7 +1646,11 @@ impl Inner {
                 ("budget", bar.as_str()),
                 ("more", more.as_str()),
             ];
-            flow::agents::fill(&of.beside.cost.work.budget, &places)
+            match of {
+                Ok(of) => flow::agents::fill(&of.beside.cost.work.budget, &places),
+                // Where the project's words are not there, the work waits all the same, saying why they are not.
+                Err(not) => not,
+            }
         })
     }
 }
@@ -1686,7 +1711,7 @@ impl Inner {
         usage: &mut Option<driver::Said>,
         left_running: &mut usize,
     ) -> Result<Spent, (String, Spent)> {
-        let failed = |why: String| (why, Spent::default());
+        let failed = |why: String| (why, Spent::NOTHING);
         let of = crate::projects::of(&self.projects, &ping.item).map_err(failed)?;
         let said = &of.beside.cost.ping;
         let fill = flow::agents::fill;
@@ -1772,12 +1797,14 @@ impl Inner {
         let ran = process::streamed(command, Some(message), None, &mut never, Some(halted), &mut each).await;
         timer.abort();
         *usage = stream.usage().cloned();
-        let marks = marked(&compacted.marks).await;
+        let marks = marked(&compacted.marks)
+            .await
+            .map_err(|why| (why, Spent::not_known()))?;
         let _ = tokio::fs::remove_file(&compacted.marks).await;
         let _ = tokio::fs::remove_file(&compacted.again).await;
         let priced = || Spent {
             compactions: marks,
-            ..stream.took().unwrap_or_default()
+            ..stream.spent()
         };
         let Ran::Ended {
             status,
@@ -1790,7 +1817,7 @@ impl Inner {
             return Err((fill(&said.stopped, &[("minutes", &minutes)]), priced()));
         };
         *left_running = stopped;
-        let spent = cli::took(self.programs.in_use(), &lines, stream.learned.clone()).unwrap_or_else(priced);
+        let spent = cli::took(self.programs.in_use(), &lines, stream.learned.clone());
         let spent = Spent {
             compactions: marks,
             ..spent
@@ -2042,7 +2069,7 @@ impl Inner {
             };
             asked = match asked {
                 Ok(mut forking) => {
-                    forking.2 = plus(first.spent.unwrap_or_default(), forking.2);
+                    forking.2 = plus(first.spent.unwrap_or(Spent::NOTHING), forking.2);
                     forking.6 += first.left;
                     Ok(forking)
                 }
@@ -2186,7 +2213,7 @@ impl Inner {
         else {
             return Err(ForkFailed {
                 why: "The fork's program was stopped before it ended.".to_string(),
-                spent: stream.took(),
+                spent: stream.took_or_not_known(),
                 left: 0,
             }
             .into());
@@ -2212,7 +2239,7 @@ impl Inner {
                 limited: limited(),
                 failed: ForkFailed {
                     why: format!("{why}."),
-                    spent: stream.took(),
+                    spent: stream.took_or_not_known(),
                     left,
                 },
             });
@@ -2235,12 +2262,12 @@ impl Inner {
                     limited: limited(),
                     failed: ForkFailed {
                         why: flow::agents::sentence(&format!("The fork wrote no answer: {why}")),
-                        spent: no.spent.or_else(|| stream.took()),
+                        spent: no.spent.or_else(|| stream.took_or_not_known()),
                         left,
                     },
                 });
             }
-            Err(no) => (None, no.spent.unwrap_or_else(|| stream.took().unwrap_or_default())),
+            Err(no) => (None, no.spent.unwrap_or_else(|| stream.spent())),
         };
         let kept = answer.clone().unwrap_or_else(|| text.clone());
         write(&at("answer"), kept.as_bytes()).await?;
@@ -2470,25 +2497,32 @@ fn failed_round(
     if kind == Failure::UsageLimit {
         said.resets = resets(kind, report, &said, clock, program).map(|time| time.0);
     }
-    Carried::Failed(why, kind, said, spent.unwrap_or_default())
+    Carried::Failed(why, kind, said, spent.unwrap_or(Spent::NOTHING))
 }
 
-/// How many compactions of the session the file of marks holds, a byte for each.
-async fn marked(marks: &Path) -> u32 {
+/// How many compactions of the session the file of marks holds, a byte for each: none where there is no file, and why
+/// where it cannot be read.
+async fn marked(marks: &Path) -> Result<u32, String> {
     match tokio::fs::metadata(marks).await {
-        Ok(marks) => u32::try_from(marks.len()).unwrap_or(u32::MAX),
-        Err(_) => 0,
+        Ok(marks) => Ok(u32::try_from(marks.len()).unwrap_or(u32::MAX)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(format!("{}: {e}", marks.display())),
     }
 }
 
 /// The number of the next try of the round, and where it keeps what it is told and its stream: the first that has
-/// kept nothing yet.
-async fn attempt(base: &Path) -> (usize, PathBuf, PathBuf) {
+/// kept nothing yet; why, where it cannot be told whether a try kept something, since a number given to a try that
+/// kept something would write over it.
+async fn attempt(base: &Path) -> Result<(usize, PathBuf, PathBuf), String> {
     let mut n = 1;
-    while tokio::fs::try_exists(&kept::at(base, n).0).await.unwrap_or(false) {
-        n += 1;
+    loop {
+        let at = kept::at(base, n).0;
+        match tokio::fs::try_exists(&at).await {
+            Ok(true) => n += 1,
+            Ok(false) => return Ok((n, at, kept::stream_at(base, n))),
+            Err(e) => return Err(format!("{}: {e}", at.display())),
+        }
     }
-    (n, kept::at(base, n).0, kept::stream_at(base, n))
 }
 
 /// What a try runs on and what its message fills into its session, as it keeps them beside its message before its
@@ -2512,33 +2546,19 @@ async fn keep_entered(at: &Path, entered: &Entered) -> Result<(), String> {
 
 /// What the try whose file this is kept of what it ran on and filled; none where it kept none, as a try kept before
 /// tries kept it. A file kept before tries kept their program ran on the program that ran every try then, `earlier`. A
-/// file that cannot be read is said on the standard error, and taken as none.
-async fn entered_of(at: &Path, earlier: &str) -> Option<Entered> {
+/// file that cannot be read, or is not what a try entered, is the error: it is not a try that kept none.
+async fn entered_of(at: &Path, earlier: &str) -> Result<Option<Entered>, String> {
     let bytes = match tokio::fs::read(at).await {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => {
-            eprintln!("{} cannot be read: {e}", at.display());
-            return None;
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{} cannot be read: {e}", at.display())),
     };
-    let mut kept: serde_json::Value = match serde_json::from_slice(&bytes) {
-        Ok(kept) => kept,
-        Err(e) => {
-            eprintln!("{} is not what a try entered: {e}", at.display());
-            return None;
-        }
-    };
+    let not_entered = |e: serde_json::Error| format!("{} is not what a try entered: {e}", at.display());
+    let mut kept: serde_json::Value = serde_json::from_slice(&bytes).map_err(not_entered)?;
     if let Some(on) = kept.get_mut("on").and_then(|on| on.as_object_mut()) {
         on.entry("program").or_insert_with(|| earlier.into());
     }
-    match serde_json::from_value(kept) {
-        Ok(entered) => Some(entered),
-        Err(e) => {
-            eprintln!("{} is not what a try entered: {e}", at.display());
-            None
-        }
-    }
+    serde_json::from_value(kept).map(Some).map_err(not_entered)
 }
 
 /// Keeps what the try of this number of the round is told, at `at`: where an earlier try of the round was told the
@@ -2733,7 +2753,7 @@ fn guarded(
     let why = crossing.words(words, &stream.tools, again);
     let spent = Spent {
         compactions,
-        ..stream.took().unwrap_or_default()
+        ..stream.spent()
     };
     Carried::Failed(why, Failure::Guarded, program::Fields::default(), spent)
 }
@@ -2741,7 +2761,7 @@ fn guarded(
 /// What a try the process of the engine that gave it left took, as what it kept of its stream says: what its result
 /// says, where it printed one, or else its calls at their models' prices; with its compactions.
 fn spent_of(left: Left) -> Spent {
-    let spent = left.stream.what_it_took().unwrap_or_default();
+    let spent = left.stream.what_it_took();
     Spent {
         compactions: left.compactions,
         ..spent
@@ -2777,12 +2797,16 @@ fn lost_in(work: &Work, line: &str, round: &Round) -> bool {
 /// message, or one the program refused to begin or to go on in, on its standard error or in a result that is all its
 /// stream holds, which is given again. Why not, where a stream is kept and no program of those registered reads it.
 async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli::Stream)>, kept::NoProgram> {
-    let (next, ..) = attempt(base).await;
+    let (next, ..) = attempt(base)
+        .await
+        .map_err(|why| kept::NoProgram::Unread(base.to_path_buf(), why))?;
     let Some(last) = next.checked_sub(1).filter(|n| *n > 0) else {
         return Ok(None);
     };
-    let Ok(printed) = tokio::fs::read(kept::stream_at(base, last)).await else {
-        return Ok(None);
+    let printed = match tokio::fs::read(kept::stream_at(base, last)).await {
+        Ok(printed) => printed,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(kept::NoProgram::Unread(kept::stream_at(base, last), e.to_string())),
     };
     let program = kept::program_of_try(base, last, programs)?;
     let mut stream = cli::Stream::of(&program);
@@ -2798,7 +2822,7 @@ async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli
 /// that found its session lost or in use, left the session as the try before it did. None where no try's stream names
 /// one; why, where one cannot be read.
 async fn last_message_of(base: &Path, program: &dyn Program) -> Result<Option<String>, String> {
-    let (next, ..) = attempt(base).await;
+    let (next, ..) = attempt(base).await?;
     for n in (1..next).rev() {
         let at = kept::stream_at(base, n);
         match tokio::fs::read(&at).await {
@@ -2898,10 +2922,10 @@ mod tests {
             "Do the task.\n",
         ];
         for said in told {
-            let (n, at, _) = attempt(&base).await;
+            let (n, at, _) = attempt(&base).await.unwrap();
             keep_told(&base, n, &at, said).await.unwrap();
         }
-        assert_eq!(attempt(&base).await.0, 5, "each try is counted");
+        assert_eq!(attempt(&base).await.unwrap().0, 5, "each try is counted");
         let read = kept::told(dir.path(), work, run, number, &Default::default(), &programs()).unwrap();
         let messages: Vec<&str> = read.tries.iter().map(|t| t.message.as_str()).collect();
         assert_eq!(messages, told);
@@ -3518,7 +3542,7 @@ mod tests {
         let spent = |usd_micros, context_tokens| Spent {
             usd_micros,
             context_tokens,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         paid.spent.insert((RunId(7), 1), spent(100_000, Some(10_000)));
         paid.pinged.push(work::Pinged {
@@ -3717,7 +3741,7 @@ mod tests {
         let spent = |usd_micros, context_tokens| Spent {
             usd_micros,
             context_tokens,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         work.spent.insert((RunId(7), 1), spent(100_000, Some(4_000)));
         work.spent.insert((RunId(8), 1), spent(200_000, Some(9_000)));
@@ -4216,7 +4240,7 @@ mod tests {
         let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
         let spent = Spent {
             usd_micros: 1_000_000,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         assert_eq!(agents.inner.over_budget(&round, &spent), None);
         let mut kept = Work::default();
@@ -4277,7 +4301,7 @@ mod tests {
             let (agents, round) = given_round_of(dir.path(), kept, lines.clone());
             let spent = Spent {
                 usd_micros: 1_000_000,
-                ..Spent::default()
+                ..Spent::NOTHING
             };
             agents.inner.past_history(&round, &spent)
         };
@@ -4342,7 +4366,7 @@ mod tests {
         let spent = Spent {
             usd_micros: 10_000,
             uncached_tokens: 100,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         work.spent.insert((RunId(6), 1), spent);
         work.ran.push(work::Ran {

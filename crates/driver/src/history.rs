@@ -470,7 +470,7 @@ mod tests {
         let mut work = Work::default();
         let cost = |usd_micros| work::Spent {
             usd_micros,
-            ..work::Spent::default()
+            ..work::Spent::NOTHING
         };
         work.spent.insert((decide::RunId(1), 1), cost(1_000_000));
         work.pinged.push(work::Pinged {
@@ -538,7 +538,7 @@ mod tests {
             spent: Spent {
                 usd_micros: usd,
                 context_tokens: Some(added + 1_000),
-                ..Spent::default()
+                ..Spent::NOTHING
             },
             model: Some(model.to_string()),
             ms: Some(60_000),

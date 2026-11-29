@@ -2137,7 +2137,7 @@ mod tests {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
-            spent: work::Spent::default(),
+            spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
         let held = HeldAll {

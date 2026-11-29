@@ -302,7 +302,7 @@ impl Part for Shape {
             _ => Event::Returned {
                 run: RunId(10_000),
                 came: Came::asks(vec![]),
-                spent: Spent::default(),
+                spent: Spent::NOTHING,
             },
         }
     }
