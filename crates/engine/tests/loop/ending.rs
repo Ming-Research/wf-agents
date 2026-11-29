@@ -23,8 +23,10 @@ fn merged() -> W {
 fn as_the_merge_finishes_what_the_work_holds_is_let_go_and_nothing_more_is_given() {
     let mut w = merged();
     assert_eq!(pending(&w.flow, &w.work), vec![MERGED]);
-    assert_eq!(w.on(wrote("request", Outsider::Person, true, None)), vec![]);
-    assert_eq!(w.on(wrote("opinions", Outsider::Person, true, None)), vec![]);
+    // A person's block written to it is read by no cell, ever: it is refused.
+    let merged = Refused::HasEnded(decide::End::Merged);
+    assert_eq!(w.refused(wrote("request", Outsider::Person, true, None)), merged);
+    assert_eq!(w.refused(wrote("opinions", Outsider::Person, true, None)), merged);
     assert_eq!(
         w.refused(Event::LetGo { cell: "write".into() }),
         Refused::NotAtItsLimit("write".into())
