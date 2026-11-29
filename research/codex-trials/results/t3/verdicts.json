@@ -8,7 +8,7 @@
   "verdict": "NO"
  },
  "t3.gap_30": {
-  "evidence": "no gap of 30 minutes or more came by (this one: 2.79 minutes)",
+  "evidence": "no gap of 30 minutes or more came by (this one: 1.3 minutes)",
   "verdict": "UNKNOWN"
  },
  "t3.ping_cost": {
@@ -33,6 +33,10 @@
  },
  "t3.reads_gap_bare_0": {
   "evidence": "the first model call read 0.999 of the previous input of 71524 tokens (71424 read, 0 written); gap 2.79 minutes",
+  "verdict": "YES"
+ },
+ "t3.reads_gap_bare_1": {
+  "evidence": "the first model call read 0.996 of the previous input of 71685 tokens (71424 read, 0 written); gap 1.3 minutes",
   "verdict": "YES"
  },
  "t3.reads_ping_0": {

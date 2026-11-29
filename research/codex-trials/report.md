@@ -78,8 +78,9 @@ the cache and, by the readings of the table, took about 4 points of the five-hou
   keep-warm ping, and a `resume` of a fork's own thread each read 99.4% to 99.8% of the previous call's input from the
   cache, at gaps from 0.02 to 2.8 minutes.
 - A `resume` after a gap of 6.3 minutes read 0 of 35,926 tokens (not even the 13,952 of the program's own
-  instructions). The gap trials of the table give the longest gap that was read and the shortest that was not; the
-  cache of a session does not last as long as 30 minutes in this run.
+  instructions). Gaps of 0.02 to 2.8 minutes were all read (99.4% to 99.9%). That one miss is the only gap
+  longer than 2.8 minutes that was tried, so the longest gap that is read lies between 2.8 and 6.3 minutes or the miss
+  has another cause; the trial does not wait, and no gap between the two came by.
 - A `fork` reads nothing: two forks of the same parent each read 0 of their 41,928 input tokens. A resume of the
   thread a fork made reads its own history (99.8%).
 - Giving `developer_instructions` again on each `resume` adds the whole text to the session again. The session file
@@ -226,13 +227,14 @@ cost more.
 | t2 | t2.whole | YES | whole and valid after the inverse: 5 of 5; message lengths [10523, 10305, 10136, 10271, 9895] |
 | t3 | t3.fork_own_cache | YES | a resume of the fork's own thread: the first model call read 0.998 of the previous input of 41928 tokens (41856 read, 0 written); gap 0.16 minutes |
 | t3 | t3.fork_shares | NO | a second fork of the same parent read 0 of its 41928 input tokens; the first fork's input was 41928 and the program reports 0 tokens written to the cache |
-| t3 | t3.gap_30 | UNKNOWN | no gap of 30 minutes or more came by (this one: 2.79 minutes) |
+| t3 | t3.gap_30 | UNKNOWN | no gap of 30 minutes or more came by (this one: 1.3 minutes) |
 | t3 | t3.ping_cost | UNKNOWN | a measurement, no verdict: 41929 tokens in, 41600 read, 154 out, credits used so far 0.0 |
 | t3 | t3.reads_effort_0 | YES | the first model call read 0.994 of the previous input of 41601 tokens (41344 read, 0 written); gap 0.03 minutes |
 | t3 | t3.reads_fork_0 | NO | the first model call read 0.0 of the previous input of 41762 tokens (0 read, 0 written); gap 0.02 minutes |
 | t3 | t3.reads_gap_0 | YES | the first model call read 0.998 of the previous input of 41929 tokens (41856 read, 0 written); gap 0.02 minutes |
 | t3 | t3.reads_gap_1 | YES | the first model call read 0.994 of the previous input of 42090 tokens (41856 read, 0 written); gap 2.82 minutes |
 | t3 | t3.reads_gap_bare_0 | YES | the first model call read 0.999 of the previous input of 71524 tokens (71424 read, 0 written); gap 2.79 minutes |
+| t3 | t3.reads_gap_bare_1 | YES | the first model call read 0.996 of the previous input of 71685 tokens (71424 read, 0 written); gap 1.3 minutes |
 | t3 | t3.reads_ping_0 | YES | the first model call read 0.996 of the previous input of 41762 tokens (41600 read, 0 written); gap 0.45 minutes |
 | t3 | t3.reads_resume_0 | NO | the first model call read 0.0 of the previous input of 35926 tokens (0 read, 0 written); gap 6.32 minutes |
 | t3 | t3.resume_without_system_prompt | YES | a resume that does not give `developer_instructions` again: the first model call read 0.997 of the previous input of 71363 tokens (71168 read, 0 written); gap 2.54 minutes; developer messages in the session file 16 before, 16 after |
@@ -347,15 +349,16 @@ cost more.
 | 2026-11-29T07:24:19Z | t7/cross-resume | 9.57 | 0 | 1 | 78975 | 35840 | 165 | 70.0 / 11.0 |
 | 2026-11-29T07:26:02Z | t3/resume_bare-0 | 8.39 | 0 | 1 | 71524 | 71168 | 154 | 76.0 / 12.0 |
 | 2026-11-29T07:28:55Z | t3/gap_bare-0 | 7.82 | 0 | 1 | 71685 | 71424 | 154 | 77.0 / 12.0 |
+| 2026-11-29T07:30:20Z | t3/gap_bare-1 | 8.01 | 0 | 1 | 71846 | 71424 | 154 | 77.0 / 12.0 |
 
-Tokens of the model calls the calls above made: input 2736891, cached 1432320, output 14284; at the API prices of the day they would cost about $4.63.
+Tokens of the model calls the calls above made: input 2808737, cached 1503744, output 14438; at the API prices of the day they would cost about $4.64.
 
 | group | input | cached | output | API price of the day ($) |
 |---|---|---|---|---|
 | t0 | 48792 | 41856 | 15 | 0.018 |
 | t1 | 138985 | 127488 | 316 | 0.039 |
 | t2 | 95080 | 0 | 10131 | 0.291 |
-| t3 | 508425 | 351104 | 1623 | 0.366 |
+| t3 | 580271 | 422528 | 1777 | 0.376 |
 | t4 | 356732 | 307968 | 1128 | 0.140 |
 | t5 | 301097 | 279936 | 453 | 0.075 |
 | t6 | 897222 | 30720 | 10 | 3.472 |
@@ -373,6 +376,7 @@ Tokens of the model calls the calls above made: input 2736891, cached 1432320, o
 | gap 0 | 0.02 | 41929 | 41856 | 0.998 |
 | gap 1 | 2.82 | 42090 | 41856 | 0.994 |
 | gap_bare 0 | 2.79 | 71524 | 71424 | 0.999 |
+| gap_bare 1 | 1.3 | 71685 | 71424 | 0.996 |
 | ping 0 | 0.45 | 41762 | 41600 | 0.996 |
 | resume 0 | 6.32 | 35926 | 0 | 0.0 |
 | resume_bare 0 | 2.54 | 71363 | 71168 | 0.997 |
