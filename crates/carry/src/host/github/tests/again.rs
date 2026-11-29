@@ -11,7 +11,7 @@ use super::*;
 use crate::host::Named;
 
 /// Waits until GitHub was asked for this many runs, or for as long as a test may.
-async fn asked_for(hub: &Hub, runs: usize) {
+pub(super) async fn asked_for(hub: &Hub, runs: usize) {
     for _ in 0..2000 {
         if hub.dispatched().len() >= runs {
             return;

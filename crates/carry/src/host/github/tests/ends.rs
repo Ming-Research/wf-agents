@@ -215,14 +215,22 @@ async fn the_failed_jobs_of_several_full_workflows_are_all_said_in_the_order_the
     assert!(lint.is_some() && proof.is_some() && lint < proof, "{failed}");
 }
 
-// A run refused for one full workflow does not keep the others from being waited for and read: the check fails with
-// that workflow's refusal, and the run of the other workflow is read and its time said.
+// A run refused for a full workflow does not keep the others from being waited for and read: the check fails with the
+// refusal of the first workflow, as the workflows are declared, and the run of the workflow that was not refused is read
+// and its time said.
 #[tokio::test]
 async fn a_full_workflow_refused_leaves_the_others_read_and_the_check_failing_with_its_refusal() {
-    let hub = Hub::new().with(super::again::two_full);
+    let hub = Hub::new().with(|config| {
+        super::again::two_full(config);
+        if let Some(ci) = config.ci.as_mut() {
+            ci.full.workflows.push("proof.yml".to_string());
+        }
+    });
     let head = hub.committed().await;
     hub.green(&head);
-    hub.github().refuse_dispatch_of("ci.yml", "HTTP 422: no such workflow");
+    hub.github().refuse_dispatch_of("ci.yml", "HTTP 422: ci.yml is refused");
+    hub.github()
+        .refuse_dispatch_of("proof.yml", "HTTP 422: proof.yml is refused");
     let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
     let reply = service::RoundReply::new(WORK, RunId(1), to);
     let mut stop = Stop::never().hosting(reply.hosting());
@@ -231,10 +239,61 @@ async fn a_full_workflow_refused_leaves_the_others_read_and_the_check_failing_wi
         .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect_err("the refusal fails the check");
-    assert!(failed.why.contains("ci.yml"), "{}", failed.why);
+    assert!(failed.why.contains("ci.yml is refused"), "{}", failed.why);
+    assert!(!failed.why.contains("proof.yml"), "{}", failed.why);
     let readings = timed(&mut said);
     let of: Vec<&str> = readings.iter().map(|r| r.workflow.as_str()).collect();
     assert_eq!(of, ["slow.yml"], "the run that was asked for is read");
+}
+
+// The owner's page is told the link of the first full workflow, as they are declared, whose run is not over: it says the
+// run of the first while it goes on, whichever of the two runs the wait found first, and the second's once the first is
+// over, and no other link in between.
+#[tokio::test]
+async fn the_page_is_told_the_first_full_run_not_over_and_the_next_as_it_ends() {
+    let hub = Hub::new().with(super::again::two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let mut stop = Stop::never().saying(reply.saying(1));
+    let (place, main, repository, round) = (hub.place(), hub.main_on_github(), Mutex::new(()), hub.round());
+    let on_branch = branch(&place);
+    let going = async {
+        super::again::asked_for(&hub, 2).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.github().finish_workflow("ci.yml");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.github().finish_workflow("slow.yml");
+    };
+    let (verdict, ()) = tokio::join!(
+        hub.host
+            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+        going
+    );
+    verdict.expect("checked").expect("nothing stopped it");
+    // A run's number is the place of its workflow among those asked for, from 1000.
+    let url = |workflow: &str| {
+        let place = (hub.dispatched().into_iter())
+            .position(|asked| matches!(asked, Asked::Dispatch { workflow: w, .. } if w == workflow))
+            .expect("asked for");
+        format!("https://github.example/actions/runs/{}", 1000 + place)
+    };
+    let mut links = Vec::new();
+    while let Ok(message) = came.try_recv() {
+        if let service::Message::Along {
+            along: Some(service::Along::Runs { at, .. }),
+            ..
+        } = message
+        {
+            links.push(at);
+        }
+    }
+    let (first, second) = (url("ci.yml"), url("slow.yml"));
+    // The second's wait may say its run before the first's has been found, once.
+    let expected = [vec![first.clone(), second.clone()], vec![second.clone(), first, second]];
+    assert!(expected.contains(&links), "{links:?}");
 }
 
 /// The work's branch, its merge named so.

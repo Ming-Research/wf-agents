@@ -309,6 +309,15 @@ impl Fake {
         }
     }
 
+    /// Completes every run by hand of this workflow that is under way, as [`Fake::finish_runs`] does for every workflow.
+    pub(crate) fn finish_workflow(&self, workflow: &str) {
+        for asked in (self.kept().runs.iter_mut()).filter(|d| d.workflow == workflow) {
+            asked.run.started = true;
+            asked.run.completed = true;
+            asked.taken = true;
+        }
+    }
+
     /// Cancels every run by hand that is under way, as a person may: it completes cancelled, with nothing uploaded and
     /// its jobs cancelled.
     pub(crate) fn cancel_runs(&self) {
