@@ -5,6 +5,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use decide::run::Failure;
+use store::Storage;
 
 use super::outage::fails;
 use super::*;
