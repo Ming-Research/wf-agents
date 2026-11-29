@@ -782,6 +782,8 @@ fn an_observation_of_a_works_item_the_store_does_not_hold_is_a_fault_and_not_an_
     let path = d.saving.as_ref().expect("saved after each event").db.path.clone();
     assert_eq!(kept(&path).len(), 1, "the observation reads while its item is held");
     let file = Connection::open(path.as_path()).expect("the database opens");
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the foreign keys are let be");
     file.execute_batch("DELETE FROM items")
         .expect("the items are removed by hand");
     match Observations::open(&path).expect("the observations open").all() {

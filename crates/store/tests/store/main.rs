@@ -74,8 +74,22 @@ fn judged() -> Compiled {
         shown = true
         [blocks.write_questions]
         outside = "answer"
+        [blocks.write_questions.writes]
+        text = "{question}, {version}: {option}, {does}."
+        asked = "{question}, {version}: {ask}{options}{recommends}{waits}"
+        asked_anew = "{question}, {version} for {was}: {ask}{options}{recommends}{waits}"
+        option = " [{option}. {does}]"
+        recommends = " Recommends {option}."
+        waits = " Waits."
+        goes_on = " Goes on."
+        tree = " Goes into the design tree."
+        withdrawn = "{question}, {version}: {was} withdrawn.{reason}"
+        why = " Why: {why}"
         [blocks.write_words]
         outside = "words"
+        [blocks.write_words.writes]
+        owner = "The owner: {words}"
+        reply = "{reply}"
     "#;
     let write = r#"
         title = "Write"
@@ -125,6 +139,20 @@ fn judged() -> Compiled {
     let has = Has {
         sources: ["main", "answer", "words"].map(str::to_string).into(),
         acts: ["merge".to_string()].into(),
+        cell_texts: BTreeMap::from([
+            (
+                flow::WORDS.to_string(),
+                [engine::spoken::OWNER, engine::spoken::REPLY]
+                    .map(str::to_string)
+                    .into(),
+            ),
+            (
+                flow::ANSWER.to_string(),
+                (engine::asked::Entry::ALL.iter())
+                    .map(|entry| entry.key().to_string())
+                    .collect(),
+            ),
+        ]),
         ..Default::default()
     };
     compile(&source, &has).expect("the definition compiles")

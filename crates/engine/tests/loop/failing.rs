@@ -79,8 +79,10 @@ fn a_run_whose_failed_round_has_no_record_of_what_it_was_given_is_refused_when_l
     let (mut w, write, _) = W::requested();
     w.on(failed(write));
     w.work.given.remove(&(write, 1));
+    let now = w.tick();
+    let why = handle(&w.flow, &mut w.work, now, Event::Resumed).expect_err("the event is refused");
     assert_eq!(
-        w.refused(Event::Resumed),
+        why,
         Refused::RunLacks {
             run: write,
             what: "what its last round was given"

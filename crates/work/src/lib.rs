@@ -100,9 +100,13 @@ impl Work {
     }
 
     /// The place of the earliest entry of the work that no moment covers, so that [`Work::time_of`] has no time for it:
-    /// none where every entry has a time, as every work the engine writes does.
+    /// none where every entry has a time, as every work the engine writes does. The entry at place 0, which puts the
+    /// work on its flow as it is added ([`Work::added_on`]), comes before every moment and is no entry that lacks one.
     pub fn untimed(&self) -> Option<Seq> {
-        self.places().min().filter(|at| self.time_of(*at).is_none())
+        self.places()
+            .filter(|at| at.0 > 0)
+            .min()
+            .filter(|at| self.time_of(*at).is_none())
     }
 
     /// The place of each entry of the work, kind by kind.

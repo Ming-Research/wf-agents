@@ -285,6 +285,8 @@ fn a_talk_of_an_item_the_store_does_not_hold_is_a_fault_in_the_listing_and_not_l
     t.said(1, Who::Owner, 0, "First item.", 10);
     assert_eq!(t.talks.listed().expect("listed").len(), 1);
     let file = Connection::open(t._db.path.as_path()).expect("the database opens");
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the foreign keys are let be");
     file.execute_batch("DELETE FROM items")
         .expect("the items are removed by hand");
     match t.talks.listed() {
