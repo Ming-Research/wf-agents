@@ -1575,6 +1575,80 @@ mod tests {
         );
     }
 
+    // What the engine held back for the host is what the work waited for in it before anything else that stood then. The
+    // work of `held_back` would begin its round from 3000 to 6000 and waits there for a slot; a call the engine held from
+    // 3500 to 5500 is a wait on the host in all of that time, though the owner paused everything from 4000 to 5000, the
+    // engine was stopped from 4500 to 5200 and a usage limit held the agents' rounds from 3600 to 4000. The call's records
+    // follow the work's own, with moments of their own, so that the walk decides the work as `held_back` has it. Fails
+    // where the hold is read after the pause of everything, a stop of the engine or a wait on the outside.
+    #[test]
+    fn a_call_the_engine_held_is_a_wait_on_the_host_whatever_else_stood_in_it() {
+        use decide::{Called, Done, Held};
+        let flow = flow();
+        let mut work = held_back(&flow);
+        let base = work.tick().0;
+        work.records.called.push(Called {
+            call: CallId(900),
+            run: RunId(1),
+            on: None,
+            at: Seq(base),
+        });
+        work.records.held.push(Held {
+            call: CallId(899),
+            wait: CallId(900),
+            at: Seq(base + 1),
+            obstacle: Obstacle::Limit,
+        });
+        work.records.done.push(Done {
+            call: CallId(900),
+            at: Seq(base + 2),
+        });
+        work.moments.push(work::Moment {
+            from: Seq(base),
+            at: Time(3500),
+        });
+        work.moments.push(work::Moment {
+            from: Seq(base + 2),
+            at: Time(5500),
+        });
+        let everything = [Span {
+            from: Time(4000),
+            until: Some(Time(5000)),
+            by: Pauser::Owner,
+        }];
+        let stops = [StopSpan {
+            from: Time(4500),
+            until: Some(Time(5200)),
+        }];
+        let limit = [outside(
+            Service::Agents,
+            3600,
+            Some(4000),
+            &[(3600, Failure::UsageLimit)],
+        )];
+        let got = with_kept(&flow, &work, |kept| {
+            stretches(kept, &everything, &stops, &limit, Vec::new(), Time(9000))
+        });
+        let mut waits: Vec<Stretch> = got.into_iter().filter(|s| s.went != Went::Model).collect();
+        waits.sort_by_key(|s| s.from);
+        let mut joined: Vec<Stretch> = Vec::new();
+        for s in waits {
+            match joined.last_mut() {
+                Some(last) if last.until == s.from && last.went == s.went => last.until = s.until,
+                _ => joined.push(s),
+            }
+        }
+        assert_eq!(
+            joined,
+            [
+                stretch(1000, 3000, Went::Owner),
+                stretch(3000, 3500, Went::Slot),
+                stretch(3500, 5500, Went::HostLimit),
+                stretch(5500, 6000, Went::Slot),
+            ]
+        );
+    }
+
     // What waited for a run of the project's CI: a call of a tool, and a round, that a run was read for, by what asked for
     // it, as the tools' time of each less the engine's wait for the host, and nothing named: a call no run was read for is
     // not one, and a call or round under way is told so. Fails where a call is counted that no run was read for, or the

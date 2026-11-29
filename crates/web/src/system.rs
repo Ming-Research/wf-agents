@@ -2086,6 +2086,70 @@ mod tests {
         assert_eq!((stops, live), (None, false), "a work that kept nothing, on no version");
     }
 
+    // A work's time begins where the owner first let it on (decision the-bar-begins-when-the-work-is-first-let-on), and
+    // the stops are counted from the same stretches: the time the work stood paused before is no stop, and what it waited
+    // for between that and its first round is one. The owner paused the work at once, a request was written at 1000, the
+    // owner let it on at 3000, its first round began at 9000 and failed at 12_000; with nothing in the way, it waited for
+    // a slot from 3000 to 9000. Milliseconds. Fails where the stops begin at the first round, or the pause before the
+    // letting on is counted.
+    #[test]
+    fn a_wait_before_the_first_round_is_a_stop_from_the_time_the_work_was_first_let_on() {
+        use engine::{Event, Gate};
+        let flow = flow();
+        let mut work = Work::default();
+        let free = decide::Room::FREE;
+        let paused = Event::Paused {
+            by: decide::Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+        };
+        engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: decide::Outsider::Person,
+            content: "Greet.".to_string(),
+            matters: true,
+            value: None,
+        };
+        engine::handle_held(&flow, &mut work, Time(1000), wrote, free, Gate::Open).expect("the request is taken");
+        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
+        let effects =
+            engine::handle_held(&flow, &mut work, Time(9000), Event::Look, free, Gate::Open).expect("it is looked at");
+        let run = effects
+            .iter()
+            .find_map(|effect| match effect {
+                engine::Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let failed = Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: decide::run::Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: work::Spent::default(),
+        };
+        engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
+        let held = HeldAll {
+            everything: Vec::new(),
+            stops: Vec::new(),
+            outside: Vec::new(),
+            turns: Vec::new(),
+        };
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let (stops, live) = stops_of(
+            stored.kept(&flow, &on, &work),
+            &held,
+            false,
+            Time(13_000),
+            &mut Default::default(),
+        );
+        assert_eq!(stops, Some(vec![stop(3_000, 9_000, SLOT, false)]));
+        assert!(live);
+    }
+
     // The stops of each cause that ended in the span are counted once, each in full, however many weeks they cross; the
     // time of every stop in the span, one still going on counted to now, is added up; a work whose waits are not
     // known is counted in `uncounted`, never as one that did not wait. The stops: the owner 0..10 s, 30..60 s and
