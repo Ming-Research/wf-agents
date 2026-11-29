@@ -1,19 +1,20 @@
-//! `GET /api/v1/flow/given`: what an agent is sent as the engine enters each agent's cell of the definition shown, part
+//! `GET /api/v1/flows/{name}/given`: what an agent is sent as the engine enters each agent's cell of the definition shown, part
 //! by part, read from the definition and from what the engine says to every agent beside the flows.
 
 use std::path::Path;
 
 use serde_json::json;
-use web::Flows;
 use web::given::Alike;
+use web::{Flows, Offered};
 
-use crate::{Shared, get_json, has, serve, tiny};
+use crate::{SHOWN, Shared, get_json, has, serve, tiny};
 
 /// The interface over the small flow, with what every agent is sent read from the repository's own files beside its
 /// flows.
 fn beside_the_repository_s_flows() -> axum::Router {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    web::router(Flows {
+    web::router(Flows(vec![Offered {
+        name: SHOWN.to_string(),
         shown: Shared::new(Ok(tiny())).read(),
         has: Box::new(has),
         alike: Alike {
@@ -22,18 +23,21 @@ fn beside_the_repository_s_flows() -> axum::Router {
             project: None,
         },
         installed: None,
-    })
+    }]))
 }
 
 #[tokio::test]
 async fn where_the_page_was_not_told_where_the_flows_are_nothing_is_read() {
     let router = serve(&Shared::new(Ok(tiny())));
-    assert_eq!(get_json(&router, "/api/v1/flow/given").await["state"], json!("unread"));
+    assert_eq!(
+        get_json(&router, "/api/v1/flows/shown/given").await["state"],
+        json!("unread")
+    );
 }
 
 #[tokio::test]
 async fn each_agent_s_cell_is_given_its_parts_in_the_order_sent_and_each_act_what_it_writes() {
-    let given = get_json(&beside_the_repository_s_flows(), "/api/v1/flow/given").await;
+    let given = get_json(&beside_the_repository_s_flows(), "/api/v1/flows/shown/given").await;
     assert_eq!(given["state"], json!("compiled"), "{given}");
     let cells = given["cells"].as_object().expect("the cells");
     assert_eq!(cells.keys().collect::<Vec<_>>(), ["plan", "review"]);
@@ -111,7 +115,7 @@ fn strings(list: &serde_json::Value) -> Vec<String> {
 
 #[tokio::test]
 async fn the_page_served_alone_reads_what_an_agent_is_sent_from_beside_the_flow_it_shows() {
-    let given = get_json(&the_engineer_s_flow(), "/api/v1/flow/given").await;
+    let given = get_json(&the_engineer_s_flow(), "/api/v1/flows/engineer/given").await;
     assert_eq!(given["state"], json!("compiled"), "{given}");
 }
 
@@ -141,7 +145,7 @@ async fn a_name_a_text_sent_gives_between_backticks_that_nothing_defines_is_said
     let text = std::fs::read_to_string(&rules).unwrap();
     std::fs::write(&rules, format!("{text}\nMind `no_such_thing`.\n")).unwrap();
     let router = web::router(Flows::dirs(dir.path().join("engineer"), Box::new(the_engine_s)));
-    let given = get_json(&router, "/api/v1/flow/given").await;
+    let given = get_json(&router, "/api/v1/flows/engineer/given").await;
     let unknown = given["unknown"].as_array().expect("the unknown names");
     let said = (unknown.iter())
         .find(|u| u["name"] == json!("no_such_thing"))
@@ -178,9 +182,9 @@ async fn where_no_declaration_was_read_the_page_checks_no_project_setting_and_sa
     std::fs::write(&rules, format!("{text}\nMind `project.no_such_setting`.\n")).unwrap();
     let given_with = |project: Option<&Path>| {
         let mut flows = Flows::dirs(dir.path().join("engineer"), Box::new(the_engine_s));
-        flows.alike.project = project.map(Path::to_path_buf);
+        flows.0[0].alike.project = project.map(Path::to_path_buf);
         let router = web::router(flows);
-        async move { get_json(&router, "/api/v1/flow/given").await }
+        async move { get_json(&router, "/api/v1/flows/engineer/given").await }
     };
     let named = |given: &serde_json::Value| -> Vec<String> {
         let unknown = given["unknown"].as_array().expect("the unknown names");
@@ -233,7 +237,7 @@ async fn a_name_counts_as_defined_only_where_a_tool_s_file_lists_it_in_defines()
         .expect("the file lists what it defines");
     let given_of = |dir: &Path| {
         let router = web::router(Flows::dirs(dir.join("engineer"), Box::new(the_engine_s)));
-        async move { get_json(&router, "/api/v1/flow/given").await }
+        async move { get_json(&router, "/api/v1/flows/engineer/given").await }
     };
     let listed = |given: &serde_json::Value, name: &str| {
         (given["unknown"].as_array().expect("the unknown names").iter())
@@ -270,8 +274,8 @@ async fn a_name_counts_as_defined_only_where_a_tool_s_file_lists_it_in_defines()
 #[tokio::test]
 async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_files_beside_the_flows_say() {
     let router = the_engineer_s_flow();
-    let given = get_json(&router, "/api/v1/flow/given").await;
-    let definition = get_json(&router, "/api/v1/flow").await;
+    let given = get_json(&router, "/api/v1/flows/engineer/given").await;
+    let definition = get_json(&router, "/api/v1/flows/engineer").await;
     assert_eq!(definition["state"], json!("compiled"), "{definition}");
     let flow = &definition["flow"];
     let agents: Vec<&serde_json::Value> = (flow["cells"].as_array().unwrap().iter())
@@ -386,7 +390,7 @@ async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_
 
 #[tokio::test]
 async fn the_form_each_cell_is_shown_is_the_one_the_engine_gives_the_program_for_its_line() {
-    let given = get_json(&beside_the_repository_s_flows(), "/api/v1/flow/given").await;
+    let given = get_json(&beside_the_repository_s_flows(), "/api/v1/flows/shown/given").await;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
     let compiled = flow::compile(&tiny(), &has(&tiny())).expect("the small flow compiles");

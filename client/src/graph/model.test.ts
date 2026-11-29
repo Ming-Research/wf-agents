@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Cell, Flow } from '../api';
 import { canRun } from '../matrix';
 import { cell, flowOf, test, tested } from '../testing';
-// The engineer flow as `/api/v1/flow` gives it for `flow/engineer` (`wf-agents flow page flow/engineer`), a copy, so
+// The engineer flow as `/api/v1/flows/engineer` gives it for `flow/engineer` (`wf-agents flow page flow/engineer`), a copy, so
 // that what the chart draws of it is known; read again from the flow page to bring it up to date.
 import engineerDefinition from './engineer-flow.json';
 import {
