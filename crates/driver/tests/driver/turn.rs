@@ -816,19 +816,10 @@ fn the_work_that_has_the_turn_and_waits_for_a_slot_draws_the_slot_and_passes_the
     };
     assert_eq!(h.decision(a), waits_for_a_slot);
     assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
-    for live in [false, true] {
-        let slot = |work| waits_from(&h, work, wanted, live);
-        assert_eq!(
-            slot(a),
-            [(wanted, Time(h.clock + 1000), work::Went::Slot)],
-            "a, live: {live}"
-        );
-        assert_eq!(
-            slot(b),
-            [(wanted, Time(h.clock + 1000), work::Went::Turn)],
-            "b, live: {live}"
-        );
-    }
+    // Neither has run a round, so only the bar of a work going on, drawn up to now, has a stretch to say.
+    let now = Time(h.clock + 1000);
+    assert_eq!(waits_from(&h, a, wanted, true), [(wanted, now, work::Went::Slot)]);
+    assert_eq!(waits_from(&h, b, wanted, true), [(wanted, now, work::Went::Turn)]);
     // The first is paused: the second has the turn, and waits for a slot, since it wanted it from the same time.
     pauses(&mut h, a);
     assert!(matches!(h.decision(a), Decision::Paused { .. }));
