@@ -143,12 +143,12 @@ pub(crate) async fn update(
     let files = declared_files(&locking.entries);
     let checkout = {
         let _held = locking.repository.lock().await;
-        git::check_out(request.project, place, &head).await?
+        git::check_out(request.project, place, git::checking(place), &head).await?
     };
     let ran = make(locking, request, &checkout, &dir, &files, stop).await;
     let taken = {
         let _held = locking.repository.lock().await;
-        git::take_away_check(request.project, place).await
+        git::take_away_check(request.project, &checkout).await
     };
     let made = ran?;
     taken.map_err(|why| {
@@ -893,7 +893,9 @@ mod tests {
             asking: Asking::Call(CallId(1)),
         };
         let files = declared_files(&commands.entries);
-        let checkout = git::check_out(&repo.project, &place, &before).await.unwrap();
+        let checkout = git::check_out(&repo.project, &place, git::checking(&place), &before)
+            .await
+            .unwrap();
         let prepared = prepare(&commands, &update, &checkout, &files, &mut Stop::never())
             .await
             .unwrap();
@@ -920,7 +922,9 @@ mod tests {
             may_change: true,
             asking: Asking::Call(CallId(1)),
         };
-        let checkout = git::check_out(&again.project, &place, &before).await.unwrap();
+        let checkout = git::check_out(&again.project, &place, git::checking(&place), &before)
+            .await
+            .unwrap();
         let Prepared::Commit(commit) = prepare(&commands, &update, &checkout, &files, &mut Stop::never())
             .await
             .unwrap()
