@@ -1220,7 +1220,7 @@ describe('what is new to the owner, in the window', () => {
     'research_words/3': 'Second reply.',
     'research_words/4': 'Third reply.',
     'request/1': 'What the owner asked for.',
-    'solution/1': 'How it is done.',
+    'solution/1': 'Intro stays.\n\nHow it is done.\n\nEnd stays.',
     'solution/2': BEFORE,
     'solution/3': NOW,
     'solution/4': 'Nothing here is as it was.\n\n| c |\n| - |\n| z |',
@@ -1353,7 +1353,9 @@ describe('what is new to the owner, in the window', () => {
     expect(unlit('.cw-md > p:not(.cw-md-edit)')).toEqual(['Intro stays.', 'End stays.']);
     expect(unlit('.cw-md li:not(.cw-md-edit)')).toEqual(['one']);
     expect(unlit('.cw-md tr:not(.cw-md-edit)')).toEqual(['ab', 'x1']);
-    // The section the owner has no earlier version of stands whole on the ground, with no block lit by itself.
+    // The section the owner has no earlier version of stands whole on the ground, with no block lit by itself. The first
+    // version of the solution has the paragraphs at each end of the latest, so that a section compared with the first
+    // version, in place of standing whole, would have some blocks lit and not all.
     const whole = await panel([], [{ kind: 'section', block: 'solution', cleared: null }], [], true, [], solution);
     const wholeFold = whole.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
     expect(wholeFold.classList.contains('cw-fold-edits')).toBe(false);
