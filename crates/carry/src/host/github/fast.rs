@@ -1705,7 +1705,7 @@ fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd]) -> String {
 }
 
 /// Whether a job did not pass: one that did not run, its condition false, passed nothing and failed nothing.
-pub(super) fn red_job(job: &Check) -> bool {
+fn red_job(job: &Check) -> bool {
     !matches!(job.outcome, Outcome::Passed | Outcome::Skipped)
 }
 
