@@ -74,7 +74,8 @@ line = "of its line"
 # `budget`; or some of whose spend since then is not known, `unpriced`; each a sentence, said beside its work. Filled in
 # a run: `{value}` its spend in dollars or its time in minutes, `{line}` the line, `{works}` how many works gave it,
 # `{since}` the words below of since when, `{budget}` the budget in dollars, `{more}` what letting the work on allows it
-# beyond that, in dollars; `between` between two reasons it waits for, or a reason and why its round failed.
+# beyond that, in dollars. Two reasons, or a reason and why its round failed, are joined by `between` of the words
+# beside the flows (`[paused]` of `waits.toml`).
 [work]
 spent = "It has spent ${value} since {since}, past the limit of ${line} that {works} other works of its flow give."
 time = "It has taken {value} minutes in its rounds since {since}, past the limit of {line} that {works} other works of its flow give."
@@ -82,7 +83,6 @@ budget = "It has spent ${value}, over its budget of ${budget}. If you let it go 
 unpriced = "What some of its calls cost is not known: the program did not report it, and no earlier report prices their model."
 started = "it started"
 let_on = "it was last resumed"
-between = " "
 # That the round failed too, where the work is paused for its spending as well, in front of its cause, `{why}`.
 failed = "The round failed too. The cause: {why}"
 
