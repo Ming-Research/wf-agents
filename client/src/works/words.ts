@@ -521,22 +521,20 @@ export const WINDOW_SECTIONS = { talk: 'Architect', agents: 'Agents' } as const;
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 /// The box the owner writes a message in, in either of those sections: what it says while empty, its button, and the
-/// keys that press the button from the box, named as the keyboard names them, with what they do.
+/// keys that press the button from the box, by the signs a Mac's keys carry, with what they do.
 export const MESSAGE_BOX = {
   empty: 'Write a message',
   send: 'Send',
-  key: MAC ? '⌘ Enter' : 'Ctrl + Enter',
+  key: MAC ? '⌘↩' : 'Ctrl ↩',
   keyDoes: 'send the message typed in a box of the item window',
 } as const;
 
-/// What the item's talk with the architect says: while it is read, where it could not be, what its box is for and
-/// whom what is typed goes to, and on pointing at the mark of the owner's own message, whether the architect has
-/// answered it.
+/// What the item's talk with the architect says: while it is read, where it could not be, what its box is for, and on
+/// pointing at the mark of the owner's own message, whether the architect has answered it.
 export const TALK_WORDS = {
   reading: 'Reading the talk',
   unread: (why: string): string => `The page could not read the talk: ${why}`,
   box: 'What to say to the architect',
-  goes: 'Goes to the architect',
   answered: 'The architect has answered it',
   waiting: 'The architect has not answered it yet',
 } as const;
