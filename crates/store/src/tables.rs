@@ -806,6 +806,14 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    // Every entry has a time, as readers of the work take it: where one has none, it would be read as when nothing
+    // happened or as now.
+    if let Some(at) = out.untimed() {
+        return Err(Fault::Value {
+            table: "moments",
+            message: format!("the entry at place {} of {work} has no moment that covers it", at.0),
+        });
+    }
     Ok(out)
 }
 
@@ -1560,7 +1568,7 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
              LEFT JOIN contents c ON c.work = w.work AND c.block = w.block AND c.version = f.at \
              WHERE w.work = ?1 AND w.empty = 0",
         )?;
-        let unread = query
+        let versions = query
             .query_map([work], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -1568,18 +1576,23 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
                     row.get::<_, Option<String>>(2)?,
                 ))
             })?
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|(block, at, _)| blocks.contains(block) && spoken.get(block).is_some_and(|spoken| at > spoken))
-            .filter(|(block, at, content)| {
-                let template = templates.get(&(work, block.clone())).map(String::as_str);
-                content
-                    .as_deref()
-                    .is_some_and(|content| !answer_of(template, content).trim().is_empty())
-                    && !read.contains(&(block.clone(), *at))
-            })
-            .map(|(_, at, _)| at)
-            .min();
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut unread: Option<i64> = None;
+        for (block, at, content) in versions {
+            if !blocks.contains(&block) || !spoken.get(&block).is_some_and(|spoken| at > *spoken) {
+                continue;
+            }
+            let Some(content) = content else {
+                return Err(Fault::Database(format!(
+                    "migration 41: the content of the version of {block} written at {at} of {} is missing",
+                    WorkNumber(work.unsigned_abs())
+                )));
+            };
+            let template = templates.get(&(work, block.clone())).map(String::as_str);
+            if !answer_of(template, &content).trim().is_empty() && !read.contains(&(block.clone(), at)) {
+                unread = Some(unread.map_or(at, |earliest| earliest.min(at)));
+            }
+        }
         drop(query);
         let Some(earliest) = unread else {
             continue;

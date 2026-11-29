@@ -472,9 +472,6 @@ impl S {
     /// The round under way ends: it hands in what its cell writes, or asks for a tool where `asks`, having ended with
     /// this context.
     fn ends(&mut self, context: u64, came: Came) {
-        let (run, _) = self.round();
-        // The round's one try began on the model, under the account, as its carrier says.
-        self.began();
         let spent = Spent {
             uncached_tokens: 10,
             context_tokens: Some(context),
@@ -482,6 +479,14 @@ impl S {
             compactions: self.compactions,
             ..Spent::NOTHING
         };
+        self.ends_having(came, spent);
+    }
+
+    /// The round under way ends as `ends` says, having spent this.
+    fn ends_having(&mut self, came: Came, spent: Spent) {
+        let (run, _) = self.round();
+        // The round's one try began on the model, under the account, as its carrier says.
+        self.began();
         self.on(Event::Returned { run, came, spent });
     }
 
@@ -1459,6 +1464,22 @@ fn a_line_that_waits_has_its_session_pinged_before_the_cache_lets_it_go_as_often
     assert!(kept_warm(&s).is_empty(), "no more pings in this wait");
 }
 
+// A round whose program left no readable report of what it took may have called the model, so its session is kept warm
+// as one that called it; read as a round that never called the model, the session would lose its cache unpinged with
+// nobody told. Fails where a cost that is not known counts as no call.
+#[test]
+fn a_session_whose_last_round_has_a_cost_not_known_is_kept_warm_as_one_that_called_the_model() {
+    let mut s = S::warmed(warm("opus"));
+    s.hands_in(100, true);
+    let ask = Ask::Tool {
+        name: "read".to_string(),
+        input: "request".to_string(),
+    };
+    s.ends_having(Came::asks(vec![ask]), Spent::not_known());
+    let last = s.clock;
+    assert_eq!(woken(&s), last + 3_300_000, "55 minutes after the session's last call");
+}
+
 // How many pings a wait is worth is worked out from what the work's own calls on the session's model cost, as the
 // program reported it, and from no name of a model: where the build's round and the first ping report a token read
 // at a fortieth of an hour's write, the session is pinged past the two pings a wait is worth where nothing reports a
@@ -2114,6 +2135,37 @@ fn no_session_of_a_work_the_engine_paused_for_spending_more_than_it_may_is_pinge
     s.on(Event::Resumed);
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
+}
+
+// A work paused by the engine that has a round whose cost is not known may have spent past its budget, so none of its
+// sessions is pinged, as for one known to have; the part of its spend that is known is well under the bar. Fails where
+// a cost that is not known counts as what is known of it.
+#[test]
+fn no_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_cost_not_known() {
+    let budget = Some(BUDGET);
+    let mut s = S::warmed(warm_within("opus", budget));
+    s.usd = 300_000;
+    s.hands_in(100, true);
+    let ask = Ask::Tool {
+        name: "read".to_string(),
+        input: "request".to_string(),
+    };
+    s.ends_having(Came::asks(vec![ask]), Spent::not_known());
+    let at = kept_warm_on(&s, &warm_within("opus", budget))
+        .first()
+        .expect("a session kept warm")
+        .at
+        .0;
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("a round of it failed".to_string()),
+        waits_for: Vec::new(),
+    });
+    let todos = s.driver.tick(Time(at), None, None).unwrap();
+    assert!(
+        pings(&s, &todos).is_empty(),
+        "a ping of a work that may have spent past its budget"
+    );
 }
 
 #[test]

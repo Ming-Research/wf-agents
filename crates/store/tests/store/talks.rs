@@ -276,6 +276,26 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
     }
 }
 
+// A talk whose item the store does not hold cannot be listed by a title and a project, and is a fault naming the item,
+// not a talk left out of the list. The rows are made to disagree by hand, since the engine never writes them so. Fails
+// where the listing skips the talk.
+#[test]
+fn a_talk_of_an_item_the_store_does_not_hold_is_a_fault_in_the_listing_and_not_left_out() {
+    let mut t = Talking::new();
+    t.said(1, Who::Owner, 0, "First item.", 10);
+    assert_eq!(t.talks.listed().expect("listed").len(), 1);
+    let file = Connection::open(t._db.path.as_path()).expect("the database opens");
+    file.execute_batch("DELETE FROM items")
+        .expect("the items are removed by hand");
+    match t.talks.listed() {
+        Err(Fault::Value { table, message }) => {
+            assert_eq!(table, "item_talk");
+            assert_eq!(message, "the talk of item 1 is of an item the store does not hold");
+        }
+        other => panic!("not a fault of a value: {other:?}"),
+    }
+}
+
 // Reference: the table of the follows in db/schema.sql, which keeps `talked` as a cause, and decision
 // an-item-is-followed-until-the-owner-says-not: the follow the owner's word makes is kept with that cause and its
 // baseline, and loads back as it was. Fails where the store refuses the cause, or reads it back as another.

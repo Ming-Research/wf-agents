@@ -626,3 +626,32 @@ fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
     );
     assert_eq!(d.work.records.clears.len(), 1);
 }
+
+// An entry no moment covers has no time, which readers of the work take as the start of 1970 or as now, so the store
+// refuses to give such a work and says the place. The rows are made to disagree by hand, since the engine never writes
+// them so. Fails where the work loads with its entries and no moments.
+#[test]
+fn a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_given() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let s = d.saving.as_ref().expect("saved after each event");
+    let (work, db) = (s.work, &s.db);
+    assert!(
+        db.open().load(work).is_ok(),
+        "the work loads while its moments are held"
+    );
+    let file = Connection::open(db.path.as_path()).expect("the database opens");
+    file.execute_batch("DELETE FROM moments")
+        .expect("the moments are removed by hand");
+    match db.open().load(work) {
+        Err(store::Fault::Value { table, message }) => {
+            assert_eq!(table, "moments");
+            assert!(
+                message.starts_with("the entry at place ")
+                    && message.ends_with(&format!("of {work} has no moment that covers it")),
+                "{message}"
+            );
+        }
+        other => panic!("not a fault of a value: {other:?}"),
+    }
+}

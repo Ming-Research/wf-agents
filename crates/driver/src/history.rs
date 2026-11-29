@@ -299,8 +299,15 @@ impl Lines {
     }
 }
 
+/// Whether any call of the work, a round, a keep-warm ping or a fork, has a cost that is not known: what [`totals`]
+/// gives of the work is then no more than what is known of it.
+pub fn has_unpriced(work: &Work) -> bool {
+    work.spent.values().any(|s| s.unpriced) || (work.spent_beside_rounds().iter()).any(|call| call.spent.unpriced)
+}
+
 /// What a work has spent in all, in millionths of a dollar, its keep-warm pings and its forks with its rounds, and how long its rounds
-/// have taken in all, in milliseconds, as its records say.
+/// have taken in all, in milliseconds, as its records say. A call whose cost is not known counts as what is known of
+/// it ([`has_unpriced`]).
 pub fn totals(work: &Work) -> (f64, f64) {
     let beside: u64 = (work.spent_beside_rounds().iter())
         .map(|call| call.spent.usd_micros)
@@ -493,6 +500,18 @@ mod tests {
             output_tokens: 0,
         });
         assert_eq!(totals(&work).0, 1_320_000.0, "a fork counts in what the work spent");
+        assert!(!has_unpriced(&work), "every cost is known");
+        work.spent.insert((decide::RunId(1), 2), work::Spent::not_known());
+        assert!(has_unpriced(&work), "a round whose cost is not known");
+        work.spent.remove(&(decide::RunId(1), 2));
+        work.pinged.push(work::Pinged {
+            at: decide::Seq(7),
+            line: "engineer".to_string(),
+            session: 0,
+            spent: work::Spent::not_known(),
+            failed: None,
+        });
+        assert!(has_unpriced(&work), "a ping whose cost is not known");
     }
 
     #[test]

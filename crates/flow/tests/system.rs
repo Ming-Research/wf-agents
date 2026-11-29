@@ -204,6 +204,48 @@ fn how_you_return_holds_each_fields_and_each_flow_tools_words() {
     }
 }
 
+// A text the session names that the files read do not hold is a fault of what was given, said with its name, and is no
+// empty part of the prompt. The files are made to disagree by hand, since reading them gives each text the session names.
+// Fails where the missing text is taken as an empty one.
+#[test]
+fn a_text_the_session_names_that_was_not_read_is_a_fault_and_not_an_empty_part() {
+    let (flow, mut agents) = (engineer(), beside());
+    let declared = declaration(&agents);
+    let cell = cells(&flow, "engineer")[0];
+    assert!(system::parts(&agents, Some(&declared), &flow, cell, project).is_ok());
+    agents.words.clear();
+    let wrong = system::parts(&agents, Some(&declared), &flow, cell, project).unwrap_err();
+    assert!(
+        wrong
+            .iter()
+            .any(|said| said.ends_with(": the text the session names is not among those read")),
+        "{wrong:?}"
+    );
+}
+
+// A field the form names that no file defines is a fault of what was given, said with the list that names it, and is no
+// field left out of what a cell is told of how it returns. Fails where the field is left out unsaid.
+#[test]
+fn a_field_the_form_names_that_no_file_defines_is_a_fault_and_not_left_out_of_how_you_return() {
+    let (flow, mut agents) = (engineer(), beside());
+    let name = agents
+        .returns
+        .form
+        .outcome
+        .first()
+        .expect("the form names a field")
+        .clone();
+    assert!(system::how_you_return(&agents, &flow).is_ok());
+    agents.fields.remove(&name);
+    let wrong = system::how_you_return(&agents, &flow).unwrap_err();
+    assert!(
+        wrong
+            .iter()
+            .any(|said| said.contains(&format!("names `{name}`, which agents/return/fields/ does not define"))),
+        "{wrong:?}"
+    );
+}
+
 // Every setting the texts of every line name has a value where the installation gives each it names one: the prompt is
 // made; with one given none, it is not, and the setting is said with the file that holds the words that name it, a
 // tool's own file for the words of a tool.

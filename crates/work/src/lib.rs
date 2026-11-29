@@ -96,8 +96,19 @@ impl Work {
     /// The next place in the order of what happened to the work: one after the latest entry of its records. Whoever
     /// adds an entry to the records asks for it, and gives the entry this place.
     pub fn tick(&self) -> Seq {
+        Seq(self.places().map(|at| at.0).max().unwrap_or(0) + 1)
+    }
+
+    /// The place of the earliest entry of the work that no moment covers, so that [`Work::time_of`] has no time for it:
+    /// none where every entry has a time, as every work the engine writes does.
+    pub fn untimed(&self) -> Option<Seq> {
+        self.places().min().filter(|at| self.time_of(*at).is_none())
+    }
+
+    /// The place of each entry of the work, kind by kind.
+    fn places(&self) -> impl Iterator<Item = Seq> + '_ {
         let r = &self.records;
-        let places = (r.started.iter().map(|e| e.at))
+        (r.started.iter().map(|e| e.at))
             .chain(r.rounds.iter().map(|e| e.at))
             .chain(r.returned.iter().map(|e| e.at))
             .chain(r.called.iter().map(|e| e.at))
@@ -131,12 +142,12 @@ impl Work {
             .chain(self.pulls.iter().map(|p| p.at))
             .chain(self.flows.iter().map(|f| f.at))
             .chain(self.kept_time.iter().map(|k| k.at))
-            .chain(self.talked.iter().map(|t| t.at));
-        Seq(places.map(|at| at.0).max().unwrap_or(0) + 1)
+            .chain(self.talked.iter().map(|t| t.at))
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
-    /// last entry gives the time of the last thing that happened, and a place before the first gives none.
+    /// last entry gives the time of the last thing that happened, and a place before the first gives none. Every entry
+    /// of a work the store gives has a time: the store refuses one that does not ([`Work::untimed`]).
     pub fn time_of(&self, place: Seq) -> Option<Time> {
         // The moments are in the order of their places: the latest at or before this place is found by halving.
         let after = self.moments.partition_point(|m| m.from <= place);

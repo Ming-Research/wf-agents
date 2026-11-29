@@ -942,12 +942,13 @@ struct At<'a> {
 }
 
 impl At<'_> {
-    /// When the entry at this place was added: now, for one added for what is being taken.
-    fn time_of(self, work: &Work, place: Seq) -> Time {
+    /// When the entry at this place was added: now, for one added for what is being taken; none where the records hold
+    /// no time of it.
+    fn time_of(self, work: &Work, place: Seq) -> Option<Time> {
         if place >= self.from {
-            return self.now;
+            return Some(self.now);
         }
-        work.time_of(place).unwrap_or(self.now)
+        work.time_of(place)
     }
 
     /// Whether the rounds of the cell are held ([`Hold::holds`]).
@@ -1097,7 +1098,13 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
                     what: "the end of the round that failed",
                 });
             };
-            let until = Time((at.time_of(work, ended_at).0.saturating_add(ms)).max(not_before.unwrap_or(0)));
+            let Some(ended) = at.time_of(work, ended_at) else {
+                return Err(Refused::RunLacks {
+                    run,
+                    what: "the time of the end of the round that failed",
+                });
+            };
+            let until = Time((ended.0.saturating_add(ms)).max(not_before.unwrap_or(0)));
             call(work, run, None, Call::Wait { until, failed }, effects);
             return Ok(true);
         }

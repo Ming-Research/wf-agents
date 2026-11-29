@@ -2062,6 +2062,7 @@ impl Driver {
         // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
         let others: Vec<(f64, f64)> = (self.works.iter())
             .filter(|(number, other)| **number != work && other.head.flow == held.head.flow)
+            .filter(|(_, other)| !history::has_unpriced(&other.work))
             .map(|(_, other)| history::totals(&other.work))
             .filter(|(spent, _)| *spent > 0.0)
             .collect();

@@ -2550,7 +2550,7 @@ impl Summary {
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let beside = spent_beside_rounds(work, &|_| true)?;
-        let news = driver::unread::of_work(&kept);
+        let news = driver::unread::of_work(&kept).map_err(Broken)?;
         Ok(Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,
@@ -3388,7 +3388,7 @@ impl WorkPage {
         let view = viewed_at(driver, number, &every.at_once)?;
         let work = kept.work;
         let records = &work.records;
-        let replies = driver::unread::replies_of(&kept);
+        let replies = driver::unread::replies_of(&kept).map_err(Broken)?;
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
             let versions = (versions.iter())

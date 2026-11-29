@@ -704,7 +704,7 @@ fn lacking(make: impl Fn(&Connection, i64, i64) -> String) {
         other => panic!("opened or failed otherwise: {:?}", other.map(|_| ())),
     }
     assert_eq!(dump(&old.path), before, "the file was changed");
-    let copies = before_migration::copies(&before_migration::dir(&old.path));
+    let copies = before_migration::copies(&before_migration::dir(&old.path)).expect("the copies are listed");
     assert_eq!(copies.len(), 1);
     assert_eq!(dump(&copies[0]), before, "the copy is not the file as it was");
 }
@@ -1047,7 +1047,7 @@ fn a_migration_that_fails_leaves_the_file_as_it_was() {
     assert!(matches!(Store::open(&db.path), Err(Fault::Database(_))));
     assert_eq!(dump(&db.path), before);
     // The copy taken before it holds the file as it was too.
-    let copies = before_migration::copies(&before_migration::dir(&db.path));
+    let copies = before_migration::copies(&before_migration::dir(&db.path)).expect("the copies are listed");
     assert_eq!(copies.len(), 1);
     assert_eq!(dump(&copies[0]), before);
 }
@@ -1075,17 +1075,21 @@ fn a_file_of_an_earlier_version_is_copied_whole_before_it_is_migrated() {
     made_with_the_first_version(&db.path);
     let before = dump(&db.path);
     let dir = before_migration::dir(&db.path);
-    assert!(before_migration::copies(&dir).is_empty());
+    assert!(
+        before_migration::copies(&dir)
+            .expect("the copies are listed")
+            .is_empty()
+    );
     db.open();
     assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
     // The copy is the file as it stood, at the version it had, and its name says that version.
-    let copies = before_migration::copies(&dir);
+    let copies = before_migration::copies(&dir).expect("the copies are listed");
     assert_eq!(names(&copies), ["before-migration-000001-v1.sqlite"]);
     assert_eq!(dump(&copies[0]), before);
     assert_eq!(versions(&copies[0]), [1]);
     // Opened again, at this version, it is not copied again.
     db.open();
-    assert_eq!(before_migration::copies(&dir).len(), 1);
+    assert_eq!(before_migration::copies(&dir).expect("the copies are listed").len(), 1);
 }
 
 #[test]
@@ -1103,7 +1107,7 @@ fn the_newest_copies_taken_before_a_migration_are_kept_and_no_other_file_is_remo
     std::fs::write(&daily, b"").expect("a daily copy is put there");
     db.open();
     // The new copy is numbered after the last, and the oldest go until the newest are left.
-    let kept = names(&before_migration::copies(&dir));
+    let kept = names(&before_migration::copies(&dir).expect("the copies are listed"));
     let oldest = earlier + 2 - before_migration::KEEP as u64;
     let expected: Vec<String> = (oldest..=earlier + 1)
         .map(|n| format!("before-migration-{n:06}-v1.sqlite"))
@@ -1111,4 +1115,23 @@ fn the_newest_copies_taken_before_a_migration_are_kept_and_no_other_file_is_remo
     assert_eq!(kept.len(), before_migration::KEEP);
     assert_eq!(kept, expected);
     assert!(daily.exists());
+}
+
+// The copies taken before a migration are numbered and pruned from the list of the directory, which a directory that
+// cannot be listed gives wrongly as none: it is a fault naming the directory, and a path that is no directory is one.
+// Fails where such a directory is taken as holding no copy.
+#[test]
+fn a_directory_of_copies_that_cannot_be_listed_is_a_fault_naming_it_and_not_a_directory_of_none() {
+    let db = Db::new();
+    let not_a_directory = db.path.with_file_name("a-file-where-the-copies-should-be");
+    std::fs::write(&not_a_directory, b"").expect("a file is put there");
+    match before_migration::copies(&not_a_directory) {
+        Err(store::Fault::Database(why)) => assert!(
+            why.starts_with("the copy before the migration, ") && why.contains("a-file-where-the-copies-should-be"),
+            "{why}"
+        ),
+        other => panic!("not a fault of the database: {other:?}"),
+    }
+    let missing = db.path.with_file_name("no-such-directory");
+    assert_eq!(before_migration::copies(&missing), Ok(Vec::new()));
 }
