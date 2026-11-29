@@ -187,9 +187,15 @@ fn standing(work: &Work, words: &AskProtected) -> Option<Standing> {
     };
     let records = &work.records;
     let mut let_merge = BTreeSet::new();
-    for answer in (records.answers.iter()).filter(|a| a.question == words.name && a.option == words.merges) {
-        let version = (records.questions.iter()).find(|q| q.engine && q.name == words.name && q.at == answer.version);
-        if let Some(Question::Asked { about: Some(about), .. }) = version.and_then(|q| work.question(q)) {
+    for version in (records.questions.iter()).filter(|q| q.engine && q.name == words.name) {
+        // The owner's last answer to a version is the one that stands: a yes that a later answer takes back lets
+        // nothing merge.
+        let last = (records.answers.iter())
+            .filter(|a| a.question == words.name && a.version == version.at)
+            .max_by_key(|a| a.at);
+        if last.is_some_and(|a| a.option == words.merges)
+            && let Some(Question::Asked { about: Some(about), .. }) = work.question(version)
+        {
             let_merge.extend(about.lines().map(str::to_string));
         }
     }
