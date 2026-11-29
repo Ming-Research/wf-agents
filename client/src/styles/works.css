@@ -365,7 +365,7 @@
   pointer-events: none;
 }
 
-/* The cells' heads and the flow's lines under them, the matrix's own rows, stay at the top together while the runs
+/* The cells' heads and the flow's lines under them, under the title of the lines, the matrix's own rows, stay at the top together while the runs
    scroll under them; a line's name stays at the left as the heads' corner does. */
 .history thead {
   position: sticky;
@@ -373,7 +373,8 @@
   z-index: 2;
 }
 
-.history thead .line-row > th {
+.history thead .line-row > th,
+.history thead .band-title > th {
   top: auto;
 }
 
