@@ -237,7 +237,7 @@ export function limitWords(limit: Limit): string {
 }
 
 /// What kept the host from carrying a call out for now, as a clause.
-const obstacleWords = (obstacle: Obstacle): string =>
+export const obstacleWords = (obstacle: Obstacle): string =>
   ({
     limit: "GitHub's limit on its requests",
     fault: 'GitHub failed',

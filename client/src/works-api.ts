@@ -323,11 +323,14 @@ export interface Summary {
   last: number | null;
   /// When its first round began; none before it has one. Absent from an engine that does not give it yet.
   from?: number | null;
-  /// Where its time went, from its first round's begin to the end of its last round or tool's call, cut into equal
-  /// cells, one character each: `m` an agent's rounds, `t` an engine cell's rounds or the tools' calls; where neither
-  /// ran, what the work waited for: `o` the owner, as the engine's one definition of what waits on the owner says, `p` a
-  /// pause, its own or the owner's pause of everything, `w` the items its item depends on, `.` anything else. Empty with no round; absent from an engine that does
-  /// not give it yet.
+  /// Where its time went, from the owner's first letting it on, or its first round's begin where that was first, to the
+  /// end of its last round or tool's call, cut into equal cells, one character each: `m` an agent's rounds, `t` an
+  /// engine cell's rounds or the tools' calls; where neither ran, what the work waited for: `o` the owner, as the
+  /// engine's one definition of what waits on the owner says, `p` a pause, its own or the owner's pause of everything,
+  /// `w` the items its item depends on, `q` its project's turn to check and merge, `s` a slot, `l` the account's usage
+  /// limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit on its requests, `f` a fault of
+  /// GitHub's, `r` no machine to run the project's CI, `.` anything else. Empty with no round; absent from an engine
+  /// that does not give it yet.
   bar?: string;
   /// How many of its rounds were given back what the round before handed in; absent from an engine that does not give
   /// it yet.
