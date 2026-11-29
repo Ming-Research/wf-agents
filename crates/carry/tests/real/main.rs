@@ -475,6 +475,17 @@ fn compiled(on: On) -> Compiled {
             1,
         );
         source.flow.push_str("\n[blocks.mergeable_found]\n");
+        // The build mends what the look finds: it watches it, as a block with no reader is refused.
+        let build = source.cells.get_mut("build").expect("the flow here has a build");
+        let watches = "watches = [\"request\", \"place\", \"failures\"]";
+        assert!(build.contains(watches), "the build watches what runs it");
+        *build = build.replacen(
+            watches,
+            "watches = [\"request\", \"place\", \"failures\", \"mergeable_found\"]",
+            1,
+        );
+        assert!(build.ends_with('\n'), "the build's file ends with a line");
+        build.push_str("mergeable_found = \"latest\"\n");
         source.cells.insert(
             "look".to_string(),
             "title = \"Look\"\nkind = \"engine\"\nact = \"mergeable\"\nwatches = [\"code\", \"main\"]\noutputs = [\"mergeable_found\"]\n"

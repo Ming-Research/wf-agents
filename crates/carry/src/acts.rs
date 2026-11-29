@@ -2395,16 +2395,17 @@ mod tests {
         }
     }
 
-    /// A repository whose main holds this repository's own design tree as the checkout the tests run in has it, and a
-    /// work started on it that adds an entry of its own to the tree: the size, the nested directories and the rules of
-    /// a real tree, which the small trees of the other tests have none of.
+    /// A repository whose main holds this repository's own design tree, and the research the tree names as its data, as
+    /// the checkout the tests run in has them, and a work started on it that adds an entry of its own to the tree: the
+    /// size, the nested directories and the rules of a real tree, which the small trees of the other tests have none of.
     async fn adding_to_the_design_tree_of_this_repository(repo: &Repo) -> (Place, String) {
         let dir = &repo.project.repo;
-        copy_dir(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design"),
-            &dir.join("design"),
-        );
-        run(dir, &["add", "design"]);
+        // The tree's rules want the files its entries name as their data to be in the repository too.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for part in ["design", "research"] {
+            copy_dir(&root.join(part), &dir.join(part));
+        }
+        run(dir, &["add", "design", "research"]);
         run(dir, &["commit", "-q", "-m", "The design tree"]);
         let main = run(dir, &["rev-parse", "main"]);
         let started = start_with(repo, &Fake::new(&main)).await.unwrap();
