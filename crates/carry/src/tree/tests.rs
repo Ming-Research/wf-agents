@@ -773,6 +773,35 @@ async fn a_file_of_the_tree_that_is_not_text_or_holds_nothing_is_a_fault_at_its_
     );
 }
 
+// A file of the tree that is not text is not a file with no entries: the look at the entries says which file it cannot
+// read, where it would otherwise give the name as one the tree lacks. Well under a second alone, on a repository of three
+// commits; no other test takes the bytes of a file to the look at the entries.
+#[tokio::test]
+async fn a_file_of_the_tree_that_is_not_text_is_named_by_the_look_at_the_entries_and_not_left_out() {
+    let (_repo, place) = started().await;
+    write_bytes(&place.dir, "design/decisions/binary.md", &[0xff, 0xfe, b'A', b'\n']);
+    let commit = write(
+        &place.dir,
+        "design/decisions/fine.md",
+        "# Fine\n\nWhat it covers.\n\n### decision keep-it\nIt holds.\n- rejected: an agent proposed one; the owner \
+         rejected it, because none.\n",
+    );
+    let given = entries(
+        &place.dir,
+        "design/",
+        &kinds_of_this_repository(),
+        Some(commit.as_str()),
+        "decision keep-it",
+        &words(),
+    )
+    .await;
+    let why = given.expect_err("the file is not text");
+    assert!(
+        why.contains("design/decisions/binary.md") && why.contains("not text"),
+        "{why}"
+    );
+}
+
 // A file whose name holds a space, a quotation mark or a letter outside ASCII is read and named as it is, not as git
 // writes such a name where it quotes it, and the faults come in the order of the names, part by part. Well under
 // a second alone, on a repository of four commits; it catches a listing of the files that quotes a name or splits it
