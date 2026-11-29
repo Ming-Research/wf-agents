@@ -86,7 +86,14 @@ impl program::Reader for Read {
             }
             "turn.started" => self.said = None,
             "error" => self.error = value["message"].as_str().map(str::to_string),
-            "item.started" | "item.completed" => self.item(&value["item"], &mut said),
+            "item.started" | "item.completed" => {
+                // A message of the model's the service gave whole answered a call with no error, as the short request
+                // that checks the outside is told, whose start has no hook to say its calls.
+                if value["type"] == "item.completed" && value["item"]["type"] == "agent_message" {
+                    self.answered = true;
+                }
+                self.item(&value["item"], &mut said)
+            }
             "turn.completed" => self.result(None),
             "turn.failed" => {
                 let why = value["error"]["message"].as_str().map(str::to_string);
@@ -605,5 +612,30 @@ mod tests {
             );
         }
         assert_eq!(stops, [Said::Stop(decide::run::Failure::Offline)]);
+    }
+
+    // The short request that checks the outside, as t9 ran the crate's own check start, which has no hooks, is answered
+    // by the model's message: the engine takes a check whose service answered as the outside working, which ends the
+    // agents' wait. One whose key is refused, or with no network, is not answered. Fails where only a hook's line of a
+    // call says the service answered, as no check would then find the outside working. Microseconds.
+    #[test]
+    fn the_check_t9_ran_is_answered_by_its_message_and_one_that_failed_is_not() {
+        let read_all = |record: &str| {
+            let mut read = Read::default();
+            for line in stream(record) {
+                read.line(line.as_bytes());
+            }
+            read
+        };
+        let check = read_all(include_str!("../../../research/codex-trials/results/t9/check.json"));
+        assert!(check.calls().is_empty(), "the check has no hook to say its calls");
+        assert!(check.answered());
+        assert_eq!(check.answer().as_deref(), Some("OK"));
+        for failed in [
+            include_str!("../../../research/codex-trials/results/t6/bad_api_key.json"),
+            include_str!("../../../research/codex-trials/results/t6/no_network.json"),
+        ] {
+            assert!(!read_all(failed).answered());
+        }
     }
 }

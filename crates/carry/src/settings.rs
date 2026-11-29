@@ -477,10 +477,10 @@ impl Program {
                 ));
             }
         } else {
-            let mut unpriced: Vec<&String> = (self.models.values())
+            // Each model once, whichever levels name it.
+            let unpriced: std::collections::BTreeSet<&String> = (self.models.values())
                 .filter(|model| !self.prices.contains_key(*model))
                 .collect();
-            unpriced.dedup();
             for model in unpriced {
                 wrong.push(format!(
                     "{key}.prices: {name} reports no cost, and the model {model:?} has no prices: write its input, \
@@ -1360,7 +1360,7 @@ mod tests {
     fn a_program_that_reports_no_cost_has_each_models_prices_and_one_that_reports_has_none() {
         let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
         let in_use = SAMPLE.replace("program = \"claude\"", "program = \"uncached\"");
-        let models = "models = { 1 = \"claude-haiku-5-5\", 2 = \"claude-sonnet-5-5\", 3 = \"claude-sonnet-5-5\", \
+        let models = "models = { 1 = \"claude-sonnet-5-5\", 2 = \"claude-haiku-5-5\", 3 = \"claude-sonnet-5-5\", \
                       4 = \"claude-opus-5-5\" }\ncompact_at = { 1 = 5, 2 = 5, 3 = 5, 4 = 5 }";
         let priced =
             |prices: &str| format!("{in_use}\n[agents.programs.uncached]\ncommand = \"uncached\"\n{models}\n{prices}");
@@ -1377,7 +1377,7 @@ mod tests {
                 output: Some(15.0)
             }
         );
-        // A model two levels name is said once.
+        // A model two levels name, not next to each other, is said once.
         let refused = Settings::read(&priced(&format!("{haiku}{opus}")), &both).expect_err("refused");
         assert_eq!(
             refused,

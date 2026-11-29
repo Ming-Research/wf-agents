@@ -649,6 +649,43 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
     assert_eq!(kept.spent[&(plan_run, 1)].uncached_tokens, 100, "its call is counted");
 }
 
+// A fork of a session of a program that reports no cost is priced at the settings' prices, as its rounds are: its two
+// calls, each of 100 tokens sent fresh, 1,000 read from the cache and 10 that came back, cost 2 × (100 × 2.5 + 1,000 ×
+// 0.25 + 10 × 15) millionths of a dollar, by hand, none of it not known. And a fork whose stream says it will not end
+// by itself is stopped, and fails for the cause it says, in the words a round's failure has. Fails where a fork's
+// calls are priced from reports such a program never gives, or a fork waits for a program that will not end. A work
+// to its build, and two forks: a few seconds.
+#[tokio::test]
+async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_not_end_is_stopped() {
+    let mut real = priced();
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    let_on_until_finished(&mut real, work, "build").await;
+    let carriers = handing(&real);
+    let build = real.run_of(work, "build");
+    let forked = (carriers
+        .agents
+        .fork(fork_request(&real, work, build, "Why the build?"))
+        .await)
+        .expect("the fork at the session's end runs");
+    assert_eq!(
+        (forked.spent.usd_micros, forked.spent.unpriced),
+        (2 * (250 + 250 + 150), false)
+    );
+    std::fs::write(calls(&real).join("stop"), "").expect("the script is told to say it");
+    let stopped = tokio::time::timeout(
+        Duration::from_secs(20),
+        carriers.agents.fork(fork_request(&real, work, build, "Why again?")),
+    )
+    .await
+    .expect("the fork ends")
+    .expect_err("the fork fails");
+    assert_eq!(
+        stopped.why,
+        "The engine stopped the command line, whose stream said it would not end by itself: {\"stop\":true}"
+    );
+}
+
 /// What the program was given at its start of this number, the first being one.
 struct Given {
     args: Vec<String>,
@@ -715,6 +752,39 @@ fn starts_with(real: &Real, flag: &str) -> Vec<usize> {
     (1..=starts(real))
         .filter(|n| Given::of(real, *n).args.iter().any(|a| a == flag))
         .collect()
+}
+
+/// The carriers as the loop hands them a fork and a ping: the loop's own way to a fork reads the works through the
+/// loop, which a test runs itself.
+fn handing(real: &Real) -> service::Carriers {
+    carry::carriers_keeping(
+        real.settings.clone(),
+        real.programs.clone(),
+        &real.data,
+        beside(),
+        std::slice::from_ref(&real.flow),
+        real.tokens.clone(),
+    )
+    .expect("the carriers are made")
+}
+
+/// A fork of the work's session at the first round of the run, asking the question, as the loop hands it to the
+/// carriers.
+fn fork_request(real: &Real, work: WorkNumber, run: RunId, question: &str) -> service::Fork {
+    let driver = real.service.driver();
+    let kept = driver.work(work).expect("the work");
+    service::Fork {
+        work,
+        outline: Arc::new(kept.on.outline().expect("the version the work is on is kept").clone()),
+        item: kept.item.clone(),
+        kept: Arc::new(kept.work.clone()),
+        run,
+        round: 1,
+        question: question.to_string(),
+        ended: false,
+        accounts: driver.accounts().clone(),
+        limits: driver.limits(),
+    }
 }
 
 /// Lets the work on once its round's cost, not known, has made it wait for the owner, until its run of the cell has
@@ -811,33 +881,8 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
     let kept = real.work(work);
     let said: Vec<&str> = kept.said_sessions.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(said, ["stand-in-1"], "a session gone on in is named by none");
-    // The carriers as the loop hands them a fork and a ping: the loop's own way to a fork reads the works through the
-    // loop, which this test runs itself.
-    let carriers = carry::carriers_keeping(
-        real.settings.clone(),
-        real.programs.clone(),
-        &real.data,
-        beside(),
-        std::slice::from_ref(&real.flow),
-        real.tokens.clone(),
-    )
-    .expect("the carriers are made");
-    let fork_of = |run: RunId, question: &str| {
-        let driver = real.service.driver();
-        let kept = driver.work(work).expect("the work");
-        service::Fork {
-            work,
-            outline: Arc::new(kept.on.outline().expect("the version the work is on is kept").clone()),
-            item: kept.item.clone(),
-            kept: Arc::new(kept.work.clone()),
-            run,
-            round: 1,
-            question: question.to_string(),
-            ended: false,
-            accounts: driver.accounts().clone(),
-            limits: driver.limits(),
-        }
-    };
+    let carriers = handing(&real);
+    let fork_of = |run: RunId, question: &str| fork_request(&real, work, run, question);
     // The plan's round is an earlier one of the session, which the build went on past.
     let earlier = fork_of(real.run_of(work, "plan"), "Why the plan?");
     let refused = carriers.agents.fork(earlier).await.expect_err("refused");

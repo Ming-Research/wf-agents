@@ -578,16 +578,22 @@ impl Inner {
     /// What the tokens of each model cost, as the work's own reports tell them ([`driver::prices::learned_all`]), in
     /// the shape the service of the program of a stream prices them, by the name of the model its program gives it.
     fn learned(&self, flow: &flow::Compiled, work: &Work, program: &dyn Program) -> BTreeMap<String, Prices> {
-        // A program that reports no cost has no reports to learn from: the settings give its models' prices, which
-        // settings that were read give every level's model.
-        if !program.reports_cost() {
-            return (self.settings.program().prices.iter())
-                .map(|(model, prices)| (program.model_of(model).to_string(), prices.prices()))
-                .collect();
+        if let Some(given) = self.given_prices(program) {
+            return given;
         }
         let model_of =
             |program: &str, model: &str| crate::settings::model_id(self.programs.registered(), program, model);
         driver::prices::learned_all(flow, work, &model_of, &crate::settings::shape(program.price_shape()))
+    }
+
+    /// The prices of each model of a program that reports no cost, which has no reports to learn from, as the settings
+    /// give them, which settings that were read give every level's model; none for a program that reports its cost.
+    fn given_prices(&self, program: &dyn Program) -> Option<BTreeMap<String, Prices>> {
+        (!program.reports_cost()).then(|| {
+            (self.settings.program().prices.iter())
+                .map(|(model, prices)| (program.model_of(model).to_string(), prices.prices()))
+                .collect()
+        })
     }
 
     /// The command of each agents' program the settings name, every one of which an agent is refused.
@@ -2255,6 +2261,11 @@ impl Inner {
         write_files(&start.files).await?;
         let command = self.started(&start, dir, of, token, &[]);
         let mut stream = cli::Stream::of(self.programs.in_use());
+        // A program that reports no cost has the fork's calls priced at the settings' prices, as a round's are; one
+        // that reports its cost prices them in its results.
+        if let Some(given) = self.given_prices(self.programs.in_use().as_ref()) {
+            stream.learned = given;
+        }
         let mut lines = Vec::new();
         // The lines a hook appends for the calls come in the order they were made, before the program's own after
         // them ([`Keeping::calls_in`]).
@@ -2264,14 +2275,22 @@ impl Inner {
             lines.extend_from_slice(line);
             lines.push(b'\n');
         };
+        // A program its stream says will not end by itself is stopped, as a round's is.
+        let (halt, halted) = oneshot::channel();
+        let mut halt = Some(halt);
         let mut each = |line: &[u8]| {
             for call in calls.lines().unwrap_or_default() {
                 take(&call, &mut stream, &mut lines);
             }
             take(line, &mut stream, &mut lines);
+            if stream.stopped().is_some()
+                && let Some(halt) = halt.take()
+            {
+                let _ = halt.send(());
+            }
         };
         let mut never = crate::held::Stop::never();
-        let ran = process::streamed(command, Some(start.stdin), None, &mut never, None, &mut each).await;
+        let ran = process::streamed(command, Some(start.stdin), None, &mut never, Some(halted), &mut each).await;
         for call in calls.lines().unwrap_or_default() {
             take(&call, &mut stream, &mut lines);
         }
@@ -2283,6 +2302,18 @@ impl Inner {
             status, stderr, left, ..
         } = ran?
         else {
+            // Stopped as its stream said it would not end by itself, the fork failed for the cause it said, in the
+            // words a round's failure has.
+            if let Some((kind, said)) = stream.stopped() {
+                return Err(Unforked {
+                    limited: *kind == Failure::UsageLimit,
+                    failed: ForkFailed {
+                        why: flow::agents::fill(&of.beside.cost.program.stopped, &[("said", said.as_str())]),
+                        spent: stream.took(),
+                        left: 0,
+                    },
+                });
+            }
             return Err(ForkFailed {
                 why: "The fork's program was stopped before it ended.".to_string(),
                 spent: stream.took(),
@@ -2318,7 +2349,10 @@ impl Inner {
         }
         let read = stream.own.first.map(|(read, _)| read);
         let text = stream.answer().unwrap_or_default();
-        let (answer, spent) = match cli::read(self.programs.in_use(), &lines, &of.beside.cost.program) {
+        // Read whole again, at the prices the stream was read at.
+        let mut whole = cli::whole(self.programs.in_use(), &lines);
+        whole.learned = stream.learned.clone();
+        let (answer, spent) = match whole.read(&of.beside.cost.program) {
             Ok(read) => (Some(read.structured.to_string()), read.spent),
             // Neither a return nor words: why is what the stream and the program's end say.
             Err(no) if text.is_empty() => {
