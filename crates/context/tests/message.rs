@@ -1565,15 +1565,21 @@ fn what_changed_in_versions_given_in_place_of_their_own_is_what_changed_in_what_
     carry(&mut sim, &[("code", &long.replacen("= 1;", "= 2;", 300), None)]);
     let round = sim.round().expect("the review is entered again");
     let places = sim.versions("code");
+    // What was given of each version is short and differs in one line; the versions the records hold are long.
+    let given = |line: &str| -> String {
+        (0..30)
+            .map(|n| {
+                if n == 15 {
+                    format!("{line}\n")
+                } else {
+                    format!("kept {n}\n")
+                }
+            })
+            .collect()
+    };
     let given_as = BTreeMap::from([
-        (
-            (BlockId::from("code"), places[0]),
-            "kept\nfirst\nkept too\n".to_string(),
-        ),
-        (
-            (BlockId::from("code"), places[1]),
-            "kept\nsecond\nkept too\n".to_string(),
-        ),
+        ((BlockId::from("code"), places[0]), given("first")),
+        ((BlockId::from("code"), places[1]), given("second")),
     ]);
     let changes = sim.changes(&round);
     let carried = context::Carried {

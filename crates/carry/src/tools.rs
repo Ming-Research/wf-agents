@@ -716,14 +716,14 @@ pub(crate) mod tests {
         );
         let work = work_with(&one, "{}");
         let shown = given(&work, &tools, &dir);
-        let given = &shown[&CallId(1)];
-        assert_eq!(*given, words.given(&one).trim_end());
+        let text = &shown[&CallId(1)];
+        assert_eq!(*text, words.given(&one).trim_end());
         assert!(
-            given.len() < 3 * words.output_bytes && given.contains("c panicked"),
+            text.len() < 3 * words.output_bytes && text.contains("c panicked"),
             "{} bytes",
-            given.len()
+            text.len()
         );
-        assert!(!given.contains("The result is cut here"), "{given}");
+        assert!(!text.contains("The result is cut here"), "{text}");
         assert!(
             wholes(&work, &tools, &dir).is_empty(),
             "nothing is cut at the bound, so no file holds a whole"
@@ -740,19 +740,19 @@ pub(crate) mod tests {
             .join("\n");
         let work = work_with(&many, "{}");
         let shown = given(&work, &tools, &dir);
-        let given = &shown[&CallId(1)];
+        let text = &shown[&CallId(1)];
         let size = many.len();
         assert!(
-            given.ends_with(&format!(
+            text.ends_with(&format!(
                 "of its {size} bytes are given. The whole result is in the file {}.)",
                 dir.join("1.txt").display()
             )),
-            "{given}"
+            "{text}"
         );
         assert!(
-            given.starts_with(&words.given(&many)[..100]) && given.len() < 20_000 + 1000,
+            text.starts_with(&words.given(&many)[..100]) && text.len() < 20_000 + 1000,
             "{} bytes",
-            given.len()
+            text.len()
         );
         let wholes = wholes(&work, &tools, &dir);
         assert_eq!(wholes.len(), 1);
