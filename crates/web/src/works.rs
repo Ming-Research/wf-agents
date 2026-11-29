@@ -4906,6 +4906,59 @@ pub(crate) mod tests {
         assert_eq!(said(&work)["how"], None);
     }
 
+    // A question the work's records name and the work does not keep is no question with nothing to ask: the page of the
+    // work cannot be worked out, and the refusal names the question and where the records put it. Fails where it is drawn
+    // with no ask and no options.
+    #[test]
+    fn a_question_the_records_name_and_the_work_does_not_keep_is_refused_naming_it_and_not_drawn_with_no_ask() {
+        use decide::{Questioned, Started};
+
+        let flow = skipping();
+        let mut work = Work::default();
+        let r = &mut work.records;
+        r.written.push(Written {
+            block: "request".into(),
+            by: Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(1),
+        });
+        r.started.push(Started {
+            run: RunId(1),
+            cell: "design".into(),
+            at: Seq(2),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        r.returned.push(decide::Returned {
+            run: RunId(1),
+            at: Seq(3),
+        });
+        r.questions.push(Questioned {
+            name: "how".to_string(),
+            cell: "design".into(),
+            run: RunId(1),
+            engine: false,
+            waits: true,
+            withdrawn: false,
+            at: Seq(4),
+        });
+        let stored = Stored::new("skipping");
+        let on = driver::On::installed_flow(&flow);
+        let broken = |work: &Work| QuestionPage::all(&stored.kept(&flow, &on, work)).expect_err("the page is broken");
+        let Broken(why) = broken(&work);
+        assert!(
+            why.contains("the work keeps no question how at place 4"),
+            "the refusal names the question and its place: {why}"
+        );
+        // Kept, it is drawn: the refusal is for the question the work lacks, and no other.
+        keeps_question(&mut work, 1, "how");
+        let pages = QuestionPage::all(&stored.kept(&flow, &on, &work)).expect("the question is drawn");
+        assert_eq!(pages.len(), 1);
+    }
+
     // Each version is named by who wrote it as a round is told it (decision a-version-is-told-by-the-line-that-wrote-it),
     // worked out from the records as the engine writes them: what a person writes, the owner's words to a cell and the
     // owner's answer by the owner; a question a cell's run asks by that run, as what it hands in is; the engine's own
