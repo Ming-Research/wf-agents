@@ -872,7 +872,13 @@ impl Service {
             };
             // A host no network reaches is reached.
             let host_reached = match (wake.look_at_host, host) {
-                (true, Some(host)) => tokio::task::spawn_blocking(move || host.reached()).await.ok(),
+                (true, Some(host)) => match tokio::task::spawn_blocking(move || host.reached()).await {
+                    Ok(reached) => Some(reached),
+                    Err(e) => {
+                        eprintln!("the look at the acts' host failed: {e}");
+                        None
+                    }
+                },
                 (true, None) => Some(true),
                 (false, _) => None,
             };

@@ -144,16 +144,19 @@ impl Check {
     /// its usage; well where neither is.
     async fn found(&self, token: &Token) -> Heard {
         let network = self.network.clone();
-        let reached = tokio::task::spawn_blocking(move || network.reached()).await;
-        if !reached.unwrap_or(false) {
-            return Found::Down {
+        let down = |why: String| {
+            Heard::from(Found::Down {
                 failure: decide::run::Failure::Offline,
-                why: self.said.offline.clone(),
+                why,
                 resets: None,
-            }
-            .into();
+            })
+        };
+        // A look that panicked says so, and is not taken for a network that does not reach the service.
+        match tokio::task::spawn_blocking(move || network.reached()).await {
+            Ok(true) => self.request(token).await,
+            Ok(false) => down(self.said.offline.clone()),
+            Err(e) => down(format!("{} (the look at the network failed: {e})", self.said.offline)),
         }
-        self.request(token).await
     }
 
     /// What the short request heard, as [`Check::asked`] finds it, said for every caller alike: words of the program's
@@ -281,6 +284,15 @@ mod tests {
     impl Network for Reached {
         fn reached(&self) -> bool {
             self.0
+        }
+    }
+
+    /// A network whose look panics.
+    struct Panics;
+
+    impl Network for Panics {
+        fn reached(&self) -> bool {
+            panic!("the look at the network broke");
         }
     }
 
@@ -479,6 +491,23 @@ mod tests {
 
     // A few milliseconds: a shell script run twice. Every caller of the check, the owner's look and the check of a
     // token among them, is given words that hold no token and a limit that names no window; tested once, here.
+    // A look at the network that panics is said to have failed, with the panic, and is not read as a network that does
+    // not reach the service; no request is made. Fails where a panic of the look is read as `false` alone.
+    #[tokio::test]
+    async fn a_look_at_the_network_that_panics_is_said_so_and_not_taken_for_a_network_that_is_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut check = check(dir.path(), &answering(ANSWERED), true);
+        check.network = Arc::new(Panics);
+        let heard = check.check(Some("work".to_string())).await;
+        let Found::Down { failure, why, .. } = &heard.found else {
+            panic!("{heard:?}");
+        };
+        assert_eq!(*failure, Failure::Offline);
+        assert!(why.contains("the look at the network failed"), "{why}");
+        assert!(why.contains("the look at the network broke"), "{why}");
+        assert!(calls(dir.path()).is_empty(), "no request is made");
+    }
+
     #[tokio::test]
     async fn the_check_says_the_program_s_words_without_the_token_and_a_limit_it_named_no_window_of() {
         let dir = tempfile::tempdir().unwrap();

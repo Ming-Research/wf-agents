@@ -250,15 +250,27 @@ impl<H: Host> Rounds for Acts<H> {
                 Err(failed) => {
                     // The network to the act's own host is looked at, off the loop.
                     let host = inner.look.clone();
+                    // A look that panicked is not taken for a host out of reach: it is said with the failure.
+                    let broke = std::sync::Mutex::new(None::<String>);
                     let look = async || {
                         let host = host?;
-                        Some(
-                            tokio::task::spawn_blocking(move || host.reached())
-                                .await
-                                .unwrap_or(false),
-                        )
+                        match tokio::task::spawn_blocking(move || host.reached()).await {
+                            Ok(reached) => Some(reached),
+                            Err(e) => {
+                                *broke.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e.to_string());
+                                Some(false)
+                            }
+                        }
                     };
                     let kind = failing::kind(&failed, look).await;
+                    let broke = broke.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let failed = match broke {
+                        Some(e) => Failed {
+                            why: format!("{}\n(the look at the host failed: {e})", failed.why),
+                            ..failed
+                        },
+                        None => failed,
+                    };
                     // What kept the host from the act is told only of a round kept from running, not of one that
                     // waits with every work because the look found the host out of reach.
                     let hindrance = failed.hindrance.filter(|_| kind == Failure::Held);
