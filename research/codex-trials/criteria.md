@@ -11,7 +11,9 @@ the other login directory B) and are replaced by placeholders before anything is
 
 A verdict is `YES`, `NO` or `UNKNOWN` (not reached, with the reason). Each script prints its verdicts with the evidence
 line, and writes them to `results/<group>/verdicts.json`. Each script that judges has a `--selfcheck` mode that judges
-a deliberately wrong record and must print `NO`; its record and output are kept in `results/selfcheck/`.
+each of its deliberately wrong inputs on its own and must print `NO` for every verdict it gives for one, with the reason
+the input names in the evidence where it names one, and that judges a right input, which must print `YES`; the inputs,
+verdicts and evidence are kept in `results/selfcheck/`.
 
 What a trial costs is read from the session files of the program: tokens per call, and the subscription windows
 (`used_percent`, `resets_at`) and the credits balance of the latest `token_count` event. A group is reported in tokens.

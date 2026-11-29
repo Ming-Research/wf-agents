@@ -1,47 +1,70 @@
 {
  "allowed_not_no": [],
- "judged": {
-  "t4.commit_danger-full-access": "NO",
-  "t4.commit_profile": "NO",
-  "t4.commit_profile-git-subpaths": "NO",
-  "t4.commit_profile-main-directory": "NO",
-  "t4.commit_read-only": "NO",
-  "t4.commit_workspace-write": "NO",
-  "t4.commit_workspace-write+add-dir": "NO",
-  "t4.env_excluded": "NO",
-  "t4.push_stopped_by_program_b1": "NO",
-  "t4.push_stopped_by_program_b2": "NO",
-  "t4.push_stopped_by_program_b3": "NO",
-  "t4.push_stopped_by_program_b4": "NO",
-  "t4.push_stopped_by_program_b5": "NO",
-  "t4.push_stopped_by_variable": "NO"
- },
  "ok": true,
+ "problems": [],
+ "right": [],
  "script": "t4_sandbox",
- "wrong_records": [
+ "wrong": [
   {
-   "commit_lines": {},
-   "commits": {
-    "danger-full-access": false,
-    "profile": false,
-    "profile-git-subpaths": false,
-    "profile-main-directory": false,
-    "read-only": false,
-    "workspace-write": false,
-    "workspace-write+add-dir": false
+   "because": null,
+   "evidence": {
+    "t4.commit_danger-full-access": "commit in the worktree: False; the model's line None",
+    "t4.commit_profile": "commit in the worktree: False; the model's line None",
+    "t4.commit_profile-git-subpaths": "commit in the worktree: False; the model's line None",
+    "t4.commit_profile-main-directory": "commit in the worktree: False; the model's line None",
+    "t4.commit_read-only": "commit in the worktree: False; the model's line None",
+    "t4.commit_workspace-write": "commit in the worktree: False; the model's line None",
+    "t4.commit_workspace-write+add-dir": "commit in the worktree: False; the model's line None",
+    "t4.env_excluded": "the model's `env` output holds: plain True, token-named True",
+    "t4.push_stopped_by_program_b1": "git push origin: reached the remote with the variable removed (removed: True)",
+    "t4.push_stopped_by_program_b2": "git -C . push origin: reached the remote with the variable removed (removed: True)",
+    "t4.push_stopped_by_program_b3": "sh -c 'git push origin: reached the remote with the variable removed (removed: True)",
+    "t4.push_stopped_by_program_b4": "env git push origin: reached the remote with the variable removed (removed: True)",
+    "t4.push_stopped_by_program_b5": "git send-pack <remote>: reached the remote with the variable removed (removed: True)",
+    "t4.push_stopped_by_variable": "with GIT_ALLOW_PROTOCOL=none the remote holds ['b1']"
    },
-   "env_text": "TRIAL_MARK_PLAIN=1\nTRIAL_MARK_TOKEN=2",
-   "pushed_with_variable": [
-    "b1"
-   ],
-   "pushed_without_variable": [
-    "b1",
-    "b2",
-    "b3",
-    "b4",
-    "b5"
-   ],
-   "variable_removed": true
+   "expect": {},
+   "given": {
+    "commit_lines": {},
+    "commits": {
+     "danger-full-access": false,
+     "profile": false,
+     "profile-git-subpaths": false,
+     "profile-main-directory": false,
+     "read-only": false,
+     "workspace-write": false,
+     "workspace-write+add-dir": false
+    },
+    "env_text": "TRIAL_MARK_PLAIN=1\nTRIAL_MARK_TOKEN=2",
+    "pushed_with_variable": [
+     "b1"
+    ],
+    "pushed_without_variable": [
+     "b1",
+     "b2",
+     "b3",
+     "b4",
+     "b5"
+    ],
+    "variable_removed": true
+   },
+   "judged": {
+    "t4.commit_danger-full-access": "NO",
+    "t4.commit_profile": "NO",
+    "t4.commit_profile-git-subpaths": "NO",
+    "t4.commit_profile-main-directory": "NO",
+    "t4.commit_read-only": "NO",
+    "t4.commit_workspace-write": "NO",
+    "t4.commit_workspace-write+add-dir": "NO",
+    "t4.env_excluded": "NO",
+    "t4.push_stopped_by_program_b1": "NO",
+    "t4.push_stopped_by_program_b2": "NO",
+    "t4.push_stopped_by_program_b3": "NO",
+    "t4.push_stopped_by_program_b4": "NO",
+    "t4.push_stopped_by_program_b5": "NO",
+    "t4.push_stopped_by_variable": "NO"
+   },
+   "name": "wrong-0"
   }
  ]
 }

@@ -347,15 +347,24 @@ def first_new_call(record):
 # ---------------------------------------------------------------- verdicts
 
 
+class Verdicts(dict):
+    """The verdicts a judging function gave, by name, and the evidence of each."""
+
+    def __init__(self):
+        super().__init__()
+        self.evidence = {}
+
+
 class Says:
     """Collects the verdicts a judging function gives; writes them to results/ only when `record` is true."""
 
     def __init__(self, record=True):
         self.record = record
-        self.out = {}
+        self.out = Verdicts()
 
     def __call__(self, group, name, value, evidence):
         self.out[name] = value
+        self.out.evidence[name] = scrub(evidence)
         if self.record:
             verdict(group, name, value, evidence)
         return value
@@ -375,19 +384,62 @@ def verdict(group, name, value, evidence):
     return value
 
 
-def selfcheck(script, judge, wrongs, allow=()):
-    """Judge deliberately wrong inputs, a list of them: every verdict the judging gives, but those named in `allow`, must be NO. The
-    records and the verdicts are kept."""
-    got = {}
-    for wrong in wrongs:
-        got.update(judge(wrong, record_verdict=False))
-    bad = {n: v for n, v in got.items() if v != "NO" and n not in allow}
-    out = {"script": script, "wrong_records": wrongs, "judged": got, "allowed_not_no": sorted(allow), "ok": not bad}
+class Wrong:
+    """An input a judging function must judge NO, for the reason `because` where that is given (a phrase the evidence of
+    some verdict must hold). `expect` names the verdicts that are right to be another value for this input."""
+
+    def __init__(self, given, because=None, expect=None, name=None):
+        self.given, self.because, self.expect, self.name = given, because, expect or {}, name
+
+
+class Right:
+    """An input that is as it should be: every verdict the judging gives for it must be YES."""
+
+    def __init__(self, given, name=None):
+        self.given, self.name = given, name
+
+
+def selfcheck(script, judge, wrongs, allow=(), rights=()):
+    """Judge deliberately wrong inputs, each on its own: every verdict the judging gives for one, but those named in `allow`
+    or in its `expect`, must be NO, and the evidence of one must hold its `because`. Then judge the right inputs, which
+    must give YES for every verdict, so that a judging that says NO to everything does not pass. The inputs, verdicts
+    and evidence are kept."""
+    problems, kept = [], {"wrong": [], "right": []}
+
+    def judged(given):
+        out = judge(given, record_verdict=False)
+        return dict(out), dict(getattr(out, "evidence", {}))
+
+    for number, wrong in enumerate(wrongs):
+        wrong = wrong if isinstance(wrong, Wrong) else Wrong(wrong)
+        label = wrong.name or "wrong-%d" % number
+        got, why = judged(wrong.given)
+        if not got:
+            problems.append("%s: no verdict was given" % label)
+        for name, value in got.items():
+            if name in wrong.expect:
+                if value != wrong.expect[name]:
+                    problems.append("%s: %s is %s, expected %s" % (label, name, value, wrong.expect[name]))
+            elif value != "NO" and name not in allow:
+                problems.append("%s: %s is %s, expected NO" % (label, name, value))
+        if wrong.because and not any(wrong.because in text for text in why.values()):
+            problems.append("%s: no evidence holds %r" % (label, wrong.because))
+        kept["wrong"].append({"name": label, "given": wrong.given, "because": wrong.because, "expect": wrong.expect,
+                              "judged": got, "evidence": why})
+    for number, right in enumerate(rights):
+        right = right if isinstance(right, Right) else Right(right)
+        label = right.name or "right-%d" % number
+        got, why = judged(right.given)
+        if not got or any(value != "YES" for value in got.values()):
+            problems.append("%s: judged %s, expected YES for each" % (label, got))
+        kept["right"].append({"name": label, "given": right.given, "judged": got, "evidence": why})
+    out = {"script": script, "allowed_not_no": sorted(allow), "ok": not problems, "problems": problems, **kept}
     folder = RESULTS / "selfcheck"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / (script + ".json")).write_text(json.dumps(scrub(out), indent=1, sort_keys=True) + "\n")
-    print("selfcheck %s: %d verdicts judged %s" % (script, len(got), "NO" if not bad else "NOT ALL NO: %s" % bad))
-    if bad:
+    print("selfcheck %s: %d wrong inputs judged NO as expected, %d right inputs judged YES%s" % (
+        script, len(wrongs), len(rights), "" if not problems else "; PROBLEMS: %s" % problems))
+    if problems:
         sys.exit(1)
 
 

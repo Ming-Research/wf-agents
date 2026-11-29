@@ -2,147 +2,241 @@
  "allowed_not_no": [
   "t3.ping_cost"
  ],
- "judged": {
-  "t3.fork_own_cache": "NO",
-  "t3.fork_shares": "NO",
-  "t3.gap_30": "NO",
-  "t3.ping_cost": "UNKNOWN",
-  "t3.reads_effort_0": "NO",
-  "t3.reads_fork_0": "NO",
-  "t3.reads_gap_0": "NO",
-  "t3.reads_gap_bare_0": "NO",
-  "t3.reads_ping_0": "NO",
-  "t3.reads_resume_0": "NO",
-  "t3.resume_without_system_prompt": "NO"
- },
  "ok": true,
+ "problems": [],
+ "right": [],
  "script": "t3_cache",
- "wrong_records": [
+ "wrong": [
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "resume",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.reads_resume_0": "the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "resume",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.reads_resume_0": "NO"
+   },
+   "name": "wrong-0"
   },
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "effort",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.reads_effort_0": "the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "effort",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.reads_effort_0": "NO"
+   },
+   "name": "wrong-1"
   },
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "fork",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.reads_fork_0": "the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "fork",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.reads_fork_0": "NO"
+   },
+   "name": "wrong-2"
   },
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "fork_again",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.fork_shares": "a second fork of the same parent read 5000 of its 100000 input tokens; the first fork's input was 100000 and the program reports 0 tokens written to the cache"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "fork_again",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.fork_shares": "NO"
+   },
+   "name": "wrong-3"
   },
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "fork_resume",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.fork_own_cache": "a resume of the fork's own thread: the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "fork_resume",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.fork_own_cache": "NO"
+   },
+   "name": "wrong-4"
   },
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "ping",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.ping_cost": "a measurement, no verdict: 100000 tokens in, 5000 read, 5 out, credits used so far 0",
+    "t3.reads_ping_0": "the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "ping",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.ping_cost": "UNKNOWN",
+    "t3.reads_ping_0": "NO"
+   },
+   "name": "wrong-5"
   },
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "gap",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.gap_30": "the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes",
+    "t3.reads_gap_0": "the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "gap",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.gap_30": "NO",
+    "t3.reads_gap_0": "NO"
+   },
+   "name": "wrong-6"
   },
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "resume_bare",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.resume_without_system_prompt": "a resume that does not give `developer_instructions` again: the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes; developer messages in the session file None before, None after"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "resume_bare",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.resume_without_system_prompt": "NO"
+   },
+   "name": "wrong-7"
   },
   {
-   "credits": 0,
-   "first_fork_input": 100000,
-   "first_fork_written": 0,
-   "fraction": 0.05,
-   "gap": 40,
-   "input": 100000,
-   "mode": "gap_bare",
-   "n": 0,
-   "output": 5,
-   "previous": 100000,
-   "read": 5000,
-   "written": 95000
+   "because": null,
+   "evidence": {
+    "t3.gap_30": "the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes",
+    "t3.reads_gap_bare_0": "the first model call read 0.05 of the previous input of 100000 tokens (5000 read, 95000 written); gap 40 minutes"
+   },
+   "expect": {},
+   "given": {
+    "credits": 0,
+    "first_fork_input": 100000,
+    "first_fork_written": 0,
+    "fraction": 0.05,
+    "gap": 40,
+    "input": 100000,
+    "mode": "gap_bare",
+    "n": 0,
+    "output": 5,
+    "previous": 100000,
+    "read": 5000,
+    "written": 95000
+   },
+   "judged": {
+    "t3.gap_30": "NO",
+    "t3.reads_gap_bare_0": "NO"
+   },
+   "name": "wrong-8"
   }
  ]
 }

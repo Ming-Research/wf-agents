@@ -1,27 +1,40 @@
 {
  "allowed_not_no": [],
- "judged": {
-  "t1.model_request_usage": "NO",
-  "t1.post_context": "NO",
-  "t1.pre_deny": "NO",
-  "t1.registered": "NO"
- },
  "ok": true,
+ "problems": [],
+ "right": [],
  "script": "t1_hooks",
- "wrong_records": [
+ "wrong": [
   {
-   "events": [
-    {
-     "hook_event_name": "SessionStart"
+   "because": null,
+   "evidence": {
+    "t1.model_request_usage": "PostModelRequest 0, model calls in the session file 2; token_usage keys None",
+    "t1.post_context": "message 'CODEWORD=NONE SECOND=ran'",
+    "t1.pre_deny": "marker exists True; message 'CODEWORD=NONE SECOND=ran'",
+    "t1.registered": "mode cli; events logged ['SessionStart']"
+   },
+   "expect": {},
+   "given": {
+    "events": [
+     {
+      "hook_event_name": "SessionStart"
+     }
+    ],
+    "marker_exists": true,
+    "message": "CODEWORD=NONE SECOND=ran",
+    "mode": "cli",
+    "session_calls": 2,
+    "session_total": {
+     "input_tokens": 5
     }
-   ],
-   "marker_exists": true,
-   "message": "CODEWORD=NONE SECOND=ran",
-   "mode": "cli",
-   "session_calls": 2,
-   "session_total": {
-    "input_tokens": 5
-   }
+   },
+   "judged": {
+    "t1.model_request_usage": "NO",
+    "t1.post_context": "NO",
+    "t1.pre_deny": "NO",
+    "t1.registered": "NO"
+   },
+   "name": "wrong-0"
   }
  ]
 }

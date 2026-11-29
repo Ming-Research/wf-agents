@@ -47,23 +47,44 @@ def parts():
 def judge(facts, record_verdict=True):
     say = common.Says(record_verdict)
     form = parts()[2] if "form" not in facts else facts["form"]
-    ok = False
+    problem = None
     try:
         value = json.loads(facts["message"])
-        ok = not strict.validate(strict.from_strict(value, form), form)
+        errors = strict.validate(strict.from_strict(value, form), form)
+        problem = "; ".join(errors[:2]) if errors else None
     except (TypeError, ValueError):
-        pass
-    say(GROUP, "t8.finished", "YES" if facts["turn_completed"] and ok else "NO",
-               "turn.completed %s, exit %s, %s s, message parses against the form %s" % (
-                   facts["turn_completed"], facts["exit"], facts["seconds"], ok))
+        problem = "the message is not JSON"
+    if problem is None and not facts["turn_completed"]:
+        problem = "the turn did not complete"
+    say(GROUP, "t8.finished", "YES" if problem is None else "NO",
+        "turn.completed %s, exit %s, %s s, message fits the form: %s" % (
+            facts["turn_completed"], facts["exit"], facts["seconds"], "yes" if problem is None else "no, " + problem))
     return say.out
+
+
+def facts_of(text, completed=True):
+    """The facts of a round that ended with `text` as its message."""
+    return {"turn_completed": completed, "exit": 0, "seconds": 20, "message": text}
 
 
 def main():
     if "--selfcheck" in sys.argv:
-        common.selfcheck("t8_real_round", lambda f, record_verdict: judge(f, record_verdict),
-                         [{"turn_completed": False, "exit": -9, "seconds": 480, "message": None,
-                           "form": {"type": "object"}}])
+        # Each wrong input is a round that ended well but for a message broken in one way, so that NO can only come from
+        # the validator; the right input is a message that fits, so that a judging that says NO to everything fails.
+        legal, broken = strict.legal_and_broken(parts()[2])
+        wrong = [common.Wrong({"turn_completed": False, "exit": -9, "seconds": 480, "message": None},
+                              name="cut_off_by_the_limit", because="the message is not JSON")]
+        wrong += [common.Wrong(facts_of(text), name=name, because=because) for name, text, because in broken]
+        wrong.append(common.Wrong(facts_of(legal, completed=False), name="turn_not_completed",
+                                  because="the turn did not complete"))
+        common.selfcheck("t8_real_round", lambda f, record_verdict: judge(f, record_verdict), wrong,
+                         rights=[common.Right(facts_of(legal), name="a_message_that_fits")])
+        return
+    if "--rejudge" in sys.argv:
+        # the round already made, judged again by the judging as it is now
+        record = json.loads((common.RESULTS / GROUP / "round.json").read_text())
+        judge({"turn_completed": record["turn_completed"], "exit": record["exit"], "seconds": record["seconds"],
+               "message": record["last_message"] if not record["timed_out"] else None})
         return
     base = common.empty_dir(sys.argv[1])
     home = common.home()

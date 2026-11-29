@@ -1,6 +1,6 @@
 {
  "t8.finished": {
-  "evidence": "turn.completed True, exit 0, 18.91 s, message parses against the form True",
+  "evidence": "turn.completed True, exit 0, 18.91 s, message fits the form: yes",
   "verdict": "YES"
  }
 }

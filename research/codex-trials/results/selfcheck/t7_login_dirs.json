@@ -1,42 +1,55 @@
 {
  "allowed_not_no": [],
- "judged": {
-  "t7.concurrent_login": "NO",
-  "t7.session_found": "NO",
-  "t7.sessions_cross": "NO",
-  "t7.window_source": "NO"
- },
  "ok": true,
+ "problems": [],
+ "right": [],
  "script": "t7_login_dirs",
- "wrong_records": [
+ "wrong": [
   {
-   "concurrent": {
-    "changed": true,
-    "error_texts": [
-     "401 Unauthorized"
-    ],
-    "exits": [
-     1,
-     0
-    ],
-    "status": "Not logged in",
-    "status_ok": false,
-    "windows_read": [
-     false
-    ]
+   "because": null,
+   "evidence": {
+    "t7.concurrent_login": "2 calls, exits [1, 0]; login status after: 'Not logged in'; login errors ['401 Unauthorized']; auth.json was rewritten, so a refresh took place (the login was last refreshed None hours before the calls)",
+    "t7.session_found": "through a link to A's sessions: 'no rollout found'; with no link: 'no rollout found'",
+    "t7.sessions_cross": "exit 1, message None, cached fraction None; the id is still found in the other directory afterwards",
+    "t7.window_source": "both windows' used_percent and resets_at in the session file of each call: [False]"
    },
-   "control": {
-    "text": "no rollout found"
+   "expect": {},
+   "given": {
+    "concurrent": {
+     "changed": true,
+     "error_texts": [
+      "401 Unauthorized"
+     ],
+     "exits": [
+      1,
+      0
+     ],
+     "status": "Not logged in",
+     "status_ok": false,
+     "windows_read": [
+      false
+     ]
+    },
+    "control": {
+     "text": "no rollout found"
+    },
+    "cross": {
+     "exit": 1,
+     "fraction": null,
+     "message": null,
+     "residue": true
+    },
+    "link": {
+     "text": "no rollout found"
+    }
    },
-   "cross": {
-    "exit": 1,
-    "fraction": null,
-    "message": null,
-    "residue": true
+   "judged": {
+    "t7.concurrent_login": "NO",
+    "t7.session_found": "NO",
+    "t7.sessions_cross": "NO",
+    "t7.window_source": "NO"
    },
-   "link": {
-    "text": "no rollout found"
-   }
+   "name": "wrong-0"
   }
  ]
 }

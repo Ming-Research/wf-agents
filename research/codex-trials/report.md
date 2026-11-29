@@ -37,6 +37,11 @@ output of a command is cut, at 4,000 characters.
    the events listed beside it.
 6. The model and effort of t2, t8 and what goes on in t8's session were written into `criteria.md`, after the first
    round of runs, as `gpt-6.2-astra` and `high`; those trials were run again under them.
+7. The words on `--selfcheck` in `criteria.md` said each script judges "a deliberately wrong record". After a review
+   they say each wrong input is judged on its own, a reason may be named, and a right input must be judged `YES`: the
+   check of t2 and t8 judged only a record whose turn did not complete (t8's message was null), so its `NO` could not
+   be told from the validator's, and verdicts of several wrong inputs were merged by name, so a `YES` for one could be
+   hidden by a `NO` for the next.
 
 ## Results that were not in the criteria (exploratory)
 
@@ -210,8 +215,14 @@ cost more.
   `flow/agents/return/return.toml`), so the situation file `results/inputs/i1-situation.md` was made from the flow of
   the commit the program was built from. Its form is that flow's, not today's.
 - What the situation file left open as `{name}` was filled with the texts of `results/inputs/fill.json`.
-- Each script's `--selfcheck` judges deliberately wrong records and requires every verdict the script gives, but those
-  that are measurements or UNKNOWN by definition, to be NO; the records and verdicts are in `results/selfcheck/`.
+- Each script's `--selfcheck` judges each of its deliberately wrong inputs on its own and requires every verdict given
+  for one, but those that are measurements or UNKNOWN by definition, to be NO. t2 and t8 judge a message against the
+  form with `strict.py`, so each also judges 16 messages broken in one way each (a required key lacking or null, a key
+  the form lacks, at two depths, a value outside an enum, an array item, a scalar or a map value of another type, a map
+  item without its value, a map with a key twice, an item of neither branch, a boolean for an integer, both or neither
+  of `tools` and `outcome`, a message that is not an object, a message cut short), on a call that was accepted and whose
+  turn completed, and requires the error the validator gives to be the one for that break; a legal message must be
+  judged `YES`. The inputs, verdicts and evidence are in `results/selfcheck/`.
 
 ## Tables (the output of `python3 -I summarize.py`)
 
@@ -286,7 +297,7 @@ cost more.
 | t7 | t7.session_found | YES | through a link to A's sessions: 'Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fd'; with no link: 'Error: thread/resume: thread/resume failed: no rollout found for thread id 01a22626-41de- |
 | t7 | t7.sessions_cross | YES | exit 0, message '{"tools":null,"outcome":{"dealt_with":[],"meaning_unchanged":null,"observations":null,"protected_changes":null,"outputs":{"tree_entries":null,"deep_needed":null,"found":null,"plan_owner":null,"plan_agent":null,"r1_questions":null,"acceptance":null,"better_found":null,"plan_review":n |
 | t7 | t7.window_source | YES | both windows' used_percent and resets_at in the session file of each call: [True, True, True, True, True, True, True, True] |
-| t8 | t8.finished | YES | turn.completed True, exit 0, 18.91 s, message parses against the form True |
+| t8 | t8.finished | YES | turn.completed True, exit 0, 18.91 s, message fits the form: yes |
 
 ## Calls, in the order they were made
 
