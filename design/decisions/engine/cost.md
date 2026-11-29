@@ -1,6 +1,6 @@
 # What rounds cost
 
-How the engine judges what rounds, tool calls and works take, the size of a tool call's result included, where what went past its line is given, and how it tells that a round or a fork missed its cache.
+How the engine judges what rounds, tool calls and works take, the size of a tool call's result included, where what went past its line is given, how it tells that a round or a fork missed its cache, and which miss pauses a work.
 
 ### decision a-line-comes-from-the-history-of-its-kind
 Every threshold line that a round, an act or a tool call is judged by is worked out from the history of its kind on the flow; where there are too few of them, nothing is judged.
@@ -24,6 +24,10 @@ A round or a fork missed its session's cache if, while it was alive, its first c
 - replaced: Saying a fork was not read from the cache when it read under 80% of the session was on main; the owner changed it, because the same thing was then defined in two places, a round's miss and a fork's.
 - rejected: an agent proposed one test for both at 80%; the owner rejected it, because more rounds would be judged as misses, and the history of works already run would be judged again.
 - replaced: Telling a miss nothing explained as wf-agents' fault, whatever the records held, was on main; the owner changed it, because a fault should always be worth looking into, and a round the records do not explain shows as not known.
+
+### decision a-miss-nothing-expects-pauses-its-work
+A round that ends after a miss that is wf-agents' fault or of unknown cause, however it ends, pauses its work as it ends, saying the tokens it read of those its session held.
+- replaced: Telling a miss and its cause and pausing nothing was on main; the owner changed it, because a miss writes the whole session into the cache again at a high cost, the work runs on, and the owner sees it only afterwards.
 
 ### decision a-compacted-session-is-no-miss
 A round with a compaction recorded whose first prompt is shorter than what its session held compacted it before its first call, and is no miss.

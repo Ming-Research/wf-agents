@@ -238,6 +238,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("paused.let_go", &waits.paused.let_go),
         ("paused.failed", &waits.paused.failed),
         ("paused.no_model", &waits.paused.no_model),
+        ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
+        ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("owner.limit", &waits.owner.limit),
         ("owner.calls", &waits.owner.calls),
         ("owner.returns", &waits.owner.returns),
@@ -3313,10 +3315,16 @@ fn step(
         }
         return Ok((effects, grew));
     }
-    let (number, item) = (held.head.number, &held.item);
+    let (number, item, on) = (held.head.number, &held.item, &held.on);
+    // The run whose round this event ends, whether it came back or failed.
+    let ended = match &event {
+        Event::Returned { run, .. } | Event::Failed { run, .. } => Some(*run),
+        _ => None,
+    };
     let then = |flow: &Compiled, work: &Work| {
         let mut events = sessions::follow(flow, number, work, item, policy);
         events.extend(start(flow, work));
+        events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, on, policy, run)));
         events
     };
     let effects = match handle_then(&held.flow, &mut held.work, now, event, room, gate, &then) {
@@ -3337,6 +3345,54 @@ fn step(
         held.update(policy);
     }
     Ok((effects, grew))
+}
+
+/// The engine's pause of the work as the round of this run that has just ended is found to have missed its session's
+/// prompt cache for a cause the agents' program does not make by design: a fault of wf-agents, or of a cause the
+/// records do not say ([`cache::unexplained`]). It says how many tokens the round's first call read of how many its
+/// session held, in the words beside the flows. Where the engine paused the work already as the round ended, as for
+/// its spend or for its failure, that reason comes first and this is joined to it, so that neither hides the other.
+/// Judged as the round ends alone: no other thing that happens to the work pauses it for a miss in its records. None
+/// where the agents' program keeps no prompt cache, which has no miss.
+fn paused_by_a_miss(
+    flow: &Compiled,
+    work: &Work,
+    on: &On,
+    policy: Option<&Policy>,
+    run: decide::RunId,
+) -> Option<Event> {
+    let life = policy?.warm.as_ref()?.life_ms;
+    let line_of = |cell: &CellId| -> Option<String> {
+        let outline = on.outline()?;
+        outline.cell(cell).and_then(|c| c.line.clone())
+    };
+    let miss = cache::unexplained(&line_of, work, life, run)?;
+    let words = &flow.waits.paused;
+    let text = if miss.fault() {
+        &words.cache_miss_fault
+    } else {
+        &words.cache_miss_unknown
+    };
+    let said = fill(
+        text,
+        &[("read", &miss.read.to_string()), ("held", &miss.held.to_string())],
+    );
+    let began = (work.records.rounds.iter())
+        .filter(|round| round.run == run)
+        .map(|round| round.at)
+        .max()?;
+    let earlier = decide::pause(&work.records)
+        .filter(|pause| pause.by == Pauser::Engine && pause.at > began)
+        .and_then(|pause| pause.why.as_deref());
+    let why = match earlier {
+        Some(earlier) => format!("{earlier}{}{said}", words.between),
+        None => said,
+    };
+    Some(Event::Paused {
+        by: Pauser::Engine,
+        why: Some(why),
+        waits_for: Vec::new(),
+    })
 }
 
 /// Whether the work, going and not paused, has an agent's cell whose round runs on the model, as the policy says.
