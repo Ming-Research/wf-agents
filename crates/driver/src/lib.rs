@@ -159,6 +159,7 @@ pub use budget::Budget;
 pub use changes::{Asked, Children, Crowded, NotMade, Planned, Unchangeable};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, Warm};
+pub use store::Detour;
 pub use usage::{LOOK_AFTER_MS, Said, Usage, Usages, Window};
 
 /// The source of the blocks the driver writes: whether the items the work's item depends on have merged or were
@@ -731,6 +732,10 @@ pub enum Failed {
     /// An item was to be added, or changes asked together were to be made, that would leave each of these items with
     /// more open children than it has, and more than the most ([`Children`]). Nothing was changed.
     Crowded(Vec<Crowded>),
+    /// An item was to be added, or changes asked together were to be made, that would leave each of these main
+    /// dependencies going round, which they did not before (decision `an-items-main-dependency-does-not-go-round`).
+    /// Nothing was changed.
+    Detour(Vec<Detour>),
     /// The driver has no such work. Nothing was changed.
     NoSuchWork(WorkNumber),
     /// The driver was given no flow of this name. Nothing was changed.
@@ -1010,6 +1015,7 @@ impl Driver {
     /// it begins no round until the owner lets it on. What is kept of it from its start is, in this order, its pause,
     /// what the driver says of the item's dependencies, what people wrote, and what follows from looking at it then.
     /// An item that would leave an item with more open children than the most is refused ([`Failed::Crowded`]).
+    /// So is one that would leave a main dependency going round that did not before ([`Failed::Detour`]).
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
@@ -1094,7 +1100,7 @@ impl Driver {
         };
         // The item to be added has no number yet: one past every item's stands for it, as the store gives the next.
         let adding = ItemNumber(self.of_item.keys().next_back().map_or(1, |last| last.0 + 1));
-        let crowded = self.crowding(Some(adding), |items, ended, _| {
+        let crowded = self.held_to_what_it_leaves(Some(adding), |items, ended, _| {
             items.push(Item::new(adding, now, first.clone(), Vec::new()));
             ended.insert(adding, None);
         })?;
@@ -1152,24 +1158,22 @@ impl Driver {
             .collect()
     }
 
-    /// What an act does to the open children of the items, held to how many it may leave them with. `act` makes, on
-    /// copies of every item and of how each one's work has ended (none for one that has not), what the act leaves them
-    /// as, and gives the main dependencies the act chooses, each by the item it is on, in the order chosen; the main
-    /// dependencies are worked out from them as the store will once the act is kept ([`store::settled`]). Refused with
-    /// each item left past the most; else each left past the warning, `added` the item the act adds, said as none
-    /// ([`changes::crowding`]). Nothing, and no copy made, where the driver holds no act to them.
+    /// What an act does to the items, held to what it may leave: `act` makes, on copies of every item and of how each
+    /// one's work has ended (none for one that has not), what the act leaves them as, and gives the main dependencies
+    /// the act chooses, each by the item it is on, in the order chosen; the main dependencies are worked out from them
+    /// as the store will once the act is kept ([`store::settled`]). Refused, with each main dependency the act leaves
+    /// going round that did not before ([`changes::new_detours`]); else, where the driver holds the act to how many open
+    /// children it may leave an item with, refused with each item left past the most; else each left past the warning,
+    /// `added` the item the act adds, said as none ([`changes::crowding`]).
     #[allow(clippy::type_complexity)]
-    fn crowding(
+    fn held_to_what_it_leaves(
         &self,
         added: Option<ItemNumber>,
         act: impl FnOnce(&mut Vec<Item>, &mut BTreeMap<ItemNumber, Option<End>>, &mut Vec<(ItemNumber, ItemNumber)>),
     ) -> Result<Vec<Crowded>, Failed> {
-        let Some(limits) = self.children else {
-            return Ok(Vec::new());
-        };
         let standing = self.ends();
-        let before = changes::open_children(&self.mains, |item| standing.get(&item).is_some_and(Option::is_none));
-        let mut items: Vec<Item> = self.works.values().map(|held| held.item.clone()).collect();
+        let before: Vec<Item> = self.works.values().map(|held| held.item.clone()).collect();
+        let mut items = before.clone();
         let (mut ended, mut chosen) = (standing.clone(), Vec::new());
         act(&mut items, &mut ended, &mut chosen);
         let cancelled: BTreeSet<ItemNumber> = (ended.iter())
@@ -1179,6 +1183,14 @@ impl Driver {
         let mut wanted = self.mains.clone();
         wanted.extend(chosen);
         let mains = store::settled(&items, &cancelled, &wanted);
+        let detours = changes::new_detours((&before, &self.mains), (&items, &mains));
+        if !detours.is_empty() {
+            return Err(Failed::Detour(detours));
+        }
+        let Some(limits) = self.children else {
+            return Ok(Vec::new());
+        };
+        let before = changes::open_children(&self.mains, |item| standing.get(&item).is_some_and(Option::is_none));
         let after = changes::open_children(&mains, |item| ended.get(&item).is_some_and(Option::is_none));
         changes::crowding(&before, &after, limits, added).map_err(Failed::Crowded)
     }
@@ -1188,7 +1200,9 @@ impl Driver {
     /// nothing. The changes are refused where [`changes::judge`] refuses any, and a level is one whoever asks has
     /// checked against the installation's levels. They are refused too where they would leave an item with more open
     /// children than it has and than the most, and give each they leave so past the warning
-    /// ([`Driver::hold_children`]). Everything the changes keep is kept in one transaction before
+    /// ([`Driver::hold_children`]), and where they would leave a main dependency going round that did not before
+    /// ([`Failed::Detour`]), judged by what all the changes leave. Everything the changes keep is kept in one
+    /// transaction before
     /// anything follows from it: the changes of the items, as their own records, and each cancel, each end as merged
     /// outside the engine and each reopen, as the records of the item's work, the work cancelled or merged outside the
     /// engine ending and abandoning what it had under way, the work reopened being paused by the owner, as a work added
@@ -1229,7 +1243,7 @@ impl Driver {
         // How many open children the changes leave each item with, each that changes its item made as the store keeps
         // it: a change of an item at this time, a cancel, an end as merged outside the engine and a reopen in how the
         // item's work has ended.
-        let crowded = self.crowding(None, |items, ended, chosen| {
+        let crowded = self.held_to_what_it_leaves(None, |items, ended, chosen| {
             let at: BTreeMap<ItemNumber, usize> =
                 (items.iter().enumerate()).map(|(at, item)| (item.number, at)).collect();
             for ((item, asked), _) in asked.iter().zip(&changed).filter(|(_, changes)| **changes) {

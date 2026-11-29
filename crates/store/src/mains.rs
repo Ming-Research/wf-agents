@@ -12,9 +12,16 @@
 //!   depends on the item is cancelled, the main one stays where it was, and goes as soon as an item not cancelled comes
 //!   to depend on the item, or one that does is reopened.
 //!
-//! Where one is chosen, it is of the dependencies on the item one of an item not cancelled before one of a cancelled
-//! item, then one of an item of the item's own project before one of another, as the page draws each project's tree
-//! apart, then the earliest made, then that of the item of the lowest number ([`settled`]).
+//! Where one is chosen, it is of the dependencies on the item one that goes round no other ([`detours`]), then one of
+//! an item not cancelled before one of a cancelled item, then one of an item of the item's own project before one of
+//! another, as the page draws each project's tree apart, then the earliest made, then that of the item of the lowest
+//! number ([`settled`]).
+//!
+//! A main dependency goes round where the item it is of reaches the item depended on through another item that depends
+//! on it too and is of the same project: the item would stand beside the one it waits for, under the same item (decision
+//! `an-items-main-dependency-does-not-go-round`). Some dependent of an item never goes round, as there is no cycle, so
+//! the choice always has one to take. A main dependency that stays is not looked at again, so one that goes round stays
+//! until it is changed: the driver refuses an act that would make one, and the store keeps what it is given.
 //!
 //! The store keeps a row each time the main dependency of an item changes (`mains`), so that its rows are only added
 //! to: the latest row of an item names its main dependency, or none once nothing depends on it.
@@ -29,6 +36,103 @@ use crate::{Fault, Item, ItemNumber, WorkNumber, items};
 /// The main dependency of each item that some item depends on: by that item, the item whose dependency on it is the
 /// main one.
 pub type Mains = BTreeMap<ItemNumber, ItemNumber>;
+
+/// A main dependency that goes round: the main dependency of `of` is that of `main`, which reaches `of` through
+/// `through`, another item of `of`'s project that depends on `of`. `of` is to stand under `through`, the one of those
+/// `main` reaches that reaches no other.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Detour {
+    pub of: ItemNumber,
+    pub main: ItemNumber,
+    pub through: ItemNumber,
+}
+
+/// What each item reaches through what it depends on, worked out once for each item asked.
+struct Reach<'a> {
+    depends_on: BTreeMap<ItemNumber, &'a [ItemNumber]>,
+    reached: BTreeMap<ItemNumber, BTreeSet<ItemNumber>>,
+}
+
+impl<'a> Reach<'a> {
+    fn new(items: &'a [Item]) -> Self {
+        Reach {
+            depends_on: items
+                .iter()
+                .map(|item| (item.number, item.depends_on.as_slice()))
+                .collect(),
+            reached: BTreeMap::new(),
+        }
+    }
+
+    /// The items `item` depends on, and those they depend on, and so on; not `item`, there being no cycle.
+    fn from(&mut self, item: ItemNumber) -> &BTreeSet<ItemNumber> {
+        if !self.reached.contains_key(&item) {
+            let mut seen = BTreeSet::new();
+            let mut left = vec![item];
+            while let Some(next) = left.pop() {
+                for on in self.depends_on.get(&next).copied().unwrap_or_default() {
+                    if seen.insert(*on) {
+                        left.push(*on);
+                    }
+                }
+            }
+            self.reached.insert(item, seen);
+        }
+        &self.reached[&item]
+    }
+
+    /// Where `main`, a dependent of an item whose dependents of its own project are `siblings`, reaches the item through
+    /// one of them: the lowest-numbered of those it reaches that reaches no other. None where it reaches none, and for
+    /// a dependent of another project, which stands in another tree.
+    fn round(&mut self, main: ItemNumber, siblings: &[ItemNumber]) -> Option<ItemNumber> {
+        if siblings.len() < 2 || !siblings.contains(&main) {
+            return None;
+        }
+        let reached: Vec<ItemNumber> = (siblings.iter().copied())
+            .filter(|other| *other != main && self.from(main).contains(other))
+            .collect();
+        reached
+            .into_iter()
+            .find(|other| !siblings.iter().any(|third| self.from(*other).contains(third)))
+    }
+}
+
+/// Of the items that depend on `of`, those of the project `of` is of: the items that stand beside one another under the
+/// item `of` stands under.
+fn siblings(
+    of: ItemNumber,
+    by: impl Iterator<Item = ItemNumber>,
+    project: &BTreeMap<ItemNumber, Option<&str>>,
+) -> Vec<ItemNumber> {
+    by.filter(|dependent| project.get(dependent) == project.get(&of))
+        .collect()
+}
+
+/// Each main dependency of `mains`, of an item, that goes round, in the order of the items. Of the dependencies a main
+/// dependency is of, one of an item that does not depend on it, or of another project than the item's, goes round none.
+pub fn detours(items: &[Item], mains: &Mains) -> Vec<Detour> {
+    let project: BTreeMap<ItemNumber, Option<&str>> = (items.iter())
+        .map(|item| (item.number, item.project.as_deref()))
+        .collect();
+    let mut by: BTreeMap<ItemNumber, Vec<ItemNumber>> = BTreeMap::new();
+    for item in items {
+        for on in &item.depends_on {
+            by.entry(*on).or_default().push(item.number);
+        }
+    }
+    let mut reach = Reach::new(items);
+    (mains.iter())
+        .filter_map(|(of, main)| {
+            let siblings = siblings(*of, by.get(of)?.iter().copied(), &project);
+            let through = reach.round(*main, &siblings)?;
+            Some(Detour {
+                of: *of,
+                main: *main,
+                through,
+            })
+        })
+        .collect()
+}
 
 /// The main dependencies as a write leaves them. `kept` holds them as they stood before the write, with each one the
 /// write chose set over them in turn; `items`, and `cancelled`, the items whose works are cancelled, are as the write
@@ -48,14 +152,17 @@ pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -
         }
     }
     let is_cancelled = |item: &ItemNumber| cancelled.contains(item);
+    let mut reach = Reach::new(items);
     (on.into_iter())
         .filter_map(|(of, by)| {
             let every_one_cancelled = by.iter().all(|(dependent, _)| is_cancelled(dependent));
             let stays = (kept.get(&of)).filter(|main| {
                 by.iter().any(|(dependent, _)| dependent == *main) && (every_one_cancelled || !is_cancelled(main))
             });
+            let siblings = siblings(of, by.iter().map(|(dependent, _)| *dependent), &project);
             let chosen = || {
                 (by.iter())
+                    .filter(|(dependent, _)| reach.round(*dependent, &siblings).is_none())
                     .min_by_key(|(dependent, made)| {
                         let other_project = project.get(dependent) != project.get(&of);
                         (is_cancelled(dependent), other_project, *made, *dependent)

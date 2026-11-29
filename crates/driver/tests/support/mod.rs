@@ -1010,7 +1010,7 @@ impl H {
                 );
                 Outcome::Stopped { kept }
             }
-            Err(Failed::NotChanged { .. } | Failed::NoSuchItem(_)) => {
+            Err(Failed::NotChanged { .. } | Failed::NoSuchItem(_) | Failed::Detour(_)) => {
                 assert_eq!(self.state(), before, "a refused change changed the driver or the store");
                 Outcome::Done(Vec::new())
             }
@@ -1456,8 +1456,11 @@ impl H {
                 by.contains(main),
                 "the main dependency of {of} is of {main}, which does not depend on it"
             );
+            // A cancelled main dependency stays only where every other dependent is cancelled or would go round.
+            let goes_round =
+                |dependent: &ItemNumber| !store::detours(&items, &store::Mains::from([(*of, *dependent)])).is_empty();
             assert!(
-                !cancelled(main) || by.iter().all(cancelled),
+                !cancelled(main) || by.iter().all(|dependent| cancelled(dependent) || goes_round(dependent)),
                 "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it is not"
             );
         }

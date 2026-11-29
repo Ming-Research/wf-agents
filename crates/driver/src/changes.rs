@@ -5,9 +5,10 @@
 //! is kept as a record of its own after the item's others, and what the item stands as is worked out of them (crate
 //! `store`, [`store::Item`]); a cancel and a reopen are the work's own records.
 //!
-//! Every change but a reopen is refused once the item's work has ended: nothing of the work goes on, and the item is
-//! what it ended as. Its title, level, tags and what it depends on change until then, and what it continues only
-//! until its work's branch is made; a work that depends on an item that has not ended waits for it where it stands
+//! Every change but a reopen and making a dependency the main one is refused once the item's work has ended: nothing of
+//! the work goes on, and the item is what it ended as. Which dependency is the main one changes only where the tree
+//! draws the item depended on, and an item that ended may be the one that item is to stand under. Its title, level,
+//! tags and what it depends on change until then, and what it continues only until its work's branch is made; a work that depends on an item that has not ended waits for it where it stands
 //! (decision `an-items-dependencies-change-until-its-work-ends`). A cancel takes away no dependency on the item, and
 //! an item may come to depend on a cancelled one: a dependency on a cancelled item holds as one on a merged item does
 //! (decision `a-cancelled-item-keeps-its-place`). One relation between items holds whatever is changed: an item that
@@ -15,9 +16,11 @@
 //! finishes, is held to it as if it had merged: it is not made to depend on an item that has not ended, and an item it
 //! depends on is not reopened (decision `a-cancelled-item-is-not-reopened-under-a-merged-item`).
 //!
-//! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]) until the item's work ends:
-//! the store keeps which one is main, and moves it as the dependencies and the cancels move it (crate `store`,
-//! [`store::Mains`]).
+//! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]): the store keeps which one
+//! is main, and moves it as the dependencies and the cancels move it (crate `store`, [`store::Mains`]). An act is
+//! refused where it leaves a main dependency that goes round, one that did not before ([`new_detours`], decision
+//! `an-items-main-dependency-does-not-go-round`); it is judged by what the whole act leaves, so that a dependency and
+//! the main dependency it makes right can be asked together.
 //!
 //! An item's children are the items whose main dependency is on it, which the owner's page draws under it; a child is
 //! open while its work has neither merged, in the engine or outside it, nor been cancelled. An act, an item added or
@@ -30,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::End;
 use flow::Compiled;
-use store::{Continues, Item, ItemChange, ItemNumber, Mains};
+use store::{Continues, Detour, Item, ItemChange, ItemNumber, Mains};
 use work::Work;
 
 pub use store::TAG_CHARS;
@@ -214,6 +217,17 @@ pub fn crowding(
     }
 }
 
+/// The main dependencies that go round in what an act leaves and did not before it, each with the item the one it is of
+/// is to stand under ([`store::detours`]): `before` and `after` are the items and the main dependencies as they stand and
+/// as the act leaves them. A main dependency that went round before and still does is not new, so that an act that
+/// leaves one alone is not refused for it.
+pub fn new_detours(before: (&[Item], &Mains), after: (&[Item], &Mains)) -> Vec<Detour> {
+    let was = store::detours(before.0, before.1);
+    (store::detours(after.0, after.1).into_iter())
+        .filter(|now| !was.iter().any(|was| (was.of, was.main) == (now.of, now.main)))
+        .collect()
+}
+
 /// Whether the tag is one an item may carry; why not, where it is not.
 pub fn tag_fault(tag: &str) -> Option<Refused> {
     store::tag_is_bad(tag).then(|| Refused::BadTag(tag.to_string()))
@@ -309,7 +323,11 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
         }
         return Ok(true);
     }
-    if let Some(end) = planned.ended {
+    // Which dependency of an item is the main one of the item depended on changes where the tree draws that item, and
+    // nothing of the item it is made of, which an item that ended may be.
+    if let Some(end) = planned.ended
+        && !matches!(asked, Asked::Item(ItemChange::Main(_)))
+    {
         return refused(Unchangeable::Ended(end));
     }
     match asked {

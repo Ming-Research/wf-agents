@@ -3,13 +3,15 @@
 //! Random sequences of writes, each through the store: an item added depending on some of those there, a dependency
 //! added, taken away or made the main one, an item cancelled or reopened; and the store opened anew now and then. After
 //! every write the store gives exactly one main dependency of each item some item depends on, of an item that depends
-//! on it, of a cancelled item only where every item that depends on it is cancelled, and none of any other item; and it
-//! is the one the rules give, followed here a write at a time as they are said: the first dependency on an item is its
-//! main one; one made the main one takes the place of the one before; where the main one is taken away, or its item is
-//! cancelled, the one of those left that is of an item not cancelled, then of the item's own project, then made first,
-//! then of the lowest number takes its place, and the main one stays where every item that depends on the item is
-//! cancelled; and a dependency added, or an item reopened, takes the place of a main one whose item is cancelled. Each
-//! case the property is there to reach is counted, and the test fails where one was not reached.
+//! on it, of a cancelled item only where every item that depends on it is cancelled or goes round, and none of any other
+//! item; and it is the one the rules give, followed here a write at a time as they are said: the first dependency on an
+//! item is its main one; one made the main one takes the place of the one before, and stays, though it goes round; where
+//! the main one is taken away, or its item is cancelled, the one of those left that goes round no other, then of an item
+//! not cancelled, then of the item's own project, then made first, then of the lowest number takes its place, and the
+//! main one stays where every item that depends on the item is cancelled; and a dependency added, or an item reopened,
+//! takes the place of a main one whose item is cancelled by the same choice. A dependency goes round where its item
+//! reaches the item depended on through another that depends on it and is of the same project. Each case the property
+//! is there to reach is counted, and the test fails where one was not reached.
 //!
 //! A file of version 37 of the schema, as the store was before it kept main dependencies, is opened with the main
 //! dependency of each item marked by the same choice.
@@ -86,6 +88,10 @@ struct Reached {
     reopened: usize,
     /// One of an item of the item's own project was chosen over one made before it of an item of another project.
     own_project_first: usize,
+    /// A dependency was chosen over one that would have been before it but goes round.
+    round_passed_over: usize,
+    /// A dependency that goes round was made the main one, and stayed.
+    round_stayed: usize,
 }
 
 /// The items as the rules are followed here, apart from the store.
@@ -108,37 +114,89 @@ impl Model {
             .collect()
     }
 
+    /// What `item` reaches: the items it depends on, and those they depend on, and so on.
+    fn reaches(&self, item: u64) -> BTreeSet<u64> {
+        let mut seen = BTreeSet::new();
+        let mut left = vec![item];
+        while let Some(next) = left.pop() {
+            for (_, on) in self.made.keys().filter(|(d, _)| *d == next) {
+                if seen.insert(*on) {
+                    left.push(*on);
+                }
+            }
+        }
+        seen
+    }
+
+    /// Whether the dependency of `item` on `on` goes round: `item` is of the project of `on` and reaches `on` through
+    /// another item of that project that depends on `on`.
+    fn goes_round(&self, on: u64, item: u64) -> bool {
+        let own = |other: u64| self.project[&other] == self.project[&on];
+        let reached = self.reaches(item);
+        own(item)
+            && (self.dependents(on).iter()).any(|(other, _)| *other != item && own(*other) && reached.contains(other))
+    }
+
     /// Of the items that depend on `on`, the one whose dependency the rules choose as the main one.
     fn chosen(&self, on: u64, reached: &mut Reached) -> Option<u64> {
         let key = |&(item, made): &(u64, u64)| {
             let other = self.project[&item] != self.project[&on];
             (self.cancelled.contains(&item), other, made, item)
         };
-        let by = self.dependents(on);
+        let all = self.dependents(on);
+        let by: Vec<(u64, u64)> = (all.iter().copied())
+            .filter(|(item, _)| !self.goes_round(on, *item))
+            .collect();
         let best = key(by.iter().min_by_key(|dependency| key(dependency))?);
         if (by.iter().map(key)).any(|k| k.0 == best.0 && k.1 && k.2 < best.2) {
             reached.own_project_first += 1;
         }
+        if all.iter().map(key).min().is_some_and(|k| k.3 != best.3) {
+            reached.round_passed_over += 1;
+        }
         Some(best.3)
     }
 
-    fn depend(&mut self, item: u64, on: u64, at: u64, reached: &mut Reached) {
-        let before = self.dependents(on);
+    /// The item depends on `on` from now on, made at `at`.
+    fn link(&mut self, item: u64, on: u64, at: u64) {
         self.made.insert((item, on), at);
+    }
+
+    /// `on` came to be depended on by one more item: the first dependency on it is its main one, and a main one whose
+    /// item is cancelled gives its place.
+    fn linked(&mut self, on: u64, reached: &mut Reached) {
         match self.main.get(&on).copied() {
             None => {
-                assert!(
-                    before.is_empty(),
-                    "{on} is depended on, and the model has no main one of it"
-                );
-                self.main.insert(on, item);
+                let main = self.chosen(on, reached).expect("an item depends on it");
+                self.main.insert(on, main);
                 reached.first += 1;
             }
             Some(main) if self.cancelled.contains(&main) => {
-                self.main.insert(on, item);
+                let chosen = self.chosen(on, reached).expect("an item depends on it");
+                self.main.insert(on, chosen);
                 reached.over_a_cancelled_one += 1;
             }
             Some(_) => {}
+        }
+    }
+
+    /// What the store leaves whatever was written: each item that is depended on has a main one, which stays while its
+    /// item is not cancelled or every item that depends on it is, and is chosen again otherwise; an item that is
+    /// depended on no more has none.
+    fn restored(&mut self) {
+        let depended: BTreeSet<u64> = self.made.keys().map(|(_, on)| *on).collect();
+        self.main.retain(|on, _| depended.contains(on));
+        for on in depended {
+            let dependents = self.dependents(on);
+            let every_one_cancelled = dependents.iter().all(|(item, _)| self.cancelled.contains(item));
+            let stays = self.main.get(&on).is_some_and(|main| {
+                dependents.iter().any(|(item, _)| item == main)
+                    && (every_one_cancelled || !self.cancelled.contains(main))
+            });
+            if !stays {
+                let chosen = self.chosen(on, &mut Reached::default()).expect("an item depends on it");
+                self.main.insert(on, chosen);
+            }
         }
     }
 
@@ -147,10 +205,16 @@ impl Model {
             Write::Add { project, on } => {
                 self.project.insert(number, *project);
                 for on in on {
-                    self.depend(number, *on, at, reached);
+                    self.link(number, *on, at);
+                }
+                for on in on {
+                    self.linked(*on, reached);
                 }
             }
-            Write::DependsOn { item, on } => self.depend(*item, *on, at, reached),
+            Write::DependsOn { item, on } => {
+                self.link(*item, *on, at);
+                self.linked(*on, reached);
+            }
             Write::NoLongerDependsOn { item, on } => {
                 self.made.remove(&(*item, *on));
                 if self.main.get(on) == Some(item) {
@@ -169,6 +233,9 @@ impl Model {
             Write::Main { item, on } => {
                 if self.main.insert(*on, *item) != Some(*item) {
                     reached.chosen += 1;
+                    if self.goes_round(*on, *item) {
+                        reached.round_stayed += 1;
+                    }
                 }
             }
             Write::Cancel(item) => {
@@ -181,8 +248,10 @@ impl Model {
                     let open = self.dependents(on).iter().any(|(d, _)| !self.cancelled.contains(d));
                     if open {
                         let main = self.chosen(on, reached).expect("an item depends on it");
+                        if main != *item {
+                            reached.cancelled_moved += 1;
+                        }
                         self.main.insert(on, main);
-                        reached.cancelled_moved += 1;
                     } else {
                         reached.cancelled_stayed += 1;
                     }
@@ -196,7 +265,8 @@ impl Model {
                     .collect();
                 for on in on {
                     if self.cancelled.contains(&self.main[&on]) {
-                        self.main.insert(on, *item);
+                        let main = self.chosen(on, reached).expect("an item depends on it");
+                        self.main.insert(on, main);
                         reached.reopened += 1;
                     }
                 }
@@ -244,9 +314,9 @@ impl Model {
 }
 
 /// The main dependencies the store gives, checked against the items it gives: one of each item some item depends on,
-/// of an item that depends on it, of a cancelled item only where every item that depends on it is, and none of any
-/// other.
-fn checked(store: &Store, cancelled: &BTreeSet<u64>, said: &str) -> Mains {
+/// of an item that depends on it, of a cancelled item only where every other item that depends on it is cancelled or
+/// goes round (`goes_round`, as the model says it), and none of any other.
+fn checked(store: &Store, cancelled: &BTreeSet<u64>, goes_round: &dyn Fn(u64, u64) -> bool, said: &str) -> Mains {
     let mains = store
         .mains()
         .unwrap_or_else(|fault| panic!("{said}: the store refuses its mains: {fault:?}"));
@@ -269,7 +339,7 @@ fn checked(store: &Store, cancelled: &BTreeSet<u64>, said: &str) -> Mains {
             "{said}: the main dependency of {on} is {main}'s"
         );
         assert!(
-            !is_cancelled(main) || dependents.iter().all(is_cancelled),
+            !is_cancelled(main) || (dependents.iter()).all(|other| is_cancelled(other) || goes_round(on.0, other.0)),
             "{said}: the main dependency of {on} is that of {main}, which is cancelled, while another is not"
         );
     }
@@ -345,11 +415,12 @@ fn one_sequence(seed: u64, reached: &mut Reached) {
         };
         kept.unwrap_or_else(|fault| panic!("{said}: the store refuses the write: {fault:?}"));
         model.write(&write, items + 1, at, reached);
+        model.restored();
         // Now and then the store is opened anew on the file, and gives what it kept.
         if rng.below(8) == 0 {
             store = db.open();
         }
-        let mains = checked(&store, &model.cancelled, &said);
+        let mains = checked(&store, &model.cancelled, &|on, item| model.goes_round(on, item), &said);
         assert_eq!(
             mains,
             model.mains(),
@@ -374,6 +445,8 @@ fn every_item_some_item_depends_on_has_exactly_one_main_dependency_as_the_rules_
         over_a_cancelled_one,
         reopened,
         own_project_first,
+        round_passed_over,
+        round_stayed,
     } = reached;
     let counts = [
         first,
@@ -385,6 +458,8 @@ fn every_item_some_item_depends_on_has_exactly_one_main_dependency_as_the_rules_
         over_a_cancelled_one,
         reopened,
         own_project_first,
+        round_passed_over,
+        round_stayed,
     ];
     assert!(counts.iter().all(|n| *n > 0), "a case was never reached: {reached:?}");
 }
@@ -473,7 +548,8 @@ fn a_file_of_version_37_is_opened_with_the_main_dependency_of_each_item_marked()
     let store = db.open();
     assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
     let cancelled = BTreeSet::from([2, 8, 9]);
-    let mains = checked(&store, &cancelled, "as the file was opened");
+    // No item of the file goes round, as no item of it depends on another through a third.
+    let mains = checked(&store, &cancelled, &|_, _| false, "as the file was opened");
     let expected: Mains = [(1, 3), (4, 6), (7, 8), (10, 11), (13, 15)]
         .into_iter()
         .map(|(on, main)| (ItemNumber(on), ItemNumber(main)))
@@ -514,4 +590,151 @@ fn a_dependency_made_the_main_one_of_an_item_the_store_does_not_have_is_refused_
         Err(store::Fault::NoSuchDependency(ItemNumber(9)))
     );
     assert_eq!((store.items().unwrap(), store.mains().unwrap()), before);
+}
+
+/// An item of this project, added at `added`, depending on these items.
+fn item_of(number: u64, project: &str, added: u64, on: &[u64]) -> store::Item {
+    let first = First {
+        title: format!("item {number}"),
+        level: Some("2".to_string()),
+        project: Some(project.to_string()),
+        depends_on: on.iter().copied().map(ItemNumber).collect(),
+        tags: Vec::new(),
+        continues: None,
+    };
+    store::Item::new(ItemNumber(number), Time(added), first, Vec::new())
+}
+
+fn detour(of: u64, main: u64, through: u64) -> store::Detour {
+    store::Detour {
+        of: ItemNumber(of),
+        main: ItemNumber(main),
+        through: ItemNumber(through),
+    }
+}
+
+fn mains_of(pairs: &[(u64, u64)]) -> Mains {
+    pairs
+        .iter()
+        .map(|(on, main)| (ItemNumber(*on), ItemNumber(*main)))
+        .collect()
+}
+
+// 2 depends on 1 and on 3, and 3 depends on 1: 2 reaches 1 through 3, and would stand beside 3, which waits for 1, so 1
+// is to stand under 3, though the dependency of 2 on it was made first.
+#[test]
+fn an_item_is_never_chosen_the_main_dependency_by_an_item_that_reaches_it_through_another() {
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1, 3]),
+        item_of(3, "one", 30, &[1]),
+    ];
+    let none = BTreeSet::new();
+    assert_eq!(
+        store::settled(&items, &none, &mains_of(&[])),
+        mains_of(&[(1, 3), (3, 2)])
+    );
+    // With 3 cancelled, the one that goes round is still not chosen: 3 is, though it is cancelled and 2 is not.
+    let cancelled = BTreeSet::from([ItemNumber(3)]);
+    assert_eq!(
+        store::settled(&items, &cancelled, &mains_of(&[(1, 3), (3, 2)])),
+        mains_of(&[(1, 3), (3, 2)])
+    );
+    assert_eq!(
+        store::settled(&items, &cancelled, &mains_of(&[])),
+        mains_of(&[(1, 3), (3, 2)]),
+        "the one that does not go round is chosen though it is cancelled"
+    );
+    // One that was made the main one stays, though it goes round: the store keeps what it is given, and the driver
+    // refuses what would give it.
+    let kept = mains_of(&[(1, 2), (3, 2)]);
+    assert_eq!(store::settled(&items, &none, &kept), kept);
+    assert_eq!(store::detours(&items, &kept), [detour(1, 2, 3)]);
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 3), (3, 2)])), []);
+}
+
+// 5 depends on 1 and 2, 2 on 1 and 3, 3 on 1 and 4, 4 on 1: of the items 5 reaches that depend on 1, 2, 3 and 4, 2 and 3
+// reach another, so 1 is to stand under 4, which reaches none, and not under 2, the lowest.
+#[test]
+fn the_item_to_stand_under_is_one_that_reaches_no_other_dependent() {
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1, 3]),
+        item_of(3, "one", 30, &[1, 4]),
+        item_of(4, "one", 40, &[1]),
+        item_of(5, "one", 50, &[1, 2]),
+    ];
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 5)])), [detour(1, 5, 4)]);
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 2)])), [detour(1, 2, 4)]);
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 4)])), []);
+    // Nothing is chosen that goes round: of 2, 3, 4 and 5 only 4 goes round no other.
+    let chosen = store::settled(&items, &BTreeSet::new(), &mains_of(&[]));
+    assert_eq!(chosen[&ItemNumber(1)], ItemNumber(4));
+}
+
+// The page draws each project's tree apart: an item of another project stands in another tree, so it is no item beside
+// which an item of the project would stand, and an item of the project that reaches it is not made to go round it.
+#[test]
+fn only_the_dependents_of_the_items_own_project_stand_beside_one_another() {
+    let none = BTreeSet::new();
+    // 3, of another project, depends on 1; 2 depends on 1 and 3.
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1, 3]),
+        item_of(3, "two", 30, &[1]),
+    ];
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 2)])), []);
+    assert_eq!(
+        store::settled(&items, &none, &mains_of(&[]))[&ItemNumber(1)],
+        ItemNumber(2)
+    );
+    // A dependent of another project is no detour, though it reaches an item of the project that depends on 1.
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1]),
+        item_of(3, "two", 30, &[1, 2]),
+    ];
+    assert_eq!(store::detours(&items, &mains_of(&[(1, 3)])), []);
+    // An item only an item of another project depends on stands where that one is.
+    let items = [item_of(1, "one", 10, &[]), item_of(2, "two", 20, &[1])];
+    assert_eq!(
+        store::settled(&items, &none, &mains_of(&[]))[&ItemNumber(1)],
+        ItemNumber(2)
+    );
+}
+
+// The store keeps the main dependency it is given, though it goes round, and moves it only where its dependency is
+// taken away or its item is cancelled; unrelated writes leave it, and the store opens with it.
+#[test]
+fn a_stored_main_dependency_that_goes_round_is_kept_until_it_is_taken_away() {
+    let db = Db::new();
+    let mut store = db.open();
+    let nothing = Work::default();
+    for (number, on) in [(1, vec![]), (2, vec![ItemNumber(1)]), (3, vec![ItemNumber(1)])] {
+        store
+            .add(
+                &first(&format!("item {number}"), "2", &on),
+                "judged",
+                Time(10 * number),
+                &nothing,
+            )
+            .expect("the item is added");
+    }
+    let change = |store: &mut Store, at: u64, item: u64, change: ItemChange| {
+        store
+            .change(Time(at), Some("why"), &[(ItemNumber(item), change)], &[])
+            .expect("the change is kept");
+    };
+    // 2 comes to depend on 3, which depends on 1: 2, the main dependency of 1, goes round 3.
+    change(&mut store, 100, 2, ItemChange::DependsOn(ItemNumber(3)));
+    assert_eq!(store.mains().unwrap(), mains_of(&[(1, 2), (3, 2)]));
+    let detours = store::detours(&store.items().unwrap(), &store.mains().unwrap());
+    assert_eq!(detours, [detour(1, 2, 3)]);
+    change(&mut store, 110, 3, ItemChange::Title("again".into()));
+    drop(store);
+    let mut store = db.open();
+    assert_eq!(store.mains().unwrap(), mains_of(&[(1, 2), (3, 2)]));
+    // Taken away from 2, it goes to 3, which goes round no other.
+    change(&mut store, 120, 2, ItemChange::NoLongerDependsOn(ItemNumber(1)));
+    assert_eq!(store.mains().unwrap(), mains_of(&[(1, 3), (3, 2)]));
 }

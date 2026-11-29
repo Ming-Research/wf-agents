@@ -116,6 +116,20 @@ fn failed_words(failed: &Failed) -> String {
                 .collect();
             format!("{}; so nothing was changed", said.join("; "))
         }
+        Failed::Detour(detours) => {
+            let said: Vec<String> = (detours.iter())
+                .map(|detour| {
+                    format!(
+                        "{of} would stand under {main} by its main dependency, but {main} reaches {of} through \
+                         {through}, which depends on {of} too: make the dependency of {through} on {of} the main one",
+                        of = detour.of,
+                        main = detour.main,
+                        through = detour.through
+                    )
+                })
+                .collect();
+            format!("{}; so nothing was changed", said.join("; "))
+        }
         Failed::BlankTitle => blank_title().to_string(),
         Failed::WaitsForItself(item) => {
             format!("a pause cannot wait for item {item} of its own work, which would wait for ever")
@@ -732,6 +746,25 @@ mod tests {
             failed_words(&failed),
             "the work of #3 has made its branch, and what an item continues changes only until its work's branch is \
              made: the branch was made from it"
+        );
+    }
+
+    #[test]
+    fn an_act_that_leaves_a_main_dependency_going_round_names_the_item_to_stand_under() {
+        let detour = |of: u64, main: u64, through: u64| driver::Detour {
+            of: ItemNumber(of),
+            main: ItemNumber(main),
+            through: ItemNumber(through),
+        };
+        assert_eq!(
+            failed_words(&Failed::Detour(vec![detour(7, 9, 8)])),
+            "#7 would stand under #9 by its main dependency, but #9 reaches #7 through #8, which depends on #7 too: \
+             make the dependency of #8 on #7 the main one; so nothing was changed"
+        );
+        let two = failed_words(&Failed::Detour(vec![detour(7, 9, 8), detour(5, 6, 4)]));
+        assert!(
+            two.contains("#7 would stand under #9") && two.contains("; #5 would stand under #6"),
+            "{two}"
         );
     }
 
