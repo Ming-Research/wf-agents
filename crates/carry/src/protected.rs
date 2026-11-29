@@ -4,8 +4,9 @@
 //!
 //! The work's own change under those paths is what its branch's head holds there that main, where the branch left it,
 //! does not: each file it adds, changes or deletes. Each file's change is told apart by its path and by what the file's
-//! own diff adds and takes out, with the lines around them and not the numbers of the lines ([`identity`]), so that
-//! main moving on, and the work taking main in, ask nothing again where the work's own change to the file is the same.
+//! own diff adds and takes out, with the lines around them and which of the places that hold the same lines it is at,
+//! and not the numbers of the lines ([`identity`]), so that main moving on, and the work taking main in, ask nothing
+//! again where the work's own change to the file is the same.
 //! The engine asks the owner of it by itself, in the question of `agents/asks.toml` (`[protected]`), which shows each
 //! file the owner has not let merge with why the work says it is needed and its change, and recommends the option
 //! `merges` names, which lets the change merge: asked again under its name where a file of it is another change, or
@@ -71,30 +72,86 @@ impl File {
 }
 
 /// What tells a file's change apart from another, the digest of its diff (as [`change`] gives it, with the lines of
-/// context [`CONTEXT`] names) without what moves while the change stays the same: the line numbers and the heading of
-/// the section a hunk begins in, the names of the commits' blobs, and the paths. What stays is the mode's change and
-/// each line the change adds or takes out, with the lines around it, so that the same lines added in another place of
-/// the file, where the file means something else, are another change; and main's own changes to the file, away from the
-/// lines of the change, leave it as it was. What it costs: main editing within the lines around the change makes the
-/// file another change, which is asked again; and a change that moves a line between two places with the same lines
-/// around them is the same change.
-fn identity(diff: &str) -> String {
+/// context [`CONTEXT`] names) and of what the file held before it (`before`), without what moves while the change
+/// stays the same: the line numbers and the heading of the section a hunk begins in, the names of the commits' blobs,
+/// and the paths. What stays is the mode's change and each line the change adds or takes out, with the lines around it,
+/// so that the same lines added in another place of the file, where the file means something else, are another change;
+/// and, for each hunk, how many places of the file before it hold the same lines it begins at (the lines it takes out
+/// and the lines around it), so that the same lines added in another of two places with the same lines around them are
+/// another change as well. Main's own changes to the file, away from the lines of the change, leave it as it was. What
+/// it costs: main editing within the lines around the change makes the file another change, which is asked again; and
+/// so does main adding, before the change, another place that holds the same lines as the place the change is at.
+fn identity(diff: &str, before: &str) -> Result<String, String> {
     const MODES: [&str; 4] = ["new file mode ", "deleted file mode ", "old mode ", "new mode "];
-    let mut kept = String::new();
-    let mut hunks = false;
     // Split at the line feed alone: a carriage return ending a line is part of it, as git's diff keeps it.
+    let base: Vec<&str> = before.split_terminator('\n').collect();
+    let mut kept = String::new();
+    let mut hunk: Option<Hunk> = None;
     for line in diff.split_terminator('\n') {
         // Every line of a hunk begins with a space, `+`, `-` or `\`: one that begins `@@` is a hunk's own heading.
         if line.starts_with("@@") {
-            hunks = true;
-            continue;
-        }
-        if hunks || MODES.iter().any(|mode| line.starts_with(mode)) {
+            if let Some(hunk) = hunk.take() {
+                hunk.end(&base, &mut kept);
+            }
+            hunk = Some(Hunk::begin(line)?);
+        } else if let Some(hunk) = hunk.as_mut() {
+            hunk.read(line);
+        } else if MODES.iter().any(|mode| line.starts_with(mode)) {
             kept.push_str(line);
             kept.push('\n');
         }
     }
-    work::digest(&kept)
+    if let Some(hunk) = hunk {
+        hunk.end(&base, &mut kept);
+    }
+    Ok(work::digest(&kept))
+}
+
+/// A hunk of a file's diff, as [`identity`] reads it.
+struct Hunk<'a> {
+    /// Where the lines it takes out and the lines around them begin in the file, counted from 0.
+    at: usize,
+    /// Those lines, as the diff gives them.
+    old: Vec<&'a str>,
+    /// What the hunk adds, takes out and has around them, as the diff gives it, a line feed ending each line.
+    text: String,
+}
+
+impl<'a> Hunk<'a> {
+    /// The hunk a heading of the form `@@ -<start>[,<count>] +<start>[,<count>] @@ <section>` begins.
+    fn begin(heading: &str) -> Result<Hunk<'a>, String> {
+        let start = (heading.strip_prefix("@@ -"))
+            .and_then(|rest| rest.split([' ', ',']).next())
+            .and_then(|start| start.parse::<usize>().ok())
+            .ok_or_else(|| format!("a hunk of a diff begins with `{heading}`, which is not a hunk's heading"))?;
+        Ok(Hunk {
+            at: start.saturating_sub(1),
+            old: Vec::new(),
+            text: String::new(),
+        })
+    }
+
+    fn read(&mut self, line: &'a str) {
+        if let Some(old) = line.strip_prefix([' ', '-']) {
+            self.old.push(old);
+        }
+        self.text.push_str(line);
+        self.text.push('\n');
+    }
+
+    /// Puts the hunk in the identity: its lines, after how many places of the file before it hold the lines it begins
+    /// at (the file's lines `base`).
+    fn end(self, base: &[&str], kept: &mut String) {
+        let len = self.old.len();
+        let before = if len == 0 {
+            0
+        } else {
+            (0..self.at.min(base.len()))
+                .filter(|&place| base.get(place..place + len) == Some(self.old.as_slice()))
+                .count()
+        };
+        kept.push_str(&format!("@@ {before}\n{}", self.text));
+    }
 }
 
 /// The work's own change under the protected paths, between where it left main and its head.
@@ -145,9 +202,17 @@ pub(crate) async fn change(
         args.extend([base, head, "--", literal.as_str()]);
         // Whole, as git wrote it: what ends the last line of the change tells it apart too.
         let whole = git::git_whole(&place.dir, &args).await?;
+        // What the file held at `base`, to count the places of it that hold the lines a hunk begins at. A file that
+        // is new, and a submodule, hold no lines of text.
+        let (mode, blob) = (fields[0], fields[2]);
+        let before = if blob.bytes().all(|byte| byte == b'0') || mode == ":160000" {
+            String::new()
+        } else {
+            git::git_whole(&place.dir, &["cat-file", "blob", blob]).await?
+        };
         files.push(File {
             path: path.to_string(),
-            id: identity(&whole),
+            id: identity(&whole, &before)?,
             diff: whole.trim_end().to_string(),
         });
     }
@@ -897,6 +962,50 @@ pub(crate) mod tests {
         );
     }
 
+    // Two places of a workflow that read the same, a job and its copy: the owner's yes to a line added in the one is
+    // no yes to the same line added in the other.
+    #[tokio::test]
+    async fn the_same_line_added_in_the_other_of_two_places_that_read_the_same_is_another_change() {
+        let section = "a\nb\nc\nd\ne\nf\ng\n";
+        let (repo, place) = started_on(&format!("{section}{section}")).await;
+        let with_mine = section.replacen("d\n", "d\nmine\n", 1);
+        commits(&place.dir, "AGENTS.md", &format!("{with_mine}{section}"));
+        let asked = looked(&repo, &place, &Work::default()).await.unwrap().unwrap();
+        let work = asked_with(asked, Some(words().merges));
+        let first = change_now(&repo, &place).await;
+        assert!(held_back(&work, &words(), &first).is_empty());
+        commits(&place.dir, "AGENTS.md", &format!("{section}{with_mine}"));
+        let second = change_now(&repo, &place).await;
+        assert_ne!(second.key(), first.key());
+        assert_eq!(
+            held_back(&work, &words(), &second),
+            ["AGENTS.md"],
+            "the line added in the other place is not the one the owner let merge"
+        );
+    }
+
+    // What main adds is counted against the file the work's change is made to: a place that reads the same, which main
+    // makes before the work's change, is another change of the file, one it makes after is not.
+    #[tokio::test]
+    async fn main_making_a_place_that_reads_the_same_asks_the_file_again_where_it_comes_before_the_change_only() {
+        let start = "top\nq1\nq2\nq3\nq4\nq5\nq6\nbetween\na\nb\nc\nd\ne\nf\ng\nbottom\nr1\nr2\nr3\nr4\nr5\nr6\n";
+        let same = "b\nc\nd\ne\nf\ng\n";
+        for (replaced, asked_again) in [("q1\nq2\nq3\nq4\nq5\nq6\n", true), ("r1\nr2\nr3\nr4\nr5\nr6\n", false)] {
+            let (repo, place) = started_on(start).await;
+            commits(&place.dir, "AGENTS.md", &start.replacen("d\n", "d\nmine\n", 1));
+            let asked = looked(&repo, &place, &Work::default()).await.unwrap().unwrap();
+            let work = asked_with(asked, Some(words().merges));
+            commits(&repo.project.repo, "AGENTS.md", &start.replacen(replaced, same, 1));
+            run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+            let change = change_now(&repo, &place).await;
+            assert_eq!(
+                held_back(&work, &words(), &change).is_empty(),
+                !asked_again,
+                "main makes a place that reads the same by changing {replaced:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn only_the_file_changed_after_the_owner_let_the_change_merge_is_asked_again() {
         let (repo, place) = started().await;
@@ -1019,30 +1128,70 @@ pub(crate) mod tests {
                 "diff --git a/f b/f\nindex 1111111..2222222 100644\n--- a/f\n+++ b/f\n@@ {numbers} @@ {heading}\n {before}\n+{added}\n-gone\n z\n"
             )
         };
-        let one = identity(&diff("-3,3 +3,3", "# Section", "a", "x"));
+        let id = |diff: &str| identity(diff, "").unwrap();
+        let one = id(&diff("-3,3 +3,3", "# Section", "a", "x"));
         assert_eq!(
             one,
-            identity(&diff("-40,3 +41,3", "# Another section", "a", "x")),
+            id(&diff("-40,3 +41,3", "# Another section", "a", "x")),
             "the numbers and the heading of the hunk move without the change"
         );
-        assert_ne!(
-            one,
-            identity(&diff("-3,3 +3,3", "# Section", "a", "y")),
-            "another line added"
-        );
-        assert_ne!(
-            one,
-            identity(&diff("-3,3 +3,3", "# Section", "b", "x")),
-            "another place"
-        );
+        assert_ne!(one, id(&diff("-3,3 +3,3", "# Section", "a", "y")), "another line added");
+        assert_ne!(one, id(&diff("-3,3 +3,3", "# Section", "b", "x")), "another place");
         // The first line of the hunk's body is not mistaken for a header, and the mode of a new file is told.
         let removes =
             "diff --git a/f b/f\nindex 1111111..2222222 100644\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n--- a comment\n+x\n";
         let other = removes.replace("--- a comment", "--- another comment");
-        assert_ne!(identity(removes), identity(&other));
+        assert_ne!(id(removes), id(&other));
         let plain = "diff --git a/f b/f\nnew file mode 100644\nindex 0000000..2222222\n--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+x\n";
         let runs = plain.replace("100644", "100755");
-        assert_ne!(identity(plain), identity(&runs), "the mode is part of the change");
+        assert_ne!(id(plain), id(&runs), "the mode is part of the change");
+        let heading = identity("diff --git a/f b/f\n@@ somewhere @@\n+x\n", "");
+        assert!(
+            heading.is_err(),
+            "a hunk that begins with no line number is refused: {heading:?}"
+        );
+    }
+
+    #[test]
+    fn a_hunk_is_told_apart_by_how_many_places_before_it_hold_the_lines_it_begins_at() {
+        // The hunk adds a line to a place of five lines, which the file holds once or more.
+        let add = |start: usize| format!("@@ -{start},5 +{start},6 @@\n k\n l\n m\n+mine\n n\n o\n");
+        let (place, other) = ("k\nl\nm\nn\no\n", "p\nq\nr\ns\nt\n");
+        let id = |diff: &str, file: &str| identity(diff, file).unwrap();
+        let alone = id(&add(1), place);
+        assert_eq!(
+            alone,
+            id(&add(6), &format!("{other}{place}")),
+            "the only place: where it stands in the file is not part of the change"
+        );
+        assert_eq!(
+            alone,
+            id(&add(1), &format!("{place}{other}{place}")),
+            "a place after it counts for nothing"
+        );
+        assert_ne!(
+            alone,
+            id(&add(6), &format!("{place}{place}")),
+            "another place before it: the second of two"
+        );
+        assert_ne!(
+            id(&add(6), &format!("{place}{place}")),
+            id(&add(11), &format!("{place}{place}{place}")),
+            "the second of two is not the third of three"
+        );
+        // Each hunk of a diff is counted by itself, the first and the last as well.
+        let thrice = format!("{place}{place}{place}");
+        let two = |first: usize, second: usize| id(&format!("{}{}", add(first), add(second)), &thrice);
+        assert_ne!(
+            two(1, 11),
+            two(6, 11),
+            "the first hunk is the first place in the one and the second in the other"
+        );
+        assert_ne!(
+            two(1, 6),
+            two(1, 11),
+            "the second hunk is the second place in the one and the third in the other"
+        );
     }
 
     #[tokio::test]

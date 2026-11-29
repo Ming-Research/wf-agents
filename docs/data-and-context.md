@@ -228,11 +228,13 @@ new session lacks it.
     until the owner answers (31); asked by the check before the merge, it holds the work (32); and the check does not
     pass while it stands unanswered (33). Where it is asked is the flow's, and never follows who made what it asks
     about (principle a-cell-knows-only-its-data). The owner's yes is to each file's own change, told apart by what the
-    file's diff adds and takes out with the lines around them, and not by the content the file ends with: a file the
-    owner let merge is not asked again, whatever main does to the rest of it and however often the work takes main in,
-    and a question asks only the files not yet let merge. It costs two things, each chosen over a number of the line,
-    which moves with main: a file is asked again where main edits within the lines around the change, and a change that
-    moves a line between two places with the same lines around them is the same change.
+    file's diff adds and takes out with the lines around them, and by how many places of the file before it hold the
+    lines each hunk begins at, so that the same line added in the other of two places that read the same is another
+    change; and not by the content the file ends with: a file the owner let merge is not asked again, whatever main
+    does to the rest of it and however often the work takes main in, and a question asks only the files not yet let
+    merge. It costs two things, each chosen over a number of the line, which moves with main: a file is asked again
+    where main edits within the lines around the change, and where main makes, before the change, another place that
+    holds the same lines as the place the change is at.
 
 ## The owner's words
 
