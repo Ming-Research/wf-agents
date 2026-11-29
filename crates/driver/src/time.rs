@@ -1096,9 +1096,10 @@ mod tests {
                 stretch(5500, 6000, Went::Paused),
             ]
         );
-        // Another work's being let through holds this one as it was held.
+        // Another work's being let through holds this one as it was held. Its time is no point this work's stretches
+        // are cut at, so it is the time the pause was set, where the one stretch of the pause is read, that shows it.
         assert_eq!(
-            stretches(&[span(&[(2, 4400)]), engines.clone()]),
+            stretches(&[span(&[(2, 4000)]), engines.clone()]),
             stretches(&[span(&[]), engines]),
         );
     }
