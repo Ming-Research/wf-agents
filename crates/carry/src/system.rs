@@ -129,7 +129,7 @@ pub struct Filling {
     pub named_checks: Option<String>,
     /// What fills `{measure}`; none where no tool's file gives words for it.
     pub measure: Option<String>,
-    /// What fills `{store}`: what the schema's comments say of the store ([`crate::store`]).
+    /// What fills `{store}`: the schema's opening and each table with its columns' names ([`crate::store`]).
     pub store: String,
 }
 
