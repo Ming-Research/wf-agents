@@ -72,7 +72,6 @@ The Flow view's line holds the same on the matrix and on the flowchart: the flow
 ### decision the-legends-begin-with-the-marks-both-charts-draw
 The legends of the matrix and of the flowchart, on the line under the view's line, list the marks both draw first, in one order, then a divider and the marks of that chart alone.
 - replaced: Each chart's legend in an order of its own was on main; the owner changed it, because the two legends should look the same.
-- rejected: an agent proposed keeping each chart's own legend as it was; the owner rejected it, because it does not end the difference between the two legends.
 - rejected: an agent proposed folding the legend behind a button at the right of the line, the same on both charts; the owner rejected it, because reading the marks would take one more press, and there are more than a dozen of them, often needed.
 
 ### decision a-group-of-rows-is-under-its-title
