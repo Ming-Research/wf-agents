@@ -1204,7 +1204,11 @@ mod tests {
             Ok(None),
             "ps's own word for no such process"
         );
-        assert_eq!(ps_of("echo", &["a  b"]).await, Ok(Some("a b".to_string())));
+        assert_eq!(
+            ps_of("echo", &["  a b  "]).await,
+            Ok(Some("a b".to_string())),
+            "what ps prints, without the blanks around it"
+        );
         assert_eq!(super::group_of(NO_SUCH).await, Ok(None), "no process has that number");
         assert!(super::started(std::process::id()).await.expect("ps runs").is_some());
         let no_kill = signalled("/nonexistent/kill", &["-0", "1"])
