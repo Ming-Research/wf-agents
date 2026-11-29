@@ -854,7 +854,6 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
                 }
               >
                 {dollars(b.spent.usdMicros)}
-                {b.underWay > 0 && <span className="muted"> +{b.underWay} under way</span>}
               </td>
               <td title={fullTime(b.latest)}>{clock(b.latest)}</td>
             </tr>

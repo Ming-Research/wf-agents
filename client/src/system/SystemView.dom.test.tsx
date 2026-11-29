@@ -257,7 +257,7 @@ describe('the System view', () => {
     const rows = [...table.querySelectorAll('tbody tr')];
     // The item sent back most first; a reason told twice in one round counts that round once.
     expect(rows.map((r) => texts(r, 'td').slice(1, 6))).toEqual([
-      ['W52', '3', 'not_handed_in code ×3, written_twice code ×1', 'implement ×2, review ×1', '$3.00 +1 under way'],
+      ['W52', '3', 'not_handed_in code ×3, written_twice code ×1', 'implement ×2, review ×1', '$3.00'],
       ['W51', '1', 'dealt_with_nothing code ×1', 'plan ×1', '$0.50'],
     ]);
     // Each reason is its key and the block it is about in the monospace, as the Step shows them, and the cells' names are
