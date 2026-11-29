@@ -802,7 +802,7 @@ async fn a_run_no_runner_took_is_cancelled_and_holds_what_asked() {
         })
     );
     assert!(
-        began.elapsed() < Duration::from_secs(2),
+        began.elapsed() < Duration::from_secs(30),
         "the timeout was not waited for"
     );
     assert_eq!(hub.github().runners_asked(), 1, "the runners were asked after once");
@@ -832,7 +832,7 @@ async fn a_run_github_never_lists_holds_what_asked_as_a_fault_of_its_own() {
         })
     );
     assert!(
-        began.elapsed() < Duration::from_secs(2),
+        began.elapsed() < Duration::from_secs(30),
         "the timeout was not waited for"
     );
     assert!(cancelled(&hub).is_empty(), "no run was listed to cancel");
@@ -1018,13 +1018,7 @@ async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
     let asked = named(&["tools::tests::a"], &["lint"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
         // The job passes once the cancel was asked, not before.
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !hub.github().asked().contains(&Asked::Cancel(1000)) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("the cancel was asked");
+        until("the cancel asked", || hub.github().asked().contains(&Asked::Cancel(1000))).await;
         hub.github()
             .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
         hub.github().finish_runs();
@@ -1052,9 +1046,14 @@ async fn a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_t
     );
     let asked = named(&["tools::tests::a"], &["lint"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The run completes while its job reads in progress, and the engine reads the job again before it passes.
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
         hub.github().finish_runs();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let seen = hub.github().jobs_looked().len();
+        until("a look at its jobs after the run completed", || {
+            hub.github().jobs_looked().len() > seen
+        })
+        .await;
         hub.github()
             .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
     });
@@ -1443,9 +1442,7 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     // A person cancels the run of the next request while it goes on.
     let asked = measured(&["compare"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        while hub.dispatched().len() < 2 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        until("the run of the next request", || hub.dispatched().len() >= 2).await;
         hub.github().cancel_runs();
     });
     let said = said.expect("said").expect("run");
@@ -1538,9 +1535,7 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
         .host
         .run_tests(&on, &asked, whitefoot.call(), &repository, &mut stop);
     let (firn_said, whitefoot_said) = tokio::join!(firn.named_check(&asked), async {
-        while firn.dispatched().is_empty() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        until("firn's run", || !firn.dispatched().is_empty()).await;
         tokio::pin!(whitefoot_asks);
         tokio::select! {
             _ = &mut whitefoot_asks => panic!("whitefoot measured beside firn"),
@@ -1601,9 +1596,7 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
             }
         },
         async {
-            while one.dispatched().is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+            until("one's run", || !one.dispatched().is_empty()).await;
             other.named_check(&asked).await
         }
     );
@@ -1635,7 +1628,10 @@ async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
         .expect("a turn");
     let asked = named(&["tools::tests::a"], &[]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // The run is asked for, and more than the time it may take passes while the machine is held, the engine looking
+        // at it after that time.
+        until("the run asked for", || !hub.dispatched().is_empty()).await;
+        passed_and_looked_again(&hub, Duration::from_millis(1500)).await;
         let asked = hub.github().asked();
         assert_eq!(hub.dispatched().len(), 1, "{asked:?}");
         assert!(

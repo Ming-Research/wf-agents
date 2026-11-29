@@ -73,6 +73,8 @@ struct Kept {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Looked {
     pub(crate) counted: bool,
+    /// When it was made.
+    pub(crate) at: tokio::time::Instant,
 }
 
 /// What a run by hand gives: its jobs, and the artifact it uploads, with its name, where it uploads one.
@@ -616,7 +618,10 @@ impl Api for Fake {
         std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
         let counted = tag != Some(now.as_str());
-        kept.looked.push(Looked { counted });
+        kept.looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
         Ok(match counted {
             true => Listed::Runs { runs, tag: Some(now) },
             false => Listed::Unchanged,
@@ -713,7 +718,10 @@ impl Api for Fake {
         std::hash::Hash::hash(&format!("{jobs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
         let counted = tag != Some(now.as_str());
-        kept.jobs_looked.push(Looked { counted });
+        kept.jobs_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
         Ok(match counted {
             true => Jobs::Listed { jobs, tag: Some(now) },
             false => Jobs::Unchanged,

@@ -1,6 +1,7 @@
 //! A run is given back once its jobs have ended: what the wait for them does where a job never ends,
-//! where the wait is told to stop, and how a result is worded where the run came to nothing to count. Each wait here is
-//! real time, with the time a run may take shortened.
+//! where the wait is told to stop, and how a result is worded where the run came to nothing to count. The time a run may
+//! take is shortened, and is real time, which a slow machine only lengthens; what a test does to the fake GitHub after
+//! the engine has done something it waits for with `until`, never for a time.
 
 use super::super::api::Outcome;
 use super::fast::{junit_green, named};
@@ -25,9 +26,15 @@ async fn a_completed_run_whose_job_never_ends_is_given_back_after_the_time_it_ma
     );
     let asked = named(&["tools::tests::a"], &["lint"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The run completes while its job reads in progress, and the engine reads that job once more before it reads it
+        // waiting for a runner.
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
         hub.github().finish_runs();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let seen = hub.github().jobs_looked().len();
+        until("a look at its jobs after the run completed", || {
+            hub.github().jobs_looked().len() > seen
+        })
+        .await;
         hub.github().fast(
             &head,
             vec![check("lint", Outcome::Queued)],
@@ -39,14 +46,14 @@ async fn a_completed_run_whose_job_never_ends_is_given_back_after_the_time_it_ma
     assert!(!said.contains("did not complete within"), "{said}");
     // The jobs were waited for the time the run may take, not given back at the first read or when the job changed.
     assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
-    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
 }
 
 // A call withdrawn while the jobs of a completed run are read again, to wait for them to end, stops at once and gives
-// nothing, not after the time the run may take: here five seconds, which the call must not wait out.
+// nothing, not after the time the run may take: here forty seconds, which the call must not wait out.
 #[tokio::test]
 async fn a_call_withdrawn_while_the_jobs_of_a_completed_run_are_waited_for_gives_nothing_at_once() {
-    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "5s".to_string());
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "40s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
     hub.github().fast(
@@ -60,9 +67,13 @@ async fn a_call_withdrawn_while_the_jobs_of_a_completed_run_are_waited_for_gives
     let asked = named(&["tools::tests::a"], &["lint"]);
     let began = tokio::time::Instant::now();
     let withdrawing = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
         hub.github().finish_runs();
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        let seen = hub.github().jobs_looked().len();
+        until("a look at its jobs after the run completed", || {
+            hub.github().jobs_looked().len() > seen
+        })
+        .await;
         held.stop(1, ());
     };
     let (on_branch, lock, call) = (branch(&place), Mutex::new(()), hub.call());
@@ -71,7 +82,7 @@ async fn a_call_withdrawn_while_the_jobs_of_a_completed_run_are_waited_for_gives
         withdrawing
     );
     assert_eq!(said.expect("no failure"), None);
-    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
 }
 
 // Of the full workflows, a run with no result that was read and no job that came to anything is said by a first line

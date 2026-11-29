@@ -76,7 +76,7 @@ fn ci() -> flow::agents::Ci {
             budget: None,
             checks: vec!["lint".to_string()],
             results: "test-results".to_string(),
-            too_long: "2s".to_string(),
+            too_long: "1m".to_string(),
         },
         full: CiFull {
             workflows: vec!["ci.yml".to_string()],
@@ -108,12 +108,14 @@ fn words() -> flow::agents::PullRequest {
         .pull_request
 }
 
-/// How the tests' host judges the CI: the checks `lint` and `test`, and short waits.
+/// How the tests' host judges the CI: the checks `lint` and `test`, and short polls. The time a run may take and the
+/// window a run may wait to be taken are long, a minute each: a test that goes through one of them sets its own short, and
+/// every other test is not cut by a machine that is slow for a moment.
 fn config(bare: &std::path::Path) -> Config {
     Config {
         url: bare.display().to_string(),
         remote: "origin".to_string(),
-        start: Duration::from_millis(300),
+        start: Duration::from_secs(60),
         merge_method: "squash".to_string(),
         delete_branch: false,
         ci: Some(ci()),
@@ -741,6 +743,31 @@ async fn a_run_that_uploads_no_junit_holds_the_work_and_a_job_that_ended_without
     );
 }
 
+/// Waits until `held` is true, for as long as it takes up to a minute, and fails saying what it waited for. A test that
+/// has the fake GitHub change after the engine has done something waits on that with this, never for a time: the
+/// machine that runs the tests runs other work too, and the engine and the test are both late together or not at all.
+async fn until(what: &str, mut held: impl FnMut() -> bool) {
+    let began = tokio::time::Instant::now();
+    while !held() {
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "a minute passed and still not: {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Lets `time` pass, then waits until the engine has looked at the runs once more: what it decides about a window or a
+/// time it may take it has decided with the time passed. The time is real, which a slow machine only lengthens.
+async fn passed_and_looked_again(hub: &Hub, time: Duration) {
+    tokio::time::sleep(time).await;
+    let seen = hub.github().looked().len();
+    until("a look at the runs after the time passed", || {
+        hub.github().looked().len() > seen
+    })
+    .await;
+}
+
 /// The runs GitHub was asked to cancel, in order.
 fn cancelled(hub: &Hub) -> Vec<u64> {
     (hub.github().asked().into_iter())
@@ -891,7 +918,7 @@ async fn a_stopped_wait_gives_nothing() {
     let mut stop = held.hold(1, ()).expect("held");
     let place = hub.place();
     let stopping = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        until("a look at the runs", || !hub.github().looked().is_empty()).await;
         held.stop(1, ());
     };
     let (branch, main, repository) = (branch(&place), hub.main_on_github(), Mutex::new(()));

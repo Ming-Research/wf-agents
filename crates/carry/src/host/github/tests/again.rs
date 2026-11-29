@@ -10,14 +10,9 @@ use super::fast::{junit_green, measured, measuring, named, timings};
 use super::*;
 use crate::host::Named;
 
-/// Waits until GitHub was asked for this many runs, or for as long as a test may.
+/// Waits until GitHub was asked for this many runs.
 async fn asked_for(hub: &Hub, runs: usize) {
-    for _ in 0..2000 {
-        if hub.dispatched().len() >= runs {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    until("GitHub asked for the runs", || hub.dispatched().len() >= runs).await;
 }
 
 /// Drives what asks for a run until GitHub was asked for one more, and drops it there, as the engine that stops
