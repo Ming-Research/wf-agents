@@ -16,6 +16,7 @@
 //! ([`held_waits`]). All of it is read from the records alone, so that a restart of the engine changes none of it
 //! (principle `state-from-records`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::records::Obstacle;
@@ -522,10 +523,11 @@ impl<'a> Waits<'a> {
             };
             // What kept the work from the turn is the room the work was left, the walk deciding it as the driver did.
             let room = Room { turn, ..Room::FREE };
-            match place {
-                Some(place) => waited(&kept, &work.records.before(place), then, stopping, outside, room),
-                None => waited(&kept, &work.records, then, stopping, outside, room),
-            }
+            let records = match place {
+                Some(place) => Cow::Owned(work.records.before(place)),
+                None => Cow::Borrowed(&work.records),
+            };
+            waited(&kept, &records, then, stopping, outside, room)
         }))
     }
 }
@@ -540,7 +542,7 @@ impl<'a> Waits<'a> {
 /// installed decides on them, in the room the engine left the work.
 fn waited(
     kept: &Kept<'_>,
-    records: &Records,
+    records: &Cow<'_, Records>,
     then: owner::Shared<'_>,
     stopping: bool,
     outside: Outside,
@@ -597,17 +599,23 @@ fn takes_turn(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
 /// Whether the turn keeps a run at rest, which the walk goes on at the cell, from beginning its next round, as the
 /// engine says it of the same records in the same room ([`engine::held`]): the room keeps the work from the turn, the
 /// cell takes it, and what the run does next is a round, for a run that sends back what it returned or ends begins
-/// none and waits for nothing. A work is read as the engine reads it, the records as they stood then with what else it
-/// holds, which only a run at a cell that takes the turn in a room that keeps the work from it needs.
-fn kept_from_turn(kept: &Kept<'_>, records: &Records, cell: &decide::CellId, room: Room) -> bool {
+/// none and waits for nothing. The engine reads a whole work, so where the records are the work's own the work is read
+/// as it is, and where they are what it recorded before a place ([`Records::before`]) the work is copied once with
+/// those records in place of its own ([`Work::on_records`]); only a run at a cell that takes the turn in a room that
+/// keeps the work from it needs either.
+fn kept_from_turn(kept: &Kept<'_>, records: &Cow<'_, Records>, cell: &decide::CellId, room: Room) -> bool {
     if room.turn.is_none() || !takes_turn(kept, cell) {
         return false;
     }
-    let then = Work {
-        records: records.clone(),
-        ..kept.work.clone()
+    let before;
+    let then = match records {
+        Cow::Borrowed(_) => kept.work,
+        Cow::Owned(records) => {
+            before = kept.work.on_records(records.clone());
+            &before
+        }
     };
-    matches!(engine::held(kept.flow, &then, room), Some(Holder::Turn(_)))
+    matches!(engine::held(kept.flow, then, room), Some(Holder::Turn(_)))
 }
 
 #[cfg(test)]
@@ -727,7 +735,14 @@ mod tests {
             cannot_run: None,
         };
         with_kept(flow, work, |kept| {
-            waited(kept, &work.records, then, false, Outside::default(), Room::FREE)
+            waited(
+                kept,
+                &Cow::Borrowed(&work.records),
+                then,
+                false,
+                Outside::default(),
+                Room::FREE,
+            )
         })
     }
 
@@ -1166,6 +1181,72 @@ mod tests {
         );
     }
 
+    // A work going on, whose bar is drawn up to now, waits for the turn after its latest entry as it did before it: no
+    // entry follows to cut its records at, so they are read as they are. The work here failed its round at 7000 and
+    // would begin it again from then to 9000, while another work holds the turn from 2000 and this one has wanted it from
+    // 3000. Fails where the records of the time after the latest entry are read as none, or the work without its other
+    // records, or the turn is read as free there.
+    #[test]
+    fn a_work_going_on_waits_for_the_turn_after_its_latest_entry_as_before_it() {
+        let flow = flow_with("takes_turn = true\n");
+        let work = held_back(&flow);
+        let turns = |other: Option<TurnSpan>| {
+            let wants = TurnSpan {
+                from: Time(3000),
+                until: None,
+                stand: Stand::Wants {
+                    since: Time(3000),
+                    passed_over: false,
+                },
+            };
+            vec![
+                (WorkNumber(2), other.into_iter().collect()),
+                (WorkNumber(1), vec![wants]),
+            ]
+        };
+        let holds = TurnSpan {
+            from: Time(2000),
+            until: None,
+            stand: Stand::Holds,
+        };
+        let to = |other: Option<TurnSpan>| {
+            with_kept(&flow, &work, |kept| {
+                stretches_to(
+                    kept,
+                    &[],
+                    &[],
+                    &[],
+                    turns(other),
+                    Time(9000),
+                    Some(Time(9000)),
+                    &mut Decided::default(),
+                )
+            })
+        };
+        let rest = [
+            stretch(0, 1000, Went::Model),
+            stretch(6000, 7000, Went::Model),
+            stretch(1000, 3000, Went::Owner),
+        ];
+        assert_eq!(
+            to(Some(holds)),
+            [
+                &rest[..],
+                &[stretch(3000, 6000, Went::Turn), stretch(7000, 9000, Went::Turn)]
+            ]
+            .concat()
+        );
+        // Nothing holds it: the turn is free, and no round began, which is the slots'.
+        assert_eq!(
+            to(None),
+            [
+                &rest[..],
+                &[stretch(3000, 6000, Went::Slot), stretch(7000, 9000, Went::Slot)]
+            ]
+            .concat()
+        );
+    }
+
     #[test]
     fn a_cell_that_takes_no_turn_is_not_held_back_by_another_work_holding_it() {
         let flow = flow();
@@ -1421,7 +1502,7 @@ mod tests {
             with_kept(flow, &work, |kept| {
                 waited(
                     kept,
-                    &work.records,
+                    &Cow::Borrowed(&work.records),
                     owner::Shared::default(),
                     false,
                     outside,
