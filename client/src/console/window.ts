@@ -3,6 +3,7 @@
 // it, the owner's and the replies, and where the questions put to the owner stand among them. Pure, so that the window
 // draws made-up items as it will draw real ones.
 
+import type { Region } from '../works-api';
 import { pointersIn } from './markdown';
 
 /// Who writes a message, or is named in one to receive it, besides a cell or a line of the flow.
@@ -12,8 +13,8 @@ export type Who = 'owner' | 'architect' | 'assistant';
 /// (`D1`), the implementation (`I1`), or a cell that asked the owner a question while working.
 export type MessageCell = string;
 
-/// A passage of the body, written in markdown. Changed when it changed since the owner last marked the item read.
-export type Passage = { kind: 'text'; text: string; changed?: boolean };
+/// A passage of the body, written in markdown.
+export type Passage = { kind: 'text'; text: string };
 
 /// A part of the body: a passage, or a choice that waits for the owner where it stands in the text, which the owner
 /// may already have confirmed while others still wait. A choice a cell asked while working (`asks`) is answered to the
@@ -28,7 +29,6 @@ export type Part =
       recommended: number | null;
       chosen: number | null;
       confirmed?: boolean;
-      changed?: boolean;
       asks?: { cell: string; question: string; version: number };
       holds?: boolean;
       /// Why the cell that asked it does not run now, where its condition does not hold: the question holds the work at
@@ -50,9 +50,9 @@ export type Message = {
   text: string;
   /// Of the owner's words to a cell: whether a run of that cell has begun with them; of any other message, none.
   taken?: boolean;
-  /// Of a reply of a cell that the engine counts as one: the block and the number of the version that holds it, and
-  /// whether the owner has read it; of any other message, none.
-  reply?: { block: string; version: number; read: boolean };
+  /// Of a reply of a cell that the engine counts as one: the block, the number of the version that holds it and the
+  /// place of the entry that wrote it, by which the engine names it among what is new; of any other message, none.
+  reply?: { block: string; version: number; at: number };
 };
 
 /// A version of a block of the work, by its block and its number among the block's versions, as the engine names it.
@@ -70,45 +70,15 @@ export type Body = {
   messages: Message[];
 };
 
-/// A text's paragraphs: the runs of lines between blank lines, a fenced block kept whole with the blank lines in it.
-export function paragraphsOf(text: string): string[] {
-  const out: string[] = [];
-  let lines: string[] = [];
-  let fenced = false;
-  const end = () => {
-    if (lines.length > 0) out.push(lines.join('\n'));
-    lines = [];
-  };
-  for (const line of text.split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    if (!fenced && line.trim() === '') end();
-    else lines.push(line);
-  }
-  end();
-  return out;
-}
+/// Whether a section of the body, by its title, which is the datum the card names, is new to the owner, as the engine's
+/// areas new in the item say.
+export const sectionIsNew = (news: readonly Region[], title: string): boolean =>
+  news.some((r) => r.kind === 'section' && r.block === title);
 
-/// A text as passages against the text the owner last read: each run of its paragraphs that the read text has no equal
-/// of is one passage marked changed, the paragraphs between them passages not marked. With nothing read before, or
-/// nothing changed, the text is one passage unmarked: an item the owner has read nothing of is new as a whole.
-export function passagesOf(text: string, read: string | null): Passage[] {
-  if (read === null) return [{ kind: 'text', text }];
-  const had = new Set(paragraphsOf(read).map((p) => p.trim()));
-  const passages: Passage[] = [];
-  let changes = 0;
-  for (const paragraph of paragraphsOf(text)) {
-    const changed = !had.has(paragraph.trim());
-    const last = passages[passages.length - 1];
-    if (changed) changes += 1;
-    if (last !== undefined && (last.changed === true) === changed) last.text += `\n\n${paragraph}`;
-    else passages.push({ kind: 'text', text: paragraph, ...(changed ? { changed } : {}) });
-  }
-  return changes === 0 ? [{ kind: 'text', text }] : passages;
-}
-
-/// How many parts of the body changed since the owner last read the item.
-export const changedIn = (b: Body): number =>
-  b.sections.flatMap((s) => s.parts).filter((p) => p.changed === true).length;
+/// Whether a reply of a cell is new to the owner, as the engine's areas new in the item say: by its block and the place
+/// of the entry that wrote it.
+export const replyIsNew = (news: readonly Region[], reply: { block: string; at: number }): boolean =>
+  news.some((r) => r.kind === 'reply' && r.block === reply.block && r.at === reply.at);
 
 /// A question as a message quotes it to discuss it: its sentence, then each option's label, each on a line.
 export const quoteOf = (c: Choice): string => [c.question, ...c.options.map((o) => o.label)].join('\n');

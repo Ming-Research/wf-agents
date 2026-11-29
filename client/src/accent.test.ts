@@ -182,7 +182,9 @@ describe('the tokens', () => {
   });
 
   it('give every colour of theirs a place: a tone of the accent, what follows it, a grey or a ground, or a meaning the accent keeps clear of', () => {
-    const accent = [...Object.keys(TONES.light), 'running', 'running-text', 'track-model', 'track-tool'];
+    // What follows the accent: what runs, the model's and the tools' time, and the ground of what is new in an item's
+    // window, the accent mixed into the card.
+    const accent = [...Object.keys(TONES.light), 'running', 'running-text', 'track-model', 'track-tool', 'new-ground'];
     const neutral = [
       'ground',
       'card',

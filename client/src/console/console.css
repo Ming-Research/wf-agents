@@ -278,25 +278,13 @@
   margin-bottom: var(--space-12);
 }
 
-/* The body ends a group of sections with a hairline, as the page's panel does (`.panel-part-last`), the messages under it.
-   A passage changed since the owner read the item is marked in the margin at its left, as a card new to the owner is. */
 /* The item's text. No line closes it: the head of the messages under it has its own. */
 .cw-body {
   margin-bottom: 0;
 }
 
-.cw-part {
-  margin-left: calc(-1 * (var(--focus) + var(--space-4)));
-  padding-left: var(--space-4);
-  border-left: var(--focus) solid transparent;
-}
-
 .cw-part + .cw-part {
   margin-top: var(--space-8);
-}
-
-.cw-changed {
-  border-left-color: var(--accent);
 }
 
 /* A text written in Markdown, drawn with the page's own parts: its blocks a small step apart, in an item of a list and
@@ -724,8 +712,8 @@
   font-size: var(--size-small);
 }
 
-/* While something in the item is new to the owner: a line on the accent's tint over the body, its edge in line with
-   the changed passages' marks, saying what changed, and the link that marks the item read. */
+/* While something in the item is new to the owner: a line on the accent's tint over the body, saying how many areas are
+   new, and the link that marks the item read. */
 .cw-fresh {
   display: flex;
   align-items: center;
@@ -748,6 +736,12 @@
 /* The owner's own messages: on the accent's tint, as a question is, so that they stand apart from the answers. */
 .cw-message-owner {
   background: var(--accent-tint);
+}
+
+/* A reply new to the owner: on the ground of what is new, stronger than the owner's own messages' tint, as wide as
+   every message, as the owner's own messages are. */
+.cw-message-new {
+  background: var(--new-ground);
 }
 
 .cw-message .status-line {

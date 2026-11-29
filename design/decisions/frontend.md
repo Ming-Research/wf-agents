@@ -162,6 +162,10 @@ While the page is open, a browser notification tells the owner of each work that
 - rejected: an agent proposed a notification of the operating system, sent by the engine, as well as the browser's; the owner rejected it, because the browser's notifications are enough.
 - replaced: The engine's pause of all works, which it sets as it starts with works going on, left out of the notifications and of the bar's count, was on main; the owner changed it, because the engine stopped every work by itself and told the owner nothing.
 
+### decision the-browser-tells-the-owner-a-followed-item-is-done
+While the page is open and not looked at, a browser notification tells the owner once of each item he follows whose work merges, and a click opens it in the console; a cancel is told of not at all.
+- rejected: an agent proposed a notification of every merge; the owner rejected it, because he wants to be told only of the items he follows.
+
 ### decision a-hidden-page-reads-only-the-changed-items
 While the page is hidden it reads only the changed items, at each notice, so the browser's notifications still come; it reads the rest, and the items once more, when it is seen again.
 - replaced: Every read of every part made at each notice, whether or not the page was seen, was on main; the owner changed it, because a page nobody looks at should not ask the engine for what no one reads.

@@ -30,6 +30,7 @@ function toneOf(stands: NonNullable<Shown['stands']>) {
     deliver: false,
     fresh: 'none',
     areasNew: 0,
+    followed: false,
     begun: true,
     underWay: false,
     shadow: false,
@@ -472,7 +473,7 @@ describe('the cards of what waits for the owner', () => {
     const why = `The engine paused the work. Letting go of what the work held failed. ${failed}`;
     const steps: Step[] = [{ kind: 'paused', at: 9, time: 0, by: 'engine', why: failed }];
     const container = draw(
-      { kind: 'merged' },
+      { kind: 'merged', time: 5000 },
       [wait('pause', why, { kind: 'resume' })],
       undefined,
       (_, a) => {

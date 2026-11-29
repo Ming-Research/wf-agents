@@ -15,6 +15,7 @@ import {
   type ItemStanding,
   type Shown,
   walkOrder,
+  withFollows,
 } from './items';
 import { indexTree } from './tree';
 
@@ -55,8 +56,8 @@ function work(item: number, now: Now, states: CellNow['state'][] = ['notYet', 'n
 
 const NOW: Record<'open' | 'done' | 'cancelled', Now> = {
   open: { kind: 'next', cell: 'plan' },
-  done: { kind: 'merged' },
-  cancelled: { kind: 'cancelled' },
+  done: { kind: 'merged', time: 5000 },
+  cancelled: { kind: 'cancelled', time: 5000 },
 };
 
 function item(number: number, standing: 'open' | 'done' | 'cancelled', dependsOn: number[] = []): Item {
@@ -417,8 +418,117 @@ describe('the folds of the keys o and O', () => {
     expect(sorted(quietFolds(markedTree(data)))).toEqual([5, 13]);
   });
 
+  it('leave unfolded each item with an item the owner follows under it, at any depth, whether or not its work moves', () => {
+    /// The item, which the owner follows.
+    const followed = (i: Item): Item => ({ ...i, work: { ...i.work, followed: true } });
+    // 1, open, depends on 2, open, which depends on 3, open and followed: nothing moves under 1 or 2. 4, open, depends
+    // on 5, open, nothing followed. 6, followed, depends on 7: its own follow does not keep it unfolded.
+    const quiet: Items = {
+      items: [
+        item(1, 'open', [2]),
+        item(2, 'open', [3]),
+        followed(item(3, 'open')),
+        item(4, 'open', [5]),
+        item(5, 'open'),
+        followed(item(6, 'open', [7])),
+        item(7, 'open'),
+      ],
+    };
+    expect(sorted(quietFolds(markedTree(quiet)))).toEqual([4, 6]);
+  });
+
   it('unfold at O every item with a fold, and no other', () => {
     expect(sorted(foldable(markedTree(data, ALL)))).toEqual([1, 2, 3, 5, 6, 9, 11, 13]);
+  });
+});
+
+describe('what the owner follows, in the tree', () => {
+  /// The item, which the owner follows, with these areas new in it.
+  const followed = (i: Item, news: Region[] = []): Item => ({ ...i, work: { ...i.work, followed: true, news } });
+  // 1, open, depends on 2, done, and 3, cancelled, both followed. 4, done, depends on 5, done and followed. 6, done,
+  // depends on 7, done, neither followed.
+  const data: Items = {
+    items: [
+      item(1, 'open', [2, 3]),
+      followed(item(2, 'done')),
+      followed(item(3, 'cancelled')),
+      item(4, 'done', [5]),
+      followed(item(5, 'done')),
+      item(6, 'done', [7]),
+      item(7, 'done'),
+    ],
+  };
+
+  it('says when the work of an item that ended merged or was cancelled, as the engine says, and nothing of one that goes on', () => {
+    const ended: Items = {
+      items: [
+        item(1, 'open', [2, 3]),
+        { ...item(2, 'done'), work: work(2, { kind: 'merged', time: 7000 }) },
+        { ...item(3, 'cancelled'), work: work(3, { kind: 'cancelled', time: 9000 }) },
+      ],
+    };
+    const [one] = markedTree(ended, ALL);
+    expect([one, ...one.children].map((s) => [s.id, s.endedTime])).toEqual([
+      [1, null],
+      [2, 7000],
+      [3, 9000],
+    ]);
+  });
+
+  it('marks each item the owner follows, as the engine says, and no shadow', () => {
+    const marks = (roots: Shown[]): [number, boolean][] =>
+      roots.flatMap((r): [number, boolean][] => [[r.id, r.followed], ...marks(r.children)]);
+    expect(marks(markedTree(data, ALL))).toEqual([
+      [1, false],
+      [2, true],
+      [3, true],
+      [4, false],
+      [5, true],
+      [6, false],
+      [7, false],
+    ]);
+    const shadowed: Items = { items: [item(8, 'open', [9]), followed(item(9, 'open')), item(10, 'open', [9])] };
+    expect(markedTree(shadowed).map((r) => [r.id, r.children.map((c) => [c.id, c.shadow, c.followed])])).toEqual([
+      [8, [[9, false, true]]],
+      [10, [[9, true, false]]],
+    ]);
+  });
+
+  it('shows an item the owner follows, done or cancelled, whatever the boxes tick, with what stands over it', () => {
+    expect(drawnLines(markedTree(data))).toEqual(['1', '  2', '  3', '4', '  5']);
+    expect(drawnLines(markedTree(data, new Set()))).toEqual(['1', '  2', '  3', '4', '  5']);
+    // Let go, it is hidden with its box.
+    expect(drawnLines(markedTree(withFollows(data, new Map([[2, false]]))))).toEqual(['1', '  3', '4', '  5']);
+  });
+
+  it('keeps unfolded, by the tree\'s own rule, an item with an item the owner follows under it, and folds the others that rule folds', () => {
+    expect(drawnLines(markedTree(data, ALL))).toEqual(['1', '  2', '  3', '4', '  5', '6 folded done 1']);
+    // The owner's own choice still wins.
+    expect(drawnLines(markedTree(data, ALL, new Map([[4, true]])))).toEqual([
+      '1',
+      '  2',
+      '  3',
+      '4 folded done 1',
+      '6 folded done 1',
+    ]);
+  });
+
+  it('draws at once what the owner asked of following an item, nothing new in one let go, and leaves alone what the engine already says', () => {
+    const news: Region[] = [{ kind: 'section', block: 'plan' }];
+    const read: Items = { items: [followed(item(1, 'open'), news), item(2, 'open')] };
+    const asked = withFollows(
+      read,
+      new Map([
+        [1, false],
+        [2, true],
+      ]),
+    );
+    expect(asked.items.map((i) => [i.number, i.work.followed, i.work.news ?? []])).toEqual([
+      [1, false, []],
+      [2, true, []],
+    ]);
+    expect(withFollows(read, new Map([[1, true]])).items[0]).toBe(read.items[0]);
+    expect(withFollows(read, new Map())).toBe(read);
   });
 });
 

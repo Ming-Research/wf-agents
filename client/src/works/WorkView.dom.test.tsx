@@ -409,7 +409,7 @@ describe('the list of works', () => {
     expect(pauseDiffers(at(merge, 'engine', [pause, question]))).toBe(false);
     expect(pauseDiffers(at({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }, 'owner'))).toBe(true);
     expect(pauseDiffers(at({ kind: 'round', cell: 'plan', run: 1, round: 1, since: 0 }, 'owner'))).toBe(true);
-    expect(pauseDiffers(at({ kind: 'merged' }, 'owner'))).toBe(false);
+    expect(pauseDiffers(at({ kind: 'merged', time: 5000 }, 'owner'))).toBe(false);
     // Not started is the state of a pause no round of the work has begun: it says the pause itself, and no `Paused` stands
     // beside it; a round under way under the pause is something else, and the pause is said beside it.
     expect(pauseDiffers(at({ kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null }, 'owner'))).toBe(false);

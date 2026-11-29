@@ -640,7 +640,7 @@ pub(crate) fn gather(
     for item in &items {
         let s = &item.work;
         let work = s.number;
-        let going = !matches!(s.now, Now::Merged | Now::Cancelled);
+        let going = !matches!(s.now, Now::Merged { .. } | Now::Cancelled { .. });
         let last = Time(s.last.unwrap_or(s.added));
         if !s.waits.is_empty() {
             let since = (owner_since.get(&work).copied())
@@ -882,8 +882,9 @@ fn under_way(now: &Now) -> Option<Time> {
 
 /// Whether no item that has not ended depends on the item.
 fn root(item: &Item, items: &[Item]) -> bool {
-    !(items.iter())
-        .any(|other| !matches!(other.work.now, Now::Merged | Now::Cancelled) && other.depends_on.contains(&item.number))
+    !(items.iter()).any(|other| {
+        !matches!(other.work.now, Now::Merged { .. } | Now::Cancelled { .. }) && other.depends_on.contains(&item.number)
+    })
 }
 
 /// Since when the item has stood at a root: since it was added, or since the last item that depended on it ended or
@@ -1126,7 +1127,7 @@ mod tests {
                     title: format!("item {work}"),
                 },
                 since,
-                now: Now::Merged,
+                now: Now::Merged { time: Some(9) },
             },
             rank: 8,
             came: Time(since),

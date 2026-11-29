@@ -233,6 +233,18 @@ pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     }
 }
 
+/// Where a work on these records that ended as `end` says ended: at its cancel that stands, at its end as merged by a
+/// pull request outside the engine, or at its merge's finish, the last finish of all; none where the records hold no
+/// such entry. The engine lets go of what the work holds outside from there, and the page says when the work ended by
+/// the time of it.
+pub fn ended_at(end: End, records: &Records) -> Option<Seq> {
+    match end {
+        End::Cancelled => records.cancelled(),
+        End::MergedOutside => records.merged_outside().map(|outside| outside.at),
+        End::Merged => records.finished.iter().map(|f| f.at).max(),
+    }
+}
+
 /// What the work does next, in the room the engine leaves it: under the owner's pause of everything it begins what it
 /// would begin were it paused itself, where it is not the work's turn a cell that takes the turn waits for it, and
 /// where no slot is free a cell that takes one waits for it.

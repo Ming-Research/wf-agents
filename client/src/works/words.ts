@@ -8,7 +8,6 @@ import type {
   CallRow,
   Cause,
   Failure,
-  Fresh,
   HeldCall,
   Limit,
   Line,
@@ -497,21 +496,12 @@ export const aheadCount = (n: number): string =>
 /// How many replies of the cells the owner has not read, said one way wherever it is said.
 export const unreadCount = (n: number): string => `${n} ${n === 1 ? 'reply' : 'replies'} you have not read`;
 
-/// What the strip over an item's body says the owner has not read of it: that it is new, or how many of its passages
-/// changed, and how many replies are not read; nothing where there is nothing.
-export function freshWords(fresh: Fresh, changes: number, replies: number): string {
-  const item =
-    changes === 1
-      ? '1 passage changed since you last read it'
-      : changes > 1
-        ? `${changes} passages changed since you last read it`
-        : fresh === 'new'
-          ? 'New to you'
-          : fresh === 'changed'
-            ? 'Changed since you last read it'
-            : null;
-  return [item, replies > 0 ? unreadCount(replies) : null].filter((part) => part !== null).join(' · ');
-}
+/// How many areas are new to the owner in an item followed, each section of its card with a new version and each new
+/// reply of a cell, said one way wherever it is said: the strip over the item's body, where the card counts them too.
+export const newCount = (n: number): string => `${n} ${n === 1 ? 'area' : 'areas'} new to you`;
+
+/// The word beside the title of an area new to the owner in an item's window: a section of its card, or a reply.
+export const NEW_WORD = 'New';
 
 /// What pointing at the mark of a cell's reply says: whether the owner read it, in the words that say whether the one a
 /// message is for has taken it in.

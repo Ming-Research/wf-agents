@@ -1,8 +1,8 @@
 // Made-up items for looking at the console with no server behind it (`console.html?fixtures`), and for its tests: some
 // thirty items, each with its one work, depending on each other in four layers, their works in every state a work can
 // be in, on one made-up flow of an engineer's work; most of the project `wf-agents`, two of another, and one, added
-// before items had projects, of none. What the owner does to a work changes it here, and the console is told as the
-// interface's stream of changes would tell it.
+// before items had projects, of none. What the owner does to a work changes it here, following its item, letting it go
+// and clearing what is new in it too, and the console is told as the interface's stream of changes would tell it.
 
 import type { Block, Cell, Flow, Limits, Test } from '../api';
 import type {
@@ -17,6 +17,7 @@ import type {
   Now,
   Pauser,
   Question,
+  Region,
   Spent,
   Summary,
   Wait,
@@ -25,6 +26,7 @@ import type {
 } from '../works-api';
 import { outlineOf } from '../testing';
 import { workName } from '../works/words';
+import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
 
 const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
@@ -428,7 +430,7 @@ export function fixtureItems(start = Date.now()): Items {
     10: {
       title: 'Show the cells a work went through',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 70, dollars: 6.2, rounds: 48 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 70, dollars: 6.2, rounds: 48 }),
     },
     11: {
       title: 'Count the tokens of each round',
@@ -483,7 +485,7 @@ export function fixtureItems(start = Date.now()): Items {
     16: {
       title: 'Name the tests a precondition reads',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('implement', 'notYet'), { hours: 12, dollars: 0.9, rounds: 8 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('implement', 'notYet'), { hours: 12, dollars: 0.9, rounds: 8 }),
     },
     17: {
       title: 'Snap the columns as they scroll',
@@ -494,7 +496,7 @@ export function fixtureItems(start = Date.now()): Items {
     18: {
       title: 'Send an event for each write',
       dependsOn: [20, 21],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 40, dollars: 4.4, rounds: 37 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 40, dollars: 4.4, rounds: 37 }),
     },
     19: {
       title: 'List the blocks people write',
@@ -531,12 +533,12 @@ export function fixtureItems(start = Date.now()): Items {
       // Added before items had projects.
       project: null,
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 90, dollars: 8.1, rounds: 59 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 90, dollars: 8.1, rounds: 59 }),
     },
     22: {
       title: 'Try a second layout of the tree',
       dependsOn: [23],
-      work: work({ kind: 'cancelled' }, cellsAt('deep_research', 'notYet'), { hours: 60, dollars: 1.4, rounds: 11 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('deep_research', 'notYet'), { hours: 60, dollars: 1.4, rounds: 11 }),
     },
     23: {
       title: 'Measure how long a frame of the tree takes',
@@ -573,7 +575,7 @@ export function fixtureItems(start = Date.now()): Items {
     27: {
       title: 'Count the items under a fold',
       dependsOn: [30, 31],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 30, dollars: 3.4, rounds: 25 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 30, dollars: 3.4, rounds: 25 }),
     },
     28: {
       title: 'Keep a cancelled item where it stood',
@@ -583,17 +585,17 @@ export function fixtureItems(start = Date.now()): Items {
     29: {
       title: 'Hide the cancelled roots',
       dependsOn: [33, 34],
-      work: work({ kind: 'cancelled' }, cellsAt('deep_research', 'notYet'), { hours: 50, dollars: 0.6, rounds: 4 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('deep_research', 'notYet'), { hours: 50, dollars: 0.6, rounds: 4 }),
     },
     30: {
       title: 'Draw a fold as a dot',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 36, dollars: 2.1, rounds: 18 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 36, dollars: 2.1, rounds: 18 }),
     },
     31: {
       title: 'Keep what the owner folds',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 34, dollars: 1.7, rounds: 15 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 34, dollars: 1.7, rounds: 15 }),
     },
     32: {
       title: 'Keep the dependencies on a cancelled item',
@@ -603,17 +605,17 @@ export function fixtureItems(start = Date.now()): Items {
     33: {
       title: 'List the cancelled items apart',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 60, dollars: 1.2, rounds: 10 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 60, dollars: 1.2, rounds: 10 }),
     },
     34: {
       title: 'Show the cancelled items in a column of their own',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('research', 'notYet'), { hours: 70, dollars: 0.2, rounds: 2 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('research', 'notYet'), { hours: 70, dollars: 0.2, rounds: 2 }),
     },
     35: {
       title: 'Try the tree as a flat list',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('research', 'notYet'), { hours: 80, dollars: 0.3, rounds: 2 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('research', 'notYet'), { hours: 80, dollars: 0.3, rounds: 2 }),
     },
   };
   return {
@@ -770,8 +772,8 @@ export function stateItems(start = Date.now()): Item[] {
       cells: cellsAt('implement', 'resting'),
       paused: 'owner',
     },
-    合并了: { now: { kind: 'merged' }, cells: cellsAt(null, 'done') },
-    取消了: { now: { kind: 'cancelled' }, cells: cellsAt('implement', 'notYet') },
+    合并了: { now: { kind: 'merged', time: start - 2 * HOUR }, cells: cellsAt(null, 'done') },
+    取消了: { now: { kind: 'cancelled', time: start - 26 * HOUR }, cells: cellsAt('implement', 'notYet') },
   };
   const waitsFor = (on: number[]): { now: Now; cells: CellNow[] } => ({
     now: { kind: 'waits', at: ORDER[0], on: [{ kind: 'items', items: on }] },
@@ -857,8 +859,33 @@ export function stateItems(start = Date.now()): Item[] {
     });
     over(root, parts);
   }
+  // What the owner follows, each with a star on its card, as the page is looked at with the mocks, whose made-up body
+  // the areas new name (`MOCK_SECTIONS`, `MOCK_REPLY`): a work under way with a section and a reply new, counted on its
+  // card and drawn new in its window; one merged with a section new and one cancelled, which stand whatever the boxes
+  // tick; and under one item that does not move a followed item that does not either, which keeps `o` from folding it,
+  // beside one with nothing followed under it, which `o` folds.
+  const follow = (n: number, news: Region[] = []): number => {
+    const w = (items.find((i) => i.number === n) as Item).work;
+    Object.assign(w, { followed: true, news, seen: FOLLOWED_SEEN });
+    return n;
+  };
+  const [, , plan] = MOCK_SECTIONS;
+  over('跟进的条目', [
+    follow(s('代理这一轮在跑'), [
+      { kind: 'section', block: plan },
+      { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at },
+    ]),
+    follow(s('合并了'), [{ kind: 'section', block: plan }]),
+    follow(s('取消了')),
+    over('下面有跟进的条目，都不动', [follow(s('做到一半被你暂停')), s('还没开始')]),
+    over('下面没有跟进的条目，都不动', [s('做到一半被你暂停'), s('还没开始')]),
+  ]);
   return items;
 }
+
+/// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
+/// clears them all.
+const FOLLOWED_SEEN = 20;
 
 /// The made-up items, each some item depends on given its main dependent, which the engine's store keeps of real
 /// items: here the first by number of the items that depend on it.
@@ -1032,12 +1059,25 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
       }
       case 'cancel':
         if (ended) throw new Error('The work has ended');
-        s.now = { kind: 'cancelled' };
+        s.now = { kind: 'cancelled', time: Date.now() };
         return;
       case 'write':
         if (!FLOW.blocks.some((b) => b.name === what.block && b.writtenBy.people))
           throw new Error(`People do not write ${what.block}`);
         s.waits = (s.waits ?? []).filter((w) => w.key !== `write-${what.block}`);
+        return;
+      // A follow, a letting go and a clear each take the work's next place, as the engine keeps them; nothing is new in
+      // an item from its follow on, nor in one let go, nor up to a clear, and nothing is written to these after.
+      case 'follow':
+      case 'unfollow':
+        s.followed = what.kind === 'follow';
+        s.news = [];
+        s.seen = (s.seen ?? 0) + 1;
+        return;
+      case 'clear':
+        if (what.upto > (s.seen ?? 0)) throw new Error(`${workName(s.number)} has no place ${what.upto}`);
+        s.news = [];
+        s.seen = (s.seen ?? 0) + 1;
         return;
       default:
         throw new Error(`The made-up items do not take ${what.kind}`);
