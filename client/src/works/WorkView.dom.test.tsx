@@ -16,6 +16,7 @@ import {
   fixtureProjects,
   fixtureRound,
   fixtureSystem,
+  fixtureTalk,
   fixtureTold,
   fixtureVersion,
   fixtureWork,
@@ -92,6 +93,8 @@ function fixtureSource(over: Partial<Source> = {}): TestSource {
     loadDiff: (n) => Promise.reject(new Error(`work ${n} changed no files`)),
     loadSystem: async (n, line, session) => fixtureSystem(n, line, session),
     loadCall: async (n, call) => fixtureCall(n, call),
+    loadTalk: async (item) => fixtureTalk(item),
+    sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async (work, what) => {
       s.acts.push({ work, what });
       return null;

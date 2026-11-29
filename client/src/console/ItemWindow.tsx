@@ -15,19 +15,23 @@
 // as wide as the body confirms them, which counts the picks, waits until each choice has one and sends each question's
 // answer to the engine; once confirmed, the picks stand, settled; and last, each block the owner may write that keeps
 // the work from going on, drawn as such a question is, its values the options, with a button that writes the one
-// picked), each section the engine says is new to the owner across the window on the ground of what is new, the word
-// New by its title, and under the body the messages: the owner's and the replies, what the owner said from the window
-// standing under them until a read of the work brings it, and a box to write one to a line of the work's flow, picked
-// above it among those on which the engine has a cell to give the words to, which a passage selected in the body can be
-// quoted into and which names that cell. Under the work's state line, each other stop of the work, in the same look:
+// picked), what each section the engine says is new to the owner holds on the ground of what is new, the word New by
+// its title; under the body, Architect, the item's talk with the architect, which no agent is given: its messages, the
+// owner's and the architect's, and a box to say something to the architect, which keeps what is typed until the engine
+// takes it, saying it follows the item; and under it Agents, the messages of the owner and the work's cells: the
+// owner's and the replies, what the owner said from the window standing under them until a read of the work brings
+// it, and a box to write one to a line of the work's flow, picked above it among those on which the engine has a cell
+// to give the words to, which a passage selected in the body can be quoted into and which names that cell. As the
+// window opens an item with something new and nothing that waits on the owner, each section that holds nothing new
+// starts folded (`shutAtFirst`). Under the work's state line, each other stop of the work, in the same look:
 // one sentence of why and the buttons that end it, from the engine's list, and a fault or a stall, which no one waits
 // on, said as the engine gives it. The second tab holds what of the work the lines do not say, and what the work
 // changed, file by file, each opening its diff; the third, Step, everything about the row of the work's history the
 // page chose, else the run the work stands at; the fourth, Usage, what the work used. Each page keeps its own choice of
-// tab. A reply the engine says is new to the owner stands as a new section does. While the window is out, R marks the
-// item read, as its link does, and F follows the item or stops following it, unless a box has the keys. What the owner
-// sends is sent once: its button cannot be pressed while it is under way, and a refusal is said under the item it was
-// for, and only there.
+// tab. A reply or a message of the architect the engine says is new to the owner stands on the ground of what is new,
+// as what a new section holds does. While the window is out, R marks the item read, as its link does, and F follows the
+// item or stops following it, unless a box has the keys. What the owner sends is sent once: its button cannot be
+// pressed while it is under way, and a refusal is said under the item it was for, and only there.
 //
 // What the engine does not give yet comes from the console's made-up data (`mock.ts`), which says what of it is made
 // up, when the page shows the mocks; otherwise the body and the messages are read from the work's blocks, and the rest
@@ -66,11 +70,15 @@ import {
   type FileChange,
   type Item,
   loadVersion as loadVersionOf,
+  type NewTalkMessage,
   type Question,
   type Region,
   type Said,
   type SpokenTo,
   type Summary,
+  type TalkAdded,
+  type TalkMessage,
+  type TalkPage,
   type WorkPage,
 } from '../works-api';
 import { CallsTook, type Got, Loaded, Parts, Strip, useNow, useWanted } from '../works/marks';
@@ -78,17 +86,20 @@ import { type HistoryRow, placeSteps, sessionsBegun, standingRun } from '../work
 import { type Reader, readerOf, useSource } from '../works/source';
 import { StepTab } from '../works/StepPanel';
 import { UsageTab } from '../works/Usage';
-import { type Wait, actOf, drawnInBody, waitsOf } from '../works/waiting';
+import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waiting';
 import {
   CANCEL_DOES,
   CANCEL_WHY,
   ENDS_WORDS,
+  MESSAGE_BOX,
   OWN_PAUSE,
   REPLY_READ,
   SHOW_QUESTION,
   TAKEN,
+  TALK_WORDS,
   type Tone as WorkTone,
   UNREAD,
+  WINDOW_SECTIONS,
   WRITE_WORDS,
   count,
   itemName,
@@ -124,6 +135,8 @@ import {
   quoteOf,
   replyIsNew,
   sectionIsNew,
+  shutAtFirst,
+  talkIsNew,
   type Who,
 } from './window';
 
@@ -194,7 +207,7 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
 }
 
 /// Where a text that may hold a question stands, as `heldAt` names it: a passage of a section, by the section's title
-/// and its place there, or a message of the discussion, by its place.
+/// and its place there, or a message of Agents, by its place.
 const partKey = (section: string, at: number) => `part ${at} of ${section}`;
 const messageKey = (at: number) => `message ${at}`;
 
@@ -250,12 +263,13 @@ function Line({ tone, word, children }: { tone: Tone; word: ReactNode; children?
   );
 }
 
-/// Sends what the owner does, once at a time: while one is under way, nothing else is sent; a refusal is kept to say.
-function useSending(act: (what: Act) => Promise<unknown>) {
+/// Sends what the owner does or says, once at a time: while one is under way, nothing else is sent; a refusal is kept
+/// to say.
+function useSending<T = Act>(act: (what: T) => Promise<unknown>) {
   const [waiting, setWaiting] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   // What the engine answered, where it took the act; none where it was not sent or was refused.
-  const send = (what: Act): Promise<{ answer: unknown } | null> => {
+  const send = (what: T): Promise<{ answer: unknown } | null> => {
     if (waiting) return Promise.resolve(null);
     setWaiting(true);
     setRefused(null);
@@ -313,6 +327,10 @@ export type ItemPanelProps = {
   act: (work: number, what: Act) => Promise<unknown>;
   /// Reads the content of a version of a block of its work, for its body and messages.
   loadVersion?: LoadVersion;
+  /// Reads the item's talk with the architect, whole; and says something in it, which answers with the number it was
+  /// given there.
+  loadTalk: (item: number) => Promise<TalkPage>;
+  sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
   /// Whether it is a goal (mock).
   goal?: boolean;
   /// Whether the window is out, which lets R mark the item read and F follow it.
@@ -418,6 +436,8 @@ function ItemView({
   page,
   act,
   loadVersion = loadVersionOf,
+  loadTalk,
+  sayInTalk,
   goal = false,
   open = true,
   onRead,
@@ -496,6 +516,52 @@ function ItemView({
   useEffect(() => {
     if (followAsked === mock.followed) setFollowAsked(null);
   }, [followAsked, mock.followed]);
+  // The item's talk with the architect, read as the window opens the item and again each time the item's work has a
+  // new latest place, which each message said in the talk is: none until it is read, and why where it could not be.
+  // What the owner said in it from this window stands under it until a read holds it, by its number.
+  const [talk, setTalk] = useState<TalkMessage[] | null>(null);
+  const [talkFailed, setTalkFailed] = useState<string | null>(null);
+  const [talkSaid, setTalkSaid] = useState<TalkMessage[]>([]);
+  const latest = Math.max(read?.summary.seen ?? 0, work.seen ?? 0);
+  useEffect(() => {
+    let alive = true;
+    loadTalk(item.number).then(
+      (t) => {
+        if (!alive) return;
+        setTalk(t.messages);
+        setTalkSaid((was) => was.filter((m) => !t.messages.some((x) => x.n === m.n)));
+        setTalkFailed(null);
+      },
+      (e: unknown) => alive && setTalkFailed(refusal(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [loadTalk, item.number, latest]);
+  const talkShown =
+    talk === null ? talkSaid : [...talk, ...talkSaid.filter((m) => !talk.some((x) => x.n === m.n))];
+  const talkRead = talk !== null || talkFailed !== null;
+  // What the owner said in the talk, once the engine took it: it stands in the talk at once, and the item is followed,
+  // as the engine follows an item the owner speaks in, here and on the console at once.
+  const saidInTalk = (m: TalkMessage) => {
+    setTalkSaid((was) => [...was, m]);
+    if (!followed) {
+      setFollowAsked(true);
+      onFollow?.(true);
+    }
+  };
+  // What starts folded as the window opens the item, decided once then, and the sections of it the owner opened since,
+  // which stay open from tab to tab.
+  const [shut] = useState(() =>
+    shutAtFirst(news, waitsOf(work).length > 0 || aheadOf(work) > 0 || body.choicesWait),
+  );
+  const [unshut, setUnshut] = useState<ReadonlySet<string>>(new Set());
+  const folds = (title: string, starts: boolean) => ({
+    shut: starts && !unshut.has(title),
+    onTurn: (open: boolean) => {
+      if (open) setUnshut((was) => new Set(was).add(title));
+    },
+  });
   const [ownTab, setOwnTab] = useKept(CHOICE_KEYS.consoleTab, 'item', WINDOW_TABS);
   const tab = chosenTab ?? ownTab;
   const setTab = (to: WindowTab) => {
@@ -506,17 +572,26 @@ function ItemView({
   const [offer, setOffer] = useState<{ x: number; y: number; text: string } | null>(null);
   // What the owner's last Confirm did, said under it.
   const [confirmed, setConfirmed] = useState<string | null>(null);
-  // Whom the message being written goes to, where the owner chose; and how many times a question was taken to the
-  // discussion, to bring the box into view once it is drawn for the cell chosen.
+  // Whom the message being written goes to, where the owner chose; and how many times a question was taken to Agents,
+  // to bring the box into view once it is drawn for the cell chosen, opening the section first where it is folded.
   const [messageTo, setMessageTo] = useState<string | null>(null);
   const [discussed, setDiscussed] = useState(0);
+  const [agentsOpened, setAgentsOpened] = useState(0);
   const inner = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const agents = useRef<HTMLElement>(null);
+  const talkSection = useRef<HTMLElement>(null);
   useEffect(() => {
     if (discussed === 0) return;
+    const head = agents.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]');
+    if (head != null && agentsOpened !== discussed) {
+      setAgentsOpened(discussed);
+      head.click();
+      return;
+    }
     box.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     box.current?.focus({ preventScroll: true });
-  }, [discussed]);
+  }, [discussed, agentsOpened]);
   // The stops the window draws, read again whenever what it draws changes.
   const [stops, setStops] = useState<string[]>([]);
   useLayoutEffect(() => {
@@ -579,7 +654,7 @@ function ItemView({
     shownWait.current = wait;
     card.scrollIntoView({ block: 'center' });
   });
-  // A question taken to the discussion: quoted into the box, which goes to the line of the cell that asked it, or for a
+  // A question taken to Agents: quoted into the box, which goes to the line of the cell that asked it, or for a
   // question of the plan to the line the work stands at. Nothing else changes: the work is not paused.
   const discuss = (c: Choice) => {
     setQuote(quoteOf(c));
@@ -635,31 +710,35 @@ function ItemView({
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [open, fresh, markAsRead, follow]);
-  const discussion = useRef<HTMLElement>(null);
-  // The area new to the owner that the page asks for, as m and M walk, is brought into view: the first or the last of the
-  // item's, or the next one after the one brought last, once they are drawn, once each time it is asked. Where a reply is
-  // new and the discussion is folded away, it is opened, which draws the replies.
+  // The area new to the owner that the page asks for, as m and M walk, is brought into view: the first or the last of
+  // the item's, or the next one after the one brought last, once they are drawn, once each time it is asked. Where a
+  // reply or a message of the architect is new and its section is folded away, the section is opened, which draws its
+  // messages.
   const lastArea = useRef<HTMLElement | null>(null);
   const shownArea = useRef(0);
   const opened = useRef(0);
   const [redrawn, setRedrawn] = useState(0);
   const newReplies = news.filter((r) => r.kind === 'reply').length;
+  const newTalk = news.filter((r) => r.kind === 'talk').length;
   useEffect(() => {
     if (area === undefined || shownArea.current === area.seq) return;
     if (tab !== 'item') {
       if (chosenTab === undefined) setOwnTab('item');
       return;
     }
-    if (!bodyRead) return;
-    const replies = inner.current?.querySelectorAll('[data-reply]').length ?? 0;
-    if (replies === 0 && newReplies > 0) {
-      const head = discussion.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]');
-      if (head !== null && head !== undefined && opened.current !== area.seq) {
-        opened.current = area.seq;
-        head.click();
-        setRedrawn((n) => n + 1);
-        return;
-      }
+    if (!bodyRead || (newTalk > 0 && !talkRead)) return;
+    const folded = [
+      { drawn: '[data-reply]', count: newReplies, section: agents },
+      { drawn: '[data-talk]', count: newTalk, section: talkSection },
+    ]
+      .filter((s) => s.count > 0 && (inner.current?.querySelectorAll(s.drawn).length ?? 0) === 0)
+      .map((s) => s.section.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]'))
+      .filter((head): head is HTMLButtonElement => head != null);
+    if (folded.length > 0 && opened.current !== area.seq) {
+      opened.current = area.seq;
+      folded.forEach((head) => head.click());
+      setRedrawn((n) => n + 1);
+      return;
     }
     const all = [...(inner.current?.querySelectorAll<HTMLElement>(NEW_AREA) ?? [])];
     const last = lastArea.current === null ? -1 : all.indexOf(lastArea.current);
@@ -674,7 +753,7 @@ function ItemView({
     const view = viewOf(to);
     to.scrollIntoView({ block: to.getBoundingClientRect().height > view.bottom - view.top ? 'start' : 'center' });
     onArea?.(true);
-  }, [area, tab, chosenTab, setOwnTab, bodyRead, newReplies, redrawn, onArea]);
+  }, [area, tab, chosenTab, setOwnTab, bodyRead, talkRead, newReplies, newTalk, redrawn, onArea]);
   // The sections the card of the version the work runs on names: as read, or, until the body is read, each with nothing
   // in it yet.
   const sections = bodyRead ? body.sections : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
@@ -884,6 +963,7 @@ function ItemView({
                   <Section
                     key={s.title}
                     title={s.title}
+                    {...folds(s.title, shut.section(s.title))}
                     isNew={sectionIsNew(news, s.title)}
                     parts={s.parts}
                     empty={nothingYet}
@@ -894,6 +974,7 @@ function ItemView({
                 ))}
                 <Section
                   title={last?.title}
+                  {...(last === undefined ? {} : folds(last.title, shut.section(last.title)))}
                   isNew={last !== undefined && sectionIsNew(news, last.title)}
                   parts={asked}
                   keep={rulings.length > 0 || toAnswer.length > 0}
@@ -943,9 +1024,25 @@ function ItemView({
                   Quote
                 </button>
               ) : null}
-              <Discussion
+              <Talk
+                section={talkSection}
+                {...folds(WINDOW_SECTIONS.talk, shut.talk)}
+                messages={talkShown}
+                read={talk !== null}
+                failed={talkFailed}
+                isNew={(m) => m.from === 'architect' && talkIsNew(news, m.n)}
+              >
+                <TalkBox
+                  item={item.number}
+                  after={talkShown.at(-1)?.n ?? 0}
+                  say={(said) => sayInTalk(item.number, said)}
+                  sent={saidInTalk}
+                />
+              </Talk>
+              <Agents
                 isNew={isNew}
-                section={discussion}
+                section={agents}
+                {...folds(WINDOW_SECTIONS.agents, shut.agents)}
                 work={work}
                 page={page}
                 messages={messages}
@@ -1237,6 +1334,8 @@ function writeDraft(key: string, text: string) {
 function Section({
   title,
   isNew = false,
+  shut = false,
+  onTurn,
   parts,
   keep = false,
   choose,
@@ -1253,12 +1352,15 @@ function Section({
   title?: string;
   /// Whether the engine says it is new to the owner: its fold then stands as new (`Fold`).
   isNew?: boolean;
+  /// Whether its fold is drawn folded at first, and what is told of each press of its head (`Fold`).
+  shut?: boolean;
+  onTurn?: (open: boolean) => void;
   parts: Part[];
   /// Draws the section with no parts, for what stands under them.
   keep?: boolean;
   /// Picks an option of a choice, while its choices wait to be confirmed.
   choose?: (at: number, option: number) => void;
-  /// Takes a choice to the discussion.
+  /// Takes a choice to Agents.
   discuss?: (c: Choice) => void;
   /// The messages about a choice, by where they stand.
   about?: (c: Choice) => number[];
@@ -1302,7 +1404,7 @@ function Section({
   return title === undefined ? (
     drawn
   ) : (
-    <Fold title={title} isNew={isNew}>
+    <Fold title={title} isNew={isNew} shut={shut} onTurn={onTurn}>
       {drawn}
     </Fold>
   );
@@ -1409,7 +1511,7 @@ function millisecondsOf(value: string): number {
 
 /// A choice of the plan: a press on an option picks it, on another changes the pick, and on the one picked lets it go,
 /// until it is confirmed; once confirmed, it is settled, and its options are words with the one taken marked.
-/// Discuss takes it to the discussion, confirmed or not; under its options, how many messages are about it, which
+/// Discuss takes it to Agents, confirmed or not; under its options, how many messages are about it, which
 /// brings the first into view. A question the engine's list names holds the work, at its cell or at the merge: on the
 /// red tint, framed in red, the look of every stop.
 function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
@@ -1538,8 +1640,8 @@ function Asked({ by, tree }: { by?: { cell: string; line: string | null }; tree:
 /// A block the owner may write that keeps a precondition the work waits for from holding, as the engine's list names
 /// it, drawn as a question that holds the work is: why, in the engine's words, and what the block's latest version
 /// says; its values but the one it has now as the options, the one that makes the precondition hold picked first; and
-/// inside the card the button that writes the one picked. To have the cell judge again, the owner writes to it in the
-/// discussion.
+/// inside the card the button that writes the one picked. To have the cell judge again, the owner writes to it in
+/// Agents.
 function RulingBox({ ruling, act, links }: {
   ruling: Ruling;
   act: (what: Act) => Promise<unknown>;
@@ -1592,15 +1694,16 @@ function RulingBox({ ruling, act, links }: {
   );
 }
 
-/// The discussion: the messages written before, the owner's and the replies, a reply new to the owner across the window
-/// on the ground of what is new with the word New after its writer, and a box to write one. The owner picks
-/// the line it goes to, of the lines one of whose cells has words of its own, and what they send is said to that line;
-/// the engine chooses the cell it reaches (`speaking`). Each button names its line and, where the engine has a cell to
-/// give the words to on it, that cell by its id; a line on which it has none is grey, cannot be picked, and says why on
-/// pointing at it, in the engine's words. Of the lines that take the words, the one picked at first is the line the
-/// work stands at, else the one it reached last; where none takes them, none is picked, no box is drawn, and why is
-/// said once, under the lines. The line under the box names the cell the words reach by its title.
-function Discussion({ work, page, messages, isNew, section, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
+/// Agents, what the owner says to the work's cells and their answers: the messages written before, the owner's and the
+/// replies, a reply new to the owner on the ground of what is new with the word New after its writer, and a box to
+/// write one. The owner picks the line it goes to, of the lines one of whose cells has words of its own, and what they
+/// send is said to that line; the engine chooses the cell it reaches (`speaking`). Each button names its line and,
+/// where the engine has a cell to give the words to on it, that cell by its id; a line on which it has none is grey,
+/// cannot be picked, and says why on pointing at it, in the engine's words. Of the lines that take the words, the one
+/// picked at first is the line the work stands at, else the one it reached last; where none takes them, none is picked,
+/// no box is drawn, and why is said once, under the lines. The line under the box names the cell the words reach by its
+/// title.
+function Agents({ work, page, messages, isNew, section, shut, onTurn, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
   work: Summary;
   page: PageState;
   messages: Message[];
@@ -1608,6 +1711,9 @@ function Discussion({ work, page, messages, isNew, section, pointers, messageTo,
   isNew: (m: Message) => boolean;
   /// The section's element, for the one that opens it where the owner is taken to a reply in it.
   section: RefObject<HTMLElement | null>;
+  /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
+  shut: boolean;
+  onTurn: (open: boolean) => void;
   /// What a message, by its place, draws at its pointers to the questions.
   pointers: (at: number) => Pointers;
   /// The line the owner chose the message goes to; none where they did not.
@@ -1652,7 +1758,7 @@ function Discussion({ work, page, messages, isNew, section, pointers, messageTo,
   // Why no line takes the words, where none does: each reason the engine gives, once.
   const none = [...new Set(targets.map((t) => refusedOn(t) ?? ''))].filter((why) => why !== '').join('; ');
   return (
-    <Fold title="Discussion" count={messages.length} section={section}>
+    <Fold title={WINDOW_SECTIONS.agents} count={messages.length} section={section} shut={shut} onTurn={onTurn}>
       {messages.map((n, i) => (
         <div
           key={i}
@@ -1798,7 +1904,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
         rows={3}
         value={text}
         aria-label={`What to say to ${title(reaches)}`}
-        placeholder="Write a message"
+        placeholder={MESSAGE_BOX.empty}
         onChange={(e) => type(e.target.value)}
       />
       {naming !== null && offered.length > 0 ? (
@@ -1814,11 +1920,120 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
         {/* Only the cell the engine chooses: a name written with `@` is the owner's words, and reaches no one of itself. */}
         <span className="muted small write-readers">Goes to {title(reaches)}</span>
         <Button primary disabled={waiting || text.trim() === ''} onClick={submit}>
-          Send
+          {MESSAGE_BOX.send}
         </Button>
       </div>
       {refused !== null && <p className="failed small">{refused}</p>}
     </>
+  );
+}
+
+/// Where the owner's draft of a message to the architect in an item's talk is kept, by the item, the talk being the
+/// item's.
+const talkDraftKey = (item: number) => `wf-agents.console-talk.${item}`;
+
+/// The talk between the owner and the architect in the item, which no agent is given, drawn with the parts of Agents:
+/// each message a block across the window, its writer and when on its first line, the owner's on the accent's tint
+/// with a clock until the architect has answered it, then a tick; the architect's as a cell's reply is, on the ground
+/// of what is new with the word New after its writer while the engine says it is new, with a clock until the owner
+/// clears the item, then a tick. Under them, the box to say something to the architect (`TalkBox`).
+function Talk({ section, shut, onTurn, messages, read, failed, isNew, children }: {
+  /// The section's element, for the one that opens it where the owner is taken to a message in it.
+  section: RefObject<HTMLElement | null>;
+  /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
+  shut: boolean;
+  onTurn: (open: boolean) => void;
+  /// In the order they were said.
+  messages: TalkMessage[];
+  /// Whether the talk was read; and why it could not be, where it could not.
+  read: boolean;
+  failed: string | null;
+  /// Whether a message is one of the architect's that the engine says is new to the owner.
+  isNew: (m: TalkMessage) => boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Fold title={WINDOW_SECTIONS.talk} count={messages.length} section={section} shut={shut} onTurn={onTurn}>
+      {failed !== null ? (
+        <p className="failed small">{TALK_WORDS.unread(failed)}</p>
+      ) : !read && messages.length === 0 ? (
+        <p className="muted">{TALK_WORDS.reading}</p>
+      ) : null}
+      {messages.map((m) => {
+        const fresh = isNew(m);
+        return (
+          <div
+            key={m.n}
+            className={m.from === 'owner' ? 'cw-message cw-message-owner' : fresh ? 'cw-message cw-message-new' : 'cw-message'}
+            data-talk={m.n}
+            data-new={fresh ? '' : undefined}
+          >
+            <div className="status-line">
+              <span className="status-word">{WRITER[m.from]}</span>
+              {fresh && <NewMark />}
+              <span className="mono muted">{ago(m.at)} ago</span>
+              {m.from === 'owner' ? (
+                <ReceiptMark taken={m.answered} words={m.answered ? TALK_WORDS.answered : TALK_WORDS.waiting} />
+              ) : (
+                <ReceiptMark taken={!fresh} words={fresh ? REPLY_READ.unread : REPLY_READ.read} />
+              )}
+            </div>
+            <Markdown text={m.text} />
+          </div>
+        );
+      })}
+      {children}
+    </Fold>
+  );
+}
+
+/// The box for what the owner says to the architect in an item's talk, the box and the button of Agents' own: what is
+/// typed is kept as it is typed, by the item, and given up only once the engine has taken it, so that the owner may
+/// send and go on to another item at once, and find in the box what was not taken. What it says is said as having read
+/// the talk up to `after`, the last message the window draws.
+function TalkBox({ item, after, say, sent }: {
+  item: number;
+  after: number;
+  say: (said: NewTalkMessage) => Promise<TalkAdded | null>;
+  /// Told of the message the engine took, by the number it gave it.
+  sent: (message: TalkMessage) => void;
+}) {
+  const key = talkDraftKey(item);
+  const [text, setText] = useState(() => readDraft(key));
+  // What the box holds now, which a send that ends after more was typed leaves in it.
+  const typed = useRef(text);
+  const { waiting, refused, send } = useSending(say);
+  const type = (t: string) => {
+    typed.current = t;
+    setText(t);
+    writeDraft(key, t);
+  };
+  const submit = () => {
+    const words = text.trim();
+    void send({ from: 'owner', after, text: words }).then((done) => {
+      if (done === null) return;
+      if (typed.current.trim() === words) type('');
+      const n = (done.answer as TalkAdded | null)?.n;
+      if (n !== undefined) sent({ n, at: Date.now(), from: 'owner', after, text: words, answered: false });
+    });
+  };
+  return (
+    <div className="write-box cw-compose">
+      <textarea
+        rows={3}
+        value={text}
+        aria-label={TALK_WORDS.box}
+        placeholder={MESSAGE_BOX.empty}
+        onChange={(e) => type(e.target.value)}
+      />
+      <div className="write-line">
+        <span className="muted small write-readers">{TALK_WORDS.goes}</span>
+        <Button primary disabled={waiting || text.trim() === ''} onClick={submit}>
+          {MESSAGE_BOX.send}
+        </Button>
+      </div>
+      {refused !== null && <p className="failed small">{refused}</p>}
+    </div>
   );
 }
 
