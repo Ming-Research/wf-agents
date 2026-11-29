@@ -65,8 +65,6 @@ export type BodySection = { title: string; parts: Part[] };
 export type Body = {
   /// What the flow's card names, in its order.
   sections: BodySection[];
-  /// Whether the choices of the last section wait for the owner to confirm them.
-  choicesWait: boolean;
   messages: Message[];
 };
 
@@ -107,12 +105,6 @@ export const quoteOf = (c: Choice): string => [c.question, ...c.options.map((o) 
 /// The messages about a question: those that quote its sentence.
 export const messagesAbout = (messages: Message[], c: Choice): number[] =>
   messages.flatMap((n, i) => (n.quote !== null && n.quote.includes(c.question) ? [i] : []));
-
-/// How many choices the last section has, and how many of them have their pick.
-export function picks(b: Body): { picked: number; all: number } {
-  const choices = (b.sections.at(-1)?.parts ?? []).filter((p) => p.kind === 'choice');
-  return { picked: choices.filter((p) => p.chosen !== null).length, all: choices.length };
-}
 
 /// A text of the window that may hold a question it points to: by a key of where it stands, and what it says.
 export type Pointing = { key: string; text: string };
