@@ -1890,28 +1890,30 @@ describe('the console page', () => {
     }
   });
 
-  it("puts on each of an item's stops but its last a button to the next, saying its place, left of Discuss on a question, and brings the card of a stop gone to onto the screen", async () => {
+  it("puts Next on each of an item's stops, with Send and Discuss after it on a question, and brings the card of a stop gone to onto the screen", async () => {
     const scene = await drawn();
     const was = window.location.hash;
     const nexts = () =>
       [...container.querySelectorAll('.cw-item button')]
         .map((b) => b.textContent ?? '')
-        .filter((t) => t.startsWith('Next ('));
+        .filter((t) => t === 'Next');
     /// The buttons of the last row of each question that is a stop, by their words.
     const feet = () =>
       [...container.querySelectorAll('.cw-item .cw-choice[data-wait]:not(.cw-choice-done)')].map((s) =>
         [...s.querySelectorAll('.cw-choice-foot button.button')].map((b) => b.textContent),
       );
     try {
-      // Item 1 asks two questions: the first has Next just left of its Discuss, on its last row; the last, Discuss
-      // alone.
+      // Item 1 asks two questions: each has Next, Send and Discuss on its last row.
       scene.select(1);
       await expect.poll(title).toBe('Run works without anyone watching');
-      await expect.poll(feet).toEqual([['Next (1/2)', 'Discuss'], ['Discuss']]);
-      // Item 20 waits for an answer and for a ruling: the first of its two stops has the button, the last none.
+      await expect.poll(feet).toEqual([
+        ['Next', 'Send (0/2)', 'Discuss'],
+        ['Next', 'Send (0/2)', 'Discuss'],
+      ]);
+      // Item 20 waits for an answer and for a ruling: each of its two stops has the button.
       scene.select(20);
       await expect.poll(title).toBe('Keep one stream open for each page');
-      await expect.poll(nexts).toEqual(['Next (1/2)']);
+      await expect.poll(nexts).toEqual(['Next', 'Next']);
       // With nothing selected, N goes to the last stop of all, item 25's, and its card is brought onto the screen,
       // within what the window beside the tree leaves of it.
       scene.select(null);
