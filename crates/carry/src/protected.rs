@@ -143,11 +143,12 @@ pub(crate) async fn change(
         args.extend(SAFE_DIFF);
         args.extend(CONTEXT);
         args.extend([base, head, "--", literal.as_str()]);
-        let diff = git::git(&place.dir, &args).await?;
+        // Whole, as git wrote it: what ends the last line of the change tells it apart too.
+        let whole = git::git_whole(&place.dir, &args).await?;
         files.push(File {
             path: path.to_string(),
-            id: identity(&diff),
-            diff,
+            id: identity(&whole),
+            diff: whole.trim_end().to_string(),
         });
     }
     Ok(Change { files })
