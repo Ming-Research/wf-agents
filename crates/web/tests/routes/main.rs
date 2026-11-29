@@ -19,6 +19,7 @@ mod failing;
 mod given;
 mod items;
 mod kept;
+mod listing;
 mod observations;
 mod other_sites;
 mod page;
@@ -49,7 +50,7 @@ use serde_json::{Value, json};
 use service::{Scripted, Service, TokioClock};
 use store::Store;
 use tower::ServiceExt;
-use web::Flows;
+use web::{Flows, Offered};
 
 /// A small flow: a plan that people ask for and a review can send back, the review, which must say each time whether it
 /// is content, and the merge, which waits for the owner's word.
@@ -162,7 +163,7 @@ impl Shared {
         *self.0.lock().unwrap() = source;
     }
 
-    fn read(&self) -> web::Read {
+    pub fn read(&self) -> web::Read {
         let shared = self.clone();
         Box::new(move || shared.0.lock().unwrap().clone())
     }
@@ -178,14 +179,18 @@ pub fn has(_: &Source) -> flow::Has {
     }
 }
 
-/// The interface over a definition shown, compiled against [`has`].
+/// The name the flow [`serve`] offers is found by.
+pub const SHOWN: &str = "shown";
+
+/// The interface over a definition shown, named [`SHOWN`], compiled against [`has`].
 pub fn serve(shown: &Shared) -> Router {
-    web::router(Flows {
+    web::router(Flows(vec![Offered {
+        name: SHOWN.to_string(),
         shown: shown.read(),
         has: Box::new(has),
         alike: web::given::Alike::default(),
         installed: None,
-    })
+    }]))
 }
 
 /// The answer to a request: its status, its content type, and its body.

@@ -21,6 +21,8 @@ export const WIDTH_KEYS = {
   itemWindow: 'console-window-width',
   /// The list of works: each of its columns.
   worksColumns: 'wf-agents.works-column-widths',
+  /// The list of the flows: each of its columns.
+  flowsColumns: 'wf-agents.flows-column-widths',
 } as const;
 
 /// A number kept within `min` and `max`, or none.
