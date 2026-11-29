@@ -84,7 +84,7 @@ pub use branch::compared;
 pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE};
 pub use process::{STOP_WAIT, TAIL};
 pub use settings::{Programs, Settings, Wait};
-pub use tools::{QUERY, Querying, RUN_TESTS};
+pub use tools::{Cancel, Limits, QUERY, Querying, RUN_TESTS};
 
 /// The carriers of these settings, keeping what they keep in the data directory: the installation's id, the works'
 /// worktrees, and what each round was told and returned. The agents' rounds are told, and given the form of return,
@@ -303,7 +303,7 @@ fn carry_keeping(
         host: host_look,
         tokens,
         calls: beside.calls.clone(),
-        tests_given: beside.tools.get(tools::RUN_TESTS).and_then(|tool| tool.given.clone()),
+        tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
     };
     Ok((carriers, watches, declarations))
 }

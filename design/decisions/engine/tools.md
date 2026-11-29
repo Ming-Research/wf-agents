@@ -46,7 +46,7 @@ A tool's result is not a datum for the cell that asked for it: the run that aske
 - replaced: A tool's result being no datum for any cell was on main; the owner changed it, because the test review must judge the evidence against what each call of `run_tests` gave, which no other record gives it whole, so the engine also writes it as a datum of its own.
 
 ### decision the-test-review-is-given-each-call-of-run-tests-as-a-datum
-The engine writes each call of `run_tests`, with its request and its result cut at the tool's bound, as a version of the datum `test_runs`, which only the test review reads and no cell watches.
+The engine writes each call of `run_tests`, with its request and its result as a round is given it, as a version of the datum `test_runs`, which only the test review reads and no cell watches.
 - rejected: an agent proposed a digest of each call made from structured records; the owner rejected it, because it needs new records and a migration, tells a second time what the engineer was given and drifts from it, and earlier works have none of them.
 - rejected: an agent proposed no datum, with the review reading `timed` and `timed_tests` through `query`; the owner rejected it, because they hold no measurement, no named check's result, no failure output and no named test that did not run, and the review would spend a round on SQL.
 - rejected: a reviewer agent proposed hiding the datum's text from `query`; the owner rejected it, because `query` hides by column, `contents.content` holds every block, and hiding by block needs views; so paths of the machine that ran the tests may be read there.
@@ -123,6 +123,12 @@ A session is given the schema's opening and each table's columns; a query reads 
 A tool's result is kept whole in the work's records; when a round is given it cut at the tool's limit, the cut names a file in the temporary directory that holds the whole result.
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
+
+### decision what-a-failed-test-said-is-kept-whole-and-given-within-a-bound
+What a failed test said is kept whole in the records; a round is given at most the bytes the `run_tests` words allow of it, in a tool result and in a block of test results, saying where the whole is.
+- replaced: Giving what a failed test said whole, up to its result's bound, was on main; the owner changed it, because one test that printed its whole state took the room of the others, and a check of 3.5 million characters was too long for a round (data: `research/prompt-size-measured.md`).
+- rejected: an agent proposed cutting what a failed test said as the result is formed, so that the records keep only the cut; the owner rejected it, because the records keep what ran whole (principle the-past-as-it-ran), and a result is kept whole and cut when given.
+- rejected: an agent proposed the same cut with the whole of each cut test kept as a second record in a new table; the owner rejected it, because large content would be stored twice, and nothing needs the second copy.
 
 ### decision a-call-the-host-cannot-carry-out-for-now-is-held-and-asked-again
 A `run_tests` call that GitHub's limit or fault, a run no machine takes or a network fault keeps from running stays open: the records hold it until a wait of the engine's ends, then it is asked again.

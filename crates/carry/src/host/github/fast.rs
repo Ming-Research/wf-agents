@@ -46,7 +46,6 @@ use super::{GitHub, log, output};
 use crate::git;
 use crate::held::Stop;
 use crate::host::{Asking, Failed, Measure, Named, Verdict};
-use crate::process;
 use decide::Obstacle;
 use service::Along;
 use work::timed::{Job, Reading, Source, Test};
@@ -1738,7 +1737,7 @@ fn case_lines(words: &ResultWords, case: &Case, also: Option<String>) -> Vec<Str
     if case.outcome == results::Outcome::Failed
         && let Some(said) = &case.said
     {
-        let said = output::fenced(&output::plain(said, process::KEPT_WHOLE));
+        let said = output::fenced(&output::plain(said));
         lines.push(fill(&words.output, &[("said", &said)]));
     }
     lines
