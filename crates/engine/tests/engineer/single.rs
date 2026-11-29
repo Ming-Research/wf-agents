@@ -2,8 +2,8 @@
 //! with what it was told ran it, by their names, as an agent writes them, and its return is read as the agents' rounds
 //! read one (`CellSpec::dealt_with`); an act of the engine's names none.
 
-use decide::{BlockId, Decision, End, Outsider, Pauser, RunId};
-use engine::{Came, Effect, Event, Handed, Question, Spent, Time, Work, handle};
+use decide::{BlockId, Decision, End, Outsider, Pauser, Room, RunId};
+use engine::{Came, Effect, Event, Handed, Question, Spent, Time, Work, handle_in};
 use flow::{Compiled, Kind};
 
 use super::{compiled, engineer, engineer_source};
@@ -16,6 +16,8 @@ pub(super) struct W {
     /// Whether the look at whether the work merges finds nothing wherever the walk comes to it after the
     /// implementation ([`W::looks`]); a test of that look turns it off.
     pub(super) finds_nothing: bool,
+    /// What the engine leaves the work: where it is not the work's turn, the cell that takes the turn waits for it.
+    pub(super) room: Room,
 }
 
 impl W {
@@ -31,6 +33,7 @@ impl W {
             work: Work::default(),
             clock: 0,
             finds_nothing: true,
+            room: Room::FREE,
         };
         w.on(wrote("dependencies", Outsider::Outside, Some("merged")));
         w.on(wrote("main", Outsider::Outside, None));
@@ -42,11 +45,11 @@ impl W {
 
     pub(super) fn on(&mut self, event: Event) -> Vec<Effect> {
         self.clock += 1000;
-        handle(&self.flow, &mut self.work, Time(self.clock), event).expect("the event is taken")
+        handle_in(&self.flow, &mut self.work, Time(self.clock), event, self.room).expect("the event is taken")
     }
 
     pub(super) fn decision(&self) -> Decision {
-        decide::decide(&self.flow.flow, &self.work.records)
+        decide::decide_in(&self.flow.flow, &self.work.records, self.room)
     }
 
     /// The round under way, by its run and cell, where one is.

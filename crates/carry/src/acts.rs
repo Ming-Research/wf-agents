@@ -2380,6 +2380,72 @@ mod tests {
         assert_eq!(looked_at(&repo, &main, &Work::default()).await, Ok(None));
     }
 
+    /// Copies a directory and all it holds.
+    fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            match entry.file_type().unwrap().is_dir() {
+                true => copy_dir(&entry.path(), &target),
+                false => {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+    }
+
+    /// A repository whose main holds this repository's own design tree as the checkout the tests run in has it, and a
+    /// work started on it that adds an entry of its own to the tree: the size, the nested directories and the rules of
+    /// a real tree, which the small trees of the other tests have none of.
+    async fn adding_to_the_design_tree_of_this_repository(repo: &Repo) -> (Place, String) {
+        let dir = &repo.project.repo;
+        copy_dir(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design"),
+            &dir.join("design"),
+        );
+        run(dir, &["add", "design"]);
+        run(dir, &["commit", "-q", "-m", "The design tree"]);
+        let main = run(dir, &["rev-parse", "main"]);
+        let started = start_with(repo, &Fake::new(&main)).await.unwrap();
+        commit(
+            &started.place.dir,
+            "design/decisions/a-new-entry.md",
+            &formed("A new entry", "a-new-entry"),
+        );
+        (started.place, main)
+    }
+
+    // The look at a tree of the size of this repository's own: one file added to it and main moved elsewhere, it finds
+    // nothing, the faults of the whole tree read from the tree of the merge the look works out. The time of this test,
+    // which also builds the repository, is an upper bound of the look; the acceptance asks of it under a second.
+    #[tokio::test]
+    async fn the_look_at_a_work_adding_to_the_design_tree_of_this_repository_finds_nothing_where_it_is_in_its_forms() {
+        let repo = Repo::new("true");
+        adding_to_the_design_tree_of_this_repository(&repo).await;
+        let main = aside(&repo, "elsewhere.txt", "Elsewhere.\n");
+        assert_eq!(looked_at(&repo, &main, &Work::default()).await, Ok(None));
+    }
+
+    // The same tree and a main that moved into a conflict with the work: the look says it, whatever the size of the
+    // tree.
+    #[tokio::test]
+    async fn the_look_at_a_work_adding_to_the_design_tree_of_this_repository_finds_a_conflict_with_main() {
+        let repo = Repo::new("true");
+        adding_to_the_design_tree_of_this_repository(&repo).await;
+        let main = aside(
+            &repo,
+            "design/decisions/a-new-entry.md",
+            &formed("Another new entry", "another-new-entry"),
+        );
+        let found = looked_at(&repo, &main, &Work::default()).await.unwrap();
+        let found = found.expect("the look finds the conflict");
+        assert!(
+            found.starts_with("The branch does not merge into main at ") && found.contains("a-new-entry.md"),
+            "{found}"
+        );
+    }
+
     #[test]
     fn the_look_hands_in_what_it_found_and_nothing_where_it_found_nothing() {
         let outputs = vec![(BlockId::from("mergeable_found"), None)];

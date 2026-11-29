@@ -19,6 +19,7 @@ mod forms;
 mod going;
 mod left;
 mod levels;
+mod looking;
 mod permissions;
 mod program;
 mod projects;
@@ -126,6 +127,9 @@ pub struct Fake {
     pub build_explains_the_guide: bool,
     /// Whether the build, once, commits a file of the design tree to main.
     pub moves_main: bool,
+    /// Whether the build, once, commits to main the file it then commits itself, with other content, so that its
+    /// branch and main each add it.
+    pub moves_main_into_a_conflict: bool,
     /// Whether the build commits its file beside the project's tests until a round of it is told its return was sent
     /// back for that, which takes the file back and commits one among the tests instead.
     pub build_beside_tests: bool,
@@ -259,6 +263,7 @@ impl Default for Fake {
             build_changes_guide: false,
             build_explains_the_guide: false,
             moves_main: false,
+            moves_main_into_a_conflict: false,
             build_beside_tests: false,
             build_then_asks: false,
             build_leaves_an_edit: false,
@@ -349,6 +354,9 @@ pub enum On {
     /// The trial flow with the design tree as a datum, a block whose lines name entries of it (`entries`), and a block
     /// that holds what the CI found of tests (`found`), which the plan may write and the review reads.
     Entries,
+    /// The flow here with the look at whether the work merges between the build and the check, which writes what it
+    /// finds in `mergeable_found`.
+    Looking,
 }
 
 /// What the fake was given in one call.
@@ -453,11 +461,26 @@ fn compiled(on: On) -> Compiled {
         On::Trial | On::Testing | On::Entries => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
-        On::Acts => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
+        On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
         On::Deliver => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"),
         On::Study => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/study"),
     };
     let mut source = flow::read(&dir).expect("the flow is read");
+    if let On::Looking = on {
+        let order = "order = [\"start\", \"build\", \"check\", \"merge\"]";
+        assert!(source.flow.contains(order), "the flow here has the order of its cells");
+        source.flow = source.flow.replacen(
+            order,
+            "order = [\"start\", \"build\", \"look\", \"check\", \"merge\"]",
+            1,
+        );
+        source.flow.push_str("\n[blocks.mergeable_found]\n");
+        source.cells.insert(
+            "look".to_string(),
+            "title = \"Look\"\nkind = \"engine\"\nact = \"mergeable\"\nwatches = [\"code\", \"main\"]\noutputs = [\"mergeable_found\"]\n"
+                .to_string(),
+        );
+    }
     if let On::Testing = on {
         let line = "[lines.engineer]\n";
         assert!(source.flow.contains(line), "the trial flow has the engineer's line");
@@ -814,6 +837,13 @@ case "$first" in
                 git -C "$r" add design/main.md
                 git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main moved'
             fi
+            if [ '{conflicts}' = yes ] && [ ! -f "$log/conflicted" ]; then
+                touch "$log/conflicted"
+                r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+                printf 'Main built it first.\n' > "$r/built.txt"
+                git -C "$r" add built.txt
+                git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main built it first'
+            fi
             if [ '{changes_guide}' = yes ] && [ ! -f "$log/guided" ]; then
                 touch "$log/guided"
                 printf 'A line the build added.\n' >> '{guide}'
@@ -911,6 +941,7 @@ fi
         changes_guide = yes(fake.build_changes_guide),
         explains = yes(fake.build_explains_the_guide),
         moves = yes(fake.moves_main),
+        conflicts = yes(fake.moves_main_into_a_conflict),
         beside_tests = yes(fake.build_beside_tests),
         then_asks = yes(fake.build_then_asks),
         leaves_edit = yes(fake.build_leaves_an_edit),

@@ -424,6 +424,51 @@ fn main_moving_into_a_conflict_sends_a_work_waiting_for_main_back_to_the_impleme
     assert_eq!(runs(&w, "I1"), 2);
 }
 
+// Where another work of the project holds the turn, the check waits for it, and the look at whether the work merges,
+// which takes none, goes on: main moving into a conflict is told to the implementation at once, the check does not
+// begin, and the work never has the turn. Taken in a room where it is not the work's turn.
+#[test]
+fn main_moving_into_a_conflict_is_looked_at_while_the_check_waits_for_the_turn_another_work_holds() {
+    let mut w = W::planned();
+    w.room = decide::Room {
+        turn: false,
+        ..decide::Room::FREE
+    };
+    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.reviews_pass();
+    let waits_for_the_turn = Decision::Wait {
+        at: "M1".into(),
+        on: vec![Waited::Turn],
+    };
+    assert_eq!(
+        w.decision(),
+        waits_for_the_turn,
+        "the check waits for the turn it does not have"
+    );
+    assert_eq!(runs(&w, "M1"), 0);
+    w.finds_nothing = false;
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(
+        w.round().1,
+        "I2",
+        "the look takes no turn, so it runs while the check waits for one"
+    );
+    w.hands_in("I2", &[("mergeable_found", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1", "the conflict goes to the implementation");
+    assert_eq!(w.told(run, "I1"), ["mergeable_found"]);
+    w.commits("I1", &[], &[("head", "c2")]);
+    assert_eq!(w.round().1, "I2", "the new head is looked at before the reviews");
+    w.hands_in("I2", &[], Vec::new());
+    w.reviews_pass();
+    assert_eq!(
+        w.decision(),
+        waits_for_the_turn,
+        "the work still waits for the turn, which it never had"
+    );
+    assert_eq!(runs(&w, "M1"), 0, "the check has not begun");
+}
+
 // The look is for the implementation's change: it runs once the plan passed its reviews, not before, whatever main does.
 #[test]
 fn the_look_at_whether_the_work_merges_does_not_run_before_the_plan_has_passed_its_reviews() {
