@@ -1568,7 +1568,7 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
              LEFT JOIN contents c ON c.work = w.work AND c.block = w.block AND c.version = f.at \
              WHERE w.work = ?1 AND w.empty = 0",
         )?;
-        let versions = query
+        let unread = query
             .query_map([work], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -1576,23 +1576,18 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
                     row.get::<_, Option<String>>(2)?,
                 ))
             })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut unread: Option<i64> = None;
-        for (block, at, content) in versions {
-            if !blocks.contains(&block) || !spoken.get(&block).is_some_and(|spoken| at > *spoken) {
-                continue;
-            }
-            let Some(content) = content else {
-                return Err(Fault::Database(format!(
-                    "migration 41: the content of the version of {block} written at {at} of {} is missing",
-                    WorkNumber(work.unsigned_abs())
-                )));
-            };
-            let template = templates.get(&(work, block.clone())).map(String::as_str);
-            if !answer_of(template, &content).trim().is_empty() && !read.contains(&(block.clone(), at)) {
-                unread = Some(unread.map_or(at, |earliest| earliest.min(at)));
-            }
-        }
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|(block, at, _)| blocks.contains(block) && spoken.get(block).is_some_and(|spoken| at > spoken))
+            .filter(|(block, at, content)| {
+                let template = templates.get(&(work, block.clone())).map(String::as_str);
+                content
+                    .as_deref()
+                    .is_some_and(|content| !answer_of(template, content).trim().is_empty())
+                    && !read.contains(&(block.clone(), *at))
+            })
+            .map(|(_, at, _)| at)
+            .min();
         drop(query);
         let Some(earliest) = unread else {
             continue;

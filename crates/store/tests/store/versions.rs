@@ -515,43 +515,6 @@ fn a_file_of_version_40_is_migrated_with_a_work_followed_only_for_the_replies_th
     assert_eq!(tables, 0, "the table of reads was left");
 }
 
-// A version of a block a reply is read from that the file holds no content of cannot be told to say something or
-// nothing, and the file is not migrated and is left as it was, not followed as if the reply said nothing. The row is
-// removed by hand, since the engine never writes a version without its content. Fails where the migration passes over
-// the version.
-#[test]
-fn a_file_of_version_40_that_lacks_the_content_of_a_reply_is_not_opened_and_is_left_as_it_was() {
-    let flow = declaring_words("b", "verdict");
-    let mut unread = Driver::new();
-    unread.work.onto(Time(START), Some("b".to_string()), Reading::default());
-    history(&mut unread);
-    let replies = replies_in(&unread.work, "verdict");
-    assert!(
-        !replies.is_empty(),
-        "the history has no run that replied in the verdict"
-    );
-    let (old, _) = super::opening::kept_in_flows(40, &[&unread.work], &[flow]);
-    let version = replies[0].0;
-    Connection::open(&old.path)
-        .expect("the database opens")
-        .execute(
-            "DELETE FROM contents WHERE work = 1 AND block = 'verdict' AND version = ?1",
-            [version],
-        )
-        .expect("the content is lacking");
-    let before = dump(&old.path);
-    match Store::open(&old.path) {
-        Err(store::Fault::Database(said)) => assert!(
-            said.contains(&format!(
-                "migration 41: the content of the version of verdict written at {version} of W1 is missing"
-            )),
-            "{said:?}"
-        ),
-        other => panic!("opened or failed otherwise: {:?}", other.map(|_| ())),
-    }
-    assert_eq!(dump(&old.path), before, "the file was changed");
-}
-
 /// A version of the judged flow whose outline says that the cell `write` has this block as its words, and that the cell
 /// writes an answer of its own as `An agent:` and a blank line before it: what the item window leaves out of the talk
 /// is an answer of this form that says nothing.

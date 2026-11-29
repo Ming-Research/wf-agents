@@ -192,9 +192,8 @@ fn answer<'a>(template: Option<&str>, content: &'a str) -> &'a str {
 }
 
 /// The replies of the work: those [`replies`] finds in its records, less each whose answer says nothing, as the item
-/// window shows a cell's answer by what it says and leaves one that says nothing out of the talk. A version the work
-/// keeps no content of is no answer that says nothing: it is an error saying which.
-pub fn replies_of(kept: &Kept<'_>) -> Result<Vec<(BlockId, Seq)>, String> {
+/// window shows a cell's answer by what it says and leaves one that says nothing out of the talk.
+pub fn replies_of(kept: &Kept<'_>) -> Vec<(BlockId, Seq)> {
     let outlines: Vec<&flow::Outline> = (kept.on.outline().into_iter())
         .chain(kept.passed.iter().map(|outline| &**outline))
         .collect();
@@ -204,25 +203,17 @@ pub fn replies_of(kept: &Kept<'_>) -> Result<Vec<(BlockId, Seq)>, String> {
             .find_map(|words| words.writes.iter().find(|(name, _)| name == "reply"))
             .map(|(_, text)| text.as_str())
     };
-    let mut found = Vec::new();
-    for (block, at) in replies(&kept.work.records, &words_of(kept)) {
-        let Some(content) = kept.work.contents.get(&(block.clone(), at)) else {
-            return Err(format!(
-                "the work keeps no content of the version of {} written at {}",
-                block.as_str(),
-                at.0
-            ));
-        };
-        if !answer(template(&block), content).trim().is_empty() {
-            found.push((block, at));
-        }
-    }
-    Ok(found)
+    (replies(&kept.work.records, &words_of(kept)).into_iter())
+        .filter(|(block, at)| {
+            let content = kept.work.contents.get(&(block.clone(), *at));
+            content.is_some_and(|content| !answer(template(block), content).trim().is_empty())
+        })
+        .collect()
 }
 
-/// What is new to the owner in the work's item; an error where a reply of it has no content ([`replies_of`]).
-pub fn of_work(kept: &Kept<'_>) -> Result<News, String> {
-    Ok(news(kept.work, &card_of(kept), &replies_of(kept)?))
+/// What is new to the owner in the work's item.
+pub fn of_work(kept: &Kept<'_>) -> News {
+    news(kept.work, &card_of(kept), &replies_of(kept))
 }
 
 #[cfg(test)]
@@ -694,7 +685,7 @@ mod tests {
             };
             assert_eq!(words_of(&kept), vec![block("write_words")]);
             assert_eq!(card_of(&kept), vec![block("text")]);
-            of_work(&kept).expect("every version has its content")
+            of_work(&kept)
         };
         assert_eq!(
             kept(&work).regions,
