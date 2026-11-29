@@ -1,6 +1,6 @@
-//! The routes of the observations: the observations of the returns the engine took, the newest first, each unread
-//! until the owner reads it; those an architect adds, with their projects, titles and tags; the changes made to them,
-//! all or none, each with its reason; and the count of each tag.
+//! The routes of the observations: the observations of the returns the engine took, the newest first; those an
+//! architect adds, with their projects, titles and tags; the changes made to them, all or none, each with its reason;
+//! and the count of each tag.
 
 use std::time::Duration;
 
@@ -42,7 +42,7 @@ async fn planned() -> Running {
 }
 
 /// An observation of the plan's first round, as the route gives it: of and reported by the project of its item.
-fn of_the_plan(number: u64, text: &str, read: Value) -> Value {
+fn of_the_plan(number: u64, text: &str) -> Value {
     json!({
         "number": number,
         "text": text,
@@ -59,7 +59,6 @@ fn of_the_plan(number: u64, text: &str, read: Value) -> Value {
             "round": 1,
         },
         "kept": START + 1200,
-        "read": read,
         "takenInBy": null,
         "handled": false,
     })
@@ -95,74 +94,35 @@ async fn numbers(running: &Running) -> Vec<u64> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_observations_of_a_return_taken_are_listed_newest_first_and_unread() {
+async fn the_observations_of_a_return_taken_are_listed_newest_first_and_say_nothing_of_being_read() {
     let running = planned().await;
     let listed = get_json(&running.router, "/api/v1/observations").await;
     assert_eq!(
         listed,
         json!({ "observations": [
-            of_the_plan(2, "The request names no language.", Value::Null),
-            of_the_plan(1, "The greeting has no test.", Value::Null),
+            of_the_plan(2, "The request names no language."),
+            of_the_plan(1, "The greeting has no test."),
         ] })
     );
 }
 
+// No route marks an observation read: the page has no such mark (decision an-observation-says-whether-it-is-handled).
 #[tokio::test(start_paused = true)]
-async fn an_observation_the_owner_reads_is_read_from_then_on_and_one_there_is_none_of_is_refused() {
+async fn no_route_marks_an_observation_read() {
     let running = planned().await;
-    let router = &running.router;
-    let now = START + 3000;
-    assert_eq!(
-        post(router, "/api/v1/observations/1/read", &json!({})).await,
-        (StatusCode::OK, json!({ "read": now }))
-    );
-    // Read again later, it keeps the time it was first read.
-    pass(1000).await;
-    assert_eq!(
-        post(router, "/api/v1/observations/1/read", &json!({})).await,
-        (StatusCode::OK, json!({ "read": now }))
-    );
-    let listed = get_json(router, "/api/v1/observations").await;
-    assert_eq!(
-        listed["observations"],
-        json!([
-            of_the_plan(2, "The request names no language.", Value::Null),
-            of_the_plan(1, "The greeting has no test.", json!(now)),
-        ])
-    );
-    assert_eq!(
-        post(router, "/api/v1/observations/3/read", &json!({})).await,
-        (StatusCode::NOT_FOUND, json!({ "error": "There is no observation O3." }))
-    );
-    let (status, _) = post(router, "/api/v1/observations/O1/read", &json!({})).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_number_past_what_the_store_can_number_names_no_observation() {
-    let running = planned().await;
-    // One past the largest the store gives, the largest a path's number reads as, and one past that.
-    for number in ["9223372036854775808", "18446744073709551615", "18446744073709551616"] {
-        assert_eq!(
-            post(
-                &running.router,
-                &format!("/api/v1/observations/{number}/read"),
-                &json!({})
-            )
-            .await,
-            (
-                StatusCode::NOT_FOUND,
-                json!({ "error": format!("There is no observation O{number}.") })
-            ),
-            "{number}"
-        );
+    for number in ["1", "3", "O1", "18446744073709551616"] {
+        let (status, _) = post(
+            &running.router,
+            &format!("/api/v1/observations/{number}/read"),
+            &json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{number}");
     }
-    // Nothing was read.
     let listed = get_json(&running.router, "/api/v1/observations").await;
-    let read: Vec<&Value> = (listed["observations"].as_array().unwrap().iter())
-        .map(|o| &o["read"])
-        .collect();
-    assert_eq!(read, [&Value::Null, &Value::Null]);
+    for observation in listed["observations"].as_array().unwrap() {
+        assert!(observation.get("read").is_none(), "{observation}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -186,7 +146,6 @@ async fn adding_an_observation_checks_both_projects_and_the_title_length() {
             "reportedBy": "other",
             "round": null,
             "kept": START + 3000,
-            "read": null,
             "takenInBy": null,
             "handled": false,
         })
@@ -300,7 +259,7 @@ async fn the_list_gives_title_tags_projects_round_and_handled_and_leaves_out_a_d
     .await;
     assert_eq!(made, (StatusCode::OK, json!({ "changed": [true, true, true, true] })));
     // The item that takes it in has merged by now: an item takes an observation in whatever it is doing.
-    let mut expected = of_the_plan(1, "The greeting has no test.", Value::Null);
+    let mut expected = of_the_plan(1, "The greeting has no test.");
     expected["title"] = json!("Test the greeting");
     expected["tags"] = json!(["tests"]);
     expected["takenInBy"] = json!(1);
@@ -389,15 +348,13 @@ async fn a_tag_added_with_an_observation_is_one_of_forty_characters_with_no_spac
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_reading_of_an_observation_stays_through_changes_and_a_batch_that_cannot_be_read_or_fit_makes_nothing() {
+async fn a_batch_of_changes_that_cannot_be_read_or_fit_makes_nothing() {
     let running = planned().await;
     let router = &running.router;
     assert_eq!(
         post(router, "/api/v1/observations", &architects("trial", "trial")).await,
         (StatusCode::OK, json!({ "number": 3 }))
     );
-    let (status, read) = post(router, "/api/v1/observations/3/read", &json!({})).await;
-    assert_eq!(status, StatusCode::OK);
     let made = changing(
         &running,
         "Naming.",
@@ -409,7 +366,6 @@ async fn the_reading_of_an_observation_stays_through_changes_and_a_batch_that_ca
     .await;
     assert_eq!(made, (StatusCode::OK, json!({ "changed": [true, true] })));
     let listed = get_json(router, "/api/v1/observations").await;
-    assert_eq!(listed["observations"][0]["read"], read["read"]);
     assert_eq!(listed["observations"][0]["title"], json!("Renamed"));
     assert_eq!(listed["observations"][0]["tags"], json!(["tests"]));
     // None of these makes anything. Three cannot be read (400): the first is a title change with no title, the second
