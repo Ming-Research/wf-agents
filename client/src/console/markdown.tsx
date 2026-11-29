@@ -406,30 +406,44 @@ function inline(text: string, marks: Marks): Inline[] {
   return out;
 }
 
+/// What the words of a leaf say as the page draws them: a line ending and a run of blanks are drawn as one blank, so
+/// they are one here, except in a quote (`.cw-quote`), which keeps its lines: there the line endings stay and the
+/// blanks round them go. A break the text asks for is a piece of its own and stays.
+function told(pieces: Inline[], quoted: boolean): string {
+  const blanks = quoted
+    ? (text: string) => text.replace(/[ \t\r]*\n[ \t\r]*/g, '\n').replace(/[ \t\r]+/g, ' ')
+    : (text: string) => text.replace(/[ \t\r\n]+/g, ' ');
+  return JSON.stringify(
+    pieces.map((p) => (p.kind === 'text' || p.kind === 'code' ? { ...p, text: blanks(p.text) } : p)),
+  );
+}
+
 /// A leaf of a passage, what is compared and lit as one: a paragraph, a heading, a block of code, the head row of a
 /// table and each of its other rows; a quote and a list are their leaves, each item's too. A rule shows nothing to
-/// light and is none. `leavesOf` names each by what it says, as the page reads it, so that the way its text was written
-/// (a marker, a space, a wrapped line) makes no difference except where it makes one in what is drawn. The order of
-/// leaves is the order `drawBlocks` draws them in.
-function leavesOf(blocks: Block[], out: string[] = []): string[] {
+/// light and is none. `leavesOf` names each by what it says, as the page draws it (`told`), so that the way its text
+/// was written (a marker, a line wrapped, a run of blanks) makes no difference except where it makes one in what is
+/// drawn. The order of leaves is the order `drawBlocks` draws them in.
+function leavesOf(blocks: Block[], out: string[] = [], quoted = false): string[] {
   for (const block of blocks) {
     switch (block.kind) {
       case 'paragraph':
       case 'heading':
-        out.push(`${block.kind}\n${JSON.stringify(block.pieces)}`);
+        out.push(`${block.kind}\n${told(block.pieces, quoted)}`);
         break;
       case 'code':
         out.push(`code\n${block.lang}\n${block.text}`);
         break;
       case 'quote':
-        leavesOf(block.blocks, out);
+        leavesOf(block.blocks, out, true);
         break;
       case 'list':
-        for (const item of block.items) leavesOf(item, out);
+        for (const item of block.items) leavesOf(item, out, quoted);
         break;
       case 'table':
-        out.push(`head\n${JSON.stringify(block.head)}`);
-        for (const row of block.rows) out.push(`row\n${JSON.stringify(row)}`);
+        out.push(`head\n${JSON.stringify(block.head.map((cell) => told(cell, quoted)))}`);
+        for (const row of block.rows) {
+          out.push(`row\n${JSON.stringify(row.map((cell) => told(cell, quoted)))}`);
+        }
         break;
       case 'rule':
         break;
@@ -574,6 +588,18 @@ function words(pieces: Inline[], pointers: Pointers | undefined, titles: Titles)
 /// Whether pieces say anything: more than blanks and breaks.
 const says = (pieces: Inline[]) => pieces.some((p) => (p.kind === 'text' ? p.text.trim() !== '' : p.kind !== 'break'));
 
+/// Whether a paragraph among these blocks would draw the card of a question, which one drawn already does not.
+function holdsCard(blocks: Block[], pointers: Pointers | undefined, held: Set<string>): boolean {
+  return blocks.some(
+    (b) =>
+      b.kind === 'paragraph' &&
+      b.pieces.some(
+        (p) =>
+          p.kind === 'pointer' && p.href === null && !held.has(p.name) && (pointers?.hold(p.name) ?? null) !== null,
+      ),
+  );
+}
+
 /// Draws the blocks of a passage. `held` is the questions it drew a card of: a pointer to one again is a link. `edits`
 /// says which of its leaves are lit; a list item that is one leaf alone is lit as the item.
 function drawBlocks(
@@ -630,8 +656,9 @@ function drawBlocks(
         drawn.push(
           <ol key={key} start={block.start === 1 ? undefined : block.start}>
             {block.items.map((item, i) => {
-              // An item that is one leaf alone is lit as the item, its number with it; else its leaves are.
-              const alone = item.length === 1 && leavesOf(item).length === 1;
+              // An item that is one leaf alone is lit as the item, its number with it; else its leaves are. One that
+              // holds the card of a question is not alone: the card stands in no ground, so its words are lit.
+              const alone = item.length === 1 && leavesOf(item).length === 1 && !holdsCard(item, pointers, held);
               const lit: ReturnType<typeof edit> = alone ? edit(edits, edits.next) : {};
               const shown = edits.lit;
               if (lit['data-edit'] !== undefined) edits.lit = null;
