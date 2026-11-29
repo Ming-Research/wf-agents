@@ -962,7 +962,8 @@ mod tests {
     #[test]
     fn a_text_too_long_keeps_its_first_lines_and_its_end_in_the_bytes_given_and_says_how_many_it_left_out() {
         let text: String = (0..1000).map(|n| format!("line {n:04}\n")).collect();
-        let cut = within(&text, 400, LEFT);
+        let text = text.trim_end_matches('\n');
+        let cut = within(text, 400, LEFT);
         assert!(cut.len() <= 400, "{}", cut.len());
         assert!(cut.starts_with("line 0000\n") && cut.ends_with("line 0999"), "{cut}");
         // What stands before and after the marker, with what it says was left out, is the whole text.
