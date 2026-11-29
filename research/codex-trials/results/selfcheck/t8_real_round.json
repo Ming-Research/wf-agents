@@ -1,0 +1,331 @@
+{
+ "allowed_not_no": [],
+ "ok": true,
+ "problems": [],
+ "right": [
+  {
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: yes"
+   },
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "YES"
+   },
+   "name": "a_message_that_fits"
+  }
+ ],
+ "script": "t8_real_round",
+ "wrong": [
+  {
+   "because": "the message is not JSON",
+   "evidence": {
+    "t8.finished": "turn.completed False, exit -9, 480 s, message fits the form: no, the message is not JSON"
+   },
+   "expect": {},
+   "given": {
+    "exit": -9,
+    "message": null,
+    "seconds": 480,
+    "turn_completed": false
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "cut_off_by_the_limit"
+  },
+  {
+   "because": "$.outcome lacks dealt_with",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome lacks dealt_with"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "lacks_a_required_key"
+  },
+  {
+   "because": "$.outcome.dealt_with is not array",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.dealt_with is not array"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": null, \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_required_key_is_null"
+  },
+  {
+   "because": "$.outcome has surprise",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome has surprise that the form does not"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}, \"surprise\": \"x\"}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_key_the_form_lacks"
+  },
+  {
+   "because": "$.outcome.outputs has surprise",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.outputs has surprise that the form does not"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null, \"surprise\": \"x\"}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_key_the_form_lacks_deeper"
+  },
+  {
+   "because": "is not one of",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.outputs.deep_needed.value is not one of ['yes', 'no']"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"maybe\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_value_outside_the_enum"
+  },
+  {
+   "because": "$.outcome.dealt_with[1] is not string",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.dealt_with[1] is not string"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\", 1], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "an_array_item_of_another_type"
+  },
+  {
+   "because": "$.outcome.outputs.code is not string",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.outputs.code is not string"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": 5, \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_string_that_is_a_number"
+  },
+  {
+   "because": "$.outcome.protected_changes is not object",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.protected_changes is not object"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"a.md\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_map_item_without_its_value"
+  },
+  {
+   "because": "$.outcome.protected_changes is not object",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.protected_changes is not object"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"a\", \"value\": \"x\"}, {\"key\": \"a\", \"value\": \"y\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_map_with_a_key_twice"
+  },
+  {
+   "because": "$.outcome.protected_changes.a is not string",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.protected_changes.a is not string"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"a\", \"value\": 5}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_map_value_of_another_type"
+  },
+  {
+   "because": "matches no branch of anyOf",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.outputs.i1_questions[0] matches no branch of anyOf"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"q\"}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "an_item_of_neither_branch"
+  },
+  {
+   "because": "matches no branch of anyOf",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $.outcome.outputs.i1_questions[0] matches no branch of anyOf"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": true, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "a_boolean_for_an_integer"
+  },
+  {
+   "because": "has more than 1 properties",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $ has more than 1 properties"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": {\"query\": null, \"run_tests\": null}, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "tools_and_outcome_both"
+  },
+  {
+   "because": "has fewer than 1 properties",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $ has fewer than 1 properties"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": null}",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "neither_tools_nor_outcome"
+  },
+  {
+   "because": "$ is not object",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, $ is not object"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "[1]",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "not_an_object"
+  },
+  {
+   "because": "not JSON",
+   "evidence": {
+    "t8.finished": "turn.completed True, exit 0, 20 s, message fits the form: no, the message is not JSON"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null,",
+    "seconds": 20,
+    "turn_completed": true
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "cut_short"
+  },
+  {
+   "because": "the turn did not complete",
+   "evidence": {
+    "t8.finished": "turn.completed False, exit 0, 20 s, message fits the form: no, the turn did not complete"
+   },
+   "expect": {},
+   "given": {
+    "exit": 0,
+    "message": "{\"tools\": null, \"outcome\": {\"dealt_with\": [\"text\"], \"meaning_unchanged\": null, \"observations\": null, \"protected_changes\": [{\"key\": \"text\", \"value\": \"text\"}], \"outputs\": {\"tree_entries\": null, \"deep_needed\": {\"value\": \"yes\", \"why\": \"text\"}, \"found\": null, \"plan_owner\": null, \"plan_agent\": null, \"r1_questions\": null, \"acceptance\": null, \"better_found\": null, \"plan_review\": null, \"tree_review\": null, \"plan_doubts\": null, \"r1_words\": null, \"code\": \"text\", \"title\": null, \"decisions\": null, \"evidence\": null, \"review\": null, \"test_review\": null, \"design_review\": null, \"testing\": null, \"i1_questions\": [{\"name\": \"text\", \"waits\": true, \"tree\": true, \"recommends\": 1, \"ask\": \"text\", \"options\": []}], \"i1_words\": null}}}",
+    "seconds": 20,
+    "turn_completed": false
+   },
+   "judged": {
+    "t8.finished": "NO"
+   },
+   "name": "turn_not_completed"
+  }
+ ]
+}

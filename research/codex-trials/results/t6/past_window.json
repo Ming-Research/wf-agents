@@ -1,0 +1,139 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--skip-git-repo-check",
+  "-s",
+  "read-only",
+  "-C",
+  "<TMP>/run/work",
+  "-"
+ ],
+ "at": "2026-11-29T07:23:13Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "event_order": [
+  "thread.started",
+  "turn.started",
+  "item.completed",
+  "turn.completed"
+ ],
+ "events": [
+  {
+   "thread_id": "01a2262f-a6f9-7ad0-8de3-76a998403d4a",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "OK",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 16768,
+    "input_tokens": 479611,
+    "output_tokens": 5,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "final_failure": null,
+ "group": "t6",
+ "label": "past_window",
+ "last_message": "OK",
+ "new_rollout_files": 1,
+ "notices": [],
+ "pid": 92433,
+ "seconds": 7.13,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T07:23:12.572Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16768,
+     "input_tokens": 479611,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 479616
+    }
+   }
+  ],
+  "context_window": 475000,
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T07:23:12.572Z",
+  "last_call_at": "2026-11-29T07:23:12.572Z",
+  "model": "gpt-6.2-sol",
+  "new_calls": [
+   {
+    "at": "2026-11-29T07:23:12.572Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16768,
+     "input_tokens": 479611,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 479616
+    }
+   }
+  ],
+  "primary_used_percent": 57.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 9.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 1,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T07:23:12.574Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16768,
+     "input_tokens": 479611,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 479616
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16768,
+     "input_tokens": 479611,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 479616
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 16768,
+   "input_tokens": 479611,
+   "output_tokens": 5,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 479616
+  }
+ },
+ "stderr": "",
+ "stdout_not_json": [],
+ "thread_id": "01a2262f-a6f9-7ad0-8de3-76a998403d4a",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 16768,
+  "input_tokens": 479611,
+  "output_tokens": 5,
+  "reasoning_output_tokens": 0
+ }
+}

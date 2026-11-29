@@ -1,0 +1,69 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--skip-git-repo-check",
+  "-s",
+  "read-only",
+  "-C",
+  "<TMP>/run/work",
+  "-m",
+  "no-such-model-4711",
+  "Reply with the single word OK."
+ ],
+ "at": "2026-11-29T06:48:34Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [
+  "The 'no-such-model-4711' model is not supported when using Codex with a ChatGPT account.",
+  "The 'no-such-model-4711' model is not supported when using Codex with a ChatGPT account."
+ ],
+ "events": [
+  {
+   "thread_id": "01a2260f-f5e9-77a3-867d-6382ec8f86f7",
+   "type": "thread.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "message": "Model metadata for `no-such-model-4711` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "message": "The 'no-such-model-4711' model is not supported when using Codex with a ChatGPT account.",
+   "type": "error"
+  },
+  {
+   "error": {
+    "message": "The 'no-such-model-4711' model is not supported when using Codex with a ChatGPT account."
+   },
+   "type": "turn.failed"
+  }
+ ],
+ "exit": 1,
+ "group": "t6",
+ "label": "bad_model",
+ "last_message": null,
+ "new_rollout_files": 1,
+ "pid": 65306,
+ "seconds": 4.17,
+ "session": {
+  "calls": [],
+  "effort": null,
+  "model": "no-such-model-4711",
+  "token_counts": 0,
+  "token_counts_all": []
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a2260f-f5e9-77a3-867d-6382ec8f86f7",
+ "timed_out": false,
+ "turn_completed": false,
+ "usage": null
+}

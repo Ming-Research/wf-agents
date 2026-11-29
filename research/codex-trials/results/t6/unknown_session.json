@@ -1,0 +1,28 @@
+{
+ "args": [
+  "exec",
+  "resume",
+  "--json",
+  "--skip-git-repo-check",
+  "00000000-0000-0000-0000-000000000000",
+  "hello"
+ ],
+ "at": "2026-11-29T06:51:52Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [],
+ "exit": 1,
+ "group": "t6",
+ "label": "unknown_session",
+ "last_message": null,
+ "pid": 67321,
+ "seconds": 0.87,
+ "stderr": "Error: thread/resume: thread/resume failed: no rollout found for thread id 00000000-0000-0000-0000-000000000000 (code -32600)\n",
+ "stdout_not_json": [],
+ "thread_id": null,
+ "timed_out": false,
+ "turn_completed": false,
+ "usage": null
+}

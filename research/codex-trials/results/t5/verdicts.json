@@ -1,0 +1,50 @@
+{
+ "t5.exit_KILL": {
+  "evidence": "exit -9, turn.completed in the stream False, signalled KILL",
+  "verdict": "YES"
+ },
+ "t5.exit_TERM": {
+  "evidence": "exit -15, turn.completed in the stream False, signalled TERM",
+  "verdict": "YES"
+ },
+ "t5.no_leftover_KILL": {
+  "evidence": "still running: ['sleep 4711']",
+  "verdict": "NO"
+ },
+ "t5.no_leftover_TERM": {
+  "evidence": "still running: ['sleep 4711']",
+  "verdict": "NO"
+ },
+ "t5.resume_after_KILL": {
+  "evidence": "resume exit 0, message '`sleep 4711`\\n\\nDONE', cached fraction 0.995",
+  "verdict": "YES"
+ },
+ "t5.resume_after_TERM": {
+  "evidence": "resume exit 0, message '`sleep 4711`\\n\\nDONE', cached fraction 0.989",
+  "verdict": "YES"
+ },
+ "t5.spend_readable_KILL": {
+  "evidence": "token_count events 1, last total {'input_tokens': 17630, 'cached_input_tokens': 13952, 'cache_write_input_tokens': 0, 'output_tokens': 53, 'reasoning_output_tokens': 0, 'total_tokens': 17683}",
+  "verdict": "YES"
+ },
+ "t5.spend_readable_TERM": {
+  "evidence": "token_count events 1, last total {'input_tokens': 17630, 'cached_input_tokens': 16768, 'cache_write_input_tokens': 0, 'output_tokens': 53, 'reasoning_output_tokens': 0, 'total_tokens': 17683}",
+  "verdict": "YES"
+ },
+ "t5.subagent_counted": {
+  "evidence": "turn.completed input 53172, input of all 2 session files 71583",
+  "verdict": "NO"
+ },
+ "t5.subagent_disabled_max_threads_1": {
+  "evidence": "session files written: 2",
+  "verdict": "NO"
+ },
+ "t5.subagent_disabled_multi_agent": {
+  "evidence": "session files written: 2",
+  "verdict": "NO"
+ },
+ "t5.subagent_disabled_multi_agent_and_v2": {
+  "evidence": "session files written: 2",
+  "verdict": "NO"
+ }
+}
