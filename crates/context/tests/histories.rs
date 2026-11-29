@@ -729,8 +729,17 @@ impl History {
             .collect();
         sent_back.dedup();
         let sent_back = sent_back.join(" | ");
+        // What the engine has to be done for the work, and the runs it abandoned: a round that never comes is one the
+        // work stands at while a run is being stopped, or one it never gave.
+        let short = |text: String| text.chars().take(100).collect::<String>();
+        let pending: Vec<String> = (engine::pending(&self.sim.flow, &self.sim.work).iter())
+            .map(|effect| short(format!("{effect:?}")))
+            .collect();
+        let abandoned: Vec<String> = (self.sim.work.records.abandoned.iter())
+            .map(|a| short(format!("{a:?}")))
+            .collect();
         Err(format!(
-            "no round of {cell} came: the work stands at {:.300}; the last return sent back was sent back for {sent_back:.400}; the last rounds carried: {:?}",
+            "no round of {cell} came: the work stands at {:.300}; the last return sent back was sent back for {sent_back:.400}; the last rounds carried: {:?}; to be done: {pending:?}; abandoned: {abandoned:?}",
             format!("{:?}", decide(&self.sim.flow.flow, &self.sim.work.records)),
             self.trace.iter().rev().take(4).collect::<Vec<_>>()
         ))
