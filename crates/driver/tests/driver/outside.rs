@@ -130,3 +130,44 @@ fn the_drivers_own_source_is_not_written_from_outside() {
     assert_eq!(h.outside(driver::DEPENDENCIES, "merged"), vec![]);
     assert_eq!(h.dependencies(work), before);
 }
+
+// A head of main the watch could not read is kept, with since when and why, as what the outside said at a moment: it
+// writes nothing into any work's block and holds no work, so that the block keeps the last head read, and a head read
+// after ends it. The time is that of the first look of a run of looks that could not.
+#[test]
+fn a_head_of_main_that_cannot_be_read_is_kept_since_its_first_look_and_ended_by_a_head_read() {
+    let mut h = H::with(vec![watched()]);
+    let (_, work) = h.add(new_item("a", &[], "watched"));
+    h.outside("main", "Main is at 1.");
+    let before = h.d().work(work).unwrap().work.records.clone();
+    assert_eq!(h.d().unread_main(), vec![], "a head read says nothing is unread");
+    let first = h.now();
+    h.dm().main_unread(first, PROJECT, "GitHub could not be reached");
+    let second = h.now();
+    h.dm().main_unread(second, PROJECT, "GitHub answered 502");
+    assert_eq!(
+        h.d().unread_main(),
+        vec![driver::UnreadMain {
+            project: PROJECT.to_string(),
+            since: first,
+            why: "GitHub answered 502".to_string()
+        }],
+        "since the first look, why the latest"
+    );
+    assert_eq!(
+        h.d().work(work).unwrap().work.records,
+        before,
+        "nothing is written into the work"
+    );
+    assert_eq!(
+        said(&h, work, "main"),
+        (Some("Main is at 1.".to_string()), 1),
+        "the block keeps the last head"
+    );
+    // The head of another project, or another source, ends nothing of this project's.
+    h.outside_of("two", "main", "Main of two is at 1.");
+    assert_eq!(h.d().unread_main().len(), 1);
+    h.outside("main", "Main is at 2.");
+    assert_eq!(h.d().unread_main(), vec![], "a head read ends it");
+    assert_eq!(said(&h, work, "main"), (Some("Main is at 2.".to_string()), 2));
+}

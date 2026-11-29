@@ -78,7 +78,7 @@ use service::{Carriers, Rounds, Tools as ToolsTrait};
 use settings::Project;
 use tools::Tools;
 
-pub use acts::{MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
+pub use acts::{Head, MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, UPLOAD_RATE};

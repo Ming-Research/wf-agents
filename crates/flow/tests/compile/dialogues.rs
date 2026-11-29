@@ -53,6 +53,28 @@ fn dialogues(compiled: &Compiled, id: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+// A cell's own words and questions are datums the cells write: the engine fills a text for each kind of version of
+// them (`Has::cell_texts`), so each cell's datum of the source that lacks one is refused, at its file's `writes`.
+#[test]
+fn a_cells_own_datum_that_lacks_a_text_the_engine_fills_for_the_cells_that_write_it_is_refused() {
+    let needs = Has {
+        cell_texts: [("words".to_string(), vec!["owner".to_string(), "nonesuch".to_string()])].into(),
+        ..has()
+    };
+    let faults = faults_with(&engineer(), &needs);
+    let blocks: Vec<&str> = faults
+        .iter()
+        .map(|fault| match &fault.what {
+            MissingText { block, keys, .. } => {
+                assert_eq!(keys, &["nonesuch".to_string()], "{block}");
+                block.as_str()
+            }
+            other => panic!("a fault of another kind: {other:?}"),
+        })
+        .collect();
+    assert_eq!(blocks, ["d1_words", "i1_words", "r1_words"], "{faults:#?}");
+}
+
 // The research and the deep research both make the plan: each watches something else the other writes, and neither
 // judges the other. They hold no dialogue with each other, and each answers the better-way cells, the plan's review,
 // the tree's review and the implementation's doubts by what that one watches of what it writes, the plan, and by

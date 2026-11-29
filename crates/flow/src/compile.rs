@@ -171,6 +171,17 @@ const ENTRIES: [&str; 2] = [WORDS, ANSWER];
 pub struct Has {
     /// The sources outside a work that write blocks.
     pub sources: BTreeSet<String>,
+    /// The texts the engine fills for the blocks of a source outside a work, by the source: a block of that source
+    /// gives each in its `writes`, or the definition is refused, so that no text is written empty
+    /// ([`FaultKind::MissingText`]).
+    pub texts: BTreeMap<String, Vec<String>>,
+    /// The values the engine writes into a block of a source outside a work, by the source: a block of that source is
+    /// a choice that offers each, or the definition is refused ([`FaultKind::MissingValue`]).
+    pub values: BTreeMap<String, Vec<String>>,
+    /// The texts the engine fills only for the blocks of a source that a cell writes, by the source: a cell's own
+    /// words and its questions have a version for each kind of entry the engine writes beside the cell's, and none is
+    /// written where no cell writes the block.
+    pub cell_texts: BTreeMap<String, Vec<String>>,
     /// The acts of the engine's own that carry out an engine cell.
     pub acts: BTreeSet<String>,
     /// The tools an agent may ask the engine for in its return.
@@ -553,6 +564,20 @@ pub enum FaultKind {
     NoReader { block: String },
     /// The block names a source outside the work that the engine does not have.
     UnknownSource { block: String, source: String },
+    /// The block's source is one whose texts the engine fills (`Has::texts`), and the block's `writes` do not give
+    /// these: each would be written empty.
+    MissingText {
+        block: String,
+        source: String,
+        keys: Vec<String>,
+    },
+    /// The block's source is one whose values the engine writes (`Has::values`), and the block is no choice, or its
+    /// values lack these: the engine would write a value the block does not offer.
+    MissingValue {
+        block: String,
+        source: String,
+        values: Vec<String>,
+    },
     /// A condition or a named test reads a block that is not a choice.
     NotAChoice { block: String },
     /// A condition or a named test waits for a value the choice does not offer.
@@ -1635,6 +1660,41 @@ impl<'a> Definition<'a> {
                 };
                 // Laid out one thing to a file, who writes a block from outside the cells is said by `from`.
                 faults.push(at(if self.places.laid_out { "from" } else { "outside" }, what));
+            }
+            // The values the engine writes into a block of the source: a choice that offers each.
+            if let Some(source) = &block.outside {
+                let offered = block.values.as_deref().unwrap_or_default();
+                let values: Vec<String> = (has.values.get(source).into_iter().flatten())
+                    .filter(|value| !offered.contains(value))
+                    .cloned()
+                    .collect();
+                if !values.is_empty() {
+                    let what = FaultKind::MissingValue {
+                        block: name.clone(),
+                        source: source.clone(),
+                        values,
+                    };
+                    faults.push(at("values", what));
+                }
+            }
+            // The texts the engine fills for a block of the source: every one the block gives, where a cell writes it
+            // for those the engine fills only then.
+            if let Some(source) = &block.outside {
+                let written = !self.uses[name.as_str()].writers.is_empty();
+                let always = has.texts.get(source).into_iter().flatten();
+                let with_cells = (has.cell_texts.get(source).filter(|_| written)).into_iter().flatten();
+                let keys: Vec<String> = (always.chain(with_cells))
+                    .filter(|key| block.writes.get(key).is_none())
+                    .cloned()
+                    .collect();
+                if !keys.is_empty() {
+                    let what = FaultKind::MissingText {
+                        block: name.clone(),
+                        source: source.clone(),
+                        keys,
+                    };
+                    faults.push(at("writes", what));
+                }
             }
             if !self.written(name) {
                 let what = FaultKind::NoWriter { block: name.clone() };

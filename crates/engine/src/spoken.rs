@@ -138,10 +138,7 @@ pub(crate) fn said(
     let block = words_of(flow, &cell)
         .expect("the receiver has words of its own")
         .clone();
-    let entry = fill(
-        flow.blocks[&block].writes.get(OWNER).unwrap_or_default(),
-        &[("words", words.as_str())],
-    );
+    let entry = fill(flow.blocks[&block].writes.must(OWNER), &[("words", words.as_str())]);
     let number = work.records.next_number([&block]);
     let at = write(work, &block, entry.clone());
     // A round of the cell under way is told of them as it runs; they are put into it once it was.
@@ -274,10 +271,9 @@ fn write(work: &mut Work, block: &BlockId, content: String) -> Seq {
 /// The cell is the one whose run writes it.
 pub(crate) fn entry<'a>(flow: &Compiled, block: &BlockId, content: &'a str) -> Cow<'a, str> {
     match flow.blocks.get(block) {
-        Some(record) if record.writers.outside.as_deref() == Some(flow::WORDS) => Cow::Owned(fill(
-            record.writes.get(REPLY).unwrap_or_default(),
-            &[("reply", content)],
-        )),
+        Some(record) if record.writers.outside.as_deref() == Some(flow::WORDS) => {
+            Cow::Owned(fill(record.writes.must(REPLY), &[("reply", content)]))
+        }
         _ => Cow::Borrowed(content),
     }
 }

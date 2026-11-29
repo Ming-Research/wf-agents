@@ -179,6 +179,9 @@ pub enum Message {
         source: String,
         content: String,
     },
+    /// The watch of the main branch of the project of this name could not read its head, for this reason: the driver
+    /// keeps it, with since when, until a head is said ([`Message::Outside`]), for the owner's page to say.
+    MainUnread { project: String, why: String },
     /// The works are read, as the driver holds them now.
     Read(Reader),
     /// The time of the engine's wait, this call of this work, has come.
@@ -515,6 +518,10 @@ impl Service {
                 let now = self.now()?;
                 let todos = (self.driver.outside(now, &project, &source, &content)).map_err(Fault::Driver)?;
                 self.hand(now, todos)?;
+            }
+            Message::MainUnread { project, why } => {
+                let now = self.now()?;
+                self.driver.main_unread(now, &project, &why);
             }
             Message::Due { work, call } => {
                 // A wait withdrawn with its run has its result already, and the timer that went on is told nothing.
@@ -1352,6 +1359,16 @@ impl Handle {
             project: project.to_string(),
             source: source.to_string(),
             content: content.to_string(),
+        };
+        let _ = self.to.send(message);
+    }
+
+    /// Says that the watch of the main branch of the project of this name could not read its head, and why, for the
+    /// loop to keep until a head is said ([`Handle::outside`]); nothing where the loop has ended.
+    pub fn main_unread(&self, project: &str, why: &str) {
+        let message = Message::MainUnread {
+            project: project.to_string(),
+            why: why.to_string(),
         };
         let _ = self.to.send(message);
     }

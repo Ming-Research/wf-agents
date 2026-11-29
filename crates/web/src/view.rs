@@ -734,6 +734,16 @@ pub enum What {
         block: String,
         source: String,
     },
+    MissingText {
+        block: String,
+        source: String,
+        keys: Vec<String>,
+    },
+    MissingValue {
+        block: String,
+        source: String,
+        values: Vec<String>,
+    },
     NotAChoice {
         block: String,
     },
@@ -1113,6 +1123,8 @@ impl What {
             F::NoWriter { block } => What::NoWriter { block },
             F::NoReader { block } => What::NoReader { block },
             F::UnknownSource { block, source } => What::UnknownSource { block, source },
+            F::MissingText { block, source, keys } => What::MissingText { block, source, keys },
+            F::MissingValue { block, source, values } => What::MissingValue { block, source, values },
             F::NotAChoice { block } => What::NotAChoice { block },
             F::NoTaskFile { file } => What::NoTaskFile { file },
             F::TaskFileEmpty { file } => What::TaskFileEmpty { file },

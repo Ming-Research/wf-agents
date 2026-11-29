@@ -33,7 +33,7 @@ import {
 import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
 import { copiesTone, copiesWords } from './copies';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
-import { redMainWords } from './redMain';
+import { mainEntries } from './unreadMain';
 import {
   crowdWords,
   endedWords,
@@ -234,11 +234,12 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
         <dd>{engine === null ? 'not given' : `${engine.taken} taken of ${engine.slots}`}</dd>
         <dt>The wait every work shares</dt>
         <dd className={shared === null ? undefined : 'failed'}>{shared === null ? 'none' : <Coded text={shared} />}</dd>
-        {/* A project whose main fails a test on its head: its works wait on what no change of theirs mends. */}
-        {(system?.redMain ?? []).map((red) => (
-          <Fragment key={red.project}>
-            <dt>Main of {red.project}</dt>
-            <dd className="failed">{redMainWords(red)}</dd>
+        {/* A project whose main fails a test on its head, which its works wait on, and no change of theirs mends; and
+            one whose head could not be read at the latest look: each project once, with what is true of it. */}
+        {mainEntries(system?.redMain ?? [], system?.unreadMain ?? []).map((main) => (
+          <Fragment key={main.project}>
+            <dt>Main of {main.project}</dt>
+            <dd className="failed">{main.said}</dd>
           </Fragment>
         ))}
         {/* An engine that keeps no copies, one that runs a script, has none to show. */}

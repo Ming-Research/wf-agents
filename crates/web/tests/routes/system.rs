@@ -57,6 +57,11 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         json!([]),
         "no check read a failed test on main: {system}"
     );
+    assert_eq!(
+        system["unreadMain"],
+        json!([]),
+        "no look at a head of main failed: {system}"
+    );
     assert_eq!(system["spent"], spent, "every round ended in all time: {system}");
     assert_eq!(system["byWork"], json!([{ "work": 1, "item": 1, "spent": spent }]));
     assert_eq!(system["byProject"], json!([{ "project": "trial", "spent": spent }]));

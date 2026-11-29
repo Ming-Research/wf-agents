@@ -32,6 +32,7 @@ fn engineer() -> Compiled {
         acts: names(&["start", "check", "merge", "deliver"]),
         tools: names(&["query", "run_tests"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
+        ..Default::default()
     };
     flow::compile(&source, &has).expect("the engineer's flow compiles")
 }

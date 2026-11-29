@@ -388,8 +388,14 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
         // Asked of git's list rather than read from what it answers, which is in the language of the machine's locale.
         let listed = git(repo, &["worktree", "list", "--porcelain"]).await?;
         let mut ours = false;
-        for listed in listed.lines().filter_map(|line| line.strip_prefix("worktree ")) {
-            ours |= tokio::fs::canonicalize(listed).await.is_ok_and(|listed| listed == dir);
+        for named in listed.lines().filter_map(|line| line.strip_prefix("worktree ")) {
+            ours |= match tokio::fs::canonicalize(named).await {
+                Ok(there) => there == dir,
+                // A worktree git still names whose directory is gone is not the one that is here.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                // Whether it is this one is not known, and taking it away or leaving it would be a guess.
+                Err(e) => return Err(format!("{named}: {e}")),
+            };
         }
         if ours {
             let removed = git(repo, &["worktree", "remove", "--force", &text(place_dir)]).await;

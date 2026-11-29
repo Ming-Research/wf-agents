@@ -341,7 +341,11 @@ async fn search(State(handle): State<Handle>, query: Result<Query<Searched>, Que
     }
     let limit = query.limit.unwrap_or(HITS).max(1);
     match handle.read(move |driver| Hits::of(driver, &query.text, limit)).await {
-        Ok(hits) => Json(hits).into_response(),
+        Ok(Ok(hits)) => Json(hits).into_response(),
+        Ok(Err(why)) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The search cannot be answered: {why}."),
+        ),
         Err(refusal) => refused(&refusal),
     }
 }

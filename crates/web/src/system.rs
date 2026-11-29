@@ -128,9 +128,34 @@ pub struct System {
     /// order of their names.
     #[serde(default)]
     pub red_main: Vec<RedMain>,
+    /// Each project whose main's head the engine could not read at its latest look, in the order of the projects'
+    /// names: the works of the project were told the last head that was read.
+    #[serde(default)]
+    pub unread_main: Vec<UnreadMain>,
     /// What the works waited for over the span, how long CI took them, and how many slots they held.
     #[serde(default)]
     pub waited: WaitedFor,
+}
+
+/// The head of a project's main branch could not be read: since when the looks at it have failed, and why the latest
+/// did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadMain {
+    pub project: String,
+    /// The time of the first look of the run of looks that could not read it, in milliseconds since the start of 1970.
+    pub since: u64,
+    pub why: String,
+}
+
+impl UnreadMain {
+    fn of(unread: &driver::UnreadMain) -> UnreadMain {
+        UnreadMain {
+            project: unread.project.clone(),
+            since: unread.since.0,
+            why: unread.why.clone(),
+        }
+    }
 }
 
 /// The main branch of a project is red: its tests that fail on its head, since when, and the works that wait for it.
@@ -1292,6 +1317,7 @@ impl System {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: driver.red_main().iter().map(RedMain::of).collect(),
+            unread_main: driver.unread_main().iter().map(UnreadMain::of).collect(),
             waited: WaitedFor::default(),
         };
         let judged = driver.judged(None, now);
@@ -1907,6 +1933,24 @@ mod tests {
         );
         let back: RedMain = serde_json::from_value(said).expect("it is read");
         assert_eq!(back, RedMain::of(&red));
+    }
+
+    // A project whose main's head could not be read is said to the page and the command line with since when and why,
+    // in the names the page reads. Milliseconds; the one test of this wire shape.
+    #[test]
+    fn a_head_of_main_that_cannot_be_read_is_said_as_the_page_and_the_command_line_read_it() {
+        let unread = driver::UnreadMain {
+            project: "Firn-wf".to_string(),
+            since: work::Time(1_700_000_000_000),
+            why: "GitHub answered 502".to_string(),
+        };
+        let said = serde_json::to_value(UnreadMain::of(&unread)).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({ "project": "Firn-wf", "since": 1_700_000_000_000u64, "why": "GitHub answered 502" })
+        );
+        let back: UnreadMain = serde_json::from_value(said).expect("it is read");
+        assert_eq!(back, UnreadMain::of(&unread));
     }
 
     // A round with no model recorded is an act's where the version its work is on has its cell as an engine's, and is

@@ -358,6 +358,7 @@ pub fn deliver() -> Compiled {
     let source = flow::read(&dir).expect("the deliver flow is read");
     let has = Has {
         sources: [DEPENDENCIES.to_string()].into(),
+        texts: driver::texts(),
         acts: ["deliver".to_string()].into(),
         ..Default::default()
     };

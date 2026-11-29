@@ -1136,6 +1136,9 @@ fn has(dir: &Path) -> Has {
     let system = (beside.and_then(Result::ok)).map(|beside| flow::system::reserved(&beside));
     Has {
         sources: names(&SOURCES),
+        texts: driver::texts(),
+        cell_texts: driver::cell_texts(),
+        values: driver::values(),
         acts: names(&ACTS),
         tools: names(&TOOLS),
         system: system.into_iter().flatten().collect(),
@@ -1306,6 +1309,14 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::UnknownSource { block, source } => {
             format!("{block} is written by the source {source}, which the engine does not have")
         }
+        F::MissingValue { block, source, values } => format!(
+            "{block} is written by the source {source}, which writes {}, and it does not offer them as a choice",
+            values.join(", ")
+        ),
+        F::MissingText { block, source, keys } => format!(
+            "{block} is written by the source {source}, whose texts the engine fills, and its writes do not give {}",
+            keys.join(", ")
+        ),
         F::NotAChoice { block } => format!("a condition or a test reads {block}, which is not a choice"),
         F::NotAValue { block, is } => {
             format!("a condition or a test waits for {block} to be {is}, which is not one of its values")

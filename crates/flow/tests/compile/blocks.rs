@@ -241,6 +241,91 @@ fn a_block_the_outside_writes_names_a_source_the_engine_has() {
     assert!(!unreadable(&source, FLOW_FILE).is_empty());
 }
 
+// The texts the engine fills for the blocks of a source are given in the block's `writes`, which the compiler checks
+// against what the engine has: a block that lacks some is refused, naming them in the order the engine lists them, at
+// its `writes`, and one that gives them all compiles. A block of another source is not asked for them.
+#[test]
+fn a_block_of_a_source_the_engine_fills_texts_for_gives_each_text() {
+    let wanting = |source: &str, keys: &[&str]| Has {
+        texts: [(source.to_string(), keys.iter().map(|k| k.to_string()).collect())].into(),
+        ..has()
+    };
+    let lacking = |keys: &[&str]| MissingText {
+        block: "main".to_string(),
+        source: "main".to_string(),
+        keys: keys.iter().map(|k| k.to_string()).collect(),
+    };
+    let needs = wanting("main", &["text", "between"]);
+    assert_eq!(
+        faults_with(&valid(), &needs),
+        [at(FLOW_FILE, "blocks.main.writes", lacking(&["text", "between"]))]
+    );
+    // One given leaves the other lacking; both given compile.
+    let one = edit(
+        valid(),
+        FLOW_FILE,
+        "outside = \"main\"",
+        "outside = \"main\"\nwrites = { text = \"Main is at {head}.\" }",
+    );
+    assert_eq!(
+        faults_with(&one, &needs),
+        [at(FLOW_FILE, "blocks.main.writes", lacking(&["between"]))]
+    );
+    let both = edit(
+        valid(),
+        FLOW_FILE,
+        "outside = \"main\"",
+        "outside = \"main\"\nwrites = { text = \"Main is at {head}.\", between = \", \" }",
+    );
+    assert!(flow::compile(&both, &needs).is_ok());
+    // A source whose blocks are not asked for texts is let be, and so is a text asked of a source no block has.
+    assert!(flow::compile(&valid(), &wanting("tree", &["text"])).is_ok());
+    // The texts asked only where a cell writes the block are not asked of a block no cell writes.
+    let with_cells = Has {
+        cell_texts: [("main".to_string(), vec!["text".to_string()])].into(),
+        ..has()
+    };
+    assert!(flow::compile(&valid(), &with_cells).is_ok());
+}
+
+// The values the engine writes into the blocks of a source are offered by the block as a choice, which the compiler
+// checks against what the engine has: a block that is no choice, or lacks some, is refused, naming them.
+#[test]
+fn a_block_of_a_source_the_engine_writes_values_into_offers_each_value() {
+    let writing = |values: &[&str]| Has {
+        values: [("main".to_string(), values.iter().map(|v| v.to_string()).collect())].into(),
+        ..has()
+    };
+    let lacking = |values: &[&str]| MissingValue {
+        block: "main".to_string(),
+        source: "main".to_string(),
+        values: values.iter().map(|v| v.to_string()).collect(),
+    };
+    // The block of main is a text, no choice: it offers none of them.
+    assert_eq!(
+        faults_with(&valid(), &writing(&["moved", "same"])),
+        [at(FLOW_FILE, "blocks.main.values", lacking(&["moved", "same"]))]
+    );
+    // As a choice it lacks the one it does not offer, and with both it compiles.
+    let one = edit(
+        valid(),
+        FLOW_FILE,
+        "outside = \"main\"",
+        "outside = \"main\"\nvalues = [\"moved\"]",
+    );
+    assert_eq!(
+        faults_with(&one, &writing(&["moved", "same"])),
+        [at(FLOW_FILE, "blocks.main.values", lacking(&["same"]))]
+    );
+    let both = edit(
+        valid(),
+        FLOW_FILE,
+        "outside = \"main\"",
+        "outside = \"main\"\nvalues = [\"moved\", \"same\"]",
+    );
+    assert!(flow::compile(&both, &writing(&["moved", "same"])).is_ok());
+}
+
 #[test]
 fn a_block_people_write_still_has_a_reader() {
     let source = edit(

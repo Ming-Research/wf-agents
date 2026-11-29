@@ -343,8 +343,11 @@ pub enum Ending {
     Result,
     /// A line of the program's own that may follow its result, which is passed over.
     After,
-    /// Anything else: the stream has no result yet, as of a try under way or stopped.
+    /// Anything else that is a line of the program's: the stream has no result yet, as of a try under way or stopped.
     Other,
+    /// A line that is no text or no JSON, which the program's lines are: the end of the stream cannot be told, so that
+    /// it is not taken for one that has no result yet.
+    Unreadable,
 }
 
 /// What the page shows of a try's result, as the program printed it.

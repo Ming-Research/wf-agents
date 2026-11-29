@@ -3456,6 +3456,15 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
             utc(stop.since)
         ));
     }
+    // A head of main the engine could not read is not a main it found well: it is said, as the page says it.
+    for unread in &system.unread_main {
+        lines.push(format!(
+            "The head of the main branch of {} could not be read since {}: {}",
+            unread.project,
+            utc(unread.since),
+            unread.why
+        ));
+    }
     if system.under_way.is_empty() {
         lines.push("Nothing is under way.".to_string());
     } else {
@@ -4377,6 +4386,7 @@ mod tests {
             short_of_time: vec![day(2 * 86_400_000, 1), day(86_400_000, 4), day(0, 2)],
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 2);
@@ -4425,6 +4435,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor {
                 by: vec![
                     by(
@@ -4563,6 +4574,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -5831,6 +5843,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -5844,6 +5857,51 @@ mod tests {
         );
         assert_eq!(lines[12], "  And 2 more: wf-agents system --days 7 --limit 12");
         assert_eq!(lines[13], "Nothing is under way.");
+    }
+
+    // A project whose main's head the engine could not read is said with since when and why, in the report as on the
+    // page; one whose head is read is said nothing of.
+    #[test]
+    fn a_head_of_main_the_engine_could_not_read_is_said_with_since_when_and_why() {
+        let system = |unread_main: Vec<web::system::UnreadMain>| System {
+            now: 0,
+            from: Some(0),
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            weeks: Vec::new(),
+            by_project: Vec::new(),
+            by_cell: Vec::new(),
+            by_model: Vec::new(),
+            by_work: Vec::new(),
+            merged: Vec::new(),
+            cancelled: Vec::new(),
+            added: Vec::new(),
+            sent_back: Vec::new(),
+            failed: Vec::new(),
+            past: Vec::new(),
+            under_way: Vec::new(),
+            tests: Vec::new(),
+            left_behind: Vec::new(),
+            short_of_time: Vec::new(),
+            stopping: None,
+            red_main: Vec::new(),
+            unread_main,
+            waited: WaitedFor::default(),
+        };
+        let unread = web::system::UnreadMain {
+            project: "Firn-wf".to_string(),
+            since: 3_600_000,
+            why: "GitHub answered 502".to_string(),
+        };
+        let said = system_said(&system(vec![unread]), &[], 7, 10);
+        assert!(
+            said.contains(
+                "The head of the main branch of Firn-wf could not be read since 1970-01-01 01:00 UTC: GitHub answered 502\n"
+            ),
+            "{said}"
+        );
+        let said = system_said(&system(Vec::new()), &[], 7, 10);
+        assert!(!said.contains("could not be read"), "{said}");
     }
 
     // What a project's merged checks say of time is bounded as every list of the report is: the slowed tests and the
@@ -5971,6 +6029,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let going = [Going {
@@ -6042,6 +6101,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let listed =
@@ -6145,6 +6205,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);

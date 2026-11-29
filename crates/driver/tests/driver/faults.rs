@@ -1,11 +1,12 @@
 //! What the driver needs of a flow: each text it fills, given in the `writes` of the block it writes, so that nothing
-//! it writes is empty. A flow that lacks one is not run, and the fault names the file that holds the block's words.
+//! it writes is empty, which the compiler checks against what the engine has ([`driver::texts`]), and the words beside
+//! the flows. A flow that lacks one is not run, and the fault names the file that holds the block's words.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use driver::DEPENDENCIES;
-use flow::{Compiled, Has};
+use flow::{Compiled, Fault, FaultKind, Has};
 use tempfile::TempDir;
 
 /// The repository's flows and what is beside them, copied into a directory of the test's own.
@@ -44,6 +45,9 @@ fn has() -> Has {
             "test_runs",
             "tree",
         ]),
+        texts: driver::texts(),
+        cell_texts: driver::cell_texts(),
+        values: driver::values(),
         acts: names(&["start", "check", "merge", "deliver"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
@@ -54,6 +58,22 @@ fn has() -> Has {
 fn engineer(root: &Path) -> Compiled {
     let source = flow::read(&root.join("engineer")).expect("the engineer's flow is read");
     flow::compile(&source, &has()).expect("the engineer's flow compiles")
+}
+
+/// Why the engineer's flow under this directory is refused, against what the engine has for it: each block whose
+/// writes lack texts, by the file that holds the block, with what it lacks.
+fn lacking(root: &Path) -> Vec<(String, String, Vec<String>)> {
+    let source = flow::read(&root.join("engineer")).expect("the engineer's flow is read");
+    let refused: Vec<Fault> = flow::compile(&source, &has()).expect_err("the engineer's flow is refused");
+    let mut found: Vec<(String, String, Vec<String>)> = refused
+        .into_iter()
+        .map(|fault| match fault.what {
+            FaultKind::MissingText { block, keys, .. } => (fault.file, block, keys),
+            other => panic!("a fault of another kind: {other:?}"),
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// The file beside the flows, with the line that begins so taken out.
@@ -76,84 +96,148 @@ fn the_repository_s_flows_give_every_text_the_driver_fills() {
     assert_eq!(driver::faults(&super::deliver()), Vec::<String>::new());
 }
 
-// The datum of the tests' times gives the words the engine writes it with: where its file gives none, it is a fault on
-// that file.
+// The datum of the tests' times gives the words the engine writes it with: where its file gives none, the flow is
+// refused, the fault on that file.
 #[test]
-fn a_test_time_report_the_flow_gives_no_words_for_is_a_fault_on_the_file_that_holds_them() {
+fn a_test_time_report_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_holds_them() {
     let dir = copied();
     without(dir.path(), "data/test_times.toml", "covers = ");
-    let faults = driver::faults(&engineer(dir.path()));
-    assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("data/test_times.toml"), "{}", faults[0]);
-    assert!(faults[0].contains("the block test_times "), "{}", faults[0]);
-    assert!(faults[0].ends_with("its writes must give covers"), "{}", faults[0]);
+    let lacking = lacking(dir.path());
+    assert_eq!(lacking.len(), 1, "{lacking:?}");
+    assert!(lacking[0].0.ends_with("data/test_times.toml"), "{lacking:?}");
+    assert_eq!(
+        (lacking[0].1.as_str(), lacking[0].2.as_slice()),
+        ("test_times", &["covers".to_string()][..])
+    );
 }
 
-// The datum of the calls of `run_tests` gives the words the engine writes it with: where its file gives none, it is a
-// fault on that file.
+// The datum of the calls of `run_tests` gives the words the engine writes it with: where its file gives none, the flow
+// is refused, the fault on that file.
 #[test]
-fn a_call_report_the_flow_gives_no_words_for_is_a_fault_on_the_file_that_holds_them() {
+fn a_call_report_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_holds_them() {
     let dir = copied();
     without(dir.path(), "data/test_runs.toml", "call = ");
-    let faults = driver::faults(&engineer(dir.path()));
-    assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("data/test_runs.toml"), "{}", faults[0]);
-    assert!(faults[0].contains("the block test_runs "), "{}", faults[0]);
-    assert!(faults[0].ends_with("its writes must give call"), "{}", faults[0]);
+    let lacking = lacking(dir.path());
+    assert_eq!(lacking.len(), 1, "{lacking:?}");
+    assert!(lacking[0].0.ends_with("data/test_runs.toml"), "{lacking:?}");
+    assert_eq!(
+        (lacking[0].1.as_str(), lacking[0].2.as_slice()),
+        ("test_runs", &["call".to_string()][..])
+    );
 }
 
-// A result of the calls of `run_tests` that is cut is told so in words the datum's file gives: where it gives none, it is
-// a fault on that file, whichever of its words is the one lacking.
+// A result of the calls of `run_tests` that is cut is told so in words the datum's file gives: where it gives none, the
+// flow is refused, whichever of its words is the one lacking.
 #[test]
-fn a_cut_result_the_flow_gives_no_words_for_is_a_fault_on_the_file_that_holds_them() {
+fn a_cut_result_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_holds_them() {
     let dir = copied();
     without(dir.path(), "data/test_runs.toml", "cut = ");
-    let faults = driver::faults(&engineer(dir.path()));
-    assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("data/test_runs.toml"), "{}", faults[0]);
-    assert!(faults[0].ends_with("its writes must give cut"), "{}", faults[0]);
+    let lacking = lacking(dir.path());
+    assert_eq!(lacking.len(), 1, "{lacking:?}");
+    assert!(lacking[0].0.ends_with("data/test_runs.toml"), "{lacking:?}");
+    assert_eq!(lacking[0].2, ["cut".to_string()]);
 }
 
 #[test]
-fn a_start_the_flow_gives_no_words_for_is_a_fault_on_the_file_that_holds_them() {
+fn a_start_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_holds_them() {
     let dir = copied();
     without(dir.path(), "data/start.toml", "text = ");
-    let faults = driver::faults(&engineer(dir.path()));
-    assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("data/start.toml"), "{}", faults[0]);
-    assert!(faults[0].ends_with("its writes must give text"), "{}", faults[0]);
+    let lacking = lacking(dir.path());
+    assert_eq!(lacking.len(), 1, "{lacking:?}");
+    assert!(lacking[0].0.ends_with("data/start.toml"), "{lacking:?}");
+    assert_eq!(lacking[0].2, ["text".to_string()]);
+}
+
+// The block of the head of main gives the words the watch writes it with: where its file gives none, the flow is
+// refused, the fault on that file.
+#[test]
+fn a_main_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_holds_them() {
+    let dir = copied();
+    without(dir.path(), "data/main.toml", "text = ");
+    let lacking = lacking(dir.path());
+    assert_eq!(lacking.len(), 1, "{lacking:?}");
+    assert!(lacking[0].0.ends_with("data/main.toml"), "{lacking:?}");
+    assert_eq!(
+        (lacking[0].1.as_str(), lacking[0].2.as_slice()),
+        ("main", &["text".to_string()][..])
+    );
 }
 
 // The block that says a cell has handed in gives the words the engine writes with its yes: where its file gives none,
-// each cell's of them is a fault on that file.
+// each cell's of them is refused, each a fault on that file.
 #[test]
-fn a_cells_handed_in_that_gives_no_words_is_a_fault_on_the_file_that_holds_it() {
+fn a_cells_handed_in_that_gives_no_words_is_refused_with_a_fault_on_the_file_that_holds_it() {
     let dir = copied();
     without(dir.path(), "data/of_a_cell/handed_in.toml", "text = ");
-    let faults = driver::faults(&engineer(dir.path()));
+    let lacking = lacking(dir.path());
     let blocks = ["d2_handed_in", "r2_handed_in"];
-    assert_eq!(faults.len(), blocks.len(), "{faults:?}");
-    for (fault, block) in faults.iter().zip(blocks) {
-        assert!(fault.contains("data/of_a_cell/handed_in.toml"), "{fault}");
-        assert!(fault.contains(&format!("the block {block} ")), "{fault}");
-        assert!(fault.ends_with("its writes must give text"), "{fault}");
+    assert_eq!(lacking.len(), blocks.len(), "{lacking:?}");
+    for ((file, block, keys), expected) in lacking.iter().zip(blocks) {
+        assert!(file.ends_with("data/of_a_cell/handed_in.toml"), "{file}");
+        assert_eq!(block, expected);
+        assert_eq!(keys, &["text".to_string()]);
     }
 }
 
 // A cell's own words give the words of its answers as well as of the owner's: where their file gives none for an
-// answer, each cell's of them is a fault on that file.
+// answer, each cell's of them is refused, each a fault on that file.
 #[test]
-fn a_cells_words_that_give_no_words_for_an_answer_are_a_fault_on_the_file_that_holds_them() {
+fn a_cells_words_that_give_no_words_for_an_answer_are_refused_with_a_fault_on_the_file_that_holds_them() {
     let dir = copied();
     without(dir.path(), "data/of_a_cell/words.toml", "reply = ");
-    let faults = driver::faults(&engineer(dir.path()));
+    let lacking = lacking(dir.path());
     let blocks = ["d1_words", "i1_words", "r1_words"];
-    assert_eq!(faults.len(), blocks.len(), "{faults:?}");
-    for (fault, block) in faults.iter().zip(blocks) {
-        assert!(fault.contains("data/of_a_cell/words.toml"), "{fault}");
-        assert!(fault.contains(&format!("the block {block} ")), "{fault}");
-        assert!(fault.ends_with("its writes must give reply"), "{fault}");
+    assert_eq!(lacking.len(), blocks.len(), "{lacking:?}");
+    for ((file, block, keys), expected) in lacking.iter().zip(blocks) {
+        assert!(file.ends_with("data/of_a_cell/words.toml"), "{file}");
+        assert_eq!(block, expected);
+        assert_eq!(keys, &["reply".to_string()]);
     }
+}
+
+// What a cell's questions are written with is each kind of version of them: where their file lacks the words of one,
+// each cell's of them is refused, saying which.
+#[test]
+fn a_cells_questions_that_give_no_words_for_a_withdrawn_one_are_refused_naming_the_words() {
+    let dir = copied();
+    without(dir.path(), "data/of_a_cell/questions.toml", "withdrawn = ");
+    let lacking = lacking(dir.path());
+    assert!(!lacking.is_empty(), "{lacking:?}");
+    for (file, block, keys) in &lacking {
+        assert!(file.ends_with("data/of_a_cell/questions.toml"), "{file} {block}");
+        assert_eq!(keys, &["withdrawn".to_string()], "{block}");
+    }
+}
+
+// The engine writes the yes of a cell's hand-in and the two values of the block of how the questions stand: a block of
+// either source that does not offer them is refused, where the engine would write a value the block does not have.
+#[test]
+fn a_block_that_does_not_offer_the_value_the_engine_writes_is_refused() {
+    let dir = copied();
+    let file = dir.path().join("data/of_a_cell/handed_in.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("values = [\"no\", \"yes\"]"));
+    fs::write(
+        &file,
+        text.replace("values = [\"no\", \"yes\"]", "values = [\"no\", \"maybe\"]"),
+    )
+    .unwrap();
+    let source = flow::read(&dir.path().join("engineer")).expect("the engineer's flow is read");
+    let refused = flow::compile(&source, &has()).expect_err("the engineer's flow is refused");
+    let missing: Vec<(String, Vec<String>)> = refused
+        .into_iter()
+        .filter_map(|fault| match fault.what {
+            FaultKind::MissingValue { block, values, .. } => Some((block, values)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        missing,
+        [
+            ("d2_handed_in".to_string(), vec!["yes".to_string()]),
+            ("r2_handed_in".to_string(), vec!["yes".to_string()]),
+        ]
+    );
 }
 
 #[test]

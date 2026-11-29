@@ -225,7 +225,9 @@ async fn wait(
     let ended = async {
         let status = (child.wait().await).map_err(|e| format!("{program} could not be waited for: {e}"))?;
         let left = match group {
-            Some(group) => stop_what_is_left(group).await,
+            Some(group) => stop_what_is_left(group)
+                .await
+                .map_err(|why| format!("{program}: {why}"))?,
             None => 0,
         };
         left_stopped.store(true, Ordering::Relaxed);
@@ -347,23 +349,26 @@ pub(crate) async fn stop_left(file: &Path, dir: &Path) {
 }
 
 /// Stops what is left running in the group of a program that has ended and been reaped: TERM, then KILL once
-/// [`STOP_WAIT`] has passed with any of it left. Gives how many processes were left.
-async fn stop_what_is_left(group: u32) -> usize {
-    let others = || async { members(group).await.len() };
-    let left = others().await;
-    if left == 0 {
-        return 0;
+/// [`STOP_WAIT`] has passed with any of it left. Gives how many processes were left, or why that could not be counted:
+/// what is left is stopped all the same, which finding out needs no listing of the system's processes.
+async fn stop_what_is_left(group: u32) -> Result<usize, String> {
+    let counted = members(group).await.map(|members| members.len());
+    if counted == Ok(0) {
+        return Ok(0);
+    }
+    if counted.is_err() && !alive(group).await {
+        return counted;
     }
     signal(group, "TERM").await;
     let gone = async {
-        while others().await > 0 {
+        while alive(group).await {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
     if tokio::time::timeout(STOP_WAIT, gone).await.is_err() {
         signal(group, "KILL").await;
     }
-    left
+    counted
 }
 
 /// Whether the group is the one a round of ours started: see [`stop_left`].
@@ -375,7 +380,14 @@ async fn ours(group: u32, written: &str, dir: &Path) -> bool {
         return !written.is_empty() && started(group).await.as_deref() == Some(written);
     }
     let dir = std::fs::canonicalize(dir).ok();
-    for member in members(group).await {
+    let members = match members(group).await {
+        Ok(members) => members,
+        Err(why) => {
+            eprintln!("whether the process group {group} is one of ours could not be told, so it is left: {why}");
+            return false;
+        }
+    };
+    for member in members {
         if let (Some(cwd), Some(dir)) = (cwd(member).await, &dir)
             && std::fs::canonicalize(&cwd).ok().as_ref() == Some(dir)
         {
@@ -409,17 +421,41 @@ async fn group_of(process: u32) -> Option<u32> {
     ps(&["-o", "pgid=", "-p", &process.to_string()]).await?.parse().ok()
 }
 
-/// The processes of the group.
-async fn members(group: u32) -> Vec<u32> {
-    let listed = ps(&["-A", "-o", "pid=,pgid="]).await.unwrap_or_default();
-    (listed.lines())
-        .filter_map(|line| {
-            let mut numbers = line.split_whitespace().map(|n| n.parse::<u32>().ok());
-            Some((numbers.next()??, numbers.next()??))
-        })
-        .filter(|(_, g)| *g == group)
-        .map(|(pid, _)| pid)
-        .collect()
+/// The processes of the group, or why the system's `ps` could not list the processes, which is not that none is left.
+async fn members(group: u32) -> Result<Vec<u32>, String> {
+    listing("ps", group).await
+}
+
+/// The processes of the group, as this program, which lists every process as `ps -A -o pid=,pgid=` does, says them.
+async fn listing(program: &str, group: u32) -> Result<Vec<u32>, String> {
+    let shown = Command::new(program)
+        .args(["-A", "-o", "pid=,pgid="])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("{program} could not be run: {e}"))?;
+    if !shown.status.success() {
+        return Err(format!("{program} failed listing the processes: {}", shown.status));
+    }
+    let listed = String::from_utf8_lossy(&shown.stdout);
+    let mut members = Vec::new();
+    for line in listed.lines().filter(|line| !line.trim().is_empty()) {
+        let mut numbers = line.split_whitespace().map(|n| n.parse::<u32>());
+        match (numbers.next(), numbers.next()) {
+            (Some(Ok(pid)), Some(Ok(of))) => {
+                if of == group {
+                    members.push(pid);
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "{program} said a line that is no process and its group: {line}"
+                ));
+            }
+        }
+    }
+    Ok(members)
 }
 
 /// The directory the process works in: from `/proc` where the system has it, from `lsof` where it does not; none
@@ -1046,6 +1082,25 @@ mod tests {
             assert!(began.elapsed() < Duration::from_secs(10), "the group was not stopped");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    // A listing of the processes that cannot be made is not a group with none left: it is why, which a program that is not
+    // there, one that fails and one that says what is no process each give, and the system's own `ps` gives the group's
+    // processes where it is there.
+    #[tokio::test]
+    async fn a_listing_of_the_processes_that_cannot_be_made_is_why_and_not_a_group_with_none_left() {
+        let own = group_of(std::process::id());
+        let listed = listing("ps", own).await.expect("the system's ps lists the processes");
+        assert!(listed.contains(&std::process::id()), "{listed:?}");
+        assert_eq!(listing("ps", u32::MAX).await, Ok(Vec::new()), "a group with none in it");
+        let not_there = listing("/nonexistent/ps", own).await.expect_err("no such program");
+        assert!(not_there.contains("could not be run"), "{not_there}");
+        let failing = listing("false", own).await.expect_err("a program that fails");
+        assert!(failing.contains("failed listing the processes"), "{failing}");
+        let echoing = listing("echo", own)
+            .await
+            .expect_err("a program that says no processes");
+        assert!(echoing.contains("no process and its group"), "{echoing}");
     }
 
     #[tokio::test]

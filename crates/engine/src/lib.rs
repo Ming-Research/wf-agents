@@ -36,6 +36,11 @@ pub mod handle;
 pub mod held;
 pub mod spoken;
 
+/// The key, in the `writes` of a block of a source the engine writes, of the one text the engine writes into it whole.
+pub const TEXT: &str = "text";
+/// The key, in the `writes` of a block of a source the engine writes, of the text that joins the names it lists.
+pub const BETWEEN: &str = "between";
+
 pub use event::{Came, Effect, Event, Gate, Hold, Refused};
 pub use handle::{
     at_rest, carried, handle, handle_ended, handle_held, handle_in, handle_then, handle_with, letting_go,

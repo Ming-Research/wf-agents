@@ -266,6 +266,34 @@ async fn a_worktree_with_directories_that_cannot_be_written_or_read_is_taken_awa
     assert_eq!(worktrees.lines().filter(|l| l.starts_with("worktree ")).count(), 1);
 }
 
+// A worktree the repository names whose directory cannot be looked at, as one that is gone can, may be the one at the
+// directory taken away: which it is is not known, and the take away says so, naming it, instead of going on as if it
+// were not.
+#[tokio::test]
+async fn a_worktree_the_repository_names_whose_directory_cannot_be_looked_at_refuses_the_take_away_naming_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let sealed = repo.data.join("sealed");
+    std::fs::create_dir_all(&sealed).unwrap();
+    let other = sealed.join("other");
+    run(
+        &repo.project.repo,
+        &["worktree", "add", "-b", "other", other.to_str().unwrap()],
+    );
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let enforced = std::fs::read_dir(&sealed).is_err();
+    let taken = take_away(&repo.project, &started.place.dir).await;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(enforced, "the machine does not hold a directory to its mode");
+    let why = taken.expect_err("a worktree whose directory cannot be looked at is not passed over");
+    assert!(why.contains("other"), "{why}");
+    assert!(
+        started.place.dir.exists(),
+        "the worktree at the directory is left as it was"
+    );
+}
+
 #[tokio::test]
 async fn the_merge_puts_the_checked_commit_on_main_once() {
     let repo = Repo::new("true");
