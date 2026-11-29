@@ -23,11 +23,12 @@ Starting and pausing a work is one switch, named as the owner's own pause and sh
 - rejected: an agent proposed that the switch lift the engine's pause too, besides the Resume on that pause's card; the owner rejected it, because it was a second way to end one stop.
 
 ### decision every-stop-is-one-card
-Every stop of a work is one card under its state line, framed in red on the red tint, with the engine's one sentence of why and the red buttons that end it; a pause of all works has no card on a work.
+Every stop of a work is one card under its state line, framed in red on the red tint, with the engine's one sentence of why and the buttons that end it; a pause of all works has no card on a work.
 - rejected: an agent proposed a separate card for each kind of stop, with a purple frame and red words, each kind named in its own words; the owner rejected it, because the purple card with red words was ugly and one thing was called by many names.
 - replaced: A stop's reason given under the state line and again in its card, where the engine's sentence was followed by the program's message saying the same, was on main; the owner changed it, because one thing was written over and over, outside the card and in it.
 - replaced: A red card with Resume all on each work held by the engine's pause of all works was on main; the owner changed it, because the top of the page already shows that pause with Start all, which does the same, and five held works showed five cards.
 - replaced: A blue button in every card was on main; the owner changed it, because the button of a red card should be in the card's red.
+- replaced: The card's buttons filled with the card's red was on main; the owner changed it, because what can be pressed had two looks.
 
 ### decision a-question-that-holds-the-work-is-red
 A question that holds the work is framed in red on its tint, as a stop is; one that does not, in orange on its tint; one answered, in the accent on its tint.
@@ -73,9 +74,15 @@ A question's card names, on its frame at the top left, the id of the cell that a
 - rejected: an agent proposed also marking a question the engine asked, as `I1 · engine`; the owner rejected it, because engine and engineer look too alike side by side.
 
 ### decision an-answered-question-folds
-A question the owner has answered opens folded to its first three lines, with a bar to show it all and one to fold it; it folds with an animation and stays in view, and a waiting question opens whole.
+A question answered opens folded to its first three lines, and a waiting one whole; a line with a double chevron at the card's foot folds and unfolds it, with an animation, and it stays in view.
 - replaced: Every question drawn whole was on main; the owner changed it, because the window had grown far too long.
 - rejected: an agent proposed folding and unfolding a question instantly; the owner rejected it, because a question folded that way ended up out of view.
+- replaced: The words Fold it and Show it all in grey at the card's foot was on main; the owner changed it, because they looked bad, and a fold should be one line with a double arrow.
+- rejected: an agent proposed the words Fold it and Show it all as a link in the accent; the owner rejected it, because they looked bad, and a fold should be one line with a double arrow.
+
+### decision the-options-of-an-answered-question-keep-their-boxes
+Each option of a question answered keeps its box, edged in grey as it cannot be pressed; the one taken is filled and edged as the choice taken of a switch, with a tick at its left.
+- replaced: The options of a question answered as words alone, with a tick at the one taken, was on main; the owner changed it, because the options all ran together.
 
 ### decision the-talk-with-the-architect-stands-before-agents
 Under the Item tab's body stands Architect, the owner's talk with the architect, and under it Agents, the owner's words to the work's cells and their answers.

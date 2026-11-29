@@ -124,6 +124,20 @@ In a text an agent or the owner wrote, `#n`, and a number after the word item or
 - rejected: an agent proposed linking only `#n`; the owner rejected it, because the owner also writes an item's number after the word item or its Chinese word, and such a number would then be no link.
 - rejected: an agent proposed linking any number that stands alone, outside code and links; the owner rejected it, because with hundreds of items nearly every small number names one, so Article 8, 2 files and round 3 would link to unrelated items, and no list of words for other numbers is complete.
 
+### decision a-button-is-edged-in-the-accent
+A button that can be pressed is edged in the accent, and under the pointer it is filled with it; one that cannot be pressed is edged in grey with grey words.
+- replaced: A view's chief button filled with the accent, and every other one plain, was on main; the owner changed it, because what can be pressed had two looks.
+- rejected: an agent proposed one filled button in each view, for what the view is for; the owner rejected it, because what can be pressed had two looks.
+- replaced: Buttons edged in grey on a dark ground was on main; the owner changed it, because the edge hardly showed, and only a slight contrast of the grounds told a button.
+
+### decision a-switchs-fill-slides-to-the-choice-taken
+Each choice of a switch always has a button's edge; the one taken is filled in a deep accent, its words in the text's colour, and only the fill slides as another is taken.
+- replaced: The choice taken lit and ringed, and the others bare words, was on main; the owner changed it, because the one lit could not be pressed, and those that could be were not lit.
+- replaced: The light of the choice taken changing at once from one choice to another was on main; the owner changed it, because it should move from one to the other.
+- rejected: an agent proposed the choice taken with no edge; the owner rejected it, because edges would come and go as it moved.
+- rejected: an agent proposed the edge sliding with the fill; the owner rejected it, because edges would still go and come again, and only the ground should move.
+- rejected: an agent proposed the words of the choice taken in the accent; the owner rejected it, because blue words on blue cannot be read.
+
 ### decision the-page-uses-no-component-library
 The page is drawn with a small set of parts of its own, and uses no component library.
 - replaced: GitHub's Primer, its tokens and its components, was on main; the owner changed it, because Primer wastes room on the screen and is not good to look at.
