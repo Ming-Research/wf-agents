@@ -4,7 +4,7 @@
 //! not go round before, judged by what the whole act leaves, whether or not the driver holds acts to a number of
 //! children; one that goes round already is left as it is.
 
-use driver::{Asked, Detour};
+use driver::{Asked, Detour, NotMain};
 use store::{ItemChange, Storage};
 
 use super::*;
@@ -218,25 +218,58 @@ fn a_dependency_taken_away_in_the_act_that_makes_the_main_one_leaves_nothing_goi
 }
 
 // The rule of the mains (module `mains` of the store): a main dependency stays only while its item is not cancelled, or
-// every item that depends on the item is. A change the driver reports as made, and the store keeps, is a main
-// dependency the driver then shows, or it is not reported as made (principle `nothing-passes-for-normal`).
+// every item that depends on the item is. A main dependency an act asks for is the one it leaves, or the act is refused
+// (principle `nothing-passes-for-normal`): a change reported as made that the driver then does not show is not one.
 #[test]
-fn a_dependency_made_the_main_one_of_a_cancelled_item_beside_an_open_one_is_not_reported_as_made_and_lost() {
+fn a_dependency_made_the_main_one_of_a_cancelled_item_beside_an_open_one_is_refused_naming_the_one_that_stands() {
+    let mut h = H::new();
+    let (x, _) = h.add(new_item("x", &[], "short"));
+    let (a, _) = h.add(new_item("a", &[x], "short"));
+    let (b, _) = h.add(new_item("b", &[x], "short"));
+    let (e, _) = h.add(new_item("e", &[x], "short"));
+    let (_, todos) = h.changes(vec![(e, Asked::Cancel)]).expect("e is cancelled");
+    h.released(todos);
+    assert_eq!(h.d().main_dependent(x), Some(a));
+    let not_main = |asked: ItemNumber| {
+        Failed::NotMain(vec![NotMain {
+            of: x,
+            asked,
+            instead: Some(a),
+        }])
+    };
+    // e is cancelled, and a, which depends on x too, is not.
+    let main_e = (e, Asked::Item(ItemChange::Main(x)));
+    assert_eq!(refused(&mut h, vec![main_e]), not_main(e));
+    // The act that cancels the item it asks for is refused alike, in either order.
+    let main_b = (b, Asked::Item(ItemChange::Main(x)));
+    let cancel_b = (b, Asked::Cancel);
+    assert_eq!(refused(&mut h, vec![main_b.clone(), cancel_b.clone()]), not_main(b));
+    assert_eq!(refused(&mut h, vec![cancel_b, main_b]), not_main(b));
+    assert_eq!(h.d().main_dependent(x), Some(a));
+}
+
+#[test]
+fn a_dependency_made_the_main_one_of_a_cancelled_item_stands_where_the_act_reopens_it_or_every_other_is_cancelled() {
     let mut h = H::new();
     let (x, _) = h.add(new_item("x", &[], "short"));
     let (a, _) = h.add(new_item("a", &[x], "short"));
     let (e, _) = h.add(new_item("e", &[x], "short"));
     let (_, todos) = h.changes(vec![(e, Asked::Cancel)]).expect("e is cancelled");
     h.released(todos);
+    // Reopened in the same act, e is not cancelled as the act leaves it: it is the main one.
+    let (changed, _) = h
+        .changes(vec![(e, Asked::Item(ItemChange::Main(x))), (e, Asked::Reopen)])
+        .expect("e is made the main one and reopened");
+    assert_eq!(changed, [true, true]);
+    assert_eq!(h.d().main_dependent(x), Some(e));
+    // With a cancelled too, no item that depends on x stands beside e.
+    let (_, todos) = h
+        .changes(vec![(a, Asked::Cancel), (e, Asked::Cancel)])
+        .expect("both are cancelled");
+    h.released(todos);
+    let (changed, _) = h
+        .changes(vec![(a, Asked::Item(ItemChange::Main(x)))])
+        .expect("a is made the main one, every item that depends on x being cancelled");
+    assert_eq!(changed, [true]);
     assert_eq!(h.d().main_dependent(x), Some(a));
-    let made = h.changes(vec![(e, Asked::Item(ItemChange::Main(x)))]);
-    if let Ok((changed, _)) = made
-        && changed == [true]
-    {
-        assert_eq!(
-            h.d().main_dependent(x),
-            Some(e),
-            "the change was reported as made, and the main dependency is not what was made"
-        );
-    }
 }

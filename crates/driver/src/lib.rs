@@ -156,7 +156,7 @@ pub use versions::{Misread, On};
 use work::{Ask, Call, KeptTime, Moment, Time, TurnSpan, Work};
 
 pub use budget::Budget;
-pub use changes::{Asked, Children, Crowded, NotMade, Planned, Unchangeable};
+pub use changes::{Asked, Children, Crowded, NotMade, NotMain, Planned, Unchangeable};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, Warm};
 pub use store::Detour;
@@ -736,6 +736,10 @@ pub enum Failed {
     /// dependencies going round, which they did not before (decision `an-items-main-dependency-does-not-go-round`).
     /// Nothing was changed.
     Detour(Vec<Detour>),
+    /// Changes asked together were to be made that ask for each of these main dependencies and leave another, or none,
+    /// in its place: the store keeps no main dependency on a cancelled item beside another that is not, and none on an
+    /// item that no longer depends on the item. Nothing was changed.
+    NotMain(Vec<NotMain>),
     /// The driver has no such work. Nothing was changed.
     NoSuchWork(WorkNumber),
     /// The driver was given no flow of this name. Nothing was changed.
@@ -1163,7 +1167,8 @@ impl Driver {
     /// one's work has ended (none for one that has not), what the act leaves them as, and gives the main dependencies
     /// the act chooses, each by the item it is on, in the order chosen; the main dependencies are worked out from them
     /// as the store will once the act is kept ([`store::settled`]). Refused, with each main dependency the act leaves
-    /// going round that did not before ([`changes::new_detours`]); else, where the driver holds the act to how many open
+    /// going round that did not before ([`changes::new_detours`]); else with each main dependency it asks for and does
+    /// not leave ([`changes::not_main`]); else, where the driver holds the act to how many open
     /// children it may leave an item with, refused with each item left past the most; else each left past the warning,
     /// `added` the item the act adds, said as none ([`changes::crowding`]).
     #[allow(clippy::type_complexity)]
@@ -1182,11 +1187,15 @@ impl Driver {
             .map(|(item, _)| *item)
             .collect();
         let mut wanted = self.mains.clone();
-        wanted.extend(chosen);
+        wanted.extend(chosen.iter().copied());
         let mains = store::settled(&items, &cancelled, &wanted);
         let detours = changes::new_detours((&before, &self.mains), (&items, &mains));
         if !detours.is_empty() {
             return Err(Failed::Detour(detours));
+        }
+        let not_main = changes::not_main(&chosen, &mains);
+        if !not_main.is_empty() {
+            return Err(Failed::NotMain(not_main));
         }
         let Some(limits) = self.children else {
             return Ok(Vec::new());
@@ -1202,7 +1211,8 @@ impl Driver {
     /// checked against the installation's levels. They are refused too where they would leave an item with more open
     /// children than it has and than the most, and give each they leave so past the warning
     /// ([`Driver::hold_children`]), and where they would leave a main dependency going round that did not before
-    /// ([`Failed::Detour`]), judged by what all the changes leave. Everything the changes keep is kept in one
+    /// ([`Failed::Detour`]), and where they ask for a main dependency that they do not leave ([`Failed::NotMain`]),
+    /// both judged by what all the changes leave. Everything the changes keep is kept in one
     /// transaction before
     /// anything follows from it: the changes of the items, as their own records, and each cancel, each end as merged
     /// outside the engine and each reopen, as the records of the item's work, the work cancelled or merged outside the

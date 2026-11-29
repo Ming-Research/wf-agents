@@ -818,3 +818,27 @@ fn only_a_main_dependency_that_goes_round_after_an_act_and_not_before_it_is_a_ne
     assert_eq!(new_detours((&items, &goes_round), (&items, &kept)), []);
     assert_eq!(new_detours((&items, &kept), (&items, &kept)), []);
 }
+
+#[test]
+fn a_main_dependency_asked_for_is_missed_only_where_the_act_leaves_another_or_none() {
+    let item = |n: u64| ItemNumber(n);
+    let missed = |of: u64, asked: u64, instead: Option<u64>| NotMain {
+        of: item(of),
+        asked: item(asked),
+        instead: instead.map(item),
+    };
+    let (_, kept) = held(&[(1, 2), (2, 3), (3, 4)]);
+    // Held as asked, or not asked for at all: none is missed.
+    assert_eq!(not_main(&[(item(1), item(2)), (item(3), item(4))], &kept), []);
+    assert_eq!(not_main(&[], &kept), []);
+    // Another is left on the item: it is named.
+    assert_eq!(not_main(&[(item(1), item(4))], &kept), [missed(1, 4, Some(2))]);
+    // An item that nothing depends on any more is left none.
+    assert_eq!(not_main(&[(item(9), item(4))], &kept), [missed(9, 4, None)]);
+    // Asked for twice on the item, the later is the one that must be held: the earlier was moved on from by the act.
+    assert_eq!(not_main(&[(item(1), item(4)), (item(1), item(2))], &kept), []);
+    assert_eq!(
+        not_main(&[(item(1), item(2)), (item(1), item(4))], &kept),
+        [missed(1, 4, Some(2))]
+    );
+}

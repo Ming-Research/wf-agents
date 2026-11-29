@@ -20,7 +20,10 @@
 //! is main, and moves it as the dependencies and the cancels move it (crate `store`, [`store::Mains`]). An act is
 //! refused where it leaves a main dependency that goes round, one that did not before ([`new_detours`], decision
 //! `an-items-main-dependency-does-not-go-round`); it is judged by what the whole act leaves, so that a dependency and
-//! the main dependency it makes right can be asked together.
+//! the main dependency it makes right can be asked together. So is the main dependency an act asks for: it is the one
+//! the act leaves, or the act is refused ([`not_main`]). The store keeps the main dependency of a cancelled item only
+//! where every item that depends on the item is cancelled, and moves it from an item that no longer depends on it, so
+//! one asked for on such an item beside another that stands would be reported as made and not stand.
 //!
 //! An item's children are the items whose main dependency is on it, which the owner's page draws under it; a child is
 //! open while its work has neither merged, in the engine or outside it, nor been cancelled. An act, an item added or
@@ -229,6 +232,31 @@ pub fn new_detours(before: (&[Item], &Mains), after: (&[Item], &Mains)) -> Vec<D
     let was = store::detours(before.0, before.1);
     (now.into_iter())
         .filter(|now| !was.iter().any(|was| (was.of, was.main) == (now.of, now.main)))
+        .collect()
+}
+
+/// A main dependency an act asks for and does not leave: the item depended on, the item whose dependency on it was to
+/// be the main one, and the item whose dependency the act leaves as the main one instead, none where the act leaves no
+/// item depending on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotMain {
+    pub of: ItemNumber,
+    pub asked: ItemNumber,
+    pub instead: Option<ItemNumber>,
+}
+
+/// Each main dependency an act asks for that the main dependencies it leaves do not hold. `asked` are those it asks
+/// for, each by the item it is on, in the order asked: a later one over an earlier one on the same item, which the act
+/// asks to move on, and so does not miss. `mains` are the main dependencies the act leaves, as the store will keep them.
+pub fn not_main(asked: &[(ItemNumber, ItemNumber)], mains: &Mains) -> Vec<NotMain> {
+    let last: BTreeMap<ItemNumber, ItemNumber> = asked.iter().copied().collect();
+    (last.into_iter())
+        .filter(|(of, by)| mains.get(of) != Some(by))
+        .map(|(of, by)| NotMain {
+            of,
+            asked: by,
+            instead: mains.get(&of).copied(),
+        })
         .collect()
 }
 

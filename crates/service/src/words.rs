@@ -130,6 +130,24 @@ fn failed_words(failed: &Failed) -> String {
                 .collect();
             format!("{}; so nothing was changed", said.join("; "))
         }
+        Failed::NotMain(not_main) => {
+            let said: Vec<String> = (not_main.iter())
+                .map(|not| {
+                    let instead = match not.instead {
+                        Some(instead) => format!("the dependency of {instead} on it"),
+                        None => "none, as no item would depend on it".to_string(),
+                    };
+                    format!(
+                        "the dependency of {asked} on {of} would not be its main one: {asked} would be cancelled \
+                         beside an item that depends on {of} and is not, or would no longer depend on {of}, and the \
+                         main one would be {instead}",
+                        of = not.of,
+                        asked = not.asked,
+                    )
+                })
+                .collect();
+            format!("{}; so nothing was changed", said.join("; "))
+        }
         Failed::BlankTitle => blank_title().to_string(),
         Failed::WaitsForItself(item) => {
             format!("a pause cannot wait for item {item} of its own work, which would wait for ever")
@@ -765,6 +783,26 @@ mod tests {
         assert!(
             two.contains("#7 would stand under #9") && two.contains("; #5 would stand under #6"),
             "{two}"
+        );
+    }
+
+    #[test]
+    fn an_act_that_asks_for_a_main_dependency_it_does_not_leave_names_the_one_it_leaves() {
+        let not = |of: u64, asked: u64, instead: Option<u64>| driver::NotMain {
+            of: ItemNumber(of),
+            asked: ItemNumber(asked),
+            instead: instead.map(ItemNumber),
+        };
+        assert_eq!(
+            failed_words(&Failed::NotMain(vec![not(7, 9, Some(4))])),
+            "the dependency of #9 on #7 would not be its main one: #9 would be cancelled beside an item that depends \
+             on #7 and is not, or would no longer depend on #7, and the main one would be the dependency of #4 on it; \
+             so nothing was changed"
+        );
+        let none = failed_words(&Failed::NotMain(vec![not(7, 9, None)]));
+        assert!(
+            none.contains("the main one would be none, as no item would depend on it"),
+            "{none}"
         );
     }
 
