@@ -31,7 +31,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
-use service::{Act, Handle, Refusal};
+use service::{Act, Handle};
 use store::{ItemNumber, TalkListed, TalkStanding, Who};
 
 use crate::fail;
