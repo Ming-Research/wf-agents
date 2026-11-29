@@ -193,14 +193,15 @@ fn stretches_kept_before_wanting_was_kept_are_read_as_holding() {
     });
     let db = Db::new();
     let mut store = db.open();
-    store.save(WorkNumber(1), &work).expect("the work saves");
+    let number = first_work(&mut store);
+    store.save(number, &work).expect("the work saves");
     let file = Connection::open(&db.path).expect("the database opens");
     file.execute(
         "UPDATE kept_time SET turn = '[{\"from\": 100, \"until\": 600}, {\"from\": 700, \"until\": null}]'",
         [],
     )
     .expect("the kept turn is written as it was before wanting was kept");
-    let loaded = db.open().load(WorkNumber(1)).expect("the work loads");
+    let loaded = db.open().load(number).expect("the work loads");
     let held = |from: u64, until: Option<u64>| TurnSpan {
         from: Time(from),
         until: until.map(Time),

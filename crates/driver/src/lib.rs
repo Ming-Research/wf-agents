@@ -1099,7 +1099,7 @@ impl Driver {
         for event in first {
             effects.extend(handle_held(&flow, &mut work, now, event, taking, gate).map_err(Failed::Refused)?);
         }
-        let room = self.room(None, true);
+        let room = self.room(None, true, now);
         effects.extend(handle_held(&flow, &mut work, now, Event::Look, room, gate).map_err(Failed::Refused)?);
         let first = First {
             title: new.title,
@@ -1315,7 +1315,7 @@ impl Driver {
                     why: why.unwrap_or_default().to_string(),
                 },
             };
-            let (room, gate) = (self.room(Some(work), true), self.gate_of(work));
+            let (room, gate) = (self.room(Some(work), true, now), self.gate_of(work));
             let held = works.entry(work).or_insert_with(|| self.works[&work].clone());
             // A work reopened is put on the version installed as it is reopened, from the one it ended on.
             if matches!(event, Event::Reopened { .. })
@@ -1588,7 +1588,7 @@ impl Driver {
             return Err(Failed::NoSuchWork(work));
         }
         // A work whose round ends keeps the slot it held for the round it begins next.
-        let room = self.room(Some(work), true);
+        let room = self.room(Some(work), true, now);
         // A round that fails for a cause every work shares begins the wait as it is taken: its own work's next round
         // is held by it as every other's.
         let begins_a_wait = match &event {
@@ -2553,7 +2553,7 @@ impl Driver {
         holding: Gate,
         todos: &mut Vec<Todo>,
     ) -> Result<bool, Fault> {
-        let (room, gate) = (self.room(Some(number), slot), self.hold_with(number, holding));
+        let (room, gate) = (self.room(Some(number), slot, now), self.hold_with(number, holding));
         let Some(held) = self
             .works
             .get_mut(&number)
@@ -2593,7 +2593,7 @@ impl Driver {
         for number in &numbers {
             // The turn is the work's as the works written before it left it, so that where several are due to check at
             // once, one begins and the others wait.
-            let room = self.room(Some(*number), false);
+            let room = self.room(Some(*number), false, now);
             let Some(held) = self.works.get_mut(number) else {
                 continue;
             };
@@ -2916,15 +2916,18 @@ impl Driver {
 
     /// The room the engine leaves a work: the pause of everything, as it stands; and, where `slot` says a slot
     /// may be given at all, whether fewer are taken by the other works than there are.
-    /// And what keeps the work from the turn to check and merge, which no work given is not asking for.
-    fn room(&self, work: Option<WorkNumber>, slot: bool) -> Room {
+    /// And what keeps the work from the turn to check and merge, which no work given is not asking for. What the
+    /// work is given is decided on records that may be a thing ahead of how the work stands as the driver holds it,
+    /// the thing being taken at `now`: a work that stands neither holding nor wanting the turn is then one that this
+    /// thing brings to a cell that takes it, and wants it from `now`.
+    fn room(&self, work: Option<WorkNumber>, slot: bool, now: Time) -> Room {
         let held = work.and_then(|work| self.works.get(&work));
         Room {
             paused: self.paused.is_some(),
             slot: slot && self.taken(work) < self.slots,
             turn: held.and_then(|held| {
                 let whose = self.turn_in(held.item.project.as_deref());
-                turn::standing_of(whose, held.head.number, held.turned.now())
+                turn::standing_of(whose, held.head.number, held.turned.now(), Some(now))
             }),
         }
     }
@@ -2957,7 +2960,7 @@ impl Driver {
             slot: taken_among(&at_once.taking, Some(work)) < self.slots,
             turn: held.and_then(|held| {
                 let whose = at_once.turn_of(held.item.project.as_deref());
-                turn::standing_of(whose, work, held.turned.now())
+                turn::standing_of(whose, work, held.turned.now(), None)
             }),
         }
     }
@@ -3011,7 +3014,7 @@ impl Driver {
                 break;
             };
             looked.insert(number);
-            let (room, gate) = (self.room(Some(number), true), self.gate_of(number));
+            let (room, gate) = (self.room(Some(number), true, now), self.gate_of(number));
             let Some(held) = self.works.get_mut(&number) else {
                 break;
             };
@@ -3042,7 +3045,7 @@ impl Driver {
         let mut looked = BTreeSet::new();
         let first = first_turns(self.agents_wait().as_ref(), None);
         while self.taken(None) < self.slots {
-            let waiting = self.room(None, false);
+            let waiting = self.room(None, false, now);
             let next = (self.works.values())
                 .filter(|held| held.standing == Standing::Going && !looked.contains(&held.head.number))
                 .filter(|held| engine::held(&held.flow, &held.work, waiting) == Some(Holder::Slot))
@@ -3059,7 +3062,7 @@ impl Driver {
                 break;
             };
             looked.insert(number);
-            let (room, gate) = (self.room(Some(number), true), self.gate_of(number));
+            let (room, gate) = (self.room(Some(number), true, now), self.gate_of(number));
             let Some(held) = self.works.get_mut(&number) else {
                 break;
             };

@@ -112,11 +112,6 @@ impl Turned {
     pub fn now(&self) -> Option<Stood> {
         self.going.then(|| stood(&self.spans, None)).flatten()
     }
-
-    /// Whether the work holds the turn now.
-    pub fn holds(&self) -> bool {
-        matches!(self.now(), Some(Stood::Holds { .. }))
-    }
 }
 
 /// How a work stood as to the turn at a time, from its stretches in order, which do not overlap; at the stretch still
@@ -169,15 +164,24 @@ pub(crate) fn whose(works: impl IntoIterator<Item = (WorkNumber, Option<Stood>)>
 
 /// What keeps the work from the turn, where `whose` is the work that has it in the work's project: that work and since
 /// when the work has wanted the turn; none where the turn is the work's, or none has it, or the work stands neither
-/// holding nor wanting it, which no walk brings to a cell that takes it. The one reading of both that the walk, what
-/// holds a work back, the page and the bar of a work all take.
-pub(crate) fn standing_of(whose: Option<WorkNumber>, work: WorkNumber, stood: Option<Stood>) -> Option<TurnWait> {
+/// holding nor wanting it, which the walk of the records the work stands on does not bring to a cell that takes it. The
+/// one reading of both that the walk, what holds a work back, the page and the bar of a work all take.
+///
+/// Where the walk is asked of records one thing ahead of how the work stands, a thing taken at `coming`, a work that
+/// stands neither holding nor wanting is one that thing brings to a cell that takes the turn: it wants it from then.
+pub(crate) fn standing_of(
+    whose: Option<WorkNumber>,
+    work: WorkNumber,
+    stood: Option<Stood>,
+    coming: Option<Time>,
+) -> Option<TurnWait> {
     let holder = whose.filter(|holder| *holder != work)?;
-    let since = match stood? {
-        Stood::Wants { since, .. } => since,
+    let since = match stood {
+        Some(Stood::Wants { since, .. }) => since,
         // A work that holds the turn where another that began to hold it first holds it too, as records kept before one
         // work alone could hold it can say, has waited since its hold began.
-        Stood::Holds { from } => from,
+        Some(Stood::Holds { from }) => from,
+        None => coming?,
     };
     Some(TurnWait {
         holder: holder.0,
@@ -202,7 +206,7 @@ pub(crate) fn standing_at<'a>(
             (number, stood)
         })
         .collect();
-    standing_of(whose(stands), work, mine)
+    standing_of(whose(stands), work, mine, None)
 }
 
 #[cfg(test)]
@@ -319,7 +323,6 @@ mod tests {
         let kept = held.work.clone();
         held.hold_at_fault(kept, None);
         assert_eq!(held.standing, Standing::AtFault);
-        assert!(!held.turned.holds());
         assert_eq!(held.turned.now(), None);
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(2)));
     }
@@ -351,14 +354,19 @@ mod tests {
         // The first is kept from it by the second, since 100, whether or not its pause passes it over.
         let kept_from = |at| {
             let works = both(at);
-            standing_of(whose(works), WorkNumber(1), works[0].1)
+            standing_of(whose(works), WorkNumber(1), works[0].1, None)
         };
         let since_100 = Some(TurnWait { holder: 2, since: 100 });
         assert_eq!(kept_from(Some(Time(350))), since_100);
         assert_eq!(kept_from(None), since_100);
         assert_eq!(kept_from(Some(Time(250))), None, "it has the turn itself");
         // A work that stands neither holding nor wanting is kept by nothing, and the work that has the turn by none.
-        assert_eq!(standing_of(Some(WorkNumber(2)), WorkNumber(1), None), None);
+        assert_eq!(standing_of(Some(WorkNumber(2)), WorkNumber(1), None, None), None);
+        // Unless the thing the walk is asked ahead for, taken at 400, brings it to the turn: it wants it from then.
+        assert_eq!(
+            standing_of(Some(WorkNumber(2)), WorkNumber(1), None, Some(Time(400))),
+            Some(TurnWait { holder: 2, since: 400 })
+        );
         assert_eq!(
             standing_of(Some(WorkNumber(1)), WorkNumber(1), stood(&paused, None)),
             None

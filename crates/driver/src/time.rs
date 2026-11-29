@@ -22,7 +22,7 @@ use decide::records::Obstacle;
 use decide::run::Failure;
 use decide::{CallId, Decision, Holder, Pauser, Records, Room, RunId, Seq, TurnWait, Waited};
 use store::WorkNumber;
-use work::{Ask, Back, Call, Stand, Stretch, Time, TurnSpan, Went, Work};
+use work::{Ask, Back, Call, Stretch, Time, TurnSpan, Went, Work};
 
 use crate::attention::on_items;
 use crate::outage::{OutsideSpan, Service};
@@ -620,7 +620,7 @@ mod tests {
     use engine::{Effect, Event};
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
-    use work::Spent;
+    use work::{Spent, Stand};
 
     use super::*;
     use crate::On;
