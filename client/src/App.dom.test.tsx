@@ -77,6 +77,11 @@ describe('the red count beside Console', () => {
   /// The red count the shell draws beside Console for the items of the fixtures, with these waits of the installation
   /// in the read of the items (none where the engine gives none).
   async function redCount(waits: InstallationWait[] | undefined): Promise<number> {
+    // The shell asks the server once what it gives; this one gives the items and the works.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 200 })),
+    );
     const source = {
       ...INTERFACE,
       loadItems: async () => ({ ...fixtureItems(), waits }),

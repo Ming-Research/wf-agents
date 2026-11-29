@@ -1391,6 +1391,10 @@ describe('a scene destroyed', () => {
       await drew();
       kept.show(tree([card(5)]));
       await drew();
+      // What a card is drawn with moves with the scene's own clock, which each frame it draws moves on: a card read at two
+      // moments differs by a level in a channel, as the same card read after a step of the clock does (a step of 16 or
+      // 32 ms gave 250,251 then 250,250 then 249,250). So the scene stops drawing frames, and what is read is of one moment.
+      kept.setShown(false);
       /// The colour the kept scene draws, as it stands now, at the point (`x`, `y`) of its canvas.
       const pixel = (x: number, y: number) => {
         const picture = kept.picture() as HTMLCanvasElement;
@@ -1405,11 +1409,12 @@ describe('a scene destroyed', () => {
       expect(drawn).toHaveLength(4);
       expect(drawn).not.toEqual(ground);
       gone.destroy();
-      // The kept scene goes on drawing its frames, and draws its card as before.
+      // The same moment of the scene's own clock, drawn again with what the scenes share: the card is as it was.
+      expect(card2()).toEqual(drawn);
+      // The kept scene goes on drawing its frames.
+      kept.setShown(true);
       const frames = kept.stats.frames;
       await expect.poll(() => kept.stats.frames).toBeGreaterThan(frames + 2);
-      kept.drawNow();
-      expect(card2()).toEqual(drawn);
     } finally {
       kept.destroy();
       for (const h of hosts) h.remove();

@@ -10,7 +10,8 @@
 //              the keyboard are the browser's own, which happy-dom does not have. It runs after the unit project has
 //              finished (`sequence.groupOrder`): a browser test waits on frames drawn in software WebGL, which a runner
 //              busy with the unit tests stretches until a test nears its time limit, as the console's scroll test did
-//              (#231).
+//              (#231). Its files run one at a time (`browser.fileParallelism`), for the same reason.
+// Every test of the unit project goes through `src/no-unstubbed-fetch.ts` (`setupFiles`).
 import { playwright } from '@vitest/browser-playwright';
 import react from '@vitejs/plugin-react';
 import { configDefaults, defineConfig } from 'vitest/config';
@@ -33,7 +34,12 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: 'unit', exclude: [...configDefaults.exclude, BROWSER_TESTS] },
+        test: {
+          name: 'unit',
+          exclude: [...configDefaults.exclude, BROWSER_TESTS],
+          // A request a test did not stub fails it, naming the address (the file's own words say why).
+          setupFiles: ['./src/no-unstubbed-fetch.ts'],
+        },
       },
       {
         extends: true,
@@ -58,6 +64,10 @@ export default defineConfig({
             provider: playwright(),
             // The window of a desktop; the page lays out for one.
             viewport: { width: 1280, height: 800 },
+            // One file at a time. The files all draw in one Chromium, in software WebGL, and keep what the page keeps in
+            // the one `localStorage` of its address: run together, they share the processor, so that what a page waits
+            // for takes as long as the other files let it, and one file's keys are read by another's page.
+            fileParallelism: false,
             // A failure is told in the test's log; the screenshot would be a file in the repository's tree.
             screenshotFailures: false,
             instances: [{ browser: 'chromium' }],
