@@ -360,7 +360,7 @@ impl<H: Host> Inner<H> {
         match act {
             "start" => {
                 let started = start(project, &host, &branch, &self.repository).await?;
-                looking().tell(&started.place, teller, false).await;
+                looking().tell(&started.place, teller, false).await?;
                 let (reference, worktree) = (started.place.reference(), started.place.dir.display().to_string());
                 let mut parts = vec![
                     ("branch", reference.as_str()),
@@ -414,7 +414,7 @@ impl<H: Host> Inner<H> {
                 match checked.await {
                     Ok(Some(checked)) => {
                         // The check may have taken main in.
-                        looking.tell(&place, teller, false).await;
+                        looking.tell(&place, teller, false).await?;
                         let handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
                         // A check that holds the work waits for main to move: the work waits for main, not the owner.
                         let waits_for = checked.held.as_ref().and_then(|_| main_block(&round.flow));
