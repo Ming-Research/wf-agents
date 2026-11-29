@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import type { Item } from '../works-api';
 import { areasNewCount, waitingCount } from '../works/waiting';
 import { fixtureSource } from './fixtures';
+import { changedSince } from './markdown';
+import { bodyMock, MOCK_SECTIONS, PLAN_BEFORE, PLAN_NOW } from './mock';
 
 /// The made-up source of every state a work can stand in, with the talks, and its items as it gives them.
 async function stated() {
@@ -63,5 +65,27 @@ describe("the made-up items' talks with the architect", () => {
     await expect(source.sayInTalk(item.number, { from: 'owner', after: 5, text: 'More' })).rejects.toThrow(
       `The message says it read up to message 5, and the talk of item #${item.number} holds 1.`,
     );
+  });
+});
+
+describe("the made-up items' new sections", () => {
+  it('give the work under way a plan new with a version read, of which some blocks changed, and the work merged a plan new whole', async () => {
+    const { items } = await stated();
+    const [, , plan] = MOCK_SECTIONS;
+    const planOf = (read: number | null) =>
+      items.items.find((i) => i.work.news?.some((r) => r.kind === 'section' && r.block === plan && r.read === read));
+    const under = planOf(12) as Item;
+    const merged = planOf(null) as Item;
+    expect([under, merged].map((i) => i !== undefined)).toEqual([true, true]);
+    const section = (item: Item) => bodyMock(item).sections.find((s) => s.title === plan);
+    // The plan of the first is the made-up one with the earlier version read, which it differs from in some
+    // blocks and not in all of them: the window lights those and not the rest.
+    expect(section(under)?.before).toBe(PLAN_BEFORE);
+    expect(section(under)?.parts).toEqual([{ kind: 'text', text: PLAN_NOW }]);
+    const lit = changedSince(PLAN_BEFORE, PLAN_NOW);
+    expect(lit).not.toBeNull();
+    expect(lit?.size).toBeGreaterThan(3);
+    // The second has no version read, so that it stands whole on the ground.
+    expect(section(merged)?.before).toBeUndefined();
   });
 });
