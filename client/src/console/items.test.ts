@@ -460,19 +460,34 @@ describe('what the owner follows, in the tree', () => {
     ],
   };
 
-  it('says when the work of an item that ended merged or was cancelled, as the engine says, and nothing of one that goes on', () => {
-    const ended: Items = {
+  it('says how long the rounds of the work were under way, counting on from when one began, and nothing of an item with no round of its own', () => {
+    const took = (n: number, now: Now, over: Partial<Summary> = {}): Summary => {
+      const w = work(n, now);
+      return { ...w, from: 1, spent: { ...w.spent, workingMs: n * 1000 }, ...over };
+    };
+    const asked: Now = { kind: 'waits', at: 'plan', on: [] };
+    const round: Now = { kind: 'round', cell: 'plan', run: 2, round: 1, since: 9000 };
+    const tree: Items = {
       items: [
-        item(1, 'open', [2, 3]),
-        { ...item(2, 'done'), work: work(2, { kind: 'merged', time: 7000 }) },
-        { ...item(3, 'cancelled'), work: work(3, { kind: 'cancelled', time: 9000 }) },
+        item(1, 'open', [2, 3, 4, 5, 6, 7, 8]),
+        { ...item(2, 'done'), work: took(2, { kind: 'merged', time: 7000 }) },
+        { ...item(3, 'cancelled'), work: took(3, { kind: 'cancelled', time: 9000 }) },
+        { ...item(4, 'open'), work: took(4, asked) },
+        { ...item(5, 'open'), work: took(5, round) },
+        { ...item(6, 'cancelled'), work: took(6, { kind: 'cancelled', time: 9000 }, { from: null }) },
+        { ...item(7, 'done'), work: took(7, { kind: 'merged', time: 9000 }, { unread: true }) },
+        { ...item(8, 'done'), work: took(8, { kind: 'merged', time: 9000 }, { delivers: true }) },
       ],
     };
-    const [one] = markedTree(ended, ALL);
-    expect([one, ...one.children].map((s) => [s.id, s.endedTime])).toEqual([
-      [1, null],
-      [2, 7000],
-      [3, 9000],
+    const [one] = markedTree(tree, ALL);
+    expect(one.children.map((s) => [s.id, s.went])).toEqual([
+      [2, { ms: 2000, since: null }],
+      [3, { ms: 3000, since: null }],
+      [4, { ms: 4000, since: null }],
+      [5, { ms: 5000, since: 9000 }],
+      [6, null],
+      [7, null],
+      [8, null],
     ]);
   });
 
@@ -515,7 +530,7 @@ describe('what the owner follows, in the tree', () => {
   });
 
   it('draws at once what the owner asked of following an item, nothing new in one let go, and leaves alone what the engine already says', () => {
-    const news: Region[] = [{ kind: 'section', block: 'plan' }];
+    const news: Region[] = [{ kind: 'section', block: 'plan', read: null }];
     const read: Items = { items: [followed(item(1, 'open'), news), item(2, 'open')] };
     const asked = withFollows(
       read,
@@ -703,7 +718,7 @@ describe('what is new to the owner in an item', () => {
     work: {
       ...work(number, NOW.open),
       followed: true,
-      news: Array.from({ length: areas }, (_, at): Region => ({ kind: 'section', block: `section_${at}` })),
+      news: Array.from({ length: areas }, (_, at): Region => ({ kind: 'section', block: `section_${at}`, read: null })),
     },
   });
   const items = [unread(1, 0), unread(2, 1), unread(3, 2), unread(4, 3), item(5, 'open')];

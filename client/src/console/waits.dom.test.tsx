@@ -113,6 +113,13 @@ const SAID_NO: Block = {
     { at: 7, number: 1, time: 0, by: { kind: 'run', run: 5, cell: 'review_code' }, meaning: 1, value: 'no', saidTo: null, chars: 0, empty: false },
   ],
 };
+/// The work as the page read it: the ruling's block has a version the engine says holds something, a value with no
+/// words, whose content the page reads and finds empty.
+const RULING_READ = {
+  flow: RULED,
+  blocks: [SAID_NO],
+  load: (_work: number, block: string, number: number) => Promise.resolve({ block, number, content: '' }),
+};
 
 /// The merge's check, which waits for the owner's answers: what the flow declares of `asked` makes it the owner's.
 const ANSWERS: Now = {
@@ -283,7 +290,7 @@ describe("what waits for the owner, as the engine's one list names it", () => {
     expect(asksOf(summary)).toBe(1);
     expect(waitingCount([summary, { waits: [] }])).toBe(1);
     expect(toneOf({ now, cells: [], waits: [w] })).toBe('red');
-    const container = draw(now, [w], w.key, none, { read: { flow: RULED, blocks: [SAID_NO] } });
+    const container = draw(now, [w], w.key, none, { read: RULING_READ });
     // A ruling is read with the body, once the page has drawn.
     await act(async () => undefined);
     const cards = container.querySelectorAll(`[data-wait="${w.key}"]`);
@@ -458,7 +465,7 @@ describe('the cards of what waits for the owner', () => {
 
   it("set a reason's names and values in the monospace, as the engine marks them, and a ruling's values as keys", async () => {
     const [, now, w] = OWNERS[5];
-    const container = draw(now, [w], undefined, none, { read: { flow: RULED, blocks: [SAID_NO] } });
+    const container = draw(now, [w], undefined, none, { read: RULING_READ });
     await act(async () => undefined);
     const card = container.querySelector('[data-wait="write-content"]') as HTMLElement;
     expect([...card.querySelectorAll('.cw-choice-q code')].map((c) => c.textContent)).toEqual([
@@ -531,7 +538,7 @@ describe('the cards of what waits for the owner', () => {
         sent.push(a);
         return Promise.resolve(null);
       },
-      { read: { flow: RULED, blocks: [SAID_NO] } },
+      { read: RULING_READ },
     );
     await act(async () => undefined);
     const card = container.querySelector('[data-wait="write-content"]') as HTMLElement;
@@ -549,7 +556,7 @@ describe('the cards of what waits for the owner', () => {
       expect(routeOf(hash)).toEqual({ view: 'console', item: 12, wait: w.key });
       const scrolled = vi.fn();
       Element.prototype.scrollIntoView = scrolled;
-      const container = draw(now, [w], w.key, none, { read: { flow: RULED, blocks: [SAID_NO] } });
+      const container = draw(now, [w], w.key, none, { read: RULING_READ });
       await act(async () => undefined);
       expect(scrolled).toHaveBeenCalled();
       expect(scrolled.mock.contexts[0]).toBe(container.querySelector(`[data-wait="${w.key}"]`));

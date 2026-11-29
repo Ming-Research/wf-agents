@@ -149,11 +149,15 @@ fn of_questions(flow: &Compiled, block: &BlockId) -> bool {
     flow.blocks.get(block).and_then(|b| b.writers.outside.as_deref()) == Some(flow::ANSWER)
 }
 
+/// The blocks the cell writes, in the order the flow gives them.
+fn outputs_of<'f>(flow: &'f Compiled, cell: &CellSpec) -> &'f [BlockId] {
+    let place = flow.flow.place(&cell.id);
+    place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..])
+}
+
 /// The blocks among the cell's outputs that hold the questions it asks, by name.
 fn questions_blocks<'f>(flow: &'f Compiled, cell: &CellSpec) -> Vec<&'f str> {
-    let place = flow.flow.place(&cell.id);
-    let outputs = place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..]);
-    (outputs.iter())
+    (outputs_of(flow, cell).iter())
         .filter(|b| of_questions(flow, b))
         .map(|b| b.as_str())
         .collect()
@@ -163,10 +167,12 @@ fn questions_blocks<'f>(flow: &'f Compiled, cell: &CellSpec) -> Vec<&'f str> {
 /// (`as_taken`): the whole form, or the one object that wraps it, written as a string; the form wrapped one level in an
 /// object of one key that is no kind of return; a kind, or the blocks a cell writes, written as a string; a kind left
 /// out or null; a list left out, null or written as a string, the questions among the blocks included; and, in a
-/// question, the null fields of the other shape. The questions are those of the blocks of `questions`. A content is
-/// never changed and a field the form requires of an item never made up, so what this does not reach fails as it is
-/// read. The record of the round keeps the return as the command line printed it (`kept`), before this.
-fn normalised(structured: &Value, questions: &[&str]) -> Value {
+/// question, the null fields of the other shape; and a block the cell writes (`outputs`) written beside `outputs` in
+/// the kind that does the work, which is moved into `outputs` unless `outputs` holds one of that name, or `outputs`
+/// is not an object. The questions are those of the blocks of `questions`. A content is never changed and a field the
+/// form requires of an item never made up, so what this does not reach fails as it is read. The record of the round
+/// keeps the return as the command line printed it (`kept`), before this.
+fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value {
     let kinds = [ReturnKind::Tools.name(), ReturnKind::Outcome.name()];
     let mut form = match structured {
         Value::String(text) => object_of(text).unwrap_or_else(|| structured.clone()),
@@ -206,9 +212,24 @@ fn normalised(structured: &Value, questions: &[&str]) -> Value {
             let table = table_of(outcome.remove(name));
             outcome.insert(name.to_string(), table);
         }
-        if let Some(Value::Object(outputs)) = outcome.get_mut(OUTPUTS) {
+        // A block of the cell's written one level up, beside `outputs`: which block is meant is plain, so it goes where
+        // it is written.
+        let to_move: Vec<&str> = match outcome.get(OUTPUTS) {
+            Some(Value::Object(written)) => (outputs.iter().copied())
+                .filter(|n| !LISTS.contains(n) && *n != OUTPUTS && *n != PROTECTED_CHANGES)
+                .filter(|n| outcome.contains_key(*n) && !written.contains_key(*n))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let moved: Vec<(String, Value)> = (to_move.into_iter())
+            .filter_map(|n| outcome.remove(n).map(|block| (n.to_string(), block)))
+            .collect();
+        if let Some(Value::Object(written)) = outcome.get_mut(OUTPUTS) {
+            written.extend(moved);
+        }
+        if let Some(Value::Object(written)) = outcome.get_mut(OUTPUTS) {
             for name in questions {
-                let Some(asked) = outputs.get_mut(*name) else { continue };
+                let Some(asked) = written.get_mut(*name) else { continue };
                 *asked = list_of(Some(asked.take()));
                 let Value::Array(asked) = asked else { continue };
                 for question in asked {
@@ -229,7 +250,8 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
     let unread = &words.sent_back.unread;
     let not_of_its_form = |e: serde_json::Error| fill(&unread.not_of_its_form, &[("error", &e.to_string())]);
     let asking = questions_blocks(flow, cell);
-    let r: Return = serde_json::from_value(normalised(structured, &asking)).map_err(not_of_its_form)?;
+    let names: Vec<&str> = outputs_of(flow, cell).iter().map(|b| b.as_str()).collect();
+    let r: Return = serde_json::from_value(normalised(structured, &asking, &names)).map_err(not_of_its_form)?;
     let mut found = Vec::new();
     let mut came = Came {
         // A return that asks for tools and does no work deals with nothing.
@@ -250,8 +272,7 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         came.writes = writes;
         // A block named as written with its meaning unchanged that the cell writes and the return does not write changes
         // nothing; a name that is none of the cell's blocks is, most likely, a block's name written wrong.
-        let place = flow.flow.place(&cell.id);
-        let outputs = place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..]);
+        let outputs = outputs_of(flow, cell);
         for name in &outcome.meaning_unchanged {
             let block = BlockId(name.clone());
             if !outcome.outputs.contains_key(name) && !outputs.contains(&block) {
@@ -306,8 +327,7 @@ fn questions(asked: &[Question], words: &Agents, found: &mut Vec<Unmet>) {
 /// what the return writes of the record of the work's questions, which is read as the questions it asks: their entries
 /// are the engine's to write.
 fn writes(outcome: &Outcome, flow: &Compiled, cell: &CellSpec, found: &mut Vec<Unmet>) -> (Vec<Handed>, Vec<Value>) {
-    let place = flow.flow.place(&cell.id);
-    let outputs = place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..]);
+    let outputs = outputs_of(flow, cell);
     let mut names: Vec<&String> = outcome.outputs.keys().collect();
     names.sort_by_key(|name| {
         let at = outputs.iter().position(|b| b.as_str() == name.as_str());
