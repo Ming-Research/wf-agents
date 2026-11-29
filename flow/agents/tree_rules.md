@@ -49,8 +49,8 @@ Why: <the reason for it, at most 300 characters>
 ```
 ### decision <a-short-name>
 <What is true now, in one sentence of at most 200 characters.>
-- rejected: <who> proposed <an approach>; <who> rejected it, because <the reason given>.
-- replaced: <an approach> was on main; <who> changed it, because <the reason given>.
+- rejected: <who> proposed <an approach>; the owner rejected it, because <the reason given>.
+- replaced: <an approach> was on main; the owner changed it, because <the reason given>.
 ```
 
 The first line says what is true now. A decision never says when to look at it again: what is to be looked at again
@@ -87,7 +87,7 @@ looks or behaves is not an experiment. Fixing a fault is not a choice: a test gu
 The tree change follows from the owner's choice. Update every entry the change makes untrue, and delete decisions about
 things that no longer exist.
 
-In a `rejected` line, the first `<who>` is whoever proposed the approach: the owner, an agent or a reviewer agent. The
-`<who>` who rejected or changed it is the owner, who makes every choice. The reason is the one given at the time the
-choice was made. If it rests on data, end it with the repository file that holds the data, as in "(data: `<path>`)". A
-line says only what happened when the choice was made. It names no work, item or date: the file's history keeps those.
+In a `rejected` line, `<who>` is whoever proposed the approach: the owner, an agent or a reviewer agent. The reason is
+the one given at the time the choice was made. If it rests on data, end it with the repository file that holds the data,
+as in "(data: `<path>`)". A line says only what happened when the choice was made. It names no work, item or date: the
+file's history keeps those.
