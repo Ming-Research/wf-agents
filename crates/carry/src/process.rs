@@ -1253,17 +1253,17 @@ mod tests {
             made.spawn().expect("it runs")
         };
         let (mut noted, mut other) = (spawn(), spawn());
-        let at = started(noted.id()).await.expect("it started");
+        let (noted_id, other_id) = (noted.id(), other.id());
+        let at = started(noted_id).await.expect("it started");
+        // Reaped as it ends: unreaped, the stopped process would be a zombie of this test's, which `kill -0` takes as
+        // alive until the stop's wait has passed.
+        let waited = std::thread::spawn(move || noted.wait());
         let file = dir.path().join("left.pgid");
-        let text = format!(
-            "0\nMon Jan  1 00:00:00 2001\n{} {at}\n{} Mon Jan  1 00:00:00 2001\n",
-            noted.id(),
-            other.id()
-        );
+        let text = format!("0\nMon Jan  1 00:00:00 2001\n{noted_id} {at}\n{other_id} Mon Jan  1 00:00:00 2001\n");
         std::fs::write(&file, text).unwrap();
         stop_left(&file, dir.path()).await;
         assert!(!file.exists());
-        let stopped = noted.wait().expect("it is waited for");
+        let stopped = (waited.join().expect("the wait ends")).expect("it is waited for");
         assert!(!stopped.success(), "the noted group was stopped");
         assert!(
             alive(other.id()).await,
