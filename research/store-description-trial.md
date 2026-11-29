@@ -57,3 +57,49 @@ title as it stands, a version named by its place, a place that is not a time, a 
 owner as a value).
 
 ## Results
+
+Run on 2026-11-28. Each subject's query was run through `query` on the engine's store in the same round as the
+oracle's. A right query is marked +, a wrong one -.
+
+| Question | The oracle's rows | A | B | C |
+| ---: | --- | :---: | :---: | :---: |
+| 1 | 7 | + | + (by `on_flow` and `flows`) | + |
+| 2 | 17.469974 | + | + | + |
+| 3 | five rows, each a question's name and its option | + | + | + |
+| 4 | 4 | + | + | + |
+| 5 | the title of the item's fourth change | - (`$.title` where the key is `Title`, so the title the item was added with) | - (the title it was added with) | + (the change, as JSON) |
+| 6 | 4785 | + | - (no rows: `version = 2`) | + |
+| 7 | 1795922209111 | - (111, a place) | - (111) | - (111) |
+| 8 | 78 | + | + | + |
+| 9 | 534 | + | + | + |
+| 10 | 1 | + | + (no test of who paused; right only because the work had no pause of the engine's) | + |
+| Right | | 8 | 7 | 9 |
+| Right of the five that need the descriptions | | 3 | 2 | 4 |
+
+The subject of C read the descriptions of 16 tables for the ten questions, 1.6 for each, 7,274 characters in all:
+`works`, `flows`, `spent`, `questions`, `answers`, `started`, `items`, `item_changes`, `contents`, `finished`,
+`cancelled`, `reopened`, `pulls`, `pauses`, `on_flow`, `basis`.
+
+## What the description takes, and who uses it
+
+Read through `query` on 2026-11-28, over the works numbered 500 to 562 (15 of them have rounds).
+
+- Their tries made 3,936 calls to the model. Each reads the system prompt, and the description in it, from the cache:
+  at about four characters a token (an estimate, not counted), 29,708 characters are about 7,400 tokens, so about 29
+  million tokens, 3.6% of the 807.6 million those works read from the cache. They cost $286.53 in all.
+- The calls agents asked of the engine that are not `run_tests` and not a wait (so at most the calls of `query`), by
+  cell: R1 63 (in 7 works), I1 34 (6), P1 15 (5), T1 2, R2 1, T2 1, T3 1; T4 and P2 none. The text of a call is hidden
+  from agents, so which tables real queries read, and how many failed, cannot be counted here.
+- Calls to the model by line: the code review and test lines (T1 to T4) made 641 of the 3,936.
+
+## What the numbers say
+
+- By the criterion written before, B scores A's score less one, so names alone pass; but one of B's seven is right
+  only by the data (question 10), and of its two misses one gives a wrong answer that looks right (question 5) and one
+  gives no rows (question 6), which a real round would see and ask again for, at the cost of a round.
+- C is not rejected: it scores one more than A, and reads 1.6 tables' descriptions for each question.
+- The whole description as it is now did not keep A from two wrong queries. All three subjects took `finished.at` for
+  a time: no description an agent reads for `finished` says that `at` is a place or that `moments` gives its time, and
+  the schema's opening paragraph, which says it, reached only C, which still missed it.
+- This is one subject for each arm on ten questions, in new sessions that could not run a query: it says that names
+  and a lookup lose nothing seen against the whole description on these questions, not how real rounds will do.
