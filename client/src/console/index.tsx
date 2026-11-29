@@ -1036,10 +1036,6 @@ export function ConsolePage({
             onStopChosen={(at) => {
               walk.current = { item: item.number, at };
             }}
-            onNextStop={(at) => {
-              walk.current = { item: item.number, at };
-              walkOn(1);
-            }}
           />
         )}
       </Drawer>

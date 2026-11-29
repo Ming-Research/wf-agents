@@ -55,8 +55,10 @@ Each option of a waiting question is a grey box under the one before, with a rad
 - replaced: A row of short labels under the options, each to be matched to its option, was on main; the owner changed it, because it was easy to press the wrong one.
 - replaced: Options told apart from the code above them only by a shade of grey was on main; the owner changed it, because what is to be pressed must differ in shape from what an agent wrote.
 
-### decision one-confirm-sends-every-answer
-One Confirm as wide as the body, at the end of its last section, counts the questions picked, can be pressed only once every waiting question has its answer, and then sends them all.
+### decision each-question-ends-with-next-send-and-discuss
+A question to answer ends with Next, which goes to the work's next question and round, Send, which sends from any card every answer picked and leaves the rest, and Discuss.
+- replaced: One Confirm at the end of the body's last section, pressed only once every question had its answer, was on main; the owner changed it, because a question could stand in Agents while Confirm stood in the body above it.
+- rejected: the owner proposed a Confirm on each card beside Send, sending only the questions confirmed; the owner rejected it, because picking an option is already the choice, and a pick with no Confirm would stand beside the questions not picked.
 - rejected: an agent proposed holding each gate until the questions due there were answered, then judging them once; the owner rejected it, because answering one at a time is wasteful: Confirm stays off until every question is answered, whether it holds the work or not.
 - rejected: an agent proposed keeping Confirm off while the plan's reviews are still running; the owner rejected it, because he can see how far along they are, and a choice they make void is simply void.
 
