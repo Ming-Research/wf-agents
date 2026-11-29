@@ -173,13 +173,13 @@ fn table<'a>(page: &'a SettingsPage, name: &str) -> &'a SettingsTable {
     page.tables
         .iter()
         .find(|t| t.name == name)
-        .unwrap_or_else(|| panic!("no table {name}: {page:#?}"))
+        .unwrap_or_else(|| panic!("no table {name}: {}", test_support::short(&page)))
 }
 
 fn key<'a>(page: &'a SettingsPage, name: &str, key: &str) -> &'a SettingsKey {
     (table(page, name).keys.iter())
         .find(|k| k.key == key)
-        .unwrap_or_else(|| panic!("no key {name}.{key}: {page:#?}"))
+        .unwrap_or_else(|| panic!("no key {name}.{key}: {}", test_support::short(&page)))
 }
 
 fn set(base: &str, sets: &[(&str, JsonValue)]) -> SettingsChange {

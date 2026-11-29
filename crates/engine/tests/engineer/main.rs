@@ -120,6 +120,9 @@
 //! batch after which each was reached in `FLOOR` is the last. A failing case prints its seed and its steps;
 //! `one_history(&flow, seed, ..)` replays it.
 
+#[macro_use]
+extern crate test_support;
+
 // The histories use only part of the driver the tests of histories share.
 #[allow(dead_code)]
 #[path = "../support/mod.rs"]
@@ -142,7 +145,7 @@ use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
 
 use decide::questions::Standing;
 use decide::run::{Failure, Unmet};
@@ -2260,13 +2263,6 @@ fn message(e: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_default()
 }
 
-/// A history that broke a property: its seed, the breach, and its steps.
-type Case = (u64, String, Vec<String>);
-
-/// Held while a test runs its histories: each silences the panic hook while its histories run and gives it back
-/// before it fails, and two tests side by side would each take the other's.
-static HOOK: Mutex<()> = Mutex::new(());
-
 /// Runs `f` on each seed from `from` to below `to` on as many threads as the machine has cores, and gives the results
 /// in seed order.
 fn in_parallel<T: Send>(from: u64, to: u64, f: impl Fn(u64) -> T + Sync) -> Vec<T> {
@@ -2297,15 +2293,13 @@ fn in_parallel<T: Send>(from: u64, to: u64, f: impl Fn(u64) -> T + Sync) -> Vec<
 /// [`FLOOR`] histories reached a situation the properties are about. A panic anywhere in a history, raised while the
 /// hook is silenced, is kept as a breach with its message, so that it is said when the test fails.
 fn histories() {
-    let _hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
+    let panics = test_support::Panics::hold();
     let flow = engineer();
     let roles = Roles::new(&flow);
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
     let must = required(&flow, &roles);
     let mut reached: BTreeMap<String, u64> = must.iter().map(|r| (r.clone(), 0)).collect();
     let mut runs: BTreeMap<CellId, (u64, u64)> = BTreeMap::new();
-    let mut broken: BTreeMap<&str, Vec<Case>> = BTreeMap::new();
+    let mut cases = test_support::Cases::default();
     let mut continued = 0;
     let mut most = (0, 1);
     let mut ran = 0;
@@ -2313,11 +2307,11 @@ fn histories() {
         let batch = ran..ran + SEEDS;
         let results = in_parallel(batch.start, batch.end, |seed| {
             let mut log = Vec::new();
-            let verdict = match panic::catch_unwind(AssertUnwindSafe(|| one_history(&flow, seed, &mut log))) {
+            let verdict = match panics.catch(|| one_history(&flow, seed, &mut log)) {
                 Ok(verdict) => verdict,
-                Err(e) => {
+                Err(panicked) => {
                     let mut verdict = Verdict::default();
-                    verdict.broken.insert(DRIVER, message(e.as_ref()));
+                    verdict.broken.insert(DRIVER, panicked.message);
                     verdict
                 }
             };
@@ -2338,16 +2332,17 @@ fn histories() {
                     most = (steps, bound);
                 }
             }
+            let log: Arc<[String]> = log.into();
             for (property, what) in verdict.broken {
-                broken.entry(property).or_default().push((seed, what, log.clone()));
+                cases.add(seed, property, &what, Arc::clone(&log));
             }
         }
         ran = batch.end;
-        if broken.values().any(|cases| !cases.is_empty()) || must.iter().all(|r| reached[r] >= FLOOR) {
+        if !cases.is_empty() || must.iter().all(|r| reached[r] >= FLOOR) {
             break;
         }
     }
-    panic::set_hook(hook);
+    drop(panics);
     // What the histories reached and counted, said whatever comes of the test: written to the standard error itself,
     // which the test harness does not hold back as it holds back what a test prints.
     let mut err = std::io::stderr();
@@ -2366,20 +2361,9 @@ fn histories() {
     for (cell, (all, nothing)) in &runs {
         let _ = writeln!(err, "  {cell}: {all} runs, {nothing} for nothing");
     }
-    let mut failures = Vec::new();
-    for (property, cases) in &broken {
-        let seeds: Vec<u64> = cases.iter().map(|(s, _, _)| *s).collect();
-        let _ = writeln!(err, "{property}: broken in {} histories: {seeds:?}", cases.len());
-        // The shortest failing history, to read first.
-        let (seed, what, log) = cases.iter().min_by_key(|(_, _, log)| log.len()).expect("a case");
-        failures.push(format!(
-            "{property}: broken in {} histories, the first {:?}; the shortest, seed {seed}: {what}\n\nits steps:\n{}",
-            cases.len(),
-            &seeds[..seeds.len().min(10)],
-            log.join("\n")
-        ));
+    if let Some(report) = cases.report(ran) {
+        panic!("{report}");
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     let unreached: Vec<String> = (must.iter())
         .filter(|r| reached[*r] < FLOOR)
         .map(|r| format!("{r}: {}", reached[r]))

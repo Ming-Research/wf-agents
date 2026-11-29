@@ -19,6 +19,7 @@ work = { path = "../work" }
 engine = { path = "../engine" }
 flow = { path = "../flow" }
 tempfile.workspace = true
+test_support = { path = "../test_support" }
 
 [lints]
 workspace = true

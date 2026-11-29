@@ -22,6 +22,7 @@ work = { path = "../work" }
 
 [dev-dependencies]
 tempfile.workspace = true
+test_support = { path = "../test_support" }
 # Time paused in the tests, so that the rounds the script times end in a known order at known times.
 tokio = { version = "1.53.1", features = ["macros", "rt", "sync", "test-util", "time"] }
 

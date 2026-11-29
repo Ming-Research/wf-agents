@@ -114,7 +114,11 @@ fn of(line: &str) -> String {
 #[test]
 fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_name() {
     let engineer = of("engineer");
-    let at = |text: &str| engineer.find(text).unwrap_or_else(|| panic!("{text}:\n{engineer}"));
+    let at = |text: &str| {
+        engineer
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}:\n{}", test_support::cut(&engineer, 2_000)))
+    };
     let order = [
         "# `AGENTS.md`\n\n# Working here\n\nThe guide.",
         "# `design/constitution.md`\n\n# The constitution",
@@ -871,5 +875,9 @@ fn the_words_of_what_a_cell_returns_naming_a_setting_with_no_value_are_refused_a
     let lacks = "flow engineer: flow/agents/return/return.toml, [outputs]: names the setting `project.research`, which \
                  has no value";
     let found = faults(&settings(), &beside, &declaration, &flow);
-    assert!(found.of_project.iter().any(|f| f == lacks), "{found:#?}");
+    assert!(
+        found.of_project.iter().any(|f| f == lacks),
+        "{}",
+        test_support::short(&found)
+    );
 }

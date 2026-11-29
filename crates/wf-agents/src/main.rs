@@ -10,6 +10,10 @@
 //!   the flow found it in.
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 mod carried;
 #[cfg(test)]
 mod names;

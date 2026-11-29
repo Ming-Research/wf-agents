@@ -4,6 +4,10 @@
 //! The engine's loop adds to a [`Work`] and storage keeps it; both depend on this crate, which depends on the deciding
 //! code alone (principle `dependencies-one-way`), so that storage does not depend on the loop.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 
 use decide::run::{Failure, Limit, Unmet};

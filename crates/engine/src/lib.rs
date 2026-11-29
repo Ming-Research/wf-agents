@@ -29,6 +29,10 @@
 //! - [`held`](mod@held): what holds a work back, as the loop leaves it.
 //! - [`spoken`]: what the owner says to a work, the cell the engine chooses for it, and what its cells answer.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod asked;
 pub mod event;
 pub mod handed_in;
