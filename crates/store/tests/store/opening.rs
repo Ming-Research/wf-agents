@@ -769,6 +769,12 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         if table == "schema_version" || table == "ran" || table == "items" || spends.contains(&table.as_str()) {
             continue;
         }
+        // Version 45 drops the table of the readings of the observations, which no row was ever written to.
+        if table == "observations_read" {
+            assert!(rows.is_empty(), "the file made before holds a reading");
+            assert_eq!(after.get(table), None, "the table of the readings is still there");
+            continue;
+        }
         assert_eq!(after.get(table), Some(rows), "the rows of {table}");
     }
     // What a round, a ping and a fork took is carried whole, and none of it says how many tokens it wrote to the cache:
