@@ -19,8 +19,14 @@ A cell gives each datum it watches or reads as its latest version, as the versio
 A datum given as the last and the latest is sent as what changed since the version the cell last worked from, if the session holds that version and the change is shorter; otherwise it is sent whole.
 - rejected: an agent proposed sending both versions whole; the owner rejected it, because the cell's task asks what changed, less is sent, and the whole versions are in the records.
 
+### decision a-versions-content-is-given-within-a-bound
+A version's content, and what changed in it, is given in at most the bytes `given.toml` allows: its beginning and its end, what was left out said, and the whole's place where `query` can read it.
+- replaced: Giving a version's content whole, however long, was on main; the owner changed it, because a check of 3.5 million characters could not be taken by a round, and the work stopped (data: `research/prompt-size-measured.md`).
+- rejected: an agent proposed raising the limit of `query` on a stored value from 64 KiB to 16 MiB, so that `substr` reads any version in parts; the owner rejected it, because it moves the safety bound of `query`, and a function would run on longer strings, which the time limit does not stop.
+- rejected: an agent proposed a function of `query` that reads one part of a stored value, `part(work, block, version, from, len)`; the owner rejected it, because it is one more mechanism and one more rule for what agents read, and a longer version only says how much was left out.
+
 ### decision the-entries-a-block-names-are-given-whole
-A block marked `names_tree_entries` is given as each entry it names, whole, from the tree's latest version on the branch, by the tree's format in the flow's files; a line naming none is sent back.
+A block marked `names_tree_entries` is given as each entry it names, whole within the bound, from the tree's latest version on the branch, by the tree's format; a line naming none is sent back.
 - replaced: Each line's session reading the tree for itself, given only its files changed since then, was on main; the owner changed it, because the lines read different parts of it, and a review did not know the decisions the engineer worked from (data: `research/tree-reading-measured.md`).
 
 ### decision a-datum-a-move-renamed-is-given-again-whole
