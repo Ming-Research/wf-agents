@@ -147,6 +147,19 @@ async fn the_tree_and_the_head_are_read_in_one_step_each_a_version_only_where_it
     assert_eq!(again.head(), Some(built.as_str()));
 }
 
+// A branch that cannot be read is an error to whoever asks what it holds, to hand in as a round ends, and not a list of
+// no new versions, which would take the round for one that changed nothing. The worktree is taken away, which no git
+// command run in it can read. Fails where a failed read is given as nothing new.
+#[tokio::test]
+async fn a_branch_that_cannot_be_read_is_an_error_to_hand_in_and_not_a_list_of_nothing_new() {
+    let (_repo, place) = started().await;
+    let mut looking = Looking::of(&reading_the_branch(), &Work::default(), reading(), None);
+    write(&place.dir, "design/a.md", "One.\n");
+    std::fs::remove_dir_all(&place.dir).expect("the worktree is taken away");
+    let why = looking.handed_in(&place).await.expect_err("the read fails");
+    assert!(!why.is_empty(), "the error says why");
+}
+
 // Each new head is kept under the engine's own reference as it is read, so that what the work committed outlives its
 // worktree and its branch, and git's collecting of what no reference holds.
 #[tokio::test]

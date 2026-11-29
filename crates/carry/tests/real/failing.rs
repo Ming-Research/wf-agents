@@ -325,30 +325,6 @@ async fn a_failed_round_that_takes_the_work_over_its_budget_says_both() {
     assert!(why.contains(". It has spent $"), "{why}");
 }
 
-// A round of a line that may change the work, whose branch cannot be read as it ends, fails and pauses its work, saying
-// why, as a round of a line of tests does: its change is not taken for nothing committed, which the work would go on
-// from as if the round had changed nothing. Well under a second alone, on the fake agent; it catches a branch read that
-// fails being taken as an empty list of changes.
-#[tokio::test]
-async fn a_round_of_a_line_that_may_change_the_work_whose_branch_cannot_be_read_as_it_ends_fails_and_its_work_waits() {
-    let fake = Fake {
-        build_loses_its_repository: true,
-        ..Fake::default()
-    };
-    let mut real = Real::trial(fake);
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| real.failures == 1).await;
-    let kept = real.work(work);
-    let build = real.run_of(work, "build");
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)) else {
-        panic!("the build's round did not fail: {:?}", kept.back);
-    };
-    assert_eq!(*failure, Failure::Other);
-    assert!(why.contains("the work's branch could not be read: "), "{why}");
-    assert!(decide::pause(&kept.records).is_some(), "the work waits");
-}
-
 // A round of a line that may change the work, whose change under the protected paths cannot be looked at as it ends
 // (the branch's reference is gone, though what it committed is kept), fails and pauses its work, saying why: it is not
 // taken for a change that asks nothing. Well under a second alone, on the fake agent; it catches a failed look at the

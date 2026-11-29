@@ -223,6 +223,11 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
             empty: false,
             at,
         });
+        // Every entry has the time of the thing that happened it, as the engine keeps them.
+        work.moments.push(Moment {
+            from: at,
+            at: Time(START),
+        });
     }
     store.save(number, &work).expect("the work is saved");
     let loaded = store.load(number).expect("the work loads");
