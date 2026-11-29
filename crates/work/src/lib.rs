@@ -23,7 +23,7 @@ pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use measured::{BesideKind, Forked, Measured, Measures, Pinged, SpentBeside};
 pub use observations::Observed;
-pub use sessions::{Left, LeftBehind, Ran, RanOn, Session, Why};
+pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
 pub use time::{KeptTime, Stretch, TurnSpan, Went};
 pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
@@ -62,6 +62,8 @@ pub struct Work {
     pub measured: Vec<Measured>,
     /// Each try of an agent's round whose program left processes running as it ended, which were stopped, in order.
     pub left_behind: Vec<LeftBehind>,
+    /// Each try of an agent's round whose program said the session it ran in by its own id, in order.
+    pub said_sessions: Vec<SaidSession>,
     /// Each keep-warm ping of a line's session, in order.
     pub pinged: Vec<Pinged>,
     /// Each fork of a round's session asked a question, in order.
@@ -121,6 +123,7 @@ impl Work {
             .chain(self.ran.iter().map(|r| r.at))
             .chain(self.measured.iter().map(|m| m.at))
             .chain(self.left_behind.iter().map(|l| l.at))
+            .chain(self.said_sessions.iter().map(|s| s.at))
             .chain(self.pinged.iter().map(|p| p.at))
             .chain(self.forked.iter().map(|f| f.at))
             .chain(self.timed.iter().map(|t| t.at))

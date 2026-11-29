@@ -66,11 +66,13 @@ pub type Declarations = BTreeMap<String, Result<DeclarationText, String>>;
 /// its project's main (a time limit of its workflows that is no time among it), or lacks what its host needs
 /// ([`needs_of_its_host`]), or does not protect itself, a heavy command of it that names nothing or holds a `*`
 /// or a parenthesis ([`crate::permissions::heavy_faults`]), a variable it names for the agents' command line that the
-/// engine, the installation or the program owns ([`crate::cli::environment_faults`]), a fast workflow that is given less
+/// engine, the installation or any program the settings name, of those registered (`programs`), owns
+/// ([`crate::cli::environment_faults`]), a fast workflow that is given less
 /// time than the CI is given to start, a setting the flows' texts name that it lacks, no paths of its tests where a
 /// line changes only them, and a file it names that main does not hold ([`crate::system::project_files`]).
 pub fn declared(
     settings: &Settings,
+    programs: &program::Registry,
     beside: &flow::agents::Agents,
     flows: &[Compiled],
 ) -> (BTreeMap<String, Result<Declared, String>>, Vec<String>) {
@@ -110,6 +112,7 @@ pub fn declared(
             &declaration.environment,
             &settings.agents.env,
             &beside.refused.environment,
+            &settings.programs(programs),
         ));
         for flow in flows {
             let texts = crate::system::faults(settings, &beside, &declaration, flow);

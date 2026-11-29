@@ -38,6 +38,7 @@ impl Rounds for Keeping {
             reply.teller().ran_on(
                 self.attempt,
                 RanOn {
+                    program: "claude".to_string(),
                     level: "3".to_string(),
                     model: "claude-opus-5-5".to_string(),
                     effort: Some("high".to_string()),
@@ -179,6 +180,7 @@ async fn a_try_is_given_what_the_record_of_its_number_says_it_ran_on_or_else_wha
     // The first try was kept before tries were recorded, and its carrier read what it ran on from beside it; the
     // second is recorded.
     let before = RanOn {
+        program: "claude".to_string(),
         level: "2".to_string(),
         model: "claude-sonnet-5-5".to_string(),
         effort: None,

@@ -1344,6 +1344,8 @@ pub enum SessionWhy {
     /// The context of the line's session, as its last round ended, was past the limit the engine held it to, in
     /// tokens: of the records kept before no session is begun for its size.
     Limit { context: u64, limit: u64 },
+    /// The line's rounds run with another agents' program than this one, which the session was begun with.
+    Program { was: String },
     /// The line's rounds run on another model than this one, which the session was begun on.
     Model { was: String },
     /// What a new session of the line would begin with, its system prompt or its form of return, is not what its
@@ -1372,6 +1374,7 @@ impl SessionWhy {
                 context: *context,
                 limit: *limit,
             },
+            Why::Program { was } => SessionWhy::Program { was: was.clone() },
             Why::Model { was } => SessionWhy::Model { was: was.clone() },
             Why::Changed { context } => SessionWhy::Changed { context: *context },
             Why::Account { .. } => SessionWhy::Account,
@@ -4949,6 +4952,7 @@ pub(crate) mod tests {
             round: 1,
             attempt: 1,
             on: RanOn {
+                program: "claude".to_string(),
                 level: "2".to_string(),
                 model: "a-model".to_string(),
                 effort: None,
