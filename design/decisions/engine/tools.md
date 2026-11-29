@@ -121,7 +121,7 @@ A tool's result is kept whole in the work's records; when a round is given it cu
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
 
 ### decision what-a-failed-test-said-is-kept-whole-and-given-within-a-bound
-What a failed test said is kept whole in the records; a round is given of it at most the bytes the words of `run_tests` allow, its beginning and its end, with the lines and bytes left out said.
+What a failed test said is kept whole in the records; a round is given at most the bytes the `run_tests` words allow of it, in a tool result and in a block of test results, with what is left out said.
 - replaced: Giving what a failed test said whole, up to its result's bound, was on main; the owner changed it, because one test that printed its whole state took the room of the others, and a check of 3.5 million characters was too long for a round (data: `research/prompt-size-measured.md`).
 - rejected: an agent proposed cutting what a failed test said as the result is formed, so that the records keep only the cut; the owner rejected it, because the records keep what ran whole (principle the-past-as-it-ran), and a result is kept whole and cut when given.
 - rejected: an agent proposed the same cut with the whole of each cut test kept as a second record in a new table; the owner rejected it, because large content would be stored twice, and nothing needs the second copy.

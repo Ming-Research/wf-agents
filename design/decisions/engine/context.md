@@ -23,9 +23,6 @@ A datum given as the last and the latest is sent as what changed since the versi
 A version's content, and what changed in it, is given in at most the bytes `given.toml` allows: its beginning and its end, what was left out said, and where the whole is kept where it is.
 - replaced: Giving a version's content whole, however long, was on main; the owner changed it, because a check of 3.5 million characters could not be taken by a round, and the work stopped (data: `research/prompt-size-measured.md`).
 
-### decision a-block-of-test-results-is-given-with-what-each-test-said-cut
-A block whose file says `holds_test_results` is given with what each test said cut by the words of `run_tests`, in place of its text, each version by its place; the records keep every version whole.
-
 ### decision the-entries-a-block-names-are-given-whole
 A block marked `names_tree_entries` is given as each entry it names, whole within the bound, from the tree's latest version on the branch, by the tree's format; a line naming none is sent back.
 - replaced: Each line's session reading the tree for itself, given only its files changed since then, was on main; the owner changed it, because the lines read different parts of it, and a review did not know the decisions the engineer worked from (data: `research/tree-reading-measured.md`).
