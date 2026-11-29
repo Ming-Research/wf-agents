@@ -227,6 +227,39 @@ fn the_walk_says_whose_turn_a_waiting_work_waits_for_and_since_when_it_has_wante
     assert_eq!(h.decision(c), waits_for_the_turn("check", b, wanted));
 }
 
+// Of the works of a project due at a cell that takes the turn, the one that came to want it first has the turn though it
+// has begun no round, as it waits for a slot another project's work takes: the others wait for its turn and not for a
+// slot, which the walk says and the one reading of whose turn it is gives each. Fails where the others are told the turn
+// is free, or that they wait for a slot.
+#[test]
+fn a_work_waits_for_the_turn_of_the_work_first_to_want_it_that_has_begun_no_round_as_it_waits_for_a_slot() {
+    let mut h = H::with_slots(vec![turning()], 1);
+    let (_, c) = h.add_let_on(driver::NewItem {
+        project: "two".to_string(),
+        ..new_item("c", &[], "turning")
+    });
+    let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
+    let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
+    assert_eq!(
+        begun(&h.outside_of("two", "main", "Main is at 1.")),
+        [(c, "check".to_string(), 1)]
+    );
+    assert_eq!(begun(&h.outside("main", "Main is at 1.")), []);
+    let wanted = Time(h.clock);
+    assert_eq!(
+        h.decision(a),
+        Decision::Wait {
+            at: "check".into(),
+            on: vec![Waited::Slot]
+        }
+    );
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
+    // The slot comes free, and the first begins its check.
+    finishes(&mut h, c, "verdict");
+    assert_eq!(finishes(&mut h, c, "merged"), [(a, "check".to_string(), 1)]);
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
+}
+
 // A work its own pause holds, to which a person writes a note at a cell that takes the turn that has run, still waits
 // for the turn: a pause does not hold back a run for a note. The walk says whose turn it is and since when the work has
 // wanted it (the time its pause did not break), which the page reads, and the bar draws the wait for the turn there and
