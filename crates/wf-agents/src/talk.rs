@@ -402,10 +402,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 match after.summary.now {
                     Now::Cancelled { .. } => Ok(warned(format!("Work {work} is cancelled."), &warnings)),
                     Now::Merged { .. } => Err(format!("Work {work} is not cancelled: it has merged.")),
-                    now => Err(format!(
-                        "Work {work} is not cancelled: it {}",
-                        sentence(&self::now(&now, Fit::Excerpt(after.summary.number)))
-                    )),
+                    now => Err(not_cancelled(after.summary.number, &now)),
                 }
             }
             Asked::Wait { since, longest } => {
@@ -747,6 +744,15 @@ fn warned(said: String, warnings: &[String]) -> String {
 /// A work's number as the engine writes it in words, everywhere: `W5`.
 fn work_number(number: u64) -> String {
     store::WorkNumber(number).to_string()
+}
+
+/// What a cancel that left the work as it was says of what it does now, each free text of it as a line of `list` gives it.
+fn not_cancelled(work: u64, now: &Now) -> String {
+    format!(
+        "Work {} is not cancelled: it {}",
+        work_number(work),
+        sentence(&self::now(now, Fit::Excerpt(work)))
+    )
 }
 
 /// An item's number as the engine writes it in words, everywhere: `#5`.
@@ -6839,6 +6845,16 @@ mod tests {
         assert!(shown.contains("wf-agents show 1 --whole"), "{shown}");
         assert!(!shown.contains(&"lint".repeat(1_000)), "{shown}");
         assert!(show_as(&page, 0, Fit::Whole).contains(&"lint".repeat(1_000)));
+    }
+
+    // A cancel that left the work as it was says what it does, as a line of a list does: a long text of it is cut to its
+    // first line with where more is. Fails where the text enters the message whole.
+    #[test]
+    fn a_cancel_that_left_the_work_as_it_was_says_what_it_does_within_a_line() {
+        let said = not_cancelled(4, &Now::Fault { words: long_text() });
+        assert!(said.starts_with("Work W4 is not cancelled: it "), "{said}");
+        assert!(said.contains("(cut; more in `wf-agents show 4`)"), "{said}");
+        assert!(!said.contains(&"b".repeat(10)), "{said}");
     }
 
     // A work that waits for two things says both: a long text of the first is cut where it enters the clause, and the
