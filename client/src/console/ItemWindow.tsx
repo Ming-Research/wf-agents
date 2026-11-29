@@ -104,7 +104,6 @@ import {
   WRITE_WORDS,
   count,
   itemName,
-  newCount,
   stateOf,
   stateParts,
   waitedWords,
@@ -306,19 +305,6 @@ const writerOf = (x: Who | MessageCell, page: WorkPage | null): string =>
 
 /// Where a message of a work stands in the window, to jump to it.
 const messageId = (work: number, at: number) => `cw-message-${work}-${at}`;
-
-/// A button's words with the letter of its key underlined: the first that begins a word.
-function keyed(words: string, key: string): ReactNode {
-  const at = [...words].findIndex((c, i) => c.toLowerCase() === key && (i === 0 || words[i - 1] === ' '));
-  if (at < 0) return words;
-  return (
-    <>
-      {words.slice(0, at)}
-      <u>{words[at]}</u>
-      {words.slice(at + 1)}
-    </>
-  );
-}
 
 export type ItemPanelProps = {
   /// The item selected, as the interface gives it.
@@ -939,14 +925,6 @@ function ItemView({
               onChange={setTab}
             />
           </div>
-          {fresh ? (
-            <div className="cw-fresh">
-              <span>{newCount(news.length)}</span>
-              <button type="button" className="link" aria-keyshortcuts="r" onClick={markAsRead}>
-                {keyed('Mark as read', 'r')}
-              </button>
-            </div>
-          ) : null}
           {actRefused !== null && <p className="failed small">{actRefused}</p>}
           {tab === 'step' ? (
             read === null ? (
