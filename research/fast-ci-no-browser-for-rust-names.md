@@ -65,13 +65,17 @@ Against the criterion of section 1:
 - The step: median 2 s after, 5 s before, lower by 3 s (the criterion asked for at least 1 s). Met. The times of the
   three runs before (5, 5, 7 s) agree with run 46297849049 (7 s) and run 46298200083 (5 s) of main's copy, asked
   separately.
-- The job `test`: the medians are 26 s after (45, 12, 26) and 26 s before (50, 23, 26), so the median after is not lower
-  than before and the criterion, as written, is not met. The job's time is mostly the steps before this one (in
-  run 46298175008 the step starts 39 s after the job does, in run 46298183645 6 s after), which differ from run to run
-  with what the machine had built and with the other runs on it, so the medians of three runs compare different
-  builds. Within each pair, which met the same load, the job after took 5 s less, 11 s less and the same (0 s) than the
-  job before. This is said as it is: the criterion's clause on the job's median fails by its letter; the pairs' own
-  differences, which the comparison was made to read, are -5, -11 and 0 s.
+- The job `test`: the medians are 26 s after (45, 12, 26) and 26 s before (50, 23, 26), so the median after is not
+  lower than before and the criterion of section 1, as written, is not met. This is the result against that clause; no
+  condition was written afterwards to take its place, and this work claims no measured saving of the job's time. The job's
+  time is mostly the steps before this one (in run 46298175008 the step starts 39 s after the job does, in run
+  46298183645 6 s after), which differ from run to run with what the machine had built and with the other runs on it,
+  so the medians of three runs compare different builds. As an exploratory observation only, the job after minus the
+  job before in each pair is -5 s, -11 s and 0 s. The runs of pair 1 and pair 3 started their step 4 s and 1 s apart;
+  those of pair 2 did not run at the same time (the step started at 18:58:18 after and 18:59:29 before, 71 s apart, the
+  run before having waited for a runner), so the -11 s of pair 2 is not a comparison under one load and is not read as
+  one. The step's 2 s against 5 s of that pair is kept in the table, and counted in the median of the step with the
+  others.
 
 A run of the branch's copy that names a browser test beside a Rust test (run 46298448719: `every_script_of_the_workflows_parses`
 and `a segmented switch > looks pressable on hover only in the choices not taken`) took 6 s in the step, installed and
