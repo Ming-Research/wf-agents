@@ -43,6 +43,11 @@ Agents are told to write what the owner reads in `owner.language` where they are
 - replaced: The system prompt naming each field the owner reads, including his answers and questions, was on main; the owner changed it, because once those were blocks nothing asked for them in his language, and one sentence covers every block he reads.
 - rejected: an agent proposed that the engine check the language of what the owner reads and send back what is not written in it; the owner rejected it, because it does not matter if a small model does not keep to it.
 
+### decision protected-changes-say-what-agents-are-sent
+Agents are told to say, under the path of each protected file they change, why, which of its words an agent is sent and in which cells, and that none could go or be shorter.
+- replaced: The field asking only why the change is needed was on main; the owner changed it, because he could not judge from the agent's reason and an English diff whether the words sent to agents were worth it, and a toml holds words no agent is sent.
+- rejected: an agent proposed a stepwise review mechanism of the words; the owner rejected it, because it was too complex, and the changing agent can say it itself.
+
 ### decision a-group-is-dealt-with-by-its-name
 A return names a group of blocks the cell watches in `dealt_with` by the group's name; the name counts if any block of the group made the round run, and each block that did is consumed.
 - rejected: an agent proposed that the owner change the cell's file, or the flow, so that the cell watches no group; the owner rejected it, because the engine was to match the flow's definition, and a flow without groups would lose what groups are for.
