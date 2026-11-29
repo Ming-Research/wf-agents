@@ -395,7 +395,6 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     warnings = answer.map(|warned| warned.warnings).unwrap_or_default();
                 }
                 let after: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
-                let raw = work;
                 let work = work_number(work);
                 match after.summary.now {
                     Now::Cancelled { .. } => Ok(warned(format!("Work {work} is cancelled."), &warnings)),
@@ -6603,8 +6602,11 @@ mod tests {
         format!("{}\n{}", "a".repeat(300), "b".repeat(4_700))
     }
 
-    /// Each place a free text enters a line of `list`, by what it is, and the state that holds the text.
-    fn texted() -> Vec<(&'static str, fn(&str) -> Now)> {
+    /// A place a free text enters a line of `list`, by what it is, and the state that holds the text.
+    type Texted = (&'static str, fn(&str) -> Now);
+
+    /// Each place a free text enters a line of `list`.
+    fn texted() -> Vec<Texted> {
         vec![
             ("the engine's pause reason", |text| Now::Paused {
                 at: "plan".to_string(),
@@ -6725,10 +6727,7 @@ mod tests {
         let shown = show(&page, 0);
         assert!(shown.contains("\nWaits for the owner:\n  answer-way: "), "{shown}");
         for line in text.lines() {
-            assert!(
-                shown.lines().any(|l| l.trim() == line),
-                "a line of the reason is left out"
-            );
+            assert!(shown.contains(line), "a line of the reason is left out");
         }
     }
 

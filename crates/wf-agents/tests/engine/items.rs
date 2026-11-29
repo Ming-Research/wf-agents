@@ -23,7 +23,8 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     );
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: paused at plan\n"
+        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, \
+         W1 on trial: not started, paused at plan\n"
     );
     assert_eq!(engine.says(&["resume", "1"]), "Work W1 goes on.\n");
     // Let on once, it is let on no more: the command says so and does not say that the work goes on.
@@ -232,8 +233,8 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert!(shown.contains("\nFollowed: yes, and nothing is new.\n"), "{shown}");
     assert_eq!(
         plain(&engine.says(&["list", "--followed"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial, followed: \
-         paused at plan\n"
+        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, \
+         W1 on trial, followed: not started, paused at plan\n"
     );
     // A clear up to a place the work has not reached is refused, and nothing is cleared.
     let refused = engine.refuses(&["clear", "1", "--upto", "99999"]);

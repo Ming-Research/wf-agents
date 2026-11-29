@@ -35,8 +35,8 @@ fn everything_is_paused_and_let_on_again_from_the_command_line() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{paused}; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: held back at plan by the \
-             pause of everything\n"
+            "{paused}; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, \
+             W1 on trial: not started, held back at plan by the pause of everything\n"
         )
     );
     assert!(engine.says(&["resume", "--all"]).starts_with("Works go on; "));
