@@ -10,7 +10,9 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { ItemTitlesProvider } from '../itemNumbers';
 import { Fold } from '../parts';
+import { changedSince, Markdown } from './markdown';
 
 /// `#rrggbb` as the browser gives a colour, `rgb(r, g, b)`.
 const rgb = (hex: string) => {
@@ -70,6 +72,66 @@ describe("a section of the item's window", () => {
       expect(onConsole.look.line).not.toBe('none');
       expect(onConsole.look.countWeight).not.toBe(onConsole.look.fontWeight);
       expect(onConsole.held).toBe(false);
+    });
+  }
+});
+
+// Reference: #589, a section new to the owner lights only the blocks that changed (decision
+// what-is-new-stands-on-a-ground-of-its-own). Fails where the section's body keeps the ground, where a changed block is
+// not on it or an unchanged one is, or where the words of a lit block stand in another place than those of an unlit one.
+describe('a new section that lights only what changed, in light and in dark', () => {
+  afterEach(() => document.documentElement.removeAttribute('data-theme'));
+
+  const BEFORE = 'Stays.\n\nChanges.\n\n- one\n- two';
+  const NOW = 'Stays.\n\nChanged.\n\n- one\n- two, changed';
+
+  /// The section drawn as the window draws a new one, `edits` saying whether only what changed is lit; its parts.
+  function drawnNew(edits: boolean) {
+    const host = document.createElement('div');
+    host.className = 'console';
+    document.body.append(host);
+    const root = createRoot(host);
+    const lit = edits ? (changedSince(BEFORE, NOW) ?? undefined) : undefined;
+    flushSync(() =>
+      root.render(
+        <ItemTitlesProvider items={null}>
+          <Fold title="Plan" isNew edits={edits}>
+            <Markdown text={NOW} lit={lit} />
+          </Fold>
+        </ItemTitlesProvider>,
+      ),
+    );
+    const body = host.querySelector('.cw-fold-body') as HTMLElement;
+    const box = (e: Element) => {
+      const rect = e.getBoundingClientRect();
+      const style = getComputedStyle(e);
+      return { ground: style.backgroundColor, left: rect.left, words: rect.left + Number.parseFloat(style.paddingLeft) };
+    };
+    const found = {
+      body: box(body),
+      paragraphs: [...host.querySelectorAll('.cw-md > p')].map(box),
+      items: [...host.querySelectorAll('.cw-md li')].map(box),
+    };
+    root.unmount();
+    host.remove();
+    return found;
+  }
+
+  for (const theme of ['light', 'dark']) {
+    it(`puts the ground under the changed blocks alone, as wide as the section, in ${theme}`, () => {
+      document.documentElement.setAttribute('data-theme', theme);
+      const whole = drawnNew(false);
+      const lit = drawnNew(true);
+      const ground = whole.body.ground;
+      const none = 'rgba(0, 0, 0, 0)';
+      expect(ground).not.toBe(none);
+      // The body no longer holds the ground; the changed blocks do, and the unchanged ones stand on the window's own.
+      expect(lit.body.ground).toBe(none);
+      expect(lit.paragraphs.map((p) => p.ground)).toEqual([none, ground]);
+      expect(lit.items.map((i) => i.ground)).toEqual([none, ground]);
+      // A lit paragraph is as wide as the section's body, and its words stand where an unlit one's do.
+      expect(lit.paragraphs[1].left).toBeCloseTo(lit.body.left, 1);
+      expect(lit.paragraphs[1].words).toBeCloseTo(lit.paragraphs[0].words, 1);
     });
   }
 });
