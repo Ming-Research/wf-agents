@@ -121,3 +121,18 @@ branch holds; the fast workflow run 46233198129), with the real schema (72 table
 
 The parser also read four lines of the check of `observations` as columns, and the schema's opening paragraph never
 reached an agent; both are mended, and the description of every table now holds only the columns SQLite keeps.
+
+What the table adds to a query, measured on 2026-11-28 by the test
+`what_the_table_of_descriptions_adds_to_a_query_is_measured` on the commit `8828fd81f1d454314ff23dc31f6656a29cd54a2f`
+(made off `93ccc99b569b03ced3adb71aebc5cab34c784482`, which no branch holds; the fast workflow run 46233739029, the `ci`
+build profile, which is not optimised, so the engine's own build is faster). Each is the median of 400 runs, in
+microseconds, with the real schema and the real `flow/agents/tools/query.toml`:
+
+- opening the store's file read-only and turning `query_only` on, as a query did before: 9;
+- the same with the temporary table made and left empty: 306;
+- the same with the 71 rows (28,948 bytes) in it: 348;
+- a whole query, `SELECT count(*) FROM items`, on an empty store: 373.
+
+So a query takes about 0.34 ms more than before, nearly all of it making the temporary table, and 0.04 ms is filling it.
+A query is bounded at five seconds and an agent's round takes seconds, so this is not a cost that changes how long a
+round takes; it is not spent by a session that does not query.
