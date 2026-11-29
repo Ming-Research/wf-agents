@@ -762,6 +762,17 @@ impl History {
         false
     }
 
+    /// Carries the rounds of the engine's own cells that the work gives, until the round next is an agent's or there is
+    /// none.
+    fn carry_acts(&mut self, reached: &mut Reached) {
+        while let Some(round) = self.sim.round() {
+            if self.sim.cell(&round).line.is_some() {
+                return;
+            }
+            self.carry(&round, reached);
+        }
+    }
+
     /// Carries the round of this cell that comes next.
     fn carry_next(&mut self, reached: &mut Reached, cell: &str) -> Result<(), String> {
         self.until(reached, cell)?;
@@ -1984,11 +1995,12 @@ fn the_check_failing_twice(reached: &mut Reached, mut history: History) -> Resul
     history
         .says
         .insert("M1".to_string(), vec![Say::with(&["checked"], &["check"])]);
-    // The owner's words come before the new head: the look at whether the work merges, an act of the engine's that the
-    // new head runs, would otherwise be under way when the owner turns to the implementation before it, and the act's
-    // round, which cannot be told to hand in what it has, is stopped.
-    history.say_to("I1");
     history.put("head");
+    // The engine's own cells that the new head runs are carried before the owner speaks: a round of an act that is
+    // under way when the owner turns to the implementation before it cannot be told to hand in what it has, so it is
+    // stopped, and what stops it is for the carrier to end.
+    history.carry_acts(reached);
+    history.say_to("I1");
     history.says.insert("I1".to_string(), answered());
     history.carry_next(reached, "I1")
 }
