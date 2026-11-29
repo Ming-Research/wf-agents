@@ -344,7 +344,7 @@
   font-size: var(--size-small);
 }
 
-/* A block of a text that changed since the owner last cleared it, in a section new to them: on the ground of what is
+/* A block of a text that changed since what the engine counts as read, in a section new to the owner: on the ground of what is
    new, as wide as the section (`.cw-fold-edits`), where the rest of the text stands on the window's own ground. A list
    item and a row of a table keep the ground inside their own box. */
 .cw-md .cw-md-edit {

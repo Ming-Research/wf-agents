@@ -52,7 +52,7 @@ fn a_follow_a_clear_and_an_unfollow_are_the_same_after_the_driver_opens_again() 
         followed.regions,
         [Region::Section {
             block: BlockId::from("opinions"),
-            cleared: None
+            read: None
         }]
     );
     h.reopen();

@@ -952,10 +952,10 @@ export function stateItems(start = Date.now()): {
   const [, , plan] = MOCK_SECTIONS;
   over('跟进的条目', [
     follow(s('代理这一轮在跑'), [
-      { kind: 'section', block: plan, cleared: FOLLOWED_CLEARED },
+      { kind: 'section', block: plan, read: FOLLOWED_READ },
       { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at },
     ]),
-    follow(s('合并了'), [{ kind: 'section', block: plan, cleared: null }]),
+    follow(s('合并了'), [{ kind: 'section', block: plan, read: null }]),
     follow(s('取消了')),
     answered,
     waiting,
@@ -969,9 +969,9 @@ export function stateItems(start = Date.now()): {
 /// clears them all.
 const FOLLOWED_SEEN = 20;
 
-/// The place of the version of the made-up plan the owner of a made-up work cleared: the plan of the work under way is
+/// The place of the version of the made-up plan that a made-up work counts as read: the plan of the work under way is
 /// new with an earlier version to be compared with, and the plan of the work merged has none, so that it is lit whole.
-const FOLLOWED_CLEARED = 12;
+const FOLLOWED_READ = 12;
 
 /// The made-up items, each some item depends on given its main dependent, which the engine's store keeps of real
 /// items: here the first by number of the items that depend on it.

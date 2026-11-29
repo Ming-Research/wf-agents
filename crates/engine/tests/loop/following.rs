@@ -54,7 +54,6 @@ fn an_item_added_followed_has_no_baseline_so_that_all_its_text_is_new() {
     assert_eq!(follow.cause, FollowCause::Added);
     assert_eq!(follow.baseline, None);
     assert_eq!(w.work.records.baseline(), None, "nothing is read");
-    assert_eq!(w.work.records.cleared(), None, "nothing is cleared");
 }
 
 #[test]
@@ -85,8 +84,6 @@ fn an_unfollow_is_kept_once_and_what_is_not_followed_is_not_unfollowed() {
     });
     let latest = w.work.records.follow().expect("a follow stands");
     assert_eq!(latest.baseline, Some(latest.at));
-    // The follow's baseline bounds what is new, and is no clear.
-    assert_eq!(w.work.records.cleared(), None, "a follow cleared something");
 }
 
 #[test]
@@ -106,7 +103,6 @@ fn a_clear_is_kept_by_the_place_it_clears_up_to_and_a_clear_of_what_is_cleared_a
         "the clear is an entry of its own, after what it cleared"
     );
     assert_eq!(w.work.records.baseline(), Some(wrote));
-    assert_eq!(w.work.records.cleared(), Some(wrote));
     let place = w.work.records.next_place();
     for upto in [wrote, Seq(wrote.0 - 1)] {
         w.on(Event::Cleared { upto });
@@ -118,7 +114,6 @@ fn a_clear_is_kept_by_the_place_it_clears_up_to_and_a_clear_of_what_is_cleared_a
     w.on(Event::Cleared { upto: written });
     assert_eq!(w.work.records.clears.len(), 2);
     assert_eq!(w.work.records.baseline(), Some(written));
-    assert_eq!(w.work.records.cleared(), Some(written));
 }
 
 #[test]

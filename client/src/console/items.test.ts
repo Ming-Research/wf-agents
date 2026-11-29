@@ -515,7 +515,7 @@ describe('what the owner follows, in the tree', () => {
   });
 
   it('draws at once what the owner asked of following an item, nothing new in one let go, and leaves alone what the engine already says', () => {
-    const news: Region[] = [{ kind: 'section', block: 'plan', cleared: null }];
+    const news: Region[] = [{ kind: 'section', block: 'plan', read: null }];
     const read: Items = { items: [followed(item(1, 'open'), news), item(2, 'open')] };
     const asked = withFollows(
       read,
@@ -703,7 +703,7 @@ describe('what is new to the owner in an item', () => {
     work: {
       ...work(number, NOW.open),
       followed: true,
-      news: Array.from({ length: areas }, (_, at): Region => ({ kind: 'section', block: `section_${at}`, cleared: null })),
+      news: Array.from({ length: areas }, (_, at): Region => ({ kind: 'section', block: `section_${at}`, read: null })),
     },
   });
   const items = [unread(1, 0), unread(2, 1), unread(3, 2), unread(4, 3), item(5, 'open')];

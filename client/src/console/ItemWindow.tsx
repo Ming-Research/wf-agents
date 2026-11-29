@@ -1351,7 +1351,7 @@ function Section({
   title?: string;
   /// Whether the engine says it is new to the owner: its fold then stands as new (`Fold`).
   isNew?: boolean;
-  /// The text of the version of it the owner last cleared, where the engine says there is one: a new section is then lit
+  /// The text of the version of it the engine counts as read, where it says there is one: a new section is then lit
   /// only where its text differs from it (`changedSince`), and whole where it does not differ in every part.
   before?: string;
   /// Whether its fold is drawn folded at first, and what is told of each press of its head (`Fold`).

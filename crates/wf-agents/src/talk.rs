@@ -5064,7 +5064,7 @@ mod tests {
             },
             Region::Section {
                 block: "plan".to_string(),
-                cleared: None,
+                read: None,
             },
         ];
         let other = item(3, false, &[], &[]);
@@ -5121,7 +5121,7 @@ mod tests {
         page.summary.news = (0..NEWS_SHOWN + 7)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
-                cleared: None,
+                read: None,
             })
             .collect();
         let long = show(&page, 0);
@@ -5132,7 +5132,7 @@ mod tests {
         page.summary.news = (0..NEWS_SHOWN * 100)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
-                cleared: None,
+                read: None,
             })
             .collect();
         assert_eq!(show(&page, 0).lines().count(), long.lines().count());

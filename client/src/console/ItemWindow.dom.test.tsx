@@ -1208,7 +1208,7 @@ describe('what is new to the owner, in the window', () => {
   });
   /// The latest place the made-up work has, which the page clears up to.
   const SEEN = 41;
-  /// The solution as the owner last cleared it, and as it stands now: a paragraph, a list item, a table row and a block
+  /// The solution as the engine counts it read, and as it stands now: a paragraph, a list item, a table row and a block
   /// of code changed, a list item added; a paragraph at each end and the first row of the table unchanged.
   const BEFORE =
     'Intro stays.\n\nThe old way.\n\n1. one\n2. two\n\n| a | b |\n| - | - |\n| x | 1 |\n| y | 2 |\n\n```text\ncode\n```\n\nEnd stays.';
@@ -1231,7 +1231,7 @@ describe('what is new to the owner, in the window', () => {
   const VERSIONS = [said(5, 1, { kind: 'owner' }), said(9, 2, run), said(12, 3, run), said(15, 4, run)];
   /// The areas the engine says are new: the card's solution, and the last two replies.
   const NEWS: Region[] = [
-    { kind: 'section', block: 'solution', cleared: null },
+    { kind: 'section', block: 'solution', read: null },
     { kind: 'reply', block: 'research_words', at: 12 },
     { kind: 'reply', block: 'research_words', at: 15 },
   ];
@@ -1325,17 +1325,17 @@ describe('what is new to the owner, in the window', () => {
     ]);
   });
 
-  // Reference: #589 as the owner settled it: a new section holds on the ground only the blocks that changed since the
-  // owner last cleared it. Fails where the whole section stands on the ground, where an unchanged block does, where a
+  // Reference: #589 as the owner settled it: a new section holds on the ground only the blocks that changed since what the
+  // engine counts as read. Fails where the whole section stands on the ground, where an unchanged block does, where a
   // changed one is left out, or where a lit block counts as an area of its own.
-  it('lights only the blocks of a new section that changed since the owner cleared it, and counts the section once', async () => {
+  it('lights only the blocks of a new section that changed since what the engine counts as read, and counts the section once', async () => {
     const by = { kind: 'run', run: 1, cell: 'research' } as const;
     const solution = [
       said(7, 1, by, { reply: false }),
       said(10, 2, by, { reply: false }),
       said(30, 3, by, { reply: false }),
     ];
-    const news: Region[] = [{ kind: 'section', block: 'solution', cleared: 10 }];
+    const news: Region[] = [{ kind: 'section', block: 'solution', read: 10 }];
     const { el } = await panel([], news, [], true, [], solution);
     const fold = el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
     expect([fold.classList.contains('cw-fold-edits'), fold.hasAttribute('data-new')]).toEqual([true, true]);
@@ -1356,7 +1356,7 @@ describe('what is new to the owner, in the window', () => {
     // The section the owner has no earlier version of stands whole on the ground, with no block lit by itself. The first
     // version of the solution has the paragraphs at each end of the latest, so that a section compared with the first
     // version, in place of standing whole, would have some blocks lit and not all.
-    const whole = await panel([], [{ kind: 'section', block: 'solution', cleared: null }], [], true, [], solution);
+    const whole = await panel([], [{ kind: 'section', block: 'solution', read: null }], [], true, [], solution);
     const wholeFold = whole.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
     expect(wholeFold.classList.contains('cw-fold-edits')).toBe(false);
     expect(wholeFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
@@ -1760,7 +1760,7 @@ describe('what the window folds as it opens an item', () => {
 
   it('folds each section that holds nothing new where something is new and nothing waits on the owner, and keeps open what the owner opens from tab to tab', async () => {
     const el = opened(2, [
-      { kind: 'section', block: 'solution', cleared: null },
+      { kind: 'section', block: 'solution', read: null },
       { kind: 'reply', block: 'implement_words', at: 9 },
     ]);
     await act(async () => undefined);

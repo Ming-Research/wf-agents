@@ -232,13 +232,9 @@ impl Records {
     /// that stands begins (its baseline). None where nothing is read: what a follow began with no baseline and no clear
     /// since leave new is everything.
     pub fn baseline(&self) -> Option<Seq> {
+        let cleared = self.clears.iter().map(|c| c.upto).max();
         let followed = self.follow().and_then(|f| f.baseline);
-        self.cleared().max(followed)
-    }
-
-    /// The place the owner last cleared what is new up to: the latest clear's `upto`. None where they never cleared.
-    pub fn cleared(&self) -> Option<Seq> {
-        self.clears.iter().map(|c| c.upto).max()
+        cleared.max(followed)
     }
 
     /// Whether the entry at this place is new to the owner: it stands after what they have read.

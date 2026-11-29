@@ -14,8 +14,8 @@
 //! are not: they are the owner's own. A message of the talk stands at a place in the order of what happened to the work
 //! as every other entry does (crate `work`, module `talk`), so that the one place the owner clears up to covers it.
 //!
-//! A new section also says the version of its block the owner last cleared (decision
-//! a-new-section-says-the-version-the-owner-last-cleared), so that the page can show only what changed in it since.
+//! A new section also says the version of its block at the place the engine counts as read (decision
+//! a-new-section-says-the-version-the-owner-has-read), so that the page can show only what changed in it since.
 
 use decide::{BlockId, Records, Seq};
 use work::Work;
@@ -25,12 +25,11 @@ use crate::Kept;
 /// One area of what is new in an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Region {
-    /// A section of the item's card: a block that has a new version. `cleared` is the place of the entry that wrote the
-    /// version of the block the owner last cleared, the latest with something in it at or before the place they cleared
-    /// up to: what the section is compared with to find what changed in it. None where the owner never cleared the item
-    /// or the block had nothing then, and the whole section is new. The follow's baseline is no clear, though it
-    /// bounds what is new.
-    Section { block: BlockId, cleared: Option<Seq> },
+    /// A section of the item's card: a block that has a new version. `read` is the place of the entry that wrote the
+    /// version of the block the engine counts as read, the latest with something in it at or before the baseline: what
+    /// the section is compared with to find what changed in it. None where nothing is read (an item added followed and
+    /// not cleared) or the block had nothing then, and the whole section is new.
+    Section { block: BlockId, read: Option<Seq> },
     /// A cell's reply to the owner, by its words block and the place of the entry that wrote it.
     Reply { block: BlockId, version: Seq },
     /// A message the architect said in the item's talk, by its number in the talk.
@@ -140,9 +139,9 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
         let new = (all.iter()).any(|version| !version.empty && after(version.at) && version.by != By::Outside);
         let region = Region::Section {
             block: block.clone(),
-            cleared: records.cleared().and_then(|upto| {
+            read: records.baseline().and_then(|baseline| {
                 (all.iter())
-                    .filter(|version| !version.empty && version.at <= upto)
+                    .filter(|version| !version.empty && version.at <= baseline)
                     .map(|version| version.at)
                     .max()
             }),
@@ -374,11 +373,11 @@ mod tests {
             [
                 Region::Section {
                     block: block("background"),
-                    cleared: None,
+                    read: None,
                 },
                 Region::Section {
                     block: block("plan_owner"),
-                    cleared: None,
+                    read: None,
                 },
             ],
             "the background a person wrote and what a run wrote"
@@ -424,29 +423,41 @@ mod tests {
         assert!(news_of(&empty).regions.is_empty());
     }
 
-    /// The version each new section of the news says the owner last cleared, by the section's block.
-    fn cleared_versions(news: &News) -> Vec<(&str, Option<u64>)> {
+    /// The version each new section of the news says is read, by the section's block.
+    fn read_versions(news: &News) -> Vec<(&str, Option<u64>)> {
         (news.regions.iter())
             .filter_map(|region| match region {
-                Region::Section { block, cleared } => Some((block.as_str(), cleared.map(|at| at.0))),
+                Region::Section { block, read } => Some((block.as_str(), read.map(|at| at.0))),
                 _ => None,
             })
             .collect()
     }
 
-    // Reference: #589 as the owner settled it: a new section is compared with the version the owner last cleared, and
-    // whole where they never cleared the item. The follow's baseline bounds what is new but is no clear.
+    // Reference: #589 as the owner settled it (`compare-with`, option 1): a new section is compared with its version at
+    // the place the engine counts as read, the later of the latest clear and the follow's baseline, and whole where
+    // nothing is read or the block had nothing then.
     #[test]
-    fn a_section_says_no_version_cleared_where_the_owner_never_cleared_the_item() {
+    fn a_section_says_no_version_read_where_the_item_is_added_followed_and_nothing_is_cleared() {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Added, None);
         run(&mut work, "plan_owner", 3, false);
-        assert_eq!(cleared_versions(&news_of(&work)), [("plan_owner", None)]);
-        // A follow asked for later begins from its own place, which reads what stands before it, and still clears nothing.
+        assert_eq!(read_versions(&news_of(&work)), [("plan_owner", None)]);
+    }
+
+    #[test]
+    fn a_section_says_the_version_at_a_follows_baseline_and_none_where_it_was_born_after_it() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 3, false);
+        // A follow asked for later begins from its own place, which reads what stands before it.
         follow(&mut work, 4, false, FollowCause::Asked { why: None }, None);
         follow(&mut work, 5, true, FollowCause::Asked { why: None }, Some(5));
         run(&mut work, "plan_owner", 6, false);
-        assert_eq!(cleared_versions(&news_of(&work)), [("plan_owner", None)]);
+        run(&mut work, "background", 7, false);
+        assert_eq!(
+            read_versions(&news_of(&work)),
+            [("background", None), ("plan_owner", Some(3))]
+        );
     }
 
     #[test]
@@ -464,7 +475,7 @@ mod tests {
         run(&mut work, "plan_owner", 8, false);
         run(&mut work, "background", 9, false);
         assert_eq!(
-            cleared_versions(&news_of(&work)),
+            read_versions(&news_of(&work)),
             [("background", Some(4)), ("plan_owner", Some(3))]
         );
         // A section the block had nothing in before the clear is new whole.
@@ -472,32 +483,32 @@ mod tests {
         follow(&mut late, 1, true, FollowCause::Added, None);
         clear(&mut late, 2, 1);
         run(&mut late, "plan_owner", 3, false);
-        assert_eq!(cleared_versions(&news_of(&late)), [("plan_owner", None)]);
+        assert_eq!(read_versions(&news_of(&late)), [("plan_owner", None)]);
     }
 
     #[test]
-    fn a_section_says_the_version_at_the_clear_and_not_the_one_at_a_later_follows_baseline() {
+    fn a_section_says_the_version_at_a_follows_baseline_later_than_the_clear_and_not_the_one_at_the_clear() {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Added, None);
         run(&mut work, "plan_owner", 2, false);
         clear(&mut work, 3, 2);
         run(&mut work, "plan_owner", 4, false);
         // The item is let go and followed again from a place after the version the owner did not clear: what stands
-        // before the follow is read, but the owner cleared the version at 2 and no other.
+        // before the follow is read, so the version at the follow's baseline is the one read, not the one at the clear.
         follow(&mut work, 5, false, FollowCause::Asked { why: None }, None);
         follow(&mut work, 6, true, FollowCause::Asked { why: None }, Some(6));
         run(&mut work, "plan_owner", 7, false);
-        assert_eq!(cleared_versions(&news_of(&work)), [("plan_owner", Some(2))]);
+        assert_eq!(read_versions(&news_of(&work)), [("plan_owner", Some(4))]);
     }
 
     #[test]
-    fn a_version_the_outside_wrote_can_be_the_one_the_owner_cleared() {
+    fn a_version_the_outside_wrote_can_be_the_one_read() {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Added, None);
         spoken(&mut work, "plan_owner", 2, false);
         clear(&mut work, 3, 2);
         run(&mut work, "plan_owner", 4, false);
-        assert_eq!(cleared_versions(&news_of(&work)), [("plan_owner", Some(2))]);
+        assert_eq!(read_versions(&news_of(&work)), [("plan_owner", Some(2))]);
     }
 
     #[test]
@@ -578,7 +589,7 @@ mod tests {
             [
                 Region::Section {
                     block: block("plan_owner"),
-                    cleared: None,
+                    read: None,
                 },
                 Region::Reply {
                     block: block("r1_words"),
@@ -645,7 +656,7 @@ mod tests {
             [
                 Region::Section {
                     block: block("plan_owner"),
-                    cleared: None,
+                    read: None,
                 },
                 Region::Reply {
                     block: block("r1_words"),
@@ -787,7 +798,7 @@ mod tests {
             [
                 Region::Section {
                     block: block("text"),
-                    cleared: None
+                    read: None
                 },
                 Region::Reply {
                     block: block("write_words"),

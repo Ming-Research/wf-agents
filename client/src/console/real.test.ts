@@ -121,7 +121,7 @@ describe("the item's body, read from the data the flow's card names", () => {
   });
 });
 
-describe("the item's body, with what the owner cleared of each section that is new", () => {
+describe("the item's body, with what is read of each section that is new", () => {
   // The blocks are named so that no other test of the file reads a version of them: the page keeps the text of each
   // version read by work, block and number (`readBody`), and a test that read a name before would give its text here.
   const by = { kind: 'run', run: 1, cell: 'research' } as const;
@@ -167,17 +167,17 @@ describe("the item's body, with what the owner cleared of each section that is n
     };
   };
 
-  it("gives a section that is new the text of the version the engine says the owner cleared, and no other section", async () => {
-    // The owner cleared the item up to the version at 6, the second of `approach`, and the third came after.
-    const body = await readBody(pageWith([{ kind: 'section', block: 'approach', cleared: 6 }]), load);
+  it("gives a section that is new the text of the version the engine says is read, and no other section", async () => {
+    // The version at 6, the second of `approach`, is the one read, and the third came after.
+    const body = await readBody(pageWith([{ kind: 'section', block: 'approach', read: 6 }]), load);
     expect(body.sections).toEqual([
       { title: 'approach', parts: [{ kind: 'text', text: 'By tool.' }], before: 'By hand, then by tool.' },
       { title: 'reason', parts: [{ kind: 'text', text: 'Because it was asked.' }] },
     ]);
   });
 
-  it('gives none where the section is new whole, is not new, or where the engine says nothing of what was cleared', async () => {
-    for (const news of [[{ kind: 'section', block: 'approach', cleared: null } as const], [], undefined]) {
+  it('gives none where the section is new whole, is not new, or where the engine says nothing of what is read', async () => {
+    for (const news of [[{ kind: 'section', block: 'approach', read: null } as const], [], undefined]) {
       const page = pageWith(news ?? []);
       if (news === undefined) delete page.summary.news;
       const body = await readBody(page, load);
@@ -185,8 +185,8 @@ describe("the item's body, with what the owner cleared of each section that is n
     }
   });
 
-  it('refuses a version the engine says the owner cleared that the work does not have', async () => {
-    await expect(readBody(pageWith([{ kind: 'section', block: 'approach', cleared: 7 }]), load)).rejects.toThrow(
+  it('refuses a version the engine says is read that the work does not have', async () => {
+    await expect(readBody(pageWith([{ kind: 'section', block: 'approach', read: 7 }]), load)).rejects.toThrow(
       'approach has no version at place 7',
     );
   });

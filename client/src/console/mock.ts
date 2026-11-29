@@ -24,7 +24,7 @@ export const MOCK_SECTIONS = ['Background', 'Problem', 'Plan'] as const;
 /// new: its block and the place of the entry that wrote it.
 export const MOCK_REPLY = { block: 'builder_words', version: 2, at: 7 } as const;
 
-/// The plan of a made-up item the owner follows, which the owner cleared an earlier version of, and that earlier version:
+/// The plan of a made-up item the owner follows, which the engine counts an earlier version of as read, and that earlier version:
 /// the new one changes a paragraph, a list item, a table row and a block of code, adds a list item and a table row, and
 /// leaves out a paragraph, so that the window lights some of its blocks and not others.
 export const PLAN_NOW = `The work reads the follow's records for each item and counts what is new in it.
@@ -48,7 +48,7 @@ areas = sections + replies + messages
 
 Nothing else in the item is counted.`;
 
-/// The version of that plan the owner cleared.
+/// The version of that plan that is read.
 export const PLAN_BEFORE = `The work reads the follow's records for each item.
 
 The plan has three steps.
@@ -473,14 +473,14 @@ export function bodyMock(item: Item): Body {
     ...rich,
   };
   const [background, problem, plan] = MOCK_SECTIONS;
-  // The plan of a work whose Plan the engine says is new with a version the owner cleared is the made-up plan, with that
+  // The plan of a work whose Plan the engine says is new with a version read is the made-up plan, with that
   // version, so that the window lights what changed in it.
-  const cleared = (item.work.news ?? []).some((r) => r.kind === 'section' && r.block === plan && r.cleared !== null);
+  const read = (item.work.news ?? []).some((r) => r.kind === 'section' && r.block === plan && r.read !== null);
   return {
     sections: [
       { title: background, parts: made.background },
       { title: problem, parts: made.problem },
-      cleared
+      read
         ? { title: plan, parts: [{ kind: 'text', text: PLAN_NOW }], before: PLAN_BEFORE }
         : { title: plan, parts: made.plan },
     ],

@@ -291,10 +291,10 @@ export type Fresh = 'none' | 'new' | 'changed';
 
 /// One area of what is new to the owner in an item.
 export type Region =
-  /// A section of the item's card, by its block, that has a new version. `cleared` is the place of the entry that wrote
-  /// the version of the block the owner last cleared, which the section is compared with; none where they never
-  /// cleared the item or the block had nothing then.
-  | { kind: 'section'; block: string; cleared: number | null }
+  /// A section of the item's card, by its block, that has a new version. `read` is the place of the entry that wrote
+  /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
+  /// read or the block had nothing then.
+  | { kind: 'section'; block: string; read: number | null }
   /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
   | { kind: 'reply'; block: string; at: number }
   /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.

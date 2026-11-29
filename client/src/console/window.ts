@@ -59,7 +59,7 @@ export type Message = {
 export type ReadVersion = { block: string; version: number };
 
 /// A section of the body: a datum the flow's card names, by its name, with the passages of its current version, and,
-/// where the engine says the owner cleared an earlier version of it, that version's text (`before`), which what is new
+/// where the engine says a version of it is read, that version's text (`before`), which what is new
 /// in it is found against.
 export type BodySection = { title: string; parts: Part[]; before?: string };
 
