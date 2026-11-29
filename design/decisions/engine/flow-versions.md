@@ -30,10 +30,10 @@ A work kept before versions were is on no version where it had ended as the flow
 - rejected: an agent proposed rebuilding each such work's version from the repository's history, with the compiler reading the old formats again; the owner rejected it, because the versions would be guesses, the compiler would keep old readings for good, and finding them needs one flow's cell names.
 
 ### decision a-work-keeps-what-its-time-went-to
-The engine keeps what a work's time went to, and when it held its project's turn, as the work ends and again at each start while its version is installed; an ended work's bar is drawn from the first.
+As a work ends, the engine keeps what its time went to as its version reads it, and when it held its project's turn; an ended work's bar is drawn from the first, the others' bars read the second.
 - rejected: an agent proposed drawing the bar of a work that ended from its records alone, a pause as a pause and every other wait as not known; the owner rejected it, because no ended work would show what waited on the owner or on items, and reading those again would need a second definition.
 - replaced: Reading what a work's time went to anew from its whole flow at each look was on main; the owner changed it, because a version no longer installed is compiled no more, so what its time went to could not be read again.
-- replaced: Keeping what a work's time went to only as it ends, so that the bars of works already ended stayed as an earlier reading drew them, was on main; the owner changed it, because those bars drew some waits wrongly, and the version that reads them is still installed.
+- rejected: an agent proposed reading again at each engine start the time of each work ended on the installed version, keeping it once more where it differs; the owner rejected it, because each start would take longer by a reading of each (data: `research/flow-versions/start-pass-cost.md`).
 
 ### decision a-live-bar-asks-at-its-cells-middles
 The bar of a work going on asks what the work waited for only at the middle of each cell less than half of which ran, by the one decision its kept stretches are made by.
@@ -44,7 +44,7 @@ Where the walk, asked in a room with every slot free, would begin a round of an 
 - replaced: Every stretch no round ran in and no cause held, a wait for a slot among them, kept as anything else was on main; the owner changed it, because the System view could not say how much of the works' time went to waiting for a slot.
 
 ### decision the-bar-begins-when-the-work-is-first-let-on
-A work's time bar begins when the owner first lets the work on, or at its first round where that came first, and the time the work stood paused before is not drawn.
+A work's time bar begins when the owner first lets the work on, or at its first round where that came first, the time paused before not drawn; a bar kept earlier stays as it was kept.
 - replaced: A bar that began at the work's first round, so that what the work waited for before it was never drawn, was on main; the owner changed it, because a wait for a slot before the first round could not be seen.
 - rejected: an agent proposed drawing the bar from when the item was added, the time before the work was let on as a pause; the owner rejected it, because an item can stand paused for days before it is let on, and the pause would fill the bar and squeeze the work's real run into a small stretch.
 

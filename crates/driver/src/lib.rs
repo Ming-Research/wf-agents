@@ -949,7 +949,6 @@ impl Driver {
             );
             driver.works.insert(held.head.number, held);
         }
-        driver.keep_times_again(now)?;
         driver.keep_times(now)?;
         // A work going on would begin its rounds again unseen: everything is paused, and kept so, before anything is
         // looked at, so that a stop before the looks leaves it paused all the same. Where everything is paused, by the
@@ -1405,21 +1404,8 @@ impl Driver {
     /// `a-work-keeps-what-its-time-went-to`): as the work ends, while that version, which alone can read what it waited
     /// for, is installed.
     fn keep_times(&mut self, now: Time) -> Result<(), Fault> {
-        self.keep_times_of(now, false)
-    }
-
-    /// Reads again what the time of each work that ended on the installed version went to, where it has kept it since
-    /// it last ended, and keeps it once more where the reading differs from the latest kept, the earlier kept as it was
-    /// (decision `a-work-keeps-what-its-time-went-to`): as the engine starts, so that what an earlier reading drew
-    /// wrongly is drawn right for each work whose flow can still read it. A work not on the installed version cannot be
-    /// read again, and keeps what it has.
-    fn keep_times_again(&mut self, now: Time) -> Result<(), Fault> {
-        self.keep_times_of(now, true)
-    }
-
-    fn keep_times_of(&mut self, now: Time, again: bool) -> Result<(), Fault> {
         let numbers: Vec<WorkNumber> = (self.works.iter())
-            .filter(|(_, held)| held.keeps_time(again))
+            .filter(|(_, held)| held.keeps_time())
             .map(|(number, _)| *number)
             .collect();
         if numbers.is_empty() {
@@ -1434,13 +1420,6 @@ impl Driver {
             let turns = self.turns_of_others(number);
             let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
             let turn = held.turned.spans.clone();
-            if again
-                && (held.work.kept_time.last()).is_some_and(|kept| {
-                    kept.stretches == stretches && kept.turn.as_ref() == Some(&turn) && kept.separated
-                })
-            {
-                continue;
-            }
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
             };
@@ -3120,16 +3099,13 @@ impl Held {
 
     /// Whether what the work's time went to is to be kept now: it ended on the installed version, nothing of it is
     /// under way any longer, as when what it holds outside is let go ([`engine::at_rest`]), so that a round of a run
-    /// abandoned as it was cancelled is kept as it came back, and it has kept none since it was last reopened; or, where
-    /// `again`, it has kept some since.
-    fn keeps_time(&self, again: bool) -> bool {
+    /// abandoned as it was cancelled is kept as it came back, and it has kept none since it was last reopened.
+    fn keeps_time(&self) -> bool {
         let r = &self.work.records;
-        let kept_since =
-            (self.work.kept_time.last()).is_some_and(|kept| !r.reopens.iter().any(|reopen| *reopen > kept.at));
         self.on.installed()
             && matches!(self.standing, Standing::Ended(_))
             && engine::at_rest(&self.work)
-            && kept_since == again
+            && (self.work.kept_time.last()).is_none_or(|kept| r.reopens.iter().any(|reopen| *reopen > kept.at))
     }
 
     /// Each stretch the work held the turn of its project, in order: as it kept them as it ended, where it has kept its
