@@ -534,8 +534,10 @@ pub struct DiffPage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Region {
-    /// A section of the item's card, by its block, that has a new version.
-    Section { block: String },
+    /// A section of the item's card, by its block, that has a new version. `read` is the place of the entry that wrote
+    /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
+    /// read or the block had nothing then.
+    Section { block: String, read: Option<u64> },
     /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
     Reply { block: String, at: u64 },
     /// A message the architect said in the item's talk, by its number in the talk.
@@ -545,8 +547,9 @@ pub enum Region {
 impl Region {
     pub(crate) fn of(region: &driver::unread::Region) -> Region {
         match region {
-            driver::unread::Region::Section { block } => Region::Section {
+            driver::unread::Region::Section { block, read } => Region::Section {
                 block: block.to_string(),
+                read: read.map(|at| at.0),
             },
             driver::unread::Region::Reply { block, version } => Region::Reply {
                 block: block.to_string(),
@@ -4343,6 +4346,27 @@ pub(crate) mod tests {
     use flow::{Has, Source, compile};
 
     use super::*;
+
+    /// A section with a version read is given with the place of that version as `read`, and one with none with `read`
+    /// null, so that the page knows what to compare it with.
+    #[test]
+    fn a_new_section_is_given_the_place_of_the_version_read() {
+        let given = |read: Option<u64>| {
+            let region = driver::unread::Region::Section {
+                block: BlockId::from("plan"),
+                read: read.map(Seq),
+            };
+            serde_json::to_value(Region::of(&region)).expect("the region is given as JSON")
+        };
+        assert_eq!(
+            given(Some(5)),
+            serde_json::json!({ "kind": "section", "block": "plan", "read": 5 })
+        );
+        assert_eq!(
+            given(None),
+            serde_json::json!({ "kind": "section", "block": "plan", "read": null })
+        );
+    }
 
     /// A question is one to answer ahead while it stands unanswered and no wait of the work names it: not once it is
     /// answered or withdrawn, and not while the work waits for it, where the waits alone count it.

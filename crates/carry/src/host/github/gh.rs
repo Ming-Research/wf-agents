@@ -238,7 +238,9 @@ impl Gh {
         ok: &[u16],
     ) -> Result<Value, Failed> {
         let body = self.want(method, path, body, ok).await?;
-        serde_json::from_str(&body).map_err(|e| format!("GitHub's answer to {method} {path} is not JSON: {e}").into())
+        read_json(&body, |e| {
+            format!("GitHub's answer to {method} {path} is not JSON: {e}")
+        })
     }
 
     /// What a list GitHub answers holds under `key`, the pages after the first read as well: GitHub gives a page of at
@@ -276,8 +278,9 @@ impl Api for Gh {
         let answer = self.ask("GET", &path, None).await?;
         match answer.status {
             200 => {
-                let value: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
+                let value = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
                 Ok(Some(pull(&value)?))
             }
             404 => Ok(None),
@@ -342,8 +345,9 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
+                let listed = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
                 let runs = self.listed(&path, "workflow_runs", listed, 50).await?;
                 Ok(Listed::Runs {
                     runs: read_all(&path, "workflow_runs", &runs, run)?,
@@ -381,8 +385,9 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
+                let listed = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
                 let jobs = self.listed(&path, "jobs", listed, 100).await?;
                 Ok(Jobs::Listed {
                     jobs: read_all(&path, "jobs", &jobs, job)?,
@@ -602,6 +607,22 @@ pub(super) fn included(out: &str) -> Option<Answer> {
         limited,
         retry,
         tag,
+    })
+}
+
+/// A body GitHub's answer gave, read as JSON, `say` giving the words of a failure to read it. A body that is not empty
+/// and ends where a value is still open (`EOF while parsing`) was cut off as it came: the connection was lost with a
+/// success status already given, and the same request is answered whole when it is asked again, so it is held as the
+/// network's ([`Failed::held`]). An empty body, and a body that is not JSON for any other reason, is no answer of the
+/// kind that passes by itself, and is said as it is.
+pub(super) fn read_json(body: &str, say: impl FnOnce(&serde_json::Error) -> String) -> Result<Value, Failed> {
+    serde_json::from_str(body).map_err(|e| {
+        let why = say(&e);
+        if e.is_eof() && !body.trim().is_empty() {
+            Failed::held(why, Obstacle::Network, None)
+        } else {
+            Failed::from(why)
+        }
     })
 }
 

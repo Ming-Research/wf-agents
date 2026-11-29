@@ -11,12 +11,17 @@ The engine has no kinds of item: an item is added on a flow, and one that only d
 - rejected: an agent proposed keeping the engine without kinds and telling a deliverable item apart on the page alone, by a rule that guesses it from the open items under it; the owner rejected it, because each kind of item has its own flow, with its state like any other item's.
 
 ### decision an-items-dependencies-change-until-its-work-ends
-An item's dependencies, title, level and tags change until its work ends, what it continues until its branch is made; a work whose merge is under way takes no dependency on an unended item.
+An item's dependencies, title, level and tags change until its work ends, the main one even after; what it continues, until its branch is made; a merging work takes no dependency on an unended item.
 - replaced: Changing what an item depends on only until its work starts a run was on main; the owner changed it, because a dependency changes when a work goes on and not what it does, so a started work waits where it stands and the change is not refused.
 - replaced: Changing an item's scope, including what it depends on, from outside while its work ran was on main; the owner changed it, because scope changed midway was the main cause of the works' redesigns, 8 of 24.
 - replaced: No way to remove a dependency was on main; the owner changed it, because a dependency on items built on an old branch held a finished work back from its merge.
 - replaced: A done item taking on a dependency on one not done was on main; the owner changed it, because a dependency says what must be done first, so a done item depending on an open one contradicts itself.
+- replaced: Refusing every change of an item whose work had ended, a main dependency too, was on main; the owner changed it, because setting a main dependency changes only where the tree draws the item depended on, not the ended item or its work.
 - rejected: an agent proposed checking the dependencies again before the merge and going back for one added late; the owner rejected it, because going back from the merge for a new dependency is complex and error-prone.
+
+### decision an-items-main-dependency-does-not-go-round
+An item's main dependent is never one that reaches another dependent of its own project; a change that would leave one is refused, naming where the item is to stand; one already stored is left alone.
+- rejected: an agent proposed the engine choosing again, once at the upgrade, the stored main dependencies that go round, not listing them for the architect; the owner rejected it, because a refusal to stand an item under an ended item could not be followed, an ended item taking no main dependency.
 
 ### decision a-cancelled-item-keeps-its-place
 A cancel takes away no dependency on its item, and a dependency on a cancelled item holds nothing, as one on a merged item: it may be added, and holds again once the item is reopened.

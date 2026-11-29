@@ -32,8 +32,7 @@ export type ShownWork = {
   cells: CellNow[];
   /// What it waits on the owner for, as the engine's one list of it says.
   waits: Wait[];
-  /// When its first round began, from which its age is counted; none before it has run a round, when the card has no
-  /// row of it.
+  /// When its first round began; none before it has run a round, when the card has no row of it.
   from: number | null;
   /// Where its time went, in equal cells (`Summary.bar`); empty where the engine does not say.
   bar: string;
@@ -68,6 +67,17 @@ export function linesOf(w: Pick<Summary, 'changed'>): Lines | null {
   return c == null || c.added + c.removed === 0 ? null : { added: c.added, removed: c.removed, files: c.files };
 }
 
+/// How long a work has gone on: how long the rounds of it that ended were under way in all, in milliseconds; and since
+/// when one is under way now, none while none is, when the time stands still.
+export type Went = { ms: number; since: number | null };
+
+/// How long a work has gone on, as its summary says; none before it has run a round, and where the engine does not read
+/// its rounds.
+export const wentOf = (w: Summary): Went | null =>
+  started(w) && w.unread !== true
+    ? { ms: w.spent.workingMs, since: w.now.kind === 'round' ? w.now.since : null }
+    : null;
+
 export type Shown = {
   id: number;
   title: string;
@@ -75,8 +85,9 @@ export type Shown = {
   /// Of an item whose work has ended, the lines that work added and removed; none where it changed none, or the item's
   /// work goes on, whose own `lines` say them.
   endedLines?: Lines | null;
-  /// Of an item whose work has ended, when it merged or was cancelled, as the engine says; none where it goes on.
-  endedTime?: number | null;
+  /// How long its work has gone on, which its card writes; none of an item with no work of its own, of a work that has
+  /// run no round, and of one whose rounds the engine does not read.
+  went?: Went | null;
   /// How many things its work waits on the owner for, as the engine's one list of it counts them.
   asks: number;
   /// How many questions put to the owner its work has standing that hold it at nothing yet, which the owner may answer
@@ -336,7 +347,7 @@ export function shownTree(
             }
           : null,
       endedLines: w !== undefined && !drawn(w) ? linesOf(w) : null,
-      endedTime: w !== undefined && (w.now.kind === 'merged' || w.now.kind === 'cancelled') ? w.now.time : null,
+      went: w !== undefined && !deliverable && !w.delivers ? wentOf(w) : null,
       children: [...children, ...shadows],
       fold:
         children.length + shadows.length === 0 ? null : foldOf(standing(id), children, shadows.length, folds.get(id)),

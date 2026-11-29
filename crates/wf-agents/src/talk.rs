@@ -1361,7 +1361,7 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
     )];
     for region in summary.news.iter().take(NEWS_SHOWN) {
         lines.push(match region {
-            Region::Section { block } => format!("  section {block}"),
+            Region::Section { block, .. } => format!("  section {block}"),
             Region::Reply { block, at } => format!("  reply in {block}, written at place {at}"),
             Region::Talk { n } => format!("  message {n} of the architect in the item's talk"),
         });
@@ -5098,6 +5098,7 @@ mod tests {
             },
             Region::Section {
                 block: "plan".to_string(),
+                read: None,
             },
         ];
         let other = item(3, false, &[], &[]);
@@ -5154,6 +5155,7 @@ mod tests {
         page.summary.news = (0..NEWS_SHOWN + 7)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
+                read: None,
             })
             .collect();
         let long = show(&page, 0);
@@ -5164,6 +5166,7 @@ mod tests {
         page.summary.news = (0..NEWS_SHOWN * 100)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
+                read: None,
             })
             .collect();
         assert_eq!(show(&page, 0).lines().count(), long.lines().count());

@@ -116,6 +116,38 @@ fn failed_words(failed: &Failed) -> String {
                 .collect();
             format!("{}; so nothing was changed", said.join("; "))
         }
+        Failed::Detour(detours) => {
+            let said: Vec<String> = (detours.iter())
+                .map(|detour| {
+                    format!(
+                        "{of} would stand under {main} by its main dependency, but {main} reaches {of} through \
+                         {through}, which depends on {of} too: make the dependency of {through} on {of} the main one",
+                        of = detour.of,
+                        main = detour.main,
+                        through = detour.through
+                    )
+                })
+                .collect();
+            format!("{}; so nothing was changed", said.join("; "))
+        }
+        Failed::NotMain(not_main) => {
+            let said: Vec<String> = (not_main.iter())
+                .map(|not| {
+                    let instead = match not.instead {
+                        Some(instead) => format!("the dependency of {instead} on it"),
+                        None => "none, as no item would depend on it".to_string(),
+                    };
+                    format!(
+                        "the dependency of {asked} on {of} would not be its main one: {asked} would be cancelled \
+                         beside an item that depends on {of} and is not, or would no longer depend on {of}, and the \
+                         main one would be {instead}",
+                        of = not.of,
+                        asked = not.asked,
+                    )
+                })
+                .collect();
+            format!("{}; so nothing was changed", said.join("; "))
+        }
         Failed::BlankTitle => blank_title().to_string(),
         Failed::WaitsForItself(item) => {
             format!("a pause cannot wait for item {item} of its own work, which would wait for ever")
@@ -297,7 +329,38 @@ pub fn refused_words(refused: &Refused) -> String {
         Refused::NotToRelease => {
             "the work has not ended, or something of it is under way: it has nothing to let go".to_string()
         }
+        Refused::NotPaused { everything: false } => {
+            "the work is not paused, so letting it on changes nothing".to_string()
+        }
+        Refused::NotPaused { everything: true } => {
+            "the work is not paused itself: the pause of every work holds it back, and only lifting that lets it go on"
+                .to_string()
+        }
+        Refused::HasEnded(End::Cancelled) => {
+            "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again"
+                .to_string()
+        }
+        Refused::HasEnded(End::Merged | End::MergedOutside) => {
+            "the work has merged, so what is asked of it changes nothing: no pause holds it back, and no cell reads \
+             a block written to it"
+                .to_string()
+        }
         Refused::NoSuchQuestion(question) => format!("the work has no question {question}"),
+        Refused::NotTheLatest {
+            question,
+            version,
+            latest: Some(latest),
+        } => format!(
+            "version {version} of the question {question} is not its latest, which is version {latest}: answer that"
+        ),
+        Refused::NotTheLatest {
+            question,
+            version,
+            latest: None,
+        } => format!("version {version} of the question {question} is not its latest: it was withdrawn since"),
+        Refused::AlreadyAnswered { question, option } => {
+            format!("the question {question} is answered with option {option} already, which changes nothing")
+        }
         Refused::NoSuchVersion { question, version } => {
             format!("the question {question} has no version {version} that asks it")
         }
@@ -537,7 +600,7 @@ mod tests {
     fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
      {
         let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 14] = [
+        let cases: [(Refused, &[&str]); 21] = [
             (Refused::NoSuchQuestion(question()), &["no question check"]),
             (
                 Refused::NoSuchVersion {
@@ -579,6 +642,42 @@ mod tests {
                 Refused::ReadTooFar { after: 4, latest: 2 },
                 &["up to message 4", "holds 2"],
             ),
+            (
+                Refused::NotPaused { everything: false },
+                &["not paused", "changes nothing"],
+            ),
+            (
+                Refused::NotPaused { everything: true },
+                &["not paused itself", "pause of every work", "lifting that"],
+            ),
+            (
+                Refused::HasEnded(End::Cancelled),
+                &["cancelled", "reopening it pauses it again"],
+            ),
+            (Refused::HasEnded(End::Merged), &["has merged", "no cell reads"]),
+            (
+                Refused::NotTheLatest {
+                    question: question(),
+                    version: 1,
+                    latest: Some(2),
+                },
+                &["version 1 of the question check", "latest, which is version 2"],
+            ),
+            (
+                Refused::NotTheLatest {
+                    question: question(),
+                    version: 1,
+                    latest: None,
+                },
+                &["version 1 of the question check", "withdrawn"],
+            ),
+            (
+                Refused::AlreadyAnswered {
+                    question: question(),
+                    option: 2,
+                },
+                &["question check", "option 2 already"],
+            ),
         ];
         let mut all = BTreeSet::new();
         for (refused, parts) in cases {
@@ -586,7 +685,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 14, "two refusals are said alike: {all:?}");
+        assert_eq!(all.len(), 21, "two refusals are said alike: {all:?}");
     }
 
     #[test]
@@ -745,6 +844,45 @@ mod tests {
             failed_words(&failed),
             "the work of #3 has made its branch, and what an item continues changes only until its work's branch is \
              made: the branch was made from it"
+        );
+    }
+
+    #[test]
+    fn an_act_that_leaves_a_main_dependency_going_round_names_the_item_to_stand_under() {
+        let detour = |of: u64, main: u64, through: u64| driver::Detour {
+            of: ItemNumber(of),
+            main: ItemNumber(main),
+            through: ItemNumber(through),
+        };
+        assert_eq!(
+            failed_words(&Failed::Detour(vec![detour(7, 9, 8)])),
+            "#7 would stand under #9 by its main dependency, but #9 reaches #7 through #8, which depends on #7 too: \
+             make the dependency of #8 on #7 the main one; so nothing was changed"
+        );
+        let two = failed_words(&Failed::Detour(vec![detour(7, 9, 8), detour(5, 6, 4)]));
+        assert!(
+            two.contains("#7 would stand under #9") && two.contains("; #5 would stand under #6"),
+            "{two}"
+        );
+    }
+
+    #[test]
+    fn an_act_that_asks_for_a_main_dependency_it_does_not_leave_names_the_one_it_leaves() {
+        let not = |of: u64, asked: u64, instead: Option<u64>| driver::NotMain {
+            of: ItemNumber(of),
+            asked: ItemNumber(asked),
+            instead: instead.map(ItemNumber),
+        };
+        assert_eq!(
+            failed_words(&Failed::NotMain(vec![not(7, 9, Some(4))])),
+            "the dependency of #9 on #7 would not be its main one: #9 would be cancelled beside an item that depends \
+             on #7 and is not, or would no longer depend on #7, and the main one would be the dependency of #4 on it; \
+             so nothing was changed"
+        );
+        let none = failed_words(&Failed::NotMain(vec![not(7, 9, None)]));
+        assert!(
+            none.contains("the main one would be none, as no item would depend on it"),
+            "{none}"
         );
     }
 

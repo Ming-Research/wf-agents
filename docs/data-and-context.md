@@ -204,8 +204,9 @@ new session lacks it.
     and the one that acts follows the option taken. A session reopened is filled with the answer as with any datum.
 
 31. An answer that changes nothing the cell goes by is kept, and is new to no cell (9): one that takes the option the
-    cell recommends, to a question the work does not wait for; and one to a question as it was asked before it was
-    asked anew.
+    cell recommends, to a question the work does not wait for. An answer that adds nothing is refused and kept
+    nowhere: one to a question as it was asked before it was asked anew, and one that takes again the option the
+    question as last asked is answered with.
 
 32. A question the work waits for holds the work at the cell whose question it is, while the cell applies and no
     answer stands to the question as last asked: no later cell runs, and the cell is entered meanwhile only for the
