@@ -283,7 +283,8 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
     let (lint, proof) = (failed.find("lint"), failed.find("proof"));
     assert!(lint.is_some() && proof.is_some() && lint < proof, "{failed}");
     let by = verdict.by.expect("the runs are said");
-    let (first, second) = (by.find("runs/1000"), by.find("runs/1001"));
+    let run = |workflow: &str| by.find(&format!("runs/{}", hub.run_of(workflow)));
+    let (first, second) = (run("ci.yml"), run("slow.yml"));
     assert!(first.is_some() && second.is_some() && first < second, "{by}");
     let readings = timed(&mut said);
     let of: Vec<&str> = readings.iter().map(|r| r.workflow.as_str()).collect();

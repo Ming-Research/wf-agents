@@ -137,6 +137,15 @@ impl Hub {
             .collect()
     }
 
+    /// The number GitHub gives the run of a workflow: runs are numbered from 1000 in the order they were asked for,
+    /// which the engine's own waits, one for each workflow, do not keep from one run to the next.
+    pub(super) fn run_of(&self, workflow: &str) -> u64 {
+        let place = (self.dispatched().into_iter())
+            .position(|asked| matches!(asked, Asked::Dispatch { workflow: w, .. } if w == workflow))
+            .expect("asked for");
+        1000 + place as u64
+    }
+
     /// The runs by hand GitHub was asked for, each request's own value, which differs at each, said as `<call>`.
     fn dispatched_as_said(&self) -> Vec<Asked> {
         let mut calls = Vec::new();

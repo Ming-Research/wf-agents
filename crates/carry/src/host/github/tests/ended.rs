@@ -133,12 +133,12 @@ async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_
         apart < Duration::from_millis(500),
         "the two runs were cancelled {apart:?} apart"
     );
-    // Runs are numbered from 1000 in the order they were asked for: ci.yml's is 1000, the other two are 1001 and 1002.
     let mut gone = super::cancelled(&hub);
     gone.sort_unstable();
+    let ended = hub.run_of("ci.yml");
+    let over: Vec<u64> = (1000..1003).filter(|run| *run != ended).collect();
     assert_eq!(
-        gone,
-        [1001, 1002],
+        gone, over,
         "each run over its limit was cancelled at its own, the one that ended was not"
     );
 }
