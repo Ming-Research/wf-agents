@@ -510,3 +510,59 @@ fn the_version_the_program_says_is_its_own_and_there_is_no_version_command() {
         .expect("the command runs");
     assert!(!other.status.success(), "a `version` command exists");
 }
+
+// The installation's sample, its Codex table taken in as the sample says (each line of a setting it comments out
+// uncommented, and each price written in place of `<dollars>`) and Codex named the program in use, reads under the
+// programs the binary registers, each level given the model and the context to compact at the sample gives it. The
+// reference is the sample's own word that its Codex table is there to be used, and `docs/installing.md`, which sends an
+// installation's settings to it. Fails where the sample's Codex numbers are outside what Codex takes, a model it names
+// is one Codex does not, or a model lacks the prices a program that reports no cost needs: an owner following the
+// sample would then have an engine that refuses to start. Microseconds.
+#[test]
+fn the_samples_codex_table_taken_in_reads_under_codex() {
+    let sample = include_str!("../../../carry/install.sample.toml");
+    let start = sample
+        .find("# [agents.programs.codex]\n")
+        .expect("the sample has a Codex table");
+    let end = start + sample[start..].find("\n\n").expect("the table ends");
+    let setting = |line: &str| {
+        let first = line.split_whitespace().next().unwrap_or_default();
+        line.starts_with('[') || line.contains(" = ") && !first.contains(['`', ':', ','])
+    };
+    let taken: Vec<String> = (sample[start..end].lines())
+        .map(|line| match line.strip_prefix("# ") {
+            Some(uncommented) if setting(uncommented) => uncommented.replace("<dollars>", "1.25"),
+            _ => line.to_string(),
+        })
+        .collect();
+    let text = format!("{}{}{}", &sample[..start], taken.join("\n"), &sample[end..]).replacen(
+        "\nprogram = \"claude\"\n",
+        "\nprogram = \"codex\"\n",
+        1,
+    );
+    assert!(
+        text.contains("\nprogram = \"codex\"\n"),
+        "the sample names the program in use"
+    );
+    let programs = carry::Registry::new(
+        vec![std::sync::Arc::new(claude::Claude), std::sync::Arc::new(codex::Codex)],
+        claude::NAME,
+    )
+    .expect("two programs");
+    let settings = carry::Settings::read(&text, &programs).unwrap_or_else(|why| panic!("{why}"));
+    let codex = settings.program();
+    for (level, model, at) in [
+        ("1", "gpt-6-luna", 230_000),
+        ("2", "gpt-6.1-terra", 430_000),
+        ("3", "gpt-6.2-sol", 430_000),
+        ("4", "gpt-6.2-astra", 230_000),
+    ] {
+        assert_eq!(
+            codex.models.get(level).map(String::as_str),
+            Some(model),
+            "level {level}"
+        );
+        assert_eq!(settings.compact_at(level), Ok(at), "level {level}");
+        assert!(codex.prices.contains_key(model), "{model} is priced");
+    }
+}
