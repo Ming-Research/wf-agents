@@ -35,8 +35,8 @@ An edge that divides two parts drags, shows under the pointer that it does, keep
 Why: Cut words can then be read in full where they stand.
 
 ### principle say-a-thing-once
-What belongs to the whole view is said in the view's line, or in a band of the chart's own rows, and a panel says only what differs from it.
-Why: Each thing has one place and is shown there once (Article 8); what holds alike for every cell of a kind, said on each cell's panel, is one thing shown as many times as there are cells.
+What belongs to the whole view is said in the view's line, or in a band of the chart's own rows, and a panel says only what differs from it. The view's line may also name a thing a band draws, as the same way into its panel on every chart of the view.
+Why: Each thing has one place and is shown there once (Article 8); said on each cell's panel, what holds alike for every cell is shown once for each cell. A name on the line is a way in to that one place, not a second showing of the thing.
 
 ### principle links-in-the-link-colour
 A link is in the link colour wherever it stands, in small text and among a row of facts as well, and is never muted.

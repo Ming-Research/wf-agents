@@ -488,20 +488,25 @@ export function LinesChanged({ added, removed, files }: { added: number; removed
 }
 
 /// The legend of a view: each mark it draws, as the table draws it, with its name and, where one is given, how many
-/// of it the view has, `way back (3)`; on one line, wrapping only where the view's line has no room for it.
-export function Legend({ marks, counts = {}, label = 'What the marks mean' }: {
+/// of it the view has, `way back (3)`; on one line, wrapping only where the view's line has no room for it. The marks
+/// only this view draws, `own`, follow the marks it shares with others, after a divider.
+export function Legend({ marks, own = [], counts = {}, label = 'What the marks mean' }: {
   marks: MarkKey[];
+  own?: MarkKey[];
   counts?: Partial<Record<MarkKey, number>>;
   label?: string;
 }) {
+  const item = (key: MarkKey) => (
+    <li key={key}>
+      {MARKS[key].draw()} {MARKS[key].name}
+      {counts[key] !== undefined && ` (${counts[key]})`}
+    </li>
+  );
   return (
     <ul className="legend" aria-label={label}>
-      {marks.map((key) => (
-        <li key={key}>
-          {MARKS[key].draw()} {MARKS[key].name}
-          {counts[key] !== undefined && ` (${counts[key]})`}
-        </li>
-      ))}
+      {marks.map(item)}
+      {own.length > 0 && <li className="legend-divider" aria-hidden="true" />}
+      {own.map(item)}
     </ul>
   );
 }

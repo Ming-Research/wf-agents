@@ -16,7 +16,7 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { Cell } from '../api';
-import { CellHead, LineLine, RowArrow, WIDTHS, WordsHead, useWheel } from '../Chart';
+import { BandTitle, CellHead, LineLine, RowArrow, WIDTHS, WordsHead, useWheel } from '../Chart';
 import { matrix } from '../matrix';
 import { LevelMark, MARKS, type MarkKey, SentBackMark, markName } from '../marks';
 import { age } from '../console/items';
@@ -97,9 +97,9 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
   const [lead, setLead] = useKeptWidth(WIDTH_KEYS.historyNames, NAMES.min, NAMES.max);
   const [widths, setWidth] = useKeptWidths(WIDTH_KEYS.historyCells, CELLS.min, WIDTHS.cellMax);
   const [pointed, setPointed] = useState<number | null>(null);
-  // The version's lines, each the matrix's own row of it, under the cells' heads.
+  // The version's lines, each the matrix's own row of it, under their title and the cells' heads.
   const lines = useMemo(() => matrix(flow).lines, [flow]);
-  // The version's groups, whose names a row writes with the word `group` after them, as the matrix does.
+  // The version's groups, whose names a step's row writes with the word `group` after them.
   const groups = useMemo(() => new Set(flow.groups.map((g) => g.name)), [flow]);
   // How long an open run has been under way counts on each second while one is.
   const now = useNow(rows.some((r) => r.step.kind === 'run' && isOpen(r.step)));
@@ -184,6 +184,7 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
               }
             />
           </tr>
+          {lines.length > 0 && <BandTitle kind="lines" span={cells.length + 1} />}
           {lines.map((row) => (
             <LineLine
               key={row.name}
