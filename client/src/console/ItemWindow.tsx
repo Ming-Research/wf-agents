@@ -336,8 +336,9 @@ export type ItemPanelProps = {
   goal?: boolean;
   /// Whether the window is out, which lets R mark the item read and F follow it.
   open?: boolean;
-  /// Tells that the owner marked the item read.
-  onRead?: () => void;
+  /// Tells that the owner marked the item read, up to the latest place of its work the window had seen; told again with
+  /// none where the engine refused it.
+  onRead?: (upto: number | null) => void;
   /// Tells that the owner followed the item, or stopped following it, as `followed` says; told again with what it was
   /// where the engine refused it.
   onFollow?: (followed: boolean) => void;
@@ -678,11 +679,12 @@ function ItemView({
     if (seen === undefined) return;
     setCleared(seen);
     setActRefused(null);
+    onRead?.(seen);
     act(work.number, { kind: 'clear', upto: seen }).catch((e: unknown) => {
       setCleared(null);
+      onRead?.(null);
       setActRefused(refusal(e));
     });
-    onRead?.();
   }, [act, onRead, seen, work.number]);
   // Follows the item, or stops following it, and takes it so here and on the console at once.
   const follow = useCallback(() => {
