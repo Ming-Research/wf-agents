@@ -774,6 +774,9 @@ pub struct H {
     pub let_on: BTreeSet<WorkNumber>,
     /// Whether every call is followed by the checks; a long run of histories checks only where it says.
     pub checking: bool,
+    /// Whether the checks read what needs the planner, so that one thing happens between two reads of it; a test that
+    /// has several happen between them reads it itself ([`H::attention_is_as_afresh`]).
+    pub reads_attention: bool,
     /// The works a test made faulty behind the driver's back, whose decisions are not checked.
     pub faulty: BTreeSet<WorkNumber>,
     /// The flows the driver is opened with, each time.
@@ -880,6 +883,7 @@ impl H {
             undone: BTreeSet::new(),
             let_on: BTreeSet::new(),
             checking: true,
+            reads_attention: true,
             faulty: BTreeSet::new(),
             flows,
             slots,
@@ -1775,6 +1779,9 @@ impl H {
                 }
             }
         }
+        if self.reads_attention {
+            self.attention_is_as_afresh();
+        }
         // A ping is of the time and is kept as nothing to be done: what is pending is the rest.
         let outstanding: Vec<Todo> = (self.outstanding.iter())
             .filter(|t| !matches!(t.effect, Effect::Ping { .. }))
@@ -1830,6 +1837,16 @@ impl H {
                 );
             }
         }
+    }
+
+    /// What needs the planner, read from what the reads before kept of each work, is what working it out afresh gives.
+    pub fn attention_is_as_afresh(&self) {
+        let d = self.d();
+        assert_eq!(
+            d.attention(),
+            d.attention_afresh(),
+            "what needs the planner, as it was kept, is not what the works' records give"
+        );
     }
 
     /// While the pause of everything holds, since this time, the work began no round after it but of a run for a note
