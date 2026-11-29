@@ -1018,7 +1018,10 @@ async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
     let asked = named(&["tools::tests::a"], &["lint"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
         // The job passes once the cancel was asked, not before.
-        until("the cancel asked", || hub.github().asked().contains(&Asked::Cancel(1000))).await;
+        until("the cancel asked", || {
+            hub.github().asked().contains(&Asked::Cancel(1000))
+        })
+        .await;
         hub.github()
             .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
         hub.github().finish_runs();

@@ -225,7 +225,10 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
         // Past the time a run may take, and more than a hundred looks at its jobs, with no job under way: it is not cut
         // for its time. The engine looks once more after that time has passed, and has not cut it.
         tokio::time::sleep(Duration::from_millis(1100)).await;
-        until("a hundred looks at its jobs", || hub.github().jobs_looked().len() >= 100).await;
+        until("a hundred looks at its jobs", || {
+            hub.github().jobs_looked().len() >= 100
+        })
+        .await;
         passed_and_looked_again(&hub, Duration::ZERO).await;
         assert!(cancelled(&hub).is_empty(), "it was cut for its time while it waited");
         // A job under way: the run says no runner, and then passes.
@@ -399,7 +402,10 @@ async fn a_run_queued_longer_than_the_time_it_may_take_is_not_cut_for_it_once_it
         passed_and_looked_again(&hub, Duration::from_millis(1100)).await;
         hub.github().start_runs();
         let seen = hub.github().jobs_looked().len();
-        until("a look at its jobs once it started", || hub.github().jobs_looked().len() > seen).await;
+        until("a look at its jobs once it started", || {
+            hub.github().jobs_looked().len() > seen
+        })
+        .await;
         hub.github().fast(&head, vec![passed("test")], results());
         hub.github().finish_runs();
     };
