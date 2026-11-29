@@ -2062,11 +2062,13 @@ fn a_miss_in_the_records_pauses_the_work_as_its_round_ends_and_never_again() {
     s.on(Event::Resumed);
     let call = s.kept().records.called.last().expect("the build's call").call;
     s.on(Event::Look);
+    s.on(pinged(Spent::default(), None));
     s.on(Event::Done {
         call,
         result: "the request".to_string(),
     });
     s.on(Event::Look);
+    s.on(pinged(Spent::default(), None));
     assert!(
         !decide::paused(&s.kept().records),
         "an event that is no round's end paused the work"
@@ -2178,6 +2180,12 @@ fn a_miss_of_a_round_whose_work_was_cancelled_pauses_nothing() {
         came: Came::hands_in(Vec::new()),
         spent,
     });
+    // The round did miss, for a cause that pauses a work that has not ended: only that the work ended keeps the pause.
+    let misses = s.driver.misses(s.work);
+    assert!(
+        matches!(misses.as_slice(), [miss] if miss.run == run && miss.fault()),
+        "{misses:?}"
+    );
     assert!(engine_pauses(&s).is_empty(), "{:?}", engine_pauses(&s));
     assert!(
         s.kept().records.returned.iter().any(|r| r.run == run),
