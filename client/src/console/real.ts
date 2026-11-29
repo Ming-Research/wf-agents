@@ -13,21 +13,32 @@
 //   write, with no fixed values, that one cell reads) is the owner's, to that cell. In the order of their times.
 // - A ruling: for each block the engine's list of what waits on the owner says the owner may write, its latest version's
 //   content (`readRulings`).
-// Nothing, with the mocks off: an item's unseen mark, unread messages, open questions, tier and verdicts; a work's tier.
+// Nothing, with the mocks off: an item's open questions, tier and verdicts; a work's tier. Whether the owner follows an
+// item and what is new in it are the engine's, with the mocks too (`Summary.followed`, `Summary.news`).
 
 import { mocksShown } from '../mock-data';
 import type { SentPiece } from '../api';
-import type { Item, Version, VersionPage, Wait, WorkPage } from '../works-api';
+import type { Fresh, Item, Region, Version, VersionPage, Wait, WorkPage } from '../works-api';
 import { bodyMock, type ItemMock, itemMock, workTierMock } from './mock';
 import type { Body, Message, Part } from './window';
 
 /// Reads the content of a version of a block, by its number among the block's versions.
 export type LoadVersion = (work: number, block: string, number: number) => Promise<VersionPage>;
 
-/// What a card and the window show of an item that the engine does not give: made up with the mocks, none without.
-export function itemOf(item: Item): ItemMock {
-  if (mocksShown()) return itemMock(item);
-  return { unseen: false, unread: 0, tier: null, verdicts: [] };
+/// What a card and the window show of an item beyond its work's summary: whether the owner follows it and the areas new
+/// to the owner in it, which the card counts (`areasNew`), the item `changed` where some area is new and none where none
+/// is, as the engine says them; and its tier and its judges' verdicts, made up with the mocks and none without.
+export type ItemShown = ItemMock & { followed: boolean; news: Region[]; fresh: Fresh; areasNew: number };
+
+export function itemOf(item: Item): ItemShown {
+  const news = item.work.news ?? [];
+  return {
+    ...(mocksShown() ? itemMock(item) : { tier: null, verdicts: [] }),
+    followed: item.work.followed === true,
+    news,
+    fresh: news.length > 0 ? 'changed' : 'none',
+    areasNew: news.length,
+  };
 }
 
 /// The work's tier: made up with the mocks, none without.
@@ -90,7 +101,8 @@ function quoted(content: string): { quote: string | null; text: string } {
 /// The item's body and messages, from its work's blocks as the page read them.
 export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body> {
   const work = page.summary.number;
-  // The current version of a block, as a passage; none where it has none or it is empty.
+  // The current version of a block, as one passage; none where it has none or it is empty. Whether it is new to the
+  // owner is the engine's word (`Summary.news`).
   const current = async (block: string): Promise<Part[]> => {
     const last = versionsOf(page, block).at(-1);
     if (last === undefined) return [];
@@ -116,28 +128,29 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
       const text = (name: string) => block.writes?.find(([n]) => n === name)?.[1];
       if (v.by.kind === 'run') {
         const answer = placesOf(entry, text('reply'))?.get('reply') ?? entry;
-        return { who: cell, at: v.time, to: ['owner'], quote: null, text: answer, place: v.at };
+        const reply = v.reply === true ? { reply: { block: block.name, version: v.number, at: v.at } } : {};
+        return { who: cell, at: v.time, to: ['owner'], quote: null, text: answer, place: v.at, ...reply };
       }
       const { quote, text: said } = quoted(placesOf(entry, text('owner'))?.get('words') ?? entry);
       const taken = takenBy(cell, block.name, v.number);
       return { who: 'owner', at: v.time, to: [cell], quote, text: said, taken, place: v.at };
     }),
   ]);
-  // A cell's reply is part of the talk only where it answers the owner: where the owner wrote to that cell before it.
-  // What a cell writes there with nobody having spoken to it has no words of the owner's to stand under, and is left
-  // out.
-  const spokenTo = new Map<string, number>();
-  for (const m of said) {
-    if (m.who !== 'owner') continue;
-    const cell = m.to[0];
-    spokenTo.set(cell, Math.min(spokenTo.get(cell) ?? Infinity, m.place));
-  }
-  const answers = (m: Message & { place: number }): boolean =>
-    m.who === 'owner' || (spokenTo.get(m.who) ?? Infinity) < m.place;
+  // A cell's words are part of the talk where they are a reply to the owner, as the engine's one definition of a reply
+  // says (`Version.reply`): what a cell writes with nobody having spoken to it has no words of the owner's to stand
+  // under, and is left out, as is an answer that says nothing.
   const messages = said
-    .filter((m) => m.text.trim() !== '' && answers(m))
+    .filter((m) => (m.who === 'owner' ? m.text.trim() !== '' : m.reply !== undefined))
     .sort((a, b) => a.at - b.at || a.place - b.place)
-    .map(({ who, at, to, quote, text, taken }) => ({ who, at, to, quote, text, ...(taken === undefined ? {} : { taken }) }));
+    .map(({ who, at, to, quote, text, taken, reply }) => ({
+      who,
+      at,
+      to,
+      quote,
+      text,
+      ...(taken === undefined ? {} : { taken }),
+      ...(reply === undefined ? {} : { reply }),
+    }));
   return { sections, choicesWait: false, messages };
 }
 

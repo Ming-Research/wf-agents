@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, BlockId, CallId, Called, CellId, Decision, Done, End, Finished, Held, LetGo, Obstacle, Outsider, Pause,
-    Pauser, PutIn, Retry, Returned, Room, Round, RunId, Seq, Started, Who, Write, Written, decide, decide_in, hold_in,
-    told,
+    Abandoned, BlockId, CallId, Called, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, Held,
+    LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Retry, Returned, Room, Round, RunId, Seq, Started,
+    Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -17,7 +17,7 @@ use crate::handed_in;
 use crate::spoken;
 use work::{
     Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, Session,
-    ShortOfTime, Time, Timed, Work,
+    ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -107,9 +107,19 @@ pub fn handle_then(
         let nothing_but = nothing_but(flow);
         let answers = answers(flow, work, run);
         let log = log(flow, work, run, &told);
-        if let Some(requires) = requires(flow, &choices, &nothing_but, &answers, &told, work, run)
-            && let Step::Finish { dealt_with, writes } =
-                run::next(&log, requires, hold_in(&flow.flow, &work.records, run, room))
+        let stuck =
+            |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+        if let Some(requires) = requires(
+            flow,
+            &choices,
+            &nothing_but,
+            &answers,
+            &told,
+            Some(run::Stuck(&stuck)),
+            work,
+            run,
+        ) && let Step::Finish { dealt_with, writes } =
+            run::next(&log, requires, hold_in(&flow.flow, &work.records, run, room))
         {
             finish(flow, work, run, &log, dealt_with, writes, &mut effects);
         }
@@ -250,8 +260,8 @@ fn unwanted(ended: bool, work: &Work) -> Vec<CallId> {
         .collect()
 }
 
-/// Whether what the work holds outside is being let go: it has ended, and the letting go is to be done or under way,
-/// and has not been said to be done or to have failed.
+/// Whether what the work holds outside is being let go: it has ended, and the letting go is to be done, once what is
+/// under way of the work has ended, or under way, and has not been said to be done or to have failed.
 pub fn letting_go(flow: &Compiled, work: &Work) -> bool {
     letting_go_after(end_of(flow, work), work)
 }
@@ -259,7 +269,7 @@ pub fn letting_go(flow: &Compiled, work: &Work) -> bool {
 /// Whether what the work holds outside is being let go, as [`letting_go`] says, the work having ended so where `end`
 /// says it has.
 pub fn letting_go_after(end: Option<End>, work: &Work) -> bool {
-    release(end, work).is_some()
+    to_let_go(end, work).is_some()
 }
 
 /// How the work ended, where it has (`end`) and what it holds outside is to be let go: nothing of it is under way, no
@@ -267,16 +277,21 @@ pub fn letting_go_after(end: Option<End>, work: &Work) -> bool {
 /// was last reopened; and no failure to let go waits for the owner, as the engine's pause of the work after its end
 /// that the owner has not let on from.
 fn release(end: Option<End>, work: &Work) -> Option<End> {
+    to_let_go(end, work).filter(|_| at_rest(work))
+}
+
+/// How the work ended, where it has (`end`) and what it holds outside is to be let go, whatever is under way of it
+/// still: the letting go has begun with its end, and a round or a call under way is stopped or withdrawn before it is
+/// done. It is not let go already since the work was last reopened, and no failure to let go waits for the owner.
+fn to_let_go(end: Option<End>, work: &Work) -> Option<End> {
     let r = &work.records;
     if r.released().is_some() {
         return None;
     }
     let end = end?;
-    // Where the work ended: its cancel that stands, or its merge's finish, the last of all.
-    let end_at = match end {
-        End::Cancelled => r.cancelled(),
-        End::Merged => r.finished.last().map(|f| f.at),
-    };
+    // Where the work ended: its cancel that stands, its end as merged outside the engine, or its merge's finish, the
+    // last of all.
+    let end_at = decide::ended_at(end, r);
     let failed =
         (r.pauses.iter()).rposition(|p| p.paused && p.by == Pauser::Engine && end_at.is_some_and(|e| p.at > e));
     if let Some(failed) = failed
@@ -284,7 +299,7 @@ fn release(end: Option<End>, work: &Work) -> Option<End> {
     {
         return None;
     }
-    at_rest(work).then_some(end)
+    Some(end)
 }
 
 /// Whether nothing of the work is under way: every round of its runs has come back and every call has its result, so
@@ -301,6 +316,10 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
     match event {
         event @ (Event::Look
         | Event::Paused { .. }
+        | Event::Followed { .. }
+        | Event::Unfollowed { .. }
+        | Event::Cleared { .. }
+        | Event::Talked { .. }
         | Event::Resumed
         | Event::Done { .. }
         | Event::Ran { .. }
@@ -393,10 +412,23 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             if flow.flow.place(&cell).is_none() {
                 return Err(Refused::NoSuchCell(cell));
             }
+            // A cell is let go on only where the work waits at it past its limit.
+            let at_its_limit = match decide(&flow.flow, &work.records) {
+                Decision::Wait { at, on } => {
+                    at == cell && (on.iter()).any(|w| matches!(w, Waited::Limit { .. } | Waited::Calls { .. }))
+                }
+                _ => false,
+            };
+            if !at_its_limit {
+                return Err(Refused::NotAtItsLimit(cell));
+            }
             let at = work.tick();
             work.records.let_go.push(LetGo { cell, at });
         }
         Event::Cancelled { why } => {
+            if work.records.merged_outside().is_some() {
+                return Err(Refused::AlreadyStopped);
+            }
             if work.records.cancelled().is_none() {
                 let at = work.tick();
                 work.records.cancels.push(at);
@@ -404,6 +436,19 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     work.why_cancelled.insert(at, why);
                 }
             }
+        }
+        Event::MergedOutside { pull, why } => {
+            // A work that is stopped, or whose last cell has a run, takes no merge outside the engine: it has ended, or
+            // merges as that run finishes.
+            let r = &work.records;
+            let merged = flow.flow.cells().last().is_some_and(|last| {
+                (r.started.iter()).any(|s| s.cell == last.id && !r.abandoned.iter().any(|a| a.run == s.run))
+            });
+            if work.records.stopped().is_some() || merged {
+                return Err(Refused::AlreadyStopped);
+            }
+            let at = work.tick();
+            work.records.outside_merges.push(OutsideMerge { at, pull, why });
         }
         Event::Reopened { why } => {
             if work.records.cancelled().is_none() {
@@ -435,6 +480,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     why,
                     failure: Failure::Other,
                     resets: None,
+                    hindrance: None,
                     spent,
                 },
                 effects,
@@ -495,6 +541,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             why,
             failure,
             resets,
+            hindrance,
             spent,
         } => {
             if began(work, run) == ended(work, run) {
@@ -516,6 +563,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         why: why.clone(),
                         failure,
                         resets,
+                        hindrance,
                     },
                 );
                 let told = told(&flow.flow, &work.records, run).unwrap_or_default();
@@ -609,6 +657,73 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 why,
                 waits_for,
             });
+        }
+        Event::Followed { added, why } => {
+            // One followed already adds nothing: the entry that stands keeps its baseline.
+            if !work.records.followed() {
+                let at = work.tick();
+                // What is added with the follow option is wholly new to the owner; what someone asks to follow later is
+                // new from the moment it is followed.
+                let (cause, baseline) = match added {
+                    true => (FollowCause::Added, None),
+                    false => (FollowCause::Asked { why }, Some(at)),
+                };
+                work.records.follows.push(Follow {
+                    at,
+                    followed: true,
+                    cause,
+                    baseline,
+                });
+            }
+        }
+        Event::Unfollowed { why } => {
+            if work.records.followed() {
+                let at = work.tick();
+                work.records.follows.push(Follow {
+                    at,
+                    followed: false,
+                    cause: FollowCause::Asked { why },
+                    baseline: None,
+                });
+            }
+        }
+        Event::Cleared { upto } => {
+            if upto >= work.tick() {
+                return Err(Refused::NoSuchPlace { upto: upto.0 });
+            }
+            // What was cleared already is not cleared again.
+            if work.records.clears.iter().all(|c| c.upto < upto) {
+                let at = work.tick();
+                work.records.clears.push(Cleared { at, upto });
+            }
+        }
+        Event::Talked { who, after, text } => {
+            if text.trim().is_empty() {
+                return Err(Refused::SaysNothing);
+            }
+            let latest = work::talk::latest(work);
+            if after > latest {
+                return Err(Refused::ReadTooFar { after, latest });
+            }
+            let at = work.tick();
+            work.talked.push(Talked {
+                at,
+                n: latest + 1,
+                who,
+                after,
+                text,
+            });
+            // The owner's words follow the item where it is not followed, from this follow on: what the architect
+            // answers after them is new to the owner. One followed already keeps the follow that stands.
+            if who == work::talk::Who::Owner && !work.records.followed() {
+                let at = work.tick();
+                work.records.follows.push(Follow {
+                    at,
+                    followed: true,
+                    cause: FollowCause::Talked,
+                    baseline: Some(at),
+                });
+            }
         }
         Event::Resumed => {
             let at = work.tick();
@@ -716,6 +831,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 run,
                 round,
                 usd_micros: spent.usd_micros,
+                unpriced: spent.unpriced,
                 uncached_tokens: spent.uncached_tokens,
                 cache_written_tokens: spent.cache_written_tokens,
                 cached_tokens: spent.cached_tokens,
@@ -896,7 +1012,17 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let Some(told) = told(&flow.flow, &work.records, run) else {
         return false;
     };
-    let Some(requires) = requires(flow, &choices, &nothing_but, &answers, &told, work, run) else {
+    let stuck = |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+    let Some(requires) = requires(
+        flow,
+        &choices,
+        &nothing_but,
+        &answers,
+        &told,
+        Some(run::Stuck(&stuck)),
+        work,
+        run,
+    ) else {
         return false;
     };
     let Some(started) = work.records.started.iter().find(|s| s.run == run) else {
@@ -934,8 +1060,9 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
                 .collect();
             Given::SentBack(unmet)
         }
-        Step::Wait { failed, ms } => {
-            // The wait is counted from the end of the round that failed.
+        Step::Wait { failed, ms, not_before } => {
+            // The wait is counted from the end of the round that failed, and where the host named a time, ends not
+            // before it.
             let ended_at = (work.records.returned.iter())
                 .filter(|r| r.run == run)
                 .map(|r| r.at)
@@ -943,7 +1070,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
             let Some(ended_at) = ended_at else {
                 return false;
             };
-            let until = Time(at.time_of(work, ended_at).0.saturating_add(ms));
+            let until = Time((at.time_of(work, ended_at).0.saturating_add(ms)).max(not_before.unwrap_or(0)));
             call(work, run, None, Call::Wait { until, failed }, effects);
             return true;
         }
@@ -1173,12 +1300,14 @@ pub(crate) fn nothing_but(flow: &Compiled) -> BTreeMap<BlockId, BTreeMap<String,
 
 /// What the flow requires of what the run's cell returns, with what its round was told; none where the run's cell is
 /// not in the flow.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn requires<'a>(
     flow: &'a Compiled,
     choices: &'a BTreeMap<BlockId, Vec<String>>,
     nothing_but: &'a BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>>,
     answered_by: &'a BTreeMap<BlockId, Answer>,
     told: &'a Told,
+    stuck: Option<run::Stuck<'a>>,
     work: &Work,
     run: RunId,
 ) -> Option<Requires<'a>> {
@@ -1198,7 +1327,29 @@ pub(crate) fn requires<'a>(
         nothing_but,
         questions: asked::questions_of(flow, &spec.id),
         words: spoken::words_of(flow, &spec.id),
+        stuck,
     })
+}
+
+/// What a return of the run's cell that meets everything else would leave the work unable to do ([`run::Stuck`]): the
+/// blocks of an agent's cell that would let the work go on, as the walk reads the records with the return taken
+/// ([`decide::stuck_blocks`]). An act of the engine's has none.
+pub(crate) fn stuck_blocks(
+    flow: &Compiled,
+    work: &Work,
+    choices: &BTreeMap<BlockId, Vec<String>>,
+    run: RunId,
+    dealt_with: &[BlockId],
+    writes: &[Write],
+) -> Vec<BlockId> {
+    let agent = (work.records.started.iter().find(|s| s.run == run))
+        .and_then(|s| flow.flow.place(&s.cell))
+        .and_then(|place| flow.cells.get(place))
+        .is_some_and(|spec| spec.kind == Kind::Agent);
+    match agent {
+        true => decide::stuck_blocks(&flow.flow, &work.records, run, dealt_with, writes, choices),
+        false => Vec::new(),
+    }
 }
 
 /// Of each block that runs the run's cell and that an act of the engine's after the cell writes, what runs that act
@@ -1309,9 +1460,15 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             read: Vec::new(),
             protected: BTreeMap::new(),
         },
-        Back::Failed { why, failure, .. } => run::Return::Failed {
+        Back::Failed {
+            why,
+            failure,
+            hindrance,
+            ..
+        } => run::Return::Failed {
             failure: *failure,
             why: why.clone(),
+            hindrance: *hindrance,
             waits: (waits(work, run, i).into_iter())
                 .map(|call| run::Call {
                     call,
@@ -1354,8 +1511,8 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
     run::Log { rounds, let_go, let_on }
 }
 
-/// The waits the engine made after the run's round at this place, counted from none, which failed in passing: those
-/// made after the round ended and before the next began.
+/// The waits the engine made after the run's round at this place, counted from none, which failed in passing or which
+/// the host only kept from running for now: those made after the round ended and before the next began.
 fn waits(work: &Work, run: RunId, round: usize) -> Vec<CallId> {
     let r = &work.records;
     let ended = r.returned.iter().filter(|e| e.run == run).map(|e| e.at).nth(round);

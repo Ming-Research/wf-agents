@@ -215,6 +215,136 @@ fn an_item_whose_work_ended_takes_no_change_until_it_is_reopened() {
 }
 
 #[test]
+fn an_item_merged_outside_the_engine_ends_as_that_and_those_that_depend_on_it_wait_for_it_no_more() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (_, wb) = h.add(new_item("b", &[a], "short"));
+    h.let_on(wb);
+    assert_eq!(h.decision(wb), waits_for_dependencies("draft"));
+    let (changed, todos) = h.changes(vec![(a, Asked::MergedOutside(559))]).expect("a is ended");
+    assert_eq!(changed, [true]);
+    // b, which waits for a, begins in the same call, as it does for a merge or a cancel.
+    let todos = h.released(todos);
+    assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
+    assert_eq!(h.decision(wa), Decision::Ended(End::MergedOutside));
+    assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
+    let merges = h
+        .d()
+        .work(wa)
+        .expect("the work is there")
+        .work
+        .records
+        .outside_merges
+        .clone();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(
+        (merges[0].pull, merges[0].why.as_deref()),
+        (559, Some("the planner says why"))
+    );
+    // It is no merge of the engine's and no cancel: nothing of it was merged, and nothing took the item away.
+    assert!(
+        h.d()
+            .work(wa)
+            .expect("the work is there")
+            .work
+            .records
+            .cancelled()
+            .is_none()
+    );
+}
+
+#[test]
+fn an_item_merged_outside_the_engine_takes_no_other_change_no_cancel_and_no_reopen() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (_, todos) = h.changes(vec![(a, Asked::MergedOutside(559))]).expect("a is ended");
+    h.released(todos);
+    let ended = Unchangeable::Ended(End::MergedOutside);
+    for asked in [
+        item(ItemChange::Title("other".into())),
+        Asked::Cancel,
+        Asked::MergedOutside(560),
+    ] {
+        assert_eq!(refused(&mut h, vec![(a, asked)]), unchangeable(a, ended.clone()));
+    }
+    // Only a cancelled item is reopened, and a merge is never undone.
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::NotCancelled)
+    );
+}
+
+#[test]
+fn a_cancelled_item_and_a_pull_request_that_is_no_pull_request_are_not_merged_outside_the_engine() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (b, _) = h.add(new_item("b", &[], "short"));
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::MergedOutside(0))]),
+        not_made(a, Refused::BadPull)
+    );
+    let (_, todos) = h.changes(vec![(b, Asked::Cancel)]).expect("b is cancelled");
+    h.released(todos);
+    assert_eq!(
+        refused(&mut h, vec![(b, Asked::MergedOutside(559))]),
+        unchangeable(b, Unchangeable::Ended(End::Cancelled))
+    );
+}
+
+#[test]
+fn an_item_whose_work_has_begun_is_merged_outside_the_engine_once_what_it_had_under_way_has_ended() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "plain"));
+    h.let_on(wa);
+    let (run, ..) = h.round(wa);
+    let (_, todos) = h.changes(vec![(a, Asked::MergedOutside(559))]).expect("a is ended");
+    assert_eq!(
+        todos,
+        vec![Todo {
+            work: wa,
+            effect: Effect::Stop { run }
+        }]
+    );
+    let spent = h.spent();
+    let todos = h.on(
+        wa,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    // What the work held is let go as for a cancel: its own pull request, if it has one, is closed.
+    assert!(
+        (todos.iter()).any(|t| matches!(
+            t.effect,
+            Effect::Release {
+                end: End::MergedOutside
+            }
+        )),
+        "{todos:?}"
+    );
+    assert_eq!(h.decision(wa), Decision::Ended(End::MergedOutside));
+    h.released(todos);
+}
+
+#[test]
+fn an_item_is_not_reopened_under_an_item_that_was_merged_outside_the_engine() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (b, wb) = h.add(new_item("b", &[a], "short"));
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    h.released(todos);
+    let (_, todos) = h.changes(vec![(b, Asked::MergedOutside(559))]).expect("b is ended");
+    h.released(todos);
+    assert_eq!(h.decision(wb), Decision::Ended(End::MergedOutside));
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::MergedDependants(vec![b]))
+    );
+}
+
+#[test]
 fn an_item_is_cancelled_under_the_items_that_depend_on_it_and_they_keep_their_dependency_and_wait_no_more() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
@@ -340,6 +470,50 @@ fn a_cancelled_item_is_reopened_paused_and_let_on_makes_its_place_again() {
     assert!((todos.iter()).any(|t| matches!(t.effect, Effect::Release { .. })));
     h.released(todos);
     assert_eq!(h.d().work(wa).unwrap().work.records.releases.len(), 2);
+}
+
+// The cancel of an item withdraws a call its work's run asked for and that has no result: the letting go the cancel
+// begins is not done while the call is under way, and the item is not reopened meanwhile, as the call would be asked
+// for again though it was withdrawn.
+#[test]
+fn a_cancelled_item_is_not_reopened_while_a_call_withdrawn_for_its_cancel_has_no_result() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "plain"));
+    h.let_on(wa);
+    let todos = h.returns(wa, Came::asks(vec![tool("tool 0")]));
+    let calls: Vec<CallId> = (todos.iter())
+        .filter_map(|todo| match &todo.effect {
+            Effect::Call { call, .. } => Some(*call),
+            _ => None,
+        })
+        .collect();
+    let [call] = calls[..] else {
+        panic!("one call is asked for: {todos:?}")
+    };
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    assert_eq!(
+        todos,
+        vec![Todo {
+            work: wa,
+            effect: Effect::Withdraw { call }
+        }]
+    );
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::LettingGo)
+    );
+    // The call has its result: the work lets go of what it held, and the item is reopened once that is done.
+    let todos = h.answer(wa, call);
+    assert!(
+        (todos.iter()).any(|t| matches!(t.effect, Effect::Release { .. })),
+        "the cancelled work lets go of what it held: {todos:?}"
+    );
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::LettingGo)
+    );
+    h.released(todos);
+    h.changes(vec![(a, Asked::Reopen)]).expect("a is reopened");
 }
 
 #[test]

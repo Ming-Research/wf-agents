@@ -25,9 +25,11 @@ use service::{Handle, Levels, Mark, Projects};
 use store::WorkNumber;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::attention::{Times, Wanted};
 use crate::items_cache::{Failure, ItemsCache};
 use crate::plan::{Candidates, Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Way};
 use crate::pulls::Pulls;
+use crate::talks::Talks;
 use crate::works::{
     Act, Added, Broken, CallPage, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
     ForkPage, ItemChanges, ItemsChanged, LevelsPage, NewItem, ProjectsPage, Refusal, RoundPage, Said, SystemPage,
@@ -35,14 +37,21 @@ use crate::works::{
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
-/// these projects, and a work's rounds run at them.
-pub fn router(handle: Handle, levels: Levels, projects: Projects) -> Router {
+/// these projects, and a work's rounds run at them; `wf-agents wait` goes by these times.
+pub fn router(handle: Handle, levels: Levels, projects: Projects, times: Times, talks: Talks) -> Router {
     let cache = std::sync::Arc::new(ItemsCache::new(handle.clone(), levels.clone()));
-    router_over(cache, handle, levels, projects)
+    router_over(cache, handle, levels, projects, times, talks)
 }
 
 /// [`router`], reading the items through this cache, which the caller keeps to see what it has worked out.
-pub fn router_over(cache: std::sync::Arc<ItemsCache>, handle: Handle, levels: Levels, projects: Projects) -> Router {
+pub fn router_over(
+    cache: std::sync::Arc<ItemsCache>,
+    handle: Handle,
+    levels: Levels,
+    projects: Projects,
+    times: Times,
+    talks: Talks,
+) -> Router {
     let levels = std::sync::Arc::new(levels);
     let shown = LevelsPage::of(&levels);
     let named = ProjectsPage::of(&projects);
@@ -58,6 +67,13 @@ pub fn router_over(cache: std::sync::Arc<ItemsCache>, handle: Handle, levels: Le
             pulls(handle, cache.clone(), projects.clone(), query)
         }
     };
+    let attention = {
+        let (cache, talks) = (cache.clone(), talks.clone());
+        move |handle: State<Handle>, asked: Result<Query<Wanted>, QueryRejection>| {
+            crate::attention::attention(handle, cache.clone(), times, talks.clone(), asked)
+        }
+    };
+    let talking = crate::talks::router(handle.clone(), talks);
     let work = move |handle: State<Handle>, path: Result<Path<u64>, PathRejection>| {
         work(handle, cache.clone(), to_show.clone(), path)
     };
@@ -96,13 +112,14 @@ pub fn router_over(cache: std::sync::Arc<ItemsCache>, handle: Handle, levels: Le
         .route("/api/v1/works/{work}/calls/{call}", get(call))
         .route("/api/v1/works/{work}/acts", post(act))
         .route("/api/v1/works/{work}/runs/{run}/forks", post(fork))
-        .route("/api/v1/attention", get(crate::attention::attention))
+        .route("/api/v1/attention", get(attention))
         .route("/api/v1/system", get(system_now))
         .route("/api/v1/system/under-way", get(crate::system::under_way))
         .route("/api/v1/engine", get(engine))
         .route("/api/v1/engine/acts", post(engine_act))
         .route("/api/v1/changes", get(changes))
         .with_state(handle)
+        .merge(talking)
 }
 
 async fn engine(State(handle): State<Handle>) -> Response {
@@ -637,7 +654,9 @@ async fn act(State(handle): State<Handle>, path: Result<Path<u64>, PathRejection
     }
     match handle.act(number, act.taken()).await {
         // Words said answer with the cell the engine gave them to; every other act with nothing.
-        Ok(service::Acted { reached: Some(cell) }) => Json(Said {
+        Ok(service::Acted {
+            reached: Some(cell), ..
+        }) => Json(Said {
             reached: cell.to_string(),
         })
         .into_response(),

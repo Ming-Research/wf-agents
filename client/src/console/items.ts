@@ -1,16 +1,16 @@
 // The items as the console shows them: a tree by their dependencies, each item under the item whose dependency on it is
 // its main one, at the top the items nothing depends on; under each other item that depends on it, after the items
 // standing there, a shadow of it that points to its place, a done or a cancelled item as any other. The tree holds the
-// items that stand as one of the kinds the owner ticks, and what stands over them. Each item with items under it folds
-// them away, as the owner last chose or else where neither it nor any of them is open, and counts them by how they
-// stand, and apart the shadows among them, which fold with them. Each item carries its own state, its work while it
+// items that stand as one of the kinds the owner ticks, the items the owner follows whatever the boxes say, and what
+// stands over them. Each item with items under it folds them away, as the owner last chose or else where neither it nor
+// any of them is open and none of them is followed, and counts them by how they stand, and apart the shadows among
+// them, which fold with them. Each item carries its own state, its work while it
 // goes on, whether the work has begun, and how many of the things its work waits for wait for the owner; and a work's
 // age and what it has taken, as a card and the item's window say them. Pure, so that it is tested on its own.
 //
-// It reads the items as `works-api.ts` gives them. The interface does not say which of an item's dependents is its
-// main one: the first of them by number is.
+// It reads the items as `works-api.ts` gives them, each with its main dependent as the engine's store keeps it.
 
-import type { CellNow, Held, Item, Items, Now, Pauser, Summary, Wait } from '../works-api';
+import type { CellNow, Fresh, Held, Item, Items, Now, Pauser, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
 import { stateOf } from '../works/words';
@@ -75,6 +75,8 @@ export type Shown = {
   /// Of an item whose work has ended, the lines that work added and removed; none where it changed none, or the item's
   /// work goes on, whose own `lines` say them.
   endedLines?: Lines | null;
+  /// Of an item whose work has ended, when it merged or was cancelled, as the engine says; none where it goes on.
+  endedTime?: number | null;
   /// How many things its work waits on the owner for, as the engine's one list of it counts them.
   asks: number;
   /// How many questions put to the owner its work has standing that hold it at nothing yet, which the owner may answer
@@ -83,15 +85,23 @@ export type Shown = {
   /// It is a deliverable: an item that says what is to be delivered and is made of the items under it, with no work
   /// of its own to show. Its flow says so (`deliver`); until the engine has that flow, the page's rule above does.
   deliver: boolean;
-  /// New to the owner, or changed since they last read it (mock: `mock.ts`).
-  unseen: boolean;
-  /// Messages from others the owner has not read (mock: `mock.ts`).
-  unread: number;
+  /// Whether an area is new to the owner in it (`Summary.news` is not empty, which is `changed`).
+  fresh: Fresh;
+  /// How many areas are new to the owner in it (`Summary.news`).
+  areasNew: number;
+  /// Whether the owner follows it (`Summary.followed`), which its card marks by a star. Never a shadow, whose item's
+  /// card is marked where it stands.
+  followed: boolean;
   /// Whether its work has begun, which is whether it has run a round ([`started`]).
   begun: boolean;
+  /// Whether its work is under way: it has begun, has not ended, and is not paused ([`underWay`]). Never of a shadow.
+  underWay: boolean;
   /// A shadow of the item under an item that depends on it by a dependency that is not its main one: it points to the
   /// item's place, and carries none of its work, its questions or the items under it.
   shadow: boolean;
+  /// How its work stands as the engine says, whether or not the card draws the work: what pointing at the card says
+  /// (`stateSaid`). None for a shadow, and for an item with no work.
+  stands: Pick<ShownWork, 'now' | 'cells' | 'waits'> | null;
   /// Its work while it goes on, once it has run a round, or before that while it is halted or waits for the owner, the
   /// card then of one row ([`drawn`]); else none, the card an open item's, of one row.
   work: ShownWork | null;
@@ -101,6 +111,11 @@ export type Shown = {
   /// holds them. None for an item with nothing under it, and for a shadow.
   fold?: Fold | null;
 };
+
+/// Whether the owner has something to read of an item: an area is new in it. The one test of what the map marks of an
+/// item, and of a folded item for what is under it; the card says only how many areas are new.
+export const somethingNew = (s: Pick<Shown, 'fresh' | 'areasNew'>): boolean =>
+  s.fresh !== 'none' || s.areasNew > 0;
 
 /// What an item's work makes of it.
 export function standingOf(i: Item | undefined): ItemStanding {
@@ -118,6 +133,10 @@ export const started = (w: Summary): boolean => w.from != null;
 /// Whether a work still goes on: not merged and not cancelled.
 const live = (w: Summary) => w.now.kind !== 'merged' && w.now.kind !== 'cancelled';
 
+/// Whether a work is under way: it has begun ([`started`]), has not ended, and is not paused.
+export const underWay = (w: Summary): boolean =>
+  started(w) && live(w) && w.paused === null && w.now.kind !== 'paused';
+
 /// Whether a card draws the work, in the colours of how it stands: while it goes on, once it has begun, and before
 /// that while it is halted or waits for the owner, which a card says in red whether or not the work has run. Its second
 /// row it draws only once the work has run a round (`ShownWork.from`); one paused or waiting for other items before
@@ -134,6 +153,24 @@ export const NO_PROJECT = 'No project';
 /// The project an item is of, as the console names it.
 export const projectOf = (i: Item): string => i.project ?? NO_PROJECT;
 
+/// Whether the owner follows an item, as the engine says: a followed item stands in the tree whatever the boxes say.
+export const followedOf = (i: Item): boolean => itemOf(i).followed;
+
+/// The items as the engine read them, with what the owner asked of following some of them that the engine does not say
+/// yet: each item of `asked` followed or let go as asked, nothing new in one let go. So the page draws a follow or an
+/// unfollow at once, before the items are read again.
+export function withFollows(data: Items, asked: ReadonlyMap<number, boolean>): Items {
+  if (asked.size === 0) return data;
+  return {
+    ...data,
+    items: data.items.map((i) => {
+      const followed = asked.get(i.number);
+      if (followed === undefined || followed === (i.work.followed === true)) return i;
+      return { ...i, work: { ...i.work, followed, news: followed ? i.work.news : [] } };
+    }),
+  };
+}
+
 /// The projects the installation names (`named`) and those the items are of, in the order the owner last put them in
 /// (`kept`), and those not in it after them, by name, the items of no project last.
 export function projectsIn(data: Items, kept: readonly string[], named: readonly string[] = []): string[] {
@@ -145,17 +182,18 @@ export function projectsIn(data: Items, kept: readonly string[], named: readonly
   return [...known, ...rest];
 }
 
-/// Each item's main dependent, which it stands under in the tree: the first by number of the items of its own project
-/// that depend on it. An item that only items of other projects depend on stands at the top of its own project's tree,
-/// and a shadow of it stands under each of them.
+/// Each item's main dependent, which it stands under in the tree: the item whose dependency on it the engine's store
+/// keeps as its main one (`Item.mainDependent`), where that item is of its own project. An item whose main dependent is
+/// of another project stands at the top of its own project's tree, and a shadow of it under each item that depends on
+/// it.
 function mainDependents(data: Items): Map<number, number> {
   const byId = new Map(data.items.map((i) => [i.number, i]));
   const main = new Map<number, number>();
-  for (const i of [...data.items].sort((a, b) => a.number - b.number))
-    for (const d of i.dependsOn) {
-      const of = byId.get(d);
-      if (of !== undefined && !main.has(d) && projectOf(of) === projectOf(i)) main.set(d, i.number);
-    }
+  for (const i of data.items) {
+    if (i.mainDependent === null) continue;
+    const dependent = byId.get(i.mainDependent);
+    if (dependent !== undefined && projectOf(dependent) === projectOf(i)) main.set(i.number, i.mainDependent);
+  }
   return main;
 }
 
@@ -183,9 +221,10 @@ export function findItems(data: Items, query: string, most = 8): Item[] {
   return found.slice(0, most);
 }
 
-/// The tree of the items that stand as one of `shown` stands, and what stands over them; each item the owner folded or
-/// unfolded in `folds` as he last chose, the others folded where neither they nor anything under them is open. Given
-/// `project`, the tree of that project's items alone.
+/// The tree of the items that stand as one of `shown` stands, the items the owner follows however they stand, and what
+/// stands over them; each item the owner folded or unfolded in `folds` as he last chose, the others folded where neither
+/// they nor anything under them is open and nothing under them is followed. Given `project`, the tree of that project's
+/// items alone.
 export function shownTree(
   data: Items,
   shown: ReadonlySet<ItemStanding> = new Set(['open']),
@@ -194,6 +233,7 @@ export function shownTree(
 ): Shown[] {
   const byId = new Map(data.items.map((i) => [i.number, i]));
   const standing = (id: number): ItemStanding => standingOf(byId.get(id));
+  const follows = new Set(data.items.filter(followedOf).map((i) => i.number));
   const main = mainDependents(data);
   const under = new Map<number, number[]>();
   const besides = new Map<number, number[]>();
@@ -208,13 +248,13 @@ export function shownTree(
       under.set(i.number, [...(under.get(i.number) ?? []), d]);
       above.add(d);
     }
-  // An item is kept when it or something under it stands as one of those shown. An item met again on its own way down,
-  // which only a cycle of dependencies does, is not gone down again.
+  // An item is kept when it or something under it stands as one of those shown, or is followed. An item met again on
+  // its own way down, which only a cycle of dependencies does, is not gone down again.
   const kept = new Map<number, boolean>();
   const keep = (id: number): boolean => {
     const known = kept.get(id);
     if (known !== undefined) return known;
-    const own = shown.has(standing(id));
+    const own = shown.has(standing(id)) || follows.has(id);
     kept.set(id, own);
     const children = (under.get(id) ?? []).map(keep);
     const k = own || children.some((c) => c);
@@ -252,11 +292,13 @@ export function shownTree(
       // Only a work that goes on has questions to answer.
       ahead: w === undefined ? 0 : aheadOf(w),
       deliver: deliverable || w?.delivers === true,
-      // New to the owner exactly when something is unread: one fact, not two.
-      unseen: (mock?.unread ?? 0) > 0,
-      unread: mock?.unread ?? 0,
+      fresh: mock?.fresh ?? 'none',
+      areasNew: mock?.areasNew ?? 0,
+      followed: follows.has(id),
       begun: w !== undefined && started(w),
+      underWay: w !== undefined && underWay(w),
       shadow: false,
+      stands: w === undefined ? null : { now: w.now, cells: w.cells, waits: waitsOf(w) },
       work:
         w !== undefined && drawn(w) && !deliverable && !w.delivers
           ? {
@@ -278,6 +320,7 @@ export function shownTree(
             }
           : null,
       endedLines: w !== undefined && !drawn(w) ? linesOf(w) : null,
+      endedTime: w !== undefined && (w.now.kind === 'merged' || w.now.kind === 'cancelled') ? w.now.time : null,
       children: [...children, ...shadows],
       fold:
         children.length + shadows.length === 0 ? null : foldOf(standing(id), children, shadows.length, folds.get(id)),
@@ -292,10 +335,13 @@ export function shownTree(
     asks: 0,
     ahead: 0,
     deliver: false,
-    unseen: false,
-    unread: 0,
+    fresh: 'none',
+    areasNew: 0,
+    followed: false,
     begun: false,
+    underWay: false,
     shadow: true,
+    stands: null,
     work: null,
     children: [],
   });
@@ -305,24 +351,74 @@ export function shownTree(
     .map((i) => make(i.number));
 }
 
-/// The items of the tree `roots` in its order, each before the items under it, with how many stops each has: each
-/// thing its red and its orange counts count, which n and N walk on the console. A shadow stands for an item placed
-/// elsewhere, and is left out.
-export function walkOrder(roots: Shown[]): { id: number; stops: number }[] {
+/// Why the tree of a project shows no item: the project has none; or it has some, every one of a kind whose box is not
+/// ticked, `count` of them, the boxes `unticked` being those of the kinds they are of, in the order of [`STANDINGS`].
+export type Empty = { kind: 'none' } | { kind: 'hidden'; count: number; unticked: ItemStanding[] };
+
+/// Why the tree of `project` shows no item with the boxes `shown` ticked; none where it shows one, and where the items
+/// it has stand in the trees of other projects, under the items those depend on, which the boxes do not hide.
+export function emptyOf(data: Items, shown: ReadonlySet<ItemStanding>, project: string): Empty | null {
+  if (shownTree(data, shown, new Map(), project).length > 0) return null;
+  const own = data.items.filter((i) => projectOf(i) === project);
+  if (own.length === 0) return { kind: 'none' };
+  const hidden = own.filter((i) => !shown.has(standingOf(i)));
+  const unticked = STANDINGS.filter((s) => hidden.some((i) => standingOf(i) === s));
+  return hidden.length === 0 ? null : { kind: 'hidden', count: hidden.length, unticked };
+}
+
+/// The items of the tree `roots` in its order, each before the items under it, with how many stops each has: by default
+/// each thing its red and its orange counts count, which n and N walk on the console; with `count` another count, as the
+/// replies not read, which m and M walk. A shadow stands for an item placed elsewhere, and is left out.
+export function walkOrder(
+  roots: Shown[],
+  count: (s: Shown) => number = (s) => s.asks + s.ahead,
+): { id: number; stops: number }[] {
   const order: { id: number; stops: number }[] = [];
   const go = (s: Shown) => {
     if (s.shadow) return;
-    order.push({ id: s.id, stops: s.asks + s.ahead });
+    order.push({ id: s.id, stops: count(s) });
     s.children.forEach(go);
   };
   roots.forEach(go);
   return order;
 }
 
+/// The items of the tree `roots` that have a fold, which `O` unfolds.
+export function foldable(roots: Shown[]): number[] {
+  const ids: number[] = [];
+  const go = (s: Shown) => {
+    if (s.fold != null) ids.push(s.id);
+    s.children.forEach(go);
+  };
+  roots.forEach(go);
+  return ids;
+}
+
+/// The items of the tree `roots` that `o` folds: each with a fold under which no item, at any depth, has its work under
+/// way or is followed, at every level, so that unfolding one shows the next level folded. Whether the item's own work is
+/// under way, or the item itself followed, does not count: folding it hides only what is under it. A shadow's item stands
+/// elsewhere, and is shown there, so a shadow counts for nothing.
+export function quietFolds(roots: Shown[]): number[] {
+  const ids: number[] = [];
+  // Whether `s` or an item under it has its work under way or is followed.
+  const busy = (s: Shown): boolean => {
+    if (s.shadow) return false;
+    const under = s.children.map(busy).some((b) => b);
+    if (s.fold != null && !under) ids.push(s.id);
+    return s.underWay || s.followed || under;
+  };
+  roots.forEach(busy);
+  return ids;
+}
+
+/// Whether an item under `s`, at any depth, is followed; a shadow's item stands elsewhere, and is not under it.
+const followedUnder = (s: Shown): boolean => s.children.some((c) => !c.shadow && (c.followed || followedUnder(c)));
+
 /// The fold of an item that stands as `own` stands, with `children` standing under it and `shadows` shadows beside
 /// them: how many items stand under it by how they stand, at every depth, and how many shadows; folded as the owner
-/// last chose (`chosen`), or else where neither it nor any item under it is open, so that what still has open work in
-/// it shows how far it has come. A shadow's item, which stands elsewhere, does not count for that.
+/// last chose (`chosen`), or else where neither it nor any item under it is open and no item under it is followed, so
+/// that what still has open work in it shows how far it has come, and what the owner follows shows how it ended. A
+/// shadow's item, which stands elsewhere, does not count for that.
 function foldOf(own: ItemStanding, children: Shown[], shadows: number, chosen: boolean | undefined): Fold {
   const under: Under = { open: 0, done: 0, cancelled: 0, elsewhere: shadows };
   for (const c of children) {
@@ -330,7 +426,8 @@ function foldOf(own: ItemStanding, children: Shown[], shadows: number, chosen: b
     for (const s of STANDINGS) under[s] += c.fold?.under[s] ?? 0;
     under.elsewhere += c.fold?.under.elsewhere ?? 0;
   }
-  return { folded: chosen ?? (own !== 'open' && under.open === 0), under };
+  const followed = children.some((c) => c.followed || followedUnder(c));
+  return { folded: chosen ?? (own !== 'open' && under.open === 0 && !followed), under };
 }
 
 /// How long a work has gone on, as a short label and the tone of its age: under half an hour, under an hour, or an

@@ -58,7 +58,7 @@ mod words;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId};
+use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
 use driver::{Asked, Driver, Failed, Found, NewItem, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
@@ -220,7 +220,8 @@ pub enum Act {
         content: String,
         value: Option<String>,
     },
-    /// Lets the cell go on at its limit.
+    /// Lets the cell go on at its limit: the work waits at the cell for the owner past the cell's limit. Any other cell
+    /// is refused.
     LetGo {
         cell: CellId,
     },
@@ -256,12 +257,34 @@ pub enum Act {
         version: u64,
         option: u64,
     },
+    /// Follows the work's item, for this reason where one is given; one followed already is left as it is.
+    Follow {
+        why: Option<String>,
+    },
+    /// Stops following the work's item, for this reason where one is given.
+    Unfollow {
+        why: Option<String>,
+    },
+    /// Clears what is new in the work's item: all that was written up to this place is read. A place the work has not
+    /// reached is refused.
+    Clear {
+        upto: u64,
+    },
+    /// Says this in the work's item's talk, as the owner or the architect, as having read it up to the message numbered
+    /// `after` (none, 0).
+    Talk {
+        who: work::talk::Who,
+        after: u64,
+        text: String,
+    },
 }
 
-/// What came of an act the loop took: of one that says the owner's words, the cell the engine gave them to.
+/// What came of an act the loop took: of one that says the owner's words, the cell the engine gave them to; of one that
+/// says something in the item's talk, the number the message took there.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Acted {
     pub reached: Option<CellId>,
+    pub said: Option<u64>,
 }
 
 /// Something happened: these works grew, an item was added where `items`, the copies of the database changed where
@@ -331,6 +354,8 @@ pub enum Refusal {
     /// No token can be kept or given, for this reason, as what keeps the tokens says ([`Tokens::closed`]): no account
     /// is added or taken.
     Closed(String),
+    /// The work is held at fault: nothing more is decided of it, and what was to happen to it was not kept.
+    AtFault(WorkNumber),
     /// The loop has ended.
     Gone,
 }
@@ -565,7 +590,8 @@ impl Service {
                 // nothing of the work's records did, so that what reads a work's records is not told to read them.
                 let going = matches!(along, Some(Along::Going(_)));
                 // What a work does now may have changed, though no record of it grew.
-                if self.driver.along(work, under, along) {
+                let now = self.now()?;
+                if self.driver.along(now, work, under, along) {
                     let _ = self.changed.send(Changed {
                         works: if going { Vec::new() } else { vec![work] },
                         items: false,
@@ -914,6 +940,24 @@ impl Service {
                 version,
                 option,
             },
+            Act::Follow { why } => Event::Followed { added: false, why },
+            Act::Unfollow { why } => Event::Unfollowed { why },
+            Act::Clear { upto } => Event::Cleared { upto: Seq(upto) },
+            Act::Talk { who, after, text } => {
+                // The message is the talk's next, and is read back once the driver has kept it: a work held at fault
+                // keeps nothing more of what happens to it.
+                let latest = (self.driver.work(work))
+                    .map(|kept| work::talk::latest(kept.work))
+                    .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let todos =
+                    (self.driver.happened(now, work, Event::Talked { who, after, text })).map_err(Refusal::Failed)?;
+                let kept = (self.driver.work(work)).is_some_and(|kept| work::talk::latest(kept.work) == latest + 1);
+                if !kept {
+                    return Err(Refusal::AtFault(work));
+                }
+                acted.said = Some(latest + 1);
+                return Ok((todos, acted));
+            }
             Act::Result { call, result } => {
                 // A call the engine makes has its result from what makes it: a person's answer to it would be a
                 // second one.

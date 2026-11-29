@@ -24,9 +24,15 @@ A cancel takes away no dependency on its item, and a dependency on a cancelled i
 - rejected: an agent proposed that a deliver item all of whose parts were cancelled not deliver, but wait for the architect to cancel it; the owner rejected it, because a dependency on a cancelled item is the same as one on a merged item, and waits for nothing.
 
 ### decision a-cancelled-item-is-not-reopened-under-a-merged-item
-A cancelled item is not reopened while an item that merged, or one whose merge is under way, depends on it; any other item that depends on it waits for it again.
+A cancelled item is not reopened while an item that merged, outside the engine too, or one whose merge is under way, depends on it; any other item that depends on it waits for it again.
 - replaced: Reopening a cancelled item whatever depended on it, and refusing to reopen an item that depended on a cancelled one, was on main; the owner changed it, because a work started past a cancelled item would stop midway, or merge while it is open, and a cancelled item no longer holds anyone.
 - replaced: Refusing to reopen a cancelled item while an item whose work had started and not ended depended on it was on main; the owner changed it, because a started work now waits where it stands, so stopping midway is no reason, and only a merge under way could pass the open item.
+
+### decision an-item-may-end-by-a-merge-outside-the-engine
+An item's work ends as merged by a pull request outside the engine, kept with its number and a reason; the page shows it as merged, no merge's cost counts it, and it is never reopened.
+- replaced: Ending an item done in a session by cancelling it, with the pull request named in the reason, was on main; the owner changed it, because the page drew it as cancelled, like an item given up, and the engine could not tell the two endings apart.
+- rejected: an agent proposed no new ending, only the page drawing a cancel whose reason names a pull request as merged; the owner rejected it, because one cancel would then mean two things, the page would read the reason's words, and the engine still could not tell them apart.
+- rejected: an agent proposed the engine checking on the host that the pull request merged before it ends the item; the owner rejected it, because the check would put a call outside the engine into the judgment of a change, which is pure, and a cancel is not checked either.
 
 ### decision a-title-is-counted-in-words
 An item's title has at most `items.title_max` words, each Chinese character counting as one; a longer one is refused when the item is added or its title changed, saying how many it has.

@@ -370,8 +370,10 @@ struct History {
     paused: bool,
     /// The latest decision that was neither `Busy` nor an end.
     last_move: Option<Decision>,
-    /// Whether a person cancelled the work.
+    /// Whether a person stopped the work from outside: cancelled it, or ended its item as merged outside the engine.
     cancelled: bool,
+    /// Whether that was ending its item as merged outside the engine, and not a cancel.
+    merged_outside: bool,
     /// What the properties found.
     verdict: Verdict,
     /// Each decision the driver took, with what it was taken on.
@@ -535,6 +537,7 @@ impl History {
             paused: false,
             last_move: None,
             cancelled: false,
+            merged_outside: false,
             verdict: Verdict::default(),
             moments: Vec::new(),
             looked_at: (0, 0),
@@ -586,11 +589,28 @@ impl History {
             }
             Decision::Ended(End::Cancelled) => {
                 assert!(self.cancelled, "the work ended cancelled though no one cancelled it");
+                assert!(
+                    !self.merged_outside,
+                    "the work ended cancelled though its item was merged outside"
+                );
                 self.w.person_writes(BRIEF);
                 assert_eq!(
                     self.decide(),
                     Decision::Ended(End::Cancelled),
                     "a cancelled work went on"
+                );
+                false
+            }
+            Decision::Ended(End::MergedOutside) => {
+                assert!(
+                    self.merged_outside,
+                    "the work ended merged outside though no one ended it so"
+                );
+                self.w.person_writes(BRIEF);
+                assert_eq!(
+                    self.decide(),
+                    Decision::Ended(End::MergedOutside),
+                    "a work whose item was merged outside the engine went on"
                 );
                 false
             }
@@ -805,6 +825,7 @@ impl History {
                     Back::Failed(failure) => Return::Failed {
                         failure: *failure,
                         why: "it failed".to_string(),
+                        hindrance: None,
                         waits: (r.called.iter())
                             .filter(|c| {
                                 c.run == run
@@ -837,9 +858,10 @@ impl History {
 
     /// What the run's returns come to taken together, from the design's own words (decision
     /// a-sent-back-return-is-completed-by-what-is-missing) and not from the deciding code: each return that came back
-    /// is completed by the ones after it, but for the blocks that the faults it was sent back for name, and a return
-    /// that asks for calls is neither carried nor carried into. What it deals with, what it writes, and whether it asks
-    /// for calls.
+    /// is completed by the ones after it, but for the blocks that the faults it was sent back for name; a return that
+    /// asks for calls holds only what stood before it, and where it follows one sent back, also not the blocks of a
+    /// verdict sent back for no point or of an answer in the tree that left the tree unchanged, which a return that
+    /// completes them would check again. What it deals with, what it writes, and whether it asks for calls.
     fn together(&self, run: RunId) -> (Vec<BlockId>, Vec<Write>, bool) {
         let (mut dealt, mut writes, mut calls) = (Vec::<BlockId>::new(), Vec::<Write>::new(), false);
         let mut before: Option<usize> = None;
@@ -852,12 +874,12 @@ impl History {
             else {
                 continue;
             };
-            let carries = before.is_some() && !calls && asked.is_empty();
-            if carries {
+            let asking = !asked.is_empty();
+            if let Some(before) = before {
                 let faults = self
                     .sent
                     .get(&run)
-                    .and_then(|m| m.get(&before.unwrap()))
+                    .and_then(|m| m.get(&before))
                     .cloned()
                     .unwrap_or_default();
                 let wrong: Vec<BlockId> = faults
@@ -869,10 +891,13 @@ impl History {
                         | Unmet::NotAValue { block, .. }
                         | Unmet::NotAChoice { block }
                         | Unmet::WrittenOver { block, .. }
-                        | Unmet::ChoiceChanged { block } => vec![block.clone()],
+                        | Unmet::ChoiceChanged { block }
+                        | Unmet::NotAnEntry { block: Some(block), .. } => vec![block.clone()],
                         Unmet::NothingBut { block, besides, .. } => {
                             std::iter::once(block.clone()).chain(besides.iter().cloned()).collect()
                         }
+                        Unmet::NoPoint { block, .. } if asking => vec![block.clone()],
+                        Unmet::TreeUnchanged { blocks, .. } if asking => blocks.clone(),
                         _ => Vec::new(),
                     })
                     .collect();
@@ -881,14 +906,19 @@ impl History {
                 dealt.clear();
                 writes.clear();
             }
-            for name in dealt_with {
-                if !dealt.contains(name) {
-                    dealt.push(name.clone());
+            if asking {
+                // It deals with nothing, and what it wrote itself is none of what it asks for.
+                dealt.clear();
+            } else {
+                for name in dealt_with {
+                    if !dealt.contains(name) {
+                        dealt.push(name.clone());
+                    }
                 }
+                writes.retain(|w| !now.iter().any(|n| n.block == w.block));
+                writes.extend(now.iter().cloned());
             }
-            writes.retain(|w| !now.iter().any(|n| n.block == w.block));
-            writes.extend(now.iter().cloned());
-            calls = !asked.is_empty();
+            calls = asking;
             before = Some(i);
         }
         (dealt, writes, calls)
@@ -929,6 +959,7 @@ impl History {
             nothing_but: &BTreeMap::new(),
             questions: None,
             words: None,
+            stuck: None,
         };
         let hold = decide::hold_in(&flow, &self.w.records, run, self.room);
         let step = run::next(&self.log_of(run), requires, hold);
@@ -1374,10 +1405,16 @@ impl History {
         }
         let prose = self.prose_block(at);
         match self.rng.below(100) {
-            0 => {
+            0 if self.rng.below(2) == 0 => {
                 self.note("a person cancels the work".into());
                 self.cancelled = true;
                 self.w.cancel();
+            }
+            0 => {
+                self.note("a person ends the work's item as merged outside the engine".into());
+                self.cancelled = true;
+                self.merged_outside = true;
+                self.w.merge_outside(1);
             }
             1..=10 => {
                 self.note(format!("a person writes {BRIEF}"));

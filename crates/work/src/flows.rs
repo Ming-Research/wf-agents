@@ -262,6 +262,7 @@ mod tests {
         // Each of the first run's names went to T4 and then to T5; the run recorded between the moves went only to T4's
         // reading after it, which does not touch T2.
         assert_eq!(once("T5"), 4, "{read:#?}");
+        // The block's name is held by the first run's started, finished, put-in and written entries and by its content.
         assert_eq!(once("t5_words"), 5, "{read:#?}");
         assert!(read.contains(&"started T2 [BlockId(\"t2_words\")] [Changed { block: BlockId(\"t2_words\"), was: None, worked: None, behind: false }]".to_string()), "{read:#?}");
         assert!(

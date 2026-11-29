@@ -77,11 +77,24 @@ pub struct Records {
     /// Each time the work's item was reopened, each after a cancel, in order: the cancel before it no longer stands.
     #[serde(default)]
     pub reopens: Vec<Seq>,
+    /// Each time the work's item was ended as merged by a pull request outside the engine, in order. Once one stands
+    /// the item is what it ended as: it is never reopened, so there is one at most. Records kept before the engine
+    /// kept them have none, and read so.
+    #[serde(default)]
+    pub outside_merges: Vec<OutsideMerge>,
     /// Each time what the work held outside the engine was let go, once it had ended and nothing of it was under way:
     /// its worktree, and its pull request where it did not merge. Records kept before the engine let go of anything
     /// have none, and read so. What was let go since the work's latest reopen is [`Records::released`].
     #[serde(default)]
     pub releases: Vec<Seq>,
+    /// Each time the work's item came to be followed or ceased to be, in order: the latest says which it is. Records kept
+    /// before the engine kept follows have none, and read so: the item is not followed.
+    #[serde(default)]
+    pub follows: Vec<Follow>,
+    /// Each time the owner cleared what was new in the work's item: everything written up to the place `upto` is read.
+    /// Records kept before the engine kept clears have none, and read so.
+    #[serde(default)]
+    pub clears: Vec<Cleared>,
 }
 
 impl Records {
@@ -154,7 +167,10 @@ impl Records {
             pauses: kept(&self.pauses, |e| e.at, place),
             cancels: kept(&self.cancels, |at| *at, place),
             reopens: kept(&self.reopens, |at| *at, place),
+            outside_merges: kept(&self.outside_merges, |e| e.at, place),
             releases: kept(&self.releases, |at| *at, place),
+            follows: kept(&self.follows, |e| e.at, place),
+            clears: kept(&self.clears, |e| e.at, place),
         }
     }
 
@@ -172,11 +188,77 @@ impl Records {
         !self.done.iter().any(|d| d.call == call) && !self.done.iter().any(|d| d.call == held.wait)
     }
 
+    /// The place of every entry of the records, in no order: each entry takes a place of its own.
+    pub(crate) fn entry_places(&self) -> impl Iterator<Item = Seq> + '_ {
+        (self.started.iter().map(|e| e.at))
+            .chain(self.rounds.iter().map(|e| e.at))
+            .chain(self.returned.iter().map(|e| e.at))
+            .chain(self.called.iter().map(|e| e.at))
+            .chain(self.done.iter().map(|e| e.at))
+            .chain(self.held.iter().map(|e| e.at))
+            .chain(self.finished.iter().map(|e| e.at))
+            .chain(self.abandoned.iter().map(|e| e.at))
+            .chain(self.put_in.iter().map(|e| e.at))
+            .chain(self.hurried.iter().map(|e| e.at))
+            .chain(self.written.iter().map(|e| e.at))
+            .chain(self.questions.iter().map(|e| e.at))
+            .chain(self.answers.iter().map(|e| e.at))
+            .chain(self.let_go.iter().map(|e| e.at))
+            .chain(self.pauses.iter().map(|e| e.at))
+            .chain(self.follows.iter().map(|e| e.at))
+            .chain(self.clears.iter().map(|e| e.at))
+            .chain(self.cancels.iter().copied())
+            .chain(self.reopens.iter().copied())
+            .chain(self.outside_merges.iter().map(|e| e.at))
+            .chain(self.releases.iter().copied())
+    }
+
+    /// The place the next entry would take: one after the latest of every entry's.
+    pub fn next_place(&self) -> Seq {
+        Seq(self.entry_places().map(|at| at.0 + 1).max().unwrap_or(0))
+    }
+
+    /// The follow entry that stands: the latest, which says whether the item is followed.
+    pub fn follow(&self) -> Option<&Follow> {
+        self.follows.iter().max_by_key(|f| f.at)
+    }
+
+    /// Whether the work's item is followed: its latest follow entry says it is.
+    pub fn followed(&self) -> bool {
+        self.follow().is_some_and(|f| f.followed)
+    }
+
+    /// The place after which what was written is new to the owner: the later of the latest clear and where the follow
+    /// that stands begins (its baseline). None where nothing is read: what a follow began with no baseline and no clear
+    /// since leave new is everything.
+    pub fn baseline(&self) -> Option<Seq> {
+        let cleared = self.clears.iter().map(|c| c.upto).max();
+        let followed = self.follow().and_then(|f| f.baseline);
+        cleared.max(followed)
+    }
+
+    /// Whether the entry at this place is new to the owner: it stands after what they have read.
+    pub fn is_after_baseline(&self, place: Seq) -> bool {
+        self.baseline().is_none_or(|baseline| place > baseline)
+    }
+
     /// The cancel that stands: the latest cancel, where no reopen came after it.
     pub fn cancelled(&self) -> Option<Seq> {
         let cancel = self.cancels.iter().max().copied()?;
         let reopened = self.reopens.iter().any(|at| *at > cancel);
         (!reopened).then_some(cancel)
+    }
+
+    /// The merge outside the engine that stands, if the work's item was ended by one.
+    pub fn merged_outside(&self) -> Option<&OutsideMerge> {
+        self.outside_merges.iter().max_by_key(|e| e.at)
+    }
+
+    /// Where a person stopped the work from outside, so that nothing of it goes on: the cancel that stands, or the
+    /// merge outside the engine that ended its item, whichever is the latest.
+    pub fn stopped(&self) -> Option<Seq> {
+        let outside = self.merged_outside().map(|e| e.at);
+        self.cancelled().max(outside)
     }
 
     /// When what the work held outside was let go, where it was since the work's latest reopen: a reopened work holds
@@ -246,6 +328,14 @@ pub enum Obstacle {
 pub enum Retry {
     In(u64),
     At(u64),
+}
+
+/// What keeps the host from carrying out what it was asked for now, and when it may be asked again where it says: the
+/// host's refusal of a call or of an act's round that passes by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hindrance {
+    pub obstacle: Obstacle,
+    pub retry: Option<Retry>,
 }
 
 /// A call was held: the host could not carry it out for now, for this reason, and the engine made the call `wait`,
@@ -411,6 +501,47 @@ pub enum Who {
 pub struct LetGo {
     pub cell: CellId,
     pub at: Seq,
+}
+
+/// Why the work's item came to be followed, or ceased to be. Data only: the page says it in words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FollowCause {
+    /// It was added with the follow option, which the command line sets.
+    Added,
+    /// Someone asked for it, and said why where they gave a reason; every unfollow.
+    Asked { why: Option<String> },
+    /// It was followed as the store was brought up to date, for a reply the owner had not read.
+    Upgraded,
+    /// The owner said something in the item's talk.
+    Talked,
+}
+
+/// The work's item came to be followed, or ceased to be (design decision an-item-is-followed-until-the-owner-says-not).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Follow {
+    pub at: Seq,
+    pub followed: bool,
+    pub cause: FollowCause,
+    /// The place after which what is written is new to the owner while this entry stands, if no clear is later: none
+    /// where nothing is read, as of an item added with the follow option, whose whole text is new.
+    pub baseline: Option<Seq>,
+}
+
+/// The work's item was ended as merged by a pull request outside the engine (decision
+/// an-item-may-end-by-a-merge-outside-the-engine): the pull request's number on the host, and why where whoever ended
+/// it said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideMerge {
+    pub at: Seq,
+    pub pull: u64,
+    pub why: Option<String>,
+}
+
+/// The owner cleared what was new in the work's item: all that was written up to this place is read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cleared {
+    pub at: Seq,
+    pub upto: Seq,
 }
 
 /// The work was paused, or let on again.

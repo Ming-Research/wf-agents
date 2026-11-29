@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 65);
+    assert_eq!(tables.len(), 71);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -166,6 +166,39 @@ pub(crate) fn before_held_calls(work: &mut Work) {
     work.records.held.clear();
 }
 
+/// A work as a file made before version 36 of the schema holds it: the cost of every round, keep-warm ping and fork is
+/// known, no table saying where it was not.
+pub(crate) fn before_unpriced(work: &mut Work) {
+    for spent in work.spent.values_mut() {
+        spent.unpriced = false;
+    }
+    for ping in &mut work.pinged {
+        ping.spent.unpriced = false;
+    }
+    for fork in &mut work.forked {
+        fork.unpriced = false;
+    }
+}
+
+/// A work as a file made before version 39 of the schema holds it: no job of a run of the CI says how long it waited for
+/// a runner, which no column kept.
+pub(crate) fn before_jobs_said_how_long_they_queued(work: &mut Work) {
+    for timed in &mut work.timed {
+        for job in &mut timed.reading.jobs {
+            job.queued_millis = None;
+        }
+    }
+}
+
+/// A work as a file migrated from before version 41 holds it: such a file kept no follow or clear, whatever
+/// the history the work was made from has, and the migration follows a work only for a reply the owner had not read,
+/// which the flows of these works declare no cell's words block for.
+pub(crate) fn before_follows_were_kept(mut work: Work) -> Work {
+    work.records.follows.clear();
+    work.records.clears.clear();
+    work
+}
+
 /// The work as a file made with this earlier version of the schema holds it, and a file of this version that holds
 /// it: the rows a store of this version keeps, each copied into the earlier file in the columns its table has there.
 pub(crate) fn kept_in(version: u32, work: &Work) -> (Db, Db) {
@@ -174,9 +207,17 @@ pub(crate) fn kept_in(version: u32, work: &Work) -> (Db, Db) {
 
 /// As [`kept_in`], of several works, the first of the first item and each after it of an item of its own.
 fn kept_in_works(version: u32, works: &[&Work]) -> (Db, Db) {
+    kept_in_flows(version, works, &[])
+}
+
+/// As [`kept_in_works`], with these versions of flows kept first, which the works may have been on.
+pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptFlow]) -> (Db, Db) {
     let new = Db::new();
     {
         let mut store = new.open();
+        for flow in flows {
+            store.keep_flow(flow).expect("the flow is kept");
+        }
         let number = first_work(&mut store);
         store.save(number, works[0]).expect("the work is saved");
         for (i, work) in works.iter().enumerate().skip(1) {
@@ -205,6 +246,19 @@ fn kept_in_works(version: u32, works: &[&Work]) -> (Db, Db) {
         file.execute("ATTACH DATABASE ?1 AS new", [path])
             .expect("the new file is attached");
         for table in dump(&old.path).into_keys().filter(|t| t != "schema_version") {
+            // A table a new file no longer has holds no row of it: `owner_read` of versions 37 to 40 is replaced by what
+            // version 41 keeps, and a file made with it keeps no reads.
+            let kept_in_new: bool = file
+                .query_row(
+                    "SELECT count(*) > 0 FROM new.sqlite_master WHERE type = 'table' AND name = ?1",
+                    [&table],
+                    |row| row.get(0),
+                )
+                .expect("the new file's tables are listed");
+            if !kept_in_new {
+                assert_eq!(table, "owner_read", "a new file lacks the table {table}");
+                continue;
+            }
             let mut query = file
                 .prepare(&format!("PRAGMA main.table_info({table})"))
                 .expect("the table is described");
@@ -240,7 +294,7 @@ fn a_file_made_with_the_first_version_of_the_schema_is_migrated_and_its_pauses_r
     assert_eq!(pauses, 2, "the old file holds the pause and the letting on");
 
     let store = old.open();
-    assert_eq!(store.load(WorkNumber(1)), Ok(work));
+    assert_eq!(store.load(WorkNumber(1)), Ok(before_follows_were_kept(work)));
     // The version's one row reads this version, as it does in a new file: code that reads the row finds no older one.
     assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
     assert_eq!(versions(&new.path), [SCHEMA_VERSION]);
@@ -273,6 +327,7 @@ fn a_file_of_version_9_is_migrated_and_its_runs_read_as_dealing_with_everything_
     work.pulls.clear();
     before_pauses_waited_for_items(&mut work);
     before_held_calls(&mut work);
+    before_unpriced(&mut work);
     // Nor how long the tests and jobs of a run of the CI took, which version 30 keeps.
     work.timed.clear();
     // Its tries recorded the directory of the program's settings as their account, which version 21 keeps apart.
@@ -295,6 +350,7 @@ fn a_file_of_version_9_is_migrated_and_its_runs_read_as_dealing_with_everything_
     let loaded = store.load(WorkNumber(1)).expect("the work loads");
     assert!(loaded.records.finished.iter().all(|f| f.dealt_with.is_none()));
     assert!(loaded.records.finished[0].writes[0].meaning_unchanged);
+    let work = before_follows_were_kept(work);
     assert_eq!(loaded, work);
     // A work of the new form is kept in it beside, as in a file made at this version.
     let new = of_the_new_form();
@@ -566,8 +622,8 @@ fn a_file_of_version_17_is_migrated_and_each_of_its_writes_reads_as_holding_what
     let new = new.open();
     assert_eq!(new.load(WorkNumber(1)), Ok(kept.clone()));
     assert_eq!(new.load(WorkNumber(2)), Ok(other.clone()));
-    assert_eq!(store.load(WorkNumber(1)), Ok(kept));
-    assert_eq!(store.load(WorkNumber(2)), Ok(other));
+    assert_eq!(store.load(WorkNumber(1)), Ok(before_follows_were_kept(kept)));
+    assert_eq!(store.load(WorkNumber(2)), Ok(before_follows_were_kept(other)));
 }
 
 /// A file of version 17 that lacks something `make` takes out of it, given the places of the request written and of the
@@ -636,6 +692,7 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
     let mut work = d.work;
     before_pauses_waited_for_items(&mut work);
     before_held_calls(&mut work);
+    before_unpriced(&mut work);
     // A file of version 20 kept no times of the runs of the CI, which version 30 keeps.
     work.timed.clear();
     for ran in &mut work.ran {
@@ -678,11 +735,13 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         "no round of the file has a try whose tokens add up to its own"
     );
     assert!(!before["spent"].is_empty(), "the work has rounds that took something");
-    // The file has no table of forks yet, which a later version makes empty.
-    for (table, written) in [("spent", 5), ("pinged", 6), ("forked", 6)] {
+    // The file has no table of forks yet, which a later version makes empty. A later version also added, after the cost,
+    // whether some of it is not known: none of it, as every cost was priced then.
+    for (table, unpriced, written) in [("spent", 4, 6), ("pinged", 5, 7), ("forked", 5, 7)] {
         let mut told_apart: Vec<Vec<String>> = (before.get(table).into_iter().flatten())
             .map(|row| {
                 let mut row = row.clone();
+                row.insert(unpriced, "Integer(0)".to_string());
                 row.insert(written, "Null".to_string());
                 row
             })
@@ -717,7 +776,7 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         columns(&new.path),
         "the migrated file has other tables than a new one"
     );
-    assert_eq!(store.load(WorkNumber(1)), Ok(work));
+    assert_eq!(store.load(WorkNumber(1)), Ok(before_follows_were_kept(work)));
     assert_eq!(store.accounts(), Ok(Vec::new()));
 }
 

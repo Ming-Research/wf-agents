@@ -1,8 +1,9 @@
 // What the window beside the console shows of an item beyond what the interface gives: its body (a section for each
 // datum its flow's card names, with the choices that wait for the owner where they stand in it), the messages under
-// it, the owner's and the replies, and where the questions put to the owner stand among them. Pure, so that the window
-// draws made-up items as it will draw real ones.
+// it, the owner's and the replies, where the questions put to the owner stand among them, and which sections start
+// folded. Pure, so that the window draws made-up items as it will draw real ones.
 
+import type { Region } from '../works-api';
 import { pointersIn } from './markdown';
 
 /// Who writes a message, or is named in one to receive it, besides a cell or a line of the flow.
@@ -12,8 +13,8 @@ export type Who = 'owner' | 'architect' | 'assistant';
 /// (`D1`), the implementation (`I1`), or a cell that asked the owner a question while working.
 export type MessageCell = string;
 
-/// A passage of the body, written in markdown. Changed when it changed since the owner last marked the item read.
-export type Passage = { kind: 'text'; text: string; changed?: boolean };
+/// A passage of the body, written in markdown.
+export type Passage = { kind: 'text'; text: string };
 
 /// A part of the body: a passage, or a choice that waits for the owner where it stands in the text, which the owner
 /// may already have confirmed while others still wait. A choice a cell asked while working (`asks`) is answered to the
@@ -28,7 +29,6 @@ export type Part =
       recommended: number | null;
       chosen: number | null;
       confirmed?: boolean;
-      changed?: boolean;
       asks?: { cell: string; question: string; version: number };
       holds?: boolean;
       /// Why the cell that asked it does not run now, where its condition does not hold: the question holds the work at
@@ -50,7 +50,13 @@ export type Message = {
   text: string;
   /// Of the owner's words to a cell: whether a run of that cell has begun with them; of any other message, none.
   taken?: boolean;
+  /// Of a reply of a cell that the engine counts as one: the block, the number of the version that holds it and the
+  /// place of the entry that wrote it, by which the engine names it among what is new; of any other message, none.
+  reply?: { block: string; version: number; at: number };
 };
+
+/// A version of a block of the work, by its block and its number among the block's versions, as the engine names it.
+export type ReadVersion = { block: string; version: number };
 
 /// A section of the body: a datum the flow's card names, by its name, with the passages of its current version.
 export type BodySection = { title: string; parts: Part[] };
@@ -64,9 +70,36 @@ export type Body = {
   messages: Message[];
 };
 
-/// How many parts of the body changed since the owner last read the item.
-export const changedIn = (b: Body): number =>
-  b.sections.flatMap((s) => s.parts).filter((p) => p.changed === true).length;
+/// Whether a section of the body, by its title, which is the datum the card names, is new to the owner, as the engine's
+/// areas new in the item say.
+export const sectionIsNew = (news: readonly Region[], title: string): boolean =>
+  news.some((r) => r.kind === 'section' && r.block === title);
+
+/// Whether a reply of a cell is new to the owner, as the engine's areas new in the item say: by its block and the place
+/// of the entry that wrote it.
+export const replyIsNew = (news: readonly Region[], reply: { block: string; at: number }): boolean =>
+  news.some((r) => r.kind === 'reply' && r.block === reply.block && r.at === reply.at);
+
+/// Whether a message of the architect in the item's talk, by its number there, is new to the owner, as the engine's
+/// areas new in the item say.
+export const talkIsNew = (news: readonly Region[], n: number): boolean =>
+  news.some((r) => r.kind === 'talk' && r.n === n);
+
+/// Which sections of the Item tab start folded as the window opens an item, though the owner has not folded them: a
+/// section of the card by its title, the talk with the architect, and the owner's words to the cells with their
+/// answers.
+export type Shut = { section: (title: string) => boolean; talk: boolean; agents: boolean };
+
+/// Where something in the item is new to the owner and nothing in it waits on the owner, each section that holds
+/// nothing new, so that what is new stands near the top; else none, so that no question to answer is folded away.
+export function shutAtFirst(news: readonly Region[], waiting: boolean): Shut {
+  const folds = news.length > 0 && !waiting;
+  return {
+    section: (title) => folds && !sectionIsNew(news, title),
+    talk: folds && !news.some((r) => r.kind === 'talk'),
+    agents: folds && !news.some((r) => r.kind === 'reply'),
+  };
+}
 
 /// A question as a message quotes it to discuss it: its sentence, then each option's label, each on a line.
 export const quoteOf = (c: Choice): string => [c.question, ...c.options.map((o) => o.label)].join('\n');

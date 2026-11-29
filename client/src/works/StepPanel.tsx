@@ -13,9 +13,9 @@ import { Fragment, type ReactNode, useCallback, useContext, useEffect, useRef } 
 
 import { StateMark, markName } from '../marks';
 import { Attr, Fold, ListRow, Sign, StatusLine } from '../parts';
-import type { CallRow, Following, Handed, Round, Run, Step, Unmet, WorkPage } from '../works-api';
+import type { CallRow, Following, Handed, Now, Round, Run, Step, Unmet, WorkPage } from '../works-api';
 import { ChosenRound } from './chosen-round';
-import { CallsTook, Opener, Parts } from './marks';
+import { CallsTook, Opener, Parts, useNow } from './marks';
 import { type HistoryRow, type SessionStep, runState } from './placing';
 import { ContextKeys, DoneList, Keys, MissedKeys, SystemPrompt, TookKeys } from './Round';
 import type { Reader } from './source';
@@ -32,6 +32,7 @@ import {
   clock,
   duration,
   fullTime,
+  givenAgain,
   isOpen,
   isWayRound,
   plain,
@@ -281,11 +282,12 @@ function MeaningWord({ page, block, at }: { page: WorkPage; block: string; at: n
 }
 
 /// How a run stands, as its Step's first line says it: its mark's name, and of a run that failed whether its last round
-/// failed or what it handed in was sent back, each to be given again.
-function standWords(run: Run, mark: RunState): string {
+/// failed or what it handed in was sent back, and when it is given again: once the work is let on, or, where a pause
+/// holds it, once the pause is lifted.
+function standWords(run: Run, mark: RunState, now: Now): string {
   if (mark !== 'failed') return capital(markName(mark));
   const why = run.rounds.at(-1)?.back?.kind === 'handedIn' ? 'its return was sent back' : 'its last round failed';
-  return `${capital(markName(mark))}: ${why}, to be given again`;
+  return `${capital(markName(mark))}: ${why}, ${givenAgain(now)}`;
 }
 
 /// A new session a run began, and why: begun anew, begun again under its id, or compacted.
@@ -314,6 +316,8 @@ function RunStep({ run, mark, began, page, reader, shown }: {
   const wayRound = isWayRound(run);
   // The calls of tools the work waits at this run for, where it does: the run then stands as the work does.
   const calls = mark === 'waiting' ? callsWaited(page.summary) : [];
+  // How long a call has waited for its turn on a machine is kept current, as how long it has waited is beside it.
+  const waited = useNow(calls.length > 0);
   // What its rounds ran on and the sessions they ran in, each once, in the order its rounds first did.
   const ranOn = [
     ...new Map(
@@ -344,7 +348,7 @@ function RunStep({ run, mark, began, page, reader, shown }: {
       <div className="status-line">
         <StateMark state={mark} />
         <span className="status-word">
-          {calls.length > 0 ? <Parts parts={callWaitParts(calls)} /> : standWords(run, mark)}
+          {calls.length > 0 ? <Parts parts={callWaitParts(calls, waited)} /> : standWords(run, mark, page.summary.now)}
         </span>
         {calls.length > 0 && <CallsTook work={page.summary} />}
         <span className="mono">{run.cell}</span>
@@ -511,10 +515,12 @@ const ACT_WORDS = {
   paused: 'Paused',
   resumed: 'Resumed',
   cancelled: 'Cancelled',
+  mergedOutside: 'Merged outside the engine',
   reopened: 'Reopened',
 } as const;
 
-/// An act on the work: a let-go, a pause, a let-on, a cancel or a reopening of the owner's, or a pause of the engine's.
+/// An act on the work: a let-go, a pause, a let-on, a cancel, an end as merged outside the engine or a reopening of the
+/// owner's, or a pause of the engine's.
 function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
   const what = {
     letGo: step.kind === 'letGo' ? `The owner let ${step.cell} go on past its limit of ways round, and its count started anew` : '',
@@ -525,6 +531,9 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
     resumed: 'The work was let on: its rounds begin again',
     cancelled: `The work's item was cancelled: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${
       step.kind === 'cancelled' && step.why ? sentence(step.why) : ''
+    }`,
+    mergedOutside: `The work's item was ended as merged by a pull request outside the engine: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${
+      step.kind === 'mergedOutside' && step.why ? sentence(step.why) : ''
     }`,
     reopened:
       step.kind === 'reopened'

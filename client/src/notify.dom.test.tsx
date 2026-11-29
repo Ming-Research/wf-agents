@@ -5,10 +5,19 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AGAIN_MS, firstOpening, heldByWork, newlyHeld, openingOf, useNotifications } from './notify';
-import type { Item, Items, Now, Wait } from './works-api';
+import {
+  AGAIN_MS,
+  firstOpening,
+  heldByWork,
+  mergedByWork,
+  newlyDone,
+  newlyHeld,
+  openingOf,
+  useNotifications,
+} from './notify';
+import type { InstallationWait, Item, Items, Now, Wait } from './works-api';
 import { fixtureItems } from './works/fixtures';
-import { waitCount } from './works/words';
+import { STATE, waitCount } from './works/words';
 
 /// The browser's notifications, as a test sees them: each one made, and the leave the page was given.
 class Told {
@@ -175,8 +184,8 @@ describe("the browser's notifications", () => {
       return { items, outage: null };
     };
     draw(at({ kind: 'stalled', at: 'M2', on: [], by: [], why: 'Nothing new runs `M2`.' }));
-    draw(at({ kind: 'paused', at: 'plan', by: 'owner', why: null }));
-    draw(at({ kind: 'everything', at: 'plan', by: 'owner' }));
+    draw(at({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }));
+    draw(at({ kind: 'everything', ran: true, at: 'plan', by: 'owner' }));
     draw(at({ kind: 'fault', words: 'Two entries at 3' }));
     draw(at({ kind: 'waits', at: 'M1', on: [{ kind: 'outside', source: 'main', cell: 'M1', why: 'w' }] }));
     expect(Told.made).toEqual([]);
@@ -192,6 +201,47 @@ describe("the browser's notifications", () => {
     Told.permission = 'denied';
     draw(withWaits(142, [question(9), question(10)]));
     expect(Told.made).toEqual([]);
+  });
+
+  it("tell once of the engine's pause of every work each time it begins, which no work waits on the owner for, and open the console", () => {
+    const engineStopped = (since: number): InstallationWait => ({
+      key: 'everything',
+      why: 'The engine paused every work when it started, and waits for you to let them go on.',
+      ends: { kind: 'resume' },
+      since,
+    });
+    const draw = drawn({ items: [], outage: null });
+    // What is there at the first reading is old, and the same pause read again is no new one.
+    draw({ items: [], outage: null, waits: [engineStopped(5000)] });
+    expect(Told.made.map((n) => [n.title, n.options.tag, n.options.renotify])).toEqual([
+      [
+        'Waiting for you: The engine paused every work when it started, and waits for you to let them go on.',
+        'wf-agents-everything',
+        true,
+      ],
+    ]);
+    draw({ items: [], outage: null, waits: [engineStopped(5000)] });
+    expect(Told.made).toHaveLength(1);
+    act(() => Told.made[0].onclick?.());
+    expect(window.location.hash).toBe('#/console');
+    expect(Told.made[0].closed).toBe(true);
+    // The owner lifted it, and the engine paused everything again: a new pause, told again.
+    draw({ items: [], outage: null, waits: [] });
+    draw({ items: [], outage: null, waits: [engineStopped(9000)] });
+    expect(Told.made).toHaveLength(2);
+  });
+
+  it("count the engine's pause of every work among what is left in the reminder each hour, and tell nothing of one the page found at its first reading", () => {
+    vi.useFakeTimers();
+    const waits: InstallationWait[] = [{ key: 'everything', why: 'The engine paused every work.', ends: { kind: 'resume' }, since: 5000 }];
+    drawn({ items: [], outage: null, waits });
+    expect(Told.made).toEqual([]);
+    act(() => {
+      vi.advanceTimersByTime(AGAIN_MS);
+    });
+    expect(Told.made.map((n) => [n.title, n.options.tag])).toEqual([[waitCount(1), 'wf-agents-waits']]);
+    act(() => Told.made[0].onclick?.());
+    expect(window.location.hash).toBe('#/console');
   });
 
   it('tell again each hour how many things are left, while any is', () => {
@@ -211,6 +261,65 @@ describe("the browser's notifications", () => {
     expect(first).toMatch(/^#\/console\/items\/\d+\/waits\//);
     act(() => Told.made[0].onclick?.());
     expect(window.location.hash).toBe(first);
+  });
+
+  it('tell once of an item the owner follows as its work merges, by its item, opening it in the console, and of none not followed, of no cancel and of nothing at the first reading', () => {
+    const now = (n: number, to: Now, followed: boolean): Items => {
+      const items = fixtureItems().items.map((i): Item =>
+        i.number === n ? { ...i, work: { ...i.work, now: to, followed, waits: [] } } : i,
+      );
+      return { items, outage: null };
+    };
+    const going: Now = { kind: 'next', cell: 'implement' };
+    // What has merged at the first reading is old.
+    const draw = drawn(now(142, { kind: 'merged', time: 5000 }, true));
+    expect(Told.made).toEqual([]);
+    draw(now(142, going, true));
+    draw(now(142, { kind: 'merged', time: 5000 }, true));
+    expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag, n.options.renotify])).toEqual([
+      [`${STATE.merged}: #142 Keep the panel's width`, undefined, 'wf-agents-done-142', true],
+    ]);
+    // Read again merged, it is told of no more.
+    draw(now(142, { kind: 'merged', time: 5000 }, true));
+    expect(Told.made).toHaveLength(1);
+    act(() => Told.made[0].onclick?.());
+    expect(window.location.hash).toBe('#/console/items/142');
+    // An item not followed that merges, and one followed that is cancelled, are told of not at all.
+    draw(now(142, going, false));
+    draw(now(142, { kind: 'merged', time: 5000 }, false));
+    draw(now(142, going, true));
+    draw(now(142, { kind: 'cancelled', time: 5000 }, true));
+    expect(Told.made).toHaveLength(1);
+  });
+
+  it('count no item that is done among what is left in the reminder each hour, which counts only what waits', () => {
+    vi.useFakeTimers();
+    const none = (to: Now, followed: boolean): Items => ({
+      items: fixtureItems().items.map((i): Item => ({
+        ...i,
+        work: { ...i.work, waits: [], ...(i.number === 142 ? { now: to, followed } : {}) },
+      })),
+      outage: null,
+    });
+    const draw = drawn(none({ kind: 'next', cell: 'implement' }, true));
+    draw(none({ kind: 'merged', time: 5000 }, true));
+    expect(Told.made).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(AGAIN_MS);
+    });
+    expect(Told.made).toHaveLength(1);
+  });
+
+  it('take an item as done once its work merged since the items were read before, and as no other', () => {
+    const items = fixtureItems().items.map((i): Item => ({ ...i, work: { ...i.work, followed: true } }));
+    expect(newlyDone(null, items)).toEqual([]);
+    const before = mergedByWork(items);
+    expect(newlyDone(before, items)).toEqual([]);
+    const work = (items.find((i) => i.number === 142) as Item).work.number;
+    const merged = items.map((i): Item => (i.number === 142 ? { ...i, work: { ...i.work, now: { kind: 'merged', time: 5000 } } } : i));
+    expect(newlyDone(before, merged).map((i) => i.number)).toEqual([142]);
+    // A work the page did not read before is not taken as having merged since.
+    expect(newlyDone(new Map([...before].filter(([n]) => n !== work)), merged)).toEqual([]);
   });
 
   it('ask the browser for leave once, at the first click on the page', () => {

@@ -1,19 +1,19 @@
 //! A work's entries, table by table: each list and each map of a [`Work`] is a table, read back in the order the
 //! list or the map has.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
-    Abandoned, Answered, BlockId, CallId, Called, CellId, Done, Finished, Held, Hurried, LetGo, Pause, PutIn,
-    Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Abandoned, Answered, BlockId, CallId, Called, CellId, Cleared, Done, Finished, Follow, FollowCause, Held, Hurried,
+    LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
     Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn,
-    Session, Spent, Time, Timed, Work,
+    Session, Spent, Talked, Time, Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber};
@@ -275,6 +275,50 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    let follows = rows(
+        db,
+        "SELECT at, followed, cause, why, baseline FROM follows WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                row.get::<_, bool>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<u64>>(4)?.map(Seq),
+            ))
+        },
+    )?;
+    for (at, followed, cause, why, baseline) in follows {
+        r.follows.push(Follow {
+            at,
+            followed,
+            cause: match cause.as_str() {
+                "added" => FollowCause::Added,
+                "asked" => FollowCause::Asked { why },
+                "upgraded" => FollowCause::Upgraded,
+                "talked" => FollowCause::Talked,
+                other => {
+                    return Err(Fault::Value {
+                        table: "follows",
+                        message: format!("not a cause: {other}"),
+                    });
+                }
+            },
+            baseline,
+        });
+    }
+    r.clears = rows(
+        db,
+        "SELECT at, upto FROM clears WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(Cleared {
+                at: Seq(row.get(0)?),
+                upto: Seq(row.get(1)?),
+            })
+        },
+    )?;
     let pauses = rows(
         db,
         "SELECT at, paused, pauser, why FROM pauses WHERE work = ?1 ORDER BY at",
@@ -318,6 +362,18 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             out.why_cancelled.insert(at, why);
         }
     }
+    r.outside_merges = rows(
+        db,
+        "SELECT at, pull, why FROM merged_outside WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(OutsideMerge {
+                at: Seq(row.get(0)?),
+                pull: row.get(1)?,
+                why: row.get(2)?,
+            })
+        },
+    )?;
     let reopens = rows(
         db,
         "SELECT at, why FROM reopened WHERE work = ?1 ORDER BY at",
@@ -389,7 +445,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     out.spent = rows(
         db,
         "SELECT run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, \
-         context_tokens, compactions FROM spent WHERE work = ?1",
+         context_tokens, compactions, unpriced FROM spent WHERE work = ?1",
         w,
         |row| {
             let spent = Spent {
@@ -400,6 +456,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 output_tokens: row.get(6)?,
                 context_tokens: row.get(7)?,
                 compactions: row.get(8)?,
+                unpriced: row.get(9)?,
             };
             Ok(((RunId(row.get(0)?), row.get(1)?), spent))
         },
@@ -494,7 +551,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     out.pinged = rows(
         db,
         "SELECT at, line, session, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, \
-         context_tokens, compactions, failed FROM pinged WHERE work = ?1 ORDER BY at",
+         context_tokens, compactions, failed, unpriced FROM pinged WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok(Pinged {
@@ -509,6 +566,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                     output_tokens: row.get(7)?,
                     context_tokens: row.get(8)?,
                     compactions: row.get(9)?,
+                    unpriced: row.get(11)?,
                 },
                 failed: row.get(10)?,
             })
@@ -516,8 +574,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.forked = rows(
         db,
-        "SELECT at, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens \
-         FROM forked WHERE work = ?1 ORDER BY at",
+        "SELECT at, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, \
+         unpriced FROM forked WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok(Forked {
@@ -525,6 +583,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 run: RunId(row.get(1)?),
                 round: row.get(2)?,
                 usd_micros: row.get(3)?,
+                unpriced: row.get(8)?,
                 uncached_tokens: row.get(4)?,
                 cache_written_tokens: row.get(5)?,
                 cached_tokens: row.get(6)?,
@@ -561,7 +620,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut jobs: BTreeMap<Seq, Vec<Job>> = BTreeMap::new();
     for (at, job) in rows(
         db,
-        "SELECT at, name, millis FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
+        "SELECT at, name, millis, queued_millis FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
         w,
         |row| {
             Ok((
@@ -569,6 +628,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 Job {
                     name: row.get(1)?,
                     millis: row.get(2)?,
+                    queued_millis: row.get(3)?,
                 },
             ))
         },
@@ -661,21 +721,23 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let kept_time = rows(
         db,
-        "SELECT at, stretches, turn FROM kept_time WHERE work = ?1 ORDER BY at",
+        "SELECT at, stretches, turn, separated FROM kept_time WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
                 Seq(row.get(0)?),
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, bool>(3)?,
             ))
         },
     )?;
-    for (at, stretches, turn) in kept_time {
+    for (at, stretches, turn, separated) in kept_time {
         out.kept_time.push(KeptTime {
             at,
             stretches: parse("kept_time", &stretches)?,
             turn: turn.map(|turn| parse("kept_time", &turn)).transpose()?,
+            separated,
         });
     }
 
@@ -690,6 +752,31 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    // The messages of the talk of the work's item, which are entries of the work's.
+    let talked = rows(
+        db,
+        "SELECT t.place, t.n, t.who, t.after, t.text FROM item_talk t JOIN works w ON w.item = t.item \
+         WHERE w.number = ?1 ORDER BY t.n",
+        w,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                row.get::<_, u64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, u64>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        },
+    )?;
+    for (at, n, who, after, text) in talked {
+        out.talked.push(Talked {
+            at,
+            n,
+            who: crate::talks::who_of(&who)?,
+            after,
+            text,
+        });
+    }
     // In the order they were kept, which their numbers keep.
     out.observed = rows(
         db,
@@ -731,6 +818,11 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let answers = grown("answers", &h.answers, &g.answers, |e| Entry::At(e.at))?;
     let let_go = grown("let_go", &h.let_go, &g.let_go, |e| Entry::At(e.at))?;
     let pauses = grown("pauses", &h.pauses, &g.pauses, |e| Entry::At(e.at))?;
+    let follows = grown("follows", &h.follows, &g.follows, |e| Entry::At(e.at))?;
+    let clears = grown("clears", &h.clears, &g.clears, |e| Entry::At(e.at))?;
+    let outside_merges = grown("merged_outside", &h.outside_merges, &g.outside_merges, |e| {
+        Entry::At(e.at)
+    })?;
     // A cancel and a reopen are kept with why, which is theirs as much as their place.
     let with_why = |places: &[Seq], why: &BTreeMap<Seq, String>| -> Vec<(Seq, Option<String>)> {
         places.iter().map(|at| (*at, why.get(at).cloned())).collect()
@@ -778,6 +870,28 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     })?;
     let on_flow = grown("on_flow", &held.flows, &given.flows, |f| Entry::At(f.at))?;
     let kept_time = grown("kept_time", &held.kept_time, &given.kept_time, |k| Entry::At(k.at))?;
+    let talked = grown("item_talk", &held.talked, &given.talked, |t| Entry::At(t.at))?;
+    // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
+    // work's item.
+    let talked: Vec<(&Talked, Time)> = (talked.iter())
+        .map(|t| {
+            given.time_of(t.at).map(|said| (t, said)).ok_or_else(|| Fault::Value {
+                table: "item_talk",
+                message: format!(
+                    "message {} is at place {}, which no thing that happened holds",
+                    t.n, t.at.0
+                ),
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let item: Option<u64> = match talked.is_empty() {
+        true => None,
+        false => Some(
+            db.query_row("SELECT item FROM works WHERE number = ?1", [w], |row| row.get(0))
+                .optional()?
+                .ok_or(Fault::NoSuchWork(work))?,
+        ),
+    };
 
     // Each table after those its rows name.
     for s in started {
@@ -901,6 +1015,30 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             params![w, e.at.0, e.cell.0],
         )?;
     }
+    for e in follows {
+        let (cause, why) = match &e.cause {
+            FollowCause::Added => ("added", None),
+            FollowCause::Asked { why } => ("asked", why.as_deref()),
+            FollowCause::Upgraded => ("upgraded", None),
+            FollowCause::Talked => ("talked", None),
+        };
+        db.execute(
+            "INSERT INTO follows (work, at, followed, cause, why, baseline) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, e.at.0, e.followed, cause, why, e.baseline.map(|b| b.0)],
+        )?;
+    }
+    for e in clears {
+        db.execute(
+            "INSERT INTO clears (work, at, upto) VALUES (?1, ?2, ?3)",
+            params![w, e.at.0, e.upto.0],
+        )?;
+    }
+    for e in outside_merges {
+        db.execute(
+            "INSERT INTO merged_outside (work, at, pull, why) VALUES (?1, ?2, ?3, ?4)",
+            params![w, e.at.0, e.pull, e.why],
+        )?;
+    }
     for e in pauses {
         let pauser = name("pauses", &e.by)?;
         db.execute(
@@ -975,7 +1113,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for ((run, round), s) in spent {
         db.execute(
             "INSERT INTO spent (work, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, \
-             output_tokens, context_tokens, compactions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             output_tokens, context_tokens, compactions, unpriced) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 w,
                 run.0,
@@ -986,7 +1125,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 s.cached_tokens,
                 s.output_tokens,
                 s.context_tokens,
-                s.compactions
+                s.compactions,
+                s.unpriced
             ],
         )?;
     }
@@ -1055,8 +1195,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         let s = &p.spent;
         db.execute(
             "INSERT INTO pinged (work, at, line, session, usd_micros, uncached_tokens, cache_written_tokens, \
-             cached_tokens, output_tokens, context_tokens, compactions, failed) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             cached_tokens, output_tokens, context_tokens, compactions, failed, unpriced) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 w,
                 p.at.0,
@@ -1069,14 +1209,15 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 s.output_tokens,
                 s.context_tokens,
                 s.compactions,
-                p.failed
+                p.failed,
+                s.unpriced
             ],
         )?;
     }
     for f in forked {
         db.execute(
             "INSERT INTO forked (work, at, run, round, usd_micros, uncached_tokens, cache_written_tokens, \
-             cached_tokens, output_tokens) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             cached_tokens, output_tokens, unpriced) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 w,
                 f.at.0,
@@ -1086,7 +1227,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 f.uncached_tokens,
                 f.cache_written_tokens,
                 f.cached_tokens,
-                f.output_tokens
+                f.output_tokens,
+                f.unpriced
             ],
         )?;
     }
@@ -1104,8 +1246,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
         for job in &r.jobs {
             db.execute(
-                "INSERT INTO timed_jobs (work, at, name, millis) VALUES (?1, ?2, ?3, ?4)",
-                params![w, t.at.0, job.name, job.millis],
+                "INSERT INTO timed_jobs (work, at, name, millis, queued_millis) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![w, t.at.0, job.name, job.millis, job.queued_millis],
             )?;
         }
         for test in &r.tests {
@@ -1141,14 +1283,23 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     for k in kept_time {
         db.execute(
-            "INSERT INTO kept_time (work, at, stretches, turn) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO kept_time (work, at, stretches, turn, separated) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 w,
                 k.at.0,
                 json("kept_time", &k.stretches)?,
-                k.turn.as_ref().map(|turn| json("kept_time", turn)).transpose()?
+                k.turn.as_ref().map(|turn| json("kept_time", turn)).transpose()?,
+                k.separated
             ],
         )?;
+    }
+    if let Some(item) = item {
+        for (t, said) in talked {
+            db.execute(
+                "INSERT INTO item_talk (item, n, at, who, after, text, place) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![item, t.n, said.0, crate::talks::kept(t.who), t.after, t.text, t.at.0],
+            )?;
+        }
     }
     for m in moments {
         db.execute(
@@ -1327,4 +1478,179 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
     drop(query);
     db.execute_batch("DROP TABLE writes_before_18; DROP TABLE written_before_18;")?;
     Ok(())
+}
+
+/// The step of migration 41: follows each work with a reply the owner had not read, as of the table `owner_read` the
+/// SQL put aside as `owner_read_before_41`, and takes the table out. A reply is a version a run wrote with something in
+/// it to a cell's words block after the first version written there from outside with something in it, a block being a
+/// cell's words by the outline of a version of the flow the work ran on, as the engine reads them, and leaving out a
+/// version whose answer says nothing, as the item window left it out of the talk. The follow is an entry at the first
+/// place after the work's latest, `upgraded`, with its baseline just before the earliest reply unread, so that this
+/// reply and what follows it are new. A work with no such reply is not followed, and what it holds is read.
+pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Fault> {
+    // The blocks the outlines of the versions of each work declare as words, and the text each cell puts its answer in
+    // (`reply`) where its outline says one, that of the version the work was on last first.
+    let mut words: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
+    let mut templates: BTreeMap<(i64, String), String> = BTreeMap::new();
+    let mut query = db.prepare(
+        "SELECT o.work, f.outline FROM on_flow o JOIN flows f ON f.version = o.version ORDER BY o.work, o.at DESC",
+    )?;
+    let mut found = query.query([])?;
+    while let Some(row) = found.next()? {
+        let (work, outline): (i64, String) = (row.get(0)?, row.get(1)?);
+        let outline: serde_json::Value = parse("flows", &outline)?;
+        for cell in outline["cells"].as_array().into_iter().flatten() {
+            let Some(block) = cell["words"]["block"].as_str() else {
+                continue;
+            };
+            words.entry(work).or_default().insert(block.to_string());
+            let reply = (cell["words"]["writes"].as_array().into_iter().flatten())
+                .find(|write| write[0].as_str() == Some("reply"))
+                .and_then(|write| write[1].as_str());
+            if let Some(text) = reply {
+                templates
+                    .entry((work, block.to_string()))
+                    .or_insert_with(|| text.to_string());
+            }
+        }
+    }
+    drop(found);
+    drop(query);
+    for (work, blocks) in words {
+        // The first version of each block written from outside with something in it: the owner's speaking to the cell.
+        let mut query =
+            db.prepare("SELECT block, min(at) FROM written WHERE work = ?1 AND empty = 0 GROUP BY block")?;
+        let spoken: BTreeMap<String, i64> = query
+            .query_map([work], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+            .collect::<Result<_, _>>()?;
+        drop(query);
+        let mut query = db.prepare("SELECT block, version FROM owner_read_before_41 WHERE work = ?1")?;
+        let read: BTreeSet<(String, i64)> = query
+            .query_map([work], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+            .collect::<Result<_, _>>()?;
+        drop(query);
+        let mut query = db.prepare(
+            "SELECT w.block, f.at, c.content FROM writes w JOIN finished f ON f.work = w.work AND f.run = w.run \
+             LEFT JOIN contents c ON c.work = w.work AND c.block = w.block AND c.version = f.at \
+             WHERE w.work = ?1 AND w.empty = 0",
+        )?;
+        let unread = query
+            .query_map([work], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|(block, at, _)| blocks.contains(block) && spoken.get(block).is_some_and(|spoken| at > spoken))
+            .filter(|(block, at, content)| {
+                let template = templates.get(&(work, block.clone())).map(String::as_str);
+                content
+                    .as_deref()
+                    .is_some_and(|content| !answer_of(template, content).trim().is_empty())
+                    && !read.contains(&(block.clone(), *at))
+            })
+            .map(|(_, at, _)| at)
+            .min();
+        drop(query);
+        let Some(earliest) = unread else {
+            continue;
+        };
+        // The place after the latest entry of the work, over the tables of version 39 that hold a place.
+        let latest: i64 = db.query_row(
+            "SELECT max(at) FROM (\
+             SELECT at FROM on_flow WHERE work = ?1 UNION ALL SELECT at FROM kept_time WHERE work = ?1 UNION ALL \
+             SELECT at FROM started WHERE work = ?1 UNION ALL SELECT at FROM rounds WHERE work = ?1 UNION ALL \
+             SELECT at FROM returned WHERE work = ?1 UNION ALL SELECT at FROM called WHERE work = ?1 UNION ALL \
+             SELECT at FROM done WHERE work = ?1 UNION ALL SELECT at FROM held WHERE work = ?1 UNION ALL \
+             SELECT at FROM finished WHERE work = ?1 UNION ALL SELECT at FROM abandoned WHERE work = ?1 UNION ALL \
+             SELECT at FROM put_in WHERE work = ?1 UNION ALL SELECT at FROM hurried WHERE work = ?1 UNION ALL \
+             SELECT at FROM written WHERE work = ?1 UNION ALL SELECT at FROM questions WHERE work = ?1 UNION ALL \
+             SELECT at FROM answers WHERE work = ?1 UNION ALL SELECT at FROM let_go WHERE work = ?1 UNION ALL \
+             SELECT at FROM pauses WHERE work = ?1 UNION ALL SELECT at FROM cancelled WHERE work = ?1 UNION ALL \
+             SELECT at FROM reopened WHERE work = ?1 UNION ALL SELECT at FROM released WHERE work = ?1 UNION ALL \
+             SELECT at FROM filled WHERE work = ?1 UNION ALL SELECT at FROM sessions WHERE work = ?1 UNION ALL \
+             SELECT at FROM ran WHERE work = ?1 UNION ALL SELECT at FROM measured WHERE work = ?1 UNION ALL \
+             SELECT at FROM left_behind WHERE work = ?1 UNION ALL SELECT at FROM pinged WHERE work = ?1 UNION ALL \
+             SELECT at FROM forked WHERE work = ?1 UNION ALL SELECT at FROM pulls WHERE work = ?1 UNION ALL \
+             SELECT at FROM timed WHERE work = ?1 UNION ALL SELECT at FROM short_of_time WHERE work = ?1 UNION ALL \
+             SELECT at FROM owner_read_before_41 WHERE work = ?1)",
+            [work],
+            |row| row.get(0),
+        )?;
+        db.execute(
+            "INSERT INTO follows (work, at, followed, cause, why, baseline) VALUES (?1, ?2, 1, 'upgraded', NULL, ?3)",
+            params![work, latest + 1, earliest - 1],
+        )?;
+    }
+    db.execute_batch("DROP TABLE owner_read_before_41;")?;
+    Ok(())
+}
+
+/// The step of migration 43: carries each message of the talks kept before into the table that gives it a place,
+/// `item_talk_placed`, and puts that table in the place of the one kept before. The messages of an item are placed
+/// after the latest entry of its work, over the tables of version 42 that hold a place, one after another in the order
+/// of their numbers. A message of an item that has no work is no entry of any work, and is refused: an item is added
+/// with its work.
+pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
+    let mut query = db.prepare(
+        "SELECT t.item, (SELECT w.number FROM works w WHERE w.item = t.item) FROM item_talk t \
+         GROUP BY t.item ORDER BY t.item",
+    )?;
+    let items: Vec<(i64, Option<i64>)> = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    drop(query);
+    for (item, work) in items {
+        let Some(work) = work else {
+            return Err(Fault::Value {
+                table: "item_talk",
+                message: format!("item {item} has a talk and no work to place its messages in"),
+            });
+        };
+        let latest: Option<i64> = db.query_row(
+            "SELECT max(at) FROM (\
+             SELECT at FROM on_flow WHERE work = ?1 UNION ALL SELECT at FROM kept_time WHERE work = ?1 UNION ALL \
+             SELECT at FROM started WHERE work = ?1 UNION ALL SELECT at FROM rounds WHERE work = ?1 UNION ALL \
+             SELECT at FROM returned WHERE work = ?1 UNION ALL SELECT at FROM called WHERE work = ?1 UNION ALL \
+             SELECT at FROM done WHERE work = ?1 UNION ALL SELECT at FROM held WHERE work = ?1 UNION ALL \
+             SELECT at FROM finished WHERE work = ?1 UNION ALL SELECT at FROM abandoned WHERE work = ?1 UNION ALL \
+             SELECT at FROM put_in WHERE work = ?1 UNION ALL SELECT at FROM hurried WHERE work = ?1 UNION ALL \
+             SELECT at FROM written WHERE work = ?1 UNION ALL SELECT at FROM questions WHERE work = ?1 UNION ALL \
+             SELECT at FROM answers WHERE work = ?1 UNION ALL SELECT at FROM let_go WHERE work = ?1 UNION ALL \
+             SELECT at FROM pauses WHERE work = ?1 UNION ALL SELECT at FROM cancelled WHERE work = ?1 UNION ALL \
+             SELECT at FROM reopened WHERE work = ?1 UNION ALL SELECT at FROM released WHERE work = ?1 UNION ALL \
+             SELECT at FROM filled WHERE work = ?1 UNION ALL SELECT at FROM sessions WHERE work = ?1 UNION ALL \
+             SELECT at FROM ran WHERE work = ?1 UNION ALL SELECT at FROM measured WHERE work = ?1 UNION ALL \
+             SELECT at FROM left_behind WHERE work = ?1 UNION ALL SELECT at FROM pinged WHERE work = ?1 UNION ALL \
+             SELECT at FROM forked WHERE work = ?1 UNION ALL SELECT at FROM pulls WHERE work = ?1 UNION ALL \
+             SELECT at FROM timed WHERE work = ?1 UNION ALL SELECT at FROM short_of_time WHERE work = ?1 UNION ALL \
+             SELECT at FROM follows WHERE work = ?1 UNION ALL SELECT at FROM clears WHERE work = ?1 UNION ALL \
+             SELECT at FROM merged_outside WHERE work = ?1)",
+            [work],
+            |row| row.get(0),
+        )?;
+        db.execute(
+            "INSERT INTO item_talk_placed (item, n, at, who, after, text, place) \
+             SELECT item, n, at, who, after, text, ?2 + row_number() OVER (ORDER BY n) FROM item_talk WHERE item = ?1",
+            params![item, latest.unwrap_or(0)],
+        )?;
+    }
+    db.execute_batch("DROP TABLE item_talk; ALTER TABLE item_talk_placed RENAME TO item_talk;")?;
+    Ok(())
+}
+
+/// What a cell's answer says, out of the content the engine wrote of it as a version of the cell's words: the content is
+/// the answer put in the cell's `reply` text, `{reply}` standing where the answer does, and a content that does not read
+/// so is the answer whole. This is the rule the page applied when the migration was written (`driver::unread`), kept
+/// here as it was: a step of a migration is fixed to the rules of its time.
+fn answer_of<'a>(template: Option<&str>, content: &'a str) -> &'a str {
+    let Some((before, after)) = template.and_then(|text| text.split_once("{reply}")) else {
+        return content;
+    };
+    (content.strip_prefix(before))
+        .and_then(|rest| rest.strip_suffix(after))
+        .unwrap_or(content)
 }

@@ -89,3 +89,51 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
     let text = engine.says(&["text", "1", "conclusion"]);
     assert!(text.contains("Make two items: the reader, then the writer."), "{text}");
 }
+
+// What is new in an item the command line added is the text it was added with, and the study flow's card shows that text:
+// a clear with no place clears all that is new, and a clear up to a place leaves what was written after it new.
+#[test]
+fn a_clear_with_no_place_clears_all_that_is_new_and_one_up_to_a_place_leaves_what_was_written_after_it() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start_with(run_both(&place));
+    engine.says(&[
+        "add",
+        "--title",
+        "Study it",
+        "--flow",
+        "study",
+        "--project",
+        "script",
+        "--write",
+        "background=What is to be studied.",
+    ]);
+    let new = "\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  section background\n";
+    let shown = engine.says(&["show", "1"]);
+    assert!(shown.contains(new), "{shown}");
+    let cleared = engine.says(&["clear", "1"]);
+    let said = "Cleared what was new in work W1 up to place ";
+    assert!(
+        cleared.starts_with(said) && cleared.ends_with(": 1 area was new.\n"),
+        "{cleared}"
+    );
+    let upto = cleared[said.len()..].split(':').next().expect("the place");
+    let nothing = "\nFollowed: yes, and nothing is new.\n";
+    assert!(engine.says(&["show", "1"]).contains(nothing));
+    // What is written after the clear is new again, a clear up to the place the first one cleared leaves it so, and a
+    // clear with no place clears it.
+    engine.says(&[
+        "write",
+        "1",
+        "background",
+        "--text",
+        "What is to be studied, said more exactly.",
+    ]);
+    let shown = engine.says(&["show", "1"]);
+    assert!(shown.contains(new), "{shown}");
+    engine.says(&["clear", "1", "--upto", upto]);
+    let shown = engine.says(&["show", "1"]);
+    assert!(shown.contains(new), "{shown}");
+    let cleared = engine.says(&["clear", "1"]);
+    assert!(cleared.ends_with(": 1 area was new.\n"), "{cleared}");
+    assert!(engine.says(&["show", "1"]).contains(nothing));
+}

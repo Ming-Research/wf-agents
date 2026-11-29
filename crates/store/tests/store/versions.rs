@@ -7,7 +7,10 @@ use store::{Divergence, Entry, KeptFlow, KeptOutline, SCHEMA_VERSION};
 use work::{KeptTime, OnFlow, Stretch, TurnSpan, Went};
 
 use super::diverged::{Change, refused};
-use super::opening::{before_held_calls, before_pauses_waited_for_items, columns, versions};
+use super::opening::{
+    before_follows_were_kept, before_held_calls, before_jobs_said_how_long_they_queued, before_pauses_waited_for_items,
+    before_unpriced, columns, versions,
+};
 use super::*;
 
 /// A version of the judged flow as the store is given it: these files, each with a digest of its own making, and an
@@ -82,6 +85,7 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
             from: Time(START),
             until: Some(Time(START + 500)),
         }]),
+        separated: true,
     });
     // A work that held the turn nowhere keeps none held, apart from one kept before they were kept, which keeps none.
     for turn in [Some(Vec::new()), None] {
@@ -90,6 +94,7 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
             at,
             stretches: Vec::new(),
             turn,
+            separated: false,
         });
     }
     store
@@ -128,6 +133,7 @@ fn a_file_of_version_21_is_migrated_with_no_version_kept_no_work_on_one_and_no_t
     let mut work = d.work;
     before_pauses_waited_for_items(&mut work);
     before_held_calls(&mut work);
+    before_unpriced(&mut work);
     let (old, new) = kept_in_21(&work);
     let store = old.open();
     // The file ends at the schema of this build, whichever migrations follow the one that makes the tables below.
@@ -139,7 +145,7 @@ fn a_file_of_version_21_is_migrated_with_no_version_kept_no_work_on_one_and_no_t
     );
     // A file of version 21 kept no times of the runs of the CI, which version 30 keeps.
     work.timed.clear();
-    assert_eq!(store.load(WorkNumber(1)), Ok(work));
+    assert_eq!(store.load(WorkNumber(1)), Ok(before_follows_were_kept(work)));
     for table in ["flow_files", "flows", "on_flow", "kept_time"] {
         assert_eq!(count(&old.path, table), 0, "{table} holds rows");
     }
@@ -159,6 +165,8 @@ fn a_file_of_version_32_is_migrated_with_its_kept_times_read_as_holding_no_turn(
     history(&mut d);
     let mut work = d.work;
     before_held_calls(&mut work);
+    before_unpriced(&mut work);
+    before_jobs_said_how_long_they_queued(&mut work);
     let at = work.tick();
     work.kept_time.push(KeptTime {
         at,
@@ -168,6 +176,7 @@ fn a_file_of_version_32_is_migrated_with_its_kept_times_read_as_holding_no_turn(
             went: Went::Owner,
         }],
         turn: None,
+        separated: false,
     });
     let (old, new) = super::opening::kept_in(32, &work);
     let store = old.open();
@@ -177,8 +186,49 @@ fn a_file_of_version_32_is_migrated_with_its_kept_times_read_as_holding_no_turn(
         columns(&new.path),
         "the migrated file has other tables than a new one"
     );
-    assert_eq!(store.load(WorkNumber(1)), Ok(work));
+    assert_eq!(store.load(WorkNumber(1)), Ok(before_follows_were_kept(work)));
     assert_eq!(count(&old.path, "kept_time"), 1);
+}
+
+// A file of version 38 told no wait for a slot apart from the others in what it kept of the time of its works, and kept
+// no time a job of a run of the CI waited for a runner: what it kept is read as it was, each kept time as one that does
+// not tell a wait for a slot apart, which is not the same as one that does and holds none, and each job as one that
+// said nothing of it.
+#[test]
+fn a_file_of_version_38_is_migrated_with_its_kept_times_not_telling_a_slot_apart_and_its_jobs_not_saying_how_long_they_queued()
+ {
+    let mut d = Driver::new();
+    history(&mut d);
+    let mut work = d.work;
+    let at = work.tick();
+    work.kept_time.push(KeptTime {
+        at,
+        stretches: vec![Stretch {
+            from: Time(START),
+            until: Time(START + 1000),
+            went: Went::Other,
+        }],
+        turn: Some(Vec::new()),
+        separated: true,
+    });
+    for timed in &mut work.timed {
+        for job in &mut timed.reading.jobs {
+            job.queued_millis = Some(4_000);
+        }
+    }
+    let mut kept_before = before_follows_were_kept(work.clone());
+    kept_before.kept_time[0].separated = false;
+    before_jobs_said_how_long_they_queued(&mut kept_before);
+    let (old, new) = super::opening::kept_in(38, &work);
+    let store = old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    assert_eq!(store.load(WorkNumber(1)), Ok(kept_before));
+    assert_eq!(count(&old.path, "slots_set"), 0, "no slots were kept before");
 }
 
 #[test]
@@ -188,6 +238,7 @@ fn a_file_of_version_23_is_migrated_with_no_fork_kept() {
     let mut work = d.work;
     before_pauses_waited_for_items(&mut work);
     before_held_calls(&mut work);
+    before_unpriced(&mut work);
     let (old, new) = super::opening::kept_in(23, &work);
     let store = old.open();
     assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
@@ -198,7 +249,7 @@ fn a_file_of_version_23_is_migrated_with_no_fork_kept() {
     );
     // A file of version 23 kept no times of the runs of the CI, which version 30 keeps.
     work.timed.clear();
-    assert_eq!(store.load(WorkNumber(1)), Ok(work));
+    assert_eq!(store.load(WorkNumber(1)), Ok(before_follows_were_kept(work)));
     assert_eq!(count(&old.path, "forked"), 0, "a work kept before has no fork");
 }
 
@@ -276,6 +327,7 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
         at,
         stretches: vec![stretch],
         turn: None,
+        separated: false,
     });
     store.save(number, &d.work).expect("the work is saved");
     let kept = d.work;
@@ -314,4 +366,278 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
         refused(&db, &mut store, number, &given, table, entry, Divergence::Missing);
     }
     assert_eq!(store.load(number), Ok(kept));
+}
+
+/// A version of the judged flow whose outline says that the cell `write` has this block as its words, and that any
+/// other block, named like the words of no cell or not, is its own: a block is a cell's words by what the outline says
+/// of it and not by its name.
+fn declaring_words(version: &str, block: &str) -> KeptFlow {
+    KeptFlow {
+        outline: format!(
+            r#"{{"name": "judged", "cells": [{{"id": "write", "words": {{"block": "{block}", "writes": []}}}}, {{"id": "judge"}}]}}"#
+        ),
+        ..kept(version, &[("flow.toml", version)])
+    }
+}
+
+/// The replies of the work in the block, each by the place of the run's finish: what a run wrote to it with something in
+/// it after the first version written there from outside with something in it.
+fn replies_in(work: &Work, block: &str) -> Vec<Seq> {
+    let spoken = (work.records.written.iter())
+        .filter(|written| written.block.as_str() == block && !written.empty)
+        .map(|written| written.at)
+        .min()
+        .expect("the block was written from outside");
+    (work.records.finished.iter())
+        .filter(|finished| {
+            (finished.writes.iter()).any(|write| write.block.as_str() == block && !write.empty) && finished.at > spoken
+        })
+        .map(|finished| finished.at)
+        .collect()
+}
+
+/// The work as a file of the version before follows holds it, with the follow the migration to version 41 gives it for
+/// the reply at this place that is the earliest the owner has not read: an entry at the first place after the work's
+/// latest, just before that reply.
+fn followed_for_a_reply(work: &Work, earliest: Seq) -> Work {
+    let mut work = before_follows_were_kept(work.clone());
+    let at = work.tick();
+    work.records.follows.push(decide::Follow {
+        at,
+        followed: true,
+        cause: decide::FollowCause::Upgraded,
+        baseline: Some(Seq(earliest.0 - 1)),
+    });
+    work
+}
+
+// The migration to version 41 follows a work that has a reply the owner had not read, from just before the earliest such
+// reply; a work with none is not followed. A block is a cell's words by the outline of a version of the flow the work
+// ran on, whatever its name, a work having the words of every version it ran on; a reply is what a run wrote there after
+// the first version written from outside with something in it, so what a run wrote to a block nobody spoke to is no
+// reply. A work that ran on no version that was kept has no outline and no reply.
+#[test]
+fn a_file_of_version_36_is_migrated_with_a_work_followed_for_the_replies_its_outlines_declare() {
+    // Flow "a" declares a block no one speaks to in this history as the words of a cell; flow "b" declares the block the
+    // history speaks to from outside, which a run then writes.
+    let (flow, later) = (declaring_words("a", "text"), declaring_words("b", "verdict"));
+    let mut ran_on_a = Driver::new();
+    ran_on_a
+        .work
+        .onto(Time(START), Some("a".to_string()), Reading::default());
+    history(&mut ran_on_a);
+    let mut ran_on_none = Driver::new();
+    history(&mut ran_on_none);
+    let mut ran_on_both = Driver::new();
+    ran_on_both
+        .work
+        .onto(Time(START), Some("a".to_string()), Reading::default());
+    history(&mut ran_on_both);
+    ran_on_both
+        .work
+        .onto(Time(START + 1_000_000), Some("b".to_string()), Reading::default());
+    let replies = replies_in(&ran_on_both.work, "verdict");
+    assert!(
+        !replies.is_empty(),
+        "the history has no run that replied in the verdict"
+    );
+    assert!(
+        (ran_on_a.work.records.finished.iter()).any(|f| f.writes.iter().any(|w| w.block.as_str() == "text")),
+        "the history has no run that wrote the block flow a declares as words"
+    );
+    let (old, new) = super::opening::kept_in_flows(
+        36,
+        &[&ran_on_a.work, &ran_on_none.work, &ran_on_both.work],
+        &[flow, later],
+    );
+    let store = old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    // The work that ran on flow a alone has no reply: no one spoke to the block it declares, and the verdict is no cell's
+    // words by its outline. The work on no version that was kept has no outline.
+    for (number, ran) in [(1, &ran_on_a.work), (2, &ran_on_none.work)] {
+        let mut expected = before_follows_were_kept(ran.clone());
+        before_jobs_said_how_long_they_queued(&mut expected);
+        assert_eq!(store.load(WorkNumber(number)), Ok(expected));
+    }
+    // The work that went on with flow b has the words of both versions: the earliest reply in the verdict is where its
+    // follow begins, and its place is the first after the latest entry the work has.
+    let mut followed = followed_for_a_reply(&ran_on_both.work, replies[0]);
+    before_jobs_said_how_long_they_queued(&mut followed);
+    assert_eq!(store.load(WorkNumber(3)), Ok(followed));
+    assert_eq!(count(&old.path, "follows"), 1);
+    assert_eq!(count(&old.path, "clears"), 0);
+}
+
+// A reply the owner had read in a file of version 40 is no reply the owner has not read: the work is followed for the
+// earliest it has not, and not at all where it has none.
+#[test]
+fn a_file_of_version_40_is_migrated_with_a_work_followed_only_for_the_replies_the_owner_had_not_read() {
+    let flow = declaring_words("b", "verdict");
+    let mut unread = Driver::new();
+    unread.work.onto(Time(START), Some("b".to_string()), Reading::default());
+    history(&mut unread);
+    let read = unread.work.clone();
+    let replies = replies_in(&unread.work, "verdict");
+    assert!(
+        !replies.is_empty(),
+        "the history has no run that replied in the verdict"
+    );
+    let (old, _) = super::opening::kept_in_flows(40, &[&unread.work, &read], &[flow]);
+    // The owner had read every reply of the second work, as the page marked each version it showed.
+    {
+        let file = Connection::open(&old.path).expect("the database opens");
+        for reply in &replies {
+            file.execute(
+                "INSERT INTO owner_read (work, at, block, version) VALUES (2, ?1, 'verdict', ?2)",
+                [reply.0 + 1, reply.0],
+            )
+            .expect("the read is kept");
+        }
+    }
+    let store = old.open();
+    assert_eq!(
+        store.load(WorkNumber(1)),
+        Ok(followed_for_a_reply(&unread.work, replies[0]))
+    );
+    assert_eq!(store.load(WorkNumber(2)), Ok(before_follows_were_kept(read)));
+    let tables: u64 = (Connection::open(&old.path).expect("the database opens"))
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name LIKE 'owner_read%'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the tables are counted");
+    assert_eq!(tables, 0, "the table of reads was left");
+}
+
+/// A version of the judged flow whose outline says that the cell `write` has this block as its words, and that the cell
+/// writes an answer of its own as `An agent:` and a blank line before it: what the item window leaves out of the talk
+/// is an answer of this form that says nothing.
+fn declaring_words_answered_as_an_agent(version: &str, block: &str) -> KeptFlow {
+    KeptFlow {
+        outline: format!(
+            r#"{{"name": "judged", "cells": [{{"id": "write", "words": {{"block": "{block}", "writes": [["reply", "An agent:\n\n{{reply}}"]]}}}}, {{"id": "judge"}}]}}"#
+        ),
+        ..kept(version, &[("flow.toml", version)])
+    }
+}
+
+// Reference: the item window and the card's count of replies the owner had not read, as they stood in the code before the
+// follows (crates/driver/src/unread.rs at 259bec390, `replies_of`): a cell's version is a reply to the owner only where
+// the answer it holds says something, and the decision `the-upgrade-follows-what-had-a-reply-unread` follows an item for
+// a reply the owner had not read. So the migration follows no work whose only replies not read say nothing, and for one
+// whose first replies say nothing, and who has read none else, it begins just before the earliest reply that says
+// something. A reply the owner had read does not count either, however many replies stand after it: of two replies,
+// the first read, the follow begins just before the second.
+#[test]
+fn a_file_of_version_40_is_migrated_with_a_work_followed_for_the_earliest_reply_not_read_that_says_something() {
+    let flow = declaring_words_answered_as_an_agent("b", "text");
+    let made = || {
+        let mut d = Driver::new();
+        d.work.onto(Time(START), Some("b".to_string()), Reading::default());
+        history(&mut d);
+        d.work
+    };
+    // The first work has read the first of its replies; the second has none that says something; the third has a first
+    // reply that says nothing and a second that does.
+    let (partly_read, silent, silent_first) = (made(), made(), made());
+    let (old, _) = super::opening::kept_in_flows(40, &[&partly_read, &silent, &silent_first], &[flow]);
+    let file = Connection::open(&old.path).expect("the database opens");
+    let replies: Vec<i64> = {
+        let mut query = file
+            .prepare(
+                "SELECT f.at FROM writes w JOIN finished f ON f.work = w.work AND f.run = w.run \
+                 WHERE w.work = 1 AND w.block = 'text' AND w.empty = 0 ORDER BY f.at",
+            )
+            .expect("the replies are asked for");
+        query
+            .query_map([], |row| row.get(0))
+            .expect("the replies are read")
+            .collect::<Result<_, _>>()
+            .expect("the replies are read")
+    };
+    assert!(
+        replies.len() >= 2,
+        "the history has fewer than two runs that wrote the text"
+    );
+    // Someone spoke to the block before any of its replies, in each work.
+    for work in 1..=3 {
+        file.execute(
+            "INSERT INTO written (work, at, block, writer, matters, value, said_to, empty) \
+             VALUES (?1, 0, 'text', 'Outside', 1, NULL, NULL, 0)",
+            [work],
+        )
+        .expect("the owner's words are kept");
+    }
+    file.execute(
+        "INSERT INTO owner_read (work, at, block, version) VALUES (1, ?1, 'text', ?2)",
+        [replies[0] + 1, replies[0]],
+    )
+    .expect("the read is kept");
+    for (work, said_nothing) in [(2, &replies[..]), (3, &replies[..1])] {
+        for at in said_nothing {
+            let changed = file
+                .execute(
+                    "UPDATE contents SET content = 'An agent:\n\n' WHERE work = ?1 AND block = 'text' AND version = ?2",
+                    [work, *at],
+                )
+                .expect("the answer is made to say nothing");
+            assert_eq!(changed, 1, "the work {work} has no content of the reply at {at}");
+        }
+    }
+    drop(file);
+    let _store = old.open();
+    let file = Connection::open(&old.path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT work, followed, cause, baseline FROM follows ORDER BY work")
+        .expect("the follows are asked for");
+    let follows: Vec<(i64, bool, String, i64)> = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+        .expect("the follows are read")
+        .collect::<Result<_, _>>()
+        .expect("the follows are read");
+    let begin = replies[1] - 1;
+    assert_eq!(
+        follows,
+        [
+            (1, true, "upgraded".to_string(), begin),
+            (3, true, "upgraded".to_string(), begin)
+        ],
+        "work 2, whose replies not read all say nothing, is followed"
+    );
+}
+
+// A version of a cell's words that has no content kept is no reply: the page, which draws a reply by what its answer
+// says, had none to show, so the migration follows no work for it.
+#[test]
+fn a_file_of_version_40_is_migrated_with_no_follow_for_replies_that_have_no_content_kept() {
+    let flow = declaring_words("b", "verdict");
+    let mut d = Driver::new();
+    d.work.onto(Time(START), Some("b".to_string()), Reading::default());
+    history(&mut d);
+    let replies = replies_in(&d.work, "verdict");
+    assert!(
+        !replies.is_empty(),
+        "the history has no run that replied in the verdict"
+    );
+    let (old, _) = super::opening::kept_in_flows(40, &[&d.work], &[flow]);
+    {
+        let file = Connection::open(&old.path).expect("the database opens");
+        for reply in &replies {
+            let removed = file
+                .execute(
+                    "DELETE FROM contents WHERE work = 1 AND block = 'verdict' AND version = ?1",
+                    [reply.0],
+                )
+                .expect("the content is taken out");
+            assert_eq!(removed, 1, "the reply at {} had no content kept", reply.0);
+        }
+    }
+    let _store = old.open();
+    assert_eq!(count(&old.path, "follows"), 0);
 }

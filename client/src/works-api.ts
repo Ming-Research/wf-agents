@@ -10,6 +10,9 @@
 // - `POST /api/v1/items`: adds an item with its work (`NewItem`), and gives their numbers (`Added`).
 // - `POST /api/v1/items/changes`: changes items, several at once for one reason, all or none (`ItemChanges`), and says
 //   whether each changed its item (`ItemsChanged`).
+// - `GET  /api/v1/items/{item}/talk`: the item's talk between the owner and the architect, whole (`TalkPage`).
+// - `POST /api/v1/items/{item}/talk`: says something in the item's talk (`NewTalkMessage`), and gives the number it was
+//   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/levels`: the levels an item may be given, with what each is for (`Levels`).
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
 // - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
@@ -51,12 +54,13 @@ export type Limit = { of: 'returns'; sentBack: number } | { of: 'calls'; made: n
 
 /// What a call is: a tool the engine runs, a question for a person (only in a work recorded before the engine stopped
 /// making them, and read as recorded), a run at a limit that the owner lets go on, or the engine's wait until a time
-/// before a round that failed in passing, the `failed`th in a row, is tried again.
+/// before a round that failed in passing, or that the host only kept from running for now (then with what kept it), the
+/// `failed`th in a row, is tried again.
 export type Call =
   | { kind: 'tool'; name: string; input: string }
   | { kind: 'question'; who: Person; question: string }
   | { kind: 'atLimit'; limit: Limit }
-  | { kind: 'wait'; until: number; failed: number };
+  | { kind: 'wait'; until: number; failed: number; obstacle: Obstacle | null };
 
 /// What kept the host from carrying a call out for now: GitHub's limit on its requests, a fault of GitHub's own, no
 /// machine of the project's CI taking the run asked for, or a fault of the network.
@@ -73,6 +77,7 @@ export interface HeldCall {
 /// The kind of cause of a round that failed, as what carried it out told it apart.
 export type Failure =
   | 'passing'
+  | 'held'
   | 'unread'
   | 'flagged'
   | 'guarded'
@@ -135,7 +140,9 @@ export type Maker = { kind: 'owner' } | { kind: 'outside'; source: string } | { 
 export type Waited =
   /// The result of a call a run rests at: from this person, or from the engine where there is none; made at this time,
   /// and, for a tool that runs as a CI run, the run's link, as the tool says as it goes, and the runner its run, or the
-  /// jobs of it, wait for where they wait for one. Absent from an engine that does not give them yet.
+  /// jobs of it, wait for where they wait for one; or, for a measurement, the machine whose turn it waits for, on which
+  /// one measurement runs at a time, since when, and the work whose measurement has the turn, none where it waits
+  /// behind a run there the engine's turns do not hold. Absent from an engine that does not give them yet.
   | {
       kind: 'call';
       call: number;
@@ -144,6 +151,7 @@ export type Waited =
       made?: number;
       at?: string | null;
       queuedFor?: string | null;
+      machine?: { machine: string; since: number; behind?: number | null } | null;
       /// Where the host could not carry the call out for now: the engine asks for it again once its wait is over.
       held?: HeldCall | null;
     }
@@ -180,8 +188,11 @@ export type Now =
   /// The engine could not work out what the work does now, and says why in the words of what it could not read; it goes
   /// on with the work, and the rest of the summary is as worked out.
   | { kind: 'broken'; words: string }
-  | { kind: 'merged' }
-  | { kind: 'cancelled' }
+  /// It has ended: its last cell, the merge, finished, at this time; none where its records hold no finish, as of a work
+  /// that ended before the engine kept its versions and kept no run.
+  | { kind: 'merged'; time: number | null }
+  /// It has ended: its item was cancelled, at this time; none where its records hold no cancel.
+  | { kind: 'cancelled'; time: number | null }
   /// A round of this run of this cell is under way, since this time; where it is an engine cell's act that runs as a
   /// CI run, the run's link, and the runner its run, or the jobs of it, wait for where they wait for one. Both are absent
   /// from an engine that does not give them yet.
@@ -195,11 +206,11 @@ export type Now =
       queuedFor?: string | null;
     }
   /// It is paused, and what it would do next is begin a round: by the owner, who gives no reason, or by the engine
-  /// for this one.
-  | { kind: 'paused'; at: string; by: Pauser; why: string | null }
+  /// for this one. `ran` is whether a round of it has begun: a work that is paused and has not is not started.
+  | { kind: 'paused'; at: string; by: Pauser; ran: boolean; why: string | null }
   /// The pause of everything holds it back, and what it would do next is begin a round; its own pause does not. `by` is
-  /// who set it: the owner, or the engine as it started again with works going on.
-  | { kind: 'everything'; at: string; by: Pauser }
+  /// who set it: the owner, or the engine as it started again with works going on. `ran` is as it is of a pause.
+  | { kind: 'everything'; at: string; by: Pauser; ran: boolean }
   /// It waits at this cell, for each of these.
   | { kind: 'waits'; at: string; on: Waited[] }
   /// It is about to do something at this cell; a work is never left so between two things that happen to it.
@@ -226,7 +237,8 @@ export interface Stalling {
 
 /// How a cell stands for a work: a round of its run, an agent's, is under way; the engine carries out something for
 /// its run that takes its time, an engine cell's act or a tool's call; its run is at rest, or its act waits for the
-/// project's turn; its run's last round failed, and is given again once the work is let on; its condition is not met;
+/// project's turn; its run's last round failed, or what it returned the engine sends back, and the round is given again
+/// once the work is let on; its condition is not met;
 /// it never finished a run; it has a record and runs again when the walk reaches it; its record knows everything.
 export type CellState =
   | 'running'
@@ -254,6 +266,9 @@ export interface CellNow {
 export interface Spent {
   /// Millionths of a dollar.
   usdMicros: number;
+  /// How many of the rounds, pings and forks it counts cost more than `usdMicros` says, by an amount not known: calls
+  /// the program reported no cost of, of a model no earlier report prices. Left out by an engine before it.
+  unpriced?: number;
   /// Sent fresh, neither read from the cache nor written to it.
   inputTokens: number;
   /// Written to the cache.
@@ -268,6 +283,18 @@ export interface Spent {
   /// How many rounds ended.
   rounds: number;
 }
+
+/// Whether an item is new to the owner, or has changed since they read it.
+export type Fresh = 'none' | 'new' | 'changed';
+
+/// One area of what is new to the owner in an item.
+export type Region =
+  /// A section of the item's card, by its block, that has a new version.
+  | { kind: 'section'; block: string }
+  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
+  | { kind: 'reply'; block: string; at: number }
+  /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
+  | { kind: 'talk'; n: number };
 
 /// A work in brief.
 export interface Summary {
@@ -313,6 +340,18 @@ export interface Summary {
   /// them ahead, as one the merge will wait for: those the item window draws as not holding the work. One that holds it
   /// counts in `waits` alone. Absent from an engine that does not give it yet.
   ahead?: number;
+  /// Whether the owner follows the item. Only a followed item has news. Absent from an engine that does not give it yet,
+  /// as not followed.
+  followed?: boolean;
+  /// What is new to the owner in the item, by area, as the engine's one definition of it says: each section of its card
+  /// with a new version, each new reply of a cell and each new message of the architect in the item's talk. Empty where
+  /// the item is not followed.
+  /// Absent from an engine that does not give it yet, as none.
+  news?: Region[];
+  /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
+  /// it (`{ kind: 'clear', upto: seen }`), and what is written after they looked stays new. Absent from an engine that
+  /// does not give it yet.
+  seen?: number;
   /// The level its rounds run at, by the engine's rule that gives a round its level: its item's, or the default where
   /// its item has none; none where the rule refuses it, the item's level being none an item may be at. Absent from
   /// made-up data, as none.
@@ -425,6 +464,9 @@ export interface Item {
   project: string | null;
   added: number;
   dependsOn: number[];
+  /// The item whose dependency on it is its main one, as the store keeps them: the one the console draws it whole
+  /// under, a shadow of it standing under each other item that depends on it; none where no item depends on it.
+  mainDependent: number | null;
   /// The tags it carries, which classify it; absent from an engine that does not give them yet.
   tags?: string[];
   /// What its work starts from, where it continues a branch or a pull request and not the head of main; absent from an
@@ -456,6 +498,8 @@ export type ItemChanged =
   | { kind: 'level'; level: string }
   | { kind: 'dependsOn'; item: number }
   | { kind: 'noLongerDependsOn'; item: number }
+  /// Its dependency on this item became that item's main one.
+  | { kind: 'main'; item: number }
   | { kind: 'tagged'; tag: string }
   | { kind: 'untagged'; tag: string }
   | { kind: 'continues'; continues: Continues | null };
@@ -465,6 +509,16 @@ export interface Items {
   /// A wait every work shares, where one stands; the interface always says, as none where none stands, and a page's own
   /// made-up items may leave it out.
   outage?: Outage | null;
+  /// What the whole installation waits on the owner for, which no work does, as the engine's one definition of what
+  /// waits on the owner says: the bar's count and the browser's notifications read it beside each work's own. A page's
+  /// own made-up items may leave it out, as none.
+  waits?: InstallationWait[];
+}
+
+/// One thing the whole installation waits on the owner for: a wait of no work, and since when it has, in milliseconds
+/// since 1970.
+export interface InstallationWait extends Wait {
+  since: number;
 }
 
 /// What a read of the items gives. The engine gives where its items stood (`cursor`), to be handed back as `since` at
@@ -521,6 +575,11 @@ export interface Version {
   chars: number;
   /// Whether it holds nothing, as the engine recorded it and a test of content reads it.
   empty: boolean;
+  /// Whether it is a cell's reply to the owner, as the engine's one definition of a reply says. Absent from an engine
+  /// that does not give it yet, as no reply.
+  reply?: boolean;
+  /// Whether the owner has read it. Absent from an engine that does not give it yet, as not read.
+  read?: boolean;
 }
 
 export interface Block {
@@ -702,6 +761,9 @@ export type Step =
   | { kind: 'resumed'; at: number; time: number }
   /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
   | { kind: 'cancelled'; at: number; time: number; why: string | null }
+  /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
+  /// gave one. The pull request is shown once, as the work's own (`Summary.pull`).
+  | { kind: 'mergedOutside'; at: number; time: number; why: string | null }
   /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
   | { kind: 'reopened'; at: number; time: number; why: string }
   /// A new session of the line began, or begins with the line's next round.
@@ -765,6 +827,9 @@ export interface WorkPage {
   tags?: string[];
   /// What its item was as it was added, and each change made to it since, as `Item` has them.
   history: ItemHistory;
+  /// What its item depends on and what depends on it, each with whether it is the main dependency of the item
+  /// depended on.
+  dependencies: Dependencies;
   /// The version of its flow it runs on, as its outline has it: what its history, its card and its talk with the owner
   /// are drawn from, a work going on and one that ended alike.
   outline: Outline;
@@ -782,6 +847,20 @@ export interface WorkPage {
   /// Each question put to the owner, as it stands, in the order of their names; absent from an engine that does not
   /// give them.
   questions?: Question[];
+}
+
+/// The dependencies between an item and the others, both ways: `on` the items it depends on, `by` those that depend on
+/// it, each in the order of their numbers.
+export interface Dependencies {
+  on: Dependency[];
+  by: Dependency[];
+}
+
+/// A dependency between an item and another, by the other's number, and whether it is the main one of the item
+/// depended on.
+export interface Dependency {
+  item: number;
+  main: boolean;
 }
 
 /// A question put to the owner, as it stands: its latest version, with the keys a return writes it with, and the
@@ -910,6 +989,8 @@ export type ChangeAsked =
   | { kind: 'level'; item: number; level: string }
   | { kind: 'dependsOn'; item: number; on: number }
   | { kind: 'noLongerDependsOn'; item: number; on: number }
+  /// The item's dependency on `on` becomes the main one of `on`, which then stands whole under the item.
+  | { kind: 'main'; item: number; on: number }
   | { kind: 'tag'; item: number; tag: string }
   | { kind: 'untag'; item: number; tag: string }
   | { kind: 'continues'; item: number; continues: Continues | null }
@@ -975,6 +1056,12 @@ export type Act =
   | { kind: 'result'; call: number; result: string }
   /// Answers a version of a question, by its number, taking an option counted from one, and nothing else.
   | { kind: 'answer'; question: string; version: number; option: number }
+  /// Follows the work's item: what is written to it from now on is new to the owner.
+  | { kind: 'follow'; why?: string | null }
+  /// Stops following the work's item: nothing is new in it any more.
+  | { kind: 'unfollow'; why?: string | null }
+  /// Clears what is new in the work's item: all that was written up to this place is read.
+  | { kind: 'clear'; upto: number }
   /// Has the line begin a new session at its next round.
   /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's page
   /// shows (`speaking`).
@@ -983,6 +1070,43 @@ export type Act =
 /// What the act that says the owner's words answers with: the cell the engine gave them to.
 export interface Said {
   reached: string;
+}
+
+/// Who says something in an item's talk between the owner and the architect.
+export type TalkSide = 'owner' | 'architect';
+
+/// An item's talk between the owner and the architect, whole: its messages in the order they were said, none where
+/// nothing was said in it yet. No agent is given it.
+export interface TalkPage {
+  item: number;
+  title: string;
+  project: string | null;
+  messages: TalkMessage[];
+}
+
+/// A message of an item's talk: its number there, the first being 1; when it was said; who said it; how far into the
+/// talk they had read, the other side's messages up to this number being what it answers; its words; and whether the
+/// other side has answered it.
+export interface TalkMessage {
+  n: number;
+  at: number;
+  from: TalkSide;
+  after: number;
+  text: string;
+  answered: boolean;
+}
+
+/// What is said in an item's talk: by whom, as having read the talk up to the message of this number, none being 0,
+/// and what.
+export interface NewTalkMessage {
+  from: TalkSide;
+  after: number;
+  text: string;
+}
+
+/// The number a message was given in its item's talk.
+export interface TalkAdded {
+  n: number;
 }
 
 export interface NewItem {
@@ -1141,6 +1265,8 @@ export const loadCall = (work: number, call: number) => read<CallPage>(`/api/v1/
 export const loadLevels = () => read<Levels>('/api/v1/levels');
 export const loadProjects = () => read<Projects>('/api/v1/projects');
 export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
+export const loadTalk = (item: number) => read<TalkPage>(`/api/v1/items/${item}/talk`);
+export const sayInTalk = (item: number, said: NewTalkMessage) => send<TalkAdded>(`/api/v1/items/${item}/talk`, said);
 export const addItem = (item: NewItem) => send<Added>('/api/v1/items', item);
 export const changeItems = (changes: ItemChanges) => send<ItemsChanged>('/api/v1/items/changes', changes);
 export const loadEngine = () => read<Engine>('/api/v1/engine');

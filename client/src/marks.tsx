@@ -12,10 +12,10 @@ import type { ReactNode } from 'react';
 import { ConditionGlyph, DataGlyphs, LineGlyph, ToolGlyph } from './Chart';
 import { type Mark, NO_MARK } from './matrix';
 import { TrackBlock, type TrackKind } from './console/track';
-import { Sign } from './parts';
+import { Sign, TICK } from './parts';
 import { RUN_STATES, type RunState, lookStyle, pulses } from './works/state-marks';
 import type { Held } from './works-api';
-import { NO_LEVEL, keysLine, linesAdded, linesRemoved } from './works/words';
+import { NO_LEVEL, REPLY_READ, keysLine, linesAdded, linesRemoved } from './works/words';
 
 /// A mark the page draws: of the flow's definition, as its files' keys name it; of a line between cells; of who
 /// writes a datum besides the cells; of how a run ended or stands.
@@ -69,22 +69,29 @@ export type ConsoleMark =
   | 'cardRunning'
   | 'cardWaiting'
   | 'cardPaused'
-  | 'cardNotStarted'
   | 'cardAbove'
+  | 'cardGlows'
+  | 'pointedAt'
+  | 'chosen'
   | 'cardMerged'
   | 'cardCancelled'
   | 'cardElsewhere'
-  | 'cardDelivers'
+  | 'followed'
   | 'forYou'
   | 'answerAhead'
+  | 'unreadReplies'
+  | 'notTakenIn'
+  | 'takenIn'
   | 'sentBack'
   | 'level'
   | 'cells'
   | 'lines'
   | 'age'
+  | 'ended'
   | 'funnel'
   | 'folded'
   | 'litWay'
+  | 'stillWay'
   | 'map';
 
 /// How a run ended or stands, as a square of its look, a round running and waiting for a call pulsing; `title` says
@@ -114,14 +121,29 @@ function NodeSample({ lit = false }: { lit?: boolean }) {
   return <span className={`legend-node${lit ? ' lit' : ''}`} aria-hidden="true" />;
 }
 
-type CardLook = 'stopped' | 'running' | 'waiting' | 'paused' | 'notStarted' | 'above' | 'elsewhere' | 'delivers';
+type CardLook = 'stopped' | 'running' | 'waiting' | 'paused' | 'elsewhere';
 
-/// A card of the console's tree, as a sample: filled and edged by how its work stands, as the canvas draws it,
-/// stopped in red, running in the accent; waiting for a call edged in its yellow, paused edged in grey; an open item
-/// whose work has not run a round plain, of one row, with no work drawn; above a work edged in the accent's light step;
-/// a shadow of an item shown elsewhere edged in dashes; an item that delivers no card, only a line under it.
-function CardSample({ look }: { look: CardLook }) {
-  return <span className={`legend-card ${look}`} aria-hidden="true" />;
+/// A card of the console's tree, as a sample, by who moves it next, as the canvas draws it (`Tone`): filled red for
+/// the owner, filled blue for the system; edged in yellow while it waits its turn; grey, plain, where it does not move
+/// by itself; a shadow of an item shown elsewhere edged in dashes. A card whose own work moves `glows` round its edges
+/// in its colour.
+function CardSample({ look, glows = false }: { look: CardLook; glows?: boolean }) {
+  return <span className={`legend-card ${look}${glows ? ' glows' : ''}`} aria-hidden="true" />;
+}
+
+/// A card lit along its edges: the card the pointer is over, the light reaching in from both its ends along its top
+/// and bottom edges, its sides lit; or the card chosen, lit all round.
+function LitSample({ whole }: { whole: boolean }) {
+  return (
+    <svg className="legend-lit-card" viewBox="0 0 32 12" width="32" height="12" aria-hidden="true">
+      <rect x="1" y="1" width="30" height="10" rx="2" />
+      {whole ? (
+        <rect className="lit" x="1" y="1" width="30" height="10" rx="2" />
+      ) : (
+        <path className="lit" d="M10 1H3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h7M22 1h7a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-7" />
+      )}
+    </svg>
+  );
 }
 
 /// An item's number on a card whose work ended, as a sample: green where it merged, a pale grey where it was cancelled,
@@ -135,12 +157,13 @@ function NumberSample({ look }: { look: 'merged' | 'cancelled' }) {
   );
 }
 
-/// A tag at a card's right framed in grey, as a sample: the arrow turning back with how many of its work's returns
-/// were sent back, drawn as the canvas draws it.
-function FramedTag({ count }: { count: number }) {
+/// How many times what a run handed in was sent back, as a work's history marks it on the run's cell: an arrow turning
+/// back and the count, in red and strong, so that the runs sent back stand out; `says` is what it says on pointing at
+/// it, none in a legend.
+export function SentBackMark({ count, says }: { count: number; says?: string }) {
   return (
-    <span className="legend-tag" aria-hidden="true">
-      <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.2">
+    <span className="sent-back" title={says} aria-label={says} aria-hidden={says === undefined}>
+      <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
         <path d="M8 1.5v5H2M4 4.5 2 6.5l2 2" />
       </svg>
       {count}
@@ -148,15 +171,15 @@ function FramedTag({ count }: { count: number }) {
   );
 }
 
-/// What joins a card to the items under it, as a sample: the grey funnel; the dot it folds into; or the lit way into a
-/// running item, ending in the dot that ends it while the item is folded away.
-function JoinSample({ look }: { look: 'funnel' | 'lit' }) {
+/// What joins a card to the items under it, as a sample: the grey funnel; or a lit way into an item that moves, in
+/// the colour of the item it leads to, `tone`, ending in the dot that ends it while the item is folded away.
+function JoinSample({ look, tone = 'blue' }: { look: 'funnel' | 'lit'; tone?: 'red' | 'blue' | 'yellow' | 'grey' }) {
   return look === 'funnel' ? (
     <svg className="legend-funnel" viewBox="0 0 16 12" width="16" height="12" aria-hidden="true">
       <path d="M0 3C8 3 8 0 16 0V12C8 12 8 9 0 9Z" />
     </svg>
   ) : (
-    <svg className="legend-lit" viewBox="0 0 16 12" width="16" height="12" aria-hidden="true">
+    <svg className={`legend-lit ${tone}`} viewBox="0 0 16 12" width="16" height="12" aria-hidden="true">
       <path d="M0 6H11" stroke="currentColor" strokeWidth="1.5" />
       <circle cx="12.5" cy="6" r="2.5" fill="currentColor" />
     </svg>
@@ -230,7 +253,8 @@ export const MARKS: Record<MarkKey, Entry> = {
   shown: { name: 'shown', draw: (words) => <Sign name="shown" words={words} /> },
   filesChanged: { name: 'files changed', draw: () => <FilesChangedMark /> },
   running: ofRun('running', 'running'),
-  waiting: ofRun('waiting', 'waiting'),
+  waiting: ofRun('waiting', 'a call carried out'),
+  queued: ofRun('queued', 'waits its turn'),
   atRest: ofRun('atRest', 'at rest'),
   failed: ofRun('failed', 'failed'),
   stopped: ofRun('stopped', 'stopped'),
@@ -247,16 +271,18 @@ export const MARKS: Record<MarkKey, Entry> = {
   trackTurn: ofTrack('turn', 'waits for turn'),
   trackGap: ofTrack('gap', 'nothing ran'),
   trackUnknown: ofTrack('unknown', 'not known'),
-  cardStopped: { name: 'stopped', draw: () => <CardSample look="stopped" /> },
-  cardRunning: { name: 'running', draw: () => <CardSample look="running" /> },
-  cardWaiting: { name: 'waiting', draw: () => <CardSample look="waiting" /> },
-  cardPaused: { name: 'paused', draw: () => <CardSample look="paused" /> },
-  cardNotStarted: { name: 'not started', draw: () => <CardSample look="notStarted" /> },
-  cardAbove: { name: 'a work under it', draw: () => <CardSample look="above" /> },
+  cardStopped: { name: 'you move it next', draw: () => <CardSample look="stopped" /> },
+  cardRunning: { name: 'the system moves it', draw: () => <CardSample look="running" /> },
+  cardWaiting: { name: 'waits its turn', draw: () => <CardSample look="waiting" /> },
+  cardPaused: { name: 'does not move by itself', draw: () => <CardSample look="paused" /> },
+  cardAbove: { name: 'over others: the most pressing under it', draw: () => <CardSample look="running" /> },
+  cardGlows: { name: 'its own work moves: its edges lit in its colour', draw: () => <CardSample look="running" glows /> },
+  pointedAt: { name: 'under the pointer: lit from its ends in', draw: () => <LitSample whole={false} /> },
+  chosen: { name: 'chosen: lit all round', draw: () => <LitSample whole /> },
   cardMerged: { name: 'merged', draw: () => <NumberSample look="merged" /> },
   cardCancelled: { name: 'cancelled', draw: () => <NumberSample look="cancelled" /> },
   cardElsewhere: { name: 'shown elsewhere', draw: () => <CardSample look="elsewhere" /> },
-  cardDelivers: { name: 'delivers', draw: () => <CardSample look="delivers" /> },
+  followed: { name: 'you follow it', draw: () => <FollowStar /> },
   forYou: {
     name: 'for you',
     draw: () => (
@@ -273,7 +299,17 @@ export const MARKS: Record<MarkKey, Entry> = {
       </span>
     ),
   },
-  sentBack: { name: 'sent back', draw: () => <FramedTag count={2} /> },
+  unreadReplies: {
+    name: 'new to you',
+    draw: () => (
+      <span className="tag legend-unread" aria-hidden="true">
+        1
+      </span>
+    ),
+  },
+  notTakenIn: { name: 'not read or taken yet', draw: () => <ReceiptMark taken={false} words={REPLY_READ.unread} /> },
+  takenIn: { name: 'read or taken', draw: () => <ReceiptMark taken words={REPLY_READ.read} /> },
+  sentBack: { name: 'sent back', draw: () => <SentBackMark count={2} /> },
   level: { name: 'level', draw: () => <LevelMark level="2" raise={0} /> },
   cells: {
     name: 'cells',
@@ -281,17 +317,90 @@ export const MARKS: Record<MarkKey, Entry> = {
       <span className="legend-cells" aria-hidden="true">
         <StateMark state="handedIn" />
         <StateMark state="running" />
+        <StateMark state="queued" />
+        <StateMark state="stopped" />
         <StateMark state="notYet" />
       </span>
     ),
   },
   lines: { name: 'lines', draw: () => <LinesChanged added={210} removed={40} /> },
   age: { name: 'age', draw: () => <AgeSample /> },
+  ended: {
+    name: 'how long ago it merged or was cancelled',
+    draw: () => (
+      <span className="mono" style={{ color: 'var(--muted)' }} aria-hidden="true">
+        2d
+      </span>
+    ),
+  },
   funnel: { name: 'items under it', draw: () => <JoinSample look="funnel" /> },
   folded: { name: 'folded', draw: () => <span className="dot" aria-hidden="true" /> },
-  litWay: { name: 'lit way', draw: () => <JoinSample look="lit" /> },
+  litWay: {
+    name: "way, in its item's colour; the light runs on blue",
+    draw: () => (
+      <span className="legend-cells" aria-hidden="true">
+        <JoinSample look="lit" tone="blue" />
+        <JoinSample look="lit" tone="red" />
+        <JoinSample look="lit" tone="yellow" />
+      </span>
+    ),
+  },
+  stillWay: { name: 'way to a work paused after it began', draw: () => <JoinSample look="lit" tone="grey" /> },
   map: { name: 'map', draw: () => <span className="legend-map" aria-hidden="true" /> },
 };
+
+/// How far in the five-pointed star that marks an item the owner follows goes at its waists, as a part of how far out its
+/// points go.
+export const STAR_WAIST = 0.45;
+
+/// The corners of the star that marks an item the owner follows, round `(x, y)`, its points `r` out and its top point
+/// straight up: x and y of each in turn, from the top point round to the right.
+export function starPoints(x: number, y: number, r: number): number[] {
+  const points: number[] = [];
+  for (let n = 0; n < 10; n += 1) {
+    const out = n % 2 === 0 ? r : r * STAR_WAIST;
+    const a = -Math.PI / 2 + (n * Math.PI) / 5;
+    points.push(x + out * Math.cos(a), y + out * Math.sin(a));
+  }
+  return points;
+}
+
+/// The star of an item the owner follows, as the console draws it at a card's top left corner: in the text's colour.
+function FollowStar() {
+  return (
+    <svg className="legend-star" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+      <polygon points={starPoints(6, 6.4, 5.6).join(' ')} fill="currentColor" />
+    </svg>
+  );
+}
+
+/// Whether the one a message is for has taken it in: a clock until it has, then the page's tick. On the owner's words it
+/// says whether the cell they went to has taken them; on a cell's reply, whether the owner has read it. `words` says on
+/// pointing which it is.
+export function ReceiptMark({ taken, words }: { taken: boolean; words: string }) {
+  return (
+    <svg
+      className={taken ? 'cw-taken' : 'cw-waiting'}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      role="img"
+      aria-label={words}
+    >
+      <title>{words}</title>
+      {taken ? (
+        <path d={TICK} />
+      ) : (
+        <>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M12 7.5 V12 L15 14" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 /// A mark's name.
 export const markName = (key: MarkKey): string => MARKS[key].name;

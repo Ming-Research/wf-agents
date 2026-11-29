@@ -8,6 +8,8 @@ wf-agents runs coding agents through a defined flow.
   designs that hold only as a whole, which may be ahead of the code.
 - `research/`: what a work's research made for its problem beside the tests: data, code, probes and notes, with what
   was measured and how to measure it again.
+- `runner/`: what is installed on a machine of self-hosted runners that measurements run on: the gate that keeps its
+  other jobs off while a measurement times, which [docs/installing.md](docs/installing.md) says how to install.
 - `db/`: the engine's database schema (`schema.sql`) and its migrations; a change of the schema adds a migration to
   `migrations/`, named by the minute it was written and what it does.
 - `crates/`: the engine's Rust crates. `crates/wf-agents` is the `wf-agents` command; `wf-agents flow page <dir>` serves
@@ -32,12 +34,18 @@ wf-agents runs coding agents through a defined flow.
   `no-longer-continues`);
   `wf-agents pause --all` and `wf-agents resume --all` pause everything and lift it; `wf-agents pause <work>` and `add`
   take `--why <sentence>` and `--waits-for <item>`, which say why the work is paused and which items it waits for to
-  merge or be cancelled, and `wf-agents wait` says once that each has. Whoever plans the work waits
-  with `wf-agents wait` for what needs them, each answer ending with the mark to give the next, and read the
+  merge or be cancelled, and `wf-agents wait` says when each has. Whoever plans the work waits
+  with `wf-agents wait` for what needs them, each answer ending with the mark to give the next: what came since the
+  mark at once, and everything that stands to be handled again every `wait.again_minutes` until it is gone; and read the
   observations with `wf-agents observations`, the newest first, which leaves out those an item took in unless given
   `--all` and takes `--tag` and `--project`; they add one with `add-observation`, naming the project it is of and the
   project that reported it, and give each a title and tags, delete it or have an item take it in with
-  `change-observations --why <sentence> <observation>:<kind>[=<value>]...`, all or none. They read the plan
+  `change-observations --why <sentence> <observation>:<kind>[=<value>]...`, all or none. Each item has a talk between
+  the owner and the architect that no agent is given: `wf-agents talks` lists the items the owner follows that have
+  one, the items whose owner's words are unanswered first (`--project`, `--from`, `--limit`), `wf-agents talk <item>`
+  reads one and `wf-agents talk-say <item> --after <message> --text <words>` says something in it as having read up to
+  that message, which is new to the owner in an item they follow; the owner's words follow the item, and
+  `wf-agents wait` gives them until they are answered. They read the plan
   with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on and
   down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
   requests open on each project's host, each with the work that keeps it) and `list`, which leaves out what merged or

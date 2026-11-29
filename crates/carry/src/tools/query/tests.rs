@@ -519,6 +519,31 @@ fn the_real_schema_is_read_table_by_table() {
     assert!(all.iter().all(|t| !t.columns.is_empty()));
 }
 
+// The talk between the owner and the architect is the owner's and the architect's alone: its table is not described to the
+// agents, and a query of the real store that names it, reads all of it or counts it is refused. Fails where the schema's
+// table is not marked hidden from agents, which lets an agent read what the owner said to the architect.
+#[test]
+fn the_talk_between_the_owner_and_the_architect_is_hidden_from_agents_and_a_query_of_it_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+    let all = tables(store::SCHEMA);
+    let talk = all
+        .iter()
+        .find(|t| t.name == "item_talk")
+        .expect("the schema keeps the talk");
+    assert!(talk.hidden(), "{}", talk.comment);
+    let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), store::SCHEMA);
+    assert!(!querying.words().contains("item_talk"), "{}", querying.words());
+    for sql in [
+        "SELECT text FROM item_talk",
+        "SELECT * FROM item_talk",
+        "SELECT count(*) FROM item_talk",
+    ] {
+        let said = ask(&querying, sql);
+        assert!(said.starts_with("The query failed: "), "{sql}: {said}");
+    }
+}
+
 // The bounds every installation has are fixed: 200 rows, 5 seconds, a megabyte of rows and 64 KiB for one value. They
 // are the bounds the installation's settings gave by default before they were fixed. Reference: those numbers.
 #[test]

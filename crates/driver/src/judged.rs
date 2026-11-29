@@ -328,7 +328,8 @@ fn cells(compiled: Option<&Compiled>, reading: Option<&Reading>, work: &Work) ->
 }
 
 /// Whether the call was withdrawn, as the records tell: its run was abandoned, or its work's item cancelled and not
-/// reopened since, before it had its result, or by now where it has none. Whatever it then had came of the withdrawal.
+/// reopened since, or ended as merged outside the engine, before it had its result, or by now where it has none.
+/// Whatever it then had came of the withdrawal.
 pub fn withdrawn(work: &Work, call: CallId) -> bool {
     let r = &work.records;
     let Some(called) = r.called.iter().find(|called| called.call == call) else {
@@ -340,7 +341,8 @@ pub fn withdrawn(work: &Work, call: CallId) -> bool {
     let cancelled = (r.cancels.iter())
         .filter(|cancel| before(**cancel))
         .any(|cancel| !r.reopens.iter().any(|reopen| reopen > cancel && before(*reopen)));
-    abandoned || cancelled
+    let merged_outside = (r.outside_merges.iter()).any(|merge| before(merge.at));
+    abandoned || cancelled || merged_outside
 }
 
 /// The tool a call runs, where it is a call of a tool.
@@ -384,7 +386,9 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
                 kind: Kind::Agent {
                     cell: sample.cell.clone(),
                     ms: sample.ms.map(|ms| ms as f64),
+                    // A round some of whose cost is not known tells no cost.
                     cost: (sample.model.as_deref())
+                        .filter(|_| !sample.spent.unpriced)
                         .map(|model| (model_of(model).to_string(), sample.spent.usd_micros as f64)),
                 },
             })
@@ -445,7 +449,9 @@ fn judging(number: WorkNumber, work: &Work, cells: &BTreeMap<RunId, (CellId, boo
         let model = (work.ran.iter().rev())
             .find(|ran| ran.run == run && ran.round == number_in_run)
             .map(|ran| ran.on.model.clone());
-        let cost = (ended.and(work.spent.get(&(run, number_in_run)))).map(|spent| spent.usd_micros as f64);
+        let cost = (ended.and(work.spent.get(&(run, number_in_run))))
+            .filter(|spent| !spent.unpriced)
+            .map(|spent| spent.usd_micros as f64);
         out.push(Judging {
             began: began.0,
             work: number,

@@ -3,7 +3,9 @@
 //!
 //! What the harness checks after every call that the driver took:
 //! - a store opened on the same file, apart from the driver's, holds every item and every work the driver shows,
-//!   exactly (principle `state-from-records`);
+//!   exactly (principle `state-from-records`), and the main dependencies the driver shows: one of each item some item
+//!   depends on, of an item that depends on it, and of a cancelled one only where every item that depends on it is
+//!   cancelled, and none of any other item;
 //! - what the driver gives to be done, that store already says is to be done;
 //! - no round and no call is given twice, and nothing answered is given again;
 //! - what was given and not yet answered is exactly what the driver says is pending;
@@ -247,6 +249,65 @@ pub fn plain() -> Compiled {
     compiled(&flow, &[("write", write), ("merge", merge)])
 }
 
+/// A writer, run by the owner's start and a request; a check of the text, which alone writes whether it passed, a choice
+/// that no block of its own would let the work go on beyond; and the merge, which waits for the check's yes. A work on
+/// it whose check hands in nothing is stalled at the merge, and the check's return is taken. It is not among
+/// [`flows`], and a test that needs it opens the driver on it.
+pub fn checked() -> Compiled {
+    let flow = format!(
+        r#"
+        name = "checked"
+        order = ["write", "check", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+        [lines.main]
+        [blocks.request]
+        people = true
+        [blocks.text]
+        [blocks.checked]
+        values = ["yes", "no"]
+        [blocks.merged]
+        shown = true
+        {START_BLOCK}"#
+    );
+    let write = r#"
+        title = "Write"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Write the text the request asks for."
+        watches = ["start", "request"]
+        outputs = ["text"]
+
+        [kinds]
+        start = "last_and_latest"
+        request = "last_and_latest"
+    "#;
+    let check = r#"
+        title = "Check"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Check the text."
+        watches = ["text"]
+        outputs = ["checked"]
+
+        [kinds]
+        text = "last_and_latest"
+    "#;
+    let merge = r#"
+        title = "Merge"
+        kind = "engine"
+        act = "merge"
+        requires = { checked = "yes" }
+        watches = ["checked"]
+        outputs = ["merged"]
+    "#;
+    compiled(&flow, &[("write", write), ("check", check), ("merge", merge)])
+}
+
 /// A flow whose first cell is the engine's act that starts a work, which makes the work's branch, and then the merge:
 /// the flow of a work whose item may continue a branch or a pull request. It is not among [`flows`], and a test that
 /// needs it opens the driver on it.
@@ -484,6 +545,10 @@ impl Storage for Failing {
         self.store.items()
     }
 
+    fn mains(&self) -> Result<store::Mains, store::Fault> {
+        self.store.mains()
+    }
+
     fn works(&self) -> Result<Vec<WorkHead>, store::Fault> {
         self.call(Op::Works)?;
         self.store.works()
@@ -543,6 +608,14 @@ impl Storage for Failing {
 
     fn keep_stop(&mut self, record: &store::StopRecord) -> Result<(), store::Fault> {
         self.store.keep_stop(record)
+    }
+
+    fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
+        self.store.slots_set()
+    }
+
+    fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
+        self.store.keep_slots(record)
     }
 
     fn keep_flow(&mut self, kept: &store::KeptFlow) -> Result<(), store::Fault> {
@@ -644,6 +717,7 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
         writes: Vec::new(),
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     }
 }
 
@@ -904,10 +978,16 @@ impl H {
                 let works_after: Vec<Work> = (self.reader.works().expect("the works are read").iter())
                     .map(|head| self.reader.load(head.number).expect("the work loads"))
                     .collect();
-                let ends = |works: &[Work]| -> Vec<(usize, usize)> {
+                let ends = |works: &[Work]| -> Vec<(usize, usize, usize)> {
                     works
                         .iter()
-                        .map(|w| (w.records.cancels.len(), w.records.reopens.len()))
+                        .map(|w| {
+                            (
+                                w.records.cancels.len(),
+                                w.records.reopens.len(),
+                                w.records.outside_merges.len(),
+                            )
+                        })
                         .collect()
                 };
                 let changed = after != items || ends(&works_after) != ends(&works);
@@ -1334,6 +1414,40 @@ impl H {
                 (k.head.item, end)
             })
             .collect();
+        let mains = self.reader.mains().expect("the main dependencies are read");
+        assert_eq!(
+            &mains,
+            d.mains(),
+            "the store holds other main dependencies than the driver"
+        );
+        let mut dependents: BTreeMap<ItemNumber, Vec<ItemNumber>> = BTreeMap::new();
+        for item in &items {
+            for on in &item.depends_on {
+                dependents.entry(*on).or_default().push(item.number);
+            }
+        }
+        assert_eq!(
+            mains.keys().collect::<Vec<_>>(),
+            dependents.keys().collect::<Vec<_>>(),
+            "the items with a main dependency are not those some item depends on"
+        );
+        // An item is cancelled, for its main dependency, where a cancel of its work stands, as its records say.
+        let cancels: BTreeSet<ItemNumber> = (d.works())
+            .filter(|k| k.work.records.cancelled().is_some())
+            .map(|k| k.head.item)
+            .collect();
+        let cancelled = |item: &ItemNumber| cancels.contains(item);
+        for (of, by) in &dependents {
+            let main = &mains[of];
+            assert!(
+                by.contains(main),
+                "the main dependency of {of} is of {main}, which does not depend on it"
+            );
+            assert!(
+                !cancelled(main) || by.iter().all(cancelled),
+                "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it is not"
+            );
+        }
         for kept in d.works() {
             let number = kept.head.number;
             // What the store holds, read through the moves as the driver read the work.
@@ -1969,7 +2083,8 @@ pub fn named(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Where the work ended in the order of its records: as it was cancelled, or as its last cell finished.
+/// Where the work ended in the order of its records: as it was cancelled or merged outside the engine, or as its last
+/// cell finished.
 pub fn end_at(flow: &Compiled, work: &Work) -> Option<Seq> {
     let r = &work.records;
     let last = flow.flow.cells().last().map(|c| c.id.clone());
@@ -1981,7 +2096,10 @@ pub fn end_at(flow: &Compiled, work: &Work) -> Option<Seq> {
         })
         .map(|f| f.at)
         .min();
-    [merged, r.cancelled()].into_iter().flatten().min()
+    [merged, r.cancelled(), r.merged_outside().map(|merge| merge.at)]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// Whether the cell is the engine's own.

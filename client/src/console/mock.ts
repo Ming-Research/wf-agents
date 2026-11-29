@@ -2,22 +2,28 @@
 // shows is mock, and each is replaced by the engine's own once it gives it, without changing the drawing code.
 //
 // Mock, field by field:
-// - On a card and in the window: `unseen` (the item is new to the owner, and the passages changed since they read it),
-//   `unread` (messages from others the owner has not read), and marking the item read (kept in this page only).
 // - In the window's item line: the item's `tier`, and whether it is a `goal`.
 // - In the window's work tab: the work's `tier`, and the `verdicts` of its judges (item 262 only).
-// - In the item tab: the body (Background, Problem, Plan), the plan's choices, which of them the owner
+// - In the item tab: the body (`MOCK_SECTIONS`), the plan's choices, which of them the owner
 //   already confirmed, and its Confirm (kept in this page only), and the messages written before (who wrote them, to whom,
 //   what they quote, and the replies). Item 262 has a whole made-up content of its own; the others take one of the
 //   bodies below by what their work does, or a short one.
-// Real, from the engine: everything else, such as the item's standing, when it was added and what it waits for; the
-// work's state, cells, rounds, cost, start, time bar and returns sent back; what it waits at; and the messages the owner
-// sends, which are written into a block of the work.
+// Real, from the engine: everything else, such as the item's standing, when it was added and what it waits for; whether
+// the owner follows it and what is new in it, which name what the made-up body draws (`MOCK_SECTIONS`, `MOCK_REPLY`)
+// where the made-up items say so (`fixtures.ts`); the work's state, cells, rounds, cost, start, time bar and returns
+// sent back; what it waits at; and the messages the owner sends, which are written into a block of the work.
 
 import type { Item } from '../works-api';
 import { type Body, type Message, type Part, quoteOf } from './window';
 
 const HOUR = 3600000;
+
+/// The sections of every made-up body, by their titles, in order: the data the made-up card names.
+export const MOCK_SECTIONS = ['Background', 'Problem', 'Plan'] as const;
+
+/// The made-up reply of the builder's cell in the body of a work under way, as the engine names a reply among what is
+/// new: its block and the place of the entry that wrote it.
+export const MOCK_REPLY = { block: 'builder_words', version: 2, at: 7 } as const;
 
 /// A made-up body, in the parts the console draws: where the item came from, the problem it solves and
 /// the plan for it, whose choices may wait for the owner, and the messages under them.
@@ -101,7 +107,6 @@ const ITEM_263: Partial<Made> = {
       text:
         'Watched at first: time to merge, spend per hour, progress (a new sample: the oldest unfinished work of each ' +
         'project), returns sent back, queue backlog, and, for projects, the wait for CI.',
-      changed: true,
     },
     {
       kind: 'choice',
@@ -407,7 +412,6 @@ const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
         {
           kind: 'text',
           text: 'Feature. A work that runs past its health numbers is not seen by anyone and has no ending.',
-          changed: true,
         },
       ],
       plan: [
@@ -434,14 +438,13 @@ const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
         {
           kind: 'text',
           text: "Then the ending is chosen by the anomaly's kind: a round too long is retried once, a work sent back too often is paused for the owner.",
-          changed: true,
         },
       ],
       planWaits: true,
     }),
   },
   {
-    starts: 'Waiting for your ruling',
+    starts: 'Waiting for something else',
     make: () => ({
       background: [
         { kind: 'text', text: 'Reported by the architect while merging two items that changed the same page.' },
@@ -453,7 +456,6 @@ const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
           text: 'Send the counts with the event that ends a work, and drop the timer that reads them again. Two files change: `live.ts` and the work list.',
         },
       ],
-      planWaits: true,
     }),
   },
   {
@@ -476,26 +478,15 @@ const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
           to: ['owner'],
           quote: null,
           text: "Done: times now follow `owner.timezone`, and the machine's zone is used only when it is not set.",
+          reply: { ...MOCK_REPLY },
         },
       ],
     }),
   },
 ];
 
-/// The items the owner marked read in this page.
-const read = new Set<number>();
-
-/// Marks the item read: it is no longer new to the owner, and none of its passages is marked changed.
-export function markRead(item: number) {
-  read.add(item);
-}
-
 /// What the console shows of an item that the engine does not give.
 export type ItemMock = {
-  /// New to the owner, or changed since they last read it.
-  unseen: boolean;
-  /// Messages from others in its work's conversations that the owner has not read.
-  unread: number;
   /// Its tier, none where it has none.
   tier: string | null;
   /// The verdicts of its work's judges so far, each a row of the work's facts: the judge, and what it said.
@@ -503,15 +494,7 @@ export type ItemMock = {
 };
 
 export function itemMock(item: Item): ItemMock {
-  const open = item.work.now.kind !== 'merged' && item.work.now.kind !== 'cancelled';
-  return {
-    unseen: open && item.number % 4 === 1 && !read.has(item.number),
-    // How many things are new: some wherever the item is new to the owner, none elsewhere, so that the line and the
-    // number always go together.
-    unread: open && item.number % 4 === 1 && !read.has(item.number) ? 1 + (item.number % 3) : 0,
-    tier: '2',
-    verdicts: is262(item) ? VERDICTS_262 : [],
-  };
+  return { tier: '2', verdicts: is262(item) ? VERDICTS_262 : [] };
 }
 
 /// Whether an item is a goal: one that has no work of its own going on and items under it.
@@ -521,7 +504,7 @@ export const goalMock = (workDrawn: boolean, children: number): boolean => !work
 export const workTierMock = (): string => '2 (Sonnet)';
 
 /// Which of the bodies above an item takes: one that waits for the owner, the plans with choices; one running, the one
-/// with messages; one that waits for another, the one whose plan waits; any other, a short one.
+/// with messages; one that waits for something else, the one with a plan and nothing to answer; any other, a short one.
 function richOf(item: Item): string | null {
   const now = item.work.now;
   if (
@@ -533,7 +516,7 @@ function richOf(item: Item): string | null {
     )
   )
     return item.number % 2 === 0 ? 'Watch for anomalies and settle them' : 'New, and waiting for your answer';
-  if (now.kind === 'waits') return 'Waiting for your ruling';
+  if (now.kind === 'waits') return 'Waiting for something else';
   if (now.kind === 'round' || now.kind === 'next') return 'Running for 12 minutes';
   return null;
 }
@@ -554,14 +537,12 @@ export function bodyMock(item: Item): Body {
     messages: [],
     ...rich,
   };
-  // Read, or never new: no passage is marked changed.
-  const fresh = !read.has(item.number) && itemMock(item).unseen;
-  const clear = (ps: Part[]): Part[] => (fresh ? ps : ps.map((p) => ({ ...p, changed: false })));
+  const [background, problem, plan] = MOCK_SECTIONS;
   return {
     sections: [
-      { title: 'Background', parts: clear(made.background) },
-      { title: 'Problem', parts: clear(made.problem) },
-      { title: 'Plan', parts: clear(made.plan) },
+      { title: background, parts: made.background },
+      { title: problem, parts: made.problem },
+      { title: plan, parts: made.plan },
     ],
     choicesWait: made.planWaits,
     messages: made.messages,

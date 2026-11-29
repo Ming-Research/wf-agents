@@ -14,6 +14,10 @@
 //! has merged depends on no item that has not ended. A work whose last cell has a run open, which merges as it
 //! finishes, is held to it as if it had merged: it is not made to depend on an item that has not ended, and an item it
 //! depends on is not reopened (decision `a-cancelled-item-is-not-reopened-under-a-merged-item`).
+//!
+//! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]) until the item's work ends:
+//! the store keeps which one is main, and moves it as the dependencies and the cancels move it (crate `store`,
+//! [`store::Mains`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +35,9 @@ pub enum Asked {
     Item(ItemChange),
     /// Its work is cancelled, and ends.
     Cancel,
+    /// Its work ends as merged by this pull request, which was merged outside the engine (decision
+    /// `an-item-may-end-by-a-merge-outside-the-engine`). The reason asked with it is kept with it.
+    MergedOutside(u64),
     /// It is reopened: it was cancelled, and its work goes on again once it is let on.
     Reopen,
 }
@@ -51,6 +58,8 @@ pub struct Planned {
     pub placed: bool,
     /// Whether its flow has a cell that starts a work, which is what reads what an item continues.
     pub starts: bool,
+    /// The item whose dependency on it is its main one, as the store keeps them, where an item depends on it.
+    pub main_dependent: Option<ItemNumber>,
 }
 
 /// Why a change of an item is refused.
@@ -61,6 +70,9 @@ pub enum Unchangeable {
     /// Its work has a run of its last cell open, and merges as it finishes: it is not to depend on an item that has not
     /// ended, which would leave a merged item depending on one.
     Merging(ItemNumber),
+    /// Its work has a run of its last cell that is not abandoned: it merges as that run finishes, and a merge outside
+    /// the engine would end it twice.
+    MergingItself,
     /// Its work has made its branch: what an item continues is what its branch was made from.
     Placed,
     /// It would depend on an item that depends on it already, by this way: from the item it was to depend on,
@@ -96,6 +108,8 @@ pub enum Refused {
     BadContinues(Continues),
     /// It was to continue something, and its flow has no cell that starts a work, which would read it.
     NoStart,
+    /// The pull request it was to be merged by has no number a host gives one: 0.
+    BadPull,
     Unchangeable(Unchangeable),
 }
 
@@ -112,7 +126,9 @@ pub struct NotMade {
 /// then made. The changes are judged in turn, each against the items as the changes before it that were not refused
 /// would leave them, so that every refusal is said at once. `items` gives every item as it stands. A change that leaves
 /// its item as it is, a title, a level or a tag it has, or an item it depends on already, is no change, and is not
-/// refused for that; a title of no words is refused, as it is when an item is added.
+/// refused for that; a title of no words is refused, as it is when an item is added. A dependency made the main one is
+/// no change where it is the main one already and no change before it takes that away: its dependency taken away, or
+/// its item cancelled.
 pub fn judge(
     items: &BTreeMap<ItemNumber, Planned>,
     changes: &[(ItemNumber, Asked)],
@@ -219,7 +235,7 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
                 .map(|other| other.item.number)
                 .collect()
         };
-        let merged = dependants(|other| other.ended == Some(End::Merged));
+        let merged = dependants(|other| matches!(other.ended, Some(End::Merged | End::MergedOutside)));
         if !merged.is_empty() {
             return refused(Unchangeable::MergedDependants(merged));
         }
@@ -234,6 +250,9 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
     }
     match asked {
         Asked::Reopen | Asked::Cancel => Ok(true),
+        Asked::MergedOutside(pull) if *pull == 0 => Err(Refused::BadPull),
+        Asked::MergedOutside(_) if planned.merging => refused(Unchangeable::MergingItself),
+        Asked::MergedOutside(_) => Ok(true),
         Asked::Item(change) => match change {
             ItemChange::Title(title) if title.trim().is_empty() => Err(Refused::BlankTitle),
             ItemChange::Title(title) => Ok(*title != item.title),
@@ -244,7 +263,9 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
             },
             ItemChange::Untagged(tag) if !item.tags.contains(tag) => refused(Unchangeable::NotTagged(tag.clone())),
             ItemChange::Untagged(_) => Ok(true),
-            ItemChange::DependsOn(on) | ItemChange::NoLongerDependsOn(on) if !items.contains_key(on) => {
+            ItemChange::DependsOn(on) | ItemChange::NoLongerDependsOn(on) | ItemChange::Main(on)
+                if !items.contains_key(on) =>
+            {
                 Err(Refused::NoSuchItem(*on))
             }
             ItemChange::DependsOn(on) if item.depends_on.contains(on) => Ok(false),
@@ -264,6 +285,8 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
                 refused(Unchangeable::NotDependent(*on))
             }
             ItemChange::NoLongerDependsOn(_) => Ok(true),
+            ItemChange::Main(on) if !item.depends_on.contains(on) => refused(Unchangeable::NotDependent(*on)),
+            ItemChange::Main(on) => Ok(items.get(on).and_then(|p| p.main_dependent) != Some(number)),
             ItemChange::Continues(continues) => {
                 if let Some(fault) = continues.as_ref().and_then(continues_fault) {
                     return Err(fault);
@@ -282,6 +305,19 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
 
 /// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened.
 fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) {
+    // Which dependency is the main one of an item is known while no change takes it away; a dependency made the main
+    // one is known to be. What the store makes of it otherwise is not judged here.
+    for other in items.values_mut() {
+        let main = other.main_dependent == Some(number);
+        match asked {
+            Asked::Item(ItemChange::Main(on)) if *on == other.item.number => other.main_dependent = Some(number),
+            Asked::Item(ItemChange::NoLongerDependsOn(on)) if main && *on == other.item.number => {
+                other.main_dependent = None;
+            }
+            Asked::Cancel if main => other.main_dependent = None,
+            _ => {}
+        }
+    }
     let Some(planned) = items.get_mut(&number) else {
         return;
     };
@@ -291,6 +327,11 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
         // with the cancel would come while it lets go.
         Asked::Cancel => {
             planned.ended = Some(End::Cancelled);
+            planned.letting_go = true;
+        }
+        // Ended as merged outside the engine, its work lets go of what it held in the same way, and is never reopened.
+        Asked::MergedOutside(_) => {
+            planned.ended = Some(End::MergedOutside);
             planned.letting_go = true;
         }
         Asked::Reopen => planned.ended = None,

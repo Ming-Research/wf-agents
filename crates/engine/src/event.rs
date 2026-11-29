@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CallId, CellId, End, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
+use decide::{BlockId, CallId, CellId, End, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
 use flow::{Compiled, Kind};
 
 use work::{Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Why};
@@ -34,7 +34,9 @@ pub enum Event {
         block: BlockId,
         content: String,
     },
-    /// The owner let the cell go on at its limit.
+    /// The owner let the cell go on at its limit: the work waits at the cell for the owner, its last runs in a row
+    /// having reached the cell's limit of ways round or of runs that only ask. Anywhere else it is refused
+    /// ([`Refused::NotAtItsLimit`]).
     LetGo { cell: CellId },
     /// The work was paused: by the owner, who may say why and the items it waits for, or by the engine itself, for this
     /// reason, as when it spent more than it may. A round that fails pauses its work by [`Event::Failed`] instead.
@@ -44,10 +46,35 @@ pub enum Event {
         /// The items, by their numbers, that the pause waits for ([`decide::Pause::waits_for`]).
         waits_for: Vec<u64>,
     },
+    /// The work's item came to be followed: by the command line as it was added (`added`), or because someone asked,
+    /// who may say why. One already followed adds nothing. A work that has ended takes it too.
+    Followed { added: bool, why: Option<String> },
+    /// The work's item ceased to be followed, for this reason where one is given. One not followed adds nothing. A work
+    /// that has ended takes it too.
+    Unfollowed { why: Option<String> },
+    /// The owner cleared what was new in the work's item: all written up to this place is read. A place no entry of the
+    /// work has reached is refused ([`Refused::NoSuchPlace`]); one not later than the latest clear adds nothing. A work
+    /// that has ended takes it too.
+    Cleared { upto: Seq },
+    /// The owner or the architect said this in the work's item's talk, as having read it up to the message numbered
+    /// `after` (none, 0): the message is the talk's next, at a place of its own ([`work::talk`]). Where the owner said it
+    /// and the item is not followed, the item comes to be followed from then on, so that what the architect answers is
+    /// new to the owner (decision an-item-is-followed-until-the-owner-says-not). A message that says nothing is refused
+    /// ([`Refused::SaysNothing`]), and so is one said as having read more than the talk holds ([`Refused::ReadTooFar`]).
+    /// A work that has ended takes it too.
+    Talked {
+        who: work::talk::Who,
+        after: u64,
+        text: String,
+    },
     /// The work was let on again.
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
+    /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever
+    /// ended it gave one. A work that is stopped already, cancelled or ended, takes no such end
+    /// ([`Refused::AlreadyStopped`]).
+    MergedOutside { pull: u64, why: Option<String> },
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.
     Reopened { why: String },
@@ -55,7 +82,9 @@ pub enum Event {
     Returned { run: RunId, came: Came, spent: Spent },
     /// The round of the run that was under way failed, for this reason, having taken this: nothing came back. The
     /// cause is of the kind `failure`, as whatever carried the round out told it apart, and `resets` says when the
-    /// account's usage limit resets, where that is the cause and its report says when. Where the run is open, the
+    /// account's usage limit resets, where that is the cause and its report says when. Where the kind is
+    /// [`Failure::Held`], `hindrance` says what kept the host from running the engine's act and when it may be asked
+    /// again where it says; it is none otherwise. Where the run is open, the
     /// engine handles the failure as its kind says (crate `decide`, module `run`): where that is to pause the work, it
     /// pauses it with the reason as it takes this; the run's next round is given what the failed one was given.
     Failed {
@@ -63,6 +92,7 @@ pub enum Event {
         why: String,
         failure: Failure,
         resets: Option<Time>,
+        hindrance: Option<Hindrance>,
         spent: Spent,
     },
     /// The call has its result.
@@ -343,6 +373,9 @@ pub enum Refused {
     NotAChoice { block: BlockId },
     /// The flow has no such cell.
     NoSuchCell(CellId),
+    /// The work does not wait at this cell for the owner past the cell's limit, which is the only place a cell is let
+    /// go on: a let-go anywhere else would change nothing now and start the count of the cell's limit anew.
+    NotAtItsLimit(CellId),
     /// No round of the run is under way.
     NoRoundUnderWay(RunId),
     /// The work has no such run, or the run has no such round that began.
@@ -362,8 +395,18 @@ pub enum Refused {
     NoSuchVersion { question: String, version: u64 },
     /// The version of the question has no option of this number.
     NotAnOption { question: String, option: u64 },
+    /// The work has no entry at or after this place: a clear cannot reach what is not written yet.
+    NoSuchPlace { upto: u64 },
+    /// A message of the item's talk says nothing.
+    SaysNothing,
+    /// A message of the item's talk says it was said as having read up to the message numbered `after`, and the talk
+    /// holds only `latest`.
+    ReadTooFar { after: u64, latest: u64 },
     /// The work's item is not cancelled: there is no cancel to reopen.
     NotCancelled,
+    /// The work is stopped already, by a cancel or by a merge outside the engine, or has ended: it takes no merge
+    /// outside the engine, and a cancel is taken no more once one stands.
+    AlreadyStopped,
     /// No cell can take the owner's words, for this reason: they go to no other.
     NoOneSpokenTo(NoOne),
     /// The work ended on a version of its flow that is not installed, or on none that was kept, and no flow decides it

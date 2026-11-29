@@ -47,10 +47,16 @@
   color: var(--red-text);
 }
 
+/* What the tree says where it draws no item: not a fault, so in the muted colour, beside the boxes it names. */
+.console-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
 /* The search, while it is open: one card over the middle of the console's top, a sixth of the way down, so that what
    it finds has room under it, over the tree and the window: with a card's corners, its hairline frame lit with the
-   accent, in a soft light of the accent's colour, which is the focus's, close round it and wider further out (decision
-   what-the-owner-points-at-stands-in-a-soft-light), and the shadow of what floats over a view. In it the page's
+   accent, in a soft light of the accent's colour, which is the focus's, close round it and wider further out, and the
+   shadow of what floats over a view. In it the page's
    field, as wide as the card, with no frame and no ring of the focus of its own, written on the card, the card's light
    saying where the keys are; and under the field what it finds, or that it finds nothing.
    Each item found is a list row of one line, its number, its title cut at the edge, and how it stands: under the
@@ -63,14 +69,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
-  width: min(600px, calc(100% - 2 * var(--space-16)));
+  width: min(var(--find-width), calc(100% - 2 * var(--space-16)));
   padding: var(--space-8);
   border: var(--hairline) solid color-mix(in srgb, var(--accent) 60%, var(--line));
   border-radius: var(--corner);
   background: var(--card);
   box-shadow:
-    0 0 12px 4px color-mix(in srgb, var(--accent) 50%, transparent),
-    0 0 48px 16px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 0 var(--find-glow-near) var(--find-glow-near-spread) color-mix(in srgb, var(--accent) 50%, transparent),
+    0 0 var(--find-glow-far) var(--find-glow-far-spread) color-mix(in srgb, var(--accent) 28%, transparent),
     var(--window-shadow);
   transform: translateX(-50%);
 }
@@ -129,8 +135,10 @@
 }
 
 /* What the marks and keys mean: the page's button with the question mark drawn, at the tree's bottom left corner, and
-   over it, while the pointer or the keys are there, the legend of the console's marks and its keys in a column, on
-   the card in a hairline frame. */
+   over it, while the pointer or the keys are there, the legend of the console's marks and its keys, on the card in a
+   hairline frame. The legend is laid out across, each list in as many columns as its width holds, so that it fits in
+   the window at every size: as wide as the window leaves beside the corner's room, up to a width of its own, and no
+   higher than the window leaves under the bar and the view's line, past which it scrolls. */
 .console-help {
   position: absolute;
   bottom: var(--space-12);
@@ -153,10 +161,12 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  width: min(var(--help-width), calc(100vw - 2 * var(--space-12)));
+  max-height: calc(100vh - var(--bar) - var(--view-line) - var(--control) - 2 * var(--space-12));
+  overflow-y: auto;
   padding: var(--space-8) var(--space-12);
   border: var(--hairline) solid var(--line);
   background: var(--card);
-  white-space: nowrap;
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
@@ -175,10 +185,15 @@
 }
 
 .console-help-panel .legend {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-4);
+  display: block;
+  columns: var(--help-column);
+  column-gap: var(--space-16);
   margin-bottom: var(--space-8);
+}
+
+.console-help-panel .legend li {
+  margin-bottom: var(--space-4);
+  break-inside: avoid;
 }
 
 .console-help-key {
@@ -244,7 +259,7 @@
 /* Where the work's time went, in the track the works page's usage draws too (styles/parts.css). */
 .cw-track {
   display: block;
-  width: 140px;
+  width: var(--track-width);
 }
 
 /* What the owner does to the work: its buttons, under the lines. */
@@ -263,25 +278,13 @@
   margin-bottom: var(--space-12);
 }
 
-/* The body ends a group of sections with a hairline, as the page's panel does (`.panel-part-last`), the messages under it.
-   A passage changed since the owner read the item is marked in the margin at its left, as a card new to the owner is. */
 /* The item's text. No line closes it: the head of the messages under it has its own. */
 .cw-body {
   margin-bottom: 0;
 }
 
-.cw-part {
-  margin-left: calc(-1 * (var(--focus) + var(--space-4)));
-  padding-left: var(--space-4);
-  border-left: var(--focus) solid transparent;
-}
-
 .cw-part + .cw-part {
   margin-top: var(--space-8);
-}
-
-.cw-changed {
-  border-left-color: var(--accent);
 }
 
 /* A text written in Markdown, drawn with the page's own parts: its blocks a small step apart, in an item of a list and
@@ -384,8 +387,8 @@
 
 .cw-diff-number {
   flex: none;
-  width: 5ch;
-  padding-right: 1ch;
+  width: var(--diff-number);
+  padding-right: var(--diff-number-gap);
   color: var(--muted);
   text-align: right;
   user-select: none;
@@ -439,10 +442,10 @@
 /* A question folded shows the first lines of what it asks and nothing else, cut off into the card's ground so that the
    last line reads as cut and not as the end. Three lines are enough to tell one question from another. */
 .cw-choice-few {
-  max-height: calc(3 * var(--line-height) * 1em);
+  max-height: var(--folded-height);
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
-  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, var(--card) 55%, transparent);
+  mask-image: linear-gradient(to bottom, var(--card) 55%, transparent);
 }
 
 /* What folds a card and unfolds it: one button across the card, under what it holds, in the muted text, with a
@@ -482,9 +485,7 @@
   background: var(--red-tint);
 }
 
-/* The stop chosen, by n and N or by a click on its frame: in the soft light a card chosen on the console stands in, a
-   blurred glow in the stop's own colour, as far out and as strong as the console's (decision
-   what-the-owner-points-at-stands-in-a-soft-light). */
+/* The stop chosen, by n and N or by a click on its frame: in a soft light, a blurred glow in the stop's own colour. */
 .cw-choice.cw-stop-chosen {
   box-shadow: 0 0 var(--glow-blur) var(--glow-spread) color-mix(in srgb, var(--stop-colour) var(--glow-strength), transparent);
 }
@@ -711,8 +712,8 @@
   font-size: var(--size-small);
 }
 
-/* While something in the item is new to the owner: a line on the accent's tint over the body, its edge in line with
-   the changed passages' marks, saying what changed, and the link that marks the item read. */
+/* While something in the item is new to the owner: a line on the accent's tint over the body, saying how many areas are
+   new, and the link that marks the item read. */
 .cw-fresh {
   display: flex;
   align-items: center;
@@ -735,6 +736,12 @@
 /* The owner's own messages: on the accent's tint, as a question is, so that they stand apart from the answers. */
 .cw-message-owner {
   background: var(--accent-tint);
+}
+
+/* A reply new to the owner: on the ground of what is new, stronger than the owner's own messages' tint, as wide as
+   every message, as the owner's own messages are. */
+.cw-message-new {
+  background: var(--new-ground);
 }
 
 .cw-message .status-line {
@@ -925,8 +932,8 @@
 .console-overview-tree.shown {
   border-color: var(--accent);
   box-shadow:
-    0 0 0 1px var(--accent),
-    0 0 24px 4px color-mix(in srgb, var(--accent) 45%, transparent);
+    0 0 0 var(--hairline) var(--accent),
+    0 0 var(--overview-glow) var(--overview-glow-spread) color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .console-overview-name {
@@ -950,11 +957,11 @@
   }
 }
 
-/* Under the map (72px high, 12px in: `MAP_HIGH` and `MAP_INSET` in snap.ts), the list of projects, framed as the boxes
+/* Under the map (`--map-high` high, 12px in: `MAP_HIGH` and `MAP_INSET` in snap.ts), the list of projects, framed as the boxes
    beside the map are: each name after the key that shows its tree, the one shown in the tint of a row chosen. */
 .console-projects {
   position: absolute;
-  top: calc(var(--space-12) + 72px + var(--space-8));
+  top: calc(var(--space-12) + var(--map-high) + var(--space-8));
   left: var(--space-12);
   display: flex;
   flex-direction: column;
@@ -1002,20 +1009,20 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
+  min-width: var(--key);
+  height: var(--key);
   padding: 0 var(--space-4);
   border: var(--hairline) solid var(--line);
-  border-bottom-width: 2px;
-  border-radius: 4px;
+  border-bottom-width: var(--key-edge);
+  border-radius: var(--key-corner);
   background: var(--card);
   color: var(--muted);
   font-family: var(--mono);
   font-size: var(--size-small);
-  line-height: 1;
+  line-height: var(--key-line);
 }
 
 .key-none {
-  min-width: 18px;
+  min-width: var(--key);
 }
 

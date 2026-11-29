@@ -31,10 +31,13 @@ import type {
   EngineAct,
   Items,
   ItemsRead,
+  NewTalkMessage,
   Projects,
   RoundPage,
   Said,
   SystemPage,
+  TalkAdded,
+  TalkPage,
   ToldPage,
   VersionPage,
   WorkPage,
@@ -64,6 +67,10 @@ export interface Source {
   /// What the owner does to a work: words said answer with the cell the engine gave them to, every other act with
   /// nothing.
   act(work: number, what: Act): Promise<Said | null>;
+  /// The item's talk between the owner and the architect, whole; and what is said in it, which answers with the number
+  /// it was given there.
+  loadTalk(item: number): Promise<TalkPage>;
+  sayInTalk(item: number, said: NewTalkMessage): Promise<TalkAdded | null>;
   /// How the engine stands as a whole, and the owner's pause of everything; a source that has no engine has neither.
   loadEngine?(): Promise<Engine>;
   actOnEngine?(what: EngineAct): Promise<null>;
@@ -88,6 +95,8 @@ export const INTERFACE: Source = {
   loadSystem: api.loadSystem,
   loadCall: api.loadCall,
   act: api.act,
+  loadTalk: api.loadTalk,
+  sayInTalk: api.sayInTalk,
   loadEngine: api.loadEngine,
   actOnEngine: api.actOnEngine,
   changes(onChanged, onOpened) {
@@ -97,7 +106,7 @@ export const INTERFACE: Source = {
 
 /// The fixtures, of as many projects as the address asks for (`projectsAsked`) or else of their own number of them,
 /// loaded only when asked for, so that the page as built for the interface does not carry them. What the owner does to
-/// a fixture is only logged, and no stream of changes is opened.
+/// a fixture, and says in an item's talk, is only logged, and no stream of changes is opened.
 export const fixturesOf = (projects: number | null): Source => ({
   loadCopies: async () => (await import('./fixtures')).fixtureCopies(),
   loadItems: async () => (await import('./fixtures')).fixtureItems(projects ?? undefined),
@@ -129,6 +138,12 @@ export const fixturesOf = (projects: number | null): Source => ({
   act: async (work, what) => {
     console.info(`works/${work}/acts`, what);
     return null;
+  },
+  loadTalk: async (item) => (await import('./fixtures')).fixtureTalk(item, projects ?? undefined),
+  // What is said is only logged, as an act is, and given the number after the last one read, which no read holds.
+  sayInTalk: async (item, said) => {
+    console.info(`items/${item}/talk`, said);
+    return { n: said.after + 1 };
   },
   changes: () => () => undefined,
 });
@@ -424,15 +439,20 @@ export function keptSame(before: Items, now: Items): Items {
     return item;
   });
   const outage = JSON.stringify(before.outage ?? null) === JSON.stringify(now.outage ?? null) ? before.outage : now.outage;
-  if (!changed && outage === before.outage) return before;
-  return { ...now, items, outage };
+  const waits = JSON.stringify(before.waits ?? null) === JSON.stringify(now.waits ?? null) ? before.waits : now.waits;
+  if (!changed && outage === before.outage && waits === before.waits) return before;
+  return { ...now, items, outage, waits };
 }
 
 /// The items the page holds once `read` came after `before`: all of them where `read` says it is the whole list, or
 /// says nothing of it as a source of made-up items does, else each item it gives in the place of the one of its number
 /// (a new one after the others), every other as the object it was.
 export function mergedItems(before: Items | null, read: ItemsRead): Items {
-  const given: Items = read.outage === undefined ? { items: read.items } : { items: read.items, outage: read.outage };
+  const given: Items = {
+    items: read.items,
+    ...(read.outage === undefined ? {} : { outage: read.outage }),
+    ...(read.waits === undefined ? {} : { waits: read.waits }),
+  };
   if (before === null) return given;
   if (read.full !== false) return keptSame(before, given);
   const changed = new Map(read.items.map((item) => [item.number, item]));

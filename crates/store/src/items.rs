@@ -156,6 +156,10 @@ pub enum ItemChange {
     DependsOn(ItemNumber),
     /// It no longer depends on this item.
     NoLongerDependsOn(ItemNumber),
+    /// Its dependency on this item becomes that item's main one, in place of the one that was: the one the owner's
+    /// page draws that item whole under, which the store keeps ([`crate::Mains`]). It changes nothing of the item
+    /// itself.
+    Main(ItemNumber),
     /// It comes to carry this tag.
     Tagged(String),
     /// It no longer carries this tag.
@@ -202,6 +206,8 @@ impl Item {
                 }
             }
             ItemChange::NoLongerDependsOn(on) => self.depends_on.retain(|kept| kept != on),
+            // Which dependency on the other item is its main one the store keeps, with every dependency on it.
+            ItemChange::Main(_) => {}
             ItemChange::Tagged(tag) => {
                 if let Err(at) = self.tags.binary_search(tag) {
                     self.tags.insert(at, tag.clone());
@@ -210,6 +216,24 @@ impl Item {
             ItemChange::Untagged(tag) => self.tags.retain(|kept| kept != tag),
             ItemChange::Continues(continues) => self.continues.clone_from(continues),
         }
+    }
+
+    /// When each of its dependencies was made, by the item it depends on: as it was added, or as it last came to
+    /// depend on that item, having not depended on it before. The same items as [`Item::depends_on`].
+    pub fn dependencies_made(&self) -> BTreeMap<ItemNumber, Time> {
+        let mut made: BTreeMap<ItemNumber, Time> = (self.first.depends_on.iter()).map(|on| (*on, self.added)).collect();
+        for change in &self.changes {
+            match &change.what {
+                ItemChange::DependsOn(on) => {
+                    made.entry(*on).or_insert(change.at);
+                }
+                ItemChange::NoLongerDependsOn(on) => {
+                    made.remove(on);
+                }
+                _ => {}
+            }
+        }
+        made
     }
 }
 
@@ -259,7 +283,7 @@ pub(crate) fn add_item(db: &Connection, new: &First, at: Time) -> Result<ItemNum
 }
 
 /// Keeps each change of an item, after its earlier changes and in the order given, all at one time and for one reason.
-/// An item it comes to depend on must be one the store has.
+/// An item it comes to depend on, or whose main dependency becomes its own, must be one the store has.
 pub(crate) fn change(
     db: &Connection,
     at: Time,
@@ -270,7 +294,7 @@ pub(crate) fn change(
         if !exists(db, "SELECT 1 FROM items WHERE number = ?1", item.0)? {
             return Err(Fault::NoSuchItem(*item));
         }
-        if let ItemChange::DependsOn(on) = change
+        if let ItemChange::DependsOn(on) | ItemChange::Main(on) = change
             && !exists(db, "SELECT 1 FROM items WHERE number = ?1", on.0)?
         {
             return Err(Fault::NoSuchDependency(*on));
@@ -291,8 +315,25 @@ pub(crate) fn change(
 }
 
 pub(crate) fn items(db: &Connection) -> Result<Vec<Item>, Fault> {
+    items_of(db, None)
+}
+
+/// The items of these numbers alone, each as it stands after its changes and as [`items`] gives it, in the order of
+/// their numbers; every item where none are named. Only the rows of the items named are read.
+pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item>, Fault> {
+    // The numbers are numbers of items, so writing them into the query quotes nothing.
+    let among = |column: &str| match only {
+        Some(numbers) => format!(
+            " WHERE {column} IN ({})",
+            numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+        ),
+        None => String::new(),
+    };
     let mut changes: BTreeMap<u64, Vec<Change>> = BTreeMap::new();
-    let mut query = db.prepare("SELECT item, at, change, why FROM item_changes ORDER BY item, n")?;
+    let mut query = db.prepare(&format!(
+        "SELECT item, at, change, why FROM item_changes{} ORDER BY item, n",
+        among("item")
+    ))?;
     let rows = query.query_map([], |row| {
         Ok((
             row.get::<_, u64>(0)?,
@@ -314,18 +355,27 @@ pub(crate) fn items(db: &Connection) -> Result<Vec<Item>, Fault> {
         });
     }
     let mut depends: BTreeMap<u64, Vec<ItemNumber>> = BTreeMap::new();
-    let mut query = db.prepare("SELECT item, on_item FROM depends ORDER BY item, on_item")?;
+    let mut query = db.prepare(&format!(
+        "SELECT item, on_item FROM depends{} ORDER BY item, on_item",
+        among("item")
+    ))?;
     for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)))? {
         let (item, on) = row?;
         depends.entry(item).or_default().push(ItemNumber(on));
     }
     let mut tagged: BTreeMap<u64, Vec<String>> = BTreeMap::new();
-    let mut query = db.prepare("SELECT item, tag FROM tagged ORDER BY item, tag")?;
+    let mut query = db.prepare(&format!(
+        "SELECT item, tag FROM tagged{} ORDER BY item, tag",
+        among("item")
+    ))?;
     for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
         let (item, tag) = row?;
         tagged.entry(item).or_default().push(tag);
     }
-    let mut query = db.prepare("SELECT number, title, added, level, project, continues FROM items ORDER BY number")?;
+    let mut query = db.prepare(&format!(
+        "SELECT number, title, added, level, project, continues FROM items{} ORDER BY number",
+        among("number")
+    ))?;
     let rows = query.query_map([], |row| {
         Ok((
             row.get::<_, u64>(0)?,

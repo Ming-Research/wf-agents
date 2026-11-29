@@ -511,6 +511,7 @@ impl Explorer<'_> {
             nothing_but: &m.nothing_but,
             questions: m.answered[i].as_ref(),
             words: m.spoken[i].as_ref(),
+            stuck: None,
         };
         let step = run::next(log, requires, Hold::Nothing);
         let sent_back = variant.as_ref() == Some(&Variant::SentBack);
@@ -1318,6 +1319,10 @@ impl Explorer<'_> {
         let (stop, on_purpose) = match d {
             Decision::Ended(End::Merged) => ("the work merged".to_string(), matches!(rest, Rest::Ended)),
             Decision::Ended(End::Cancelled) => ("the work was cancelled".to_string(), matches!(rest, Rest::Ended)),
+            Decision::Ended(End::MergedOutside) => (
+                "the work's item was merged outside the engine".to_string(),
+                matches!(rest, Rest::Ended),
+            ),
             Decision::Stalled { at, on, by } => {
                 for key in on {
                     self.reach(waited_at_gate(at, key));
