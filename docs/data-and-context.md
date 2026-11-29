@@ -120,6 +120,14 @@ new session lacks it.
     At a cell's first round there is no version it last worked from, and a datum of the second kind is filled as its
     latest.
 
+    A version, and what changed in it, is filled whole only as far as a bound in the flow's words allows
+    (`agents/message/given.toml`). One longer is filled as its beginning and its end, with the lines and bytes left out
+    said where they were and, after it, where the whole is kept: so that no one version makes a message longer than the
+    model takes. A block whose file says it holds test results (`holds_test_results`) is filled with what each test said
+    cut as well, to the bytes the words of the tool `run_tests` allow, so that one test does not take the room of the
+    others, and is told, as any version cut, where the records hold the whole; a result of that tool is given the same
+    way, with the file that holds the whole result. The records hold every version whole, and each test's output whole.
+
 18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
 
 19. Where several data are new in one round, each is filled by its own kind, and none changes how another is filled.
