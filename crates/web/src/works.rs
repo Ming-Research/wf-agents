@@ -398,14 +398,17 @@ pub struct Summary {
     /// When its first round began; none before it has one.
     #[serde(default)]
     pub from: Option<u64>,
-    /// Where its time went, from its first round's begin to the end of the last round or tool's call (one under way
-    /// counted to now), cut into [`BAR_CELLS`] equal cells, one character each in order: `m` where an agent's rounds
-    /// ran most of the cell, `t` where an engine cell's rounds or the tools' calls did; where less than half of it was
-    /// run by either, what the work waited for at the cell's middle, on the records as they stood then: `o` where it
-    /// waited on the owner, as the one definition of that says ([`driver::owner`]), `p` where a pause held it, its own
-    /// or the owner's pause of everything, `w` where it waited for the items its item depends on, `q` where it waited
-    /// for its project's turn to check and merge, `s` where it waited for a slot, and `.` anything else, a stalled work
-    /// among it; empty for a work with no round or a span with no length.
+    /// Where its time went, from the owner's first letting it on, or its first round's begin where that was first, to
+    /// the end of the last round or tool's call (one under way counted to now), cut into [`BAR_CELLS`] equal cells, one
+    /// character each in order: `m` where an agent's rounds ran most of the cell, `t` where an engine cell's rounds or
+    /// the tools' calls did; where less than half of it was run by either, what the work waited for at the cell's
+    /// middle, on the records as they stood then: `o` where it waited on the owner, as the one definition of that says
+    /// ([`driver::owner`]), `p` where a pause held it, its own or the owner's pause of everything, `w` where it waited
+    /// for the items its item depends on, `q` where it waited for its project's turn to check and merge, `s` where it
+    /// waited for a slot, where a cause outside every work held its round: `l` the account's usage limit, `n` no
+    /// network, `u` the agents' service not serving, and where the engine held a call or an act's round for the host:
+    /// `g` GitHub's limit on its requests, `f` a fault of GitHub's, `r` no machine to run the project's CI; and `.`
+    /// anything else, a stalled work among it; empty for a work with no round or a span with no length.
     #[serde(default)]
     pub bar: String,
     /// How many of its rounds were given back what the round before handed in, sent back as it did not do.
@@ -2685,27 +2688,24 @@ fn levels_of(
 
 /// What holds every work at once, as the bar reads it at a moment: each stretch the pause of everything held, from the
 /// store's record of every pause set and lifted; each stretch a stop of the engine stood, from its record of each stop
-/// and each start after one; each wait in which the agents' command line could not run, from the rounds that failed so
-/// and the next round of an agent that began, and the one that stands now, from when it began; each stretch a cause
-/// every work shares held the rounds of agents, read the same way; and each stretch each work of a project held the
-/// turn to check and merge, by the project and the work, as the work kept it or as it is worked out.
+/// and each start after one; each stretch a cause every work shares held the rounds of a service, from the rounds that
+/// failed so and the next round of the service that began, the one that stands now included; and each stretch each
+/// work of a project held the turn to check and merge, by the project and the work, as the work kept it or as it is
+/// worked out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HeldAll {
     pub(crate) everything: Vec<driver::Span>,
     pub(crate) stops: Vec<driver::StopSpan>,
-    pub(crate) cannot_run: Vec<driver::CannotRun>,
-    pub(crate) down: Vec<driver::Down>,
+    pub(crate) outside: Vec<driver::OutsideSpan>,
     pub(crate) turns: Vec<(Option<String>, store::WorkNumber, Vec<work::TurnSpan>)>,
 }
 
 impl HeldAll {
-    pub(crate) fn of(driver: &Driver, at_once: &driver::AtOnce) -> HeldAll {
-        let (cannot_run, down) = driver.shared_waits(at_once);
+    pub(crate) fn of(driver: &Driver) -> HeldAll {
         HeldAll {
             everything: driver.everything_spans().to_vec(),
             stops: driver.stop_spans(),
-            cannot_run,
-            down,
+            outside: driver.outside_spans(),
             turns: driver.turn_spans(),
         }
     }
@@ -2743,8 +2743,7 @@ impl<'a> TimeOf<'a> {
                 kept,
                 &all.everything,
                 &all.stops,
-                &all.cannot_run,
-                &all.down,
+                &all.outside,
                 all.turns_of_others(&kept),
                 now,
             )));
@@ -2761,6 +2760,16 @@ impl<'a> TimeOf<'a> {
             TimeOf::Kept(stretches) => stretches.iter().filter(ran).collect(),
             TimeOf::Decided(waits) => waits.ran.iter().collect(),
             TimeOf::Ran(stretches) => stretches.iter().collect(),
+        }
+    }
+
+    /// When the work's time begins: where the owner first let it on, where that was before its first round, else its
+    /// first round's begin. None where no round of it began.
+    fn from(&self) -> Option<u64> {
+        match self {
+            TimeOf::Kept(stretches) => stretches.iter().map(|s| s.from.0).min(),
+            TimeOf::Decided(waits) => waits.from.map(|from| from.0),
+            TimeOf::Ran(stretches) => stretches.iter().map(|s| s.from.0).min(),
         }
     }
 
@@ -2787,24 +2796,32 @@ fn mark(went: Went) -> char {
         Went::Paused | Went::Stopping => 'p',
         Went::Items => 'w',
         Went::Turn => 'q',
-        // A wait for a slot has a character of its own, which the page draws as it draws what nothing says, saying on
-        // pointing at it what it is.
+        // A wait for a slot has a character of its own, which the page draws as it draws the turn, saying on pointing at
+        // it what it is.
         Went::Slot => 's',
+        // A wait on the outside has a character for each cause, which the page draws as it draws the turn and says on
+        // pointing at it which cause it is.
+        Went::UsageLimit => 'l',
+        Went::Offline => 'n',
+        Went::Unavailable => 'u',
+        Went::HostLimit => 'g',
+        Went::HostFault => 'f',
+        Went::NoRunner => 'r',
         Went::Other => '.',
     }
 }
 
-/// The work's time bar ([`Summary::bar`]): its span from its first round's begin to the end of its last round or
-/// tool's call cut into [`BAR_CELLS`] equal cells, each the character of what ran most of it: a model, or the tools. A
-/// cell less than half of which ran is the character of what the work waited for at its middle, `.` where nothing
-/// says, and `?` where what it waited for is not known ([`TimeOf`]). What is under way is counted to `now`, by the
-/// loop's clock.
+/// The work's time bar ([`Summary::bar`]): its span from the owner's first letting it on, or its first round's begin
+/// where that was first, to the end of its last round or tool's call, cut into [`BAR_CELLS`] equal cells, each the
+/// character of what ran most of it: a model, or the tools. A cell less than half of which ran is the character of what
+/// the work waited for at its middle, `.` where nothing says, and `?` where what it waited for is not known
+/// ([`TimeOf`]). What is under way is counted to `now`, by the loop's clock.
 fn bar(kept: Kept<'_>, all: &HeldAll, now: Time) -> String {
     let mut went = TimeOf::of(kept, all, now);
     let stretches: Vec<(u64, u64, bool)> = (went.ran().into_iter())
         .map(|s| (s.from.0, s.until.0, s.went == Went::Model))
         .collect();
-    let from = stretches.iter().map(|s| s.0).min();
+    let from = went.from();
     let until = stretches.iter().map(|s| s.1).max();
     let (Some(from), Some(until)) = (from, until) else {
         return String::new();
@@ -4222,7 +4239,7 @@ impl EveryWork {
     pub(crate) fn with(driver: &Driver, at_once: driver::AtOnce) -> EveryWork {
         EveryWork {
             outages: Outages::of(&at_once),
-            held: HeldAll::of(driver, &at_once),
+            held: HeldAll::of(driver),
             at_once,
         }
     }
@@ -4966,8 +4983,7 @@ pub(crate) mod tests {
         let all = HeldAll {
             everything: Vec::new(),
             stops: Vec::new(),
-            cannot_run: Vec::new(),
-            down: Vec::new(),
+            outside: Vec::new(),
             turns: Vec::new(),
         };
         let third = (BAR_CELLS / 3) as usize;
@@ -5284,8 +5300,7 @@ pub(crate) mod tests {
         let all = HeldAll {
             everything,
             stops: Vec::new(),
-            cannot_run: Vec::new(),
-            down: Vec::new(),
+            outside: Vec::new(),
             turns: Vec::new(),
         };
         let stored = Stored::new(&flow.name);
@@ -5295,7 +5310,6 @@ pub(crate) mod tests {
             &stored.kept(&flow, &on, &work),
             &all.everything,
             &all.stops,
-            &[],
             &[],
             Vec::new(),
             now,
@@ -5311,6 +5325,122 @@ pub(crate) mod tests {
         for went in ['m', 'o', 'p', 's'] {
             assert!(live.contains(went), "{live}");
         }
+    }
+
+    // The bar begins where the owner first let the work on, and draws each wait on the outside by its cause, live and as
+    // kept alike (principle state-from-records and decision the-bar-begins-when-the-work-is-first-let-on): the
+    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000 while the agents' wait
+    // held its round back, and its round began at 9000 and ended at 12_000. A usage limit held the agents' rounds from
+    // 4000 to 6000 and no network from 7000 to 8000; between, the work waited for a slot. Fails where the bar begins at
+    // the round, or the time the work stood paused is drawn, or a cause is drawn as another or as a slot, or the live
+    // bar and the kept differ.
+    #[test]
+    fn the_bar_begins_where_the_work_was_first_let_on_and_draws_each_wait_on_the_outside_by_its_cause() {
+        use decide::run::Failure;
+        use engine::{Effect, Event, Gate};
+
+        let flow = flow();
+        let mut work = Work::default();
+        let free = decide::Room::FREE;
+        let paused = Event::Paused {
+            by: decide::Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+        };
+        engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: Outsider::Person,
+            content: "Greet.".to_string(),
+            matters: true,
+            value: None,
+        };
+        engine::handle_held(&flow, &mut work, Time(1000), wrote, free, Gate::Open).expect("the request is taken");
+        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
+        let effects =
+            engine::handle_held(&flow, &mut work, Time(9000), Event::Look, free, Gate::Open).expect("it is looked at");
+        let run = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let failed = Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: work::Spent::default(),
+        };
+        engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
+        let span = |from: u64, until: u64, failure| driver::OutsideSpan {
+            service: driver::Service::Agents,
+            from: Time(from),
+            until: Some(Time(until)),
+            failures: vec![(Time(from), failure, "why".to_string())],
+        };
+        let all = HeldAll {
+            everything: Vec::new(),
+            stops: Vec::new(),
+            outside: vec![
+                span(4000, 6000, Failure::UsageLimit),
+                span(7000, 8000, Failure::Offline),
+            ],
+            turns: Vec::new(),
+        };
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let now = Time(13_000);
+        let live = bar(stored.kept(&flow, &on, &work), &all, now);
+        let shape = |bar: &str| {
+            let mut cells: Vec<char> = bar.chars().collect();
+            cells.dedup();
+            cells.into_iter().collect::<String>()
+        };
+        assert_eq!(live.chars().count(), 96, "{live}");
+        assert_eq!(shape(&live), "slsnsm", "{live}");
+        let stretches =
+            driver::time::stretches(&stored.kept(&flow, &on, &work), &[], &[], &all.outside, Vec::new(), now);
+        let mut ended = work.clone();
+        ended.kept_time.push(work::KeptTime {
+            at: work.tick(),
+            stretches,
+            turn: Some(Vec::new()),
+            separated: true,
+        });
+        assert_eq!(live, bar(stored.kept(&flow, &on, &ended), &all, now));
+    }
+
+    // Each kind of what a stretch of a work's time went to has a character of its own in the bar, but a pause and a stop
+    // of the engine, which the bar draws alike. Fails where two kinds share a character.
+    #[test]
+    fn each_wait_the_bar_tells_apart_has_a_character_of_its_own() {
+        let drawn = [
+            (Went::Model, 'm'),
+            (Went::Tools, 't'),
+            (Went::Owner, 'o'),
+            (Went::Paused, 'p'),
+            (Went::Stopping, 'p'),
+            (Went::Items, 'w'),
+            (Went::Turn, 'q'),
+            (Went::Slot, 's'),
+            (Went::UsageLimit, 'l'),
+            (Went::Offline, 'n'),
+            (Went::Unavailable, 'u'),
+            (Went::HostLimit, 'g'),
+            (Went::HostFault, 'f'),
+            (Went::NoRunner, 'r'),
+            (Went::Other, '.'),
+        ];
+        for (went, character) in drawn {
+            assert_eq!(mark(went), character, "{went:?}");
+        }
+        let mut distinct: Vec<char> = drawn.iter().map(|(_, c)| *c).collect();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(distinct.len(), drawn.len() - 1, "only the pause and the stop share one");
     }
 
     // The engine's wait before a round the host only kept from running for now says what kept it, which the record of
@@ -5424,8 +5554,7 @@ pub(crate) mod tests {
         let held = |turns| HeldAll {
             everything: Vec::new(),
             stops: Vec::new(),
-            cannot_run: Vec::new(),
-            down: Vec::new(),
+            outside: Vec::new(),
             turns,
         };
         // Another work of the same project (an item of no project), and one of another project.
@@ -5451,7 +5580,7 @@ pub(crate) mod tests {
         let none = bar(stored.kept(&flow, &on, &work), &held(vec![elsewhere, own]), now);
         assert_eq!(shape(none), "mosm");
         let kept = stored.kept(&flow, &on, &work);
-        let stretches = driver::time::stretches(&kept, &[], &[], &[], &[], all.turns_of_others(&kept), now);
+        let stretches = driver::time::stretches(&kept, &[], &[], &[], all.turns_of_others(&kept), now);
         let mut ended = work.clone();
         ended.kept_time.push(work::KeptTime {
             at: work.tick(),

@@ -1141,7 +1141,13 @@ textarea:disabled {
 }
 
 .us-turn,
-.us-slot {
+.us-slot,
+.us-usage-limit,
+.us-offline,
+.us-unavailable,
+.us-host-limit,
+.us-host-fault,
+.us-no-runner {
   background: var(--track-turn);
 }
 
