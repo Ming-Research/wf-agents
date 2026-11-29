@@ -46,6 +46,7 @@ import './console.css';
 import {
   createContext,
   Fragment,
+  type KeyboardEvent as KeyOnBox,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -1906,6 +1907,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
         aria-label={`What to say to ${title(reaches)}`}
         placeholder={MESSAGE_BOX.empty}
         onChange={(e) => type(e.target.value)}
+        onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
       />
       {naming !== null && offered.length > 0 ? (
         <div className="cw-names">
@@ -1922,11 +1924,27 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
         <Button primary disabled={waiting || text.trim() === ''} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
+        <SendKey />
       </div>
       {refused !== null && <p className="failed small">{refused}</p>}
     </>
   );
 }
+
+/// What a box the owner writes a message in does with a key: Command and Enter, or Control and Enter, press its Send
+/// where it can be pressed, but not while a word is still being composed, as in Chinese.
+const sendsOnKey = (can: boolean, submit: () => void) => (e: KeyOnBox<HTMLTextAreaElement>) => {
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  if (can) submit();
+};
+
+/// After a box's Send, the keys that press it from the box, as the console's keys are drawn.
+const SendKey = () => (
+  <kbd className="key" title={`${MESSAGE_BOX.key}: ${MESSAGE_BOX.keyDoes}`}>
+    {MESSAGE_BOX.key}
+  </kbd>
+);
 
 /// Where the owner's draft of a message to the architect in an item's talk is kept, by the item, the talk being the
 /// item's.
@@ -2025,12 +2043,14 @@ function TalkBox({ item, after, say, sent }: {
         aria-label={TALK_WORDS.box}
         placeholder={MESSAGE_BOX.empty}
         onChange={(e) => type(e.target.value)}
+        onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
       />
       <div className="write-line">
         <span className="muted small write-readers">{TALK_WORDS.goes}</span>
         <Button primary disabled={waiting || text.trim() === ''} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
+        <SendKey />
       </div>
       {refused !== null && <p className="failed small">{refused}</p>}
     </div>
