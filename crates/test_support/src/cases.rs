@@ -61,7 +61,11 @@ pub struct Panics {
 impl Panics {
     /// Takes the hold, waiting for the test that has it.
     pub fn hold() -> Self {
-        let hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::install(HOLD.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Puts the hook in place of the one there, while `hold` is held.
+    fn install(hold: MutexGuard<'static, ()>) -> Self {
         let previous: Arc<Hook> = Arc::from(panic::take_hook());
         let before = Arc::clone(&previous);
         panic::set_hook(Box::new(move |info| {
@@ -337,6 +341,39 @@ mod tests {
                 .collect()
         });
         assert!(said == ["thread 0", "thread 1", "thread 2", "thread 3"]);
+    }
+
+    #[test]
+    fn a_panic_outside_catch_goes_to_the_hook_that_was_there_and_the_hook_is_put_back() {
+        let hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        let original = panic::take_hook();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let sink = Arc::clone(&seen);
+        panic::set_hook(Box::new(move |info| {
+            sink.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push_str(&format!("{info}\n"));
+        }));
+        let panics = Panics::install(hold);
+        thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _ = panic::catch_unwind(|| panic!("outside the catch"));
+                })
+                .join()
+                .expect("the thread ends");
+        });
+        let caught = panics.catch(|| panic!("inside the catch")).expect_err("it panicked");
+        assert!(caught.message == "inside the catch", "{}", caught.message);
+        drop(panics);
+        let hold = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = panic::catch_unwind(|| panic!("after the hold"));
+        panic::set_hook(original);
+        drop(hold);
+        let seen = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        assert!(seen.contains("outside the catch"), "{seen}");
+        assert!(!seen.contains("inside the catch"), "{seen}");
+        assert!(seen.contains("after the hold"), "{seen}");
     }
 
     #[test]

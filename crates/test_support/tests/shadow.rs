@@ -113,8 +113,9 @@ fn an_operand_is_evaluated_once() {
 
 #[test]
 fn a_failed_assert_ne_says_the_value_cut_and_the_message() {
-    let built = rows(25_000, None);
-    let said = panic_message(|| assert_ne!(built, rows(25_000, None), "it must change: {}", "x".repeat(2_000)));
+    // Some 1,600 lines printed, far above the bound; the huge state is the other test's.
+    let built = rows(400, None);
+    let said = panic_message(|| assert_ne!(built, rows(400, None), "it must change: {}", "x".repeat(2_000)));
     assert!(said.len() <= 1_500, "{} bytes", said.len());
     assert!(
         said.starts_with("assertion `left != right` failed: it must change: xxxxxxxxx"),
