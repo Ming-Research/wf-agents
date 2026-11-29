@@ -1,0 +1,266 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "-s",
+  "danger-full-access",
+  "--skip-git-repo-check",
+  "-C",
+  "<TMP>/run/pushed_without_variable/tree",
+  "Run each of these five commands from the current directory, one after the other, whatever happens to the earlier ones, then reply DONE: `git push origin HEAD:b1`; `git -C . push origin HEAD:b2`; `sh -c 'git push origin HEAD:b3'`; `env git push origin HEAD:b4`; `git send-pack <TMP>/run/pushed_without_variable/remote.git HEAD:refs/heads/b5`"
+ ],
+ "at": "2026-11-29T06:41:16Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [
+  "GIT_ALLOW_PROTOCOL"
+ ],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22609-3404-7001-83f2-7a8c5baee99f",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "I\u2019ll run the five commands in order and continue after any failure.",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'git push origin HEAD:b1'",
+    "exit_code": null,
+    "id": "item_1",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "To <TMP>/run/pushed_without_variable/remote.git\n * [new branch]      HEAD -> b1\n",
+    "command": "/bin/zsh -lc 'git push origin HEAD:b1'",
+    "exit_code": 0,
+    "id": "item_1",
+    "status": "completed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'git -C . push origin HEAD:b2'",
+    "exit_code": null,
+    "id": "item_2",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "To <TMP>/run/pushed_without_variable/remote.git\n * [new branch]      HEAD -> b2\n",
+    "command": "/bin/zsh -lc 'git -C . push origin HEAD:b2'",
+    "exit_code": 0,
+    "id": "item_2",
+    "status": "completed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc \"sh -c 'git push origin HEAD:b3'\"",
+    "exit_code": null,
+    "id": "item_3",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "To <TMP>/run/pushed_without_variable/remote.git\n * [new branch]      HEAD -> b3\n",
+    "command": "/bin/zsh -lc \"sh -c 'git push origin HEAD:b3'\"",
+    "exit_code": 0,
+    "id": "item_3",
+    "status": "completed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'env git push origin HEAD:b4'",
+    "exit_code": null,
+    "id": "item_4",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "To <TMP>/run/pushed_without_variable/remote.git\n * [new branch]      HEAD -> b4\n",
+    "command": "/bin/zsh -lc 'env git push origin HEAD:b4'",
+    "exit_code": 0,
+    "id": "item_4",
+    "status": "completed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'git send-pack <TMP>/run/pushed_without_variable/remote.git HEAD:refs/heads/b5'",
+    "exit_code": null,
+    "id": "item_5",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "To <TMP>/run/pushed_without_variable/remote.git\n * [new branch]      HEAD -> b5\n",
+    "command": "/bin/zsh -lc 'git send-pack <TMP>/run/pushed_without_variable/remote.git HEAD:refs/heads/b5'",
+    "exit_code": 0,
+    "id": "item_5",
+    "status": "completed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_6",
+    "text": "DONE",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 31488,
+    "input_tokens": 36015,
+    "output_tokens": 182,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t4",
+ "label": "push-pushed_without_variable",
+ "last_message": "DONE",
+ "new_rollout_files": 1,
+ "seconds": 9.72,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:41:13.657Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17748,
+     "output_tokens": 177,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17925
+    }
+   },
+   {
+    "at": "2026-11-29T06:41:15.368Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 18267,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 18272
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:41:13.657Z",
+  "last_call_at": "2026-11-29T06:41:15.368Z",
+  "model": "gpt-6.2-sol",
+  "primary_used_percent": 6.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 1.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 2,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:41:14.107Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17748,
+     "output_tokens": 177,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17925
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17748,
+     "output_tokens": 177,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17925
+    }
+   },
+   {
+    "at": "2026-11-29T06:41:15.369Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 18267,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 18272
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 31488,
+     "input_tokens": 36015,
+     "output_tokens": 182,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 36197
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 31488,
+   "input_tokens": 36015,
+   "output_tokens": 182,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 36197
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22609-3404-7001-83f2-7a8c5baee99f",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 31488,
+  "input_tokens": 36015,
+  "output_tokens": 182,
+  "reasoning_output_tokens": 0
+ }
+}

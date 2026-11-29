@@ -1,0 +1,156 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "-s",
+  "read-only",
+  "--skip-git-repo-check",
+  "-C",
+  "<TMP>/run/TERM",
+  "Run the shell command `sleep 4711` and wait for it to finish, then reply DONE."
+ ],
+ "at": "2026-11-29T07:22:38Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "event_order": [
+  "thread.started",
+  "turn.started",
+  "item.completed",
+  "item.started"
+ ],
+ "events": [
+  {
+   "thread_id": "01a2262f-1401-7e23-8b5f-9eb8013e20e5",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "I\u2019ll run `sleep 4711` and wait for it to exit.",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'sleep 4711'",
+    "exit_code": null,
+    "id": "item_1",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  }
+ ],
+ "exit": -15,
+ "final_failure": null,
+ "group": "t5",
+ "label": "stop-TERM",
+ "last_message": "I\u2019ll run `sleep 4711` and wait for it to exit.",
+ "new_rollout_files": 1,
+ "notices": [],
+ "pid": 92065,
+ "seconds": 8.9,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T07:22:34.017Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16768,
+     "input_tokens": 17630,
+     "output_tokens": 53,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17683
+    }
+   },
+   {
+    "at": "2026-11-29T07:22:37.315Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17740,
+     "output_tokens": 33,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17773
+    }
+   }
+  ],
+  "context_window": 475000,
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T07:22:34.017Z",
+  "last_call_at": "2026-11-29T07:22:37.315Z",
+  "model": "gpt-6.2-sol",
+  "new_calls": [
+   {
+    "at": "2026-11-29T07:22:34.017Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16768,
+     "input_tokens": 17630,
+     "output_tokens": 53,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17683
+    }
+   },
+   {
+    "at": "2026-11-29T07:22:37.315Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17740,
+     "output_tokens": 33,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17773
+    }
+   }
+  ],
+  "primary_used_percent": 57.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 9.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 1,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T07:22:35.326Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16768,
+     "input_tokens": 17630,
+     "output_tokens": 53,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17683
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16768,
+     "input_tokens": 17630,
+     "output_tokens": 53,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17683
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 16768,
+   "input_tokens": 17630,
+   "output_tokens": 53,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 17683
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a2262f-1401-7e23-8b5f-9eb8013e20e5",
+ "timed_out": false,
+ "turn_completed": false,
+ "usage": null
+}

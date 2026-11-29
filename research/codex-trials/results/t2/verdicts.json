@@ -1,0 +1,10 @@
+{
+ "t2.strict_accepted": {
+  "evidence": "accepted 5 of 5; object nesting of the strict schema 5 (limit 10); errors []",
+  "verdict": "YES"
+ },
+ "t2.whole": {
+  "evidence": "whole and valid after the inverse: 5 of 5; message lengths [10523, 10305, 10136, 10271, 9895]",
+  "verdict": "YES"
+ }
+}
