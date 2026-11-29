@@ -754,7 +754,7 @@ fn a_work_whose_own_pause_is_set_and_lifted_while_it_waits_for_the_turn_keeps_si
         },
     };
     assert_eq!(
-        turn_spans_of(&h, b)[..3],
+        turn_spans_of(&h, b).into_iter().take(3).collect::<Vec<_>>(),
         [
             wants(wanted, Some(paused_at), false),
             wants(paused_at, Some(let_on_at), true),
