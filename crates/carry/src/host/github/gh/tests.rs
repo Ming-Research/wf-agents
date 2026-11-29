@@ -1163,3 +1163,45 @@ async fn a_200_whose_body_is_empty_or_wrong_is_not_held_in_any_place_that_reads_
         }
     }
 }
+
+// RFC 8259 defines a JSON text as one value, so every proper prefix of an object is a text that ends where the value is
+// still open: wherever the connection was lost, in a string, an escape, a number, a literal or between members, the
+// body is a cut one and is held as the network's. Cut at every byte (a character cut in two reads as the replacement
+// character, as a body read from a pipe does), so that no point of the body is left to a reading that calls it a
+// syntax error.
+#[test]
+fn a_body_cut_at_any_point_is_held_as_the_networks() {
+    use decide::{Obstacle, run::Failure};
+    let whole =
+        r#"{"total_count":2,"ok":true,"none":null,"n":-1.5e+3,"s":"a\"b\\cé é","workflow_runs":[{"id":11},{"id":12}]}"#;
+    assert!(serde_json::from_str::<Value>(whole).is_ok());
+    for at in 1..whole.len() {
+        let body = String::from_utf8_lossy(&whole.as_bytes()[..at]).into_owned();
+        let failed = read_json(&body, |e| format!("not JSON: {e}")).expect_err(&body);
+        assert_eq!(failed.kind, Some(Failure::Held), "{body}: {failed:?}");
+        assert_eq!(failed.hindrance.map(|h| h.obstacle), Some(Obstacle::Network), "{body}");
+    }
+    assert_eq!(read_json(whole, |e| e.to_string()).unwrap()["total_count"], 2);
+}
+
+// A body that holds a whole value and then more, one that is a syntax fault where it stands, and a whole value of a
+// shape no place reads are no cut body: each is said as it is, in every place that reads one, with no kind.
+#[tokio::test]
+async fn a_200_whose_body_is_whole_json_or_a_fault_beyond_a_cut_is_not_held() {
+    for body in [r#"{"a":1}{"#, "[1,]", r#"{"a":1}x"#, r#"{"a":01}"#, "nul1"] {
+        let failed = read_as_json(&answer("200 OK", body)).await;
+        assert_eq!(failed.len(), 4, "{body:?}: {failed:?}");
+        for (place, failed) in failed {
+            assert_eq!((failed.kind, failed.hindrance), (None, None), "{place}: {body:?}");
+        }
+    }
+    for body in ["[]", "{}", r#"{"id":"seven"}"#, "null", "7"] {
+        for (place, failed) in read_as_json(&answer("200 OK", body)).await {
+            assert_eq!(
+                (failed.kind, failed.hindrance),
+                (None, None),
+                "{place}: {body:?}: {failed:?}"
+            );
+        }
+    }
+}

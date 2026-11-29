@@ -102,3 +102,45 @@ async fn a_push_githubs_server_fails_to_take_is_held_and_one_it_rejects_for_a_re
         );
     }
 }
+
+// What git prints of a push is read as lines, so the line ends git or a proxy gives and the indent of a line change
+// nothing; and a refusal that GitHub words in its own lines, with a reason it names, is no fault whatever else the
+// output says (the porcelain format of `git push`: `! [remote rejected] <from> -> <to> (<reason>)`).
+#[test]
+fn a_push_is_read_by_its_lines_and_a_named_reason_is_a_refusal_whatever_else_is_said() {
+    let crlf = rejected("work-1", "failed").replace('\n', "\r\n");
+    let spaced = format!(
+        "  {}  ",
+        rejected("work-1", "Internal Server Error").lines().nth(1).unwrap()
+    );
+    let after_a_hook = format!(
+        "remote: Resolving deltas: 100% (3/3), completed with 3 local objects.\n{}",
+        rejected("work-1", "failed")
+    );
+    let indented = format!(
+        "   remote: error: unable to write file /data/x.git/objects/pack/pack-1.pack\n{}",
+        rejected("work-1", "unpacker error")
+    );
+    for words in [crlf, spaced, after_a_hook, indented] {
+        assert_eq!(push_fault(&words), Some(Obstacle::Fault), "{words:?}");
+    }
+    for words in [
+        // A reason GitHub names, with lines of its own before it.
+        format!(
+            "remote: error: GH013: Repository rule violations found for refs/heads/work-1.\nremote: - Cannot update this protected ref.\n{}",
+            rejected("work-1", "push declined due to repository rule violations")
+        ),
+        "remote: Permission to o/r.git denied to the-app.\nfatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403".to_string(),
+        // `failed` as the end of a line that is no remote rejection.
+        format!(" ! [rejected]        {SHA} -> work-1 (failed)"),
+        format!("{SHA} -> work-1 (failed)"),
+        // A reason that holds the word and says more.
+        rejected("work-1", "hook declined (failed)"),
+        rejected("work-1", "failed to update ref"),
+        rejected("work-1", "internal server error"),
+        // The prefix of a line that is not the server's.
+        "hint: remote: unable to write file x".to_string(),
+    ] {
+        assert_eq!(push_fault(&words), None, "{words:?}");
+    }
+}
