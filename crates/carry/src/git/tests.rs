@@ -681,3 +681,136 @@ async fn the_works_messages_are_those_of_its_own_commits_oldest_first_without_th
             .is_empty()
     );
 }
+
+/// A started work whose branch holds one commit of its own, so that main merges as a commit; its worktree.
+async fn work_with_a_commit(repo: &Repo) -> PathBuf {
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    started.place.dir
+}
+
+/// Writes the file with the directories above it, and commits it on the repository's main branch.
+fn on_main_in(repo: &Repo, file: &str, text: &str) -> String {
+    let at = repo.project.repo.join(file);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    commit(&repo.project.repo, file, text)
+}
+
+// Reference: git's own refusal. A symbolic link git does not track at a path main adds is refused by `git merge` like
+// a file ("untracked working tree files would be overwritten"), so it is in the way. It is moved as a link: what it
+// leads to is neither followed nor written over, and the worktree holds main's file.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_untracked_link_at_a_path_main_adds_is_set_aside_as_a_link_and_what_it_leads_to_is_not_touched() {
+    let repo = Repo::new("true");
+    let dir = work_with_a_commit(&repo).await;
+    let target = repo.data.join("target.txt");
+    std::fs::write(&target, "Target.\n").unwrap();
+    let main = on_main_in(&repo, "weather.txt", "Sunny.\n");
+    std::os::unix::fs::symlink(&target, dir.join("weather.txt")).unwrap();
+    take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+    let kept = aside::aside_of(&dir).join(&main).join("weather.txt");
+    assert_eq!(std::fs::read_link(&kept).unwrap(), target, "kept as a link");
+    assert_eq!(set_aside_for(&dir, &main), [kept.to_string_lossy().into_owned()]);
+    let said = std::fs::read_to_string(dir.join("weather.txt")).unwrap();
+    assert_eq!(said, "Sunny.\n", "the worktree holds main's file");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "Target.\n");
+    assert_eq!(run(&dir, &["status", "--porcelain"]), "");
+}
+
+// Reference: git's own refusal, as above. Where the merge then fails for a change to a file main changed that is not
+// committed, a link set aside goes back as a link, even where it leads nowhere, and no directory is left.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_set_aside_goes_back_as_a_link_where_the_merge_then_fails() {
+    let repo = Repo::new("true");
+    let dir = work_with_a_commit(&repo).await;
+    on_main_in(&repo, "greeting.txt", "Good day.\n");
+    let main = on_main_in(&repo, "weather.txt", "Sunny.\n");
+    std::fs::write(dir.join("greeting.txt"), "Hello, you.\n").unwrap();
+    std::os::unix::fs::symlink("nowhere/at/all", dir.join("weather.txt")).unwrap();
+    let failed = take_in(&dir, &main, &repo.project, WHOSE)
+        .await
+        .expect_err("git refuses");
+    assert!(failed.contains("would be overwritten by merge"), "{failed}");
+    let back = std::fs::read_link(dir.join("weather.txt")).unwrap();
+    assert_eq!(back, Path::new("nowhere/at/all"));
+    assert!(set_aside_for(&dir, &main).is_empty());
+    assert!(!aside::aside_of(&dir).exists(), "no directory is left");
+}
+
+// Reference: git's own refusal ("Updating the following directories would lose untracked files in them"). A directory
+// that is a repository of its own, where main adds a file, is in the way: it is moved whole, `.git` and all.
+#[tokio::test]
+async fn a_repository_of_its_own_where_main_adds_a_file_is_set_aside_whole() {
+    let repo = Repo::new("true");
+    let dir = work_with_a_commit(&repo).await;
+    let main = on_main_in(&repo, "tools", "A file.\n");
+    std::fs::create_dir(dir.join("tools")).unwrap();
+    run(&dir.join("tools"), &["init", "-q"]);
+    std::fs::write(dir.join("tools/note.txt"), "Mine.\n").unwrap();
+    take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+    let kept = aside::aside_of(&dir).join(&main).join("tools");
+    assert_eq!(std::fs::read_to_string(kept.join("note.txt")).unwrap(), "Mine.\n");
+    assert!(kept.join(".git/HEAD").is_file(), "the repository came whole");
+    assert_eq!(run(&kept, &["rev-parse", "--git-dir"]), ".git");
+    assert_eq!(std::fs::read_to_string(dir.join("tools")).unwrap(), "A file.\n");
+    assert_eq!(run(&dir, &["status", "--porcelain"]), "");
+}
+
+// Reference: git's own refusal. Where main adds a file and the worktree holds a directory of files there, nested
+// deep, every one of them is moved, and the directories left empty are taken away so that the file can be written; where
+// main adds a file in a directory the worktree has other files in, only the file in the way is moved.
+#[tokio::test]
+async fn a_deep_directory_where_main_adds_a_file_goes_whole_and_a_directory_main_adds_into_loses_only_the_file() {
+    let repo = Repo::new("true");
+    let dir = work_with_a_commit(&repo).await;
+    on_main_in(&repo, "notes", "A file.\n");
+    let main = on_main_in(&repo, "docs/a.txt", "Guide.\n");
+    for file in ["notes/b/c.txt", "notes/d.txt", "docs/a.txt", "docs/b.txt"] {
+        let at = dir.join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, format!("Mine {file}.\n")).unwrap();
+    }
+    take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
+    let kept = aside::aside_of(&dir).join(&main);
+    for file in ["notes/b/c.txt", "notes/d.txt", "docs/a.txt"] {
+        let read = std::fs::read_to_string(kept.join(file)).unwrap();
+        assert_eq!(read, format!("Mine {file}.\n"), "{file} kept as it was");
+    }
+    assert!(!kept.join("docs/b.txt").exists(), "docs/b.txt was not in the way");
+    assert_eq!(set_aside_for(&dir, &main).len(), 3);
+    assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "A file.\n");
+    assert_eq!(std::fs::read_to_string(dir.join("docs/a.txt")).unwrap(), "Guide.\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("docs/b.txt")).unwrap(),
+        "Mine docs/b.txt.\n"
+    );
+    assert_eq!(run(&dir, &["status", "--porcelain"]), "?? docs/b.txt");
+}
+
+// Reference: git's own refusal. Where a merge then fails, a directory of files set aside goes back whole, the
+// directories it stood in made again, and no directory of the aside is left.
+#[tokio::test]
+async fn a_deep_directory_set_aside_goes_back_whole_where_the_merge_then_fails() {
+    let repo = Repo::new("true");
+    let dir = work_with_a_commit(&repo).await;
+    on_main_in(&repo, "greeting.txt", "Good day.\n");
+    let main = on_main_in(&repo, "notes", "A file.\n");
+    std::fs::write(dir.join("greeting.txt"), "Hello, you.\n").unwrap();
+    for file in ["notes/b/c.txt", "notes/d.txt"] {
+        let at = dir.join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, format!("Mine {file}.\n")).unwrap();
+    }
+    let status = run(&dir, &["status", "--porcelain"]);
+    take_in(&dir, &main, &repo.project, WHOSE)
+        .await
+        .expect_err("git refuses");
+    for file in ["notes/b/c.txt", "notes/d.txt"] {
+        let read = std::fs::read_to_string(dir.join(file)).unwrap();
+        assert_eq!(read, format!("Mine {file}.\n"), "{file} is where it was");
+    }
+    assert_eq!(run(&dir, &["status", "--porcelain"]), status);
+    assert!(!aside::aside_of(&dir).exists());
+}
