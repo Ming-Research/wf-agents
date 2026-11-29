@@ -240,6 +240,34 @@ impl Gh {
         let body = self.want(method, path, body, ok).await?;
         serde_json::from_str(&body).map_err(|e| format!("GitHub's answer to {method} {path} is not JSON: {e}").into())
     }
+
+    /// What a list GitHub answers holds under `key`, the pages after the first read as well: GitHub gives a page of at
+    /// most `per_page` and says in `total_count` how many the list holds, so that a list longer than a page is not read
+    /// as its first page. The first page's answer is `first`, to `path`, which names `per_page` as its page's size.
+    async fn listed(&self, path: &str, key: &str, first: Value, per_page: usize) -> Result<Vec<Value>, Failed> {
+        let missing = |what: &str| format!("GitHub's answer to GET {path} has no `{what}`");
+        let mut all = first[key].as_array().ok_or_else(|| missing(key))?.clone();
+        let total = first["total_count"].as_u64().ok_or_else(|| missing("total_count"))?;
+        let mut page = 1;
+        while (all.len() as u64) < total {
+            page += 1;
+            let paged = format!("{path}&page={page}");
+            let more = self.json("GET", &paged, None, &[200]).await?;
+            let more = more[key]
+                .as_array()
+                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `{key}`"))?;
+            if more.is_empty() || more.len() > per_page {
+                return Err(format!(
+                    "GitHub's answer to GET {paged} holds {} {key}, where {} of {total} are read and a page holds {per_page}",
+                    more.len(),
+                    all.len()
+                )
+                .into());
+            }
+            all.extend(more.iter().cloned());
+        }
+        Ok(all)
+    }
 }
 
 impl Api for Gh {
@@ -328,34 +356,6 @@ impl Api for Gh {
             }
             _ => Err(refused(&answer)),
         }
-    }
-
-    /// What a list GitHub answers holds under `key`, the pages after the first read as well: GitHub gives a page of at
-    /// most `per_page` and says in `total_count` how many the list holds, so that a list longer than a page is not read
-    /// as its first page. The first page's answer is `first`, to `path`, which names `per_page` as its page's size.
-    async fn listed(&self, path: &str, key: &str, first: Value, per_page: usize) -> Result<Vec<Value>, Failed> {
-        let missing = |what: &str| format!("GitHub's answer to GET {path} has no `{what}`");
-        let mut all = first[key].as_array().ok_or_else(|| missing(key))?.clone();
-        let total = first["total_count"].as_u64().ok_or_else(|| missing("total_count"))?;
-        let mut page = 1;
-        while (all.len() as u64) < total {
-            page += 1;
-            let paged = format!("{path}&page={page}");
-            let more = self.json("GET", &paged, None, &[200]).await?;
-            let more = more[key]
-                .as_array()
-                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `{key}`"))?;
-            if more.is_empty() || more.len() > per_page {
-                return Err(format!(
-                    "GitHub's answer to GET {paged} holds {} {key}, where {} of {total} are read and a page holds {per_page}",
-                    more.len(),
-                    all.len()
-                )
-                .into());
-            }
-            all.extend(more.iter().cloned());
-        }
-        Ok(all)
     }
 
     async fn dispatch(&self, workflow: &str, branch: &str, inputs: &[(String, String)]) -> Result<(), Failed> {
