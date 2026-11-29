@@ -75,12 +75,15 @@ impl File {
 /// the section a hunk begins in, the names of the commits' blobs, and the paths. What stays is the mode's change and
 /// each line the change adds or takes out, with the lines around it, so that the same lines added in another place of
 /// the file, where the file means something else, are another change; and main's own changes to the file, away from the
-/// lines of the change, leave it as it was.
+/// lines of the change, leave it as it was. What it costs: main editing within the lines around the change makes the
+/// file another change, which is asked again; and a change that moves a line between two places with the same lines
+/// around them is the same change.
 fn identity(diff: &str) -> String {
     const MODES: [&str; 4] = ["new file mode ", "deleted file mode ", "old mode ", "new mode "];
     let mut kept = String::new();
     let mut hunks = false;
-    for line in diff.lines() {
+    // Split at the line feed alone: a carriage return ending a line is part of it, as git's diff keeps it.
+    for line in diff.split_terminator('\n') {
         // Every line of a hunk begins with a space, `+`, `-` or `\`: one that begins `@@` is a hunk's own heading.
         if line.starts_with("@@") {
             hunks = true;

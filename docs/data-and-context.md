@@ -230,7 +230,9 @@ new session lacks it.
     about (principle a-cell-knows-only-its-data). The owner's yes is to each file's own change, told apart by what the
     file's diff adds and takes out with the lines around them, and not by the content the file ends with: a file the
     owner let merge is not asked again, whatever main does to the rest of it and however often the work takes main in,
-    and a question asks only the files not yet let merge.
+    and a question asks only the files not yet let merge. It costs two things, each chosen over a number of the line,
+    which moves with main: a file is asked again where main edits within the lines around the change, and a change that
+    moves a line between two places with the same lines around them is the same change.
 
 ## The owner's words
 
