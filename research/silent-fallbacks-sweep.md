@@ -27,7 +27,7 @@ share a line. A line says the function, a class, and why.
 
 ## What it came to
 
-1330 lines: 650 default is right, 559 not a fallback, 121 fixed here. No line stands as changed with no test, or as found and not fixed.
+1331 lines: 650 default is right, 559 not a fallback, 122 fixed here. No line stands as changed with no test, or as found and not fixed.
 
 ## The lines
 
@@ -332,6 +332,7 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/host/github/log.rs:is_stamp — not a fallback: a predicate on a word of a log line: a word that does not end in `Z` is not a time stamp, and no value is replaced.
 - crates/carry/src/host/github/workflow.rs:jobs — default is right: a workflow file with no `jobs:` line has no jobs by the format, and the caller names the job it looks for, so a missing one is refused where it is looked for.
 - crates/carry/src/protected.rs:change — fixed here: an entry of `git diff --raw -z` with no blob was skipped, and the file it named was left out of what the owner is asked; `raw_files` now refuses it and a field with no path after it; test: a_raw_entry_git_gave_with_no_blob_or_no_path_is_an_error_and_not_a_file_left_out.
+- crates/carry/src/protected.rs:raw_files — fixed here: the reader of `git diff --raw -z` that `change` was made to use; an entry with no new blob or a field with no path after it is an error naming it, where `continue` and the end of the loop took it as no file; test: a_raw_entry_git_gave_with_no_blob_or_no_path_is_an_error_and_not_a_file_left_out.
 - crates/carry/src/protected.rs:let_merge — not a fallback: `is_some_and` over the standing of an earlier question: no standing is no let to merge, which is the answer; no value is replaced.
 - crates/carry/src/protected.rs:of — not a fallback: a predicate: a question that no longer stands, or whose text does not hold the line, does not stand for the file.
 - crates/carry/src/protected.rs:unexplained — not a fallback: a file with no standing answer that merges it as it is, and no reason from a round, is unexplained, which is listed for the round to explain; nothing is replaced.
