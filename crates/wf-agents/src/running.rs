@@ -282,8 +282,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, talks, about);
-        // The observations are read, added to, changed and marked read through connections of their own to the store's
-        // file.
+        // The observations are read, added to and changed through connections of their own to the store's file.
         let router = router.merge(web::observations::router(
             service.handle(),
             data.join(store::FILE),

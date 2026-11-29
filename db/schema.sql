@@ -401,24 +401,18 @@ CREATE TABLE merged_outside (
     PRIMARY KEY (work, at)
 );
 
--- Every work was paused (1) or that pause lifted (0), by `pauser` (`Owner`, or `Engine` as it started with works going
--- on), at `time`, `n` counting from one: the latest row says whether the pause holds and whose it is, and none that it
--- does not hold. While it holds no work begins a round but those of a run that answers a note, as the work's own pause
--- holds them back. It is the installation's, not a work's.
-CREATE TABLE everything_paused (
+-- A switch of the installation was turned on (1) or off (0) at `time`, by `by` (`Owner`, or `Engine` as it started with
+-- works going on), `n` counting from one over every switch: the latest row of a switch says how it stands, and none
+-- says its default. `keep_warm`: the sessions of works that wait are kept warm; on by default. `moving_on`: the engine
+-- may move to another account at the usage limit of the one in use; off by default. `everything_paused`: every work is
+-- paused, and no work begins a round but those of a run that answers a note, as a work's own pause holds them back;
+-- off by default. Only the owner turns the first two on or off. The switches are the installation's, not a work's,
+-- and the engine's own state and no setting, so that a change takes effect at once.
+CREATE TABLE switches (
     n INTEGER PRIMARY KEY,
-    paused INTEGER NOT NULL CHECK (paused IN (0, 1)),
-    pauser TEXT NOT NULL,
-    time INTEGER NOT NULL
-);
-
--- The sessions of works that wait were kept warm (1) or were not (0), as the owner switched it on their page, at
--- `time`, `n` counting from one: the latest row says whether they are kept warm now, and none that they are, which is
--- how an installation whose owner never switched it stands. It is the installation's, not a work's, and it is the
--- engine's own state and no setting, so that a switch takes effect at once.
-CREATE TABLE keep_warm (
-    n INTEGER PRIMARY KEY,
-    warm INTEGER NOT NULL CHECK (warm IN (0, 1)),
+    switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'everything_paused')),
+    is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
+    by TEXT NOT NULL CHECK (by IN ('Owner', 'Engine')),
     time INTEGER NOT NULL
 );
 
@@ -455,16 +449,6 @@ CREATE TABLE accounts (
 CREATE TABLE slots_set (
     n INTEGER PRIMARY KEY,
     slots INTEGER NOT NULL,
-    time INTEGER NOT NULL
-);
-
--- The engine's moving to another account at the usage limit of the one in use was switched on (1) or off (0), as the
--- owner switched it on the page, at `time`, `n` counting from one: the latest row says whether it may now, and none
--- that it may not, which is how an installation whose owner never switched it stands. It is the installation's, not a
--- work's, and it is the engine's own state and no setting, so that a switch takes effect at once.
-CREATE TABLE moving_on (
-    n INTEGER PRIMARY KEY,
-    moving INTEGER NOT NULL CHECK (moving IN (0, 1)),
     time INTEGER NOT NULL
 );
 
@@ -815,12 +799,6 @@ CREATE TABLE observations (
         OR (work IS NULL AND run IS NULL AND round IS NULL AND n IS NULL
             AND text IS NOT NULL AND project IS NOT NULL AND reported_by IS NOT NULL AND added_at IS NOT NULL)
     )
-);
-
--- The owner read the observation, at `at`: one row for one that was read, and none for one still unread.
-CREATE TABLE observations_read (
-    observation INTEGER PRIMARY KEY REFERENCES observations (number),
-    at INTEGER NOT NULL
 );
 
 -- An observation carries a tag, which classifies it, as it is added.

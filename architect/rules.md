@@ -75,8 +75,8 @@ reports (`wf-agents wait`):
   own and too many for one work, asks a question that waits, naming the parts in order. Splitting is the architect's:
   the work keeps the first part, and the others become new items in their places, each depending on an earlier part
   only where it uses its result. Then the architect answers the question, and the work goes on.
-- **An engineer reports an observation**: the observations not yet read are looked at each time the architect is
-  woken, by section 7.
+- **An engineer reports an observation**: the observations no item has taken in are looked at each time the
+  architect is woken, by section 7.
 - **The owner said something in an item's talk**: read the talk, answer it, and change the item where the answer needs
   it. `wait` gives it until it is answered.
 - **The owner gives a new direction, or asks for a thing**: write it into the deliver items it concerns, and go through
