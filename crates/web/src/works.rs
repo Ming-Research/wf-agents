@@ -4596,9 +4596,22 @@ pub(crate) mod tests {
     #[test]
     fn a_state_is_given_by_the_name_the_page_reads() {
         let said = |state: State| serde_json::to_value(state).expect("the state is given as JSON");
-        assert_eq!(said(State::NotStarted), serde_json::json!("notStarted"));
-        assert_eq!(said(State::Owner), serde_json::json!("owner"));
-        assert_eq!(said(State::Calling), serde_json::json!("calling"));
+        // Each of the eleven, as the page's `StateOf` names it.
+        for (state, name) in [
+            (State::Owner, "owner"),
+            (State::Running, "running"),
+            (State::Calling, "calling"),
+            (State::Items, "items"),
+            (State::Waiting, "waiting"),
+            (State::Paused, "paused"),
+            (State::NotStarted, "notStarted"),
+            (State::Halted, "halted"),
+            (State::Broken, "broken"),
+            (State::Merged, "merged"),
+            (State::Cancelled, "cancelled"),
+        ] {
+            assert_eq!(said(state), serde_json::json!(name));
+        }
     }
 
     // A reply is given with its version's number among its block's versions beside the place of the entry that wrote
@@ -6064,7 +6077,11 @@ pub(crate) mod tests {
         )
         .expect("the levels are made");
         let summary = Summary::broken(kept, Broken(words.clone()), &levels, Vec::new());
-        assert_eq!(summary.now, Now::Broken { words });
+        assert_eq!(summary.now, Now::Broken { words: words.clone() });
+        assert_eq!(summary.state, State::Broken);
+        // What waits on the owner is what the state is, as it is for every summary.
+        let waiting = Summary::broken(kept, Broken(words.clone()), &levels, vec![owner_wait()]);
+        assert_eq!(waiting.state, State::Owner);
         assert!(summary.unread);
         assert_eq!((summary.number, summary.item, summary.flow.as_str()), (1, 1, "small"));
         assert_eq!(summary.last, Some(1500));
@@ -6122,6 +6139,9 @@ pub(crate) mod tests {
         let every = EveryWork::with(&driver, at_once);
         let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
         assert!(!matches!(read.now, Now::Broken { .. }), "{:?}", read.now);
+        // A work added and not let on has begun no round, which is its state.
+        assert!(matches!(read.now, Now::Paused { ran: false, .. }), "{:?}", read.now);
+        assert_eq!(read.state, State::NotStarted);
         // The walk says it waits for the turn, and the driver names none: the one thing `Now::of` refuses.
         let mut turned = view.clone();
         turned.decision = Decision::Wait {
@@ -6140,6 +6160,9 @@ pub(crate) mod tests {
             Now::of_work(kept, &turned, held, &driver, &every.outages, &every.at_once),
             broken.now
         );
+        // The state a summary gives is the one worked out of what the summary says, a state that cannot be worked out
+        // being broken.
+        assert_eq!(broken.state, State::Broken);
         assert!(!broken.unread);
         assert!(!broken.cells.is_empty());
         assert_eq!(

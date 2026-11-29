@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { keyed } from '../testing';
-import type { Now, RanOn, Round, Summary, Wait, Waited } from '../works-api';
+import type { Now, RanOn, Round, StateOf, Summary, Wait, Waited } from '../works-api';
 import {
   STATE,
   callState,
@@ -208,6 +208,28 @@ describe('what a work does now, in words', () => {
       which: 'owner',
       cell: 'merge',
     });
+  });
+
+  // The page takes the state from the key the engine gives and works none out from what the work does: a key that none
+  // of what the work does would give is the state it is shown in, in the key's tone and word, at the cell the work
+  // stands at. Fails where the page works the state out itself.
+  it("says the state the engine's key names, whatever the work does now", () => {
+    const at = (state: StateOf, now: Now) => stateOf({ state, now, cells: [], waits: [] });
+    expect(at('halted', { kind: 'next', cell: 'plan' })).toEqual({
+      tone: 'failed',
+      word: STATE.halted,
+      which: 'halted',
+      cell: 'plan',
+    });
+    expect(at('running', { kind: 'merged', time: 5000 })).toEqual({
+      tone: 'running',
+      word: STATE.running,
+      which: 'running',
+      cell: null,
+    });
+    expect(at('owner', { kind: 'cancelled', time: 5000 }).which).toBe('owner');
+    expect(at('notStarted', { kind: 'next', cell: 'plan' }).word).toBe(STATE.notStarted);
+    expect(at('items', { kind: 'next', cell: 'plan' }).word).toBe(STATE.items);
   });
 
   // A work added to the engine is paused and has run no round: that is its state, which the page reads from the engine
