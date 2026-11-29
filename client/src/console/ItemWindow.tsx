@@ -406,12 +406,12 @@ function useChosen(at: string | undefined): string {
   return at !== undefined && at === chosen ? ' cw-stop-chosen' : '';
 }
 
-/// Under a stop of the work, the button that goes to the work's next stop, the last going back to the first; greyed
-/// where the work has only the one.
+/// Under a stop of the work, the button that goes to the work's next stop, the last going back to the first: on a
+/// question always, greyed where the work has only the one; on another stop only where there is another.
 function NextStop({ at, beside = false }: { at: string | undefined; beside?: boolean }) {
   const { keys, next } = useContext(StopsContext);
   const k = at === undefined ? -1 : keys.indexOf(at);
-  if (k < 0) return null;
+  if (k < 0 || (!beside && keys.length < 2)) return null;
   const button = (
     <Button
       title={keys.length > 1 ? 'Go to the next question of this work' : 'It has no other question'}
