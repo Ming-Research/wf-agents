@@ -1072,8 +1072,7 @@ fn stops_of(
                 &kept,
                 &held.everything,
                 &held.stops,
-                &held.cannot_run,
-                &held.down,
+                &held.outside,
                 held.turns_of_others(&kept),
                 now,
                 going.then_some(now),
@@ -1092,6 +1091,13 @@ fn stops_of(
                 work::Went::Slot => Cause::Wait(WaitReason::Slot),
                 work::Went::Turn => Cause::Wait(WaitReason::Turn),
                 work::Went::Paused | work::Went::Stopping => Cause::Wait(WaitReason::Paused),
+                // A wait on the outside, which the engine lifts by itself: no cause the view counts.
+                work::Went::UsageLimit
+                | work::Went::Offline
+                | work::Went::Unavailable
+                | work::Went::HostLimit
+                | work::Went::HostFault
+                | work::Went::NoRunner => return None,
                 // What nothing says: no cause the view counts, but where it was kept before a wait for a slot was told
                 // apart, it holds such waits.
                 work::Went::Other if separated => return None,
@@ -1207,7 +1213,7 @@ impl Parts {
                 None => true,
             });
         if asks {
-            let held = HeldAll::of(driver, &driver.agents_at_once());
+            let held = HeldAll::of(driver);
             if self.held.as_ref() != Some(&held) {
                 self.held = Some(held);
                 self.generation += 1;
@@ -2037,8 +2043,7 @@ mod tests {
         let held = HeldAll {
             everything: Vec::new(),
             stops: Vec::new(),
-            cannot_run: Vec::new(),
-            down: Vec::new(),
+            outside: Vec::new(),
             turns: Vec::new(),
         };
         let paused = Cause::Wait(WaitReason::Paused);

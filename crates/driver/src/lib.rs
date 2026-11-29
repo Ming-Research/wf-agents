@@ -145,7 +145,7 @@ use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, Vie
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{ResultGiven, fill};
-pub use outage::{Candidate, CannotRun, Checked, Down, Found, Limit, Move, Outage, Service, Until};
+pub use outage::{Candidate, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
 use store::{
     AccountAct, AccountRecord, AccountTaker, Change, Continues, EverythingPaused, First, Item, ItemChange, ItemNumber,
     Mains, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
@@ -501,13 +501,6 @@ impl AtOnce {
         let outage = self.agents.as_ref().filter(|outage| outage.holds())?;
         let (failure, why) = outage.down();
         (failure == Failure::CannotRun).then_some((outage.since, why))
-    }
-
-    /// Since when the agents' wait holds the rounds now, whatever cause every work shares it is: a usage limit, a command
-    /// line that cannot run, no network, or a service that does not serve.
-    pub fn down(&self) -> Option<Time> {
-        let outage = self.agents.as_ref().filter(|outage| outage.holds())?;
-        Some(outage.since)
     }
 
     /// Which rounds may begin now, as these waits say ([`Driver::gate`]).
@@ -956,6 +949,7 @@ impl Driver {
             );
             driver.works.insert(held.head.number, held);
         }
+        driver.keep_times_again(now)?;
         driver.keep_times(now)?;
         // A work going on would begin its rounds again unseen: everything is paused, and kept so, before anything is
         // looked at, so that a stop before the looks leaves it paused all the same. Where everything is paused, by the
@@ -1411,23 +1405,42 @@ impl Driver {
     /// `a-work-keeps-what-its-time-went-to`): as the work ends, while that version, which alone can read what it waited
     /// for, is installed.
     fn keep_times(&mut self, now: Time) -> Result<(), Fault> {
+        self.keep_times_of(now, false)
+    }
+
+    /// Reads again what the time of each work that ended on the installed version went to, where it has kept it since
+    /// it last ended, and keeps it once more where the reading differs from the latest kept, the earlier kept as it was
+    /// (decision `a-work-keeps-what-its-time-went-to`): as the engine starts, so that what an earlier reading drew
+    /// wrongly is drawn right for each work whose flow can still read it. A work not on the installed version cannot be
+    /// read again, and keeps what it has.
+    fn keep_times_again(&mut self, now: Time) -> Result<(), Fault> {
+        self.keep_times_of(now, true)
+    }
+
+    fn keep_times_of(&mut self, now: Time, again: bool) -> Result<(), Fault> {
         let numbers: Vec<WorkNumber> = (self.works.iter())
-            .filter(|(_, held)| held.keeps_time())
+            .filter(|(_, held)| held.keeps_time(again))
             .map(|(number, _)| *number)
             .collect();
         if numbers.is_empty() {
             return Ok(());
         }
-        let at_once = self.at_once();
-        let (cannot_run, down) = self.shared_waits(&at_once);
+        let outside = self.outside_spans();
         let stops = self.stop_spans();
         for number in numbers {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
             let turns = self.turns_of_others(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &cannot_run, &down, turns, now);
+            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
             let turn = held.turned.spans.clone();
+            if again
+                && (held.work.kept_time.last()).is_some_and(|kept| {
+                    kept.stretches == stretches && kept.turn.as_ref() == Some(&turn) && kept.separated
+                })
+            {
+                continue;
+            }
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
             };
@@ -2656,33 +2669,11 @@ impl Driver {
         &self.spans
     }
 
-    /// What holds every work at once as far as the agents' wait goes ([`AtOnce`] with none of the rest): what
-    /// [`Driver::shared_waits`] reads, for a reader of the waits that asks nothing of the slots taken, the turns and the
-    /// acts' host, whose worth is a scan of the records of every work each.
-    pub fn agents_at_once(&self) -> AtOnce {
-        AtOnce {
-            everything: None,
-            stopping: None,
-            agents: self.agents_wait(),
-            host: None,
-            taking: BTreeSet::new(),
-            turn: BTreeMap::new(),
-        }
-    }
-
-    /// Each wait in which the agents' command line could not run, and each stretch in which a cause every work shares held
-    /// the rounds of agents, in order, as a bar reads them: those that are over, worked out from the records of every
-    /// work once, and the one of each that stands now, where one does, from what every work reads alike
-    /// ([`AtOnce::cannot_run`], [`AtOnce::down`]).
-    pub fn shared_waits(&self, at_once: &AtOnce) -> (Vec<CannotRun>, Vec<Down>) {
-        let (mut cannot_run, mut down) = outage::shared_spans(self.rounds());
-        cannot_run.extend(at_once.cannot_run().map(|(since, why)| CannotRun {
-            from: since,
-            until: None,
-            why: why.to_string(),
-        }));
-        down.extend(at_once.down().map(|from| Down { from, until: None }));
-        (cannot_run, down)
+    /// Each stretch in which a cause every work shares held the rounds of a service, those that are over and the one of
+    /// each service that stands now, as a bar reads them: worked out from the rounds of every work once, and from
+    /// nothing the engine keeps in memory ([`outage::outside_spans`]).
+    pub fn outside_spans(&self) -> Vec<OutsideSpan> {
+        outage::outside_spans(self.rounds())
     }
 
     /// Each stretch another work of the work's project held the turn to check and merge, which what the work waited for
@@ -3129,13 +3120,16 @@ impl Held {
 
     /// Whether what the work's time went to is to be kept now: it ended on the installed version, nothing of it is
     /// under way any longer, as when what it holds outside is let go ([`engine::at_rest`]), so that a round of a run
-    /// abandoned as it was cancelled is kept as it came back, and it has kept none since it was last reopened.
-    fn keeps_time(&self) -> bool {
+    /// abandoned as it was cancelled is kept as it came back, and it has kept none since it was last reopened; or, where
+    /// `again`, it has kept some since.
+    fn keeps_time(&self, again: bool) -> bool {
         let r = &self.work.records;
+        let kept_since =
+            (self.work.kept_time.last()).is_some_and(|kept| !r.reopens.iter().any(|reopen| *reopen > kept.at));
         self.on.installed()
             && matches!(self.standing, Standing::Ended(_))
             && engine::at_rest(&self.work)
-            && (self.work.kept_time.last()).is_none_or(|kept| r.reopens.iter().any(|reopen| *reopen > kept.at))
+            && kept_since == again
     }
 
     /// Each stretch the work held the turn of its project, in order: as it kept them as it ended, where it has kept its

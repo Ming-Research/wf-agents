@@ -548,6 +548,31 @@ fn a_work_that_ends_keeps_what_its_time_went_to_which_a_later_install_leaves_as_
     assert_eq!(h.d().work(work).expect("the work is there").work.kept_time, kept);
 }
 
+// As the engine starts it reads again what the time of each work that ended on the installed version went to, and keeps
+// it once more where the reading differs from the latest kept, the row kept before staying as it was; a start that reads
+// no difference keeps none. Fails where nothing is read again, where the earlier row is changed, or where every start
+// keeps another. Runs in memory in milliseconds.
+#[test]
+fn a_start_keeps_what_the_time_of_a_work_that_ended_on_the_installed_version_went_to_once_more_where_it_differs() {
+    let mut h = H::with(vec![first()]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.through(work);
+    let kept = |h: &H| h.d().work(work).expect("the work is there").work.kept_time.clone();
+    let once = kept(&h);
+    assert_eq!(once.len(), 1, "kept once, as it ended");
+    // What an earlier reading drew, drawn wrong.
+    let db = Connection::open(&h.db.path).expect("the database opens");
+    db.execute("UPDATE kept_time SET stretches = '[]' WHERE work = ?1", [work.0])
+        .expect("the kept time is put wrong");
+    h.restart();
+    let again = kept(&h);
+    assert_eq!(again.len(), 2, "the reading that differs is kept once more");
+    assert!(again[0].stretches.is_empty(), "the row kept before stays as it was");
+    assert_eq!(again[1].stretches, once[0].stretches, "the new row is the reading now");
+    h.restart();
+    assert_eq!(kept(&h), again, "a start that reads no difference keeps nothing");
+}
+
 // A work cancelled as its round runs has ended, but keeps what its time went to only once that round, stopped, has come
 // back, so that what it keeps reaches the round's end; kept as the work ended, it would stop at the cancel. Runs in
 // memory in milliseconds.
