@@ -6,6 +6,11 @@
 //!   exactly (principle `state-from-records`), and the main dependencies the driver shows: one of each item some item
 //!   depends on, of an item that depends on it, and of a cancelled one only where every item that depends on it is
 //!   cancelled, and none of any other item;
+//! - no call leaves a main dependency going round that did not before, by walking what each item depends on apart from
+//!   the store's own working out; and a change refused for one names only main dependencies that the change would have
+//!   left going round, by the same walk (decision `an-items-main-dependency-does-not-go-round`); a change refused
+//!   for asking for a main dependency it does not leave names only those whose item the change leaves cancelled
+//!   beside another that is not, or no longer depending on the item;
 //! - what the driver gives to be done, that store already says is to be done;
 //! - no round and no call is given twice, and nothing answered is given again;
 //! - what was given and not yet answered is exactly what the driver says is pending;
@@ -782,6 +787,51 @@ pub struct H {
     /// The tool `run_tests` the driver is opened with, by which a result of it is given, each time; none for a result
     /// whole.
     pub tests_tool: Option<flow::agents::Tool>,
+    /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
+    /// them: no call of the driver adds one ([`going_round`]).
+    pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
+    /// How many changes the driver refused for a main dependency that would go round, each checked by
+    /// [`H::held_to_a_refusal_for_detours`].
+    pub detours_refused: usize,
+    /// How many changes the driver refused for asking for a main dependency it does not leave, each checked by
+    /// [`H::held_to_a_refusal_for_a_main_not_left`].
+    pub not_main_refused: usize,
+}
+
+/// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
+/// project of the item and reaches the item through another dependent of it of that project. Worked out here by
+/// walking what each item depends on, apart from the store's own working out.
+pub fn going_round(items: &[Item], mains: &store::Mains) -> BTreeSet<(ItemNumber, ItemNumber)> {
+    let project: BTreeMap<ItemNumber, Option<&str>> = items.iter().map(|i| (i.number, i.project.as_deref())).collect();
+    let depends: BTreeMap<ItemNumber, &[ItemNumber]> =
+        items.iter().map(|i| (i.number, i.depends_on.as_slice())).collect();
+    let reaches = |from: ItemNumber, to: ItemNumber| {
+        let mut seen = BTreeSet::new();
+        let mut left = vec![from];
+        while let Some(at) = left.pop() {
+            for on in depends[&at] {
+                if *on == to {
+                    return true;
+                }
+                if seen.insert(*on) {
+                    left.push(*on);
+                }
+            }
+        }
+        false
+    };
+    (mains.iter())
+        .filter(|(of, main)| {
+            project[*main] == project[*of]
+                && items.iter().any(|other| {
+                    other.number != **main
+                        && other.depends_on.contains(of)
+                        && project[&other.number] == project[*of]
+                        && reaches(**main, other.number)
+                })
+        })
+        .map(|(of, main)| (*of, *main))
+        .collect()
 }
 
 /// What the driver answered to a call that the store of the tests may have stopped.
@@ -836,6 +886,9 @@ impl H {
             begun: 0,
             policy,
             tests_tool: None,
+            going_round: std::cell::RefCell::new(BTreeSet::new()),
+            detours_refused: 0,
+            not_main_refused: 0,
         }
     }
 
@@ -976,8 +1029,10 @@ impl H {
             .iter()
             .map(|head| self.reader.load(head.number).expect("the work loads"))
             .collect();
+        let wanted = asked.clone();
         match self.dm().change(now, Some("the planner says why"), asked) {
-            Ok((_, todos, _)) => {
+            Ok((changed, todos, _)) => {
+                self.held_to_the_main_dependencies_asked(&wanted, &changed);
                 self.given(&todos);
                 if self.checking {
                     self.check();
@@ -1011,11 +1066,150 @@ impl H {
                 );
                 Outcome::Stopped { kept }
             }
+            Err(Failed::Detour(found)) => {
+                assert_eq!(self.state(), before, "a refused change changed the driver or the store");
+                self.held_to_a_refusal_for_detours(&items, &wanted, &found);
+                self.detours_refused += 1;
+                Outcome::Done(Vec::new())
+            }
+            Err(Failed::NotMain(found)) => {
+                assert_eq!(self.state(), before, "a refused change changed the driver or the store");
+                self.held_to_a_refusal_for_a_main_not_left(&items, &wanted, &found);
+                self.not_main_refused += 1;
+                Outcome::Done(Vec::new())
+            }
             Err(Failed::NotChanged { .. } | Failed::NoSuchItem(_)) => {
                 assert_eq!(self.state(), before, "a refused change changed the driver or the store");
                 Outcome::Done(Vec::new())
             }
             Err(other) => panic!("the change was refused for no reason a change has: {other:?}"),
+        }
+    }
+
+    /// Holds a refusal for main dependencies that would go round to what the act would have left, worked out here from
+    /// the items as they stood and what was asked, by walking what each item depends on, apart from the driver's own
+    /// working out: each one it names is the main dependency of its item as it stood or as the act sets it, goes round
+    /// by that walk, did not go round before, and goes round through an item that depends on the item too.
+    fn held_to_a_refusal_for_detours(&self, items: &[Item], asked: &[(ItemNumber, Asked)], found: &[driver::Detour]) {
+        assert!(
+            !found.is_empty(),
+            "a refusal for main dependencies going round names none"
+        );
+        let mut after = items.to_vec();
+        let mut mains = self.d().mains().clone();
+        for (number, change) in asked {
+            let item = after
+                .iter_mut()
+                .find(|item| item.number == *number)
+                .expect("the item is there");
+            match change {
+                Asked::Item(ItemChange::DependsOn(on)) => item.depends_on.push(*on),
+                Asked::Item(ItemChange::NoLongerDependsOn(on)) => item.depends_on.retain(|has| has != on),
+                Asked::Item(ItemChange::Main(on)) => {
+                    mains.insert(*on, *number);
+                }
+                _ => {}
+            }
+        }
+        let round = going_round(&after, &mains);
+        let known = self.going_round.borrow();
+        for detour in found {
+            let at = (detour.of, detour.main);
+            assert!(
+                round.contains(&at),
+                "the act was refused for a main dependency that would not go round: {detour:?} of {asked:?}"
+            );
+            assert!(
+                !known.contains(&at),
+                "the act was refused for a main dependency that went round before it: {detour:?} of {asked:?}"
+            );
+            assert!(
+                after
+                    .iter()
+                    .any(|item| item.number == detour.through && item.depends_on.contains(&detour.of)),
+                "the act was refused naming an item that does not depend on the item: {detour:?} of {asked:?}"
+            );
+        }
+    }
+
+    /// Holds that each main dependency a change that was made asked for, the last asked of an item, is the one the
+    /// driver shows once the changes were made: a change reported as made is one the driver then shows.
+    fn held_to_the_main_dependencies_asked(&self, asked: &[(ItemNumber, Asked)], changed: &[bool]) {
+        let mut last: BTreeMap<ItemNumber, ItemNumber> = BTreeMap::new();
+        for ((item, change), made) in asked.iter().zip(changed) {
+            if let (Asked::Item(ItemChange::Main(of)), true) = (change, made) {
+                last.insert(*of, *item);
+            }
+        }
+        for (of, by) in last {
+            assert_eq!(
+                self.d().main_dependent(of),
+                Some(by),
+                "a main dependency asked for and reported as made is not the one the driver shows: {asked:?}"
+            );
+        }
+    }
+
+    /// Holds a refusal for main dependencies asked for and not left to what the act would have left, worked out here
+    /// from the items as they stood and what was asked: each one it names was asked for by a change of the act, and, as
+    /// the act leaves the items, its item no longer depends on the item it was to be the main dependency of, or is
+    /// cancelled beside another that depends on that item and is not; and the one it says stands instead depends on it.
+    fn held_to_a_refusal_for_a_main_not_left(
+        &self,
+        items: &[Item],
+        asked: &[(ItemNumber, Asked)],
+        found: &[driver::NotMain],
+    ) {
+        assert!(!found.is_empty(), "a refusal for a main dependency not left names none");
+        let mut after = items.to_vec();
+        let mut cancelled: BTreeSet<ItemNumber> = (self.d().works())
+            .filter(|kept| self.decision(kept.head.number) == Decision::Ended(End::Cancelled))
+            .map(|kept| kept.head.item)
+            .collect();
+        for (number, change) in asked {
+            let item = after
+                .iter_mut()
+                .find(|item| item.number == *number)
+                .expect("the item is there");
+            match change {
+                Asked::Item(ItemChange::DependsOn(on)) => item.depends_on.push(*on),
+                Asked::Item(ItemChange::NoLongerDependsOn(on)) => item.depends_on.retain(|has| has != on),
+                Asked::Cancel => {
+                    cancelled.insert(*number);
+                }
+                Asked::Reopen => {
+                    cancelled.remove(number);
+                }
+                _ => {}
+            }
+        }
+        for not in found {
+            assert!(
+                asked
+                    .iter()
+                    .any(|(number, change)| *number == not.asked && *change == Asked::Item(ItemChange::Main(not.of))),
+                "the act was refused for a main dependency it did not ask for: {not:?} of {asked:?}"
+            );
+            let depend_on = |of: ItemNumber| -> Vec<ItemNumber> {
+                (after.iter())
+                    .filter(|item| item.depends_on.contains(&of))
+                    .map(|item| item.number)
+                    .collect()
+            };
+            let beside: Vec<ItemNumber> = depend_on(not.of)
+                .into_iter()
+                .filter(|item| *item != not.asked)
+                .collect();
+            let depends = depend_on(not.of).contains(&not.asked);
+            assert!(
+                !depends || (cancelled.contains(&not.asked) && beside.iter().any(|item| !cancelled.contains(item))),
+                "the act was refused for a main dependency that it would leave: {not:?} of {asked:?}"
+            );
+            assert!(
+                not.instead.is_some() == !beside.is_empty()
+                    && not.instead.is_none_or(|instead| beside.contains(&instead)),
+                "the act was refused naming another main dependent than one that depends on the item: {not:?} of {asked:?}"
+            );
         }
     }
 
@@ -1434,6 +1628,18 @@ impl H {
             d.mains(),
             "the store holds other main dependencies than the driver"
         );
+        // A call of the driver leaves no main dependency going round that did not before, whichever way it was
+        // chosen or made, by walking what each item depends on.
+        let round = going_round(&items, &mains);
+        let mut known = self.going_round.borrow_mut();
+        assert!(
+            round.is_subset(&known),
+            "a main dependency came to go round: {:?} of {:?}",
+            round.difference(&known).collect::<Vec<_>>(),
+            mains
+        );
+        *known = round;
+        drop(known);
         let mut dependents: BTreeMap<ItemNumber, Vec<ItemNumber>> = BTreeMap::new();
         for item in &items {
             for on in &item.depends_on {
@@ -1457,8 +1663,11 @@ impl H {
                 by.contains(main),
                 "the main dependency of {of} is of {main}, which does not depend on it"
             );
+            // A cancelled main dependency stays only where every other dependent is cancelled or would go round.
+            let goes_round =
+                |dependent: &ItemNumber| !store::detours(&items, &store::Mains::from([(*of, *dependent)])).is_empty();
             assert!(
-                !cancelled(main) || by.iter().all(cancelled),
+                !cancelled(main) || by.iter().all(|dependent| cancelled(dependent) || goes_round(dependent)),
                 "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it is not"
             );
         }
