@@ -93,6 +93,10 @@
 //!
 //! It keeps, while a round or a call is under way, where it stands as what carries it out says as it goes ([`along`]).
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod accounts;
 
 pub mod along;

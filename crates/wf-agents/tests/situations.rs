@@ -7,6 +7,9 @@
 //! the crates the command runs hold no unordered map or set and no thread in their sources, so nothing that makes two
 //! runs differ depends on the size of the flow.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

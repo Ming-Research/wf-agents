@@ -248,7 +248,7 @@ pub fn faults_with(source: &Source, has: &Has) -> Vec<Fault> {
 pub fn compiled(source: &Source) -> Compiled {
     match flow::compile(source, &has()) {
         Ok(compiled) => compiled,
-        Err(faults) => panic!("the definition should compile: {faults:#?}"),
+        Err(faults) => panic!("the definition should compile: {}", test_support::short(&faults)),
     }
 }
 
@@ -272,6 +272,6 @@ pub fn unreadable(source: &Source, file: &str) -> String {
                 what: FaultKind::Unreadable { message },
             },
         ] if f == file && field.is_empty() => message.clone(),
-        other => panic!("{file} alone should be unreadable: {other:#?}"),
+        other => panic!("{file} alone should be unreadable: {}", test_support::short(&other)),
     }
 }

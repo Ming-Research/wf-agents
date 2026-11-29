@@ -42,7 +42,8 @@ fn engineer() -> Source {
 }
 
 fn compiled(source: &Source) -> Compiled {
-    flow::compile(source, &has()).unwrap_or_else(|faults| panic!("the engineer's flow should compile: {faults:#?}"))
+    flow::compile(source, &has())
+        .unwrap_or_else(|faults| panic!("the engineer's flow should compile: {}", test_support::short(&faults)))
 }
 
 /// What the other side watches, of each dialogue the cell holds as the maker, in order.

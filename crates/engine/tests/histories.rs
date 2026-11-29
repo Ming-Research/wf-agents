@@ -63,6 +63,9 @@
 //!
 //! A failing case prints its seed and the steps it took; `one_history(seed, ..)` replays it.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -463,14 +466,12 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Seen) {
 
 #[test]
 fn whole_works_keep_the_engines_properties_with_and_without_stops() {
-    // The hook is the whole process's: this test must stay alone in its binary, or it hides the panics of the others.
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Seen::default();
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (stopped, s) = one_history(seed, true, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, &mut quiet);
@@ -478,7 +479,7 @@ fn whole_works_keep_the_engines_properties_with_and_without_stops() {
             let (again, _) = one_history(seed, true, &mut quiet);
             assert_eq!(again, stopped, "the same history ended otherwise the second time");
             s
-        }));
+        });
         match outcome {
             Ok(s) => {
                 seen.limits += s.limits;
@@ -503,23 +504,12 @@ fn whole_works_keep_the_engines_properties_with_and_without_stops() {
                 seen.pause_refused += s.pause_refused;
                 seen.write_refused += s.write_refused;
             }
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     let every = seen.limits > 0
         && seen.abandons > 0

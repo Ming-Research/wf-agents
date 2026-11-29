@@ -1,5 +1,8 @@
 //! The script the test carriers follow: how it is read, checked against the flows, and what a round returns by it.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
