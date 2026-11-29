@@ -226,12 +226,13 @@ cost more.
 | t2 | t2.whole | YES | whole and valid after the inverse: 5 of 5; message lengths [10523, 10305, 10136, 10271, 9895] |
 | t3 | t3.fork_own_cache | YES | a resume of the fork's own thread: the first model call read 0.998 of the previous input of 41928 tokens (41856 read, 0 written); gap 0.16 minutes |
 | t3 | t3.fork_shares | NO | a second fork of the same parent read 0 of its 41928 input tokens; the first fork's input was 41928 and the program reports 0 tokens written to the cache |
-| t3 | t3.gap_30 | UNKNOWN | no gap of 30 minutes or more came by (this one: 2.82 minutes) |
+| t3 | t3.gap_30 | UNKNOWN | no gap of 30 minutes or more came by (this one: 2.79 minutes) |
 | t3 | t3.ping_cost | UNKNOWN | a measurement, no verdict: 41929 tokens in, 41600 read, 154 out, credits used so far 0.0 |
 | t3 | t3.reads_effort_0 | YES | the first model call read 0.994 of the previous input of 41601 tokens (41344 read, 0 written); gap 0.03 minutes |
 | t3 | t3.reads_fork_0 | NO | the first model call read 0.0 of the previous input of 41762 tokens (0 read, 0 written); gap 0.02 minutes |
 | t3 | t3.reads_gap_0 | YES | the first model call read 0.998 of the previous input of 41929 tokens (41856 read, 0 written); gap 0.02 minutes |
 | t3 | t3.reads_gap_1 | YES | the first model call read 0.994 of the previous input of 42090 tokens (41856 read, 0 written); gap 2.82 minutes |
+| t3 | t3.reads_gap_bare_0 | YES | the first model call read 0.999 of the previous input of 71524 tokens (71424 read, 0 written); gap 2.79 minutes |
 | t3 | t3.reads_ping_0 | YES | the first model call read 0.996 of the previous input of 41762 tokens (41600 read, 0 written); gap 0.45 minutes |
 | t3 | t3.reads_resume_0 | NO | the first model call read 0.0 of the previous input of 35926 tokens (0 read, 0 written); gap 6.32 minutes |
 | t3 | t3.resume_without_system_prompt | YES | a resume that does not give `developer_instructions` again: the first model call read 0.997 of the previous input of 71363 tokens (71168 read, 0 written); gap 2.54 minutes; developer messages in the session file 16 before, 16 after |
@@ -345,15 +346,16 @@ cost more.
 | 2026-11-29T07:23:22Z | t3/gap-1 | 8.42 | 0 | 1 | 71363 | 41856 | 154 | 69.0 / 11.0 |
 | 2026-11-29T07:24:19Z | t7/cross-resume | 9.57 | 0 | 1 | 78975 | 35840 | 165 | 70.0 / 11.0 |
 | 2026-11-29T07:26:02Z | t3/resume_bare-0 | 8.39 | 0 | 1 | 71524 | 71168 | 154 | 76.0 / 12.0 |
+| 2026-11-29T07:28:55Z | t3/gap_bare-0 | 7.82 | 0 | 1 | 71685 | 71424 | 154 | 77.0 / 12.0 |
 
-Tokens of the model calls the calls above made: input 2665206, cached 1360896, output 14130; at the API prices of the day they would cost about $4.62.
+Tokens of the model calls the calls above made: input 2736891, cached 1432320, output 14284; at the API prices of the day they would cost about $4.63.
 
 | group | input | cached | output | API price of the day ($) |
 |---|---|---|---|---|
 | t0 | 48792 | 41856 | 15 | 0.018 |
 | t1 | 138985 | 127488 | 316 | 0.039 |
 | t2 | 95080 | 0 | 10131 | 0.291 |
-| t3 | 436740 | 279680 | 1469 | 0.357 |
+| t3 | 508425 | 351104 | 1623 | 0.366 |
 | t4 | 356732 | 307968 | 1128 | 0.140 |
 | t5 | 301097 | 279936 | 453 | 0.075 |
 | t6 | 897222 | 30720 | 10 | 3.472 |
@@ -370,6 +372,7 @@ Tokens of the model calls the calls above made: input 2665206, cached 1360896, o
 | fork_resume 0 | 0.16 | 41928 | 41856 | 0.998 |
 | gap 0 | 0.02 | 41929 | 41856 | 0.998 |
 | gap 1 | 2.82 | 42090 | 41856 | 0.994 |
+| gap_bare 0 | 2.79 | 71524 | 71424 | 0.999 |
 | ping 0 | 0.45 | 41762 | 41600 | 0.996 |
 | resume 0 | 6.32 | 35926 | 0 | 0.0 |
 | resume_bare 0 | 2.54 | 71363 | 71168 | 0.997 |
