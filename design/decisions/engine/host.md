@@ -93,3 +93,8 @@ A workflow's `too_long` counts the time its run is not waiting for a runner, as 
 ### decision a-jobs-wait-for-a-runner-is-kept-with-its-time
 How long each job of a run of the project's CI waited for a runner before it started is kept with the job's time, as GitHub's stamps of its creation and its start say; none where they do not.
 - replaced: Keeping only each job's time from its start to its end was on main; the owner changed it, because how long a job waited for a runner could not be told from how long it ran, and a queue of 29 runs showed nothing.
+
+### decision the-engine-reads-the-nightly-workflows-of-a-project
+The engine reads each `[ci.nightly]` workflow's latest runs on main as it starts and once an hour, one request each, and runs none; what it reads is kept in the installation's records, not a work's.
+- rejected: an agent proposed dispatching the nightly workflow once after each merge to main while it is red, so that a red goes sooner; the owner rejected it, because the engine would need a dispatch, a read of that run and a time limit for it, and every merge while red would cost a full run.
+- rejected: an agent proposed dispatching the nightly workflow after every merge to main; the owner rejected it, because the checks the project moved to the night would then run on every merge, against why they were moved, at the highest cost.
