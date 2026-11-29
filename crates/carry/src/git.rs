@@ -733,7 +733,8 @@ pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Re
 }
 
 /// The messages of the commits the head holds that `base` does not, oldest first, those that merge excluded: what a
-/// work's own commits say, which the squash that merges the work gathers.
+/// work's own commits say, which the squash that merges the work reads the co-authors from, as the agents wrote them
+/// there.
 pub(crate) async fn work_messages(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
     let range = format!("{base}..{head}");
     let log = git(repo, &["log", "--reverse", "--no-merges", "--format=%B%x00", &range]).await?;

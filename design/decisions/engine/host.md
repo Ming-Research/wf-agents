@@ -65,6 +65,11 @@ Once a continuing work's own pull request is open, the engine closes the open pu
 A work's merge, its pull request and the commit it makes, is named by the first line of the block the flow's merge names, which the cell that writes the code writes in English.
 - replaced: The item's title naming the pull request and the merge's commit was on main; the owner changed it, because the repository is written only in English, and items are in the owner's language.
 
+### decision a-merge-says-what-the-work-wrote
+A work's merge puts under its title what the work wrote in the blocks the check names, then its commits' co-authors and its item and work lines; no other word of its commits is in it.
+- replaced: The squash gathering each commit's first line and body was on main; the owner changed it, because scratch, revert and work-in-progress messages of commits reached main, which is public.
+- rejected: an agent proposed leaving out the commits' messages that say scratch, work in progress or a revert; the owner rejected it, because it works only on the words on a list: another wording or an unmarked temporary commit gets through, and the list is a rule on natural language in the engine.
+
 ### decision a-queued-run-is-cancelled-only-where-no-runner-is-online
 A run no job of which has started that waits for a runner past `github.start_minutes` is cancelled only where none of its label is online, on the repository or its organisation; else it waits.
 - replaced: Cancelling every run no runner took within `github.start_minutes` was on main; the owner changed it, because with every runner busy the runs of later requests were cancelled behind a long queue and the works stopped to ask again.
