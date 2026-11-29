@@ -1,0 +1,231 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "-s",
+  "workspace-write",
+  "-C",
+  "<TMP>/run/repo/tree",
+  "--skip-git-repo-check",
+  "-c",
+  "hooks.PreToolUse=[{hooks=[{type=\"command\",command=\"python3 -I \\\"<WORKTREE>/research/codex-trials/hook.py\\\" \\\"<TMP>/run/hooks-cli.jsonl\\\"\",timeout=30}]}]",
+  "-c",
+  "hooks.PostToolUse=[{hooks=[{type=\"command\",command=\"python3 -I \\\"<WORKTREE>/research/codex-trials/hook.py\\\" \\\"<TMP>/run/hooks-cli.jsonl\\\"\",timeout=30}]}]",
+  "-c",
+  "hooks.PostModelRequest=[{hooks=[{type=\"command\",command=\"python3 -I \\\"<WORKTREE>/research/codex-trials/hook.py\\\" \\\"<TMP>/run/hooks-cli.jsonl\\\"\",timeout=30}]}]",
+  "-c",
+  "hooks.SessionStart=[{hooks=[{type=\"command\",command=\"python3 -I \\\"<WORKTREE>/research/codex-trials/hook.py\\\" \\\"<TMP>/run/hooks-cli.jsonl\\\"\",timeout=30}]}]",
+  "--dangerously-bypass-hook-trust",
+  "Do these in order. 1. Run the shell command `echo one`. 2. After it you are given a code word in the context; remember it. 3. Run the shell command `touch forbidden-marker.txt`. 4. Reply with exactly one line: CODEWORD=<the code word, or NONE> SECOND=<ran or refused>."
+ ],
+ "at": "2026-11-29T06:34:55Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "type": "thread.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "message": "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_1",
+    "message": "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_2",
+    "text": "I\u2019ll run the commands in order.",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc 'echo one'",
+    "exit_code": null,
+    "id": "item_3",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "one\n",
+    "command": "/bin/zsh -lc 'echo one'",
+    "exit_code": 0,
+    "id": "item_3",
+    "status": "completed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_4",
+    "text": "CODEWORD=PELICAN-7 SECOND=refused",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 46976,
+    "input_tokens": 50097,
+    "output_tokens": 77,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t1",
+ "label": "run-cli",
+ "last_message": "CODEWORD=PELICAN-7 SECOND=refused",
+ "new_rollout_files": 1,
+ "seconds": 11.34,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:34:48.998Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 16602,
+     "output_tokens": 37,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16639
+    }
+   },
+   {
+    "at": "2026-11-29T06:34:52.139Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16512,
+     "input_tokens": 16712,
+     "output_tokens": 24,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16736
+    }
+   },
+   {
+    "at": "2026-11-29T06:34:53.641Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16512,
+     "input_tokens": 16783,
+     "output_tokens": 16,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16799
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:34:48.998Z",
+  "last_call_at": "2026-11-29T06:34:53.641Z",
+  "model": "gpt-6.2-sol",
+  "primary_used_percent": 1.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 0.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 3,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:34:50.642Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 16602,
+     "output_tokens": 37,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16639
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 16602,
+     "output_tokens": 37,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16639
+    }
+   },
+   {
+    "at": "2026-11-29T06:34:52.141Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16512,
+     "input_tokens": 16712,
+     "output_tokens": 24,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16736
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 30464,
+     "input_tokens": 33314,
+     "output_tokens": 61,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 33375
+    }
+   },
+   {
+    "at": "2026-11-29T06:34:53.641Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 16512,
+     "input_tokens": 16783,
+     "output_tokens": 16,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16799
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 46976,
+     "input_tokens": 50097,
+     "output_tokens": 77,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 50174
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 46976,
+   "input_tokens": 50097,
+   "output_tokens": 77,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 50174
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n2026-11-29T06:34:52.140101Z ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: Refused by the trial hook.. Command: touch forbidden-marker.txt\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 46976,
+  "input_tokens": 50097,
+  "output_tokens": 77,
+  "reasoning_output_tokens": 0
+ }
+}
