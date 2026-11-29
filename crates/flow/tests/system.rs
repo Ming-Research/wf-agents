@@ -553,6 +553,30 @@ fn a_test_that_said_three_and_a_half_million_bytes_in_one_line_is_given_its_two_
     );
 }
 
+// Where a line has to be cut for what is given, each cut falls at a character, whatever the bytes before and after the
+// line. The test above cuts one place at each end, and whether that place falls inside a character is a matter of its
+// sizes; this one moves both places through every offset a run of characters of nine bytes has, on lines short enough
+// to be cheap, and finds whatever is cut at a byte.
+#[test]
+fn a_line_is_cut_at_a_character_at_both_ends_however_many_bytes_come_before_and_after_it() {
+    let words = result_words();
+    for before in 0..9 {
+        for after in 0..9 {
+            let said = format!("{}{}{}", "a".repeat(before), "é€😀".repeat(2_000), "b".repeat(after));
+            let given = words.given(&failed_saying(&words, "tests::one_line", &said));
+            let inside = given.split_once("```\n").expect("a fence opens").1;
+            let inside = inside.rsplit_once("\n```").expect("a fence closes").0;
+            assert!(inside.len() <= words.output_bytes, "{} bytes", inside.len());
+            let parts: Vec<&str> = inside.split('\n').collect();
+            assert_eq!(parts.len(), 3, "{before} before, {after} after: {inside}");
+            assert!(
+                said.starts_with(parts[0]) && said.ends_with(parts[2]),
+                "{before} before, {after} after: the two ends are the ends of the line"
+            );
+        }
+    }
+}
+
 // The words of the test's own output that read as a fence or as a marker do not change what is cut: a test that printed
 // fenced code of every length, and a line like the marker, is given as its two ends with one marker, and the test after
 // it is whole.
