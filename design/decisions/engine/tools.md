@@ -27,6 +27,13 @@ A request of `run_tests` may ask to publish a commit: the engine pushes it to a 
 - rejected: an agent proposed a tool `publish` that only pushes; the owner rejected it, because every round of every session would carry one more tool's words and one more shape of request and result.
 - rejected: an agent proposed letting an agent push to the branches under a prefix of its work's own, swept when the work ends; the owner rejected it, because pushing is the engine's alone, and an agent allowed a prefix could push more than a commit.
 
+### decision the-lock-is-updated-by-a-request-of-run-tests
+A request of `run_tests` with `lock` has the engine run the project's lock commands on a checkout of the work's head and commit the files they change; a cell that only reads or tests is refused it.
+- rejected: an agent proposed a tool `update_lock` that only updates the lock files and commits them; the owner rejected it, because every session and round would carry one more tool's words and form, and updating, then testing, would take two rounds.
+- rejected: an agent proposed a cell of the engine in the flow that updates the lock files once the implementation hands in a changed manifest; the owner rejected it, because the agent would not ask in its return, and every work would pass one more cell, whether it adds a dependency or not.
+- rejected: an agent proposed running the commands in CI by a workflow of the project, the engine reading the files back; the owner rejected it, because the step only resolves dependencies, takes seconds and is rare, and a round of CI for each request is not worth waiting for.
+- rejected: an agent proposed replacing, before the commands run, the files of the checkout that name programs with main's, as the project's declaration lists them; the owner rejected it, because a list of such files cannot be kept complete, so it lowers the risk and does not keep the principle.
+
 ### decision the-flow-names-its-tools
 The tools a cell may ask for are those its flow names in `flow.toml`, the same for every cell of the flow.
 - replaced: Giving tools cell by cell, in each cell's file, was on main; the owner changed it, because then the part of what a session is sent that every cell shares no longer varies with the cell.
@@ -45,7 +52,7 @@ The engine writes each call of `run_tests`, with its request and its result cut 
 - rejected: a reviewer agent proposed hiding the datum's text from `query`; the owner rejected it, because `query` hides by column, `contents.content` holds every block, and hiding by block needs views; so paths of the machine that ran the tests may be read there.
 
 ### decision tests-run-where-the-host-checks
-`run_tests` runs the tests an agent names: on GitHub by the fast workflow, on the commit named or else the branch's last, pushed to a branch of its own; on a local host by the check command.
+`run_tests` runs the tests an agent names, on the commit named or else the branch's last: on GitHub by the fast workflow, on a branch of its own; on a local host by the check command, on a checkout.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
 - rejected: an agent proposed that agents build and test on a machine of their own; the owner rejected it, because a run in CI and a local one differ in nothing essential, and tests run locally fight the owner for the processor.
 - rejected: an agent proposed running a work's named tests directly on the owner's build machine over SSH; the owner rejected it, because his computer is not always on the local network.
@@ -58,9 +65,14 @@ The engine writes each call of `run_tests`, with its request and its result cut 
 - rejected: an agent proposed still running the full workflows where nothing is named and only leaving the passed tests out of the result; the owner rejected it, because every call would still be a full run on the owner's machine, against running the full workflows once before the merge.
 
 ### decision run-tests-names-the-files-git-does-not-track
-Where no commit is named, `run_tests` on GitHub runs the last commit and names the untracked files before its result; a tracked file's uncommitted change refuses it. A named commit runs as it is.
+Where no commit is named, `run_tests` runs the branch's last commit and names the untracked files before its result; a tracked file's uncommitted change refuses it. A named commit runs as it is.
+- replaced: The local host refusing a commit that is named, and running the worktree as it stood, was on main; the owner changed it, because the same request passed there and failed in the check before the merge, which runs on the commit alone.
 - replaced: Refusing to run while the worktree held anything not committed, untracked files included, was on main; the owner changed it, because a cache a local command left stopped the tool though the commit was sound, and a forgotten new file is named instead.
 - rejected: an agent proposed refusing an uncommitted change where a commit is named too; the owner rejected it, because the agent has said which commit to run, and a demonstration commit is made while the changes it is made from are still uncommitted.
+
+### decision a-result-says-its-summary-and-jobs-first
+A result of `run_tests` says its summary and its jobs first, then the failed tests, those the budget stopped and those that passed, so that a result cut at its end loses tests only.
+- replaced: Saying the failed tests before the jobs was on main; the owner changed it, because with many failed tests the cut result lost its job lines first, which are what the agent needs most.
 
 ### decision run-tests-says-only-what-main-is-known-to-fail
 `run_tests` says a failed test also failed on main only where a check before a merge has already found it failing on main's head; it runs nothing on main for the call.
@@ -96,12 +108,16 @@ An agent reads the engine's records through `query`: one read-only SQL query it 
 - replaced: Giving a query's rows as one escaped JSON string was on main; the owner changed it, because the form belongs to the flow and the engine follows it: the engine once changed it on its own and stopped a work by disagreeing with the flow.
 
 ### decision the-stores-comments-are-what-agents-are-told
-What `query` tells agents about the store is made from the comments in `db/schema.sql`; what the comments mark as hidden from agents is left out and cannot be read.
+A session is given the schema's opening and each table's columns; a query reads a table's description from `table_descriptions`; what `db/schema.sql` marks hidden from agents is left out of both.
 - rejected: an agent proposed a layer of views for agents, one for each need; the owner rejected it, because a view for each need is a guess, and many views will not fit in the context.
 - rejected: an agent proposed no views and no description, with an agent reading `sqlite_master`; the owner rejected it, because an agent would then not know what the store holds and how, which a short text kept with the tables tells it.
 - replaced: Giving the agents the whole of `db/schema.sql` as a rule was on main; the owner changed it, because it is over 20 KB of context and belongs in the tool.
 - replaced: Every table and column open to agents was on main; the owner changed it, because a few columns hold this machine's paths, or raw text that may hold them.
 - rejected: an agent proposed keeping `query` closed; the owner rejected it, because cells such as the research need it to look up earlier works.
+- replaced: The whole description of every table, made from the schema's comments, in each system prompt was on main; the owner changed it, because it had grown to 29,708 characters and each comment change changed every prompt (data: `research/store-description-trial.md`).
+- rejected: an agent proposed adding a table's description to the result of the first query of a session that reads it; the owner rejected it, because that first query is written without it (7 of 10 right with names alone), and the engine must keep which descriptions each session holds.
+- rejected: an agent proposed keeping the whole description and hiding the installation's tables from agents; the owner rejected it, because those tables could then not be read, and the description would still grow with the schema and change the prompt with each comment.
+- rejected: an agent proposed giving `query` only to the lines that use it; the owner rejected it, because it saves only the review and test lines' part (641 of 3,936 calls to the model), those lines lose the tool, and decision the-flow-names-its-tools gives every cell the same tools.
 
 ### decision a-tools-result-is-kept-whole-and-given-cut
 A tool's result is kept whole in the work's records; when a round is given it cut at the tool's limit, the cut names a file in the temporary directory that holds the whole result.

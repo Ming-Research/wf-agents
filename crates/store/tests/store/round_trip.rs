@@ -11,6 +11,17 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     let mut d = Driver::saved();
     // The driver saves and loads back after each event, and compares.
     reopened_after(&mut d);
+    // The owner and the architect say something in the item's talk.
+    for (who, after, text) in [
+        (store::Who::Owner, 0, "Why was it cancelled?"),
+        (store::Who::Architect, 1, "It was joined into another."),
+    ] {
+        d.on(Event::Talked {
+            who,
+            after,
+            text: text.to_string(),
+        });
+    }
     let w = &d.work;
     let r = &w.records;
 
@@ -120,7 +131,12 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     // A run is abandoned only as its cell is skipped, a round is stopped, or the work is cancelled: here once.
     assert!(!r.abandoned.is_empty(), "no run abandoned: {:?}", r.abandoned);
     assert_eq!(r.let_go.len(), 1);
-    assert_eq!(r.owner_reads.len(), 1, "the owner's read of the text");
+    assert_eq!(
+        (r.follows.len(), r.clears.len()),
+        (1, 1),
+        "the owner's follow and clear of the text"
+    );
+    assert_eq!(w.talked.len(), 2, "the owner's message and the architect's answer");
     // The last pause is the reopen's: a work reopened is paused until it is let on.
     assert_eq!(
         r.pauses.iter().map(|p| p.paused).collect::<Vec<_>>(),
@@ -143,6 +159,40 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     let wrote = r.finished.iter().filter(|f| !f.writes.is_empty()).count();
     assert!(w.contents.len() >= r.written.len() + wrote);
     assert!(w.moments.len() > 20);
+}
+
+// Each try loads back with the agents' program it ran with, one try of another program beside one of `claude`, and the
+// session id its program said loads back with the try that said it. Fails where the program or the id is not kept, or
+// is kept of another try. Milliseconds, on a file of its own.
+#[test]
+fn a_try_loads_back_with_the_program_it_ran_with_and_the_session_id_its_program_said() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    for (attempt, program) in [(1, "claude"), (2, "another program")] {
+        let on = engine::RanOn {
+            program: program.to_string(),
+            level: "2".to_string(),
+            model: "a model".to_string(),
+            effort: None,
+            directory: None,
+            account: None,
+        };
+        d.on(Event::Ran { run, attempt, on });
+    }
+    d.on(Event::SaidSession {
+        run,
+        attempt: 2,
+        id: "the program's own id".to_string(),
+    });
+    let tries: Vec<(usize, &str)> = (d.work.ran.iter())
+        .map(|r| (r.attempt, r.on.program.as_str()))
+        .collect();
+    assert_eq!(tries, [(1, "claude"), (2, "another program")]);
+    let said: Vec<(RunId, usize, usize, &str)> = (d.work.said_sessions.iter())
+        .map(|s| (s.run, s.round, s.attempt, s.id.as_str()))
+        .collect();
+    assert_eq!(said, [(run, 1, 2, "the program's own id")]);
 }
 
 #[test]
@@ -519,4 +569,60 @@ fn a_call_short_of_time_loads_back_with_its_budget_and_each_test_in_the_order_na
         [("zeta", work::ShortHow::Stopped), ("alpha", work::ShortHow::NotStarted)],
         "in the order named"
     );
+}
+
+// Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records), so a
+// follow of each cause and each reason, with its baseline or none, an unfollow with a reason and one with none, and the
+// clears, load back as they were: the driver saves after each event and compares what it loads.
+#[test]
+fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    // Added with the follow option: no baseline, no reason. Then an unfollow with a reason that is not plain text.
+    d.on(Event::Followed {
+        added: true,
+        why: Some("not kept for an item added followed".to_string()),
+    });
+    d.on(Event::Unfollowed {
+        why: Some("It's done, \"mostly\"; see 'ü' and\nthe next line.".to_string()),
+    });
+    // Asked for, with a reason, and unfollowed with none, and asked for with none.
+    d.on(Event::Followed {
+        added: false,
+        why: Some("Look again.".to_string()),
+    });
+    d.on(Event::Unfollowed { why: None });
+    d.on(Event::Followed {
+        added: false,
+        why: None,
+    });
+    d.wrote("request", Outsider::Person, None);
+    let upto = Seq(d.work.tick().0 - 1);
+    d.on(Event::Cleared { upto });
+    let follows: Vec<_> = (d.work.records.follows.iter())
+        .map(|f| (f.followed, f.cause.clone(), f.baseline.is_some()))
+        .collect();
+    assert_eq!(
+        follows,
+        [
+            (true, decide::FollowCause::Added, false),
+            (
+                false,
+                decide::FollowCause::Asked {
+                    why: Some("It's done, \"mostly\"; see 'ü' and\nthe next line.".to_string())
+                },
+                false
+            ),
+            (
+                true,
+                decide::FollowCause::Asked {
+                    why: Some("Look again.".to_string())
+                },
+                true
+            ),
+            (false, decide::FollowCause::Asked { why: None }, false),
+            (true, decide::FollowCause::Asked { why: None }, true),
+        ]
+    );
+    assert_eq!(d.work.records.clears.len(), 1);
 }

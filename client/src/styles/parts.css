@@ -320,33 +320,35 @@ button {
   text-transform: uppercase;
 }
 
-/* A button: words in a hairline box; the primary one filled with the accent. */
+/* A button: words in a box edged in the accent, which is what can be pressed; one that cannot be pressed yet is grey. */
 .button {
   display: inline-flex;
   align-items: center;
   height: var(--control);
   padding: 0 var(--space-8);
-  border: var(--hairline) solid var(--line);
+  border: var(--hairline) solid var(--button-edge);
   border-radius: var(--corner);
   background: var(--card);
   cursor: pointer;
-  transition: background-color var(--hover-time);
+  transition:
+    background-color var(--hover-time),
+    border-color var(--hover-time);
 }
 
-/* Under the pointer, a button that can be pressed is filled with the accent's tint, so that what will be pressed
-   shows at once; the primary one, filled with the accent already, a step darker. */
-.button:not(.button-primary, :disabled):hover {
-  background-color: var(--accent-tint);
-}
-
-.button-primary:hover {
-  background-image: linear-gradient(var(--step), var(--step));
-}
-
-.button-primary {
+/* Under the pointer, a button that can be pressed is filled with the accent, so that what will be pressed shows at
+   once, and more while it is pressed. */
+.button:not(:disabled):hover {
   border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-colour);
+  background-color: var(--button-hover);
+}
+
+.button:not(:disabled):active {
+  background-color: var(--button-press);
+}
+
+/* The keys that press a button, in brackets after its words, as its words are written. */
+.button[data-keys]::after {
+  content: '\00a0(' attr(data-keys) ')';
 }
 
 /* A button that cannot be pressed yet, or whose act is on its way: on the ground, muted, and no hover. */
@@ -355,10 +357,6 @@ button {
   background: var(--ground);
   color: var(--muted);
   cursor: default;
-}
-
-.button:disabled:hover {
-  background-image: none;
 }
 
 /* A box to type in, a field of one line and a choice: a hairline box on the card, as a button. */
@@ -392,39 +390,106 @@ textarea:disabled {
   padding: 0 var(--space-4);
 }
 
-/* A segmented switch: a few choices side by side, the one chosen on the card, the rest on the ground. */
+/* A switch: a few choices side by side, each a button of its own, with its edge and ground always; the fill of the one
+   taken slides to it under them. It is drawn in three layers: the ground of each choice, the fill, and over them the
+   edges and the words, so that only the fill moves. */
 .switch {
+  position: relative;
   display: inline-flex;
   height: var(--control);
-  padding: var(--space-2);
-  gap: var(--space-2);
-  border: var(--hairline) solid var(--line);
+  gap: var(--space-4);
+  isolation: isolate;
+}
+
+.switch-taken {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: -1;
   border-radius: var(--corner);
-  background: var(--ground);
+  background: var(--taken);
+  pointer-events: none;
+  transition:
+    left var(--slide-time) ease,
+    width var(--slide-time) ease;
 }
 
 .switch-choice {
+  position: relative;
   padding: 0 var(--space-8);
-  border: 0;
+  border: var(--hairline) solid var(--button-edge);
   border-radius: var(--corner);
   background: transparent;
-  color: var(--muted);
+  color: var(--text);
   font-size: var(--size-small);
   cursor: pointer;
+  transition: border-color var(--hover-time);
+}
+
+.switch-choice::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  background: var(--card);
   transition: background-color var(--hover-time);
 }
 
-.switch-choice:not([aria-pressed='true']):hover {
-  background: var(--accent-tint);
+.switch-choice:not([aria-pressed='true'], :disabled):hover {
+  border-color: var(--accent);
 }
 
-/* The choice taken: on the accent's tint, in its text, ringed in it. Pressing it does nothing, so it shows no hover and
-   no hand: only the other choices look as if they can be pressed. */
-.switch-choice[aria-pressed='true'] {
-  background: var(--accent-tint);
-  color: var(--accent-text);
-  box-shadow: 0 0 0 var(--hairline) var(--accent);
+.switch-choice:not([aria-pressed='true'], :disabled):hover::before {
+  background: var(--choice-hover);
+}
+
+.switch-choice:not([aria-pressed='true'], :disabled):active::before {
+  background: var(--choice-press);
+}
+
+/* The choice taken is not pressed again: it shows no hover and no hand. */
+.switch-choice[aria-pressed='true'],
+.switch-choice:disabled {
   cursor: default;
+}
+
+.switch-choice:disabled {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+/* A fold's turn under what it folds: a line with a double chevron on it; under the pointer it is in the accent. */
+.fold-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  margin: var(--space-8) 0 0;
+  padding: var(--space-4) 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--hover-time);
+}
+
+.fold-rule {
+  flex: 1;
+  height: 0;
+  border-top: var(--hairline) solid var(--turn-line);
+}
+
+.fold-line svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--glyph-line-thin);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fold-line:hover {
+  color: var(--accent-text);
 }
 
 /* The spans a view counts over, side by side as links in the link colour; the one in use in the text's colour over a line
@@ -722,6 +787,20 @@ textarea:disabled {
    project's group in a list (`.project-fold`) is drawn as this head is. */
 .cw-fold {
   margin-bottom: var(--space-12);
+}
+
+/* What a section new to the owner holds, as the engine says: on the ground of what is new, as wide as a message and
+   its words set in as a message's are (`.cw-message`). The section's head stays on the window's own ground, the word
+   New after its name. */
+.cw-fold-new > .cw-fold-body {
+  padding: var(--space-4) var(--space-8);
+  background: var(--new-ground);
+}
+
+/* What marks an area new to the owner after its name: the word New, bold, in the accent's text. */
+.new-mark {
+  color: var(--accent-text);
+  font-weight: var(--weight-strong);
 }
 
 /* The section the owner was brought to, as by a link to a round: in the soft light a stop chosen stands in
@@ -1091,9 +1170,9 @@ textarea:disabled {
 
 /* Where a work's time went: one block for each stretch of a model or of the tools, and one for each stretch nothing
    ran in, on a muted ground; the console's item window and a work's usage draw it alike. A stretch nothing ran in
-   takes, in the console's, the colour of what the work waited for: the owner's red, a pause's muted grey, a teal of its
-   own for the project's turn to check and merge, and the light grey of nothing running for the items it depends on as
-   for anything else. */
+   takes, in the console's, the colour of what the work waited for: the owner's red, a pause's muted grey, the yellow
+   of waiting its turn for the project's turn to check and merge and for a slot, and the light grey of nothing running
+   for the items it depends on as for anything else. */
 .us-track {
   position: relative;
   height: var(--space-8);
@@ -1117,12 +1196,18 @@ textarea:disabled {
 }
 
 .us-gap,
-.us-items,
-.us-slot {
+.us-items {
   background: var(--track-gap);
 }
 
-.us-turn {
+.us-turn,
+.us-slot,
+.us-usage-limit,
+.us-offline,
+.us-unavailable,
+.us-host-limit,
+.us-host-fault,
+.us-no-runner {
   background: var(--track-turn);
 }
 

@@ -1,28 +1,30 @@
 // The page: the bar with its tabs, and under it the view the address's hash names (route.ts): the console, the works
-// (works/), the flow, the observations, the system or the settings. The flow view is the view's line (the flow's name,
-// its limits, its tools, the switch between the matrix and the flowchart, the legend of the one shown), the matrix or
-// the flowchart under it (graph/), and over its right the console's window (`Drawer`) with what the owner chose, the
-// same from either, coming and going as the console's does.
+// (works/), the flows, the observations, the system or the settings. The flow view is the list of the flows the engine
+// runs (FlowsList.tsx), which opens one flow: the view's line (the flow's name, its limits, its tools, the switch between
+// the matrix and the flowchart, the legend of the one shown), the matrix or the flowchart under it (graph/), and over its
+// right the console's window (`Drawer`) with what the owner chose, the same from either, coming and going as the
+// console's does.
 
 import { Fragment, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { type Definition, type Flow, type Given, type Installed, load } from './api';
-import { Chart, type Chosen, MATRIX_MARKS } from './Chart';
+import { type Definition, type Flow, type Given, type Listed, load, loadFlows } from './api';
+import { Chart, type Chosen, MATRIX_OWN } from './Chart';
 import { LazyConsolePage } from './console/lazy';
 import { type BarItems, Engine, useBarItems } from './Engine';
+import { FlowsList, InstalledVersion } from './FlowsList';
 import { ItemTitlesProvider } from './itemNumbers';
-import { aheadCount, installationWaits, repliesUnreadCount, waitingCount } from './works/waiting';
+import { aheadCount, installationWaits, areasNewCount, waitingCount } from './works/waiting';
 import { aheadCount as aheadWords, unreadCount, waitCount } from './works/words';
 import { LazyFlowChart } from './graph/lazy';
-import { FLOWCHART_MARKS, chartOf } from './graph/model';
-import { Legend, MARKS, type MarkKey } from './marks';
-import { matrix } from './matrix';
+import { FLOWCHART_OWN, chartOf } from './graph/model';
+import { Legend, type MarkKey } from './marks';
+import { FLOW_SHARED_MARKS, matrix } from './matrix';
 import { usesFixtures } from './mock-data';
 import { useNotifications } from './notify';
 import { ObservationsView } from './observations/ObservationsView';
 import { Bar, Drawer, Panel, Switch } from './parts';
 import { CHOICE_KEYS, read, useKept, write } from './kept';
-import { type Route, hashOf, periodOf, replaceHash, tabOf, useRoute } from './route';
+import { type Route, goBack, hashOf, periodOf, replaceHash, tabOf, useRoute } from './route';
 import { type Serves, opensOnFlow, useServes } from './serves';
 import { WIDTH_KEYS } from './sizes';
 import { BlockPanel, CellPanel, EveryAgentPanel, Faults, GroupPanel, LinePanel, TestPanel, ToolPanel } from './Side';
@@ -31,6 +33,7 @@ import { SystemView } from './system/SystemView';
 import { type Theme, useTheme } from './theme';
 import { WorkView } from './works/WorkView';
 import { WorksList } from './works/WorksList';
+import { limitsKeys } from './words';
 
 export function App() {
   const named = useRoute();
@@ -49,17 +52,21 @@ export function App() {
   );
 }
 
-type Loaded = { definition: Definition; given?: Given } | { failed: string };
+type Loaded = { definition: Definition; given?: Given };
 
 /// The view a route names. The flow, once shown, stays as the owner left it (what is chosen, the panel) while another
 /// tab is shown, and is not read again on coming back.
 export function Views({
   route,
   loadFlow = load,
+  loadList = loadFlows,
   serves = 'all',
 }: {
   route: Route;
-  loadFlow?: () => Promise<Loaded>;
+  /// The definition of the flow of this name, and what an agent is sent as each of its cells is entered.
+  loadFlow?: (name: string) => Promise<Loaded>;
+  /// The flows the engine runs.
+  loadList?: () => Promise<Listed>;
   /// What the server gives (serves.ts); nothing while it is being asked.
   serves?: Serves | null;
 }) {
@@ -75,6 +82,12 @@ export function Views({
   ) {
     setLastWork(route);
   }
+  // Of the flows, the last one opened is kept as the owner left it, as the last work is, while the list or another view
+  // is shown.
+  const [lastFlow, setLastFlow] = useState<string | null>('name' in route ? route.name : null);
+  if ('name' in route && route.view === 'flow' && lastFlow !== route.name) setLastFlow(route.name);
+  const onList = route.view === 'flow' && !('name' in route);
+  const onFlow = route.view === 'flow' && 'name' in route;
   const [period, setPeriod] = useState(periodOf(route));
   if (route.view === 'system' && periodOf(route) !== period) setPeriod(periodOf(route));
   const kept = (view: Route['view']) => serves === 'all' && seen.has(view);
@@ -129,8 +142,13 @@ export function Views({
         </div>
       )}
       {seen.has('flow') && (
-        <div className="view" hidden={route.view !== 'flow'}>
-          <FlowView active={route.view === 'flow'} loadFlow={loadFlow} />
+        <div className="view" hidden={!onList}>
+          <FlowsList loadFlows={loadList} />
+        </div>
+      )}
+      {lastFlow !== null && (
+        <div className="view" hidden={!onFlow}>
+          <OneFlow key={lastFlow} name={lastFlow} active={onFlow} loadFlow={loadFlow} />
         </div>
       )}
     </>
@@ -154,17 +172,48 @@ function FlowAlone({ route }: { route: Route }) {
   );
 }
 
-/// The flow view: the flow read from the interface, then drawn.
-function FlowView({ active, loadFlow }: { active: boolean; loadFlow: () => Promise<Loaded> }) {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  useEffect(() => {
-    loadFlow().then(setLoaded, (e: unknown) => setLoaded({ failed: e instanceof Error ? e.message : String(e) }));
-  }, [loadFlow]);
-  if (!loaded) return <p className="message muted">Reading the flow</p>;
-  if ('failed' in loaded) return <p className="message">The page could not read the flow: {loaded.failed}</p>;
+/// A way back to the list of the flows, where the owner came from.
+function Back() {
   return (
-    <FlowPage definition={loaded.definition} given={loaded.given} active={active} />
+    <a
+      className="link"
+      href="#/flow"
+      onClick={(e) => {
+        e.preventDefault();
+        goBack('#/flow');
+      }}
+    >
+      ← Back
+    </a>
   );
+}
+
+/// One flow of the list: its definition and what an agent is sent, read from the interface by its name, then drawn; or
+/// why they could not be read, with the way back.
+function OneFlow({ name, active, loadFlow }: {
+  name: string;
+  active: boolean;
+  loadFlow: (name: string) => Promise<Loaded>;
+}) {
+  const [loaded, setLoaded] = useState<Loaded | { failed: string } | null>(null);
+  useEffect(() => {
+    loadFlow(name).then(setLoaded, (e: unknown) => setLoaded({ failed: e instanceof Error ? e.message : String(e) }));
+  }, [name, loadFlow]);
+  if (!loaded) return <p className="message muted">Reading the flow</p>;
+  if ('failed' in loaded) {
+    return (
+      <>
+        <div className="view-line">
+          <span className="view-title">
+            <Back />
+            <span className="view-name mono">{name}</span>
+          </span>
+        </div>
+        <p className="message">The page could not read the flow: {loaded.failed}</p>
+      </>
+    );
+  }
+  return <FlowPage definition={loaded.definition} given={loaded.given} active={active} back />;
 }
 
 /// The views, as the bar's tabs: the console first, which the page is centred on.
@@ -196,7 +245,7 @@ export function Shell({ route, serves = 'all', children }: {
   // engine's pause of every work, which the engine says in the items it gives.
   const waiting = waitingCount(works) + installationWaits(bar.items).length;
   const ahead = aheadCount(works);
-  const unread = repliesUnreadCount(works);
+  const unread = areasNewCount(works);
   // Each tab leads back to where it was last, kept in this browser, as a work open in the works or an item selected in
   // the console; the tab shown leads to its own first view, as the list of works from a work.
   const here = tabOf(route);
@@ -257,42 +306,23 @@ function everyAgentWords(flow: Flow): string {
   return ` reads ${flow.everyAgent.reads.map((n) => n.name).join(', ')}`;
 }
 
-/// The version of the flow the engine runs, by the start of its digest, beside the flow's name; and, where the files in
-/// the directory shown differ from it, the mark that says so (decision `the-flow-view-says-which-flow-the-engine-runs`).
-function InstalledVersion({ installed }: { installed: Installed }) {
-  return (
-    <span className="view-installed">
-      <span
-        className="mono muted"
-        title={`The version of the flow's files that the engine started with: ${installed.version}`}
-      >
-        {installed.version.slice(0, 8)}
-      </span>
-      {installed.same === false && (
-        <span title="The flow's files in the directory shown differ from the ones the engine started with">
-          {MARKS.filesChanged.draw()} {MARKS.filesChanged.name}
-        </span>
-      )}
-    </span>
-  );
-}
-
 /// The limits of the flow as a whole, by their keys as `flow.toml` writes them.
 function limitsWords(flow: Flow): string {
-  const { runs, returns, calls } = flow.limits;
-  return `limits runs ${runs}, returns ${returns}, calls ${calls}`;
+  return `limits ${limitsKeys(flow.limits)}`;
 }
 
 /// How the flow view draws the flow: the matrix of its blocks against its cells, or the flowchart of how a work moves
 /// through its cells.
 export type ChartView = 'matrix' | 'flowchart';
 
-export function FlowPage({ definition, given, active = true }: {
+export function FlowPage({ definition, given, active = true, back = false }: {
   definition: Definition;
   /// What an agent is sent as each cell of the definition shown is entered; none where the page was not given it.
   given?: Given;
   /// Whether the flow is the view shown: a flow kept while another tab is shown takes no keys.
   active?: boolean;
+  /// Whether the flow was opened from the list of the flows, which the view's line then leads back to.
+  back?: boolean;
 }) {
   const [chosen, setChosen] = useState<Chosen>(null);
   // The flowchart, until the owner picks the matrix, kept in this browser; each, once shown, is kept as the owner left
@@ -362,7 +392,10 @@ export function FlowPage({ definition, given, active = true }: {
     return (
       <>
         <div className="view-line">
-          <span className="view-name">The flow does not compile</span>
+          <span className="view-title">
+            {back && <Back />}
+            <span className="view-name">The flow does not compile</span>
+          </span>
           {definition.installed && <InstalledVersion installed={definition.installed} />}
         </div>
         <main className="faults-view">
@@ -432,13 +465,17 @@ export function FlowPage({ definition, given, active = true }: {
           chart shown, alone. */}
       <div className="view-line view-lines">
         <div className="view-row">
-          <span className="view-name">{flow.name}</span>
+          <span className="view-title">
+            {back && <Back />}
+            <span className="view-name">{flow.name}</span>
+          </span>
           {definition.installed && <InstalledVersion installed={definition.installed} />}
           <span className="view-facts" title="flow.toml">
             {limitsWords(flow)}
-            {/* The flowchart has no rows for the tools or for what every agent's cell is given alike: its view's line
-                names them, as `flow.toml` writes them; the matrix draws them as bands of rows. */}
-            {chartView === 'flowchart' && flow.tools.length > 0 && (
+            {/* The same on both charts: the tools and what every agent's cell is given alike are named here as
+                `flow.toml` writes them, each opening its panel; the matrix also draws them as bands of rows
+                (principle say-a-thing-once). */}
+            {flow.tools.length > 0 && (
               <>
                 {' · tools '}
                 {flow.tools.map((t, i) => (
@@ -456,7 +493,7 @@ export function FlowPage({ definition, given, active = true }: {
                 ))}
               </>
             )}
-            {chartView === 'flowchart' && flow.everyAgent.reads.length > 0 && (
+            {flow.everyAgent.reads.length > 0 && (
               <>
                 {' · '}
                 <button
@@ -472,6 +509,23 @@ export function FlowPage({ definition, given, active = true }: {
             )}
           </span>
           <span className="view-end">
+            {/* Always drawn, in one place, so that the switch at the right end never moves as the chart changes. */}
+            <label
+              className={`view-toggle ${chartView === 'matrix' ? 'off' : ''}`}
+              title={
+                chartView === 'matrix'
+                  ? 'Arrows a write runs are drawn on the flowchart only'
+                  : 'Every arrow a write runs; else only those into and out of the cell chosen'
+              }
+            >
+              <input
+                type="checkbox"
+                checked={dataArrows}
+                disabled={chartView === 'matrix'}
+                onChange={(e) => setDataArrows(e.target.checked)}
+              />
+              Data arrows
+            </label>
             <Switch<ChartView>
               label="Matrix or flowchart"
               value={chartView}
@@ -481,22 +535,13 @@ export function FlowPage({ definition, given, active = true }: {
                 { value: 'flowchart', name: 'Flowchart' },
               ]}
             />
-            {chartView === 'flowchart' && (
-              <label
-                className="view-toggle"
-                title="Every arrow a write runs; else only those into and out of the cell chosen"
-              >
-                <input type="checkbox" checked={dataArrows} onChange={(e) => setDataArrows(e.target.checked)} />
-                Data arrows
-              </label>
-            )}
           </span>
         </div>
         <div className="view-row">
           {chartView === 'matrix' ? (
-            <Legend marks={[...MATRIX_MARKS, ...changed]} counts={{ wayBack: drawn.waysBack }} />
+            <Legend marks={[...FLOW_SHARED_MARKS, ...changed]} own={MATRIX_OWN} counts={{ wayBack: drawn.waysBack }} />
           ) : (
-            <Legend marks={[...FLOWCHART_MARKS, ...changed]} counts={{ wayBack: graphWaysBack }} />
+            <Legend marks={[...FLOW_SHARED_MARKS, ...changed]} own={FLOWCHART_OWN} counts={{ wayBack: graphWaysBack }} />
           )}
         </div>
       </div>

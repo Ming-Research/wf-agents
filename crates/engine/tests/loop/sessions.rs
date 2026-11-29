@@ -39,6 +39,7 @@ fn a_new_session_of_a_line_the_flow_has_no_cell_on_is_refused() {
 fn each_try_of_the_round_under_way_is_recorded_with_what_it_ran_on() {
     let (mut w, run, _) = W::requested();
     let on = |model: &str| engine::RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: model.to_string(),
         effort: None,

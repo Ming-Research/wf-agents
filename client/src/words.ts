@@ -1,8 +1,22 @@
 // How the page writes what the interface gives as data: conditions, named tests and limits by their keys and values as
 // the flow's files write them (principle definitions-shown-as-written), and faults in a sentence each.
 
-import type { Block, Cell, Condition, Fault, Flow, InputKind, Line, Test } from './api';
+import type { Block, Cell, Condition, Fault, Flow, InputKind, Limits, Line, Test } from './api';
 import { type EveryRow, kindOf, namesItself } from './matrix';
+
+/// The title of each group of rows of the chart, in the order the matrix draws them: the flow's lines, the conditions
+/// its cells name, the engine's tools, what `[every_agent]` names, and the data. A key of the files is written as the
+/// files write it.
+export const BAND_TITLES = {
+  lines: 'lines',
+  conditions: 'conditions',
+  tools: 'tools',
+  every: 'every_agent',
+  data: 'data',
+} as const;
+
+/// The kind of a group of rows of the chart.
+export type BandKind = keyof typeof BAND_TITLES;
 
 /// A name or a value as the files write it: a key of the interface in the files' own spelling.
 export function snake(name: string): string {
@@ -12,6 +26,28 @@ export function snake(name: string): string {
 /// A list as the files write it.
 export function listed(names: string[]): string {
   return `[${names.join(', ')}]`;
+}
+
+/// The limits of a flow as a whole by their keys as `flow.toml` writes them: `runs 5, returns 2, calls 40`.
+export function limitsKeys({ runs, returns, calls }: Limits): string {
+  return `runs ${runs}, returns ${returns}, calls ${calls}`;
+}
+
+/// The word of the list of the flows' tools column for a flow whose definition names no tools of its own, which is
+/// what the definition says and not what is unknown: a flow that does not compile has no such word, only an empty cell.
+export const NO_TOOLS = 'none';
+
+/// What the list of the flows' cells column says in place of the cells of a flow whose definition does not compile.
+export function faultsCounted(faults: number): string {
+  return `does not compile: ${faults} ${faults === 1 ? 'fault' : 'faults'}`;
+}
+
+/// What it says of a flow whose directory cannot be read.
+export const UNREADABLE = 'cannot be read';
+
+/// How many flows, in words.
+export function flowsCounted(n: number): string {
+  return `${n} ${n === 1 ? 'flow' : 'flows'}`;
 }
 
 /// A named test by its attributes, as its file writes them: a test of content has no `is`.

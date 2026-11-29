@@ -5,6 +5,7 @@
 //! owner's pause of everything, kept in the store, holds back what each work's own pause would until it is lifted.
 
 use decide::Holder;
+use driver::{Asked, NewItem};
 use store::Storage;
 
 use super::*;
@@ -240,14 +241,11 @@ fn the_time_a_work_waited_for_a_slot_is_what_its_time_went_to_as_a_wait_for_one(
     );
     let d = h.d();
     let kept = d.work(one).expect("the work is there");
-    let at_once = d.at_once();
-    let (cannot_run, down) = d.shared_waits(&at_once);
     let stretches = driver::time::stretches(
         &kept,
         d.everything_spans(),
         &d.stop_spans(),
-        &cannot_run,
-        &down,
+        &d.outside_spans(),
         Vec::new(),
         Time(h.clock),
     );
@@ -424,6 +422,35 @@ fn a_work_let_on_begins_on_what_people_wrote_for_it_as_it_was_added() {
     assert_eq!(rounds(&h.d().pending()), [(work, "draft".to_string(), 1)]);
 }
 
+// A pause that waited for an item is not lifted by the item's end, which also meets the dependency of the work on it:
+// the work begins nothing, whatever a person writes to it since, until the owner lets it on.
+#[test]
+fn a_work_whose_pause_waited_for_an_item_that_ended_begins_nothing_until_it_is_let_on() {
+    // The base's end sets its own work free, which is no round; what is counted is the rounds the driver has to give.
+    let begun = |h: &H| {
+        (h.d().pending().iter())
+            .filter(|todo| matches!(todo.effect, Effect::Round { .. }))
+            .count()
+    };
+    let mut h = H::with_slots(flows(), 2);
+    let (base, _) = h.add(new_item("base", &[], "short"));
+    let (_, after) = h.add(NewItem {
+        why: Some("Built in the session once the base is in.".to_string()),
+        waits_for: vec![base],
+        ..new_item("after", &[base], "short")
+    });
+    h.changes(vec![(base, Asked::Cancel)]).expect("the base is cancelled");
+    assert_eq!(begun(&h), 0);
+    h.on(after, wrote("request", Outsider::Person, None));
+    assert_eq!(begun(&h), 0);
+    assert!(
+        matches!(h.decision(after), Decision::Paused { .. }),
+        "{:?}",
+        h.decision(after)
+    );
+    assert_eq!(rounds(&h.let_on(after)), [(after, "draft".to_string(), 1)]);
+}
+
 #[test]
 fn the_pause_of_everything_holds_back_every_work_and_lifted_lets_on_all_but_those_paused_themselves() {
     let mut h = H::with_slots(flows(), 2);
@@ -552,14 +579,11 @@ fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_
     assert_eq!(h.round(one).1, "write");
     let d = h.d();
     let kept = d.work(one).expect("the work is there");
-    let at_once = d.at_once();
-    let (cannot_run, down) = d.shared_waits(&at_once);
     let stretches = driver::time::stretches(
         &kept,
         d.everything_spans(),
         &d.stop_spans(),
-        &cannot_run,
-        &down,
+        &d.outside_spans(),
         Vec::new(),
         Time(h.clock),
     );

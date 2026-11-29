@@ -498,17 +498,16 @@ impl Explorer<'_> {
             variant = Some(v);
         }
         let spec = &m.compiled.cells[i];
+        let rules = m.compiled.return_rules(i);
         let requires = Requires {
             outputs: &m.cells()[i].outputs,
             groups: &m.cells()[i].groups,
-            must_write: &spec.must_write,
+            rules: &rules,
             choices: &m.choices,
             returns: spec.returns,
             told: &told,
             answered_by: &m.answered_by[i],
             dialogues: &m.cells()[i].dialogues,
-            verdicts: &m.cells()[i].verdicts,
-            nothing_but: &m.nothing_but,
             questions: m.answered[i].as_ref(),
             words: m.spoken[i].as_ref(),
             stuck: None,
@@ -1319,6 +1318,10 @@ impl Explorer<'_> {
         let (stop, on_purpose) = match d {
             Decision::Ended(End::Merged) => ("the work merged".to_string(), matches!(rest, Rest::Ended)),
             Decision::Ended(End::Cancelled) => ("the work was cancelled".to_string(), matches!(rest, Rest::Ended)),
+            Decision::Ended(End::MergedOutside) => (
+                "the work's item was merged outside the engine".to_string(),
+                matches!(rest, Rest::Ended),
+            ),
             Decision::Stalled { at, on, by } => {
                 for key in on {
                     self.reach(waited_at_gate(at, key));

@@ -631,7 +631,7 @@ async fn a_work_that_ended_while_a_request_was_held_is_given_once() {
     assert!(held.is_finished(), "the work never merged, or its merge was not given");
     let answer = held.await.unwrap();
     assert_eq!(kinds(&answer), ["ended"], "{answer}");
-    assert_eq!(answer["lines"][0]["now"], json!({ "kind": "merged" }), "{answer}");
+    assert_eq!(answer["lines"][0]["now"]["kind"], "merged", "{answer}");
     let after = get_json(&router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
     assert_eq!(kinds(&after), Vec::<String>::new(), "{after}");
 }
@@ -669,4 +669,161 @@ async fn a_mark_that_cannot_be_read_or_is_later_than_the_engines_clock_is_refuse
     assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
     let (status, words) = refused(router, "/api/v1/attention?after=1").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
+}
+
+/// Says this in the item's talk, from this side, as having read up to this message: the answer.
+async fn says(router: &axum::Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
+    let body = json!({ "from": from, "after": after, "text": text });
+    post(router, &format!("/api/v1/items/{item}/talk"), &body).await
+}
+
+/// The answer's lines about a talk.
+fn talk_lines(answer: &Value) -> Vec<Value> {
+    (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| line["kind"] == json!("talk"))
+        .cloned()
+        .collect()
+}
+
+// What the owner said in an item's talk is given, with how many messages stand and since when the oldest, for as long as
+// the architect has not answered it as having read it, and is gone once it has: given whole again each time the time set
+// for it has passed, and not before. The item's work has not begun. Fails where what the owner said is not given, is
+// given once and forgotten, is given again before its time, or is given after it was answered.
+#[tokio::test(start_paused = true)]
+async fn what_the_owner_said_in_a_talk_is_given_until_the_architect_has_read_and_answered_it() {
+    let running = running();
+    let router = &running.router;
+    assert_eq!(
+        post(router, "/api/v1/items", &item("Greet the user", json!([])))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    pass(1000).await;
+    assert_eq!(says(router, 1, "owner", 0, "Why is it paused?").await.0, StatusCode::OK);
+    pass(500).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(
+        talk_lines(&answer),
+        [json!({
+            "kind": "talk",
+            "of": { "work": 1, "item": 1, "title": "Greet the user" },
+            "since": START + 1000,
+            "messages": 1,
+        })],
+        "{answer}"
+    );
+    let early = get_json(router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
+    assert_eq!(talk_lines(&early), Vec::<Value>::new(), "given again at once: {early}");
+    pass(times().again).await;
+    let due = get_json(router, &format!("/api/v1/attention?since={}", mark(&early))).await;
+    assert_eq!(due["whole"], json!(true), "{due}");
+    assert_eq!(
+        talk_lines(&due),
+        talk_lines(&answer),
+        "not given again when its time came: {due}"
+    );
+    assert_eq!(
+        says(router, 1, "architect", 1, "It waits for you.").await.0,
+        StatusCode::OK
+    );
+    let after = get_json(router, "/api/v1/attention").await;
+    assert_eq!(talk_lines(&after), Vec::<Value>::new(), "{after}");
+}
+
+// A request held open is answered as the owner says something in a talk, not when its time has passed, and again as the
+// owner says another while the first stands unanswered: the second is new, though the first has stood, and the line
+// says both, since the first. Fails where a message wakes no held request, or where a second message said while the
+// first stands is given only when what stands is given again.
+#[tokio::test(start_paused = true)]
+async fn a_request_held_open_is_answered_as_the_owner_says_something_in_a_talk_and_again_as_they_say_more() {
+    let running = running();
+    let router = running.router.clone();
+    assert_eq!(
+        post(&router, "/api/v1/items", &item("Greet the user", json!([])))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    pass(1000).await;
+    let marked = mark(&get_json(&router, "/api/v1/attention").await);
+    let asking = router.clone();
+    let held =
+        tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=600")).await });
+    pass(1000).await;
+    assert!(!held.is_finished(), "answered with nothing new");
+    assert_eq!(says(&router, 1, "owner", 0, "First.").await.0, StatusCode::OK);
+    pass(100).await;
+    assert!(held.is_finished(), "a message said in a talk woke no held request");
+    let first = held.await.unwrap();
+    assert_eq!(kinds(&first), ["talk"], "{first}");
+    assert_eq!(
+        (&first["lines"][0]["messages"], &first["lines"][0]["since"]),
+        (&json!(1), &json!(START + 2000))
+    );
+    let asking = router.clone();
+    let marked = mark(&first);
+    let held =
+        tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=600")).await });
+    pass(500).await;
+    assert!(!held.is_finished(), "the first message was given again");
+    assert_eq!(says(&router, 1, "owner", 0, "Second.").await.0, StatusCode::OK);
+    pass(100).await;
+    assert!(
+        held.is_finished(),
+        "a second message said while the first stands was not given"
+    );
+    let second = held.await.unwrap();
+    assert_eq!(kinds(&second), ["talk"], "{second}");
+    assert_eq!(
+        (&second["lines"][0]["messages"], &second["lines"][0]["since"]),
+        (&json!(2), &json!(START + 2000))
+    );
+}
+
+// What the owner said in a talk stands as what a work waits on the owner for stands: after the lines of faults and before
+// those of a turn, among the lines of the same rank by since when. An item's talk begun before its work waited and
+// another's begun after stand either side of it. Fails where a talk's line stands before every line of a person's wait or
+// after every one.
+#[tokio::test(start_paused = true)]
+async fn what_the_owner_said_in_a_talk_stands_in_the_rank_of_what_a_work_waits_on_the_owner_for() {
+    let running = running();
+    let router = &running.router;
+    assert_eq!(
+        post(router, "/api/v1/items", &item("Greet the user", json!([])))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    pass(100).await;
+    assert_eq!(says(router, 1, "owner", 0, "Early.").await.0, StatusCode::OK);
+    pass(900).await;
+    let resumed = post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
+    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    pass(5000).await;
+    assert_eq!(
+        post(router, "/api/v1/items", &item("Another", json!([]))).await.0,
+        StatusCode::OK
+    );
+    pass(100).await;
+    assert_eq!(says(router, 2, "owner", 0, "Late.").await.0, StatusCode::OK);
+    let answer = get_json(router, "/api/v1/attention").await;
+    let standing: Vec<(String, u64)> = (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| ["talk", "forAPerson"].contains(&line["kind"].as_str().unwrap()))
+        .map(|line| {
+            (
+                line["kind"].as_str().unwrap().to_string(),
+                line["of"]["item"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        standing,
+        [
+            ("talk".to_string(), 1),
+            ("forAPerson".to_string(), 1),
+            ("talk".to_string(), 2)
+        ],
+        "{answer}"
+    );
 }

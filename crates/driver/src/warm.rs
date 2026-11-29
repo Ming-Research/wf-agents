@@ -1,7 +1,8 @@
 //! Keeping the sessions warm. The agents' program keeps a session's prompt in its cache a while after
-//! its last call (an hour for `claude`); a round after that writes the whole session to the cache again. A write kept
-//! an hour costs twenty reads or more, eighty on some models, so a session read once by a minimal message a little
-//! before the cache lets it go costs a small part of what its next round would pay otherwise.
+//! its last call, as long as the program says; a round after that writes the whole session to the cache again. A write
+//! costs many reads, so a session read once by a minimal message a little before the cache lets it go costs a small
+//! part of what its next round would pay otherwise. A session another program made is not kept warm: the line begins a
+//! new session at its next round, which holds nothing of it ([`crate::sessions::due`]).
 //!
 //! So in a work that has not ended, the session of each of its lines that can come back is sent a keep-warm ping
 //! `after_ms` after its own last call, and again as long as it goes on without a call, up to as many pings as cost,
@@ -222,8 +223,9 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
     let (last_round, run, k) = last_round?;
     // As many pings as the session's model makes worth it, as the work's own reports tell its prices.
     let model = (work.ran.iter().rev()).find(|t| t.run == run && t.round == k)?;
-    let most = (crate::prices::learned(flow, work, &model.on.model))
-        .map_or(warm.unmeasured_pings, |prices| prices.pings_worth());
+    let id = (policy.model_of)(&model.on.program, &model.on.model);
+    let most = (crate::prices::learned(flow, work, &id, &*policy.model_of, &warm.shape))
+        .map_or(warm.unmeasured_pings, |prices| prices.pings_worth(&warm.shape));
     let pings: Vec<&work::Pinged> = (work.pinged.iter())
         .filter(|p| p.line == line && p.session == session && p.at > last_round)
         .collect();

@@ -25,11 +25,11 @@ The System view's Waited part, after Produced, counts the works' stops by cause,
 - rejected: an agent proposed giving these figures only in the System data and by `wf-agents system`, and drawing them later with the monitoring of what is past its line; the owner rejected it, because the owner would still not see the numbers on the page.
 
 ### decision the-rounds-sent-back-are-listed-by-item
-The Gone wrong part's tile Rounds sent back unfolds them by item, the most sent back first: how many, each reason by its key with how many, the cells, the cost and the latest.
+The Gone wrong part's tile Rounds sent back unfolds them by item, the most sent back first: how many, each reason by its key and block with how many, the cells, the cost and the latest.
 - replaced: A list of the rounds sent back one by one, the latest first, with no reason, was on main; the owner changed it, because why and where the returns were sent back could not be seen at a glance.
 
 ### decision the-page-changes-what-is-tuned-while-the-engine-runs
-The Settings view changes the language, each level's model, the highest level of an item and of a round, the context past which a line starts a new session, and the slots; the rest only in the file.
+The Settings view changes the language, the program in use, each program's models and compaction context, the highest level of an item and of a round, and the slots; the rest only in the file.
 - replaced: Four settings from the installation's file, shown but not changeable on the page, was on main; the owner changed it, because the page showed too little, and what is tuned while works go on should be changed there.
 - replaced: The levels' models set only in the installation's file was on main; the owner changed it, because he wanted the levels' models, and what goes with them, in the page's settings.
 

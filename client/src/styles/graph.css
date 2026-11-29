@@ -381,6 +381,12 @@ button.graph-node:hover {
   cursor: pointer;
 }
 
+/* Where it cannot be used (on the matrix): drawn as usual, in its place, with no pointer to press. */
+.view-toggle.off,
+.view-toggle.off input {
+  cursor: default;
+}
+
 /* The flowchart's place in the flow view, beside the panel. */
 .graph-place {
   position: relative;

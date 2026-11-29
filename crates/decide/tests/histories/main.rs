@@ -76,7 +76,7 @@ use std::io::Write as _;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 
-use decide::run::{self, Failure, Log, Requires, Return, Step, Unmet};
+use decide::run::{self, Failure, Log, Requires, Return, ReturnRules, Step, Unmet};
 use decide::{
     BlockId, CallId, Called, Cell, CellId, Condition, Decision, End, Finished, PutIn, Questioned, Returned, Room,
     Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write,
@@ -370,8 +370,10 @@ struct History {
     paused: bool,
     /// The latest decision that was neither `Busy` nor an end.
     last_move: Option<Decision>,
-    /// Whether a person cancelled the work.
+    /// Whether a person stopped the work from outside: cancelled it, or ended its item as merged outside the engine.
     cancelled: bool,
+    /// Whether that was ending its item as merged outside the engine, and not a cancel.
+    merged_outside: bool,
     /// What the properties found.
     verdict: Verdict,
     /// Each decision the driver took, with what it was taken on.
@@ -535,6 +537,7 @@ impl History {
             paused: false,
             last_move: None,
             cancelled: false,
+            merged_outside: false,
             verdict: Verdict::default(),
             moments: Vec::new(),
             looked_at: (0, 0),
@@ -586,11 +589,28 @@ impl History {
             }
             Decision::Ended(End::Cancelled) => {
                 assert!(self.cancelled, "the work ended cancelled though no one cancelled it");
+                assert!(
+                    !self.merged_outside,
+                    "the work ended cancelled though its item was merged outside"
+                );
                 self.w.person_writes(BRIEF);
                 assert_eq!(
                     self.decide(),
                     Decision::Ended(End::Cancelled),
                     "a cancelled work went on"
+                );
+                false
+            }
+            Decision::Ended(End::MergedOutside) => {
+                assert!(
+                    self.merged_outside,
+                    "the work ended merged outside though no one ended it so"
+                );
+                self.w.person_writes(BRIEF);
+                assert_eq!(
+                    self.decide(),
+                    Decision::Ended(End::MergedOutside),
+                    "a work whose item was merged outside the engine went on"
                 );
                 false
             }
@@ -923,20 +943,22 @@ impl History {
             .map(|b| (b.into(), vec!["yes".to_string(), "no".to_string()]))
             .collect();
         let told = decide::told(&flow, &self.w.records, run).expect("the run started");
+        // No value of these flows' choices stands with nothing but some blocks, and their cells must write nothing
+        // every time, which an answer to the owner's words could let them off.
+        let rules = ReturnRules {
+            verdicts: cell.verdicts.clone(),
+            ..ReturnRules::default()
+        };
         let requires = Requires {
             outputs: &cell.outputs,
             groups: &cell.groups,
-            must_write: &[],
+            rules: &rules,
             choices: &choices,
             returns: RETURNS,
             told: &told,
             // No act of the engine's is in these flows.
             answered_by: &BTreeMap::new(),
             dialogues: &cell.dialogues,
-            verdicts: &cell.verdicts,
-            // No value of these flows' choices stands with nothing but some blocks, and their cells must write nothing
-            // every time, which an answer to the owner's words could let them off.
-            nothing_but: &BTreeMap::new(),
             questions: None,
             words: None,
             stuck: None,
@@ -1385,10 +1407,16 @@ impl History {
         }
         let prose = self.prose_block(at);
         match self.rng.below(100) {
-            0 => {
+            0 if self.rng.below(2) == 0 => {
                 self.note("a person cancels the work".into());
                 self.cancelled = true;
                 self.w.cancel();
+            }
+            0 => {
+                self.note("a person ends the work's item as merged outside the engine".into());
+                self.cancelled = true;
+                self.merged_outside = true;
+                self.w.merge_outside(1);
             }
             1..=10 => {
                 self.note(format!("a person writes {BRIEF}"));

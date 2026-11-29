@@ -399,8 +399,8 @@ struct Served {
     /// Each round that did not come back: under way, failed, or dropped as its run was abandoned. In the order of their
     /// runs' starts, and in each run in the order of their numbers.
     open: Vec<Taken>,
-    /// When each round began, whether or not it came back: what tells when a wait in which the agents' command line
-    /// could not run was over ([`shared_spans`]).
+    /// When each round began, whether or not it came back: what tells when a stretch in which a cause every work shares
+    /// held back was over ([`outside_spans`]).
     began: Vec<Time>,
 }
 
@@ -602,60 +602,74 @@ pub fn limits<'a>(
     (limits.into_iter()).map(|(name, (limit, _))| (name, limit)).collect()
 }
 
-/// A stretch in which the agents' command line could not run: from when a round of an agent failed so, to when the next
-/// round of an agent, of any work, began; none while none has.
+/// A stretch in which a cause every work shares held every round a service serves, whichever it was: a usage limit, a
+/// command line that could not run, no network, or a service that did not serve. From when a round of the service
+/// failed so, to when the next round of it, of any work, began; none while none has.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CannotRun {
+pub struct OutsideSpan {
+    pub service: Service,
     pub from: Time,
     pub until: Option<Time>,
-    /// Why the latest round that failed so in the stretch said.
-    pub why: String,
+    /// Each round that failed so in the stretch: when it ended, the kind of its failure and what it said, in the order of
+    /// their times. A failure that ends before the stretch does joins it.
+    pub failures: Vec<(Time, Failure, String)>,
 }
 
-/// A stretch in which a cause every work shares held every round of an agent, whichever it was: a usage limit, a command
-/// line that could not run, no network, or a service that did not serve. From when a round of an agent failed so, to
-/// when the next round of an agent, of any work, began; none while none has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Down {
-    pub from: Time,
-    pub until: Option<Time>,
+impl OutsideSpan {
+    /// Whether the stretch holds this time.
+    pub fn holds(&self, at: Time) -> bool {
+        self.from <= at && self.until.is_none_or(|until| at < until)
+    }
+
+    /// What held the rounds at this time: the kind of the latest failure that ended by it, and what it said. None where
+    /// the stretch does not hold the time.
+    pub fn cause_at(&self, at: Time) -> Option<(Failure, &str)> {
+        if !self.holds(at) {
+            return None;
+        }
+        (self.failures.iter())
+            .rev()
+            .find(|(time, _, _)| *time <= at)
+            .map(|(_, failure, why)| (*failure, why.as_str()))
+    }
 }
 
-/// Each wait in which the agents' command line could not run that is over, and each stretch, that is over, in which a
-/// cause every work shares held every round of an agent, from the rounds of these works ([`Rounds`]).
+/// Each stretch in which a cause every work shares held the rounds of a service, of the agents' and of the acts', from
+/// the rounds of these works ([`Rounds`]), those that are over and the one of each service that stands now.
 ///
-/// A wait in which the command line could not run stands from the end of a round of an agent that failed so, a round
-/// another work had under way when the first one failed and that failed so too joining it, until the first round of an
-/// agent, of any work, that began after the latest of them. A stretch of a cause every work shares is read the same way
-/// of the failures of every kind of cause (a usage limit, a command line that could not run, no network, a service that
-/// did not serve), so that a wait a work has, for none of its own reasons, is told from one for the slots, where the
-/// agents' rounds could not begin whatever the slots were. The wait and the stretch that stand now, which no round has
-/// begun after, are the driver's ([`crate::Driver::outage`], [`crate::Driver::shared_waits`]): what the records of
-/// rounds say of them is the same, and each is drawn from the time its first round failed so, whichever kind of cause
-/// the failures before it had. What the failed rounds recorded is kept whole, so that a wait is read the same whenever it
-/// is asked (principle `state-from-records`).
-pub fn shared_spans<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> (Vec<CannotRun>, Vec<Down>) {
-    let failed = Failed::of(works);
-    (failed.waits(|failure| failure == Failure::CannotRun), failed.downs())
+/// A stretch stands from the end of a round of the service that failed for such a cause, a round another work had under
+/// way when the first one failed and that failed so too joining it, until the first round of the service, of any work,
+/// that began after the latest of them. It reads only the records of rounds, which are kept whole and only added to
+/// (principle `state-from-records`): what the engine's memory holds of the wait that stands now, the checks it took and
+/// the rounds the service answered under way, is what decides which rounds begin ([`outage`]), and a restart loses it,
+/// so it is no part of what a bar says a work waited for.
+pub fn outside_spans<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> Vec<OutsideSpan> {
+    let mut spans = Vec::new();
+    for service in [Service::Agents, Service::Host] {
+        spans.extend(Failed::of(works.clone(), service).spans(service));
+    }
+    spans
 }
 
-/// The rounds of agents that began, and those that failed, of these works, each in order of its time: what the waits in
-/// which the agents' rounds were held are read from.
+/// The rounds of a service that began, and those that failed, of these works, each in order of its time: what the stretches
+/// in which the service's rounds were held are read from.
 struct Failed<'a> {
     begins: Vec<Time>,
     failed: Vec<(Time, &'a String, Failure)>,
 }
 
 impl<'a> Failed<'a> {
-    fn of(works: impl Iterator<Item = &'a Rounds> + Clone) -> Failed<'a> {
-        let served = works.map(|rounds| &rounds.agents);
+    fn of(works: impl Iterator<Item = &'a Rounds> + Clone, service: Service) -> Failed<'a> {
+        let served = works.map(move |rounds| rounds.served(service));
         let mut begins: Vec<Time> = (served.clone())
             .flat_map(|served| served.began.iter().copied())
             .collect();
         begins.sort();
         let mut failed: Vec<(Time, &String, Failure)> = (served.flat_map(|served| served.open.iter()))
             .filter_map(|r| match &r.ended {
-                Some((time, _, Some(Back::Failed { why, failure, .. }))) => Some((*time, why, *failure)),
+                Some((time, _, Some(Back::Failed { why, failure, .. }))) if failure.shared() => {
+                    Some((*time, why, *failure))
+                }
                 _ => None,
             })
             .collect();
@@ -663,38 +677,28 @@ impl<'a> Failed<'a> {
         Failed { begins, failed }
     }
 
-    /// Each wait that is over in which the agents' rounds were held by a failure of a kind `held_by` says.
-    fn waits(&self, held_by: impl Fn(Failure) -> bool) -> Vec<CannotRun> {
-        let mut waits: Vec<CannotRun> = Vec::new();
-        for (time, why, _) in self.failed.iter().filter(|(_, _, failure)| held_by(*failure)) {
+    /// Each stretch the failed rounds held the service's rounds, the one that stands now included.
+    fn spans(&self, service: Service) -> Vec<OutsideSpan> {
+        let mut spans: Vec<OutsideSpan> = Vec::new();
+        for (time, why, failure) in &self.failed {
             let until = self.begins.iter().find(|began| **began > *time).copied();
-            match waits.last_mut() {
+            match spans.last_mut() {
                 Some(last) if last.until.is_none_or(|over| *time <= over) => {
                     last.until = match (last.until, until) {
                         (Some(over), Some(until)) => Some(over.max(until)),
                         _ => None,
                     };
-                    last.why.clone_from(why);
+                    last.failures.push((*time, *failure, (*why).clone()));
                 }
-                _ => waits.push(CannotRun {
+                _ => spans.push(OutsideSpan {
+                    service,
                     from: *time,
                     until,
-                    why: (*why).clone(),
+                    failures: vec![(*time, *failure, (*why).clone())],
                 }),
             }
         }
-        waits.retain(|wait| wait.until.is_some());
-        waits
-    }
-
-    /// Each wait that is over in which a cause every work shares held the agents' rounds.
-    fn downs(&self) -> Vec<Down> {
-        (self.waits(Failure::shared).into_iter())
-            .map(|wait| Down {
-                from: wait.from,
-                until: wait.until,
-            })
-            .collect()
+        spans
     }
 }
 
@@ -1156,6 +1160,7 @@ mod tests {
                     round,
                     attempt: attempt + 1,
                     on: work::RanOn {
+                        program: "claude".to_string(),
                         level: "1".to_string(),
                         model: "model".to_string(),
                         effort: None,
@@ -1411,44 +1416,47 @@ mod tests {
         (limits.into_iter()).map(|(name, (limit, _))| (name, limit)).collect()
     }
 
-    /// The waits that are over in which a failure of a kind `held_by` says held the rounds of agents, as they are
-    /// defined on the records alone.
-    fn plain_waits(works: &[(WorkNumber, Option<Outline>, Work)], held_by: fn(Failure) -> bool) -> Vec<CannotRun> {
-        let rounds = plain(Service::Agents, works);
+    /// The stretches in which a cause every work shares held the rounds of a service, those that stand included, as they
+    /// are defined on the records alone: the rounds of the service of every work, those that failed so each holding the
+    /// service's rounds until the first round of it that began after, and the stretches that touch joined.
+    fn plain_spans(works: &[(WorkNumber, Option<Outline>, Work)], service: Service) -> Vec<OutsideSpan> {
+        let rounds = plain(service, works);
         let mut begins: Vec<Time> = rounds.iter().map(|r| r.began).collect();
         begins.sort();
-        let mut failed: Vec<(Time, &String)> = (rounds.iter())
+        let mut failed: Vec<(Time, &String, Failure)> = (rounds.iter())
             .filter_map(|r| match &r.ended {
-                Some((time, _, Some(Back::Failed { why, failure, .. }))) if held_by(*failure) => Some((*time, why)),
+                Some((time, _, Some(Back::Failed { why, failure, .. }))) if failure.shared() => {
+                    Some((*time, why, *failure))
+                }
                 _ => None,
             })
             .collect();
-        failed.sort_by_key(|(time, _)| *time);
-        let mut waits: Vec<CannotRun> = Vec::new();
-        for (time, why) in failed {
+        failed.sort_by_key(|(time, _, _)| *time);
+        let mut spans: Vec<OutsideSpan> = Vec::new();
+        for (time, why, failure) in failed {
             let until = begins.iter().find(|began| **began > time).copied();
-            match waits.last_mut() {
+            match spans.last_mut() {
                 Some(last) if last.until.is_none_or(|over| time <= over) => {
                     last.until = match (last.until, until) {
                         (Some(over), Some(until)) => Some(over.max(until)),
                         _ => None,
                     };
-                    last.why.clone_from(why);
+                    last.failures.push((time, failure, why.clone()));
                 }
-                _ => waits.push(CannotRun {
+                _ => spans.push(OutsideSpan {
+                    service,
                     from: time,
                     until,
-                    why: why.clone(),
+                    failures: vec![(time, failure, why.clone())],
                 }),
             }
         }
-        waits.retain(|wait| wait.until.is_some());
-        waits
+        spans
     }
 
     // Milliseconds in all, nothing run: in each of 400 drawn histories of a few works, with acts and agents' rounds that
     // their service answered while under way, the wait of each service under each account in use, the usage limits that
-    // stand and the waits in which the command line could not run, worked out from what each work keeps of its rounds,
+    // stand and the stretches in which a cause every work shares held a service's rounds, worked out from what each work keeps of its rounds,
     // are those the works' records define.
     #[test]
     fn the_waits_worked_out_from_what_each_work_keeps_are_those_its_records_define() {
@@ -1473,18 +1481,9 @@ mod tests {
                 plain_limits(&works, &answered),
                 "seed {seed}"
             );
-            let (cannot_run, down) = shared_spans(kept.iter());
-            assert_eq!(
-                cannot_run,
-                plain_waits(&works, |failure| failure == Failure::CannotRun),
-                "seed {seed}"
-            );
-            // Every cause every work shares holds the rounds of agents, whichever it was.
-            let down: Vec<(Time, Option<Time>)> = (down.into_iter()).map(|wait| (wait.from, wait.until)).collect();
-            let plain: Vec<(Time, Option<Time>)> = (plain_waits(&works, Failure::shared).into_iter())
-                .map(|wait| (wait.from, wait.until))
-                .collect();
-            assert_eq!(down, plain, "seed {seed}");
+            let mut expected = plain_spans(&works, Service::Agents);
+            expected.extend(plain_spans(&works, Service::Host));
+            assert_eq!(outside_spans(kept.iter()), expected, "seed {seed}");
         }
     }
 

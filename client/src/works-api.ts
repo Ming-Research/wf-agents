@@ -10,6 +10,9 @@
 // - `POST /api/v1/items`: adds an item with its work (`NewItem`), and gives their numbers (`Added`).
 // - `POST /api/v1/items/changes`: changes items, several at once for one reason, all or none (`ItemChanges`), and says
 //   whether each changed its item (`ItemsChanged`).
+// - `GET  /api/v1/items/{item}/talk`: the item's talk between the owner and the architect, whole (`TalkPage`).
+// - `POST /api/v1/items/{item}/talk`: says something in the item's talk (`NewTalkMessage`), and gives the number it was
+//   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/levels`: the levels an item may be given, with what each is for (`Levels`).
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
 // - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
@@ -185,8 +188,11 @@ export type Now =
   /// The engine could not work out what the work does now, and says why in the words of what it could not read; it goes
   /// on with the work, and the rest of the summary is as worked out.
   | { kind: 'broken'; words: string }
-  | { kind: 'merged' }
-  | { kind: 'cancelled' }
+  /// It has ended: its last cell, the merge, finished, at this time; none where its records hold no finish, as of a work
+  /// that ended before the engine kept its versions and kept no run.
+  | { kind: 'merged'; time: number | null }
+  /// It has ended: its item was cancelled, at this time; none where its records hold no cancel.
+  | { kind: 'cancelled'; time: number | null }
   /// A round of this run of this cell is under way, since this time; where it is an engine cell's act that runs as a
   /// CI run, the run's link, and the runner its run, or the jobs of it, wait for where they wait for one. Both are absent
   /// from an engine that does not give them yet.
@@ -281,6 +287,15 @@ export interface Spent {
 /// Whether an item is new to the owner, or has changed since they read it.
 export type Fresh = 'none' | 'new' | 'changed';
 
+/// One area of what is new to the owner in an item.
+export type Region =
+  /// A section of the item's card, by its block, that has a new version.
+  | { kind: 'section'; block: string }
+  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
+  | { kind: 'reply'; block: string; at: number }
+  /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
+  | { kind: 'talk'; n: number };
+
 /// A work in brief.
 export interface Summary {
   number: number;
@@ -308,11 +323,14 @@ export interface Summary {
   last: number | null;
   /// When its first round began; none before it has one. Absent from an engine that does not give it yet.
   from?: number | null;
-  /// Where its time went, from its first round's begin to the end of its last round or tool's call, cut into equal
-  /// cells, one character each: `m` an agent's rounds, `t` an engine cell's rounds or the tools' calls; where neither
-  /// ran, what the work waited for: `o` the owner, as the engine's one definition of what waits on the owner says, `p` a
-  /// pause, its own or the owner's pause of everything, `w` the items its item depends on, `.` anything else. Empty with no round; absent from an engine that does
-  /// not give it yet.
+  /// Where its time went, from the owner's first letting it on, or its first round's begin where that was first, to the
+  /// end of its last round or tool's call, cut into equal cells, one character each: `m` an agent's rounds, `t` an
+  /// engine cell's rounds or the tools' calls; where neither ran, what the work waited for: `o` the owner, as the
+  /// engine's one definition of what waits on the owner says, `p` a pause, its own or the owner's pause of everything,
+  /// `w` the items its item depends on, `q` its project's turn to check and merge, `s` a slot, `l` the account's usage
+  /// limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit on its requests, `f` a fault of
+  /// GitHub's, `r` no machine to run the project's CI, `.` anything else. Empty with no round; absent from an engine
+  /// that does not give it yet.
   bar?: string;
   /// How many of its rounds were given back what the round before handed in; absent from an engine that does not give
   /// it yet.
@@ -325,12 +343,18 @@ export interface Summary {
   /// them ahead, as one the merge will wait for: those the item window draws as not holding the work. One that holds it
   /// counts in `waits` alone. Absent from an engine that does not give it yet.
   ahead?: number;
-  /// Whether the item is new to the owner, or has changed since they read it, as the engine's one definition of what the
-  /// owner has not read says. Absent from an engine that does not give it yet, as none.
-  fresh?: Fresh;
-  /// How many of the cells' replies the owner has not read, as the same definition says. Absent from an engine that does
-  /// not give it yet, as none.
-  repliesUnread?: number;
+  /// Whether the owner follows the item. Only a followed item has news. Absent from an engine that does not give it yet,
+  /// as not followed.
+  followed?: boolean;
+  /// What is new to the owner in the item, by area, as the engine's one definition of it says: each section of its card
+  /// with a new version, each new reply of a cell and each new message of the architect in the item's talk. Empty where
+  /// the item is not followed.
+  /// Absent from an engine that does not give it yet, as none.
+  news?: Region[];
+  /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
+  /// it (`{ kind: 'clear', upto: seen }`), and what is written after they looked stays new. Absent from an engine that
+  /// does not give it yet.
+  seen?: number;
   /// The level its rounds run at, by the engine's rule that gives a round its level: its item's, or the default where
   /// its item has none; none where the rule refuses it, the item's level being none an item may be at. Absent from
   /// made-up data, as none.
@@ -740,18 +764,22 @@ export type Step =
   | { kind: 'resumed'; at: number; time: number }
   /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
   | { kind: 'cancelled'; at: number; time: number; why: string | null }
+  /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
+  /// gave one. The pull request is shown once, as the work's own (`Summary.pull`).
+  | { kind: 'mergedOutside'; at: number; time: number; why: string | null }
   /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
   | { kind: 'reopened'; at: number; time: number; why: string }
   /// A new session of the line began, or begins with the line's next round.
   | { kind: 'session'; at: number; time: number; line: string; why: SessionWhy };
 
-/// Why a line began a new session: its context was past the limit the engine held it to; its rounds run on another
-/// model or under another account than its session's ran on; the system prompt or the form of return a new session
+/// Why a line began a new session: its context was past the limit the engine held it to; its rounds run with another
+/// agents' program, on another model or under another account than its session's ran on; the system prompt or the form of return a new session
 /// would begin with is not what its session began with, the tokens of context of the session left with it where one was
 /// told; the owner asked; the service's safety check flagged the line's last round; the run guard stopped it; the
 /// agents' program had lost the one before; the agents' program compacted it during a round.
 export type SessionWhy =
   | { kind: 'limit'; context: number; limit: number }
+  | { kind: 'program'; was: string }
   | { kind: 'model'; was: string }
   | { kind: 'changed'; context: number | null }
   | { kind: 'account' }
@@ -1032,9 +1060,12 @@ export type Act =
   | { kind: 'result'; call: number; result: string }
   /// Answers a version of a question, by its number, taking an option counted from one, and nothing else.
   | { kind: 'answer'; question: string; version: number; option: number }
-  /// Says the owner read these versions of the work's blocks, each by its block and its number among the block's
-  /// versions.
-  | { kind: 'read'; versions: { block: string; version: number }[] }
+  /// Follows the work's item: what is written to it from now on is new to the owner.
+  | { kind: 'follow'; why?: string | null }
+  /// Stops following the work's item: nothing is new in it any more.
+  | { kind: 'unfollow'; why?: string | null }
+  /// Clears what is new in the work's item: all that was written up to this place is read.
+  | { kind: 'clear'; upto: number }
   /// Has the line begin a new session at its next round.
   /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's page
   /// shows (`speaking`).
@@ -1043,6 +1074,43 @@ export type Act =
 /// What the act that says the owner's words answers with: the cell the engine gave them to.
 export interface Said {
   reached: string;
+}
+
+/// Who says something in an item's talk between the owner and the architect.
+export type TalkSide = 'owner' | 'architect';
+
+/// An item's talk between the owner and the architect, whole: its messages in the order they were said, none where
+/// nothing was said in it yet. No agent is given it.
+export interface TalkPage {
+  item: number;
+  title: string;
+  project: string | null;
+  messages: TalkMessage[];
+}
+
+/// A message of an item's talk: its number there, the first being 1; when it was said; who said it; how far into the
+/// talk they had read, the other side's messages up to this number being what it answers; its words; and whether the
+/// other side has answered it.
+export interface TalkMessage {
+  n: number;
+  at: number;
+  from: TalkSide;
+  after: number;
+  text: string;
+  answered: boolean;
+}
+
+/// What is said in an item's talk: by whom, as having read the talk up to the message of this number, none being 0,
+/// and what.
+export interface NewTalkMessage {
+  from: TalkSide;
+  after: number;
+  text: string;
+}
+
+/// The number a message was given in its item's talk.
+export interface TalkAdded {
+  n: number;
 }
 
 export interface NewItem {
@@ -1201,6 +1269,8 @@ export const loadCall = (work: number, call: number) => read<CallPage>(`/api/v1/
 export const loadLevels = () => read<Levels>('/api/v1/levels');
 export const loadProjects = () => read<Projects>('/api/v1/projects');
 export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
+export const loadTalk = (item: number) => read<TalkPage>(`/api/v1/items/${item}/talk`);
+export const sayInTalk = (item: number, said: NewTalkMessage) => send<TalkAdded>(`/api/v1/items/${item}/talk`, said);
 export const addItem = (item: NewItem) => send<Added>('/api/v1/items', item);
 export const changeItems = (changes: ItemChanges) => send<ItemsChanged>('/api/v1/items/changes', changes);
 export const loadEngine = () => read<Engine>('/api/v1/engine');

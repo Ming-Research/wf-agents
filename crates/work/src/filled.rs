@@ -131,6 +131,7 @@ mod tests {
             round: 1,
             attempt: 1,
             on: RanOn {
+                program: "claude".to_string(),
                 level: "2".into(),
                 model: "a model".into(),
                 effort: None,

@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Definition } from './api';
+import type { Definition, Given, Listed, SentPart } from './api';
 import { Views } from './App';
 import type { Route } from './route';
 import type { Serves } from './serves';
@@ -19,6 +19,7 @@ import {
   fixtureTold,
   fixtureDoing,
   fixtureSystem,
+  fixtureTalk,
   fixtureVersion,
   fixtureWork,
 } from './works/fixtures';
@@ -51,6 +52,8 @@ const source: Source = {
   },
   loadSystem: async (n, line, session) => fixtureSystem(n, line, session),
   loadCall: async (n, call) => fixtureCall(n, call),
+  loadTalk: async (item) => fixtureTalk(item),
+  sayInTalk: () => Promise.reject(new Error('not said here')),
   act: async () => null,
   changes: () => () => undefined,
 };
@@ -61,13 +64,44 @@ async function settle() {
   });
 }
 
-/// Draws the views and gives the way to go to another route, and how often the flow was read.
+/// The flows the engine of these tests runs.
+const LISTED: Listed = {
+  flows: [
+    { name: 'small', state: 'compiled', cells: ['plan'], lines: ['engineer'], tools: [], limits: small().limits },
+  ],
+};
+
+/// What the agent of the plan cell is sent as the flow of this name enters it: a task of its own for each flow.
+function givenOf(name: string): Given {
+  const task: SentPart = {
+    what: 'task',
+    carried: 'message',
+    name: 'task',
+    source: 'cells/plan.toml',
+    only: null,
+    block: null,
+    kind: null,
+    pieces: [{ piece: 'text', text: `Task of the flow ${name}.` }],
+    held: [],
+    heldNew: [],
+    whole: [],
+    items: [],
+    after: [],
+  };
+  return { state: 'compiled', cells: { plan: [task] }, acts: {}, toolFiles: {}, unknown: [], unchecked: null };
+}
+
+/// Draws the views and gives the way to go to another route, and how often the flows were read, the list of them and
+/// each flow by its name.
 function drawViews(first: Route, serves: Serves | null = 'all') {
   let reads = 0;
-  const loadFlow = async (): Promise<{ definition: Definition }> => {
+  const flowsRead: string[] = [];
+  const loadFlow = async (name: string): Promise<{ definition: Definition; given: Given }> => {
     reads += 1;
-    return { definition: { state: 'compiled', flow: small() } };
+    flowsRead.push(name);
+    return { definition: { state: 'compiled', flow: small() }, given: givenOf(name) };
   };
+  const loadList = async (): Promise<Listed> => LISTED;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -75,13 +109,13 @@ function drawViews(first: Route, serves: Serves | null = 'all') {
     act(() =>
       root.render(
         <SourceContext.Provider value={source}>
-          <Views route={route} loadFlow={loadFlow} serves={serves} />
+          <Views route={route} loadFlow={loadFlow} loadList={loadList} serves={serves} />
         </SourceContext.Provider>,
       ),
     );
   go(first);
   unmount = () => act(() => root.unmount());
-  return { container, go, reads: () => reads };
+  return { container, go, reads: () => reads, flowsRead };
 }
 
 const shown = (container: HTMLElement) => container.querySelector('.view:not([hidden])') as HTMLElement;
@@ -100,8 +134,11 @@ describe('the views on a server that gives the flow alone', () => {
     expect(links()).toEqual(['#/flow', '?fixtures#/works/43']);
   });
 
-  it('still show the flow', async () => {
-    const { container } = drawViews({ view: 'flow' }, 'flow');
+  it('still show the list of the flows, and a flow opened from it', async () => {
+    const { container, go } = drawViews({ view: 'flow' }, 'flow');
+    await settle();
+    expect(shown(container).querySelector('tr.flow-row')).not.toBeNull();
+    go({ view: 'flow', name: 'small' });
     await settle();
     expect(shown(container).querySelector('.matrix')).not.toBeNull();
   });
@@ -126,11 +163,14 @@ describe('the views', () => {
     expect(shown(container).querySelector('.view-name')?.textContent).toBe('List every work');
     go({ view: 'flow' });
     await settle();
+    expect(shown(container).querySelector('table.flows')).not.toBeNull();
+    go({ view: 'flow', name: 'small' });
+    await settle();
     expect(shown(container).querySelector('.matrix')).not.toBeNull();
   });
 
-  it('keeps the flow as the owner left it while another tab is shown, and does not read it again', async () => {
-    const { container, go, reads } = drawViews({ view: 'flow' });
+  it('keeps the flow as the owner left it while another tab or the list of the flows is shown, and does not read it again', async () => {
+    const { container, go, reads } = drawViews({ view: 'flow', name: 'small' });
     await settle();
     const plan = () =>
       [...container.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('.block-name')?.textContent === 'plan');
@@ -143,10 +183,39 @@ describe('the views', () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
-    go({ view: 'flow' });
+    go({ view: 'flow', name: 'small' });
     await settle();
     expect(reads()).toBe(1);
     expect(plan()?.className).toContain('chosen');
+    // The list of the flows is another view of the flow's tab: the flow opened last stands behind it as it was left.
+    go({ view: 'flow' });
+    await settle();
+    expect(shown(container).querySelector('table.flows')).not.toBeNull();
+    expect(container.querySelector('.matrix')?.closest('.view')?.hasAttribute('hidden')).toBe(true);
+    go({ view: 'flow', name: 'small' });
+    await settle();
+    expect(reads()).toBe(1);
+    expect(plan()?.className).toContain('chosen');
+  });
+
+  it('opens another flow of the list as that flow, with what its agents are sent, not as the one before it', async () => {
+    const { container, go, flowsRead } = drawViews({ view: 'flow', name: 'small' });
+    await settle();
+    // The task the plan cell's panel says its agent is sent, with the text of the task shown.
+    const taskOfThePlan = () => {
+      act(() => (shown(container).querySelector('thead .cell-head .head-button') as HTMLElement).click());
+      const panel = shown(container).querySelector('section[aria-label="Cell plan"]') as HTMLElement;
+      const show = [...panel.querySelectorAll('button')].find((b) => b.textContent === 'Show the text');
+      if (show !== undefined) act(() => show.click());
+      return panel.textContent ?? '';
+    };
+    expect(taskOfThePlan()).toContain('Task of the flow small.');
+    go({ view: 'flow', name: 'other' });
+    await settle();
+    const other = taskOfThePlan();
+    expect(flowsRead).toEqual(['small', 'other']);
+    expect(other).toContain('Task of the flow other.');
+    expect(other).not.toContain('Task of the flow small.');
   });
 
   it('chooses the round a link names again however the owner chose after it, and draws the work anew for none of them', async () => {

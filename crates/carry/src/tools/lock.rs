@@ -1,0 +1,943 @@
+//! What the agents' tool `run_tests` does for a request with `"lock": true`, before anything else the request names: the
+//! project's lock commands (`[[lock]]` of its declaration) are run on a checkout of the head of the work's branch, and
+//! the lock files they change, the files the declaration names and no others, are committed there by the engine and
+//! taken into the worktree by one fast-forward. The commands read the committed files only, so what the worktree holds
+//! besides its head is not in the lock files; they run on the engine's machine as the declaration names them, which is
+//! the one case, with the local check, where what an agent wrote in a committed file may name a program the engine runs
+//! (principle agent-writing-is-data).
+//!
+//! The fast-forward is the only step that changes the branch: a step stopped before it leaves the worktree as it was, and
+//! one stopped after it leaves a commit that the same request, asked again, finds its files already in. Every refusal is
+//! said before a command is run.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex as Plain, PoisonError, Weak};
+
+use flow::agents::{Lock, LockWords, fill};
+use store::WorkNumber;
+use tokio::sync::Mutex;
+
+use crate::commit_lines::Whose;
+use crate::git::{self, With};
+use crate::held::Stop;
+use crate::host::{Asking, Branch, Failed, Named};
+use crate::process::{self, Ran};
+use crate::settings::{Project, Settings};
+
+/// What a project's request for the lock files runs, and with what: its commands, the variables they are given, and the
+/// lock of the repository the acts hold.
+#[derive(Clone, Debug)]
+pub struct Locking {
+    /// The project's `[[lock]]` entries, in order.
+    pub entries: Vec<Lock>,
+    /// The variables a command is given beside the engine's kept ones, by name and value: those its declaration names
+    /// for its toolchain, then those every agent's program has beside the flows, which nothing before them changes.
+    pub given: Vec<(String, String)>,
+    /// The names of the engine's variables the installation keeps for the agents (`agents.env`).
+    pub named: Vec<String>,
+    /// The lock the acts hold while they work in the project's repository, held to make and to take away the checkout.
+    pub repository: Arc<Mutex<()>>,
+    /// The turns of the works' steps: the steps of one work follow one another.
+    pub turns: Arc<Turns>,
+}
+
+/// The turn of each work that has a step under way or waiting. The steps of one work make their checkout at one place and
+/// take its branch on from where they saw it, so two of them at once, as two requests of one return are, would take each
+/// other's checkout away; the steps of different works go on together.
+#[derive(Debug, Default)]
+pub struct Turns(Plain<BTreeMap<WorkNumber, Weak<Mutex<()>>>>);
+
+impl Turns {
+    /// The turn of this work, the same one for as long as a step holds or waits for it.
+    fn of(&self, work: WorkNumber) -> Arc<Mutex<()>> {
+        let mut turns = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.retain(|_, turn| turn.strong_count() > 0);
+        if let Some(turn) = turns.get(&work).and_then(Weak::upgrade) {
+            return turn;
+        }
+        let turn = Arc::new(Mutex::new(()));
+        turns.insert(work, Arc::downgrade(&turn));
+        turn
+    }
+}
+
+impl Locking {
+    /// A project that declares no lock command.
+    pub fn none() -> Locking {
+        Locking {
+            entries: Vec::new(),
+            given: Vec::new(),
+            named: Vec::new(),
+            repository: Arc::new(Mutex::new(())),
+            turns: Arc::default(),
+        }
+    }
+
+    /// What a project's declaration, the files beside the flows and the installation's settings give a request for the
+    /// lock files to run: the declaration's `[[lock]]` entries, the variables its `[environment]` names and then those
+    /// every agent's program has (`refused.toml`), and the names of the engine's variables the installation keeps for
+    /// the agents. It holds a lock of its own, which [`Locking::holding`] takes the place of.
+    pub fn of(declaration: &flow::agents::Declaration, beside: &flow::agents::Agents, settings: &Settings) -> Locking {
+        Locking {
+            entries: declaration.lock.clone(),
+            given: (declaration.environment.iter())
+                .chain(beside.refused.environment.iter())
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+            named: settings.agents.env.clone(),
+            repository: Arc::new(Mutex::new(())),
+            turns: Arc::default(),
+        }
+    }
+
+    /// The same commands, making and taking away their checkout holding this lock of the repository.
+    pub fn holding(self, repository: Arc<Mutex<()>>) -> Locking {
+        Locking { repository, ..self }
+    }
+}
+
+/// What came of a request for the lock files.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Updated {
+    /// It ended at once, nothing changed, in these words: a refusal, or a command that failed.
+    Said(String),
+    /// The lock files are as the commands leave them at the work's head, said in these words, which the rest of the
+    /// request goes on from.
+    Standing(String),
+    /// It was told to stop, and the worktree is as it was.
+    Withdrawn,
+}
+
+/// What a request for the lock files is run with: the project and its commit words, the work's branch, the words of the
+/// tool, whether the asking cell may change the branch and the call that asks.
+pub(crate) struct Update<'a> {
+    pub project: &'a Project,
+    pub branch: &'a Branch<'a>,
+    pub words: &'a LockWords,
+    pub may_change: bool,
+    pub asking: Asking,
+}
+
+/// Runs the lock commands for the request and commits the files they change, or says why it did not. An `Err` is a
+/// fault of the engine's own acts, which the agent is told as of a check that could not be run.
+pub(crate) async fn update(
+    locking: &Locking,
+    request: &Update<'_>,
+    named: &Named,
+    stop: &mut Stop,
+) -> Result<Updated, Failed> {
+    let words = request.words;
+    // Waiting for the work's turn is told to stop as a step is: the worktree is as it was.
+    let turn = locking.turns.of(request.branch.work);
+    let _turn = tokio::select! {
+        held = turn.lock_owned() => held,
+        () = stop.told() => return Ok(Updated::Withdrawn),
+    };
+    if let Some(said) = refusal(locking, request, named).await? {
+        return Ok(Updated::Said(said));
+    }
+    let place = request.branch.place;
+    let dir = git::worktree(place)?;
+    let head = git::git(&dir, &["rev-parse", "HEAD"]).await?;
+    let files = declared_files(&locking.entries);
+    let checkout = {
+        let _held = locking.repository.lock().await;
+        git::check_out(request.project, place, git::checking(place), &head).await?
+    };
+    let ran = make(locking, request, &checkout, &dir, &files, stop).await;
+    let taken = {
+        let _held = locking.repository.lock().await;
+        git::take_away_check(request.project, &checkout).await
+    };
+    let made = ran?;
+    taken.map_err(|why| {
+        Failed::from(format!(
+            "the checkout the lock commands ran on could not be taken away: {why}"
+        ))
+    })?;
+    match made {
+        Made::Said(said) => Ok(Updated::Said(said)),
+        Made::Withdrawn => Ok(Updated::Withdrawn),
+        Made::Landed => {
+            let commit = git::git(&dir, &["rev-parse", "HEAD"]).await?;
+            let mut said = fill(&words.standing, &[("commit", &commit)]);
+            let untracked = git::untracked(&dir).await?;
+            if !untracked.trim().is_empty() {
+                said = format!("{said}\n\n{}", fill(&words.untracked, &[("files", &untracked)]));
+            }
+            Ok(Updated::Standing(said))
+        }
+    }
+}
+
+/// Why the request is refused, in the tool's words, before anything is run; none where it is not.
+async fn refusal(locking: &Locking, request: &Update<'_>, named: &Named) -> Result<Option<String>, Failed> {
+    let words = request.words;
+    if !request.may_change {
+        return Ok(Some(words.not_its_to_change.clone()));
+    }
+    if locking.entries.is_empty() {
+        return Ok(Some(words.none_declared.clone()));
+    }
+    if named.commit.is_some() {
+        return Ok(Some(words.commit_named.clone()));
+    }
+    let place = request.branch.place;
+    let dir = git::worktree(place)?;
+    if let Err(why) = git::on_branch(place).await {
+        return Ok(Some(fill(&words.not_on_branch, &[("why", &why)])));
+    }
+    if git::merging(&dir).await? {
+        return Ok(Some(words.merging.clone()));
+    }
+    let changes = git::uncommitted(&dir).await?;
+    if !changes.trim().is_empty() {
+        return Ok(Some(fill(&words.uncommitted, &[("changes", &changes)])));
+    }
+    let files = declared_files(&locking.entries);
+    let differing = status_of(&dir, &files).await?;
+    if !differing.trim().is_empty() {
+        return Ok(Some(fill(&words.declared_changed, &[("files", &differing)])));
+    }
+    Ok(None)
+}
+
+/// The files the entries may change, each once, in the order they are named.
+fn declared_files(entries: &[Lock]) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for file in entries.iter().flat_map(|entry| &entry.files) {
+        if !files.contains(file) {
+            files.push(file.clone());
+        }
+    }
+    files
+}
+
+/// What `git status --porcelain` lists of these paths, untracked files too.
+async fn status_of(dir: &Path, files: &[String]) -> Result<String, String> {
+    let mut args = vec!["status", "--porcelain", "--untracked-files=all", "--"];
+    args.extend(files.iter().map(String::as_str));
+    git::git(dir, &args).await
+}
+
+/// How the commands and the commit ended, with the checkout still made.
+enum Made {
+    Said(String),
+    Withdrawn,
+    /// The commit, if any, is on the work's branch.
+    Landed,
+}
+
+/// What came of the commands in the checkout.
+#[derive(Debug, PartialEq, Eq)]
+enum Prepared {
+    Said(String),
+    Withdrawn,
+    /// The commands left every lock file as the commit has it: there is nothing to commit.
+    Nothing,
+    /// The commit the engine made in the checkout, which no branch holds yet.
+    Commit(String),
+}
+
+/// Runs the commands in the checkout, in order; then commits the declared files that changed there and has the worktree
+/// take the commit by a fast-forward.
+async fn make(
+    locking: &Locking,
+    request: &Update<'_>,
+    checkout: &Path,
+    worktree: &Path,
+    files: &[String],
+    stop: &mut Stop,
+) -> Result<Made, Failed> {
+    Ok(match prepare(locking, request, checkout, files, stop).await? {
+        Prepared::Said(said) => Made::Said(said),
+        Prepared::Withdrawn => Made::Withdrawn,
+        Prepared::Nothing => Made::Landed,
+        Prepared::Commit(commit) => {
+            git::git(worktree, &["merge", "--ff-only", &commit]).await?;
+            Made::Landed
+        }
+    })
+}
+
+/// Runs the commands in the checkout, in order, and commits there the declared files they changed, by the engine's
+/// identity, with the lines that name the item and the work. Nothing of the worktree is touched.
+async fn prepare(
+    locking: &Locking,
+    request: &Update<'_>,
+    checkout: &Path,
+    files: &[String],
+    stop: &mut Stop,
+) -> Result<Prepared, Failed> {
+    let words = request.words;
+    for entry in &locking.entries {
+        let command = process::shell_given(&entry.command, checkout, &locking.named, &locking.given);
+        let ran = match process::run(command, None, None, stop).await {
+            Ok(ran) => ran,
+            Err(why) => {
+                let said = fill(&words.could_not, &[("command", &entry.command), ("why", &why)]);
+                return Ok(Prepared::Said(said));
+            }
+        };
+        match ran {
+            Ran::Stopped => return Ok(Prepared::Withdrawn),
+            Ran::Ended {
+                status, stdout, left, ..
+            } => {
+                stop.left_behind(request.asking, left);
+                if !status.success() {
+                    let status = status.to_string();
+                    let said = process::tail(&stdout);
+                    let places: [(&str, &str); 3] = [("command", &entry.command), ("status", &status), ("said", &said)];
+                    return Ok(Prepared::Said(fill(&words.failed, &places)));
+                }
+            }
+        }
+    }
+    let present = present(checkout, files).await?;
+    if present.is_empty() {
+        return Ok(Prepared::Nothing);
+    }
+    let mut add = vec!["add", "-A", "--"];
+    add.extend(present.iter().map(String::as_str));
+    git::git(checkout, &add).await?;
+    let mut changed = vec!["diff", "--cached", "--name-only", "--"];
+    changed.extend(present.iter().map(String::as_str));
+    if git::git(checkout, &changed).await?.trim().is_empty() {
+        return Ok(Prepared::Nothing);
+    }
+    let commits = &request.project.commits;
+    let whose = Whose {
+        item: request.branch.item,
+        work: request.branch.work,
+    };
+    let message = whose.ending(commits, &commits.lock);
+    let with = With {
+        settings: vec![
+            format!("user.name={}", commits.name),
+            format!("user.email={}", commits.email),
+        ],
+        env: Vec::new(),
+    };
+    git::git_with(checkout, &with, &["commit", "-m", &message]).await?;
+    Ok(Prepared::Commit(git::git(checkout, &["rev-parse", "HEAD"]).await?))
+}
+
+/// Those of the files that stand in the checkout, or are tracked there, so that a path git has nothing for is not given
+/// to it.
+async fn present(checkout: &Path, files: &[String]) -> Result<Vec<String>, String> {
+    let mut args = vec!["ls-files", "--"];
+    args.extend(files.iter().map(String::as_str));
+    let tracked = git::git(checkout, &args).await?;
+    let tracked: Vec<&str> = tracked.lines().collect();
+    Ok(files
+        .iter()
+        .filter(|file| checkout.join(file).symlink_metadata().is_ok() || tracked.contains(&file.as_str()))
+        .cloned()
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use decide::CallId;
+    use store::{ItemNumber, WorkNumber};
+
+    use super::super::tests::lock_said;
+    use super::*;
+    use crate::git::Place;
+    use crate::git::tests::{Repo, commit, run};
+    use crate::held::Held;
+
+    const WORK: WorkNumber = WorkNumber(1);
+
+    /// The repository with the work's branch and worktree made, as the acts make them.
+    async fn made(repo: &Repo) -> Place {
+        let place = repo.place(WORK);
+        git::start(&repo.project, &place, "main", "main").await.unwrap();
+        place
+    }
+
+    fn entry(command: &str, files: &[&str]) -> Lock {
+        Lock {
+            command: command.to_string(),
+            files: files.iter().map(|file| file.to_string()).collect(),
+        }
+    }
+
+    fn locking(entries: Vec<Lock>) -> Locking {
+        Locking {
+            entries,
+            ..Locking::none()
+        }
+    }
+
+    fn asking_for_the_lock() -> Named {
+        Named {
+            lock: true,
+            ..Named::default()
+        }
+    }
+
+    fn branch_of<'a>(place: &'a Place) -> Branch<'a> {
+        Branch {
+            work: WORK,
+            item: ItemNumber(36),
+            title: "Greet the user",
+            about: "",
+            place,
+            continues: None,
+        }
+    }
+
+    /// The request for the lock files, from a cell that may change the branch where `may_change` says it may.
+    async fn updated(
+        repo: &Repo,
+        place: &Place,
+        locking: &Locking,
+        named: &Named,
+        may_change: bool,
+    ) -> Result<Updated, Failed> {
+        let branch = branch_of(place);
+        let words = lock_said();
+        let update = Update {
+            project: &repo.project,
+            branch: &branch,
+            words: &words,
+            may_change,
+            asking: Asking::Call(CallId(1)),
+        };
+        super::update(locking, &update, named, &mut Stop::never()).await
+    }
+
+    /// The request for the lock files of this work, from a cell that may change the branch, told to stop as `stop` is.
+    async fn updated_for(
+        repo: &Repo,
+        work: WorkNumber,
+        place: &Place,
+        locking: &Locking,
+        stop: &mut Stop,
+    ) -> Result<Updated, Failed> {
+        let branch = Branch {
+            work,
+            ..branch_of(place)
+        };
+        let words = lock_said();
+        let update = Update {
+            project: &repo.project,
+            branch: &branch,
+            words: &words,
+            may_change: true,
+            asking: Asking::Call(CallId(1)),
+        };
+        super::update(locking, &update, &asking_for_the_lock(), stop).await
+    }
+
+    fn head(place: &Place) -> String {
+        run(&place.dir, &["rev-parse", "HEAD"])
+    }
+
+    fn commits_since(place: &Place, before: &str) -> usize {
+        let range = format!("{before}..HEAD");
+        run(&place.dir, &["rev-list", "--count", &range]).parse().unwrap()
+    }
+
+    /// Whether the repository lists a checkout made for the lock commands, and the directory exists.
+    fn a_checkout_is_left(repo: &Repo, place: &Place) -> bool {
+        let listed = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+        git::checking(place).exists() || listed.contains(".check")
+    }
+
+    // The commands of two entries each write their own declared file, and one commit holds both: the engine's identity,
+    // the lines that name the item and the work, and the worktree takes it as its branch's head.
+    #[tokio::test]
+    async fn the_declared_files_of_every_command_are_committed_as_one_commit_by_the_engine_and_taken_in() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let commands = locking(vec![
+            entry("echo one > a.lock", &["a.lock"]),
+            entry("echo two > b.lock", &["b.lock"]),
+        ]);
+        let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        let after = head(&place);
+        assert_eq!(said, Updated::Standing(format!("LOCK-STANDING {after}")));
+        assert_eq!(commits_since(&place, &before), 1);
+        let changed = run(&place.dir, &["show", "--name-only", "--format=", "HEAD"]);
+        assert_eq!(changed.lines().collect::<Vec<_>>(), ["a.lock", "b.lock"]);
+        let commits = &repo.project.commits;
+        let by = run(&place.dir, &["log", "-1", "--format=%an <%ae>"]);
+        assert_eq!(by, format!("{} <{}>", commits.name, commits.email));
+        let message = run(&place.dir, &["log", "-1", "--format=%B"]);
+        assert!(message.starts_with(&commits.lock), "{message}");
+        assert!(message.ends_with("\n\nItem: 36\nWork: W1"), "{message}");
+        assert_eq!(std::fs::read_to_string(place.dir.join("a.lock")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(place.dir.join("b.lock")).unwrap(), "two\n");
+        assert_eq!(run(&place.dir, &["status", "--porcelain"]), "");
+        assert!(!a_checkout_is_left(&repo, &place));
+    }
+
+    // Asked again with the files as the commands leave them, the request makes no commit and says the same: where the
+    // lock files stand, which is true on a first request and on one asked again after the host held it.
+    #[tokio::test]
+    async fn a_request_asked_again_makes_no_second_commit_and_says_the_same() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let commands = locking(vec![entry("echo one > a.lock", &["a.lock"])]);
+        let first = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        let again = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        assert_eq!(first, again);
+        assert_eq!(commits_since(&place, &before), 1);
+    }
+
+    // Where the commands change nothing, no commit is made, and the request still says where the files stand.
+    #[tokio::test]
+    async fn commands_that_change_nothing_make_no_commit() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let commands = locking(vec![entry("true", &["a.lock"])]);
+        let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        assert_eq!(said, Updated::Standing(format!("LOCK-STANDING {before}")));
+        assert_eq!(head(&place), before);
+    }
+
+    // The commands run in a checkout of the head, not in the worktree, given the variables the project's declaration and
+    // the files beside the flows name, and the checkout is taken away.
+    #[tokio::test]
+    async fn the_commands_run_in_a_checkout_with_the_variables_they_are_given_and_it_is_taken_away() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let command =
+            "pwd > where.lock; env | grep -E '^(RUSTUP_AUTO_INSTALL|GIT_ALLOW_PROTOCOL)=' | sort >> where.lock";
+        let mut commands = locking(vec![entry(command, &["where.lock"])]);
+        commands.given = vec![
+            ("RUSTUP_AUTO_INSTALL".to_string(), "0".to_string()),
+            ("GIT_ALLOW_PROTOCOL".to_string(), "none".to_string()),
+        ];
+        updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        let written = std::fs::read_to_string(place.dir.join("where.lock")).unwrap();
+        let lines: Vec<&str> = written.lines().collect();
+        let ran_in = Path::new(lines[0]);
+        assert_eq!(ran_in.file_name(), git::checking(&place).file_name(), "{written}");
+        assert_ne!(git::checking(&place), place.dir);
+        assert_eq!(
+            &lines[1..],
+            ["GIT_ALLOW_PROTOCOL=none", "RUSTUP_AUTO_INSTALL=0"],
+            "{written}"
+        );
+        assert!(!a_checkout_is_left(&repo, &place));
+    }
+
+    // What the worktree holds that git does not track is not in the checkout, so the commands do not see it, and the
+    // result says so.
+    #[tokio::test]
+    async fn a_file_not_committed_is_not_seen_by_the_commands_and_is_named_in_the_result() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        std::fs::write(place.dir.join("new.txt"), "not committed\n").unwrap();
+        let commands = locking(vec![entry("ls > seen.lock", &["seen.lock"])]);
+        let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        let Updated::Standing(said) = said else {
+            panic!("{said:?}");
+        };
+        assert!(said.contains("LOCK-UNTRACKED\nnew.txt"), "{said}");
+        let seen = std::fs::read_to_string(place.dir.join("seen.lock")).unwrap();
+        assert!(seen.contains("greeting.txt") && !seen.contains("new.txt"), "{seen}");
+    }
+
+    // A file a command writes that no entry declares is not committed, and the worktree does not get it.
+    #[tokio::test]
+    async fn a_file_no_entry_declares_is_not_committed() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let commands = locking(vec![entry(
+            "echo l > a.lock; echo x > other.txt; echo y >> greeting.txt",
+            &["a.lock"],
+        )]);
+        updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        let changed = run(&place.dir, &["show", "--name-only", "--format=", "HEAD"]);
+        assert_eq!(changed, "a.lock");
+        assert!(!place.dir.join("other.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(place.dir.join("greeting.txt")).unwrap(),
+            "Hello.\n"
+        );
+    }
+
+    // A command that fails ends the request: the next is not run, no commit is made, the worktree is as it was, and the
+    // end of what the command said is the result.
+    #[tokio::test]
+    async fn a_command_that_fails_leaves_the_worktree_as_it_was_and_the_next_is_not_run() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let marker = repo.data.join("second-ran");
+        let commands = locking(vec![
+            entry("echo partial > a.lock; echo boom; exit 3", &["a.lock"]),
+            entry(&format!("touch {}", marker.display()), &["b.lock"]),
+        ]);
+        let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        let Updated::Said(said) = said else {
+            panic!("{said:?}");
+        };
+        assert!(
+            said.starts_with("LOCK-FAILED echo partial > a.lock; echo boom; exit 3 (exit status: 3)"),
+            "{said}"
+        );
+        assert!(said.contains("boom"), "{said}");
+        assert!(!marker.exists(), "the second command was not run");
+        assert_eq!(head(&place), before);
+        assert!(!place.dir.join("a.lock").exists());
+        assert_eq!(run(&place.dir, &["status", "--porcelain"]), "");
+        assert!(!a_checkout_is_left(&repo, &place));
+    }
+
+    // A request told to stop stops the command that runs, and leaves the worktree as it was.
+    #[tokio::test]
+    async fn a_request_withdrawn_stops_the_command_and_leaves_the_worktree_as_it_was() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let commands = locking(vec![entry("sleep 30; echo x > a.lock", &["a.lock"])]);
+        let held: Held<u8, ()> = Held::new();
+        let mut stop = held.hold(1, ()).expect("held");
+        let began = Instant::now();
+        let withdrawing = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(held.stop(1, ()).is_none(), "what runs it is told to stop");
+        };
+        let branch = branch_of(&place);
+        let words = lock_said();
+        let update = Update {
+            project: &repo.project,
+            branch: &branch,
+            words: &words,
+            may_change: true,
+            asking: Asking::Call(CallId(1)),
+        };
+        let named = asking_for_the_lock();
+        let asked = super::update(&commands, &update, &named, &mut stop);
+        let (done, ()) = tokio::join!(asked, withdrawing);
+        assert_eq!(done.unwrap(), Updated::Withdrawn);
+        assert!(began.elapsed() < Duration::from_secs(20), "the command was stopped");
+        assert_eq!(head(&place), before);
+        assert!(!a_checkout_is_left(&repo, &place));
+    }
+
+    // The request is refused before any command is run, and nothing changes, where the asking cell may not change the
+    // branch, the project declares no command, a commit is named, the worktree is not on the work's branch, a merge is
+    // under way, a tracked file has an uncommitted change, or a declared file is untracked in the worktree. Each command
+    // would write a marker file, which must not be there.
+    #[tokio::test]
+    async fn a_request_that_cannot_be_carried_out_is_refused_before_any_command_is_run() {
+        /// A request that cannot be carried out, and what stands in its way: the asking cell may change the branch,
+        /// the project declares a command, a commit is named, what the worktree is made to hold, and what it is told.
+        struct Case {
+            what: &'static str,
+            may_change: bool,
+            declared: bool,
+            commit: Option<&'static str>,
+            setup: fn(&Place),
+            expected: &'static str,
+        }
+        fn case(
+            what: &'static str,
+            may_change: bool,
+            declared: bool,
+            commit: Option<&'static str>,
+            setup: fn(&Place),
+            expected: &'static str,
+        ) -> Case {
+            Case {
+                what,
+                may_change,
+                declared,
+                commit,
+                setup,
+                expected,
+            }
+        }
+        let nothing: fn(&Place) = |_| ();
+        let cases = [
+            case(
+                "a cell that may not change the branch",
+                false,
+                true,
+                None,
+                nothing,
+                "LOCK-NOT-ITS-TO-CHANGE",
+            ),
+            case("no command declared", true, false, None, nothing, "LOCK-NONE-DECLARED"),
+            case("a commit named", true, true, Some("HEAD"), nothing, "LOCK-COMMIT-NAMED"),
+            case(
+                "a detached head",
+                true,
+                true,
+                None,
+                |place| {
+                    run(&place.dir, &["checkout", "-q", "--detach"]);
+                },
+                "LOCK-NOT-ON-BRANCH ",
+            ),
+            case(
+                "another branch",
+                true,
+                true,
+                None,
+                |place| {
+                    run(&place.dir, &["checkout", "-q", "-b", "other"]);
+                },
+                "LOCK-NOT-ON-BRANCH ",
+            ),
+            case(
+                "a merge under way",
+                true,
+                true,
+                None,
+                |place| {
+                    let work = run(&place.dir, &["rev-parse", "--abbrev-ref", "HEAD"]);
+                    run(&place.dir, &["checkout", "-q", "-b", "side"]);
+                    commit(&place.dir, "side.txt", "side\n");
+                    run(&place.dir, &["checkout", "-q", &work]);
+                    commit(&place.dir, "work.txt", "work\n");
+                    run(&place.dir, &["merge", "-q", "--no-commit", "--no-ff", "side"]);
+                },
+                "LOCK-MERGING",
+            ),
+            case(
+                "an uncommitted change to a tracked file",
+                true,
+                true,
+                None,
+                |place| std::fs::write(place.dir.join("greeting.txt"), "Changed.\n").unwrap(),
+                "LOCK-UNCOMMITTED\n M greeting.txt",
+            ),
+            case(
+                "a declared file not tracked",
+                true,
+                true,
+                None,
+                |place| std::fs::write(place.dir.join("a.lock"), "mine\n").unwrap(),
+                "LOCK-DECLARED-CHANGED\n?? a.lock",
+            ),
+        ];
+        // Every case is tried, so that a refusal that is missing shows with the others that are.
+        let mut faults: Vec<String> = Vec::new();
+        for Case {
+            what,
+            may_change,
+            declared,
+            commit: commit_named,
+            setup,
+            expected,
+        } in cases
+        {
+            let repo = Repo::new("true");
+            let place = made(&repo).await;
+            setup(&place);
+            let before = head(&place);
+            let marker = repo.data.join("ran");
+            let entries = if declared {
+                vec![entry(&format!("touch {}", marker.display()), &["a.lock"])]
+            } else {
+                Vec::new()
+            };
+            let named = Named {
+                lock: true,
+                commit: commit_named.map(str::to_string),
+                ..Named::default()
+            };
+            match updated(&repo, &place, &locking(entries), &named, may_change).await {
+                Ok(Updated::Said(said)) if said.starts_with(expected) => {}
+                Ok(Updated::Said(said)) => faults.push(format!("{what}: refused with {said:?}")),
+                other => faults.push(format!("{what}: not refused: {other:?}")),
+            }
+            if marker.exists() {
+                faults.push(format!("{what}: a command was run"));
+            }
+            if head(&place) != before {
+                faults.push(format!("{what}: the branch moved"));
+            }
+            if a_checkout_is_left(&repo, &place) {
+                faults.push(format!("{what}: a checkout was left"));
+            }
+        }
+        assert!(faults.is_empty(), "{faults:#?}");
+    }
+
+    // Two requests for the lock files of one work at once, as two requests of one return are, follow one another: each
+    // makes its checkout alone, and the second finds the lock files as the first left them and makes no commit of its own.
+    // Each command waits 0.2 s, the time the other's checkout would be taken away in.
+    #[tokio::test]
+    async fn two_requests_at_once_for_the_lock_files_of_a_work_follow_one_another_and_make_one_commit() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let locking = locking(vec![entry("sleep 0.2; echo one > a.lock", &["a.lock"])]);
+        let named = asking_for_the_lock();
+        let (first, second) = tokio::join!(
+            updated(&repo, &place, &locking, &named, true),
+            updated(&repo, &place, &locking, &named, true)
+        );
+        for said in [first.unwrap(), second.unwrap()] {
+            assert!(matches!(said, Updated::Standing(_)), "{said:?}");
+        }
+        assert_eq!(commits_since(&place, &before), 1);
+        assert!(!a_checkout_is_left(&repo, &place));
+    }
+
+    // A request waits for the turn of its own work only. While a first request of work 1 runs its command, a second of
+    // work 1 that waits for the turn is told to stop: it returns before the first ends, and its command is not run. A
+    // request of work 2, made at the same time, does not wait for work 1's: it ends before the first does. Each
+    // request's end is taken as it comes, so the order of the ends tells who waited for whom.
+    #[tokio::test]
+    async fn a_request_waits_for_the_turn_of_its_own_work_only_and_is_withdrawn_while_it_waits() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let other = WorkNumber(2);
+        let other_place = repo.place(other);
+        git::start(&repo.project, &other_place, "main", "main").await.unwrap();
+        let other_before = head(&other_place);
+        let marker = repo.data.join("second-ran");
+        let first = locking(vec![entry("sleep 0.5; echo one > a.lock", &["a.lock"])]);
+        let second = Locking {
+            entries: vec![entry(
+                &format!("touch '{}'; echo two > b.lock", marker.display()),
+                &["b.lock"],
+            )],
+            ..first.clone()
+        };
+        let elsewhere = Locking {
+            entries: vec![entry("echo three > a.lock", &["a.lock"])],
+            ..first.clone()
+        };
+        let held: Held<u8, ()> = Held::new();
+        let mut stop = held.hold(1, ()).expect("held");
+        let running = async {
+            let said = updated_for(&repo, WORK, &place, &first, &mut Stop::never()).await;
+            (said, Instant::now())
+        };
+        // The first request holds the turn by now.
+        let waiting = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let withdrawing = async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert!(held.stop(1, ()).is_none(), "what waits is told to stop");
+            };
+            let asked = updated_for(&repo, WORK, &place, &second, &mut stop);
+            let (said, ()) = tokio::join!(asked, withdrawing);
+            (said, Instant::now())
+        };
+        let apart = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let said = updated_for(&repo, other, &other_place, &elsewhere, &mut Stop::never()).await;
+            (said, Instant::now())
+        };
+        let ((first_said, first_ended), (second_said, second_ended), (apart_said, apart_ended)) =
+            tokio::join!(running, waiting, apart);
+        assert!(matches!(first_said.unwrap(), Updated::Standing(_)));
+        assert_eq!(second_said.unwrap(), Updated::Withdrawn);
+        assert!(
+            second_ended < first_ended,
+            "the request told to stop waited for the one before it"
+        );
+        assert!(!marker.exists(), "the command of the request told to stop was run");
+        assert_eq!(commits_since(&place, &before), 1);
+        assert!(matches!(apart_said.unwrap(), Updated::Standing(_)));
+        assert!(
+            apart_ended < first_ended,
+            "the request of another work waited for the first work's"
+        );
+        assert_eq!(commits_since(&other_place, &other_before), 1);
+        assert!(!a_checkout_is_left(&repo, &place));
+        assert!(!a_checkout_is_left(&repo, &other_place));
+    }
+
+    // The engine may stop after the commit is made in the checkout and before the worktree takes it: then the worktree
+    // is as it was, no state it holds is one the request refuses, and the same request asked again makes the one commit.
+    // Stopped after the worktree took it, the checkout still made, the same request makes no second commit.
+    #[tokio::test]
+    async fn a_request_stopped_between_the_commit_and_the_fast_forward_is_carried_out_when_asked_again() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let before = head(&place);
+        let commands = locking(vec![entry("echo one > a.lock", &["a.lock"])]);
+        let words = lock_said();
+        let branch = branch_of(&place);
+        let update = Update {
+            project: &repo.project,
+            branch: &branch,
+            words: &words,
+            may_change: true,
+            asking: Asking::Call(CallId(1)),
+        };
+        let files = declared_files(&commands.entries);
+        let checkout = git::check_out(&repo.project, &place, git::checking(&place), &before)
+            .await
+            .unwrap();
+        let prepared = prepare(&commands, &update, &checkout, &files, &mut Stop::never())
+            .await
+            .unwrap();
+        assert!(matches!(prepared, Prepared::Commit(_)), "{prepared:?}");
+        // The engine stops here: the checkout is left, the commit is on no branch.
+        assert_eq!(head(&place), before);
+        assert!(!place.dir.join("a.lock").exists());
+        let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        assert!(matches!(said, Updated::Standing(_)), "{said:?}");
+        assert_eq!(commits_since(&place, &before), 1);
+        assert!(!a_checkout_is_left(&repo, &place));
+
+        // The second scene: the worktree took the commit, and the engine stopped before it took the checkout away.
+        let again = Repo::new("true");
+        let place = made(&again).await;
+        let before = head(&place);
+        let branch = branch_of(&place);
+        let update = Update {
+            project: &again.project,
+            branch: &branch,
+            words: &words,
+            may_change: true,
+            asking: Asking::Call(CallId(1)),
+        };
+        let checkout = git::check_out(&again.project, &place, git::checking(&place), &before)
+            .await
+            .unwrap();
+        let Prepared::Commit(commit) = prepare(&commands, &update, &checkout, &files, &mut Stop::never())
+            .await
+            .unwrap()
+        else {
+            panic!("a commit is made");
+        };
+        run(&place.dir, &["merge", "--ff-only", &commit]);
+        let said = updated(&again, &place, &commands, &asking_for_the_lock(), true)
+            .await
+            .unwrap();
+        assert_eq!(said, Updated::Standing(format!("LOCK-STANDING {commit}")));
+        assert_eq!(head(&place), commit);
+        assert_eq!(commits_since(&place, &before), 1);
+        assert!(!a_checkout_is_left(&again, &place));
+    }
+}
