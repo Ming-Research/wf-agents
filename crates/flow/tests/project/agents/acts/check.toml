@@ -15,6 +15,7 @@ failed = "{checked}: it did not pass."
 why = "{checked}. {why}"
 held = "{checked}: held by {main}.\n\n{why}"
 took_in = "The engine merged {main} at {head} into the work's branch for the check, as the commit {commit}, which the worktree holds."
+set_aside = "The engine moved files of the worktree that no commit holds out of the way of the merge of {main}; each now stands at one of these paths:\n{files}"
 notes = "Also:{notes}"
 note = "\n- {note}"
 
