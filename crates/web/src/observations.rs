@@ -61,7 +61,8 @@ pub struct ObservationsPage {
 }
 
 /// An observation: its number, what it says, its title and tags, the projects it is of and was reported by, where a
-/// run kept it where one did, when it was kept, the item that took it in and whether it is handled. Each time is in milliseconds since the start of 1970.
+/// run kept it where one did, when it was kept, the item that took it in and whether it is handled. Each time is in
+/// milliseconds since the start of 1970.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
