@@ -533,6 +533,10 @@ tr.row.chosen > .block-head {
   border-color: var(--muted);
 }
 
+.legend-card.done {
+  border-color: var(--green);
+}
+
 .legend-card.glows {
   border-color: var(--running-text);
   box-shadow: 0 0 var(--space-2) var(--running);
@@ -543,16 +547,7 @@ tr.row.chosen > .block-head {
   border-color: var(--option-edge);
 }
 
-/* The number of an item whose work ended: green where it merged, pale where it was cancelled, the title of a cancelled
-   one grey and struck through. */
-.legend-number.merged {
-  color: var(--green);
-}
-
-.legend-number.cancelled {
-  color: var(--option-edge);
-}
-
+/* The title of a cancelled item: grey and struck through. */
 .legend-title.cancelled {
   color: var(--muted);
   text-decoration: line-through;
