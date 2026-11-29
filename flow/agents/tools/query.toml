@@ -11,10 +11,7 @@ words = '''
   `substr`). However a query is written, no value it gives is longer than the engine allows.'''
 # What the words use that this tool defines: the keys of its result `{"rows": [...]}`, the SQL function it points to and
 # the table, with its columns, that the engine makes for the descriptions.
-defines = [
-  "rows", "cut", "count", "rest", "bytes", "file", "trimmed", "substr",
-  "table_descriptions", "name", "description",
-]
+defines = ["rows", "cut", "count", "rest", "bytes", "file", "trimmed", "substr", "table_descriptions", "name", "description"]
 # How many bytes of a result a message gives, past which it is given cut.
 given_bytes = 12000
 
