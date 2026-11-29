@@ -39,8 +39,8 @@ A health check, which reports or stops a round, a wait, a context or a cost as o
 Why: Agents writing health checks fixed a threshold for each thing, like the time without a reply. A fixed threshold cannot tell a fault from a case rightly large, and someone must keep setting it by hand. A slow growth looks fine at each look but adds up, and the owner cannot keep watching. (Article 3)
 
 ### principle agent-writing-is-data
-What an agent can write is only data to the engine and the page: it never names a program they run, becomes markup they did not mean, or changes the record of what ran, and it loosens a check that judges it only in the open, for a review to judge.
-Why: The engine runs with the owner's credentials and the page can start works and spend money, so anything an agent writes that they obey hands the agent those powers. Dangerous names cannot be listed and switched off one by one: an agent writes one more in the gap.
+What an agent can write is only data to the engine and the page: it never names a program they run, becomes markup they did not mean, or changes the record of what ran, and it loosens a check that judges it only in the open, for a review to judge. Declared commands may run what a work's files name.
+Why: The engine runs with the owner's credentials and the page can start works and spend money, so anything an agent writes that they obey hands the agent those powers. Dangerous names cannot be listed and switched off one by one: an agent writes one more in the gap. Declared commands are the owner's.
 
 ### principle the-past-as-it-ran
 What ran is kept whole, with the flow and configuration it ran on, and the past is read by those, never by today's flow or configuration.
