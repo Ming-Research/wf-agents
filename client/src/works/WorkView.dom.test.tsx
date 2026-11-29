@@ -548,6 +548,13 @@ describe('the history of a work', () => {
     expect(texts(page, 'thead .cell-id')).toEqual(['plan', 'deep_research', 'implement', 'review', 'check', 'merge']);
     // A head chooses nothing on the history: it says the cell's title on pointing at it.
     expect(page.querySelector('thead [data-key="cell:plan"] .head-still')?.getAttribute('title')).toContain('plan Plan');
+    // The flow's lines are drawn as the flow's matrix draws them: under the title `lines`, and with no word of their
+    // kind after their names.
+    expect(texts(page, 'thead .band-title th')).toEqual(['lines']);
+    const lineRows = [...page.querySelectorAll('thead tr.line-row')];
+    expect(lineRows.length).toBeGreaterThan(0);
+    expect(lineRows[0].previousElementSibling?.classList.contains('band-title')).toBe(true);
+    expect(page.querySelectorAll('thead .row-label')).toHaveLength(0);
     const rows = runRows(page);
     // A run is a row, and a write is none: the owner's request and words and what the outside wrote woke the runs
     // whose rows name them (decision a-row-is-a-run).

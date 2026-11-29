@@ -121,11 +121,11 @@ function NodeSample({ lit = false }: { lit?: boolean }) {
   return <span className={`legend-node${lit ? ' lit' : ''}`} aria-hidden="true" />;
 }
 
-type CardLook = 'stopped' | 'running' | 'waiting' | 'paused' | 'elsewhere';
+type CardLook = 'stopped' | 'running' | 'waiting' | 'paused' | 'done' | 'elsewhere';
 
 /// A card of the console's tree, as a sample, by who moves it next, as the canvas draws it (`Tone`): filled red for
 /// the owner, filled blue for the system; edged in yellow while it waits its turn; grey, plain, where it does not move
-/// by itself; a shadow of an item shown elsewhere edged in dashes. A card whose own work moves `glows` round its edges
+/// by itself; edged in green where it is done; a shadow of an item shown elsewhere edged in dashes. A card whose own work moves `glows` round its edges
 /// in its colour.
 function CardSample({ look, glows = false }: { look: CardLook; glows?: boolean }) {
   return <span className={`legend-card ${look}${glows ? ' glows' : ''}`} aria-hidden="true" />;
@@ -146,13 +146,11 @@ function LitSample({ whole }: { whole: boolean }) {
   );
 }
 
-/// An item's number on a card whose work ended, as a sample: green where it merged, a pale grey where it was cancelled,
-/// its title then struck through.
-function NumberSample({ look }: { look: 'merged' | 'cancelled' }) {
+/// The title of a cancelled item's card, as a sample: grey and struck through.
+function CancelledSample() {
   return (
     <span aria-hidden="true">
-      <span className={`mono legend-number ${look}`}>12</span>
-      {look === 'cancelled' && <span className="legend-title cancelled"> title</span>}
+      <span className="legend-title cancelled">title</span>
     </span>
   );
 }
@@ -279,8 +277,8 @@ export const MARKS: Record<MarkKey, Entry> = {
   cardGlows: { name: 'its own work moves: its edges lit in its colour', draw: () => <CardSample look="running" glows /> },
   pointedAt: { name: 'under the pointer: lit from its ends in', draw: () => <LitSample whole={false} /> },
   chosen: { name: 'chosen: lit all round', draw: () => <LitSample whole /> },
-  cardMerged: { name: 'merged', draw: () => <NumberSample look="merged" /> },
-  cardCancelled: { name: 'cancelled', draw: () => <NumberSample look="cancelled" /> },
+  cardMerged: { name: 'done', draw: () => <CardSample look="done" /> },
+  cardCancelled: { name: 'cancelled', draw: () => <CancelledSample /> },
   cardElsewhere: { name: 'shown elsewhere', draw: () => <CardSample look="elsewhere" /> },
   followed: { name: 'you follow it', draw: () => <FollowStar /> },
   forYou: {
@@ -346,7 +344,10 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   stillWay: { name: 'way to a work paused after it began', draw: () => <JoinSample look="lit" tone="grey" /> },
-  map: { name: 'map', draw: () => <span className="legend-map" aria-hidden="true" /> },
+  map: {
+    name: 'map; a tick at its left is something new to you',
+    draw: () => <span className="legend-map" aria-hidden="true" />,
+  },
 };
 
 /// How far in the five-pointed star that marks an item the owner follows goes at its waists, as a part of how far out its
@@ -488,20 +489,25 @@ export function LinesChanged({ added, removed, files }: { added: number; removed
 }
 
 /// The legend of a view: each mark it draws, as the table draws it, with its name and, where one is given, how many
-/// of it the view has, `way back (3)`; on one line, wrapping only where the view's line has no room for it.
-export function Legend({ marks, counts = {}, label = 'What the marks mean' }: {
+/// of it the view has, `way back (3)`; on one line, wrapping only where the view's line has no room for it. The marks
+/// only this view draws, `own`, follow the marks it shares with others, after a divider.
+export function Legend({ marks, own = [], counts = {}, label = 'What the marks mean' }: {
   marks: MarkKey[];
+  own?: MarkKey[];
   counts?: Partial<Record<MarkKey, number>>;
   label?: string;
 }) {
+  const item = (key: MarkKey) => (
+    <li key={key}>
+      {MARKS[key].draw()} {MARKS[key].name}
+      {counts[key] !== undefined && ` (${counts[key]})`}
+    </li>
+  );
   return (
     <ul className="legend" aria-label={label}>
-      {marks.map((key) => (
-        <li key={key}>
-          {MARKS[key].draw()} {MARKS[key].name}
-          {counts[key] !== undefined && ` (${counts[key]})`}
-        </li>
-      ))}
+      {marks.map(item)}
+      {own.length > 0 && <li className="legend-divider" aria-hidden="true" />}
+      {own.map(item)}
     </ul>
   );
 }

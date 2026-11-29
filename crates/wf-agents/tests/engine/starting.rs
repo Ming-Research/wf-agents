@@ -281,6 +281,24 @@ fn an_engine_whose_port_is_taken_opens_no_store() {
     assert!(!place.data().join("store.sqlite").exists(), "the store was opened");
 }
 
+// The engine keeps its flows, and the page finds them, by their names: two flows of one name would leave one unused.
+#[test]
+fn two_flows_of_one_name_keep_the_engine_from_starting() {
+    let place = Place::new(SCRIPT);
+    let out = run_on(&place.data(), &trial(), &place.script(), 0)
+        .arg("--flow")
+        .arg(trial())
+        .output()
+        .expect("the command runs");
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains(": two of the flows given have this name, and the engine keeps its flows by their names"),
+        "{said}"
+    );
+    assert!(!place.data().join("store.sqlite").exists(), "the store was opened");
+}
+
 #[test]
 fn a_flow_that_does_not_compile_keeps_the_engine_from_starting() {
     let place = Place::new(SCRIPT);
@@ -379,7 +397,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
     let place = Place::new("[took]\nms = 20\n");
     let mut flows = defined_flows();
     assert!(flows.len() >= 2, "the repository defines at least two flows: {flows:?}");
-    // The last by name first, so that the flow shown is not the first the directory lists.
+    // The last by name first, so that the order given is not the order the directory lists them in.
     flows.reverse();
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"));
     // The place's data directory holds no store yet, which `--new` makes.
@@ -423,10 +441,38 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
             .expect("what is said to every agent is taken out beside the flows"),
         std::fs::read(root.join(flow::agents::RULES_FILE)).unwrap()
     );
-    // The flow page shows the first named.
-    let shown = get_json(engine.port, "/api/v1/flow");
-    assert_eq!(shown["state"], "compiled", "{shown}");
-    assert_eq!(shown["flow"]["name"], flows[0].as_str(), "{shown}");
+    // The flow page lists every flow named, in the order named, each on the version the engine runs it on, which the
+    // files the page reads still make.
+    let listed = get_json(engine.port, "/api/v1/flows");
+    let rows = listed["flows"].as_array().expect("the rows");
+    assert_eq!(
+        rows.iter().map(|r| r["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        flows.iter().map(String::as_str).collect::<Vec<_>>(),
+        "{listed}"
+    );
+    let mut versions = Vec::new();
+    for row in rows {
+        assert_eq!(row["state"], "compiled", "{row}");
+        assert_eq!(row["installed"]["same"], true, "{row}");
+        versions.push(row["installed"]["version"].as_str().expect("a version").to_string());
+        let name = row["name"].as_str().unwrap();
+        let shown = get_json(engine.port, &format!("/api/v1/flows/{name}"));
+        assert_eq!(shown["state"], "compiled", "{shown}");
+        assert_eq!(shown["flow"]["name"], name, "{shown}");
+        assert_eq!(shown["installed"], row["installed"], "{name}");
+    }
+    versions.sort();
+    versions.dedup();
+    assert_eq!(
+        versions.len(),
+        flows.len(),
+        "each flow has a version of its own: {listed}"
+    );
+    let deliver = rows
+        .iter()
+        .find(|r| r["name"] == "deliver")
+        .expect("the deliver flow is listed");
+    assert_eq!(deliver["cells"], serde_json::json!(["V1"]), "{deliver}");
     // Every flow named runs: an item is added on each.
     for name in &flows {
         let said = engine.says(&[

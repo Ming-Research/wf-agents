@@ -1,4 +1,4 @@
-//! `GET /api/v1/flow`: the definition shown, compiled or with its faults.
+//! `GET /api/v1/flows/{name}`: the definition of a flow, compiled or with its faults.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::given::the_engineer_s_flow;
-use crate::{Shared, ask, edit, get_json, has, serve, tiny};
+use crate::{SHOWN, Shared, ask, edit, get_json, has, serve, tiny};
 
 #[tokio::test]
 async fn a_definition_that_compiles_is_given_whole_as_the_page_reads_it() {
@@ -27,7 +27,7 @@ async fn a_definition_that_compiles_is_given_whole_as_the_page_reads_it() {
     let watched = |name: &str| json!({ "name": name, "blocks": [name], "do": null });
     let given = |block: &str| json!({ "block": block, "kind": "lastAndLatest", "list": "watches" });
     assert_eq!(
-        get_json(&router, "/api/v1/flow").await,
+        get_json(&router, "/api/v1/flows/shown").await,
         json!({
             "state": "compiled",
             "flow": {
@@ -171,7 +171,7 @@ async fn a_definition_that_compiles_is_given_whole_as_the_page_reads_it() {
 async fn a_line_that_changes_only_the_tests_is_given_so() {
     let source = edit(tiny(), None, "[lines.engineer]", "[lines.engineer]\ntests_only = true");
     let router = serve(&Shared::new(Ok(source)));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     let line = &answer["flow"]["lines"][0];
     assert_eq!(
         (&line["name"], &line["testsOnly"], &line["readsOnly"]),
@@ -197,7 +197,7 @@ async fn a_condition_is_given_with_its_block_and_value_or_with_its_test_as_decla
     let redo = "title = \"Redo\"\nkind = \"engine\"\nact = \"check\"\nwhen = { content = \"no\" }\n";
     source.cells.insert("redo".to_string(), redo.to_string());
     let router = serve(&Shared::new(Ok(source)));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
         answer["flow"]["cells"][1]["when"],
         json!([{
@@ -243,7 +243,7 @@ async fn how_a_cell_takes_a_block_and_what_a_block_is_are_given_as_written() {
         "request = \"all\"",
     );
     let router = serve(&Shared::new(Ok(source)));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
         answer["flow"]["cells"][1]["watches"],
         json!([{ "name": "plan", "blocks": ["plan"], "do": "Review what changed in it." }])
@@ -276,7 +276,7 @@ async fn what_a_cell_does_for_a_datum_it_does_not_watch_is_a_fault_named_by_watc
     );
     let router = serve(&Shared::new(Ok(source)));
     assert_eq!(
-        get_json(&router, "/api/v1/flow").await,
+        get_json(&router, "/api/v1/flows/shown").await,
         json!({
             "state": "faults",
             "faults": [
@@ -296,7 +296,7 @@ async fn a_block_the_outside_writes_is_given_with_the_name_of_its_source_and_a_b
     );
     let source = edit(source, None, "reads = [\"go\"]", "reads = [\"go\", \"content\"]");
     let router = serve(&Shared::new(Ok(source)));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     let blocks = &answer["flow"]["blocks"];
     assert_eq!(
         blocks[4]["writtenBy"],
@@ -334,7 +334,7 @@ async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() 
     let mut own = read("content");
     own["kind"] = json!("testOnOwnOutput");
     assert_eq!(
-        get_json(&router, "/api/v1/flow").await,
+        get_json(&router, "/api/v1/flows/shown").await,
         json!({
             "state": "faults",
             "faults": [
@@ -363,7 +363,7 @@ async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() 
         "outputs = [\"plan\", \"content\"]",
     );
     let router = serve(&Shared::new(Ok(source)));
-    let faults = &get_json(&router, "/api/v1/flow").await["faults"];
+    let faults = &get_json(&router, "/api/v1/flows/shown").await["faults"];
     assert_eq!(
         faults[1],
         json!({
@@ -375,7 +375,7 @@ async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() 
 
     let source = edit(tiny(), None, "reads = [\"go\"]", "reads = []");
     let router = serve(&Shared::new(Ok(source)));
-    let faults = &get_json(&router, "/api/v1/flow").await["faults"];
+    let faults = &get_json(&router, "/api/v1/flows/shown").await["faults"];
     assert_eq!(
         faults[1],
         json!({ "file": "flow.toml", "field": "tests.may_merge.reads", "what": { "kind": "readsEmpty", "test": "may_merge" } })
@@ -392,7 +392,7 @@ async fn a_block_a_cell_must_write_that_is_not_among_its_outputs_is_a_fault_give
     );
     let router = serve(&Shared::new(Ok(source)));
     assert_eq!(
-        get_json(&router, "/api/v1/flow").await,
+        get_json(&router, "/api/v1/flows/shown").await,
         json!({
             "state": "faults",
             "faults": [
@@ -424,7 +424,7 @@ async fn the_faults_of_a_cell_s_task_and_act_are_given_with_the_act_it_names() {
     );
     let router = serve(&Shared::new(Ok(source)));
     assert_eq!(
-        get_json(&router, "/api/v1/flow").await,
+        get_json(&router, "/api/v1/flows/shown").await,
         json!({
             "state": "faults",
             "faults": [
@@ -439,7 +439,7 @@ async fn the_faults_of_a_cell_s_task_and_act_are_given_with_the_act_it_names() {
     let source = edit(tiny(), Some("merge"), "act = \"merge\"\n", "");
     let router = serve(&Shared::new(Ok(source)));
     assert_eq!(
-        get_json(&router, "/api/v1/flow").await["faults"],
+        get_json(&router, "/api/v1/flows/shown").await["faults"],
         json!([{ "file": "merge.toml", "field": "act", "what": { "kind": "noAct" } }])
     );
 }
@@ -473,7 +473,7 @@ async fn a_test_of_what_stands_is_given_with_its_kind() {
         "outputs = [\"plan\", \"opinions\"]",
     );
     let router = serve(&Shared::new(Ok(source)));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
         answer["flow"]["tests"][0],
         json!({
@@ -496,7 +496,7 @@ async fn a_test_of_content_is_given_with_its_kind_and_no_value() {
         "kind = \"any_content\"\nreads = [\"go\", \"plan\"]",
     );
     let router = serve(&Shared::new(Ok(source)));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
         answer["flow"]["tests"][0],
         json!({
@@ -521,7 +521,7 @@ async fn a_definition_that_does_not_compile_is_given_as_its_faults_each_with_its
     let source = edit(source, None, "calls = 40", "calls = 0");
     let router = serve(&Shared::new(Ok(source)));
     assert_eq!(
-        get_json(&router, "/api/v1/flow").await,
+        get_json(&router, "/api/v1/flows/shown").await,
         json!({
             "state": "faults",
             "faults": [
@@ -545,7 +545,7 @@ async fn a_file_that_cannot_be_read_is_a_fault_of_the_whole_file_with_the_parser
     let mut source = tiny();
     source.cells.insert("review".to_string(), "title = ".to_string());
     let router = serve(&Shared::new(Ok(source)));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     let fault = &answer["faults"][0];
     assert_eq!((&fault["file"], &fault["field"]), (&json!("review.toml"), &json!("")));
     assert_eq!(fault["what"]["kind"], "unreadable");
@@ -559,7 +559,8 @@ async fn a_file_that_cannot_be_read_is_a_fault_of_the_whole_file_with_the_parser
 async fn a_directory_that_cannot_be_read_is_said_so_with_its_path() {
     let missing = std::env::temp_dir().join(format!("web-no-flow-{}", std::process::id()));
     let router = web::router(web::Flows::dirs(missing.clone(), Box::new(has)));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let name = missing.file_name().unwrap().to_string_lossy().into_owned();
+    let answer = get_json(&router, &format!("/api/v1/flows/{name}")).await;
     assert_eq!(answer["state"], "unreadable");
     let reason = answer["reason"].as_str().unwrap();
     assert!(reason.starts_with(&format!("{}: ", missing.display())), "{reason}");
@@ -577,9 +578,10 @@ async fn a_directory_is_read_again_for_each_request_so_that_an_edit_shows() {
     };
     write(&tiny());
     let router = web::router(web::Flows::dirs(PathBuf::from(&dir), Box::new(has)));
-    assert_eq!(get_json(&router, "/api/v1/flow").await["flow"]["name"], "tiny");
+    let path = format!("/api/v1/flows/{}", dir.file_name().unwrap().to_string_lossy());
+    assert_eq!(get_json(&router, &path).await["flow"]["name"], "tiny");
     write(&edit(tiny(), None, "name = \"tiny\"", "name = \"small\""));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, &path).await;
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(answer["flow"]["name"], "small");
 }
@@ -588,28 +590,29 @@ async fn a_directory_is_read_again_for_each_request_so_that_an_edit_shows() {
 async fn what_the_reader_gives_is_read_again_for_each_request() {
     let shown = Shared::new(Ok(tiny()));
     let router = serve(&shown);
-    assert_eq!(get_json(&router, "/api/v1/flow").await["state"], "compiled");
+    assert_eq!(get_json(&router, "/api/v1/flows/shown").await["state"], "compiled");
     shown.set(Err("gone".to_string()));
     assert_eq!(
-        get_json(&router, "/api/v1/flow").await,
+        get_json(&router, "/api/v1/flows/shown").await,
         json!({ "state": "unreadable", "reason": "gone" })
     );
 }
 
 /// The interface over this definition, as an engine that started with `installed` runs beside the page.
 fn serve_beside_an_engine(shown: &Shared, installed: Option<String>) -> axum::Router {
-    web::router(web::Flows {
+    web::router(web::Flows(vec![web::Offered {
+        name: SHOWN.to_string(),
         shown: shown.read(),
         has: Box::new(has),
         alike: web::given::Alike::default(),
         installed,
-    })
+    }]))
 }
 
 /// The version an engine that started with the small flow, as it is written in `tiny`, runs it by.
 fn tiny_s_version() -> String {
     let flow = flow::compile(&tiny(), &has(&tiny())).unwrap();
-    web::installed_version(&[flow]).expect("a flow was given")
+    web::installed_version(&flow)
 }
 
 // An engine runs beside the page: the answer names the version it runs, and says whether the files read now make it
@@ -618,7 +621,7 @@ fn tiny_s_version() -> String {
 #[tokio::test]
 async fn files_that_make_the_version_the_engine_runs_are_said_to_be_the_same() {
     let router = serve_beside_an_engine(&Shared::new(Ok(tiny())), Some(tiny_s_version()));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
         answer["installed"],
         json!({ "version": tiny_s_version(), "same": true })
@@ -630,7 +633,7 @@ async fn files_that_make_the_version_the_engine_runs_are_said_to_be_the_same() {
 async fn files_edited_since_the_engine_started_are_said_to_differ_and_still_shown() {
     let edited = edit(tiny(), None, "runs = 3", "runs = 4");
     let router = serve_beside_an_engine(&Shared::new(Ok(edited)), Some(tiny_s_version()));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
         answer["installed"],
         json!({ "version": tiny_s_version(), "same": false })
@@ -646,7 +649,7 @@ async fn the_version_the_engine_runs_is_said_whatever_the_files_read_now_are() {
     let installed = Some(tiny_s_version());
     let faults = get_json(
         &serve_beside_an_engine(&Shared::new(Ok(broken)), installed.clone()),
-        "/api/v1/flow",
+        "/api/v1/flows/shown",
     )
     .await;
     assert_eq!(faults["state"], "faults");
@@ -657,7 +660,7 @@ async fn the_version_the_engine_runs_is_said_whatever_the_files_read_now_are() {
     // Files that cannot be read are not said to be the same or to differ.
     let gone = get_json(
         &serve_beside_an_engine(&Shared::new(Err("gone".to_string())), installed),
-        "/api/v1/flow",
+        "/api/v1/flows/shown",
     )
     .await;
     assert_eq!(
@@ -669,28 +672,24 @@ async fn the_version_the_engine_runs_is_said_whatever_the_files_read_now_are() {
 #[tokio::test]
 async fn where_no_engine_runs_beside_the_page_no_version_is_said() {
     let router = serve(&Shared::new(Ok(tiny())));
-    let answer = get_json(&router, "/api/v1/flow").await;
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(answer["state"], "compiled");
     assert!(answer.get("installed").is_none(), "{answer}");
 }
 
-// The page shows the first flow the engine is given, and the engine keeps its flows by their names: the version is the
-// first given's, not the first by name.
+// The engine keeps each of its flows by a version of its own, which the page says of that flow and no other.
 #[test]
-fn the_version_of_the_flow_shown_is_that_of_the_first_flow_the_engine_is_given() {
+fn the_version_of_a_flow_is_that_of_its_own_files() {
     let compile = |name: &str| {
         let source = edit(tiny(), None, "name = \"tiny\"", &format!("name = \"{name}\""));
         flow::compile(&source, &has(&source)).unwrap()
     };
-    let (shown, other) = (compile("tiny"), compile("another"));
-    let (shown_version, other_version) = (
-        web::installed_version(std::slice::from_ref(&shown)).unwrap(),
-        web::installed_version(std::slice::from_ref(&other)).unwrap(),
+    let (tiny_flow, another) = (compile("tiny"), compile("another"));
+    assert_ne!(web::installed_version(&tiny_flow), web::installed_version(&another));
+    assert_eq!(
+        web::installed_version(&tiny_flow),
+        web::installed_version(&compile("tiny"))
     );
-    assert_ne!(shown_version, other_version);
-    // "another" comes before "tiny" by name, so the first by name is not the first given.
-    assert_eq!(web::installed_version(&[shown, other]), Some(shown_version));
-    assert_eq!(web::installed_version(&[]), None);
 }
 
 /// A TOML file of the engineer flow, as written.
@@ -729,7 +728,7 @@ fn names_of(list: &Value) -> Vec<String> {
 // what every agent cell reads first and none of it a block the cell's own file names.
 #[tokio::test]
 async fn the_engineer_flow_s_cells_are_given_as_their_files_write_what_they_watch_and_read() {
-    let answer = get_json(&the_engineer_s_flow(), "/api/v1/flow").await;
+    let answer = get_json(&the_engineer_s_flow(), "/api/v1/flows/engineer").await;
     let flow = &answer["flow"];
     let file = engineer_file("flow.toml");
     let groups: BTreeMap<String, Vec<String>> = (file["groups"].as_table().unwrap().iter())
@@ -846,7 +845,7 @@ fn kinds_json(kinds: &BTreeMap<String, String>) -> Value {
 // what the route gives now: kept from an earlier flow, those tests would test a flow that is not there.
 #[tokio::test]
 async fn the_page_s_copy_of_the_engineer_flow_is_what_the_route_gives_for_it() {
-    let (status, _, body) = ask(&the_engineer_s_flow(), Method::GET, "/api/v1/flow").await;
+    let (status, _, body) = ask(&the_engineer_s_flow(), Method::GET, "/api/v1/flows/engineer").await;
     assert_eq!(status, StatusCode::OK);
     let copy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/src/graph/engineer-flow.json");
     let kept = std::fs::read(&copy).unwrap();

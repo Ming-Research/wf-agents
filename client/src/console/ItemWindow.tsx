@@ -11,11 +11,10 @@
 // what it asks, as it was written, its options with what each does and what follows, and the one it recommends; one the
 // engine's one list of what waits on the owner names on the red tint, framed in red, the look of every stop, an
 // answered one settled, its options words, the number of an item in them a link, with the one taken marked and nothing
-// to press. Each is picked by a press on an option and let go by another, and at the end of the last section a button
-// as wide as the body confirms them, which counts the picks, waits until each choice has one and sends each question's
-// answer to the engine; once confirmed, the picks stand, settled; and last, each block the owner may write that keeps
-// the work from going on, drawn as such a question is, its values the options, with a button that writes the one
-// picked), what each section the engine says is new to the owner holds on the ground of what is new, the word New by
+// to press. Each is picked by a press on an option and let go by another, and each card that has a question to answer
+// ends with Next, which goes to the work's next question, Send, which sends every question picked and counts them, and
+// Discuss; and last, each block the owner may write that keeps the work from going on, drawn as such a question is, its
+// values the options, with a button that writes the one picked), what each section the engine says is new to the owner holds on the ground of what is new, the word New by
 // its title; under the body, Architect, the item's talk with the architect, which no agent is given: its messages, the
 // owner's and the architect's, and a box to say something to the architect, which keeps what is typed until the engine
 // takes it, saying it follows the item; and under it Agents, the messages of the owner and the work's cells: the
@@ -130,7 +129,6 @@ import {
   type MessageCell,
   messagesAbout,
   type Part,
-  picks,
   type Pointing,
   quoteOf,
   replyIsNew,
@@ -345,9 +343,6 @@ export type ItemPanelProps = {
   /// The stop of the work the window is to bring to the top of what it shows, by its place among the stops it draws,
   /// -1 for the last; asked again each time `seq` changes ([`STOP`]).
   stop?: { at: number; seq: number };
-  /// Told that the owner pressed the button under the stop at `at`, which goes to the next stop as n does; with none,
-  /// the stops draw no such button.
-  onNextStop?: (at: number) => void;
   /// Told that the owner chose the stop at `at` by a click on its frame, from which the walk goes on.
   onStopChosen?: (at: number) => void;
   /// The area new to the owner that the page asks the window to bring into view, as m and M walk: the first (`way` 1) or
@@ -385,12 +380,25 @@ function viewOf(el: HTMLElement): { top: number; bottom: number } {
 /// the red and the orange counts of the item's card count, and what n and N walk on the console.
 const STOP = '.cw-choice[data-wait]:not(.cw-choice-done)';
 
-/// The keys of the stops the window draws, in its order; what the button under one does; and the key of the stop
-/// chosen, which stands in a soft light.
-const StopsContext = createContext<{ keys: string[]; next?: (at: number) => void; chosen: string | null }>({
-  keys: [],
-  chosen: null,
-});
+/// What a question's card needs to send the answers picked: how many questions are picked and how many stand to be
+/// answered, whether a send is under way, why the last was refused, the card it was pressed on, and the send itself.
+type Answers = {
+  picked: number;
+  all: number;
+  waiting: boolean;
+  refused: string | null;
+  pressed: string | null;
+  send: (from: string) => void;
+};
+
+/// The keys of the stops the window draws, in its order; what the button under one does; the key of the stop chosen,
+/// which stands in a soft light; and what a question's card needs to send the answers picked.
+const StopsContext = createContext<{
+  keys: string[];
+  next: (at: number) => void;
+  chosen: string | null;
+  answers: Answers | null;
+}>({ keys: [], next: () => undefined, chosen: null, answers: null });
 
 /// The class a stop's frame takes while it is the one chosen.
 function useChosen(at: string | undefined): string {
@@ -398,19 +406,46 @@ function useChosen(at: string | undefined): string {
   return at !== undefined && at === chosen ? ' cw-stop-chosen' : '';
 }
 
-/// Under a stop of the work, the button that goes to the next, as n does, saying which of the item's stops this one is
-/// and how many there are; none under the last, and none where the window has no walk.
+/// Under a stop of the work, the button that goes to the work's next stop, the last going back to the first: on a
+/// question always, greyed where the work has only the one; on another stop only where there is another.
 function NextStop({ at, beside = false }: { at: string | undefined; beside?: boolean }) {
   const { keys, next } = useContext(StopsContext);
   const k = at === undefined ? -1 : keys.indexOf(at);
-  if (next === undefined || k < 0 || k === keys.length - 1) return null;
+  if (k < 0 || (!beside && keys.length < 2)) return null;
   const button = (
-    <Button title="Go to the next question, as n does" onClick={() => next(k)}>
-      {`Next (${k + 1}/${keys.length})`}
+    <Button
+      title={keys.length > 1 ? 'Go to the next question of this work' : 'It has no other question'}
+      disabled={keys.length < 2}
+      onClick={() => next(k)}
+    >
+      Next
     </Button>
   );
-  // On a question's last row it stands just left of Discuss; on a card with no such row, on a row of its own.
+  // On a question's last row it stands before Send and Discuss; on a card with no such row, on a row of its own.
   return beside ? <span className="cw-next">{button}</span> : <div className="cw-stop-acts">{button}</div>;
+}
+
+/// On a question's last row, the button that sends every question picked, saying how many are and of how many, wherever
+/// the question stands; and what the engine refused of it, under the row of the card it was pressed on.
+function SendAnswers({ at }: { at: string }) {
+  const { answers } = useContext(StopsContext);
+  if (answers === null) return null;
+  return (
+    <Button
+      title="Send every answer picked"
+      disabled={answers.waiting || answers.picked === 0}
+      onClick={() => answers.send(at)}
+    >
+      {`Send (${answers.picked}/${answers.all})`}
+    </Button>
+  );
+}
+
+/// Why the engine refused the answers the card `at` was pressed to send.
+function SendRefused({ at }: { at: string }) {
+  const { answers } = useContext(StopsContext);
+  if (answers === null || answers.refused === null || answers.pressed !== at) return null;
+  return <p className="failed small">{answers.refused}</p>;
 }
 
 /// The window's item. Its lines and its body are the item's own: what one item was sending, or was refused, is not
@@ -437,7 +472,6 @@ function ItemView({
   onTab,
   wait,
   stop,
-  onNextStop,
   onStopChosen,
   area,
   onArea,
@@ -541,7 +575,7 @@ function ItemView({
   // What starts folded as the window opens the item, decided once then, and the sections of it the owner opened since,
   // which stay open from tab to tab.
   const [shut] = useState(() =>
-    shutAtFirst(news, waitsOf(work).length > 0 || aheadOf(work) > 0 || body.choicesWait),
+    shutAtFirst(news, waitsOf(work).length > 0 || aheadOf(work) > 0),
   );
   const [unshut, setUnshut] = useState<ReadonlySet<string>>(new Set());
   const folds = (title: string, starts: boolean) => ({
@@ -559,7 +593,6 @@ function ItemView({
   const [quote, setQuote] = useState<string | null>(null);
   const [offer, setOffer] = useState<{ x: number; y: number; text: string } | null>(null);
   // What the owner's last Confirm did, said under it.
-  const [confirmed, setConfirmed] = useState<string | null>(null);
   // Whom the message being written goes to, where the owner chose; and how many times a question was taken to Agents,
   // to bring the box into view once it is drawn for the cell chosen, opening the section first where it is folded.
   const [messageTo, setMessageTo] = useState<string | null>(null);
@@ -597,10 +630,20 @@ function ItemView({
   // The stop chosen, by n and N or by a click on its frame outside its buttons and fields; one at a time, and none
   // once Escape is pressed. Another item is another window, with none chosen.
   const [chosenStop, setChosenStop] = useState<string | null>(null);
-  const walk = useMemo(
-    () => ({ keys: stops, next: onNextStop, chosen: chosenStop }),
-    [stops, onNextStop, chosenStop],
+  // The button under a stop goes to the work's next, the last back to the first, and the console's walk with n goes on
+  // from there.
+  const nextStop = useCallback(
+    (at: number) => {
+      const cards = [...(inner.current?.querySelectorAll<HTMLElement>(STOP) ?? [])];
+      if (cards.length === 0) return;
+      const to = (at + 1) % cards.length;
+      setChosenStop(cards[to].dataset.wait ?? null);
+      cards[to].scrollIntoView({ block: 'start' });
+      onStopChosen?.(to);
+    },
+    [onStopChosen],
   );
+  const walk = useMemo(() => ({ keys: stops, next: nextStop, chosen: chosenStop }), [stops, nextStop, chosenStop]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setChosenStop(null);
@@ -755,7 +798,7 @@ function ItemView({
   const questions = questionsStanding(read?.questions, work)
     .filter(placed)
     .map((c) => (c.confirmed === true ? c : { ...c, chosen: answers[pickKey(c)] ?? null }));
-  // Those still to answer, which Confirm sends.
+  // Those still to answer.
   const toAnswer = questions.filter((q) => q.confirmed !== true);
   // Whether a question has its answer: an option picked.
   const answered = (q: Choice) => q.chosen !== null;
@@ -813,42 +856,25 @@ function ItemView({
     [...(inner.current?.querySelectorAll<HTMLElement>('[data-wait]') ?? [])]
       .find((c) => c.dataset.wait === answerKey(name))
       ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  // The last section as drawn: its own parts, a choice of them open while its choices wait to be confirmed, then the
-  // questions no text holds; with no section, those questions alone.
+  // The last section as drawn: its own parts, then the questions no text holds; with no section, those questions alone.
   const last = sections.at(-1);
   const own = last?.parts ?? [];
   const after = questions.filter((q) => !(q.asks !== undefined && held.has(q.asks.question)));
-  const asked: Part[] = [
-    ...(body.choicesWait ? own : own.map((p) => (p.kind === 'choice' ? { ...p, confirmed: true } : p))),
-    ...after,
-  ];
-  // A press on an option of a part of the last section: of a question after its own parts, or of its own choice, by
-  // its place.
+  const asked: Part[] = [...own, ...after];
+  // A press on an option of a question after the last section's own parts, by its place.
   const choose = (at: number, option: number) => {
     const q = after[at - own.length];
-    if (q !== undefined) {
-      pickQuestion(q, option);
-      return;
-    }
-    const pick = (p: Part, i: number): Part =>
-      i === at && p.kind === 'choice' ? { ...p, chosen: p.chosen === option ? null : option } : p;
-    setBody((was) => ({
-      ...was,
-      sections: was.sections.map((s, n) => (n === was.sections.length - 1 ? { ...s, parts: s.parts.map(pick) } : s)),
-    }));
+    if (q !== undefined) pickQuestion(q, option);
   };
-  // One Confirm for the last section's choices and the questions: each question's answer is sent, one after another,
-  // as the option picked, counted from one, to the version of the work's question. Once all are taken, the section's
-  // picks stand.
+  // Every question picked is sent, from whichever card: each answer, one after another, as the option picked, counted
+  // from one, to the version of the work's question. Those not picked stay as they stand.
   const answering = useSending(send);
-  const ownPicks = body.choicesWait ? picks(body) : { picked: 0, all: 0 };
-  const count = {
-    picked: ownPicks.picked + toAnswer.filter(answered).length,
-    all: ownPicks.all + toAnswer.length,
-  };
-  const confirm = async () => {
-    for (const q of toAnswer) {
-      if (q.asks === undefined || !answered(q)) continue;
+  const [sentFrom, setSentFrom] = useState<string | null>(null);
+  const picked = toAnswer.filter(answered);
+  const sendAnswers = async (from: string) => {
+    setSentFrom(from);
+    for (const q of picked) {
+      if (q.asks === undefined) continue;
       const taken = await answering.send({
         kind: 'answer',
         question: q.asks.question,
@@ -857,10 +883,14 @@ function ItemView({
       });
       if (!taken) return;
     }
-    if (body.choicesWait) {
-      setBody((was) => ({ ...was, choicesWait: false }));
-      setConfirmed('You confirmed the plan.');
-    }
+  };
+  const answersToSend = {
+    picked: picked.length,
+    all: toAnswer.length,
+    waiting: answering.waiting,
+    refused: answering.refused,
+    pressed: sentFrom,
+    send: (from: string) => void sendAnswers(from),
   };
   // A passage selected in the body offers to be quoted, by a button just above it.
   const selected = () => {
@@ -881,7 +911,7 @@ function ItemView({
     setQuote(null);
   };
   return (
-    <StopsContext.Provider value={walk}>
+    <StopsContext.Provider value={{ ...walk, answers: answersToSend }}>
       <div className="cw-item" ref={inner} onClick={chooseStop}>
         <header className="drawer-head">
           <span className="drawer-id">{itemName(item.number)}</span>
@@ -960,7 +990,7 @@ function ItemView({
                   parts={asked}
                   keep={rulings.length > 0 || toAnswer.length > 0}
                   empty={last === undefined ? undefined : nothingYet}
-                  choose={body.choicesWait || toAnswer.length > 0 ? choose : undefined}
+                  choose={toAnswer.length > 0 ? choose : undefined}
                   discuss={discuss}
                   about={about}
                   jump={jump}
@@ -969,18 +999,6 @@ function ItemView({
                   askedBy={askedBy}
                   after={
                     <>
-                      {body.choicesWait || toAnswer.length > 0 ? (
-                        <button
-                          type="button"
-                          className="button button-primary cw-confirm"
-                          disabled={answering.waiting || count.picked < count.all}
-                          onClick={() => void confirm()}
-                        >
-                          {count.all > 0 ? `Confirm (${count.picked}/${count.all})` : 'Confirm'}
-                        </button>
-                      ) : null}
-                      {answering.refused !== null && <p className="failed small">{answering.refused}</p>}
-                      {confirmed !== null ? <p className="cw-done">{confirmed}</p> : null}
                       {rulings.map((r) => (
                         <RulingBox key={r.key} ruling={r} act={send} links={pointersOf(null)} />
                       ))}
@@ -1339,7 +1357,7 @@ function Section({
   parts: Part[];
   /// Draws the section with no parts, for what stands under them.
   keep?: boolean;
-  /// Picks an option of a choice, while its choices wait to be confirmed.
+  /// Picks an option of a question.
   choose?: (at: number, option: number) => void;
   /// Takes a choice to Agents.
   discuss?: (c: Choice) => void;
@@ -1490,10 +1508,11 @@ function millisecondsOf(value: string): number {
   return said === null ? 0 : Number.parseFloat(said[1]) * (said[2] === 's' ? 1000 : 1);
 }
 
-/// A choice of the plan: a press on an option picks it, on another changes the pick, and on the one picked lets it go,
-/// until it is confirmed; once confirmed, it is settled, and its options are words with the one taken marked.
-/// Discuss takes it to Agents, confirmed or not; under its options, how many messages are about it, which
-/// brings the first into view. A question the engine's list names holds the work, at its cell or at the merge: on the
+/// A question: a press on an option picks it, on another changes the pick, and on the one picked lets it go, until it is
+/// answered; once answered, it is settled, and its options are words with the one taken marked. A question to answer
+/// ends with the buttons Next, which goes to the work's next, Send, which sends every question picked, and Discuss,
+/// which takes it to Agents, answered or not; under its options, how many messages are about it, which brings the first
+/// into view. A question the engine's list names holds the work, at its cell or at the merge: on the
 /// red tint, framed in red, the look of every stop.
 function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
   p: Choice;
@@ -1514,8 +1533,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
   // The key it is a stop by, where it is one: a question not yet answered.
   const stopKey = pick === undefined ? undefined : waitKeyOf(p);
   const lit = useChosen(stopKey);
-  // Its last row, while it is open: how many messages are about it, and Discuss, with the button to the next stop
-  // just left of Discuss.
+  // Its last row, while it is open: how many messages are about it, then Next, Send and Discuss.
   const foot = open && (messages.length > 0 || discuss !== undefined);
   // The card's height before the press, which the turn is drawn from.
   const was = useRef<number | null>(null);
@@ -1576,6 +1594,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
             <span />
           )}
           <NextStop at={stopKey} beside />
+          {stopKey !== undefined && p.asks !== undefined ? <SendAnswers at={stopKey} /> : null}
           {discuss !== undefined ? (
             <Button
               title={
@@ -1590,6 +1609,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
           ) : null}
         </div>
       ) : null}
+      {stopKey !== undefined && p.asks !== undefined ? <SendRefused at={stopKey} /> : null}
       {!foot && <NextStop at={stopKey} />}
       {open ? (
         <button type="button" className="cw-choice-turn" onClick={turn}>

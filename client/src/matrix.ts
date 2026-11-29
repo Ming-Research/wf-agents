@@ -5,6 +5,21 @@
 // be tested without drawing: the order of the rows, the marks and the ways back.
 
 import type { Block, Cell, Condition, Flow, InputKind, Line, Test } from './api';
+import type { MarkKey } from './marks';
+
+/// The marks the flow's two charts, the matrix and the flowchart, both draw, in the order both legends list them first:
+/// what a cell does with a datum, what a cell waits for, the way back and who writes a datum besides the cells.
+export const FLOW_SHARED_MARKS: MarkKey[] = [
+  'watches',
+  'reads',
+  'latest',
+  'lastAndLatest',
+  'all',
+  'requires',
+  'wayBack',
+  'people',
+  'outside',
+];
 
 /// What a cell does with a datum: a new version of it runs the cell (`watches`), the cell is given it and it runs
 /// nothing (`reads`), the cell may write it (`outputs`); the kind the cell is given it in, where it is given it; and
