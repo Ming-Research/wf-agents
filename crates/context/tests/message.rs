@@ -1770,3 +1770,66 @@ fn a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_the_same
     let (_, after, _) = at(READABLE + 1);
     assert!(after.ends_with("the whole is too long to read.)"), "{after}");
 }
+
+// The line after the fence says how many of the bytes the records hold are not in the message. What the carrier gave of
+// a block that holds test results has, in place of what each test said and was cut, a marker of its own, whose bytes are
+// not the records': so the bytes of the records that are in the message are those of the text given less its markers,
+// and the line says the bytes of the rest, which are the same the marker in the fence says it left out. Here the records
+// hold 500 lines of ten bytes; the text given has the first fifty, a marker saying four thousand bytes left out, and the
+// last fifty.
+#[test]
+fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_message_not_the_bytes_the_markers_add()
+{
+    let mut sim = support::small();
+    let blocks = &mut std::sync::Arc::make_mut(&mut sim.flow).blocks;
+    blocks
+        .get_mut(&BlockId::from("request"))
+        .expect("the flow has the block")
+        .holds_test_results = true;
+    let stored = lines_of(500);
+    sim.writes("request", &stored);
+    let round = sim.round().expect("the plan is entered");
+    let place = sim.version("request");
+    let lines: Vec<&str> = stored.lines().collect();
+    let given = format!(
+        "{}\n[400 lines, 4000 bytes of what it said are left out]\n{}",
+        lines[..50].join("\n"),
+        lines[450..].join("\n")
+    );
+    let given_as = BTreeMap::from([((BlockId::from("request"), Seq(place)), given)]);
+    let changes = sim.changes(&round);
+    let carried = context::Carried {
+        about: context::sim::FOR,
+        main: None,
+        compared: &sim.compared,
+        changes: &changes,
+        given_as: &given_as,
+        named: &sim.named,
+        results: &BTreeMap::new(),
+    };
+    let entered = context::enter(
+        &sim.flow,
+        &sim.words,
+        &sim.work,
+        round.run,
+        round.number,
+        &carried,
+        false,
+    )
+    .expect("the round is entered");
+    let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
+    assert!(
+        body.contains("[400 lines, 4000 bytes of what it said are left out]"),
+        "{body}"
+    );
+    // The records hold 4999 bytes (the line break at their end is not counted); the message has the first fifty lines,
+    // ten bytes each, and the last fifty, of which the last is nine bytes: 999. The lines 50 to 449 are not in it.
+    let (size, left) = (stored.trim_end_matches('\n').len(), 400 * 10);
+    assert_eq!(size, 4999);
+    assert_eq!(
+        after,
+        format!(
+            "({left} of {size} bytes of `request`, version 1, are left out; the whole is version {place} of the block in the records.)"
+        )
+    );
+}
