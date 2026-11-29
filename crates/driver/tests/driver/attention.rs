@@ -1606,6 +1606,7 @@ fn a_nightly_red_and_a_red_test_on_main_are_one_line_since_the_earlier_time() {
         works,
         nightly,
         came,
+        ..
     } = &lines[0].heed
     else {
         panic!("a red main: {lines:?}");
