@@ -357,6 +357,9 @@ pub enum On {
     /// The flow here with the look at whether the work merges between the build and the check, which writes what it
     /// finds in `mergeable_found`.
     Looking,
+    /// The flow here, with the build able to ask the owner, as the trial flow's build is: its own questions and words
+    /// are among its outputs, and the engine asks what it asks of a work in them.
+    Asking,
 }
 
 /// What the fake was given in one call.
@@ -461,7 +464,7 @@ fn compiled(on: On) -> Compiled {
         On::Trial | On::Testing | On::Entries => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
-        On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
+        On::Acts | On::Looking | On::Asking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
         On::Deliver => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"),
         On::Study => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/study"),
     };
@@ -529,19 +532,20 @@ fn compiled(on: On) -> Compiled {
     // among its outputs and run it, and so do its own words, as they run every cell that may ask; each in the words the
     // repository's flows write them in, and of the kind every agent cell of the engineer's flow takes them in, under the
     // `[kinds]` its file ends with.
-    if let Some(build) = source
-        .cells
-        .get_mut("build")
-        .filter(|build| build.contains("watches = [\"plan\", \"opinions\"]"))
-    {
+    // The flow here has the same of its build where a test says so ([`On::Asking`]).
+    let (watched, handed) = match on {
+        On::Asking => (
+            "watches = [\"request\", \"place\", \"failures\"]",
+            "outputs = [\"code\", \"title\"]",
+        ),
+        _ => ("watches = [\"plan\", \"opinions\"]", "outputs = [\"code\"]"),
+    };
+    if let Some(build) = source.cells.get_mut("build").filter(|build| build.contains(watched)) {
         *build = (build.replace(
-            "watches = [\"plan\", \"opinions\"]",
-            "watches = [\"plan\", \"opinions\", \"build_questions\", \"build_words\"]",
+            watched,
+            &watched.replace(']', ", \"build_questions\", \"build_words\"]"),
         ))
-        .replace(
-            "outputs = [\"code\"]",
-            "outputs = [\"code\", \"build_questions\", \"build_words\"]",
-        );
+        .replace(handed, &handed.replace(']', ", \"build_questions\", \"build_words\"]"));
         assert!(build.ends_with('\n'), "the build's file ends with a line");
         build.push_str("build_questions = \"all\"\nbuild_words = \"all\"\n");
         let own = |file: &str| {

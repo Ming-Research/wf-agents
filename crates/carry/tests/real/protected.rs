@@ -117,7 +117,7 @@ async fn main_editing_the_guide_away_from_the_works_change_after_the_owner_let_i
         build_changes_guide: true,
         ..Fake::default()
     };
-    let mut real = Real::open(On::Acts, fake, None, PUTS_A_LINE_FIRST_IN_THE_GUIDE_ONCE);
+    let mut real = Real::open(On::Asking, fake, None, PUTS_A_LINE_FIRST_IN_THE_GUIDE_ONCE);
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.until(|real| real.unanswered_question(work).is_some()).await;
