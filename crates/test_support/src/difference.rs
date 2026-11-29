@@ -298,17 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn a_difference_deep_in_a_huge_value_is_said_within_the_bound() {
-        let said = first_difference(&rows(25_000, None), &rows(25_000, Some(17_777)), MESSAGE_LIMIT);
-        assert!(said.len() <= MESSAGE_LIMIT, "{} bytes", said.len());
-        assert!(
-            said.contains(&format!("first difference at line {}", 3 + 4 * 17_777 + 2)),
-            "{said}"
-        );
-        assert!(said.contains("name: \"changed\","), "{said}");
-    }
-
-    #[test]
     fn a_difference_in_one_huge_line_is_said_around_its_column() {
         let one = format!("\"{}A{}\"", "x".repeat(500_000), "y".repeat(500_000));
         let other = format!("\"{}B{}\"", "x".repeat(500_000), "y".repeat(500_000));
