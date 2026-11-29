@@ -909,10 +909,9 @@ pub(crate) mod tests {
     async fn tests_with_no_worktree_say_so() {
         let repo = Repo::new("true");
         let said = answered(&repo, RUN_TESTS).await;
-        assert!(
-            said.starts_with("The check `true` could not be run: the work has no worktree"),
-            "{said}"
-        );
+        // The commit to run is read from the worktree before the command begins, so the command is never started: the
+        // tool says no check ran, as it does for every host, and not that the project's command could not be run.
+        assert!(said.starts_with("No check ran (the work has no worktree"), "{said}");
     }
 
     #[tokio::test]
