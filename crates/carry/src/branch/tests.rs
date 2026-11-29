@@ -160,6 +160,28 @@ async fn a_branch_that_cannot_be_read_is_an_error_to_hand_in_and_not_a_list_of_n
     assert!(!why.is_empty(), "the error says why");
 }
 
+// A branch that cannot be read is an error to whoever tells the round what the outside wrote, as the round of a line that
+// only reads ends and as the first round takes main in, and not a read that told nothing: no other read of the branch
+// follows the first for such a round, so that nothing else would say it. The worktree is taken away. Fails where the
+// read's failure is printed and given as done, which tells nothing.
+#[tokio::test]
+async fn a_branch_that_cannot_be_read_is_an_error_to_tell_and_not_a_read_that_told_nothing() {
+    let (_repo, place) = started().await;
+    let mut looking = Looking::of(&reading_the_branch(), &Work::default(), reading(), None);
+    write(&place.dir, "design/a.md", "One.\n");
+    std::fs::remove_dir_all(&place.dir).expect("the worktree is taken away");
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let teller = service::RoundReply::new(WORK, RunId(1), to).teller();
+    for for_round in [false, true] {
+        let why = looking
+            .tell(&place, &teller, for_round)
+            .await
+            .expect_err("the read fails");
+        assert!(!why.is_empty(), "the error says why");
+    }
+    assert!(heard.try_recv().is_err(), "nothing is told of what could not be read");
+}
+
 // Each new head is kept under the engine's own reference as it is read, so that what the work committed outlives its
 // worktree and its branch, and git's collecting of what no reference holds.
 #[tokio::test]
