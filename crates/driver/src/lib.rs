@@ -145,7 +145,7 @@ use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, Vie
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{ResultGiven, fill};
-pub use outage::{Candidate, CannotRun, Checked, Down, Found, Limit, Move, Outage, Service, Until};
+pub use outage::{Candidate, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
 use store::{
     AccountAct, AccountRecord, AccountTaker, Change, Continues, EverythingPaused, First, Item, ItemChange, ItemNumber,
     Mains, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
@@ -501,13 +501,6 @@ impl AtOnce {
         let outage = self.agents.as_ref().filter(|outage| outage.holds())?;
         let (failure, why) = outage.down();
         (failure == Failure::CannotRun).then_some((outage.since, why))
-    }
-
-    /// Since when the agents' wait holds the rounds now, whatever cause every work shares it is: a usage limit, a command
-    /// line that cannot run, no network, or a service that does not serve.
-    pub fn down(&self) -> Option<Time> {
-        let outage = self.agents.as_ref().filter(|outage| outage.holds())?;
-        Some(outage.since)
     }
 
     /// Which rounds may begin now, as these waits say ([`Driver::gate`]).
@@ -1418,15 +1411,14 @@ impl Driver {
         if numbers.is_empty() {
             return Ok(());
         }
-        let at_once = self.at_once();
-        let (cannot_run, down) = self.shared_waits(&at_once);
+        let outside = self.outside_spans();
         let stops = self.stop_spans();
         for number in numbers {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
             let turns = self.turns_of_others(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &cannot_run, &down, turns, now);
+            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
@@ -2658,33 +2650,11 @@ impl Driver {
         &self.spans
     }
 
-    /// What holds every work at once as far as the agents' wait goes ([`AtOnce`] with none of the rest): what
-    /// [`Driver::shared_waits`] reads, for a reader of the waits that asks nothing of the slots taken, the turns and the
-    /// acts' host, whose worth is a scan of the records of every work each.
-    pub fn agents_at_once(&self) -> AtOnce {
-        AtOnce {
-            everything: None,
-            stopping: None,
-            agents: self.agents_wait(),
-            host: None,
-            taking: BTreeSet::new(),
-            turn: BTreeMap::new(),
-        }
-    }
-
-    /// Each wait in which the agents' command line could not run, and each stretch in which a cause every work shares held
-    /// the rounds of agents, in order, as a bar reads them: those that are over, worked out from the records of every
-    /// work once, and the one of each that stands now, where one does, from what every work reads alike
-    /// ([`AtOnce::cannot_run`], [`AtOnce::down`]).
-    pub fn shared_waits(&self, at_once: &AtOnce) -> (Vec<CannotRun>, Vec<Down>) {
-        let (mut cannot_run, mut down) = outage::shared_spans(self.rounds());
-        cannot_run.extend(at_once.cannot_run().map(|(since, why)| CannotRun {
-            from: since,
-            until: None,
-            why: why.to_string(),
-        }));
-        down.extend(at_once.down().map(|from| Down { from, until: None }));
-        (cannot_run, down)
+    /// Each stretch in which a cause every work shares held the rounds of a service, those that are over and the one of
+    /// each service that stands now, as a bar reads them: worked out from the rounds of every work once, and from
+    /// nothing the engine keeps in memory ([`outage::outside_spans`]).
+    pub fn outside_spans(&self) -> Vec<OutsideSpan> {
+        outage::outside_spans(self.rounds())
     }
 
     /// Each stretch another work of the work's project held the turn to check and merge, which what the work waited for
