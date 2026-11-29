@@ -294,7 +294,13 @@ export function fixtureSettings(): SettingsPage {
       {
         name: 'items',
         leftOut: false,
-        keys: [key('default_level', '"2"'), key('highest_level', '"3"', null, { kind: 'level' }), key('title_max', '20')],
+        keys: [
+          key('default_level', '"2"'),
+          key('highest_level', '"3"', null, { kind: 'level' }),
+          key('title_max', '20'),
+          key('children_warn', '10'),
+          key('children_max', '15'),
+        ],
       },
     ],
   };
