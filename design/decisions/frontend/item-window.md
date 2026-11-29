@@ -109,7 +109,7 @@ A cell's reply, or a message of the architect, counts as read only when the owne
 - rejected: an agent proposed that opening the Item tab read everything new in the item and all its replies at once; the owner rejected it, because a reply far down the window would count as read unseen, and the owner could not find it again.
 
 ### decision what-is-new-stands-on-a-ground-of-its-own
-A new section stands on the new ground only in the blocks changed since what the engine counts as read, whole where none is, a new reply and message whole, a bold New by the name; the card counts them.
+A new section stands on the new ground only in the blocks changed since it was read, whole where none is, a new reply and message whole, a bold New by the name; the card counts them.
 - replaced: A thin bar in the accent at the left of each passage the page found changed since the owner last read the item was on main; the owner changed it, because the bar was far too faint.
 - replaced: A strip over the window's body that counted them, with a link Mark as read, was on main; the owner changed it, because r marks the item read and the legend lists r, as it lists every key.
 - replaced: A whole new section on the ground, however little of it changed, was on main; the owner changed it, because a long plan changes in a few places each time and he could not see what changed.
