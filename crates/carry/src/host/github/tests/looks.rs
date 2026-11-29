@@ -71,8 +71,8 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
                 commit,
                 asking,
             };
-            let mut stop = Stop::never();
-            host.run_role(Role::Fast(fast), request, asked, &mut stop).await
+            let stop = Stop::never();
+            host.run_role(Role::Fast(fast), request, asked, &stop).await
         }
     };
     let poll = hub.host.config.fast_poll;

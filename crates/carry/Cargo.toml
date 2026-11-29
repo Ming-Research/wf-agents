@@ -15,6 +15,8 @@ decide = { path = "../decide" }
 driver = { path = "../driver" }
 engine = { path = "../engine" }
 flow = { path = "../flow" }
+# The waits for the runs of the full workflows, which go on together.
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 # The agents' program, reached through its interface alone: no program's own crate is a dependency.
 program = { path = "../program" }
 # The JUnit XML a fast CI reports its tests' results in.
