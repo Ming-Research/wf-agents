@@ -15,8 +15,8 @@ on without; decide the rest yourself. A question asks what to do, not how to cha
 answer settles a choice the design tree's rules give the owner. Set `waits` if you cannot go on without the answer, or
 going on by your recommendation would likely have to be undone at a cost: the work stops at this cell until the answer
 runs you again. Otherwise the work goes on by your recommendation. In a text, point to a question as `{{name}}`;
-`recommends` counts from 1. To rewrite a question, write it again under its name; to withdraw it, give its name and
-why, as for a `tree` question the owner says was no such choice. A question you do not write again stands, with its
+`recommends` counts the options from 1. To rewrite a question, write it again under its name; to withdraw it, give its
+name and why, once the owner's words show it was not needed. A question you do not write again stands, with its
 answer.'''
 # Told after the words, only to a cell that hands in a block every time.
 words_if_marked = '''

@@ -37,11 +37,36 @@ Reworded text instead of an added sentence (same session, same moment, 2026-11-2
    cache): the fork withdraws and quotes the withdrawal sentence; it says the last sentence alone would have kept the
    question. This adds 11 words to the text, and no sentence is added.
 
-The final text (the shortest form of point 5 with 12 words cut elsewhere in the same paragraph: "the option taken goes into the
-tree", which the engine's own line on a question marked `tree` says again, and a few words of the sentences on `waits`
-and `recommends`; 153 words against 154 before), same session, same moment, 2026-11-26:
+The text of point 5 with 12 words cut elsewhere in the same paragraph ("the option taken goes into the tree", which the
+engine's own line on a question marked `tree` says again, and a few words of the sentences on `waits` and `recommends`;
+153 words against 154 before), same session, same moment, 2026-11-26:
 
-6. Asked what it would do with `a-chosen-round-shows-lit` given only the final text, quoting the sentence ($0.03, read
-   from the cache): the fork withdraws it, quotes "to withdraw it, give its name and why, as for a `tree` question the
+6. Asked what it would do with `a-chosen-round-shows-lit` given only that text, quoting the sentence ($0.03, read from
+   the cache): the fork withdraws it, quotes "to withdraw it, give its name and why, as for a `tree` question the
    owner says was no such choice", names the return it would hand in (the question's name and a `withdrawn` reason),
-   and says its actual return was the one that did not withdraw.
+   and says its actual return was the one that did not withdraw. The owner then asked that the words not name the
+   one case of a `tree` question called no choice, and that a wording true for every asking cell be used if the fork
+   showed the case needs words at all; the rest of the text was left as it stood, and `recommends counts the options
+   from 1` restored.
+
+A general wording instead of the case (same session, same moment, 2026-11-28; the same question, the answer in
+`observations`; the words of a cell's questions as in the file, the last two sentences changed):
+
+7. The owner's change only (the clause on a `tree` question left out; "to withdraw it, give its name and why. A
+   question you do not write again stands, with its answer"; $0.32, cache expired): the fork leaves the question
+   standing and quotes the last sentence, as in point 3. The case needs words.
+8. "to withdraw one that has no point now, give its name and why" ($0.02): the fork leaves it standing; the answer has
+   made the question settled, so it says the question still has a point.
+9. "to withdraw it, give its name and why, once the owner's words or your own work show it need not have been asked"
+   ($0.02): the fork withdraws and quotes that sentence. 158 words against 154 before, so too long.
+10. The same with "once the owner or your work shows it was not needed" (154 words; about $0.03), "once the owner's words
+    show it was not needed" (152 words; about $0.03) and "once the owner's words show it need not have been asked"
+    (154 words; about $0.03): each fork withdraws and quotes the sentence.
+11. The text as it is now in the file, with "once the owner's words show it was not needed" (152 words against 154
+    before; the whole text of the file was given, a first run of it with its last word cut off gave the same answer):
+    withdraws `a-chosen-round-shows-lit` with its name and a reason, quotes that sentence, and drops the pointer to the
+    question from `plan_owner` ($0.03, read from the cache). The wording names no `tree` case: it holds for any
+    question the owner's words show was not needed.
+
+What this does not show: the rounds of later works, nor how a cell that is not R1 reads the sentence; the count of
+`tree_unchanged` send-backs in the `given` of the next works shows whether cells withdraw.
