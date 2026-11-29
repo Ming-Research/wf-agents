@@ -1,6 +1,6 @@
 # The item's window
 
-The window that the console, and a work's page for the work's item, open for an item: its tabs, its lines and stops, the questions in its body, the owner's words to each line, and what its Work, Step and Usage tabs show.
+The window that the console, and a work's page for the work's item, open for an item: its tabs, its lines and stops, the questions in its body, the owner's talk with the architect, the owner's words to each line, and what its Work, Step and Usage tabs show.
 
 ### decision one-window-on-the-console-and-a-works-page
 The window has four tabs, Item, Work, Step and Usage, the same on the console and on a work's page; Step shows the chosen row of the history, or else the run under way, or else the work's latest run.
@@ -75,32 +75,36 @@ A question the owner has answered opens folded to its first three lines, with a 
 - replaced: Every question drawn whole was on main; the owner changed it, because the window had grown far too long.
 - rejected: an agent proposed folding and unfolding a question instantly; the owner rejected it, because a question folded that way ended up out of view.
 
+### decision the-talk-with-the-architect-stands-before-agents
+Under the Item tab's body stands Architect, the owner's talk with the architect, and under it Agents, the owner's words to the work's cells and their answers.
+- replaced: The owner's words to the cells and their answers named Discussion was on main; the owner changed it, because beside the talk with the architect each section is named for the one the owner speaks with there.
+
 ### decision the-discussion-is-no-chat
-Each message of the discussion is a block across the window, with its writer, who it is to and when on its first line; the owner's own messages stand on the accent's tint, as a question's card does.
+Each message of Agents and Architect is a block across the window, its writer, when and in Agents whom it is to on its first line; the owner's own on the accent's tint, as a question's card is.
 - rejected: an agent proposed a chat layout, with the owner at the right and the agents at the left with pictures of them, in bubbles coloured by line; the owner rejected it, because it wastes room in a window that is already narrow.
 - rejected: an agent proposed tying each reply to the message it answers, by the runs' records or by numbered messages; the owner rejected it, because the background of his own messages sets them apart well enough for now.
 
 ### decision the-discussion-holds-the-owners-talk-alone
-The discussion holds only the owner's words to the work's cells and the cells' answers; what the reviews and the cells they review say to each other is not drawn there.
+Agents holds only the owner's words to the work's cells and the cells' answers; what the reviews and the cells they review say to each other is not drawn there.
 - replaced: The reviewers' messages drawn in the item's discussion was on main; the owner changed it, because there, without their context, they only waste the screen.
 - rejected: an agent proposed writing the review of the tree's changes and its back and forth into the item's discussion; the owner rejected it, because he does not want to read them.
 
 ### decision a-message-shows-a-clock-or-a-tick
-Each message carries a mark: the owner's to a cell a clock until a run of the cell has begun with it, then a tick; a cell's reply a clock until the owner clears its item, then a tick.
+Each message carries a clock until the one it is for has taken it in, then a tick: a cell once a run of it began with it, the architect once it answered it, the owner once he cleared the item.
 - replaced: A line at the bottom of the window saying who the words were sent to was on main; the owner changed it, because whether they were taken belongs on the sent message, not at the bottom.
 - replaced: A cell's reply with no mark of whether the owner had read it was on main; the owner changed it, because the owner wanted each reply marked read beside it, and the two marks already say that the one a message is for has taken it in.
 
 ### decision a-reply-counts-as-read-only-when-the-owner-clears-its-item
-A cell's reply counts as read only when the owner clears its item, with r or Mark as read, never by being seen; m and M bring the next area not cleared into view.
+A cell's reply, or a message of the architect, counts as read only when the owner clears its item, with r or Mark as read, never by being seen; m and M bring the next area not cleared into view.
 - replaced: A reply counted as read once it had stood fully in view of the window for about a second while the page was seen was on main; the owner changed it, because the owner sometimes has not finished or is still thinking, and wants to leave what is new to look elsewhere first.
 - rejected: an agent proposed that opening the Item tab read everything new in the item and all its replies at once; the owner rejected it, because a reply far down the window would count as read unseen, and the owner could not find it again.
 
 ### decision what-is-new-stands-on-a-ground-of-its-own
-What a new section holds and a new reply stand, as wide as every message, on a ground of the accent stronger than its tint, a bold New by the name; the strip counts them as the card does.
+What a new section holds, a new reply and the architect's new message stand, as wide as every message, on a ground of the accent stronger than its tint, a bold New by the name; the strip counts them.
 - replaced: A thin bar in the accent at the left of each passage the page found changed since the owner last read the item was on main; the owner changed it, because the bar was far too faint.
 
 ### decision the-owners-words-go-to-a-line
-The owner's words go to a line of the work's flow, picked from a row of buttons above the box: one for each line with a cell that takes words, each named by the line and that cell's id.
+The owner's words in Agents go to a line of the work's flow, picked from a row of buttons above the box: one for each line with a cell that takes words, each named by the line and that cell's id.
 - replaced: Three cells written into the page's code, the research, the deep research and the implementation, was on main; the owner changed it, because a page that names cells breaks the rule that it names none and takes its words from the flow's files.
 - rejected: the owner proposed attaching every message to the research, whose session would answer when the work came back to it; the owner rejected it, because after the deep research the plan comes from another session, and a remark on the implementation would take a detour through the research.
 - rejected: an agent proposed a button for every line, including the reviews'; the owner rejected it, because a cell that may ask the owner takes his words, and one that takes none asks nothing (principle who-asks-can-be-spoken-to).
@@ -160,9 +164,13 @@ A diff in a text of the window is folded under a row, as each file under the Wor
 - rejected: an agent proposed folding each diff under the fold of a section of the window, named by its path; the owner rejected it, because that made a heading in the body and named the file twice.
 
 ### decision every-section-of-the-window-folds
-Each section of the window, in every tab, is one fold: a row in a heading's colour with an arrow, its name and a line to the edge; it stays folded or open from one item to the next.
+Each section of the window, in every tab, is one fold: a row in a heading's colour with an arrow, its name and a line to the edge; what the owner folds stays folded from one item to the next.
 - replaced: Sections not set apart was on main; the owner changed it, because the plan was lost among the text.
 - replaced: Small headings with no line for the Work, Step and Usage tabs, in the console's own style, was on main; the owner changed it, because he asked for them to be made like the Item tab's, giving no reason.
+
+### decision what-holds-nothing-new-starts-folded
+As the window opens an item with something new and nothing waiting on the owner, each section of the Item tab that holds nothing new starts folded, until the owner opens it.
+- replaced: Each section opening as the owner last left it, in every item, was on main; the owner changed it, because the window was already too long before the talk with the architect was put in it.
 
 ### decision the-card-is-the-flows
 The outline of the version a work runs on names, from its flow's `card`, the data the item's card shows, in order; the page draws a section for each by its name and names no datum or flow of its own.

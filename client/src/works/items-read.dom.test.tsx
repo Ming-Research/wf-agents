@@ -142,6 +142,12 @@ function wire(serve: (since: string | undefined, n: number) => ItemsRead | Error
       loadCall: async () => {
         throw new Error('not read here');
       },
+      loadTalk: async () => {
+        throw new Error('not read here');
+      },
+      sayInTalk: async () => {
+        throw new Error('not said here');
+      },
       act: async () => null,
       loadEngine: async () => {
         w.engine += 1;

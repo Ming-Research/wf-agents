@@ -60,6 +60,12 @@ function sources(engine: Engine = { slots: 2, taken: 1, paused: null, keepWarm: 
     loadCall: async () => {
       throw new Error('not read here');
     },
+    loadTalk: async () => {
+      throw new Error('not read here');
+    },
+    sayInTalk: async () => {
+      throw new Error('not said here');
+    },
     act: async () => null,
     loadEngine: async () => engine,
     changes: (onChanged, onOpened) => {

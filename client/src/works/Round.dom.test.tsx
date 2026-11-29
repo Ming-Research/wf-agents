@@ -15,6 +15,7 @@ import {
   fixtureProjects,
   fixtureRound,
   fixtureSystem,
+  fixtureTalk,
   fixtureTold,
   fixtureVersion,
   fixtureWork,
@@ -56,6 +57,8 @@ function sourceOf(over: Partial<Source> = {}): Source & { reads: { doing: number
       return fixtureSystem(n, line, session);
     },
     loadCall: async (n, call) => fixtureCall(n, call),
+    loadTalk: async (item) => fixtureTalk(item),
+    sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async () => null,
     changes: () => () => undefined,
     ...over,

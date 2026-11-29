@@ -444,7 +444,7 @@ const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
     }),
   },
   {
-    starts: 'Waiting for your ruling',
+    starts: 'Waiting for something else',
     make: () => ({
       background: [
         { kind: 'text', text: 'Reported by the architect while merging two items that changed the same page.' },
@@ -456,7 +456,6 @@ const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
           text: 'Send the counts with the event that ends a work, and drop the timer that reads them again. Two files change: `live.ts` and the work list.',
         },
       ],
-      planWaits: true,
     }),
   },
   {
@@ -505,7 +504,7 @@ export const goalMock = (workDrawn: boolean, children: number): boolean => !work
 export const workTierMock = (): string => '2 (Sonnet)';
 
 /// Which of the bodies above an item takes: one that waits for the owner, the plans with choices; one running, the one
-/// with messages; one that waits for another, the one whose plan waits; any other, a short one.
+/// with messages; one that waits for something else, the one with a plan and nothing to answer; any other, a short one.
 function richOf(item: Item): string | null {
   const now = item.work.now;
   if (
@@ -517,7 +516,7 @@ function richOf(item: Item): string | null {
     )
   )
     return item.number % 2 === 0 ? 'Watch for anomalies and settle them' : 'New, and waiting for your answer';
-  if (now.kind === 'waits') return 'Waiting for your ruling';
+  if (now.kind === 'waits') return 'Waiting for something else';
   if (now.kind === 'round' || now.kind === 'next') return 'Running for 12 minutes';
   return null;
 }
