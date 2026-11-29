@@ -130,19 +130,17 @@ async fn the_check_asks_for_six_full_workflows_before_any_ends_and_says_each_fai
     });
     let head = hub.committed().await;
     let green = Some(("test-results", junit_green()));
-    for name in names {
-        let job = format!("job-of-{}", name.trim_end_matches(".yml"));
+    // Job names none of which is the start of another, so that finding one finds that one.
+    let jobs = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+    for (name, job) in names.iter().zip(jobs) {
         let red = super::super::api::Outcome::Failed("failure".into());
         hub.github()
-            .of_workflow(name, &head, vec![check(&job, red)], green.clone());
+            .of_workflow(name, &head, vec![check(job, red)], green.clone());
     }
     hub.github().runs_go_on();
     let (verdict, ()) = tokio::join!(hub.judged(&head, hub.round()), hub.finished_after_a_while(6));
     let failed = verdict.unwrap().expect("nothing stopped it").failed.expect("it failed");
-    let at: Vec<Option<usize>> = ["ci", "b", "c", "d", "e", "f"]
-        .iter()
-        .map(|name| failed.find(&format!("job-of-{name}")))
-        .collect();
+    let at: Vec<Option<usize>> = jobs.iter().map(|job| failed.find(job)).collect();
     assert!(at.iter().all(Option::is_some), "{failed}");
     assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{at:?}: {failed}");
     assert_eq!(hub.dispatched().len(), 6);
