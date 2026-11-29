@@ -38,6 +38,8 @@ struct Kept {
     of_workflow: BTreeMap<(String, String), ByHand>,
     /// Why a run by hand is refused, where every one is.
     refuses_dispatch: Option<String>,
+    /// Why a run by hand of each workflow named here is refused, where it is.
+    refuses_workflow: BTreeMap<String, String>,
     /// Why reading what a run uploaded is refused, where it is.
     refuses_artifact: Option<String>,
     /// Why reading the log of a job is refused, where it is.
@@ -193,6 +195,11 @@ impl Fake {
     /// Refuses every run by hand, with these words.
     pub(crate) fn refuse_dispatch(&self, why: &str) {
         self.kept().refuses_dispatch = Some(why.to_string());
+    }
+
+    /// Refuses every run by hand of this workflow, with these words.
+    pub(crate) fn refuse_dispatch_of(&self, workflow: &str, why: &str) {
+        (self.kept().refuses_workflow).insert(workflow.to_string(), why.to_string());
     }
 
     /// Refuses to give what a run uploaded, with these words, until it is told otherwise.
@@ -631,7 +638,11 @@ impl Api for Fake {
             branch: branch.to_string(),
             inputs: inputs.to_vec(),
         });
-        if let Some(why) = &kept.refuses_dispatch {
+        if let Some(why) = kept
+            .refuses_dispatch
+            .as_ref()
+            .or_else(|| kept.refuses_workflow.get(workflow))
+        {
             return Err(answered(why));
         }
         drop(kept);

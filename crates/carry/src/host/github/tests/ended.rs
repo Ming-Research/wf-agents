@@ -85,3 +85,26 @@ async fn a_full_run_with_no_result_that_was_read_says_so_in_its_first_line() {
     assert!(failed.contains("no result was read"), "{failed}");
     assert!(!failed.contains("): ."), "{failed}");
 }
+
+// Each full run is timed from its own asking: with two full workflows whose runs never end and a limit of two seconds, the
+// check cancels both at their limit and is over after about one limit, not after two as a wait that began once the first
+// run had ended would take. Real time: about two seconds.
+#[tokio::test]
+async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_not_two() {
+    let hub = Hub::new().with(|config| {
+        super::again::two_full(config);
+        config.ci.as_mut().expect("a declaration").full.too_long = "2s".to_string();
+    });
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let began = tokio::time::Instant::now();
+    let failed = hub.verdict(&head).await.unwrap().unwrap().failed;
+    assert!(failed.is_some(), "runs that went over their limit fail the check");
+    assert!(began.elapsed() >= Duration::from_millis(1900), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_millis(3500), "{:?}", began.elapsed());
+    let cancelled = (hub.github().asked().into_iter())
+        .filter(|asked| matches!(asked, Asked::Cancel(_)))
+        .count();
+    assert_eq!(cancelled, 2, "each run was cancelled at its own limit");
+}

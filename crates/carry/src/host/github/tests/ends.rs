@@ -199,6 +199,44 @@ async fn the_check_says_each_full_workflow_s_run_apart_where_the_project_has_two
     );
 }
 
+// A job that failed in each of two full workflows is said, those of the first workflow before those of the second, as
+// the workflows are declared.
+#[tokio::test]
+async fn the_failed_jobs_of_several_full_workflows_are_all_said_in_the_order_the_workflows_are_declared() {
+    let hub = Hub::new().with(super::again::two_full);
+    let head = hub.committed().await;
+    let green = Some(("test-results", super::fast::junit_green()));
+    hub.github()
+        .of_workflow("ci.yml", &head, vec![check("lint", red())], green.clone());
+    hub.github()
+        .of_workflow("slow.yml", &head, vec![check("proof", red())], green);
+    let failed = hub.verdict(&head).await.unwrap().unwrap().failed.expect("it failed");
+    let (lint, proof) = (failed.find("lint"), failed.find("proof"));
+    assert!(lint.is_some() && proof.is_some() && lint < proof, "{failed}");
+}
+
+// A run refused for one full workflow does not keep the others from being waited for and read: the check fails with
+// that workflow's refusal, and the run of the other workflow is read and its time said.
+#[tokio::test]
+async fn a_full_workflow_refused_leaves_the_others_read_and_the_check_failing_with_its_refusal() {
+    let hub = Hub::new().with(super::again::two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().refuse_dispatch_of("ci.yml", "HTTP 422: no such workflow");
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let (place, main) = (hub.place(), hub.main_on_github());
+    let failed = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect_err("the refusal fails the check");
+    assert!(failed.why.contains("ci.yml"), "{}", failed.why);
+    let readings = timed(&mut said);
+    let of: Vec<&str> = readings.iter().map(|r| r.workflow.as_str()).collect();
+    assert_eq!(of, ["slow.yml"], "the run that was asked for is read");
+}
+
 /// The work's branch, its merge named so.
 fn named<'a>(place: &'a Place, title: &'a str) -> Branch<'a> {
     Branch { title, ..branch(place) }

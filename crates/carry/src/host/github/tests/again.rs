@@ -91,6 +91,80 @@ async fn a_check_given_again_while_its_run_goes_on_waits_for_that_run() {
     assert_eq!(hub.dispatched().len(), 1);
 }
 
+/// The project's full workflows are `ci.yml` and `slow.yml`.
+pub(super) fn two_full(config: &mut Config) {
+    if let Some(ci) = config.ci.as_mut() {
+        ci.full.workflows.push("slow.yml".to_string());
+    }
+}
+
+// The check before the merge asks GitHub for every full workflow at once: both runs are asked for before either ends,
+// so that the check takes the time of the slowest workflow, not of all of them. A wait that began only once the first
+// run had ended would find one run asked for here.
+#[tokio::test]
+async fn the_check_asks_for_every_full_workflow_before_any_ends() {
+    let hub = Hub::new().with(two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let (verdict, ()) = tokio::join!(hub.judged(&head, hub.round()), hub.finished_after_a_while(2));
+    let verdict = verdict.unwrap().expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    let by = verdict.by.expect("the runs are said");
+    for run in ["runs/1000", "runs/1001"] {
+        assert!(by.contains(run), "{by}");
+    }
+    assert_eq!(hub.dispatched().len(), 2);
+}
+
+// The engine stopped while both full workflows ran: the check, given again as the same round, asks for no other run,
+// waits for both, and its verdict is of both.
+#[tokio::test]
+async fn a_check_given_again_while_its_full_runs_go_on_waits_for_all_of_them_and_asks_for_no_other() {
+    let hub = Hub::new().with(two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let round = hub.round();
+    tokio::select! {
+        _ = hub.judged(&head, round) => panic!("it waits for the runs it asked for"),
+        () = asked_for(&hub, 2) => {}
+    }
+    assert_eq!(hub.dispatched().len(), 2, "both runs were asked for");
+    let (verdict, ()) = tokio::join!(hub.judged(&head, round), hub.finished_after_a_while(2));
+    let verdict = verdict.unwrap().expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    let by = verdict.by.expect("the runs are said");
+    for run in ["runs/1000", "runs/1001"] {
+        assert!(by.contains(run), "{by}");
+    }
+    assert_eq!(hub.dispatched().len(), 2);
+}
+
+// The check told to stop while both full runs go on ends with no verdict, asks for no other run and cancels none.
+#[tokio::test]
+async fn a_check_told_to_stop_while_its_full_runs_go_on_gives_no_verdict_and_asks_for_no_other_run() {
+    let hub = Hub::new().with(two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let held: Held<u8, ()> = Held::new();
+    let mut stop = held.hold(1, ()).expect("held");
+    let (place, main, repository, round) = (hub.place(), hub.main_on_github(), Mutex::new(()), hub.round());
+    let stopping = async {
+        asked_for(&hub, 2).await;
+        held.stop(1, ());
+    };
+    let (verdict, ()) = tokio::join!(
+        hub.host
+            .verdict(&branch(&place), &head, &main, round, &repository, &mut stop),
+        stopping
+    );
+    assert!(verdict.expect("no failure").is_none());
+    assert_eq!(hub.dispatched().len(), 2);
+    assert!(!(hub.github().asked().iter()).any(|asked| matches!(asked, Asked::Cancel(_))));
+}
+
 // The engine stopped while the fast workflow ran for a call of `run_tests`: the call, given again, waits for that run;
 // had the run ended meanwhile, it would read it at once.
 #[tokio::test]
