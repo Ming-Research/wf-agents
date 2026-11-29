@@ -4797,15 +4797,18 @@ mod tests {
             .inner
             .to_wait(&round, &Spent::not_known())
             .expect("a cost not known waits");
-        assert_eq!(waits, "the project example is held");
+        // Why the project is held, as the item is told of it.
+        let not = match crate::projects::of(&agents.inner.projects, &round.item) {
+            Err(not) => not,
+            Ok(_) => panic!("the project is not held"),
+        };
+        assert!(not.contains("the project example is held"), "{not}");
+        assert_eq!(waits, not);
         let failed = agents
             .inner
             .failed_and_over(&round, "the network failed", "it spent too much");
         let between = &round.flow.waits.paused.between;
-        assert_eq!(
-            failed,
-            format!("the network failed.{between}it spent too much (the project example is held)")
-        );
+        assert_eq!(failed, format!("the network failed.{between}it spent too much ({not})"));
     }
 
     // The time a round under way has taken, where the clock cannot be read, is not known, so that a work judged by a

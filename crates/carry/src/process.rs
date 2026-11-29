@@ -200,7 +200,7 @@ async fn wait(
         });
     }
     // The standard error is read beside, so that neither pipe fills while the other is read.
-    let stderr = child.stderr.take().map(|mut pipe| tokio::spawn(read_stderr(pipe)));
+    let stderr = child.stderr.take().map(|pipe| tokio::spawn(read_stderr(pipe)));
     let stdout = child.stdout.take();
     let read = async {
         let mut kept = Vec::new();

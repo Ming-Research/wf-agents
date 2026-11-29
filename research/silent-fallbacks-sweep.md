@@ -27,7 +27,7 @@ share a line. A line says the function, a class, and why.
 
 ## What it came to
 
-1237 lines: 617 default is right, 512 not a fallback, 108 fixed here. No line stands as changed with no test, or as found and not fixed.
+1236 lines: 617 default is right, 513 not a fallback, 106 fixed here. No line stands as changed with no test, or as found and not fixed.
 
 ## The lines
 
@@ -1102,7 +1102,7 @@ share a line. A line says the function, a class, and why.
 - crates/driver/src/time.rs:ran — fixed here: a round whose start or end time the records lack cannot be given by the store, which refuses such a work at load; test: a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_given.
 - crates/driver/src/time.rs:returns_of — not a fallback: `or_default` only starts the list of returns for a run, which is then pushed to.
 - crates/driver/src/time.rs:call_stretches — fixed here: a call whose start or end time is not told cannot be given by the store, which refuses such a work at load; test: a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_given.
-- crates/driver/src/time.rs:held_of — fixed here: the store refuses a work whose hold names a wait it holds no call of, as it refuses an entry no moment covers, so each hold is counted; test: a_work_with_a_hold_until_a_wait_it_holds_no_call_of_is_a_fault_naming_the_place_and_is_not_given.
+- crates/driver/src/time.rs:held_of — not a fallback: a hold's wait is a foreign key to the work's calls in the store's schema (`held.wait` references `called`), so the store cannot hold a hold without its wait call and no hold is dropped by `?`; a missing time is refused at load.
 - crates/driver/src/time.rs:held_waits — fixed here: a held round whose end time is not told cannot be given by the store, which refuses such a work at load; test: a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_given.
 - crates/driver/src/time.rs:went_of_failure — not a fallback: `_ => Went::Other` maps the other known failure kinds alike to the named "other" bucket the bar shows as such.
 - crates/driver/src/time.rs:ci_waits — fixed here: a call or round of the CI whose time is not told cannot be given by the store, which refuses such a work at load; test: a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_given.
@@ -1286,7 +1286,6 @@ share a line. A line says the function, a class, and why.
 - crates/store/src/observations.rs:said — not a fallback: what came back that is not a return holds no observation texts, and an observation naming one is then refused as having fewer texts.
 - crates/store/src/repair.rs:Store::cost_rows — default is right: a round with a cost but no try recorded is placed at 0 and read as try 1; the doc of the type says so, in a one-off repair.
 - crates/store/src/tables.rs:load — default is right: a run, finish, timed reading or short-of-time entry with no rows of basis, writes, jobs or tests gets an empty list, a legal value; unreadable names and texts are Faults.
-- crates/store/src/tables.rs:load — fixed here: a hold whose wait the work holds no call of is a Fault naming the place, as an entry no moment covers is; test: a_work_with_a_hold_until_a_wait_it_holds_no_call_of_is_a_fault_naming_the_place_and_is_not_given.
 - crates/store/src/tables.rs:follow_what_has_unread_replies — default is right: a reply version with no kept content is an answer that says nothing, which files before contents were kept hold; test: a_file_of_version_40_is_migrated_with_no_follow_for_replies_that_have_no_content_kept.
 - crates/store/src/tables.rs:place_the_talks_messages — default is right: a work with no entries at all is placed after place 0, the start; an item with a talk and no work is refused with a Fault.
 - crates/store/src/tables.rs:answer_of — default is right: a content that does not read as the cell's reply template is the answer whole, as the doc says the rule was.

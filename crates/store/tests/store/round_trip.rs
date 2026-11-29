@@ -660,31 +660,3 @@ fn a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_
         other => panic!("not a fault of a value: {other:?}"),
     }
 }
-
-// A hold whose wait no call of the work holds is a fault of the store that names the place, and the work is not given: a
-// reader that dropped it would leave the wait out of the time the work was held. The rows are made to disagree by
-// hand, since the engine never writes them so. Fails where the work loads with its holds and no wait they are until.
-#[test]
-fn a_work_with_a_hold_until_a_wait_it_holds_no_call_of_is_a_fault_naming_the_place_and_is_not_given() {
-    let mut d = Driver::saved();
-    history(&mut d);
-    let s = d.saving.as_ref().expect("saved after each event");
-    let (work, db) = (s.work, &s.db);
-    assert!(
-        !d.work.records.held.is_empty() && db.open().load(work).is_ok(),
-        "the work loads with a hold while its calls are held"
-    );
-    let file = Connection::open(db.path.as_path()).expect("the database opens");
-    file.execute_batch("DELETE FROM called")
-        .expect("the calls are removed by hand");
-    match db.open().load(work) {
-        Err(store::Fault::Value { table, message }) => {
-            assert_eq!(table, "held");
-            assert!(
-                message.starts_with("the hold at place ") && message.ends_with("holds no call of"),
-                "{message}"
-            );
-        }
-        other => panic!("not a fault of a value: {other:?}"),
-    }
-}

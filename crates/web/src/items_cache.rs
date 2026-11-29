@@ -99,7 +99,6 @@ enum LastLook {
 
 /// An item as the cache keeps it.
 struct Entry {
-    work: WorkNumber,
     key: Inputs,
     built_at: Time,
     /// Whether a round of the work or a tool run for it was under way as the summary was worked out: only then does
@@ -223,7 +222,6 @@ impl ItemsCache {
                     None => (LastLook::Never, false, 0, None),
                 };
                 let mut entry = Entry {
-                    work: number,
                     key,
                     built_at: now,
                     under_way: kept.work.under_way(),

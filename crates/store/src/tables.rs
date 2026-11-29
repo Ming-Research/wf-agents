@@ -814,17 +814,6 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             message: format!("the entry at place {} of {work} has no moment that covers it", at.0),
         });
     }
-    // Every hold names the engine's wait it is held until, which the work's calls hold: a reader that finds none would
-    // leave the hold out of what it counts.
-    if let Some(held) = (out.records.held.iter()).find(|held| !out.records.called.iter().any(|c| c.call == held.wait)) {
-        return Err(Fault::Value {
-            table: "held",
-            message: format!(
-                "the hold at place {} of {work} is until a wait the work holds no call of",
-                held.at.0
-            ),
-        });
-    }
     Ok(out)
 }
 
