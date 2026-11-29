@@ -762,6 +762,13 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         if table == "schema_version" || table == "ran" || table == "items" || spends.contains(&table.as_str()) {
             continue;
         }
+        // The tables of the three switches are taken out at version 45 and their rows carried into `switches`, which
+        // the test of a file of version 44 in `everything.rs` holds; this file holds no row of them.
+        if ["keep_warm", "moving_on", "everything_paused"].contains(&table.as_str()) {
+            assert!(rows.is_empty(), "the file holds rows of {table}");
+            assert!(!after.contains_key(table), "the migrated file still has {table}");
+            continue;
+        }
         assert_eq!(after.get(table), Some(rows), "the rows of {table}");
     }
     // What a round, a ping and a fork took is carried whole, and none of it says how many tokens it wrote to the cache:
