@@ -1042,6 +1042,19 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_line_that_differs_only_by_a_carriage_return_is_another_change() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        let plain = change_now(&repo, &place).await;
+        commits(&place.dir, "AGENTS.md", "Rules.\r\n");
+        let with_return = change_now(&repo, &place).await;
+        assert_ne!(
+            plain.files[0].id, with_return.files[0].id,
+            "git's diff says the two lines differ, and in a script or a workflow they do"
+        );
+    }
+
+    #[tokio::test]
     async fn a_change_taken_back_withdraws_the_question_that_stands_and_asks_nothing_once_withdrawn() {
         let (repo, place) = started().await;
         commits(&place.dir, "flow/cell.toml", "title = \"A cell\"\n");
