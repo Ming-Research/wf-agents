@@ -33,6 +33,8 @@ use crate::host::{Asking, Branch, Failed, Host, Measure, Named};
 use crate::settings::Project;
 
 pub use lock::Locking;
+#[cfg(test)]
+pub(crate) use query::tables;
 pub use query::{Limits, QUERY, Querying};
 
 /// The name of the tool that runs the work's tests and checks.
