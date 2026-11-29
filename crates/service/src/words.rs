@@ -297,7 +297,38 @@ pub fn refused_words(refused: &Refused) -> String {
         Refused::NotToRelease => {
             "the work has not ended, or something of it is under way: it has nothing to let go".to_string()
         }
+        Refused::NotPaused { everything: false } => {
+            "the work is not paused, so letting it on changes nothing".to_string()
+        }
+        Refused::NotPaused { everything: true } => {
+            "the work is not paused itself: the pause of every work holds it back, and only lifting that lets it go on"
+                .to_string()
+        }
+        Refused::HasEnded(End::Cancelled) => {
+            "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again"
+                .to_string()
+        }
+        Refused::HasEnded(End::Merged | End::MergedOutside) => {
+            "the work has merged, so what is asked of it changes nothing: no pause holds it back, and no cell reads \
+             a block written to it"
+                .to_string()
+        }
         Refused::NoSuchQuestion(question) => format!("the work has no question {question}"),
+        Refused::NotTheLatest {
+            question,
+            version,
+            latest: Some(latest),
+        } => format!(
+            "version {version} of the question {question} is not its latest, which is version {latest}: answer that"
+        ),
+        Refused::NotTheLatest {
+            question,
+            version,
+            latest: None,
+        } => format!("version {version} of the question {question} is not its latest: it was withdrawn since"),
+        Refused::AlreadyAnswered { question, option } => {
+            format!("the question {question} is answered with option {option} already, which changes nothing")
+        }
         Refused::NoSuchVersion { question, version } => {
             format!("the question {question} has no version {version} that asks it")
         }
@@ -531,7 +562,7 @@ mod tests {
     fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
      {
         let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 13] = [
+        let cases: [(Refused, &[&str]); 20] = [
             (Refused::NoSuchQuestion(question()), &["no question check"]),
             (
                 Refused::NoSuchVersion {
@@ -566,6 +597,39 @@ mod tests {
                 Refused::ReadTooFar { after: 4, latest: 2 },
                 &["up to message 4", "holds 2"],
             ),
+            (
+                Refused::NotPaused { everything: false },
+                &["not paused", "changes nothing"],
+            ),
+            (
+                Refused::NotPaused { everything: true },
+                &["not paused itself", "pause of every work", "lifting that"],
+            ),
+            (Refused::HasEnded(End::Cancelled), &["cancelled", "reopening it pauses it again"]),
+            (Refused::HasEnded(End::Merged), &["has merged", "no cell reads"]),
+            (
+                Refused::NotTheLatest {
+                    question: question(),
+                    version: 1,
+                    latest: Some(2),
+                },
+                &["version 1 of the question check", "latest, which is version 2"],
+            ),
+            (
+                Refused::NotTheLatest {
+                    question: question(),
+                    version: 1,
+                    latest: None,
+                },
+                &["version 1 of the question check", "withdrawn"],
+            ),
+            (
+                Refused::AlreadyAnswered {
+                    question: question(),
+                    option: 2,
+                },
+                &["question check", "option 2 already"],
+            ),
         ];
         let mut all = BTreeSet::new();
         for (refused, parts) in cases {
@@ -573,7 +637,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 13, "two refusals are said alike: {all:?}");
+        assert_eq!(all.len(), 20, "two refusals are said alike: {all:?}");
     }
 
     #[test]
