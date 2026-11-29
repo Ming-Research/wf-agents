@@ -20,7 +20,7 @@ A slot that comes free goes to a work that has started an agent's round before o
 - replaced: Giving a free slot by the works' numbers alone, whether they had begun or not, was on main; the owner changed it, because works already under way waited twenty or thirty minutes for a slot while new ones started.
 
 ### decision pause-of-everything-is-the-installations
-The owner's pause of every work is one record, apart from each work's own pause; the owner may let works through it, each kept under that record, and a pause set again or lifted clears them.
+The owner's pause of every work is one record, apart from each work's own pause and waits; the owner may let works through it, each kept under that record, and a new pause or a lift clears them.
 - replaced: A hidden Run or Hold switch in the engine, which a restart set back to Run, was on main; the owner changed it, because he wants one control that pauses every work or starts them all, so that they do not all set off at once.
 - replaced: Writing a wait of its own on every held work, and ending it when the pause was lifted, was on main; the owner changed it, because the pause of every work and a work's own waits are two different things, and one pause was counted as five things waiting.
 

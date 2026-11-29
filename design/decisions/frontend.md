@@ -33,8 +33,11 @@ A work whose state the engine cannot work out is marked in the red of a fault, i
 - rejected: an agent proposed the word Unreadable; the owner rejected it, because the engine already names this state Broken, and one thing has one name everywhere (principle one-name-one-meaning).
 
 ### decision the-owners-pause-stands-beside-the-state
-In the list and the System view, Paused stands beside a work's state while the owner's pause holds it and the state is not a pause's own; Let through stands there while it is let through the pause.
+In the list and the System view, Paused stands beside a work's state while the owner's pause holds it and the state is not a pause's own (Paused, Not started); the engine's pause is the state itself.
 - replaced: One place saying a work was paused and another that it waited for the owner was on main; the owner changed it, because he could not tell which of the two stopped the work.
+
+### decision a-work-let-through-is-tagged-beside-its-state
+In the Works list and the System view, a work let through the pause of everything has Let through beside its state; the console's cards, which have no state word, carry none.
 
 ### decision a-paused-work-with-no-round-is-not-started
 A work that is paused and has begun no round has the state Not started, which the engine says in its pause; every view says it, and the console draws it as the plain card of an item with no work.
