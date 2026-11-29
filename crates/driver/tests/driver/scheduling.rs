@@ -241,14 +241,11 @@ fn the_time_a_work_waited_for_a_slot_is_what_its_time_went_to_as_a_wait_for_one(
     );
     let d = h.d();
     let kept = d.work(one).expect("the work is there");
-    let at_once = d.at_once();
-    let (cannot_run, down) = d.shared_waits(&at_once);
     let stretches = driver::time::stretches(
         &kept,
         d.everything_spans(),
         &d.stop_spans(),
-        &cannot_run,
-        &down,
+        &d.outside_spans(),
         Vec::new(),
         Time(h.clock),
     );
@@ -582,14 +579,11 @@ fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_
     assert_eq!(h.round(one).1, "write");
     let d = h.d();
     let kept = d.work(one).expect("the work is there");
-    let at_once = d.at_once();
-    let (cannot_run, down) = d.shared_waits(&at_once);
     let stretches = driver::time::stretches(
         &kept,
         d.everything_spans(),
         &d.stop_spans(),
-        &cannot_run,
-        &down,
+        &d.outside_spans(),
         Vec::new(),
         Time(h.clock),
     );

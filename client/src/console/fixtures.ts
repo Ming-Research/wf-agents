@@ -272,11 +272,11 @@ const spentOf = (dollars: number, hours: number, rounds: number): Spent => ({
   rounds,
 });
 
-/// Where made-up works' time went, one for each in turn.
+/// Where made-up works' time went, one for each in turn: among them each wait the engine tells apart.
 const BARS = [
-  'mmmmmmtt..mmmmmmmmtttt....mmmmmm',
-  'mmm.....mmmmmmmmmmtttmmmmmm..mmm',
-  'mmmmtttttttt....mmmmmmmmm...mmmm',
+  'mmmmmmttllmmmmmmmmttttggmmmmmmmm',
+  'wwmmmnnuummmmmmmmmtttmmmmmmffmmm',
+  'ssmmmmttttrrrrttmmmmmmmmm...mmmm',
 ];
 
 /// Whether a made-up work has begun: a round is under way, or a cell of it has run.

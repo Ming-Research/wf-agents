@@ -85,11 +85,12 @@ Every mark the page draws is defined once, with a name of a word or two, in one 
 - replaced: Separate marks and legends in each view, which named one thing in several ways, was on main; the owner changed it, because a legend's words had grown too long for its line, and things that were alike looked different from view to view.
 
 ### decision a-wait-for-its-turn-is-yellow-on-the-time-bar
-The time bar draws a work's wait for its project's turn to check and merge, and its wait for a slot, in the yellow of waiting its turn; pointing at it says which, and the legend lists it once.
+The time bar draws a work's wait for the project's turn, for a slot and for the outside to recover (usage limit, network, a service, GitHub, CI's machine) in the yellow of waiting; pointing names it.
 - replaced: The turn in a teal of its own, and a wait for a slot in the colour of nothing having run, was on main; the owner changed it, because both are a work waiting its turn (decision five-colours-say-who-moves-a-thing).
 - rejected: an agent proposed drawing the turn in the grey of the items it waits for and of nothing running, told apart only on pointing; the owner rejected it, because a glance could not tell a work queued for the turn from any other grey stretch, each having to be pointed at.
 - rejected: an agent proposed a violet for the turn; the owner rejected it, because the accent would then also have to keep clear of violet, leaving only a short stretch of blue to choose from, and its rule would gain one more colour.
 - rejected: an agent proposed a colour of its own for a wait for a slot, listed in the legend; the owner rejected it, because no colour is left that does not clash with a state's: teal was the turn's, and violet was refused for the accent.
+- rejected: an agent proposed a colour of its own for the waits on the outside, a brown, a magenta or a violet; the owner rejected it, because an account's usage limit, the network and GitHub's limit are the system recovering or taking its turn, which the colours already say is yellow.
 
 ### decision the-page-draws-markdown-itself
 The page draws the Markdown that agents write with its own renderer and its own parts, and uses no Markdown library.
