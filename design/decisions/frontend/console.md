@@ -110,9 +110,10 @@ A card of an item the owner follows has a glowing five-pointed star at its top l
 - rejected: an agent proposed a white dot of a fixed size; the owner rejected it, because he was not satisfied with it.
 - rejected: an agent proposed a flat star, a bar at the card's side, a frame round the card or a viewfinder's corners; the owner rejected it, because he chose the glowing star over them.
 
-### decision an-ended-card-says-when-it-ended
-The card of an item whose work ended writes how long ago it merged or was cancelled, as the engine says, muted, at the right of its one row, where a running card writes its age.
+### decision a-card-says-how-long-its-work-went-on
+A card writes how long the rounds of its work were under way: the time counts on only while a round is under way, and is muted once the work ended.
 - replaced: An ended card that said whether its work merged or was cancelled but not when was on main; the owner changed it, because he looks first at how the items he follows stand, and one stays shown once done or cancelled.
+- replaced: The time since a work's first round, and on an ended card how long ago the work ended, was on main; the owner changed it, because the time on a card is how long its item has gone on, and it stops when the item stops.
 
 ### decision a-cancelled-items-title-is-struck-through
 A cancelled item's card draws a line through its title, in the title's own colour, so that it is told from a done one.
@@ -152,12 +153,13 @@ A way up from an item that moves is lit in that item's colour, the running light
 - replaced: A lit way in the running colour only to a work under way was on main; the owner changed it, because he wants to see what waits and what needs him as he sees what runs, and a paused work still joined to its parent.
 
 ### decision what-the-owner-points-at-is-lit-along-its-edges
-Light reaches in along the top and bottom edges of the card under the pointer from both its ends, and goes back out as the pointer leaves; the selected card is lit all round, stronger.
+Light, white, or the text's colour on a light page, reaches in along the edges of the card under the pointer from both ends and goes back out; the selected card is lit all round, stronger.
 - rejected: an agent proposed a bar at the selected card's left, a light fill, its words in the accent, a thicker ring, a spotlight or a card lifted on a shadow; the owner rejected it, because on a page drawn in WebGL he wanted an effect beyond these.
 - replaced: A translucent frame drawn round the card under the pointer was on main; the owner changed it, because the soft light already looked like a hover effect.
 - replaced: The same blue round every card that was selected or under the pointer was on main; the owner changed it, because the light should be in the item's own colour, red for red and grey for grey.
 - replaced: A soft light, a blurred glow behind the card in its own colour, was on main; the owner changed it, because he wanted what he points at marked in a light of its own, apart from the colours that say who moves an item.
 - rejected: the owner proposed a triangle at either side of the card, open under the pointer and filled once selected; the owner rejected it, because the triangles were hard to see and not pretty.
+- replaced: White light over the accent on a light page was on main; the owner changed it, because there the edge of the selected card turned white and could hardly be seen.
 - rejected: the owner proposed streaks and points of light drifting slowly along the card's top and bottom edges; the owner rejected it, because it did not go with the rest of the page.
 
 ### decision the-boxes-choose-the-items-shown

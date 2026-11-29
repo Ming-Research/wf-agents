@@ -816,9 +816,18 @@ fn things_before(flow: &Compiled, writes: &[Action]) -> Vec<Action> {
 }
 
 /// Whether the thing may be done at the state: a word goes to a cell that takes words, an answer to a question that
-/// stands unanswered; the rest, always.
+/// stands unanswered, a person's block to a work that has not merged, which no cell of a merged work reads; the rest,
+/// always.
 fn may_do(node: &Node, action: &Action) -> bool {
     match action {
+        Action::Write { block, .. } => {
+            let people = (node.sim.flow.blocks.get(&BlockId::from(block.as_str()))).is_some_and(|b| b.writers.people);
+            let merged = matches!(
+                decide(&node.sim.flow.flow, &node.sim.work.records),
+                Decision::Ended(decide::End::Merged | decide::End::MergedOutside)
+            );
+            !(people && merged)
+        }
         Action::Say { cell } => {
             let to = To::Cell(CellId::from(cell.as_str()));
             spoken::receiver(&node.sim.flow, &node.sim.work, &to).is_ok()

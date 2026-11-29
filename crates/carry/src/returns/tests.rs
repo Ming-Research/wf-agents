@@ -523,6 +523,96 @@ fn a_form_written_as_a_string_or_wrapped_in_one_key_is_read() {
 }
 
 #[test]
+fn a_block_the_cell_writes_beside_outputs_is_read_as_written_in_them() {
+    let outcome = |outputs: Value, beside: Value| {
+        let mut outcome = json!({"dealt_with": ["request"], "outputs": outputs});
+        outcome
+            .as_object_mut()
+            .unwrap()
+            .extend(beside.as_object().unwrap().clone());
+        json!({"outcome": outcome})
+    };
+    let plan = json!("Greet by name.");
+    let ok = json!({"value": "yes", "why": "It says how."});
+    for r in [
+        outcome(json!({}), json!({"plan": plan, "ok": ok})),
+        outcome(json!({"plan": plan}), json!({"ok": ok})),
+        outcome(json!({"ok": ok}).to_string().into(), json!({"plan": plan})),
+        outcome(json!(null), json!({"plan": plan, "ok": ok})),
+    ] {
+        assert_eq!(read(&r), Ok(worked()), "{r}");
+    }
+    // The cell's questions are read as they are in `outputs`, whatever shape they are written in.
+    let question =
+        json!({"name": "q", "waits": false, "recommends": 1, "ask": "Which?", "options": [], "withdrawn": null});
+    let inside = read(&outcome(
+        json!({"plan": plan, "ok": ok, "write_questions": [question]}),
+        json!({}),
+    ));
+    for questions in [json!([question]), json!([question]).to_string().into()] {
+        let beside = read(&outcome(
+            json!({"plan": plan, "ok": ok}),
+            json!({"write_questions": questions}),
+        ));
+        assert!(beside.is_ok());
+        assert_eq!(beside, inside);
+    }
+}
+
+#[test]
+fn a_block_that_is_none_of_the_cell_s_outputs_beside_outputs_is_not_read() {
+    for beside in [
+        json!({"reply": "Yes."}),
+        json!({"request": "Greet."}),
+        json!({"merge": "x"}),
+    ] {
+        let mut r = work();
+        r["outcome"]
+            .as_object_mut()
+            .unwrap()
+            .extend(beside.as_object().unwrap().clone());
+        assert!(read(&r).is_err(), "{r} is taken");
+    }
+}
+
+#[test]
+fn a_block_written_both_beside_outputs_and_in_them_is_not_read_and_left_as_written() {
+    let mut r = work();
+    r["outcome"]["plan"] = json!("Greet at noon.");
+    let error = read(&r).expect_err("it is taken");
+    assert!(error.contains("plan"), "{error}");
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let normal = normalised(&r, &["write_questions"], &outputs);
+    assert_eq!(normal["outcome"]["plan"], json!("Greet at noon."));
+    assert_eq!(normal["outcome"]["outputs"], r["outcome"]["outputs"]);
+}
+
+#[test]
+fn outputs_that_is_not_an_object_is_left_as_written_with_a_block_beside_it() {
+    let r = json!({"outcome": {"dealt_with": [], "plan": "Greet.", "outputs": "not a table"}});
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let normal = normalised(&r, &["write_questions"], &outputs);
+    assert_eq!(normal["outcome"]["outputs"], json!("not a table"));
+    assert_eq!(normal["outcome"]["plan"], json!("Greet."));
+    let error = read(&r).expect_err("it is taken");
+    assert!(!error.contains("missing field"), "{error}");
+}
+
+#[test]
+fn a_block_beside_outputs_is_moved_as_it_was_written() {
+    let r = json!({"outcome": {"dealt_with": [], "ok": {"value": "yes"}, "outputs": {"plan": "Greet."}}});
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let moved = normalised(&r, &["write_questions"], &outputs);
+    assert_eq!(
+        moved["outcome"]["outputs"],
+        json!({"plan": "Greet.", "ok": {"value": "yes"}})
+    );
+    assert!(moved["outcome"].get("ok").is_none());
+    // The choice is as short as it was written, so it is still found to have no why.
+    assert!(!read(&r).expect("it is read").found.is_empty());
+}
+
+#[test]
 fn a_list_or_the_blocks_left_out_null_or_written_as_a_string_is_read() {
     let r = json!({"outcome": {
         "dealt_with": "[\"request\"]",
@@ -581,9 +671,10 @@ fn a_return_in_its_form_is_read_as_it_was() {
         "protected_changes": {"AGENTS.md": "The guide must say it."},
         "outputs": {"plan": "Greet.", "write_questions": []},
     }});
-    assert_eq!(normalised(&r, &["write_questions"]), r);
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    assert_eq!(normalised(&r, &["write_questions"], &outputs), r);
     let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
-    assert_eq!(normalised(&tools, &["write_questions"]), tools);
+    assert_eq!(normalised(&tools, &["write_questions"], &outputs), tools);
 }
 
 #[test]
@@ -595,7 +686,6 @@ fn a_return_not_of_its_form_is_not_read() {
         json!({"outcome": {"outputs": ["plan"]}}),
         json!({"tools": {"query": {"sql": "select 1"}}}),
         json!({"tools": []}),
-        json!({"outcome": {"write_questions": []}}),
         json!({"outcome": {"reply": "Yes."}}),
         json!("does the work"),
     ] {

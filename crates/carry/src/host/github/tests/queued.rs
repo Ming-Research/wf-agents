@@ -121,6 +121,42 @@ async fn a_run_that_waits_where_no_runner_of_its_kind_is_online_is_cancelled_say
     }
 }
 
+// Two full runs that no runner takes are each cancelled as never started, once, after the one window both waited: the
+// check asks for both and watches both from their asking, so that it is over after about one window, not two, and the
+// run of the second workflow is not left queued behind the first's refusal. The failure said is the first workflow's
+// in declared order. Reference: decisions `a-queued-run-is-cancelled-only-where-no-runner-is-online` (each run is
+// cancelled where none of its label is online) and `the-check-before-the-merge-is-the-full-workflows-once`. Real time:
+// about one second.
+#[tokio::test]
+async fn two_full_runs_no_runner_takes_are_each_cancelled_as_never_started_after_one_window_not_two() {
+    let window = Duration::from_millis(600);
+    let hub = on_14900k(Hub::new()).with(|config| {
+        config.start = window;
+        super::again::two_full(config);
+    });
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().lists_runners(Ok(Vec::new()), Some(Ok(Vec::new())));
+    hub.github().queue_runs();
+    let began = tokio::time::Instant::now();
+    let why = hub.verdict(&head).await.expect_err("not run");
+    let took = began.elapsed();
+    assert!(
+        why.starts_with(&format!(
+            "the run of ci.yml asked for on {head} never started: no runner took it after "
+        )),
+        "{why}"
+    );
+    assert!(took >= window, "{took:?}");
+    assert!(
+        took < window * 2,
+        "the second run kept its own window, not one after the first's: {took:?}"
+    );
+    let mut gone = cancelled(&hub);
+    gone.sort_unstable();
+    assert_eq!(gone, [1000, 1001], "each run was cancelled");
+}
+
 // Where no layer lists an online runner and one could not be read, the engine cannot tell that none is online: the run is
 // cancelled, and its words say so, with GitHub's own, and do not say that none is.
 #[tokio::test]
