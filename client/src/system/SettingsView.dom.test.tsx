@@ -130,10 +130,11 @@ function type(box: HTMLInputElement | HTMLSelectElement, value: string) {
   });
 }
 
-// A key that names a model with dots in it quotes the model, as the file writes it; the quotes are escaped in the
-// selector.
+// A key that names a model with dots in it quotes the model, as the file writes it, and happy-dom takes no escaped
+// quote in a selector's value: the label is compared, not put in a selector.
 const box = (root: ParentNode, key: string) =>
-  root.querySelector(`[aria-label="${key.replace(/["\\]/g, '\\$&')}"]`) as HTMLInputElement;
+  ([...root.querySelectorAll('[aria-label]')].find((e) => e.getAttribute('aria-label') === key) ??
+    null) as HTMLInputElement;
 const accountRows = (root: ParentNode) => [...root.querySelectorAll('table[aria-label="The accounts"] tbody tr')];
 const buttons = (root: ParentNode) => [...root.querySelectorAll('button')].map((b) => b.textContent);
 const button = (root: ParentNode, text: string) =>
