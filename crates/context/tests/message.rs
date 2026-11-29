@@ -276,14 +276,14 @@ fn a_datum_s_second_version_is_told_as_version_2_whatever_was_written_between_it
     assert!(
         text.starts_with("Kept: `plan` 2\n"),
         "{}",
-        test_support::cut(&text, 2_000)
+        test_support::cut(text, 2_000)
     );
     let held = "## `plan`, version 2, written on the line `engineer`, in this session already; last worked from 1";
-    assert!(text.contains(held), "{}", test_support::cut(&text, 2_000));
+    assert!(text.contains(held), "{}", test_support::cut(text, 2_000));
     assert!(
         text.contains("\n- `plan`, new since version 1, version 2 changed its meaning"),
         "{}",
-        test_support::cut(&text, 2_000)
+        test_support::cut(text, 2_000)
     );
 }
 
@@ -422,13 +422,13 @@ fn what_changed_since_the_version_the_session_holds_is_sent_as_a_change_that_reb
         "## `code`, what changed from version 1 to version 2, written on the line `engineer`\n\n{}",
         fence(&diff)
     );
-    assert!(text.contains(&change), "{}", test_support::cut(&text, 2_000));
+    assert!(text.contains(&change), "{}", test_support::cut(text, 2_000));
     let notes = format!(
         "## `notes`, version 1, written by the owner\n\n{}\n\n## `notes`, version 2, written by the owner\n\n{}\n\n",
         fence("first"),
         fence("second")
     );
-    assert!(text.contains(&notes), "{}", test_support::cut(&text, 2_000));
+    assert!(text.contains(&notes), "{}", test_support::cut(text, 2_000));
 }
 
 #[test]
@@ -1513,7 +1513,7 @@ fn lines_of(n: usize) -> String {
 fn under<'a>(text: &'a str, heading: &str) -> (&'a str, &'a str) {
     let from = text
         .find(heading)
-        .unwrap_or_else(|| panic!("{heading} is in {}", test_support::cut(&text, 2_000)))
+        .unwrap_or_else(|| panic!("{heading} is in {}", test_support::cut(text, 2_000)))
         + heading.len();
     let rest = text[from..].strip_prefix("\n\n```\n").expect("a fence follows");
     let (body, after) = rest.split_once("\n```").expect("the fence ends");
