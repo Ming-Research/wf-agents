@@ -551,12 +551,13 @@ fn beside_claude(real: &mut Real) -> String {
 }
 
 // A round of a program that reports no cost and whose stream tells no call is counted from the lines its hook appends
-// for the calls, kept in its stream in the order they came, and priced at the settings' prices of its model: its
-// one call of 100 tokens sent fresh, 1,000 read from the cache and 10 that came back costs 100 × 2.5 + 1,000 × 0.25 +
-// 10 × 15 millionths of a dollar, by hand, is not unpriced, and pauses nothing. The file its start names is written
-// before it starts, in a directory of the start's own. Fails where the calls file is not read into the stream, where
-// a program that reports no cost is priced from reports, or where a start's files are written after it starts. A
-// plan's round: a second or so.
+// for the calls, kept in its stream before the line the program printed after the call, and priced at the settings'
+// prices of its model: its one call of 100 tokens sent fresh, 1,000 read from the cache and 10 that came back costs
+// 100 × 2.5 + 1,000 × 0.25 + 10 × 15 millionths of a dollar, by hand, is not unpriced, and pauses nothing. The file its
+// start names is written before it starts, in a directory of the start's own. Fails where the calls file is not read
+// into the stream or is read only as the program ends, where a program that reports no cost is priced from reports,
+// or where a start's files are written after it starts. The session's line, printed just before the call was
+// appended, may be read after it, the two coming from two sources. A plan's round: a second or so.
 #[tokio::test]
 async fn a_round_is_counted_from_its_hooks_calls_and_priced_at_the_settings_prices_of_a_program_that_reports_none() {
     let mut real = priced();
@@ -589,7 +590,14 @@ async fn a_round_is_counted_from_its_hooks_calls_and_priced_at_the_settings_pric
                 .unwrap_or("other")
         })
         .collect();
-    assert_eq!(kinds, ["session", "call", "return"], "{stream}");
+    let mut each = kinds.clone();
+    each.sort_unstable();
+    assert_eq!(each, ["call", "return", "session"], "{stream}");
+    assert_eq!(
+        kinds.last(),
+        Some(&"return"),
+        "the call is kept before the line after it: {stream}"
+    );
     let n = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Plan"));
     let first = std::fs::read_to_string(calls(&real).join(format!("{n}.first"))).expect("the start's file was there");
     assert_eq!(Some(first.as_str()), Given::of(&real, n).stdin.lines().next());

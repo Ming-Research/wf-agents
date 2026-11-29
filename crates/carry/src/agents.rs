@@ -2713,7 +2713,8 @@ impl Keeping {
 
     /// Takes into the stream the lines the hook appended for calls since they were last taken, in their order, and
     /// says whether any is kept. The hook appends a call's line before the program goes on and prints what follows
-    /// the call, so lines taken before each of the program's own come in the order the program made them.
+    /// the call, so taken before each of the program's own lines, a call is kept before every line printed after it;
+    /// a line printed just before a call may be read after it.
     fn calls_in(&mut self) -> bool {
         let Some(tail) = self.calls.as_mut() else {
             return false;

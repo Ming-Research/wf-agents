@@ -837,7 +837,7 @@ mod tests {
                 marks: PathBuf::new(),
                 again: PathBuf::new(),
             };
-            claude::start::words_command(&hooks(&compacted, self))
+            claude::start::words_command(&hooks(&compacted, self, Path::new("")))
         }
     }
 

@@ -170,7 +170,7 @@ fn warm() -> driver::Policy {
             unmeasured_pings: 2,
             shape: driver::prices::Shape {
                 written: 2.0,
-                output: 5.0,
+                output: Some(5.0),
                 read_most: 0.1,
             },
             budget: None,
