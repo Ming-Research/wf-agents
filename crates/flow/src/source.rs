@@ -475,6 +475,11 @@ pub struct BlockFile {
     /// holds, and a round is given each entry named whole in place of the names, as the tree's latest version has it.
     #[serde(default)]
     pub names_tree_entries: bool,
+    /// Its text is what the project's CI found of the tests, as the words of the tool `run_tests` write a result
+    /// (`[result]` of its file): a round is given each test's output cut as those words say, the records keeping it
+    /// whole.
+    #[serde(default)]
+    pub holds_test_results: bool,
 }
 
 /// Who changes what a source outside the work writes of a block, by their acts: the owner, as the record of the
@@ -535,6 +540,11 @@ pub struct LaidOutBlockFile {
     /// holds, and a round is given each entry named whole in place of the names, as the tree's latest version has it.
     #[serde(default)]
     pub names_tree_entries: bool,
+    /// Its text is what the project's CI found of the tests, as the words of the tool `run_tests` write a result
+    /// (`[result]` of its file): a round is given each test's output cut as those words say, the records keeping it
+    /// whole.
+    #[serde(default)]
+    pub holds_test_results: bool,
 }
 
 /// Who writes a block from outside the cells, as `from` says it: whether the owner does, and the source outside the
@@ -566,6 +576,7 @@ impl From<LaidOutBlockFile> for BlockFile {
             with_nothing_but: block.with_nothing_but,
             answers_in_the_tree: block.answers_in_the_tree,
             names_tree_entries: block.names_tree_entries,
+            holds_test_results: block.holds_test_results,
         }
     }
 }

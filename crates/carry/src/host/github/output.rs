@@ -1,60 +1,18 @@
 //! What a test said, as a reader wants it: each line without its control characters but tabs, so that neither the
-//! escapes that colour it nor what moves a terminal's cursor reaches the reader, in at most a number of bytes, the first
-//! lines and the end kept; and in a fence that makes it read as what the test printed and not as words to its reader.
-//! A job's log loses its control characters the same way (`log`).
+//! escapes that colour it nor what moves a terminal's cursor reaches the reader, whole, as the records keep it; and in a
+//! fence that makes it read as what the test printed and not as words to its reader. How much of it a round is given
+//! is decided where it is given (`flow::agents::ResultWords::given`), not here.
 
-/// A text an agent's test wrote, as a reader wants it: each line without its control characters but tabs, in at most
-/// `budget` bytes, its first lines and its end.
-pub(crate) fn plain(text: &str, budget: usize) -> String {
+/// A text an agent's test wrote, as a reader wants it: each line without its control characters but tabs, and its end
+/// of whitespace left off.
+pub(crate) fn plain(text: &str) -> String {
     let lines: Vec<String> = text.trim_end().lines().map(without_controls).collect();
-    within(lines, budget).join("\n")
+    lines.join("\n")
 }
 
 /// The text in a fenced block, so that it reads as what the CI printed and not as words to its reader.
 pub(crate) fn fenced(text: &str) -> String {
     flow::system::fenced(text)
-}
-
-/// What stands where lines are left out.
-fn left_out(n: usize) -> String {
-    format!("[{n} lines left out]")
-}
-
-/// The lines in at most `budget` bytes, each line's end counted: as many of the first as fit in two thirds of it and
-/// of the last in the rest, with how many were left out between them; a line too long to fit is cut at a character.
-fn within(lines: Vec<String>, budget: usize) -> Vec<String> {
-    let size = |ls: &[String]| ls.iter().map(|l| l.len() + 1).sum::<usize>();
-    if size(&lines) <= budget {
-        return lines;
-    }
-    let marker = left_out(lines.len()).len() + 1;
-    let room = budget.saturating_sub(marker);
-    let (mut head, mut used) = (0, 0);
-    while head < lines.len() && used + lines[head].len() < room * 2 / 3 {
-        used += lines[head].len() + 1;
-        head += 1;
-    }
-    let (mut tail, mut end_used) = (0, 0);
-    while tail < lines.len() - head && used + end_used + lines[lines.len() - 1 - tail].len() < room {
-        end_used += lines[lines.len() - 1 - tail].len() + 1;
-        tail += 1;
-    }
-    let mut out: Vec<String> = lines[..head].to_vec();
-    if head == 0 && tail == 0 {
-        // One line longer than the budget: its beginning.
-        let mut cut = room.min(lines[0].len());
-        while !lines[0].is_char_boundary(cut) {
-            cut -= 1;
-        }
-        out.push(lines[0][..cut].to_string());
-        head = 1;
-    }
-    let left = lines.len() - head - tail;
-    if left > 0 {
-        out.push(left_out(left));
-    }
-    out.extend_from_slice(&lines[lines.len() - tail..]);
-    out
 }
 
 /// A text without its control characters, those of C0 and C1 and delete, but for tabs: an escape sequence that
@@ -97,22 +55,19 @@ mod tests {
     #[test]
     fn a_text_loses_its_colours_and_every_other_control_character_but_tabs() {
         let text = "\u{1b}[1m\u{1b}[91merror\u{1b}[0m:\ttest failed\u{7}\n";
-        assert_eq!(plain(text, 1 << 20), "error:\ttest failed");
+        assert_eq!(plain(text), "error:\ttest failed");
     }
 
-    // What fits in the bytes given is its first lines and its end, the lines left out said as how many.
+    // However long it is, a text is kept whole: its lines are the lines it had, less their control characters.
     #[test]
-    fn a_text_is_given_within_the_bytes_given_its_first_lines_and_its_end() {
-        let text: String = (0..100).map(|n| format!("line {n:03}\n")).collect();
-        let given = plain(&text, 300);
-        assert!(given.len() <= 300, "{}", given.len());
-        assert!(
-            given.starts_with("line 000\n") && given.ends_with("line 099"),
-            "{given}"
-        );
-        assert!(given.contains(" lines left out]\n"), "{given}");
-        let long = "é".repeat(100);
-        assert_eq!(plain(&long, 51), "é".repeat(16));
+    fn a_long_text_is_kept_whole() {
+        let text: String = (0..100_000)
+            .map(|n| format!("\u{1b}[91mline {n:06}\u{1b}[0m\n"))
+            .collect();
+        let kept = plain(&text);
+        assert_eq!(kept.lines().count(), 100_000);
+        assert!(kept.starts_with("line 000000\n") && kept.ends_with("line 099999"));
+        assert_eq!(kept.len(), 100_000 * "line 000000\n".len() - 1);
     }
 
     #[test]
