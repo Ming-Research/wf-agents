@@ -1564,17 +1564,17 @@ impl Inner {
     }
 
     /// The reason a work waits for the owner where a round failed and took it past what it may spend, which is `over`:
-    /// the failure with its cause after a colon and `over` after it, in the project's words, as two reasons to wait are
-    /// joined; and, where the project's words are not there, in why they are not.
+    /// the failure with its cause after a colon and `over` after it, in the words beside the flows and the project's, as
+    /// two reasons to wait are joined; and, where the project's words are not there, in why they are not.
     fn failed_and_over(&self, round: &Round, why: &str, over: &str) -> String {
+        let between = &round.flow.waits.paused.between;
         let cause = flow::agents::sentence(why);
         match crate::projects::of(&self.projects, &round.item) {
             Ok(of) => {
-                let words = &of.beside.cost.work;
-                let failed = flow::agents::fill(&words.failed, &[("why", &cause)]);
-                format!("{failed}{}{over}", words.between)
+                let failed = flow::agents::fill(&of.beside.cost.work.failed, &[("why", &cause)]);
+                format!("{failed}{between}{over}")
             }
-            Err(not) => format!("{cause} {over} ({not})"),
+            Err(not) => format!("{cause}{between}{over} ({not})"),
         }
     }
 
@@ -1587,12 +1587,8 @@ impl Inner {
             .chain(self.past_history(round, spent))
             .flatten()
             .collect();
-        // Two reasons are joined in the project's words, which the second, of the history, is said in.
-        let between = (crate::projects::of(&self.projects, &round.item)).map(|of| of.beside.cost.work.between.clone());
-        (!reasons.is_empty()).then(|| match between {
-            Ok(between) => reasons.join(&between),
-            Err(not) => format!("{} ({not})", reasons.join(" ")),
-        })
+        // Two reasons are joined in the words beside the flows.
+        (!reasons.is_empty()).then(|| reasons.join(&round.flow.waits.paused.between))
     }
 
     /// Why the work is to wait for the owner, where what it has spent, or the time its rounds have taken, since it
@@ -4801,13 +4797,14 @@ mod tests {
             .inner
             .to_wait(&round, &Spent::not_known())
             .expect("a cost not known waits");
-        assert_eq!(waits, "the project example is held (the project example is held)");
+        assert_eq!(waits, "the project example is held");
         let failed = agents
             .inner
             .failed_and_over(&round, "the network failed", "it spent too much");
+        let between = &round.flow.waits.paused.between;
         assert_eq!(
             failed,
-            "the network failed. it spent too much (the project example is held)"
+            format!("the network failed.{between}it spent too much (the project example is held)")
         );
     }
 

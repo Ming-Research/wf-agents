@@ -133,8 +133,8 @@ pub struct StalledWords {
     pub then: String,
 }
 
-/// Why the engine paused a work, each with `{why}`, what carried the round out, or the act that lets go of what the
-/// work held, said.
+/// Why the engine paused a work, each but the cache misses' with `{why}`, what carried the round out, or the act that
+/// lets go of what the work held, said.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PausedWords {
@@ -153,6 +153,14 @@ pub struct PausedWords {
     /// The service has no model the level a round runs on names: `{model}`, `{level}`, `{work}` the work whose round
     /// found it, `{why}` what the service said.
     pub no_model: String,
+    /// The round's first call read `{read}` tokens from the prompt cache of the `{held}` tokens its session held, and
+    /// nothing that comes before the session's messages differs from the call before: a fault of wf-agents.
+    pub cache_miss_fault: String,
+    /// The same, where the work's records do not say why.
+    pub cache_miss_unknown: String,
+    /// What joins two reasons the engine pauses a work for, or a reason and why its round failed, where one round gave
+    /// both.
+    pub between: String,
 }
 
 /// Why a work waits on the owner, a sentence for each thing it waits for; a question is said by what it asks.
@@ -384,7 +392,6 @@ pub struct WorkWords {
     pub unpriced: String,
     pub started: String,
     pub let_on: String,
-    pub between: String,
     /// That the round failed too, where the work is paused for its budget as well: `{why}` its cause.
     pub failed: String,
 }
