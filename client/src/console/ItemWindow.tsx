@@ -432,7 +432,6 @@ function SendAnswers({ at }: { at: string }) {
   if (answers === null) return null;
   return (
     <Button
-      primary
       title="Send every answer picked"
       disabled={answers.waiting || answers.picked === 0}
       onClick={() => answers.send(at)}
