@@ -709,19 +709,30 @@ describe('the tree', () => {
     expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
   });
 
-  it('writes on the card of an item whose work ended how long ago it merged or was cancelled, muted, where a running card writes its age in its colour', () => {
+  it('writes on a card how long its work has gone on, counting on only while a round is under way, muted once it ended', () => {
     const hour = 60 * 60 * 1000;
-    const ended = (id: number, standing: 'done' | 'cancelled', ago: number): Shown => ({
+    const ended = (id: number, standing: 'done' | 'cancelled', ms: number): Shown => ({
       ...card(id),
       standing,
-      endedTime: Date.now() - ago,
+      went: { ms, since: null },
     });
-    scene.show([ended(1, 'done', 2 * hour), ended(2, 'cancelled', 30 * hour), worked(3, running(3)), card(4)]);
+    const going = (id: number, since: number | null): Shown => ({
+      ...worked(id, running(id)),
+      went: { ms: 2 * hour, since },
+    });
+    scene.show([
+      ended(1, 'done', 2 * hour),
+      ended(2, 'cancelled', 30 * hour),
+      going(3, Date.now() - hour),
+      going(4, null),
+      card(5),
+    ]);
     settle(scene);
-    expect([1, 2, 3, 4].map((id) => scene.drawnAge(id))).toEqual([
+    expect([1, 2, 3, 4, 5].map((id) => scene.drawnAge(id))).toEqual([
       { text: '2h', muted: true },
       { text: '1.3d', muted: true },
-      { text: '1m', muted: false },
+      { text: '3h', muted: false },
+      { text: '2h', muted: false },
       null,
     ]);
   });
