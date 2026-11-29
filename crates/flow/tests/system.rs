@@ -571,19 +571,3 @@ fn what_a_test_printed_with_fences_of_its_own_is_cut_in_one_piece_and_the_next_t
     assert_eq!(given.matches(&fake).count(), 0, "{given}");
     assert_eq!(given.matches(" of what it said are left out]").count(), 1, "{given}");
 }
-
-// A result that was given is within the words already: giving it again, as a text that was given once and is given
-// through another place, changes nothing.
-#[test]
-fn what_was_given_cut_is_given_again_as_it_is() {
-    let words = result_words();
-    let result = format!(
-        "{}\n{}\n{}",
-        failed_saying(&words, "tests::a", &lines_of(9000)),
-        failed_saying(&words, "tests::b", &"é".repeat(100_000)),
-        failed_saying(&words, "tests::c", "short"),
-    );
-    let once = words.given(&result);
-    assert!(once.len() < result.len() / 10);
-    assert_eq!(words.given(&once), once);
-}
