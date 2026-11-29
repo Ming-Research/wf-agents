@@ -70,6 +70,7 @@ A return that would leave the work waiting for blocks cells write, none of which
 ### decision normalise-shape-only
 If a return is not in the form's shape but means it, like a list written as a string or the form wrapped in one more object, the engine puts it into shape before reading it; its content never changes.
 - replaced: Sending back a return that wrote a field at another level of the form was on main; the owner changed it, because returns put their short fields inside `outcome`, and the engine can move them out without changing them.
+- replaced: Sending back a return that wrote a block of its cell beside `outputs`, in `outcome`, was on main; the owner changed it, because the name says which block is meant and the engine can move it into `outputs` unchanged; a name that is no output of the cell, or is also in `outputs`, is still sent back.
 
 ### decision the-form-takes-outcome-as-an-object-alone
 The form takes `outcome` only as an object; a model sometimes writes a long return as a string, which the agents' program refuses, and the engine then reads the last attempt from the stream.
