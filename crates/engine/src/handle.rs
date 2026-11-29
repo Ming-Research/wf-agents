@@ -1012,7 +1012,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
                 return Ok(());
             }
         };
-        if !step(flow, work, run, at, effects) {
+        if !step(flow, work, run, at, effects)? {
             return Ok(());
         }
     }
@@ -1020,12 +1020,15 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
 
 /// Does what the run does next. Says whether the deciding code is to be asked again: it is when the run finished, had
 /// a wait made or came to rest for the owner at a limit, and not when a round of it began or is held.
-fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut Vec<Effect>) -> bool {
+fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut Vec<Effect>) -> Result<bool, Refused> {
     let choices = choices(flow);
     let rules = return_rules(flow, work, run);
     let answers = answers(flow, work, run);
     let Some(told) = told(&flow.flow, &work.records, run) else {
-        return false;
+        return Err(Refused::RunLacks {
+            run,
+            what: "what its round was told",
+        });
     };
     let stuck = |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
     let Some(requires) = requires(
@@ -1038,10 +1041,13 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
         work,
         run,
     ) else {
-        return false;
+        return Err(Refused::RunLacks {
+            run,
+            what: "its cell in the flow",
+        });
     };
     let Some(started) = work.records.started.iter().find(|s| s.run == run) else {
-        return false;
+        return Err(Refused::RunLacks { run, what: "its start" });
     };
     let cell = started.cell.clone();
     // A run entered for the results of its cell's calls is given them in its first round.
@@ -1054,14 +1060,17 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     // While the cell's rounds are held, none begins; the run rests until they may.
     let begins = matches!(next, Step::Begin | Step::Retry | Step::SendBack { .. });
     if begins && at.holds(flow, &cell) {
-        return false;
+        return Ok(false);
     }
     let mut written_over = Vec::new();
     let given = match next {
         Step::Begin => results.map_or(Given::Task, Given::Results),
         Step::Retry => {
             let Some(given) = work.given.get(&(run, ended(work, run))) else {
-                return false;
+                return Err(Refused::RunLacks {
+                    run,
+                    what: "what its last round was given",
+                });
             };
             given.clone()
         }
@@ -1083,21 +1092,24 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
                 .map(|r| r.at)
                 .max();
             let Some(ended_at) = ended_at else {
-                return false;
+                return Err(Refused::RunLacks {
+                    run,
+                    what: "the end of the round that failed",
+                });
             };
             let until = Time((at.time_of(work, ended_at).0.saturating_add(ms)).max(not_before.unwrap_or(0)));
             call(work, run, None, Call::Wait { until, failed }, effects);
-            return true;
+            return Ok(true);
         }
         Step::Finish { dealt_with, writes } => {
             finish(flow, work, run, &log, dealt_with, writes, effects);
-            return true;
+            return Ok(true);
         }
         Step::AtLimit(limit) => {
             call(work, run, Some(Who::Owner), Call::AtLimit(limit), effects);
-            return true;
+            return Ok(true);
         }
-        Step::Rest { .. } | Step::UnderWay | Step::Held => return false,
+        Step::Rest { .. } | Step::UnderWay | Step::Held => return Ok(false),
     };
     let at = work.tick();
     work.records.rounds.push(Round { run, at });
@@ -1118,7 +1130,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
         number,
         given,
     });
-    false
+    Ok(false)
 }
 
 /// Takes the run's return, which met everything the flow requires: the calls it asks for are made, and the run

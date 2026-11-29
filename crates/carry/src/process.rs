@@ -130,9 +130,20 @@ async fn run_with(
         }
     };
     if let (Some(file), Some(group)) = (group_file, group) {
-        // A group not written down is only not stopped after a stop of the engine: no reason to stop this one.
-        let started = started(group).await.unwrap_or_default();
-        let _ = tokio::fs::write(file, format!("{group}\n{started}\n")).await;
+        // A group not written down is not stopped after a stop of the engine (see [`stop_left`]): it is said, as it
+        // leaves what the program starts running where nothing counts or stops it.
+        match started(group).await {
+            Some(started) => {
+                if let Err(why) = tokio::fs::write(file, format!("{group}\n{started}\n")).await {
+                    eprintln!(
+                        "{program}'s group {group} is not written down, so a stop of the engine leaves it: {why}"
+                    );
+                }
+            }
+            None => eprintln!(
+                "{program}'s group {group} is not written down, as its start could not be read: a stop of the engine leaves it"
+            ),
+        }
     }
     let ran = wait(child, stdin, group, overseer, &program, stop, halt, lines).await;
     if let Some(file) = group_file {
@@ -183,7 +194,11 @@ async fn wait(
     let stderr = child.stderr.take().map(|mut pipe| {
         tokio::spawn(async move {
             let mut read = Vec::new();
-            let _ = pipe.read_to_end(&mut read).await;
+            if let Err(why) = pipe.read_to_end(&mut read).await {
+                read.extend_from_slice(
+                    format!("\n(the standard error could not be read to its end: {why})").as_bytes(),
+                );
+            }
             read
         })
     });
@@ -235,7 +250,9 @@ async fn wait(
         output = &mut output => {
             let (status, stdout, left) = output?;
             let stderr = match stderr {
-                Some(read) => read.await.unwrap_or_default(),
+                Some(read) => read
+                    .await
+                    .unwrap_or_else(|why| format!("(the standard error could not be read: {why})").into_bytes()),
                 None => Vec::new(),
             };
             Ok(Ran::Ended { status, stdout, stderr, left })
@@ -300,12 +317,23 @@ impl Overseer {
 /// its group. Otherwise the number now names another group, after a restart of the machine or numbers that came
 /// round again, and nothing is signalled; nor is the engine's own group ever.
 pub(crate) async fn stop_left(file: &Path, dir: &Path) {
-    let Ok(text) = tokio::fs::read_to_string(file).await else {
-        return;
+    let text = match tokio::fs::read_to_string(file).await {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            eprintln!(
+                "{} could not be read, so what it names is left running: {e}",
+                file.display()
+            );
+            return;
+        }
     };
     let mut lines = text.lines();
     let group = lines.next().and_then(|line| line.trim().parse::<u32>().ok());
     let written = lines.next().unwrap_or_default().trim().to_string();
+    if group.is_none() {
+        eprintln!("{} names no process group, so nothing is stopped by it", file.display());
+    }
     if let Some(group) = group
         && ours(group, &written, dir).await
     {

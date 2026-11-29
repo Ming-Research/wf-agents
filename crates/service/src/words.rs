@@ -319,6 +319,12 @@ pub fn refused_words(refused: &Refused) -> String {
             "the work is stopped already, by a cancel or by a merge outside the engine, or has ended".to_string()
         }
         Refused::NoOneSpokenTo(why) => no_one_words(why),
+        Refused::RunLacks { run, what } => {
+            format!(
+                "the work's records of run {} lack {what}, so the run cannot be carried on",
+                run.0
+            )
+        }
         Refused::NotInstalled => {
             "the work ended on a version of its flow that is not installed, which decides nothing more of it"
                 .to_string()
@@ -531,7 +537,7 @@ mod tests {
     fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
      {
         let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 13] = [
+        let cases: [(Refused, &[&str]); 14] = [
             (Refused::NoSuchQuestion(question()), &["no question check"]),
             (
                 Refused::NoSuchVersion {
@@ -559,6 +565,13 @@ mod tests {
                 &["stopped already", "merge outside the engine"],
             ),
             (Refused::NotInstalled, &["not installed"]),
+            (
+                Refused::RunLacks {
+                    run: decide::RunId(2),
+                    what: "its start",
+                },
+                &["lack its start", "cannot be carried on"],
+            ),
             (Refused::NotToRelease, &["has not ended"]),
             (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared up to it"]),
             (Refused::SaysNothing, &["says something", "give it words"]),
@@ -573,7 +586,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 13, "two refusals are said alike: {all:?}");
+        assert_eq!(all.len(), 14, "two refusals are said alike: {all:?}");
     }
 
     #[test]

@@ -643,12 +643,16 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
         Ok(()) => git_with(dir, &with, &args).await,
         Err(why) => Err(why),
     };
-    if let Err(why) = merged {
-        if said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
-            .await
-            .is_ok_and(|merging| merging.ok)
-        {
-            let _ = git(dir, &["merge", "--abort"]).await;
+    if let Err(mut why) = merged {
+        // Where the merge is under way and cannot be taken back, the worktree stands in it, which is said.
+        match said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await {
+            Ok(merging) if merging.ok => {
+                if let Err(abort) = git(dir, &["merge", "--abort"]).await {
+                    why = format!("{why}\nThe merge could not be taken back, and is still under way: {abort}");
+                }
+            }
+            Ok(_) => {}
+            Err(look) => why = format!("{why}\nWhether the merge is still under way could not be read: {look}"),
         }
         let had = set_aside_for(dir, main);
         let left = aside::put_back(dir, main);
@@ -816,9 +820,11 @@ pub async fn merge(
     let words = fill(&project.commits.merge, &[("branch", &place.branch), ("name", name)]);
     let message = whose.ending(&project.commits, &words);
     let args = ["merge", "--no-ff", "-m", &message, &head];
-    if let Err(why) = git(repo, &args).await {
-        if merging().await? {
-            let _ = git(repo, &["merge", "--abort"]).await;
+    if let Err(mut why) = git(repo, &args).await {
+        if merging().await?
+            && let Err(abort) = git(repo, &["merge", "--abort"]).await
+        {
+            why = format!("{why}\nThe merge could not be taken back, and is still under way: {abort}");
         }
         return Err(why.into());
     }
