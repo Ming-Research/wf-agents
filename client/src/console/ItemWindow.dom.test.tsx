@@ -363,7 +363,6 @@ describe('the panel of the item selected', () => {
     expect(sent).toEqual([[12, { kind: 'say', to: { kind: 'line', line: 'builder' }, words: 'Keep it to one table' }]]);
     expect((agents(el).querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
     // What was said stands as the owner's message, marked as not yet taken by the cell; no line under the box says it.
-    expect(text(el, '.cw-done')).toEqual([]);
     const mine = [...el.querySelectorAll('.cw-message-owner')].at(-1);
     expect(mine?.querySelector('.cw-waiting')?.getAttribute('aria-label')).toContain('Not taken yet');
   });
@@ -837,15 +836,42 @@ describe('the questions put to the owner, in the panel of the item selected', ()
     expect(el.querySelector('.cw-choice')?.className).toBe('cw-choice cw-choice-holds');
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it']]);
     expect(text(el, '.cw-option-detail')).toEqual(['Nothing changes', 'The plan is shorter']);
-    expect(button(el, 'Confirm (0/1)').disabled).toBe(true);
+    // The one question of the work: no other to go to, and Send waits for a pick.
+    expect(button(el, 'Next').disabled).toBe(true);
+    expect(button(el, 'Send (0/1)').disabled).toBe(true);
     act(() => (el.querySelectorAll('.cw-option')[1] as HTMLButtonElement).click());
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it *']]);
-    await act(async () => button(el, 'Confirm (1/1)').click());
+    await act(async () => button(el, 'Send (1/1)').click());
     expect(sent).toEqual([[25, { kind: 'answer', question: 'scope', version: 30, option: 2 }]]);
-    expect(el.querySelector('.cw-done')).toBeNull();
   });
 
-  it('shows the questions the merge waits for, each answerable, and an answered one with its answer, confirmed', async () => {
+  it('ends each question to answer with Next, Send and Discuss: Send sends the answers picked, from any card, and leaves the others, and Next goes to the next and round', async () => {
+    const sent: Sent = [];
+    const el = drawAsking(
+      { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'scope' }] },
+      ['scope'],
+      [question('scope', { waits: true }), question('late')],
+      answered(sent),
+    );
+    // A question is drawn once the texts that may point to it are read.
+    await act(async () => undefined);
+    const cards = () => [...el.querySelectorAll<HTMLElement>('.cw-choice[data-wait]')];
+    const feet = cards().map((c) => [...c.querySelectorAll('.cw-choice-foot button.button')].map((b) => b.textContent));
+    expect(feet).toEqual([
+      ['Next', 'Send (0/2)', 'Discuss'],
+      ['Next', 'Send (0/2)', 'Discuss'],
+    ]);
+    act(() => button(cards()[0], 'Next').click());
+    expect(el.querySelector('.cw-stop-chosen')?.getAttribute('data-wait')).toBe(cards()[1].dataset.wait);
+    act(() => button(cards()[1], 'Next').click());
+    expect(el.querySelector('.cw-stop-chosen')?.getAttribute('data-wait')).toBe(cards()[0].dataset.wait);
+    // Only the second is picked, and the Send of the first sends it alone.
+    act(() => (cards()[1].querySelectorAll('.cw-option')[0] as HTMLButtonElement).click());
+    await act(async () => button(cards()[0], 'Send (1/2)').click());
+    expect(sent).toEqual([[25, { kind: 'answer', question: 'late', version: 30, option: 1 }]]);
+  });
+
+  it('shows the questions the merge waits for, each answerable, and an answered one with its answer', async () => {
     const sent: Sent = [];
     const merge: Now = {
       kind: 'waits',
@@ -896,9 +922,10 @@ describe('the questions put to the owner, in the panel of the item selected', ()
     expect(options(el)[1]).toEqual(['Keep itRecommended *', 'Drop it']);
     expect(el.querySelectorAll('.cw-choice-few').length).toBe(0);
     act(() => (el.querySelectorAll('.cw-choice')[0].querySelectorAll('.cw-option')[0] as HTMLButtonElement).click());
-    expect(button(el, 'Confirm (1/2)').disabled).toBe(true);
+    // One of the two picked is enough to send.
+    expect(button(el, 'Send (1/2)').disabled).toBe(false);
     act(() => (el.querySelectorAll('.cw-choice')[2].querySelectorAll('.cw-option')[1] as HTMLButtonElement).click());
-    await act(async () => button(el, 'Confirm (2/2)').click());
+    await act(async () => button(el, 'Send (2/2)').click());
     expect(sent).toEqual([
       [25, { kind: 'answer', question: 'measure', version: 30, option: 1 }],
       [25, { kind: 'answer', question: 'read-time', version: 48, option: 2 }],
@@ -928,7 +955,7 @@ describe('the questions put to the owner, in the panel of the item selected', ()
     expect(text(el, '.cw-choice-q')).toEqual(['What of later?']);
     expect(el.querySelector('.cw-choice')?.className).toBe('cw-choice');
     expect(el.textContent).not.toContain('Still to confirm');
-    expect(text(el, '.cw-confirm')).toEqual(['Confirm (0/1)']);
+    expect(button(el, 'Send (0/1)').disabled).toBe(true);
   });
 
   it("draws each option as a choice, apart from the question by a hairline: a radio mark, filled once picked", async () => {
@@ -993,12 +1020,11 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(el.querySelector('.cw-choice')?.className).toBe('cw-choice cw-choice-holds');
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it']]);
     expect(text(el, '.cw-option-detail')).toEqual(['Nothing changes', 'The plan is shorter']);
-    expect(button(el, 'Confirm (0/1)').disabled).toBe(true);
+    expect(button(el, 'Send (0/1)').disabled).toBe(true);
     pick(el, 0, 1);
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it *']]);
-    await act(async () => button(el, 'Confirm (1/1)').click());
+    await act(async () => button(el, 'Send (1/1)').click());
     expect(sent).toEqual([[12, { kind: 'answer', question: 'scope', version: 30, option: 2 }]]);
-    expect(el.querySelector('.cw-done')).toBeNull();
   });
 
   it('shows a question the merge waits for as holding the work, which waits for you, and sends its answer', async () => {
@@ -1025,7 +1051,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
       'cw-choice cw-choice-done',
     ]);
     pick(el, 0, 1);
-    await act(async () => button(el, 'Confirm (1/1)').click());
+    await act(async () => button(el, 'Send (1/1)').click());
     expect(sent).toEqual([[12, { kind: 'answer', question: 'measure', version: 30, option: 2 }]]);
   });
 
@@ -1057,7 +1083,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(el.textContent).not.toContain('Still to confirm');
     expect(options(el)).toEqual([['Keep it', 'Drop itRecommended']]);
     pick(el, 0, 0);
-    await act(async () => button(el, 'Confirm (1/1)').click());
+    await act(async () => button(el, 'Send (1/1)').click());
     expect(sent).toEqual([[12, { kind: 'answer', question: 'later', version: 30, option: 1 }]]);
   });
 
@@ -1107,7 +1133,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(diffLines(card)).toEqual(['ms = -[1000] +[2000]', '+[name = "x"]']);
     expect(options(el)).toEqual([['Let it mergeRecommended', 'Take it back']]);
     pick(el, 0, 0);
-    await act(async () => button(el, 'Confirm (1/1)').click());
+    await act(async () => button(el, 'Send (1/1)').click());
     expect(sent).toEqual([[12, { kind: 'answer', question: 'protected_files', version: 44, option: 1 }]]);
   });
 
@@ -1131,7 +1157,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it *']]);
     expect(el.querySelector('.cw-option, .cw-radio')).toBeNull();
     expect(el.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('The option you took');
-    expect(el.querySelector('.cw-confirm')).toBeNull();
+    expect([...el.querySelectorAll('button')].filter((b) => b.textContent?.startsWith('Send ('))).toEqual([]);
   });
 
   it('draws the number of an item in the options of a question answered as a link, and in those still to pick as plain words, which stand in buttons', async () => {

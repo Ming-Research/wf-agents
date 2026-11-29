@@ -115,6 +115,10 @@ const MAP_CORNER = 6;
 /// ground is in the frame of what the screen shows.
 const MAP_GAP = 0.5;
 const MAP_FRAME_FILL = 0.06;
+/// On the map, the tick of an item new to the owner at the map's left edge, in the accent as the card's count is: this
+/// wide and this tall, in pixels.
+const MAP_TICK_WIDE = 6;
+const MAP_TICK_HIGH = 2;
 /// How far in from the top and the bottom of the screen the tree fades out into the page, in pixels.
 const EDGE = 48;
 /// How large the tree is drawn at most, its full size; and at least, as a part of the size at which the whole tree fits
@@ -1177,6 +1181,9 @@ const FILL = 0.12;
 const EDGE_TINT = 0.45;
 /// How much of the running colour the edge of a card whose work runs takes: nearly all of it, so that it is bright.
 const EDGE_RUNNING = 0.9;
+/// How strong the edge of a done item's card, and its piece on the map, is, as a part of the green: weak, so that many
+/// done cards do not outshine the red, the blue and the yellow.
+const EDGE_DONE = 0.4;
 /// How far the title of an item not begun goes from the ink towards the muted grey.
 const NOT_BEGUN = 0.7;
 /// How far a card's number and strip stand in from its left edge.
@@ -1195,12 +1202,6 @@ const QUIET = 0.4;
 const quiet = () => between(PALETTE.muted, PALETTE.ink, QUIET);
 
 /// The colour of an item's number by its state: open, done or cancelled.
-const NUMBER = () => ({
-  open: quiet(),
-  done: PALETTE.green,
-  cancelled: PALETTE.pale,
-});
-
 /// The size of a node's title: the page's body text (`--size-body`).
 const TITLE_SIZE = 13;
 
@@ -2255,8 +2256,8 @@ export class SnapScene {
   }
 
   /// The node of an item: a card, white, or while a work goes on on it a faint tint of the colour of what the work does
-  /// with an edge of a deeper shade of it; its edge the accent's tint above a work. On its first row its number in its
-  /// state's colour, its title, and at the right how many things its work waits for from the owner, white on red; on
+  /// with an edge of a deeper shade of it; its edge the accent's tint above a work, and a done item's a weak green. On its
+  /// first row its number, its title, and at the right how many things its work waits for from the owner, white on red; on
   /// the second row, for an item whose work goes on, under the number the level its cell runs at, the strip of the
   /// work's cells as the works page draws it, the lines the work added and removed where it changed any, and how long
   /// it has gone on. An item whose work has ended has its one row, with how long ago it ended and the lines its work
@@ -2281,14 +2282,16 @@ export class SnapScene {
         ? mix(PALETTE.card, toned, tone === 'blue' ? EDGE_RUNNING : EDGE_TINT)
         : tone === 'yellow'
           ? mix(PALETTE.card, toned, EDGE_TINT)
-          : PALETTE.edge;
+          : item.standing === 'done'
+            ? mix(PALETTE.card, toned, EDGE_DONE)
+            : PALETTE.edge;
     view.addChild(card.fill(fill).stroke({ color: edge, width: EDGE_WIDTH }));
     this.cardsDrawn.set(item.id, { rows: this.base[k], fill, edge });
     // What is new to the owner is said once, by the number at the card's right; no line at its left.
     const x = CARD_INSET;
     const number = new BitmapText({
       text: itemName(item.id),
-      style: s.mono(NUMBER()[item.standing]),
+      style: s.mono(quiet()),
     });
     number.position.set(x, row1 - number.height / 2);
     // An open item nothing has begun on or under is a little greyer than one in work, so that it stands back.
@@ -3115,8 +3118,9 @@ export class SnapScene {
   }
 
   /// Draws the whole tree on the map, each item where it stands on the tree: a piece as wide as its card and as tall as
-  /// its rows, a hairline apart where there is room, in the colour of how its card stands ([`mapColour`]); in the accent
-  /// across it where an item is new to the owner; and where the item selected stands, the accent over every other mark.
+  /// its rows, a hairline apart where there is room, in the colour of how its card stands ([`mapColour`]); at the map's
+  /// left edge, level with an item new to the owner, a tick in the accent, as the card's count of what is new is; and
+  /// where the item selected stands, the accent over every other mark.
   /// Over them, in a thin light line round a faint ground that they show through, the part of the tree the screen
   /// shows. What it drew is kept, for the tests.
   private drawMap(t: Tree) {
@@ -3135,11 +3139,13 @@ export class SnapScene {
         this.mapBars.rect(x, from, card, Math.max(0.5, tall - gap)).fill(colour);
         pieces.push({ id: this.ids[k], column: d, y: from, height: tall, colour });
       });
-      // Where items are new to the owner, the accent across the piece.
+      // Level with an item new to the owner, a tick at the map's left edge.
       for (const r of this.fresh[d] ?? []) {
         unread.push(this.ids[col[r]]);
-        const [x, at] = this.onMapAt(d * PITCH, this.middle(d, r));
-        this.mapBars.rect(x - 1, at - 1, card + 2, 2).fill(PALETTE.accent);
+        const [, at] = this.onMapAt(d * PITCH, this.middle(d, r));
+        this.mapBars
+          .rect(MAP_PAD, at - MAP_TICK_HIGH / 2, MAP_TICK_WIDE, MAP_TICK_HIGH)
+          .fill(PALETTE.accent);
       }
     });
     // Where the item selected stands, the accent across its piece, over every other mark, a little wider, so that it is
@@ -3197,13 +3203,14 @@ export class SnapScene {
 
   /// The colour an item's piece of the map takes, as its card stands: the colour of its tone where the system moves
   /// it, it waits its turn or it needs the owner, its own or the most pressing under it ([`tonesOf`]); the grey of a
-  /// work the owner paused; the faint grey of a done or cancelled item, as its card is dim; else the light grey of an
-  /// item that does not move by itself, or a shadow.
+  /// work the owner paused; the weak green of a done item, as its card's edge is; the faint grey of a cancelled item, as
+  /// its card is dim; else the light grey of an item that does not move by itself, or a shadow.
   private mapColour(k: number): string {
     const item = this.shownItems[k];
     const tone = this.toneAt[k];
     if (tone === 'red' || tone === 'blue' || tone === 'yellow') return TONE_COLOUR()[tone];
-    if (!item.shadow && item.standing !== 'open') return PALETTE.hair;
+    if (!item.shadow && item.standing === 'done') return between(PALETTE.page, TONE_COLOUR().green, EDGE_DONE);
+    if (!item.shadow && item.standing === 'cancelled') return PALETTE.hair;
     if (!item.shadow && item.work !== null) return TONE_COLOUR().grey;
     return PALETTE.pale;
   }

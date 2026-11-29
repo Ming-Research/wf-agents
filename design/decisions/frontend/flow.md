@@ -61,12 +61,30 @@ The matrix's corner names the cells across the top, and no kind of row.
 - replaced: A corner naming the rows as blocks and the columns as cells was on main; the owner changed it, because the rows at the top are lines, not blocks.
 
 ### decision every-agent-is-a-band-of-its-own
-On the matrix, what `[every_agent]` names is a band of rows as `flow.toml` writes them, marked under each cell; the flowchart draws none of it, and the view's line names it.
+On the matrix, what `[every_agent]` names is a band of rows as `flow.toml` writes them, marked under each cell; the flowchart draws none of it, and the view's line names it on both charts.
+- replaced: The view's line naming it on the flowchart alone was on main; the owner changed it, because the line should hold the same on both charts.
 - replaced: What every agent's cell reads, drawn for each datum and each cell and as tags on the flowchart, was on main; the owner changed it, because those marks, all saying the same few things, buried each cell's own data.
 
 ### decision the-tools-are-a-band-of-rows
-On the matrix, each of the engine's tools is a row in a band of its own, marked under each cell that may call it; on the flowchart, the view's line names them.
+On the matrix, each of the engine's tools is a row in a band of its own, marked under each cell that may call it; the view's line names them on both charts, each opening its panel.
+- replaced: The view's line naming the tools on the flowchart alone was on main; the owner changed it, because the line should hold the same on both charts.
 - replaced: The tools named once on the view's line, with no row of their own, was on main; the owner changed it, because a call is a step of the work, and since the tests are run by a call and not by a cell of their own, that step was shown nowhere.
+
+### decision the-flows-line-is-the-same-on-both-charts
+The Flow view's line holds the same on the matrix and on the flowchart: the flow's name, version, limits, tools and every_agent; at its right end, Data arrows, off on the matrix, and then the switch.
+- replaced: Data arrows drawn on the flowchart alone, after the switch, was on main; the owner changed it, because the switch moved as the box came and went.
+- rejected: an agent proposed tools and every_agent off the line on both charts, drawn on the flowchart as a box at its top left; the owner rejected it, because he wanted the line to name them on both charts, taking the exception that needs in principle say-a-thing-once.
+
+### decision the-legends-begin-with-the-marks-both-charts-draw
+The legends of the matrix and of the flowchart, on the line under the view's line, list the marks both draw first, in one order, then a divider and the marks of that chart alone.
+- replaced: Each chart's legend in an order of its own was on main; the owner changed it, because the two legends should look the same.
+- rejected: an agent proposed folding the legend behind a button at the right of the line, the same on both charts; the owner rejected it, because reading the marks would take one more press, and there are more than a dozen of them, often needed.
+
+### decision a-group-of-rows-is-under-its-title
+On the matrix each group of rows (lines, conditions, tools, every_agent, data) is a band under its title in the names' column, as are the history's lines; no row has a word of its kind.
+- replaced: A small grey word after each row's name (line, test, block, tool, every_agent, group), a firmer line under each band, and no title over the data was on main; the owner changed it, because the five kinds could be told apart only by that small word, and the data rows had none.
+- rejected: an agent proposed a narrow rail at the left of the names with each group's name written vertically; the owner rejected it, because vertical words are hard to read (decision a-datum-to-a-row-a-cell-to-a-column) and it narrows the names' column.
+- rejected: an agent proposed keeping the small grey words, aligned at the names' right edge, with one added to the data rows; the owner rejected it, because five kinds told apart only by reading small words is the weakest at a glance.
 
 ### decision one-rule-for-what-a-write-runs
 The charts and the panels use one rule for whether a cell's write can run another: it can, unless their `when`s name one block with no value in common, leaving out the writer's keys on what it writes.
