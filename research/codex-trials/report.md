@@ -161,7 +161,8 @@ The usage limit was not reached on purpose and no report of it was seen.
 moved neither window. The windows in a call's session file do not yet hold that call's own use: the 417,611-token call
 read 8% after it and the next call read 23%, and the 479,611-token call read 57% after it and the next call 70%. The
 credits balance did not move in any trial and is not a usable measure of a subscription's spend. Over the whole series
-the five-hour window went from 1% (after the first call) to about 70% and the weekly one from 0% to 11%. By the
+the five-hour window went from 1% (after the first call) to 77% and the weekly one from 0% to 12% (the last call's
+readings). By the
 readings, the five calls of t2 took 3 to 4 points each of the five-hour window, a model call of 417,611 or 479,611
 uncached input tokens took about 15 and 13 points by the lagged readings (the second includes a smaller call after
 it), and the cheapest calls (a ping, a resume of 42,000 tokens that
