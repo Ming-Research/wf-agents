@@ -198,10 +198,12 @@ new session lacks it.
     taken goes into the tree; a return that hands in the change (in the engineer flow, the implementation's `code`) is
     sent back while a question so marked has the owner's answer and the work's change against main changes nothing in
     the tree. The check before the merge fails on the same look, since an answer given after the change was handed in
-    may change nothing and run no cell (31). The owner's answer is the option taken and nothing else, written as the
-    next version of that datum. A version that asks, whoever wrote it, is new to no cell: an answer is new to the cells
-    that watch the questions it answers, the cell whose questions they are and the one that took charge from it (28),
-    and the one that acts follows the option taken. A session reopened is filled with the answer as with any datum.
+    may change nothing and run no cell (31); and the look at whether the work merges finds it as the work's head or
+    main moves, and tells the implementation at once. The owner's answer is the option taken and nothing else, written
+    as the next version of that datum. A version that asks, whoever wrote it, is new to no cell: an answer is new to the
+    cells that watch the questions it answers, the cell whose questions they are and the one that took charge from it
+    (28), and the one that acts follows the option taken. A session reopened is filled with the answer as with any
+    datum.
 
 31. An answer that changes nothing the cell goes by is kept, and is new to no cell (9): one that takes the option the
     cell recommends, to a question the work does not wait for; and one to a question as it was asked before it was
@@ -335,7 +337,7 @@ new session lacks it.
     | P1 Design review | | plan, `plan_review` | `background`, `found`, `tree`, `tree_entries` | `plan_ok` every time; points in `plan_review` where it fails |
     | P2 Design tree review | | plan, `tree_review` | `background`, `tree`, `tree_entries` | `tree_ok` every time; points in `tree_review` where it fails |
     | I1 Implement | `plan_ok` and `tree_ok` are yes | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries` | `code`, `title`, `decisions`, `evidence`, `head` by its commits; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
-    | I2 Look at whether the work merges | `plan_ok` and `tree_ok` are yes | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or its change to the design tree is not in the forms the tree's rules give; the check before the merge finds the same again at the commit it merges |
+    | I2 Look at whether the work merges | `plan_ok` and `tree_ok` are yes | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or its change to the design tree is not in the forms the tree's rules give, or a question marked `tree` has the owner's answer and the change leaves the tree as main has it; the check before the merge finds the same again at the commit it merges |
     | T1 Code review | | change, `review` | plan, `background`, `tree`, `tree_entries` | `review_ok` every time; points in `review` where it fails |
     | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
