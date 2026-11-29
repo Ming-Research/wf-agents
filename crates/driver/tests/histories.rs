@@ -447,11 +447,11 @@ impl History {
             .collect();
         let mut asked = Vec::new();
         for _ in 0..1 + usize::from(self.changes.chance(25)) {
-            if self.changes.chance(30) {
-                if let Some(round_about) = self.round_about() {
-                    asked.push(round_about);
-                    continue;
-                }
+            if self.changes.chance(30)
+                && let Some(round_about) = self.round_about()
+            {
+                asked.push(round_about);
+                continue;
             }
             let item = items[self.changes.below(items.len())];
             let on = items[self.changes.below(items.len())];
