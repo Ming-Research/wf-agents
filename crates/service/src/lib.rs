@@ -414,7 +414,7 @@ impl Service {
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let policy = carriers.agents.policy();
-        let (mut driver, todos) = Driver::open(store, flows, carriers.slots, policy, carriers.tests_given.clone(), now)
+        let (mut driver, todos) = Driver::open(store, flows, carriers.slots, policy, carriers.tests_tool.clone(), now)
             .map_err(Fault::Driver)?;
         if let Some(children) = carriers.children {
             driver.hold_children(children);

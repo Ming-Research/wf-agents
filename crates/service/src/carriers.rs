@@ -760,9 +760,10 @@ pub struct Carriers {
     /// The result a call has where the engine ends it itself, in the words beside the flows: the loop gives it to a
     /// run at its limit and to the engine's wait, and the tools give it to a tool's call they stop.
     pub calls: flow::agents::Calls,
-    /// How much of a result of the tool `run_tests` a round is given, in the words beside the flows: the datum of the
-    /// calls of that tool gives a result cut there too. With none, a result is given whole.
-    pub tests_given: Option<flow::agents::ResultGiven>,
+    /// The tool `run_tests` as the words beside the flows say it, which say how a result of it is given a round: what
+    /// each test said cut, and the result cut at its bound. The datum of the calls of that tool gives a result as a
+    /// round is given it too. With none, a result is given whole.
+    pub tests_tool: Option<flow::agents::Tool>,
 }
 
 impl Carriers {
@@ -1325,7 +1326,7 @@ mod tests {
             host: None,
             tokens: Arc::new(KeptTokens::new()),
             calls: crate::Scripted::calls(),
-            tests_given: None,
+            tests_tool: None,
         }
     }
 
