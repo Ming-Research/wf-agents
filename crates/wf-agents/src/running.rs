@@ -1025,7 +1025,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let mut settings = settings(dir.path());
         let good = declaration();
-        let unprotected = good.replace(", \"wf-agents.toml\"]", "]");
+        let unprotected = good.replace("\"wf-agents.toml\", ", "");
         assert_ne!(unprotected, good, "the declaration lists itself as protected");
         with_project(
             &mut settings,
