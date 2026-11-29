@@ -37,6 +37,7 @@ import type {
   Spent,
   Step,
   SystemPage,
+  TalkPage,
   ToldPage,
   Unmet,
   Version,
@@ -928,7 +929,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     h.ran('check', [{ block: 'ci', content: 'Passed.', value: 'green' }], { minutes: 12, usd: 0 });
     h.wrote('approval', 'owner', 'Approved.', 'yes', 40);
     h.ran('merge', [], { minutes: 1, usd: 0 });
-    keep({ page: h.page(47, 147, 'Show a block\'s signs', { kind: 'merged' }), history: h });
+    keep({ page: h.page(47, 147, 'Show a block\'s signs', { kind: 'merged', time: h.time }), history: h });
   }
 
   {
@@ -942,7 +943,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     h.round(run, { underWay: true });
     h.did('cancelled', 15);
     h.abandon(run);
-    keep({ page: h.page(48, 148, 'Draw the chart in a canvas', { kind: 'cancelled' }), history: h });
+    keep({ page: h.page(48, 148, 'Draw the chart in a canvas', { kind: 'cancelled', time: h.time }), history: h });
   }
 
   {
@@ -980,6 +981,14 @@ function work(n: number, projects = PROJECTS): Built {
 /// The items, of `projects` projects.
 export function fixtureItems(projects = PROJECTS): Items {
   return { items: fixtures(projects).items, outage: null };
+}
+
+/// The talk between the owner and the architect of the item of this number, of `projects` projects: in the made-up
+/// works nothing was said in it.
+export function fixtureTalk(item: number, projects = PROJECTS): TalkPage {
+  const found = fixtures(projects).items.find((i) => i.number === item);
+  if (found === undefined) throw new Error(`/api/v1/items/${item}/talk answered 404: there is no item ${item}`);
+  return { item, title: found.title, project: found.project, messages: [] };
 }
 
 /// The projects the fixtures' installation names, `projects` of them, in order of their names.

@@ -28,9 +28,15 @@ async fn merged() -> crate::Running {
     let resumed = post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
     assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
     pass(60_000).await;
+    // It merged when the merge's run finished, the last finish of all its runs.
+    let page = get_json(router, "/api/v1/works/1").await;
+    let steps = page["steps"].as_array().unwrap();
+    let merge = (steps.iter().rev())
+        .find(|s| s["kind"] == "run" && s["end"]["kind"] == "finished")
+        .expect("a run finished");
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"],
-        json!({ "kind": "merged" })
+        page["summary"]["now"],
+        json!({ "kind": "merged", "time": merge["end"]["time"] })
     );
     running
 }
@@ -91,8 +97,13 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
     let weeks = get_json(router, &format!("/api/v1/system?weeks={week},{before}")).await;
     assert_eq!(weeks["from"], before, "the span begins with its earliest week");
     let nothing = json!({ "usdMicros": 0, "inputTokens": 0, "cacheWrittenTokens": 0, "unsplitTokens": 0, "cachedTokens": 0, "outputTokens": 0, "workingMs": 0, "rounds": 0 });
+    // What the works waited for in each week is told in the test of its own; here what each week counts of the rest.
+    let mut counted = weeks["weeks"].clone();
+    for week in counted.as_array_mut().unwrap() {
+        assert!(week.as_object_mut().unwrap().remove("waited").is_some(), "{week}");
+    }
     assert_eq!(
-        weeks["weeks"],
+        counted,
         json!([
             {
                 "start": week, "spent": spent, "pinged": nothing, "merged": 1, "cancelled": 0, "added": 1, "sentBack": 0,
@@ -103,6 +114,71 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
                 "sentBack": 0, "failed": 0
             },
         ])
+    );
+}
+
+// What the works waited for, over the span and in each week: each cause in its order with how often, how long and the
+// median and the longest of it; how long the calls and rounds that waited for CI took; and how many works held a slot
+// and ran against the slots there were. The one work here merged, so that what it waited for is what it kept as it
+// ended, told apart from a wait for a slot; the engine kept the slots from when it started, so that a week that began
+// before that says it kept them only from part of it. Seconds of paused time, in one run of the engine.
+#[tokio::test(start_paused = true)]
+async fn the_system_says_what_the_works_waited_for_and_how_many_slots_they_held() {
+    let running = merged().await;
+    let router = &running.router;
+    let system = get_json(router, "/api/v1/system").await;
+    let waited = &system["waited"];
+    let reasons: Vec<&str> = (waited["by"].as_array().unwrap().iter())
+        .map(|by| by["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["owner", "items", "slot", "turn", "paused"], "{waited}");
+    for by in waited["by"].as_array().unwrap() {
+        for field in ["stops", "totalMs"] {
+            assert!(by[field].is_u64(), "{field} of {by}");
+        }
+        // The median and the longest are told of the stops that ended, and of none where none did.
+        assert_eq!(by["medianMs"].is_null(), by["stops"] == 0, "{by}");
+        assert_eq!(by["longestMs"].is_null(), by["stops"] == 0, "{by}");
+    }
+    assert_eq!(
+        waited["unseparated"],
+        json!({ "stops": 0, "totalMs": 0, "medianMs": null, "longestMs": null }),
+        "a work that ended now tells a wait for a slot apart from the others: {waited}"
+    );
+    assert_eq!(waited["uncounted"], 0, "{waited}");
+    assert!(
+        waited["ci"]["stops"].is_u64() && waited["ci"]["jobs"].is_u64(),
+        "{waited}"
+    );
+    let occupancy = &waited["occupancy"];
+    assert!(
+        occupancy["takingPeak"].as_u64().unwrap() >= 1,
+        "an agent's round held a slot: {occupancy}"
+    );
+    assert!(occupancy["runningPeak"].as_u64().unwrap() >= occupancy["takingPeak"].as_u64().unwrap());
+    assert!(
+        occupancy["slots"].as_u64().unwrap() >= 1,
+        "the engine kept its slots: {occupancy}"
+    );
+    // Each week from where it begins to where the next does: the week the work ran in counts what it did, and the span
+    // is told the engine kept the slots only from part of the week, which began before the engine did.
+    let (week, before) = (START - DAY, START - 8 * DAY);
+    let weeks = get_json(router, &format!("/api/v1/system?weeks={before},{week}")).await;
+    let weeks = weeks["weeks"].as_array().unwrap();
+    assert_eq!(weeks.len(), 2);
+    let (latest, earlier) = (&weeks[0], &weeks[1]);
+    assert_eq!(latest["start"], week);
+    assert_eq!(latest["waited"]["totalMs"].as_array().unwrap().len(), 5, "{latest}");
+    assert_eq!(latest["waited"]["occupancy"]["recorded"], false, "{latest}");
+    assert!(
+        latest["waited"]["occupancy"]["takingPeak"].as_u64().unwrap() >= 1,
+        "{latest}"
+    );
+    assert_eq!(earlier["waited"]["totalMs"], json!([0, 0, 0, 0, 0]), "{earlier}");
+    assert_eq!(
+        earlier["waited"]["occupancy"],
+        json!({ "takingAvg": 0, "takingPeak": 0, "runningAvg": 0, "runningPeak": 0, "slots": null, "recorded": false }),
+        "the week before anything happened has no works and no slots kept: {earlier}"
     );
 }
 
@@ -207,6 +283,7 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
         }],
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     };
     let (_, work, _) = driver.add(work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
@@ -555,6 +632,7 @@ fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::C
         }],
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     };
     let (_, work, _) = driver.add(work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
@@ -714,6 +792,7 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
         }],
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     };
     let (_, held, _) = driver.add(work::Time(START + 55 * S), new).unwrap();
     let todos = driver
@@ -943,6 +1022,60 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let system =
         serde_json::to_value(web::system::System::of(&driver, work::Time(START + 700 * S), &[]).unwrap()).unwrap();
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
+}
+
+// An item ended as merged outside the engine is counted as neither a merge of the engine's nor a cancel, over all time
+// and in the week it ended in, while what its work spent stays in the span's spending and the work stays among those
+// added. Fails where it is read as merged, as the latest run it finished then dates a merge that did not happen.
+#[test]
+fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_and_what_its_work_spent_stays() {
+    const S: u64 = 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::trial_dir().join("flow")).unwrap(),
+        &crate::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        model: Box::new(|_, _| Some(opus().model)),
+        changed: None,
+        warm: None,
+    };
+    let (mut driver, _) =
+        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    // The work has finished its plan and is at its build when the item is ended; the round under way is stopped and
+    // returns, and the work has ended.
+    let work = planned(&mut driver, START, 10 * S, 1_000);
+    let item = driver.work(work).unwrap().item.number;
+    let run = driver.work(work).unwrap().work.records.rounds.last().unwrap().run;
+    let ended = vec![(item, driver::Asked::MergedOutside(559))];
+    (driver.change(work::Time(START + 100 * S), Some("Done in a session."), ended)).unwrap();
+    let returned = engine::Event::Returned {
+        run,
+        came: engine::Came::default(),
+        spent: engine::Spent::default(),
+    };
+    happened(&mut driver, START + 110 * S, work, returned);
+    let at = work::Time(START + 200 * S);
+    let over = |span: &[u64]| serde_json::to_value(web::system::System::of(&driver, at, span).unwrap()).unwrap();
+    let all = over(&[]);
+    assert_eq!(all["merged"], json!([]), "{all}");
+    assert_eq!(all["cancelled"], json!([]), "{all}");
+    assert_eq!(all["added"].as_array().map(Vec::len), Some(1), "{all}");
+    assert_eq!(
+        all["byWork"].as_array().map(Vec::len),
+        Some(1),
+        "what the work spent stays: {all}"
+    );
+    let weekly = over(&[START - DAY]);
+    let week = &weekly["weeks"][0];
+    assert_eq!(
+        (&week["merged"], &week["cancelled"], &week["added"]),
+        (&json!(0), &json!(0), &json!(1)),
+        "{weekly}"
+    );
 }
 
 // How often the budget of a project's fast workflow kept the tests of a call of run_tests from their end is given by

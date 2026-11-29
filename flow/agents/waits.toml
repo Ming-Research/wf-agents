@@ -48,7 +48,9 @@ carrier = "What a carrier gave"
 # Why what happened cannot have happened to the work, each a clause that follows the colon of `[paused] refused`, one for
 # each thing the work refuses, in the places each says: `{block}` a block, `{value}` a value, `{cell}` a cell, `{line}`
 # a line of cells, `{run}` a run, `{round}` a round of it, `{call}` a call, `{question}` a question, `{version}` its
-# version, `{option}` its option. Said beside a person's request, the interface says them in its own words.
+# version, `{option}` its option, `{place}` a place in the work's records, `{after}` the message of an item's talk that
+# a message says it read up to, `{latest}` the latest message the talk holds. Said beside a person's request, the
+# interface says them in its own words.
 [refused_why]
 no_such_block = "the flow has no block `{block}`"
 not_theirs_person = "people do not write the block `{block}`"
@@ -67,8 +69,11 @@ not_to_release = "the work has not ended, or something of it is under way: it ha
 no_such_question = "the work has no question `{question}`"
 no_such_version = "the question `{question}` has no version {version} that asks it"
 not_an_option = "the version of the question `{question}` answered has no option {option}"
-no_such_block_version = "the block `{block}` has no version {version} among the versions the work has of it"
+no_such_place = "the work has not reached place {place}, so nothing can be cleared up to it"
+says_nothing = "a message of the item's talk says nothing"
+read_too_far = "the message says it was said as having read the talk up to message {after}, and the talk holds {latest}"
 not_cancelled = "the work's item is not cancelled: there is no cancel to reopen"
+already_stopped = "the work is stopped already, by a cancel or by a merge outside the engine, or has ended"
 no_one_spoken_to = "no cell takes what was said to the work"
 not_installed = "the work ended on a version of its flow that is not installed, which decides nothing more of it"
 

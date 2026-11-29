@@ -15,14 +15,16 @@ mod only_added;
 mod opening;
 mod repair;
 mod round_trip;
+mod talk_edges;
+mod talks;
 mod versions;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use decide::{
-    BlockId, CallId, Called, Done, Finished, Hurried, Outsider, OwnerRead, Pauser, PutIn, Returned, Round, RunId, Seq,
-    Started, Who, Write, Written,
+    CallId, Called, Done, Finished, Hurried, Outsider, Pauser, PutIn, Returned, Round, RunId, Seq, Started, Who, Write,
+    Written,
 };
 use engine::{Ask, Came, Effect, Event, Given, Handed, Spent, Time, Work, handle, pending};
 use flow::{Compiled, Has, Source, compile};
@@ -525,10 +527,13 @@ fn history(d: &mut Driver) {
     );
     d.on(Event::LetGo { cell: "write".into() });
     d.end(hands_in(&[("text", None)]));
-    // The owner reads the text, the first version of it.
-    d.on(Event::Read {
-        versions: vec![("text".into(), 1)],
+    // The owner follows the item, and clears what is new in it.
+    d.on(Event::Followed {
+        added: false,
+        why: None,
     });
+    let text = d.work.records.finished.last().expect("the text was handed in").at;
+    d.on(Event::Cleared { upto: text });
     // The judge asks for a tool during a pause that says why and the items it waits for: the call is made, and entering
     // it again waits for the resume.
     d.on(Event::Paused {
@@ -581,10 +586,12 @@ fn history(d: &mut Driver) {
             work::timed::Job {
                 name: "test 1 of 3".to_string(),
                 millis: 61_000,
+                queued_millis: Some(4_000),
             },
             work::timed::Job {
                 name: "lint".to_string(),
                 millis: 7_000,
+                queued_millis: None,
             },
         ],
         tests: vec![
@@ -609,6 +616,7 @@ fn history(d: &mut Driver) {
         jobs: vec![work::timed::Job {
             name: "slow".to_string(),
             millis: 90_000,
+            queued_millis: None,
         }],
         tests: Vec::new(),
         ..reading.clone()

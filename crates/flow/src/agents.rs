@@ -151,8 +151,11 @@ pub struct RefusedWhy {
     pub no_such_question: String,
     pub no_such_version: String,
     pub not_an_option: String,
-    pub no_such_block_version: String,
+    pub no_such_place: String,
+    pub says_nothing: String,
+    pub read_too_far: String,
     pub not_cancelled: String,
+    pub already_stopped: String,
     pub no_one_spoken_to: String,
     pub not_installed: String,
 }

@@ -119,11 +119,14 @@ fn why(waits: &Waits, refused: &Refused) -> Option<String> {
             &w.not_an_option,
             &[("question", question), ("option", &option.to_string())],
         ),
-        Refused::NoSuchBlockVersion { block: b, version } => fill(
-            &w.no_such_block_version,
-            &[("block", &block(b)), ("version", &version.to_string())],
+        Refused::NoSuchPlace { upto } => fill(&w.no_such_place, &[("place", &upto.to_string())]),
+        Refused::SaysNothing => w.says_nothing.clone(),
+        Refused::ReadTooFar { after, latest } => fill(
+            &w.read_too_far,
+            &[("after", &after.to_string()), ("latest", &latest.to_string())],
         ),
         Refused::NotCancelled => w.not_cancelled.clone(),
+        Refused::AlreadyStopped => w.already_stopped.clone(),
         Refused::NoOneSpokenTo(_) => w.no_one_spoken_to.clone(),
         Refused::NotInstalled => w.not_installed.clone(),
     })

@@ -45,6 +45,8 @@ function engine(projects?: string[]) {
     loadDiff: never,
     loadSystem: never,
     loadCall: never,
+    loadTalk: never,
+    sayInTalk: never,
     act: async () => null,
     changes: (onChanged) => {
       listening.add(onChanged);

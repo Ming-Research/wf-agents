@@ -1,8 +1,9 @@
 // Made-up items for looking at the console with no server behind it (`console.html?fixtures`), and for its tests: some
 // thirty items, each with its one work, depending on each other in four layers, their works in every state a work can
 // be in, on one made-up flow of an engineer's work; most of the project `wf-agents`, two of another, and one, added
-// before items had projects, of none. What the owner does to a work changes it here, and the console is told as the
-// interface's stream of changes would tell it.
+// before items had projects, of none. What the owner does to a work changes it here, following its item, letting it go
+// and clearing what is new in it too, and so does what the owner says in an item's talk with the architect, which is
+// kept here too; the console is told as the interface's stream of changes would tell it.
 
 import type { Block, Cell, Flow, Limits, Test } from '../api';
 import type {
@@ -17,14 +18,19 @@ import type {
   Now,
   Pauser,
   Question,
+  Region,
   Spent,
   Summary,
+  TalkMessage,
+  TalkPage,
+  TalkSide,
   Wait,
   Waited,
   WorkPage,
 } from '../works-api';
 import { outlineOf } from '../testing';
-import { workName } from '../works/words';
+import { itemName, workName } from '../works/words';
+import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
 
 const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
@@ -428,7 +434,7 @@ export function fixtureItems(start = Date.now()): Items {
     10: {
       title: 'Show the cells a work went through',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 70, dollars: 6.2, rounds: 48 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 70, dollars: 6.2, rounds: 48 }),
     },
     11: {
       title: 'Count the tokens of each round',
@@ -483,7 +489,7 @@ export function fixtureItems(start = Date.now()): Items {
     16: {
       title: 'Name the tests a precondition reads',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('implement', 'notYet'), { hours: 12, dollars: 0.9, rounds: 8 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('implement', 'notYet'), { hours: 12, dollars: 0.9, rounds: 8 }),
     },
     17: {
       title: 'Snap the columns as they scroll',
@@ -494,7 +500,7 @@ export function fixtureItems(start = Date.now()): Items {
     18: {
       title: 'Send an event for each write',
       dependsOn: [20, 21],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 40, dollars: 4.4, rounds: 37 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 40, dollars: 4.4, rounds: 37 }),
     },
     19: {
       title: 'List the blocks people write',
@@ -531,12 +537,12 @@ export function fixtureItems(start = Date.now()): Items {
       // Added before items had projects.
       project: null,
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 90, dollars: 8.1, rounds: 59 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 90, dollars: 8.1, rounds: 59 }),
     },
     22: {
       title: 'Try a second layout of the tree',
       dependsOn: [23],
-      work: work({ kind: 'cancelled' }, cellsAt('deep_research', 'notYet'), { hours: 60, dollars: 1.4, rounds: 11 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('deep_research', 'notYet'), { hours: 60, dollars: 1.4, rounds: 11 }),
     },
     23: {
       title: 'Measure how long a frame of the tree takes',
@@ -573,7 +579,7 @@ export function fixtureItems(start = Date.now()): Items {
     27: {
       title: 'Count the items under a fold',
       dependsOn: [30, 31],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 30, dollars: 3.4, rounds: 25 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 30, dollars: 3.4, rounds: 25 }),
     },
     28: {
       title: 'Keep a cancelled item where it stood',
@@ -583,17 +589,17 @@ export function fixtureItems(start = Date.now()): Items {
     29: {
       title: 'Hide the cancelled roots',
       dependsOn: [33, 34],
-      work: work({ kind: 'cancelled' }, cellsAt('deep_research', 'notYet'), { hours: 50, dollars: 0.6, rounds: 4 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('deep_research', 'notYet'), { hours: 50, dollars: 0.6, rounds: 4 }),
     },
     30: {
       title: 'Draw a fold as a dot',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 36, dollars: 2.1, rounds: 18 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 36, dollars: 2.1, rounds: 18 }),
     },
     31: {
       title: 'Keep what the owner folds',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done'), { hours: 34, dollars: 1.7, rounds: 15 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done'), { hours: 34, dollars: 1.7, rounds: 15 }),
     },
     32: {
       title: 'Keep the dependencies on a cancelled item',
@@ -603,17 +609,17 @@ export function fixtureItems(start = Date.now()): Items {
     33: {
       title: 'List the cancelled items apart',
       dependsOn: [],
-      work: work({ kind: 'merged' }, cellsAt(null, 'done', false), { hours: 60, dollars: 1.2, rounds: 10 }),
+      work: work({ kind: 'merged', time: start - 3 * HOUR }, cellsAt(null, 'done', false), { hours: 60, dollars: 1.2, rounds: 10 }),
     },
     34: {
       title: 'Show the cancelled items in a column of their own',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('research', 'notYet'), { hours: 70, dollars: 0.2, rounds: 2 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('research', 'notYet'), { hours: 70, dollars: 0.2, rounds: 2 }),
     },
     35: {
       title: 'Try the tree as a flat list',
       dependsOn: [],
-      work: work({ kind: 'cancelled' }, cellsAt('research', 'notYet'), { hours: 80, dollars: 0.3, rounds: 2 }),
+      work: work({ kind: 'cancelled', time: start - 5 * HOUR }, cellsAt('research', 'notYet'), { hours: 80, dollars: 0.3, rounds: 2 }),
     },
   };
   return {
@@ -634,6 +640,334 @@ export function fixtureItems(start = Date.now()): Items {
     ),
   };
 }
+
+/// A message said in an item's talk, as the made-up items keep it: whether the other side answered it is worked out as
+/// the talk is read, from how far each side had read, as the engine works it out.
+type TalkSaid = Omit<TalkMessage, 'answered'>;
+
+/// The made-up project of every state a work can stand in (`?fixtures&states`): the items numbered from 3000 and their
+/// works from 30000, each titled by the state it stands in, so that how each is drawn can be looked at side by side;
+/// groups of an item over items in mixed states, to look at what an item over others takes from them; and a larger
+/// tree of a hundred or so items in states drawn at random, the same each time, to look at the tree as a whole. With
+/// them, by the item, what was said in the talks of some of them and the question each work that waits for one asks.
+export function stateItems(start = Date.now()): {
+  items: Item[];
+  talks: Map<number, TalkSaid[]>;
+  questions: Map<number, Question[]>;
+} {
+  const project = 'States';
+  let number = 3000;
+  let workNumber = 30000;
+  let seed = 11;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const items: Item[] = [];
+  // The questions put to the owner, by the item whose work waits for them.
+  const questions = new Map<number, Question[]>();
+  const call = (o: Partial<Extract<Waited, { kind: 'call' }>> = {}): Waited => ({
+    kind: 'call',
+    call: 7,
+    who: null,
+    what: { kind: 'tool', name: 'run_tests', input: 'all' },
+    made: start - 4 * MINUTE,
+    ...o,
+  });
+  const outage: Waited = {
+    kind: 'agents',
+    outage: {
+      service: 'agents',
+      failure: 'usageLimit',
+      why: 'the account reached its usage limit',
+      work: 30000,
+      run: 1,
+      round: 1,
+      since: start - 40 * MINUTE,
+      checked: null,
+      until: { kind: 'checked', at: start + 2 * HOUR },
+      holds: true,
+      mayMove: false,
+    },
+  };
+  /// How a work stands, and the question it waits for the owner to answer, where it waits for one.
+  type State = { now: Now; cells: CellNow[]; waits?: Wait[]; paused?: Pauser; asks?: Question };
+  /// A work that waits at `cell` for the owner's answer to the question `q`, its first version, which recommends the
+  /// first option; `why` is what the wait says.
+  const asking = (
+    cell: string,
+    why: string,
+    q: { name: string; engine: boolean; ask: string; options: [string, string][] },
+  ): State => ({
+    now: { kind: 'waits', at: cell, on: [{ kind: 'answer', question: q.name }] },
+    cells: cellsAt(cell, 'resting'),
+    waits: [wait(`answer-${q.name}`, why, { kind: 'answer', question: q.name, version: 1 })],
+    asks: {
+      name: q.name,
+      cell,
+      version: 1,
+      engine: q.engine,
+      waits: true,
+      tree: false,
+      withdrawn: null,
+      ask: q.ask,
+      options: q.options.map(([does, follows]) => ({ does, follows })),
+      recommends: 1,
+      answer: null,
+    },
+  });
+  /// How a work stands, by a name of the state the owner reads.
+  const states: Record<string, State> = {
+    问题等你回答: asking('research', 'Which of two scopes should the work take?', {
+      name: 'scope',
+      engine: false,
+      ask: 'Which of two scopes should the work take?',
+      options: [
+        ['The console alone', 'the console takes the counts from the event; the works list keeps its timer.'],
+        ['The console and the works list', 'both drop the timer, and the work changes twice as many files.'],
+      ],
+    }),
+    // As the engine asks it (`flow/agents/asks.toml`).
+    改了受保护文件等你批准: asking('merge', 'This work changes files the project protects.', {
+      name: 'protected_files',
+      engine: true,
+      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md`: it gives none.',
+      options: [
+        ['Let it merge', 'the change merges with the work as it stands.'],
+        [
+          'Take it back',
+          'the work takes the change back. It does not merge while it changes these files, unless you let a change to them merge.',
+        ],
+      ],
+    }),
+    退回到了上限等你放行: {
+      now: { kind: 'waits', at: 'review_plan', on: [{ kind: 'limit', runs: 3 }] },
+      cells: cellsAt('review_plan', 'again'),
+      waits: [wait('limit', 'The cell ran 3 times in a row.', { kind: 'letGo', cell: 'review_plan' })],
+    },
+    前提条件要你写: {
+      now: { kind: 'waits', at: 'implement', on: [owners(PLAN_CONFIRMED)] },
+      cells: cellsAt('implement', 'notYet'),
+      waits: [ruling(PLAN_CONFIRMED, 'plan_confirmed')],
+    },
+    超出预算被引擎暂停: {
+      now: { kind: 'paused', ran: true, at: 'implement', by: 'engine', why: 'the work spent more than it may' },
+      cells: cellsAt('implement', 'resting'),
+      paused: 'engine',
+      waits: [wait('pause', 'The engine paused the work: it spent more than it may.', { kind: 'resume' })],
+    },
+    引擎出错: { now: { kind: 'fault', words: 'The agent could not be started' }, cells: cellsAt('test', 'resting') },
+    算不出状态: { now: { kind: 'broken', words: 'a record could not be read' }, cells: cellsAt('test', 'resting') },
+    走不下去: {
+      now: { kind: 'stalled', at: 'test', on: [], by: [], why: 'no cell can run' },
+      cells: cellsAt('test', 'resting'),
+    },
+    代理这一轮在跑: { now: { kind: 'round', cell: 'implement', run: 44, round: 2, since: start - 6 * MINUTE }, cells: cellsAt('implement', 'running') },
+    CI作业在机器上跑: {
+      now: { kind: 'waits', at: 'test', on: [call({ at: 'https://example.invalid/run/1' })] },
+      cells: cellsAt('test', 'calling'),
+    },
+    测量在跑: {
+      now: {
+        kind: 'waits',
+        at: 'test',
+        on: [call({ what: { kind: 'tool', name: 'run_tests', input: 'measure' }, at: 'https://example.invalid/run/2' })],
+      },
+      cells: cellsAt('test', 'calling'),
+    },
+    等空槽位: { now: { kind: 'waits', at: 'implement', on: [{ kind: 'slot' }] }, cells: cellsAt('implement', 'resting') },
+    等轮到合并: {
+      now: { kind: 'waits', at: 'merge', on: [{ kind: 'turn', holder: 30001, since: start - 10 * MINUTE }] },
+      cells: cellsAt('merge', 'notYet'),
+    },
+    CI作业等空闲机器: {
+      now: { kind: 'waits', at: 'test', on: [call({ at: 'https://example.invalid/run/3', queuedFor: '14900K' })] },
+      cells: cellsAt('test', 'calling'),
+    },
+    测量等机器轮到它: {
+      now: {
+        kind: 'waits',
+        at: 'test',
+        on: [call({ machine: { machine: '14900K', since: start - 20 * MINUTE, behind: 30002 } })],
+      },
+      cells: cellsAt('test', 'calling'),
+    },
+    GitHub限额稍后重试: {
+      now: {
+        kind: 'waits',
+        at: 'test',
+        on: [call({ held: { until: start + 5 * MINUTE, failed: 2, obstacle: 'limit' } })],
+      },
+      cells: cellsAt('test', 'calling'),
+    },
+    上一轮临时失败等重试: {
+      now: {
+        kind: 'waits',
+        at: 'implement',
+        on: [{ kind: 'call', call: 9, who: null, what: { kind: 'wait', until: start + 3 * MINUTE, failed: 1, obstacle: null } }],
+      },
+      cells: cellsAt('implement', 'failed'),
+    },
+    账号额度用完等重置: { now: { kind: 'waits', at: 'implement', on: [outage] }, cells: cellsAt('implement', 'resting') },
+    等main前进: {
+      now: { kind: 'waits', at: 'merge', on: [{ kind: 'outside', source: 'main', cell: 'merge', why: 'main has to move' }] },
+      cells: cellsAt('merge', 'resting'),
+    },
+    引擎正在重启: {
+      now: { kind: 'waits', at: 'implement', on: [{ kind: 'stopping', since: start - MINUTE }] },
+      cells: cellsAt('implement', 'resting'),
+    },
+    还没开始: {
+      now: { kind: 'paused', ran: false, at: ORDER[0], by: 'owner', why: null },
+      cells: cellsAt(ORDER[0], 'notYet'),
+      paused: 'owner',
+    },
+    做到一半被你暂停: {
+      now: { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null },
+      cells: cellsAt('implement', 'resting'),
+      paused: 'owner',
+    },
+    合并了: { now: { kind: 'merged', time: start - 2 * HOUR }, cells: cellsAt(null, 'done') },
+    取消了: { now: { kind: 'cancelled', time: start - 26 * HOUR }, cells: cellsAt('implement', 'notYet') },
+  };
+  const waitsFor = (on: number[]): { now: Now; cells: CellNow[] } => ({
+    now: { kind: 'waits', at: ORDER[0], on: [{ kind: 'items', items: on }] },
+    cells: cellsAt(ORDER[0], 'notYet'),
+  });
+  /// An item of `title` whose work stands as `state`, depending on `on`, numbered next; gives its number.
+  const add = (title: string, state: State, on: number[] = []) => {
+    const n = number++;
+    if (state.asks !== undefined) questions.set(n, [structuredClone(state.asks)]);
+    const begun = state.now.kind === 'round' || state.cells.some((c) => c.state !== 'notYet' && c.state !== 'skipped');
+    const summary: Summary = {
+      number: workNumber++,
+      item: n,
+      flow: FLOW.name,
+      added: start - 5 * HOUR,
+      paused: state.paused ?? null,
+      now: state.now,
+      cells: state.cells,
+      waits: state.waits ?? [],
+      spent: spentOf(1.5, 1, 12),
+      last: start - 4 * MINUTE,
+      ...(begun ? { from: start - 4 * HOUR, bar: BARS[n % BARS.length] } : { from: null, bar: '' }),
+    };
+    items.push({
+      number: n,
+      title,
+      level: '2',
+      project,
+      added: summary.added,
+      dependsOn: on,
+      mainDependent: null,
+      history: { first: { title, level: '2', dependsOn: on }, changes: [] },
+      work: summary,
+    });
+    return n;
+  };
+  /// An item over the items `on`, titled `title`, its work waiting for them.
+  const over = (title: string, on: number[]) => add(title, waitsFor(on), on);
+  // Every state, under an item of its colour.
+  const names = Object.keys(states);
+  const of = (from: string, to: string) => names.slice(names.indexOf(from), names.indexOf(to) + 1);
+  const each = (list: string[]) => list.map((name) => add(name, states[name]));
+  over('红：卡在你这里', each(of('问题等你回答', '走不下去')));
+  over('蓝：系统在干活', each(of('代理这一轮在跑', '测量在跑')));
+  over('黄：在排队', each(of('等空槽位', '引擎正在重启')));
+  over('灰：不会自己动', [...each(of('还没开始', '做到一半被你暂停')), over('在等依赖的条目', each(['还没开始']))]);
+  over('结束', each(of('合并了', '取消了')));
+  // What an item over others takes from them.
+  const s = (name: string) => add(name, states[name]);
+  const blueRed = over('下面有蓝有红：取蓝', [s('代理这一轮在跑'), s('问题等你回答')]);
+  const redYellow = over('下面有红有黄：取红', [s('问题等你回答'), s('等空槽位')]);
+  const yellows = over('下面全是黄：取黄', [s('等轮到合并'), s('CI作业等空闲机器')]);
+  const greys = over('下面都不动：灰', [s('还没开始'), s('做到一半被你暂停')]);
+  const pausedOver = add('被你暂停，下面在跑：灰', states['还没开始'], [s('代理这一轮在跑'), s('等空槽位')]);
+  over('父条目取下面最急的', [blueRed, redYellow, yellows, greys, pausedOver]);
+  // A larger tree, its works in states drawn at random, weighted as a project's mostly are.
+  const weights: [string, number][] = [
+    ['还没开始', 30],
+    ['做到一半被你暂停', 8],
+    ['代理这一轮在跑', 9],
+    ['CI作业在机器上跑', 4],
+    ['等空槽位', 6],
+    ['等轮到合并', 3],
+    ['CI作业等空闲机器', 3],
+    ['问题等你回答', 6],
+    ['改了受保护文件等你批准', 2],
+    ['退回到了上限等你放行', 1],
+    ['合并了', 10],
+  ];
+  const total = weights.reduce((t, [, w]) => t + w, 0);
+  const pick = () => {
+    let r = random() * total;
+    for (const [name, w] of weights) if ((r -= w) < 0) return name;
+    return weights[0][0];
+  };
+  const roots = ['首发版', '性能', '工具链', '文档', '下游项目'];
+  for (const root of roots) {
+    const parts = Array.from({ length: 3 + Math.floor(random() * 3) }, (_, k) => {
+      const leaves = Array.from({ length: 2 + Math.floor(random() * 5) }, (_, j) => {
+        const name = pick();
+        return add(`${root} ${k + 1}.${j + 1} ${name}`, states[name]);
+      });
+      return over(`${root} 第${k + 1}部分`, leaves);
+    });
+    over(root, parts);
+  }
+  // What the owner follows, each with a star on its card, as the page is looked at with the mocks, whose made-up body
+  // the areas new name (`MOCK_SECTIONS`, `MOCK_REPLY`): a work under way with a section and a reply new, counted on its
+  // card and drawn new in its window; one merged with a section new and one cancelled, which stand whatever the boxes
+  // tick; the two items with a talk; and under one item that does not move a followed item that does not either, which
+  // keeps `o` from folding it, beside one with nothing followed under it, which `o` folds.
+  const follow = (n: number, news: Region[] = []): number => {
+    const w = (items.find((i) => i.number === n) as Item).work;
+    Object.assign(w, { followed: true, news, seen: FOLLOWED_SEEN });
+    return n;
+  };
+  // Two talks with the architect, each in an item the owner spoke in, which follows it: in one the owner asked and the
+  // architect's answer is new, counted on the card; in the other the owner's last words wait for the architect's
+  // answer, and nothing is new. Every other item has no talk.
+  const talks = new Map<number, TalkSaid[]>();
+  const ago = (minutes: number) => start - minutes * MINUTE;
+  const answered = follow(add('架构师回答了你的问题', states['代理这一轮在跑']), [{ kind: 'talk', n: 2 }]);
+  talks.set(answered, [
+    { n: 1, at: ago(50), from: 'owner', after: 0, text: '这个条目为什么又回到了实现？' },
+    {
+      n: 2,
+      at: ago(5),
+      from: 'architect',
+      after: 1,
+      text: '评审要它把旧的计数一起改掉，实现在做第二轮。改动不大，预计一小时内能合并。',
+    },
+  ]);
+  const waiting = follow(add('你的话架构师还没回答', states['做到一半被你暂停']));
+  talks.set(waiting, [
+    {
+      n: 1,
+      at: ago(180),
+      from: 'architect',
+      after: 0,
+      text: '这个条目和另一个条目改同一个文件，我先暂停了它，等那个合并以后再放行。',
+    },
+    { n: 2, at: ago(20), from: 'owner', after: 1, text: '那个已经合并了，可以放行了吗？' },
+  ]);
+  const [, , plan] = MOCK_SECTIONS;
+  over('跟进的条目', [
+    follow(s('代理这一轮在跑'), [
+      { kind: 'section', block: plan },
+      { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at },
+    ]),
+    follow(s('合并了'), [{ kind: 'section', block: plan }]),
+    follow(s('取消了')),
+    answered,
+    waiting,
+    over('下面有跟进的条目，都不动', [follow(s('做到一半被你暂停')), s('还没开始')]),
+    over('下面没有跟进的条目，都不动', [s('做到一半被你暂停'), s('还没开始')]),
+  ]);
+  return { items, talks, questions };
+}
+
+/// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
+/// clears them all.
+const FOLLOWED_SEEN = 20;
 
 /// The made-up items, each some item depends on given its main dependent, which the engine's store keeps of real
 /// items: here the first by number of the items that depend on it.
@@ -754,13 +1088,39 @@ function pageOf(item: Item, summary: Summary, questions: Record<number, Question
 }
 
 /// The made-up items as a source the console reads: what the owner does changes them, and the console is told.
-export function fixtureSource(start = Date.now(), projects = 1): Source {
-  const data = withProjects(fixtureItems(start), projects);
+export function fixtureSource(start = Date.now(), projects = 1, states = false): Source {
+  const made = withProjects(fixtureItems(start), projects);
+  const stated = states
+    ? stateItems(start)
+    : { items: [], talks: new Map<number, TalkSaid[]>(), questions: new Map<number, Question[]>() };
+  const data = states ? { items: withMains([...made.items, ...stated.items]) } : made;
+  // What was said in each item's talk, by the item; what the owner says from the page is kept here too.
+  const talks = stated.talks;
+  const itemFound = (item: number) => {
+    const found = data.items.find((i) => i.number === item);
+    if (found !== undefined) return found;
+    throw new Error(`There is no item ${itemName(item)}.`);
+  };
+  // The talk of an item whole, each message answered where the other side has said something since, having read it.
+  const talkOf = (item: number): TalkPage => {
+    const found = itemFound(item);
+    const said = talks.get(item) ?? [];
+    const read = (side: TalkSide) => Math.max(0, ...said.filter((m) => m.from === side).map((m) => m.after));
+    return {
+      item,
+      title: found.title,
+      project: found.project,
+      messages: said.map((m) => ({ ...m, answered: m.n <= read(m.from === 'owner' ? 'architect' : 'owner') })),
+    };
+  };
   // The projects named: those of the items, and with more than one asked, one more that has no item yet.
   const named = [...new Set(data.items.flatMap((i) => (i.project === null ? [] : [i.project])))];
   const empty = MORE_PROJECTS.find((p) => !named.includes(p));
   if (projects > 1 && empty !== undefined) named.push(empty);
-  const questions = structuredClone(QUESTIONS);
+  const questions: Record<number, Question[]> = {
+    ...structuredClone(QUESTIONS),
+    ...Object.fromEntries(stated.questions),
+  };
   const listeners = new Set<(c: Changed) => void>();
   const find = (work: number) => {
     const item = data.items.find((i) => i.work.number === work);
@@ -806,12 +1166,25 @@ export function fixtureSource(start = Date.now(), projects = 1): Source {
       }
       case 'cancel':
         if (ended) throw new Error('The work has ended');
-        s.now = { kind: 'cancelled' };
+        s.now = { kind: 'cancelled', time: Date.now() };
         return;
       case 'write':
         if (!FLOW.blocks.some((b) => b.name === what.block && b.writtenBy.people))
           throw new Error(`People do not write ${what.block}`);
         s.waits = (s.waits ?? []).filter((w) => w.key !== `write-${what.block}`);
+        return;
+      // A follow, a letting go and a clear each take the work's next place, as the engine keeps them; nothing is new in
+      // an item from its follow on, nor in one let go, nor up to a clear, and nothing is written to these after.
+      case 'follow':
+      case 'unfollow':
+        s.followed = what.kind === 'follow';
+        s.news = [];
+        s.seen = (s.seen ?? 0) + 1;
+        return;
+      case 'clear':
+        if (what.upto > (s.seen ?? 0)) throw new Error(`${workName(s.number)} has no place ${what.upto}`);
+        s.news = [];
+        s.seen = (s.seen ?? 0) + 1;
         return;
       default:
         throw new Error(`The made-up items do not take ${what.kind}`);
@@ -848,6 +1221,41 @@ export function fixtureSource(start = Date.now(), projects = 1): Source {
         summary.last = Date.now();
         told(work);
         return Promise.resolve(null);
+      } catch (e) {
+        return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+    loadTalk: (item) => {
+      try {
+        return Promise.resolve(talkOf(item));
+      } catch (e) {
+        return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+    // What is said is refused as the engine refuses it, and else kept as an entry of the item's work at its next place.
+    // The owner's words follow an item not followed, from there on, so that nothing said before them is new; the
+    // architect's are new in an item followed.
+    sayInTalk: (item, said) => {
+      try {
+        const s = itemFound(item).work;
+        const kept = talks.get(item) ?? [];
+        if (said.text.trim() === '') throw new Error('A message says something: give it words.');
+        if (said.after > kept.length)
+          throw new Error(
+            `The message says it read up to message ${said.after}, and the talk of item ${itemName(item)} holds ${kept.length}.`,
+          );
+        const n = kept.length + 1;
+        talks.set(item, [...kept, { n, at: Date.now(), from: said.from, after: said.after, text: said.text }]);
+        s.seen = (s.seen ?? 0) + 1;
+        if (said.from === 'owner' && s.followed !== true) {
+          s.followed = true;
+          s.news = [];
+          s.seen += 1;
+        }
+        if (said.from === 'architect' && s.followed === true) s.news = [...(s.news ?? []), { kind: 'talk', n }];
+        s.last = Date.now();
+        told(s.number);
+        return Promise.resolve({ n });
       } catch (e) {
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }

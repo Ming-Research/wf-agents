@@ -1,6 +1,7 @@
 //! The changes made to items after they were added, each kept as a row of its own after the item's earlier ones with
 //! why it was made, changes made together with the works they grew kept all or none, and read back as the items as
-//! they stand with every change they went through; and the reasons of a cancel and of a reopen, kept with them.
+//! they stand with every change they went through; the reasons of a cancel and of a reopen, kept with them; and the
+//! end of an item as merged outside the engine, with its pull request and its reason.
 
 use rusqlite::params;
 use store::{Change, Continues, Fault, ItemChange, ItemNumber, SCHEMA_VERSION};
@@ -124,6 +125,41 @@ fn a_change_of_an_item_or_onto_an_item_the_store_does_not_have_is_refused_and_no
         Err(Fault::NoSuchDependency(ItemNumber(4)))
     );
     assert_eq!(store.items().unwrap(), before);
+}
+
+#[test]
+fn a_merge_outside_the_engine_keeps_its_pull_request_and_its_reason_and_is_no_cancel() {
+    let db = Db::new();
+    let mut store = db.open();
+    let work = first_work(&mut store);
+    let mut d = Driver::new();
+    d.on(Event::MergedOutside {
+        pull: 559,
+        why: Some("done in a session".into()),
+    });
+    store.save(work, &d.work).expect("the work is saved");
+    let loaded = db.open().load(work).expect("the work loads");
+    let merges = &loaded.records.outside_merges;
+    assert_eq!(merges.len(), 1);
+    assert_eq!(
+        (merges[0].pull, merges[0].why.as_deref()),
+        (559, Some("done in a session"))
+    );
+    assert!(
+        loaded.records.cancels.is_empty(),
+        "a merge outside the engine is no cancel"
+    );
+    assert_eq!(loaded, d.work);
+    // The same merge said to be of another pull request is not what the store holds.
+    let mut other = d.work.clone();
+    other.records.outside_merges[0].pull = 560;
+    assert!(matches!(
+        store.save(work, &other),
+        Err(Fault::Diverged {
+            table: "merged_outside",
+            ..
+        })
+    ));
 }
 
 #[test]

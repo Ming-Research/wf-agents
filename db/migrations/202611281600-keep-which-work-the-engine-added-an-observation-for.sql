@@ -1,4 +1,4 @@
--- From version 38 of the schema to version 39: an observation the engine added, for a work that had ended and so had no
+-- From version 43 of the schema to version 44: an observation the engine added, for a work that had ended and so had no
 -- pause to say what was refused it, says which work it was added for, in `engine_work`: that is what says it was the
 -- engine's, and not an architect's or a run's. Every observation kept so far is none of the engine's, so the column is
 -- null for each; a row of an architect's shape (no run, round or `n`, with its own text) is the only one that may hold
@@ -6,4 +6,4 @@
 ALTER TABLE observations ADD COLUMN engine_work INTEGER REFERENCES works (number)
     CHECK (engine_work IS NULL OR work IS NULL);
 
-UPDATE schema_version SET version = 39;
+UPDATE schema_version SET version = 44;

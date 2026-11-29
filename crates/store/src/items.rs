@@ -315,8 +315,25 @@ pub(crate) fn change(
 }
 
 pub(crate) fn items(db: &Connection) -> Result<Vec<Item>, Fault> {
+    items_of(db, None)
+}
+
+/// The items of these numbers alone, each as it stands after its changes and as [`items`] gives it, in the order of
+/// their numbers; every item where none are named. Only the rows of the items named are read.
+pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item>, Fault> {
+    // The numbers are numbers of items, so writing them into the query quotes nothing.
+    let among = |column: &str| match only {
+        Some(numbers) => format!(
+            " WHERE {column} IN ({})",
+            numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+        ),
+        None => String::new(),
+    };
     let mut changes: BTreeMap<u64, Vec<Change>> = BTreeMap::new();
-    let mut query = db.prepare("SELECT item, at, change, why FROM item_changes ORDER BY item, n")?;
+    let mut query = db.prepare(&format!(
+        "SELECT item, at, change, why FROM item_changes{} ORDER BY item, n",
+        among("item")
+    ))?;
     let rows = query.query_map([], |row| {
         Ok((
             row.get::<_, u64>(0)?,
@@ -338,18 +355,27 @@ pub(crate) fn items(db: &Connection) -> Result<Vec<Item>, Fault> {
         });
     }
     let mut depends: BTreeMap<u64, Vec<ItemNumber>> = BTreeMap::new();
-    let mut query = db.prepare("SELECT item, on_item FROM depends ORDER BY item, on_item")?;
+    let mut query = db.prepare(&format!(
+        "SELECT item, on_item FROM depends{} ORDER BY item, on_item",
+        among("item")
+    ))?;
     for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)))? {
         let (item, on) = row?;
         depends.entry(item).or_default().push(ItemNumber(on));
     }
     let mut tagged: BTreeMap<u64, Vec<String>> = BTreeMap::new();
-    let mut query = db.prepare("SELECT item, tag FROM tagged ORDER BY item, tag")?;
+    let mut query = db.prepare(&format!(
+        "SELECT item, tag FROM tagged{} ORDER BY item, tag",
+        among("item")
+    ))?;
     for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
         let (item, tag) = row?;
         tagged.entry(item).or_default().push(tag);
     }
-    let mut query = db.prepare("SELECT number, title, added, level, project, continues FROM items ORDER BY number")?;
+    let mut query = db.prepare(&format!(
+        "SELECT number, title, added, level, project, continues FROM items{} ORDER BY number",
+        among("number")
+    ))?;
     let rows = query.query_map([], |row| {
         Ok((
             row.get::<_, u64>(0)?,

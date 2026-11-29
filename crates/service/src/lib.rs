@@ -58,7 +58,7 @@ mod words;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId};
+use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
 use driver::{Asked, Driver, Failed, Found, Lacks, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
@@ -267,17 +267,34 @@ pub enum Act {
         version: u64,
         option: u64,
     },
-    /// Says the owner read these versions of the work's blocks, each by its block and its number among the block's
-    /// versions. A version the work has not is refused, and none of them is kept.
-    Read {
-        versions: Vec<(BlockId, u64)>,
+    /// Follows the work's item, for this reason where one is given; one followed already is left as it is.
+    Follow {
+        why: Option<String>,
+    },
+    /// Stops following the work's item, for this reason where one is given.
+    Unfollow {
+        why: Option<String>,
+    },
+    /// Clears what is new in the work's item: all that was written up to this place is read. A place the work has not
+    /// reached is refused.
+    Clear {
+        upto: u64,
+    },
+    /// Says this in the work's item's talk, as the owner or the architect, as having read it up to the message numbered
+    /// `after` (none, 0).
+    Talk {
+        who: work::talk::Who,
+        after: u64,
+        text: String,
     },
 }
 
-/// What came of an act the loop took: of one that says the owner's words, the cell the engine gave them to.
+/// What came of an act the loop took: of one that says the owner's words, the cell the engine gave them to; of one that
+/// says something in the item's talk, the number the message took there.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Acted {
     pub reached: Option<CellId>,
+    pub said: Option<u64>,
 }
 
 /// Something happened: these works grew, an item was added where `items`, the copies of the database changed where
@@ -348,6 +365,8 @@ pub enum Refusal {
     /// No token can be kept or given, for this reason, as what keeps the tokens says ([`Tokens::closed`]): no account
     /// is added or taken.
     Closed(String),
+    /// The work is held at fault: nothing more is decided of it, and what was to happen to it was not kept.
+    AtFault(WorkNumber),
     /// The loop has ended.
     Gone,
 }
@@ -948,7 +967,24 @@ impl Service {
                 version,
                 option,
             },
-            Act::Read { versions } => Event::Read { versions },
+            Act::Follow { why } => Event::Followed { added: false, why },
+            Act::Unfollow { why } => Event::Unfollowed { why },
+            Act::Clear { upto } => Event::Cleared { upto: Seq(upto) },
+            Act::Talk { who, after, text } => {
+                // The message is the talk's next, and is read back once the driver has kept it: a work held at fault
+                // keeps nothing more of what happens to it.
+                let latest = (self.driver.work(work))
+                    .map(|kept| work::talk::latest(kept.work))
+                    .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let todos =
+                    (self.driver.happened(now, work, Event::Talked { who, after, text })).map_err(Refusal::Failed)?;
+                let kept = (self.driver.work(work)).is_some_and(|kept| work::talk::latest(kept.work) == latest + 1);
+                if !kept {
+                    return Err(Refusal::AtFault(work));
+                }
+                acted.said = Some(latest + 1);
+                return Ok((todos, acted));
+            }
             Act::Result { call, result } => {
                 // A call the engine makes has its result from what makes it: a person's answer to it would be a
                 // second one.
@@ -2230,6 +2266,7 @@ mod tests {
                 }],
                 why: None,
                 waits_for: Vec::new(),
+                follow: false,
             };
             let (reply, mut answer) = oneshot::channel();
             service.take(Message::Add { item, reply }).expect("the loop takes it");

@@ -43,3 +43,7 @@ The works of a project take turns at the cells that say they take it: a work hol
 ### decision a-works-fault-pauses-only-that-work
 What one work refuses, lacks or cannot be saved as pauses that work as the engine, with the reason; only the store's own failure stops the engine, and a decision without end holds the work at fault.
 - replaced: Stopping the driver for a refusal for one work, and ending the service process for a carrier's answer a work refused, was on main; the owner changed it, because one work's error stopped every work until someone mended it and started the engine again.
+
+### decision the-slots-set-are-kept-with-their-time
+Each number the slots are set to, at the engine's start and on the Settings view, is kept with its time, to set the slots held against the slots there were; no wait is read from it.
+- replaced: The slots known only from the installation's file and the engine's memory, so that a change left no trace, was on main; the owner changed it, because the past held no record of how many slots there were against how many were taken.
