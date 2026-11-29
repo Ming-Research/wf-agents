@@ -90,7 +90,7 @@ fn not_run(newest: Option<&Past>, why: String) -> Verdict {
 /// Pure: it knows nothing but the runs and the time.
 pub(super) fn classify(runs: &[Past], now: u64, branch: &str) -> Verdict {
     let mut runs: Vec<&Past> = runs.iter().collect();
-    runs.sort_by(|a, b| b.id.cmp(&a.id));
+    runs.sort_by_key(|run| std::cmp::Reverse(run.id));
     let Some(&newest) = runs.first() else {
         return not_run(None, format!("it has no run on {branch}"));
     };

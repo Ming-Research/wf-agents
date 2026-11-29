@@ -456,13 +456,6 @@ impl Fake {
         });
     }
 
-    /// Changes the run of this number that a schedule started, as it goes on: it completes, or GitHub says more of it.
-    pub(crate) fn scheduled_goes(&self, id: u64, change: impl FnOnce(&mut Past)) {
-        for scheduled in (self.kept().scheduled.iter_mut()).filter(|s| s.past.id == id) {
-            change(&mut scheduled.past);
-        }
-    }
-
     /// Refuses the latest runs of every workflow, with these words, until it is told otherwise.
     pub(crate) fn refuse_latest(&self, why: Option<&str>) {
         self.kept().refuses_latest = why.map(str::to_string);
