@@ -124,6 +124,7 @@ import {
 import { barOf, barSpans, TimeTrack } from './track';
 import {
   type Body,
+  type BodySection,
   type Choice,
   heldAt,
   type Message,
@@ -786,7 +787,9 @@ function ItemView({
   }, [area, tab, chosenTab, setOwnTab, bodyRead, talkRead, newReplies, newTalk, redrawn, onArea]);
   // The sections the card of the version the work runs on names: as read, or, until the body is read, each with nothing
   // in it yet.
-  const sections = bodyRead ? body.sections : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
+  const sections: BodySection[] = bodyRead
+    ? body.sections
+    : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
   // What a section with nothing in it says.
   const nothingYet = bodyRead ? 'Nothing is written yet' : 'Reading';
   // The questions put to the owner that stand, once the texts that may point to them are read, or could not be; each
