@@ -18,7 +18,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('vitest list', () => {
   // The test starts a process that starts vitest, which a busy machine takes longer to do than the five seconds a test of
-  // the unit project is given: it is given a minute, as the page's browser tests are.
+  // the unit project is given: it is given a minute, as the page's browser tests are. It took 0.5 s to 2.5 s in 91 runs
+  // of the project's CI.
   it('writes its list into the file it is given, each test with the name its results give and its file', async () => {
     // A project of one test in a directory of its own, which finds `vitest` through a link to the page's.
     dir = mkdtempSync(join(tmpdir(), 'wf-list-'));
