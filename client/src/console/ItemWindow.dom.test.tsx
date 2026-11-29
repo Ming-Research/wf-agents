@@ -581,6 +581,20 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.pairs dd')).toEqual(['61', '$7.31', '1.1d ago', '0', 'building']);
   });
 
+  // Fails where a look at git that failed leaves the window with no word of it, as a work git has nothing to say of.
+  it("says why git's account of the work cannot be read, in the look of a refusal, where the engine's look failed, and nothing where it did not", () => {
+    const i = itemOf(2);
+    const looked = (lookFailed: string | null): Item => ({ ...i, work: { ...i.work, changed: null, lookFailed } });
+    const failed = draw(looked('git is not there'), answered([]));
+    act(() => button(failed, 'Work').click());
+    expect(text(failed, '.failed.small')).toEqual(["git's account of this work cannot be read: git is not there"]);
+    act(() => root?.unmount());
+    root = undefined;
+    const well = draw(looked(null), answered([]));
+    act(() => button(well, 'Work').click());
+    expect(text(well, '.failed.small')).toEqual([]);
+  });
+
   it("says a work's facts as worked out where only its state could not be, and as a dash where its records could not be read", () => {
     const i = itemOf(2);
     const broken = (work: Partial<Item['work']>): Item => ({

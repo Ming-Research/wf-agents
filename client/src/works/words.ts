@@ -28,6 +28,12 @@ import type {
 import type { OrderBy, Way } from './placing';
 import { waitsOf } from './waiting';
 
+/// What a list grouped by project says where the installation's projects could not be read: why, and that the list holds
+/// only the projects of its rows. One text for every page that groups by project (the console, the works, the
+/// observations).
+export const projectsUnread = (why: string): string =>
+  `The page could not read the installation's projects: ${why}. A project with no item yet is not listed.`;
+
 /// A piece of a line of words: the page's own words, a name or a value as the files write it, drawn in monospace, or a
 /// link out of the page, by its words.
 export type Part = string | { name: string } | { link: string; href: string };

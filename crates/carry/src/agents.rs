@@ -444,16 +444,7 @@ impl Rounds for Agents {
                             Some(over) => {
                                 // The two reasons are joined in the project's words, as two reasons to wait are, the
                                 // failure with its cause after a colon.
-                                let cause = flow::agents::sentence(&why);
-                                let pause = match crate::projects::of(&inner.projects, &round.item) {
-                                    Ok(of) => {
-                                        let words = &of.beside.cost.work;
-                                        let failed = flow::agents::fill(&words.failed, &[("why", &cause)]);
-                                        format!("{failed}{}{over}", words.between)
-                                    }
-                                    // The project's words are not there to join the reasons in.
-                                    Err(not) => format!("{cause} {over} ({not})"),
-                                };
+                                let pause = inner.failed_and_over(&round, &why, &over);
                                 reply.failed_and_paused(failure, resets, why, spent, pause);
                             }
                             None => reply.failed_as(failure, resets, None, why, spent),
@@ -1387,8 +1378,17 @@ impl Inner {
         // What came before the session's messages, as the session kept it when it began.
         let InSession { number, .. } = cli::in_session(flow, work, line, round.run, round.number);
         let session = session::session(self.installation, round.work, line, number);
-        let begun = |what| std::fs::read_to_string(system::kept_at(&self.data, session, what)).ok();
-        let (system, form) = (begun(system::Begun::System), begun(system::Begun::Form));
+        // A file the session did not keep is none; one it kept and that cannot be read is why, and no part of the try's
+        // measures is left out for it.
+        let begun = |what| {
+            let at = system::kept_at(&self.data, session, what);
+            match std::fs::read_to_string(&at) {
+                Ok(text) => Ok(Some(text)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(format!("{}: {e}", at.display())),
+            }
+        };
+        let (system, form) = (begun(system::Begun::System)?, begun(system::Begun::Form)?);
         let mut before = match &on {
             Some(on) => before_messages(
                 on,
@@ -1563,6 +1563,21 @@ impl Inner {
         }
     }
 
+    /// The reason a work waits for the owner where a round failed and took it past what it may spend, which is `over`:
+    /// the failure with its cause after a colon and `over` after it, in the project's words, as two reasons to wait are
+    /// joined; and, where the project's words are not there, in why they are not.
+    fn failed_and_over(&self, round: &Round, why: &str, over: &str) -> String {
+        let cause = flow::agents::sentence(why);
+        match crate::projects::of(&self.projects, &round.item) {
+            Ok(of) => {
+                let words = &of.beside.cost.work;
+                let failed = flow::agents::fill(&words.failed, &[("why", &cause)]);
+                format!("{failed}{}{over}", words.between)
+            }
+            Err(not) => format!("{cause} {over} ({not})"),
+        }
+    }
+
     /// Why the work is to wait for the owner as the round ends, where it does: the round took it over its budget, what
     /// some of its spend cost is not known, or its spend or time since it last waited for the owner is past what the
     /// flow's other works explain; each that holds.
@@ -1606,10 +1621,15 @@ impl Inner {
             .filter(|call| ended(call.at))
             .map(|call| call.spent.usd_micros)
             .sum::<u64>();
-        // The round under way, from its beginning to now.
+        // The round under way, from its beginning to now; where the clock cannot be read the time is not known, and a
+        // work that a line of time judges waits for the owner for it.
         let began = work::sessions::began_at(work, round.run, round.number).and_then(|at| work.time_of(at));
-        if let (Some(began), Ok(now)) = (began, self.clock.now()) {
-            ms += now.0.saturating_sub(began.0);
+        let mut unread = None;
+        if let Some(began) = began {
+            match self.clock.now() {
+                Ok(now) => ms += now.0.saturating_sub(began.0),
+                Err(why) => unread = Some(why),
+            }
         }
         // The words are the project's; a work whose project the settings no longer have says nothing of its history.
         let Ok(of) = crate::projects::of(&self.projects, &round.item) else {
@@ -1635,9 +1655,14 @@ impl Inner {
         let spent_past = (lines.work_spent.as_ref())
             .filter(|line| usd as f64 > line.value)
             .map(|line| told(&words.spent, usd as f64, line, Unit::Dollars));
-        let time_past = (lines.work_time.as_ref())
-            .filter(|line| ms as f64 > line.value)
-            .map(|line| told(&words.time, ms as f64, line, Unit::Minutes));
+        let time_past = match (lines.work_time.as_ref(), unread) {
+            (Some(_), Some(why)) => Some(format!(
+                "the time the work has gone on cannot be told, as the clock cannot be read: {why}"
+            )),
+            (line, _) => line
+                .filter(|line| ms as f64 > line.value)
+                .map(|line| told(&words.time, ms as f64, line, Unit::Minutes)),
+        };
         vec![spent_past, time_past]
     }
 
@@ -2158,7 +2183,8 @@ impl Inner {
                 }
             }
         };
-        let now = self.clock.now().ok().map(|t| t.0);
+        // As the session stood when the fork began, by the time read before it ran.
+        let now = Some(now.0);
         let expired = match (when, now, life) {
             (Some(when), Some(now), Some(life)) if now.saturating_sub(when) > life => {
                 Some((now - when - life) / 60_000)
@@ -4013,20 +4039,39 @@ mod tests {
     /// The carrier of the engineer's flow's rounds, its data in this directory, and R2's first round of run 7 of work
     /// 3, as its `give` keeps it, the work as kept being this one and the round judged by these lines.
     fn given_round_of(dir: &Path, kept: Work, lines: driver::history::Lines) -> (Agents, Round) {
+        given_round_where(dir, kept, lines, Ok(()), Arc::new(SystemClock))
+    }
+
+    /// As [`given_round_of`], where the project is held for this reason when it is `Err`, and the clock is this one.
+    fn given_round_where(
+        dir: &Path,
+        kept: Work,
+        lines: driver::history::Lines,
+        project: Result<(), &str>,
+        clock: Arc<dyn Clock>,
+    ) -> (Agents, Round) {
         let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
-        let project = settings.projects["example"].clone();
+        let project_settings = settings.projects["example"].clone();
         let (flow, beside) = engineer();
         let declaration = declared(&beside);
-        let of = Of::new(&settings, project, beside, declaration, "refs/heads/main".to_string());
-        let projects = [("example".to_string(), Ok(of))].into();
+        let of = Of::new(
+            &settings,
+            project_settings,
+            beside,
+            declaration,
+            "refs/heads/main".to_string(),
+        );
+        let held = project.map(|()| of).map_err(str::to_string);
+        let projects = [("example".to_string(), held)].into();
         let in_use = settings.in_use(programs()).expect("the sample names Claude");
-        let agents = Agents::new(
+        let agents = Agents::with_clock(
             settings,
             in_use,
             dir.to_path_buf(),
             Uuid::nil(),
             projects,
             Arc::new(service::KeptTokens::new()),
+            clock,
         );
         let first = store::First {
             title: "Greet the user".to_string(),
@@ -4695,6 +4740,115 @@ mod tests {
         };
         let unregistered = &agents.inner.program.unregistered;
         assert_eq!(why, flow::agents::fill(unregistered, &[("program", "other")]));
+    }
+
+    // A left try whose session kept a system prompt that cannot be read fails its round with why, the file named: it is
+    // no part left out of the try's measures. Fails where the unreadable file is taken as none kept. Well under a
+    // second alone; no other test gives a try a file of its session that cannot be read.
+    #[tokio::test]
+    async fn a_left_try_whose_session_kept_a_system_prompt_that_cannot_be_read_fails_its_round_with_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        left_by_an_engine(&agents, &round, &[INIT.to_string(), called(1)], 0);
+        let line = round.cell.line.as_deref().expect("a line");
+        let InSession { number, .. } = cli::in_session(&round.flow, &round.kept, line, round.run, round.number);
+        let session = session::session(agents.inner.installation, round.work, line, number);
+        // A directory where the file is read, which cannot be read as one.
+        let at = system::kept_at(&agents.inner.data, session, system::Begun::System);
+        std::fs::create_dir_all(&at).unwrap();
+        let Err(why) = agents.inner.left(&round, None).await else {
+            panic!("a system prompt that cannot be read left the try read");
+        };
+        assert!(why.contains(&at.display().to_string()), "{why}");
+    }
+
+    // What a stopped round's try took, where its try cannot be read, is not known, and is not nothing: the try is of a
+    // program this build does not register. Well under a second alone; no other test stops a round whose try cannot
+    // be read.
+    #[tokio::test]
+    async fn what_a_stopped_rounds_try_took_is_not_known_where_it_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        left_by_an_engine(&agents, &round, &[r#"{"session":"other-1"}"#.to_string()], 0);
+        let entered = serde_json::json!({
+            "on": { "program": "other", "level": "1", "model": "m", "effort": null, "directory": null, "account": null },
+            "fills": [],
+        });
+        std::fs::write(kept::entered_at(&agents.inner.kept(&round), 1), entered.to_string()).unwrap();
+        let spent = agents.inner.left_spent(&round, None).await;
+        assert_eq!((spent.usd_micros, spent.unpriced), (0, true));
+        // A round that left no try took nothing, and that is known.
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let spent = agents.inner.left_spent(&round, None).await;
+        assert_eq!((spent.usd_micros, spent.unpriced), (0, false));
+    }
+
+    // A work whose project's words are not there waits for the owner for a cost not known, and for a failure that took
+    // it past its budget, each saying why the words are not there. Fails where the reason is empty or the project's
+    // words are taken for empty ones. Well under a second alone; no other test holds a project with no words.
+    #[tokio::test]
+    async fn a_project_with_no_words_is_said_in_why_a_work_waits_for_the_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_where(
+            dir.path(),
+            Work::default(),
+            Default::default(),
+            Err("the project example is held"),
+            Arc::new(SystemClock),
+        );
+        let waits = agents
+            .inner
+            .to_wait(&round, &Spent::not_known())
+            .expect("a cost not known waits");
+        assert_eq!(waits, "the project example is held (the project example is held)");
+        let failed = agents
+            .inner
+            .failed_and_over(&round, "the network failed", "it spent too much");
+        assert_eq!(
+            failed,
+            "the network failed. it spent too much (the project example is held)"
+        );
+    }
+
+    // The time a round under way has taken, where the clock cannot be read, is not known, so that a work judged by a
+    // line of time waits for the owner for it, and one with no line of time does not. Fails where the unreadable clock
+    // adds no time to the round, which leaves it under every line. Well under a second alone; no other test reads the
+    // clock of the history.
+    #[tokio::test]
+    async fn the_time_a_round_has_taken_where_the_clock_cannot_be_read_is_said_not_left_out() {
+        struct Broken;
+        impl Clock for Broken {
+            fn now(&self) -> Result<work::Time, String> {
+                Err("the clock is set before 1970".to_string())
+            }
+        }
+        let line = driver::history::Line {
+            value: 60_000.0,
+            samples: 3,
+            scope: driver::history::Scope::Works,
+        };
+        let judged = driver::history::Lines {
+            work_time: Some(line),
+            ..Default::default()
+        };
+        let timed = || {
+            let mut work = left_work();
+            work.moments.push(work::Moment {
+                from: Seq(0),
+                at: work::Time(1_000),
+            });
+            work
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_where(dir.path(), timed(), judged, Ok(()), Arc::new(Broken));
+        let past = agents.inner.past_history(&round, &Spent::NOTHING);
+        let said = past[1].as_deref().expect("the time is not known");
+        assert!(said.contains("the clock is set before 1970"), "{said}");
+        // No line of time judges the work: no time to tell.
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_where(dir.path(), timed(), Default::default(), Ok(()), Arc::new(Broken));
+        assert_eq!(agents.inner.past_history(&round, &Spent::NOTHING), [None, None]);
     }
 
     // A stream kept before the start of each call was kept with it says what the calls cost and not their prompts: no

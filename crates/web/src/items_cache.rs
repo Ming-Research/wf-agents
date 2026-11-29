@@ -91,7 +91,7 @@ enum LastLook {
     /// No look has ended.
     Never,
     /// The last look could not be made, when it ended.
-    Failed { at: Time },
+    Failed { at: Time, why: String },
     /// The last look ended well: what it saw of the work as it stood after this many things had happened to it, when it
     /// ended.
     Looked { moments: usize, at: Time, seen: Seen },
@@ -246,7 +246,7 @@ impl ItemsCache {
             };
             let old = match &entry.looked {
                 LastLook::Never => true,
-                LastLook::Failed { at } => now.0.saturating_sub(at.0) >= self.bound,
+                LastLook::Failed { at, .. } => now.0.saturating_sub(at.0) >= self.bound,
                 LastLook::Looked { moments: seen, at, .. } => {
                     *seen != moments || (entry.under_way && now.0.saturating_sub(at.0) >= self.bound)
                 }
@@ -289,10 +289,6 @@ impl ItemsCache {
     fn ended(&self, item: u64, moments: usize, at: Time, said: Result<Seen, String>) {
         let (changed, moved) = {
             let mut inner = self.lock();
-            let Some(entry) = inner.entries.get(&item) else {
-                return;
-            };
-            let work = entry.work;
             let mut entry = match inner.entries.remove(&item) {
                 Some(entry) => entry,
                 None => return,
@@ -301,25 +297,23 @@ impl ItemsCache {
             let moved = entry.key.moments != moments;
             entry.looked = match said {
                 Ok(seen) => LastLook::Looked { moments, at, seen },
-                Err(why) => {
-                    eprintln!("what git says of {work} could not be worked out: {why}");
-                    LastLook::Failed { at }
-                }
+                Err(why) => LastLook::Failed { at, why },
             };
+            // An item that cannot be written out is not kept: the pages are told it changed, and the read they make
+            // works it out again, where a failed write is the read's failure, said to the page (as in `fresh`).
             let changed = match written(&entry) {
-                Ok(json) if json != entry.json => {
-                    inner.rev += 1;
-                    entry.rev = inner.rev;
-                    entry.json = json;
-                    true
+                Ok(json) => {
+                    let changed = json != entry.json;
+                    if changed {
+                        inner.rev += 1;
+                        entry.rev = inner.rev;
+                        entry.json = json;
+                    }
+                    inner.entries.insert(item, entry);
+                    changed
                 }
-                Ok(_) => false,
-                Err(broken) => {
-                    eprintln!("{work} cannot be shown: {}", broken.0);
-                    false
-                }
+                Err(_) => true,
             };
-            inner.entries.insert(item, entry);
             (changed, moved)
         };
         self.looked.notify_waiters();
@@ -414,11 +408,14 @@ impl ItemsCache {
     }
 }
 
-/// The item as the pages are given it: as it was worked out, with the lines the last look found where it ended well.
+/// The item as the pages are given it: as it was worked out, with the lines the last look found where it ended well,
+/// and why it could not where it failed.
 fn shown(entry: &Entry) -> Item {
     let mut item = entry.base.clone();
-    if let LastLook::Looked { seen, .. } = &entry.looked {
-        item.work.saw(seen.clone());
+    match &entry.looked {
+        LastLook::Looked { seen, .. } => item.work.saw(seen.clone()),
+        LastLook::Failed { why, .. } => item.work.look_failed(why.clone()),
+        LastLook::Never => {}
     }
     item
 }

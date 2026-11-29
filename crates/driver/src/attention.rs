@@ -495,7 +495,7 @@ impl Reader<'_> {
         };
         ended.unwrap_or_else(|| {
             let began = (self.stood.get_mut(&number)).and_then(|stood| stood.began(&kept));
-            began.map_or(Time::default(), |moment| moment.at)
+            stood_since(began, &kept)
         })
     }
 
@@ -526,6 +526,12 @@ impl Reader<'_> {
         // Waiting for items that have all merged or were cancelled, the work is about to be told so.
         (!items.is_empty()).then_some(items)
     }
+}
+
+/// When a work came to stand as it does, by the moment its standing began at: where the work has no moment, nothing has
+/// happened to it since it was added, and it has stood so since then.
+fn stood_since(began: Option<&Moment>, kept: &Kept<'_>) -> Time {
+    began.map_or(kept.head.added, |moment| moment.at)
 }
 
 #[cfg(test)]
@@ -603,11 +609,16 @@ mod tests {
 
     /// What is read of the work, held on this flow as the version installed.
     fn read<T>(flow: &Compiled, work: &Work, read: impl FnOnce(&Kept<'_>) -> T) -> T {
+        read_added(flow, work, Time(0), read)
+    }
+
+    /// As [`read`], the work having been added at this time.
+    fn read_added<T>(flow: &Compiled, work: &Work, added: Time, read: impl FnOnce(&Kept<'_>) -> T) -> T {
         let head = WorkHead {
             number: WorkNumber(1),
             item: ItemNumber(1),
             flow: "small".to_string(),
-            added: Time(0),
+            added,
         };
         let first = First {
             title: "Greet".to_string(),
@@ -639,6 +650,21 @@ mod tests {
             value: value.map(str::to_string),
         };
         engine::handle(flow, work, now, event).expect("the write is taken");
+    }
+
+    // A work with no moment at all has stood as it does since it was added, and not since the start of 1970. Fails where
+    // the time of its adding is not the one given. Times are milliseconds; nothing is run.
+    #[test]
+    fn a_work_with_no_moment_has_stood_so_since_it_was_added() {
+        let flow = flow("write");
+        let work = Work::default();
+        let since = read_added(&flow, &work, Time(7_000), |of| {
+            let mut stood = Stood::of(1, of, None);
+            let began = stood.began(of);
+            assert!(began.is_none(), "a work with no moment has none to begin at");
+            stood_since(began, of)
+        });
+        assert_eq!(since, Time(7_000));
     }
 
     // Since when a work has stood as it does is kept with the version of its flow it was read by, and dropped for

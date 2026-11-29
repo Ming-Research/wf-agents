@@ -115,7 +115,8 @@ fn call_stretches(work: &Work, call: CallId, made: Seq, now: Time) -> Vec<Stretc
 }
 
 /// Each wait the engine made for a call of a tool the host could not carry out for now: from when its wait was made to
-/// when it had its result, one under way to `now`, with what kept the host from carrying the call out.
+/// when it had its result, one under way to `now`, with what kept the host from carrying the call out. The store gives
+/// no work whose hold names a wait it holds no call of, and none with an entry no moment covers, so each hold is counted.
 fn held_of(work: &Work, call: CallId, now: Time) -> Vec<(Time, Time, Obstacle)> {
     let r = &work.records;
     let end_of = |at: Option<Seq>| match at {

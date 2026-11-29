@@ -258,10 +258,10 @@ impl<H: Host> Rounds for Acts<H> {
                     let broke = std::sync::Mutex::new(None::<String>);
                     let look = async || {
                         let host = host?;
-                        match tokio::task::spawn_blocking(move || host.reached()).await {
+                        match looked_at(host).await {
                             Ok(reached) => Some(reached),
                             Err(e) => {
-                                *broke.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e.to_string());
+                                *broke.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
                                 Some(false)
                             }
                         }
@@ -1125,6 +1125,14 @@ fn passed(flow: &Compiled, work: &Work, words: &CheckWords) -> Result<Option<Str
     }
 }
 
+/// Whether the host the acts run on is reached, the look made off the loop; why, where the look itself panicked or was
+/// cancelled, which is not a host out of reach.
+async fn looked_at(host: Arc<dyn service::Network>) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || host.reached())
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1155,6 +1163,34 @@ mod tests {
             observations: Vec::new(),
             asks: None,
         }
+    }
+
+    /// A host whose look panics.
+    struct Panics;
+
+    impl service::Network for Panics {
+        fn reached(&self) -> bool {
+            panic!("the look at the host broke");
+        }
+    }
+
+    /// A host that is not reached.
+    struct Out;
+
+    impl service::Network for Out {
+        fn reached(&self) -> bool {
+            false
+        }
+    }
+
+    // A look at the acts' host that panics is why, and a host that is not reached is no why: the first is said with the
+    // act's failure, the second is a host out of reach. Fails where a panic of the look reads as `false`, a host out of
+    // reach. A few milliseconds, one thread of the blocking pool; no other test holds the look.
+    #[tokio::test]
+    async fn a_look_at_the_acts_host_that_panics_is_why_and_not_a_host_out_of_reach() {
+        let said = looked_at(Arc::new(Panics)).await.expect_err("the look panicked");
+        assert!(said.contains("panicked"), "{said}");
+        assert_eq!(looked_at(Arc::new(Out)).await, Ok(false));
     }
 
     #[test]

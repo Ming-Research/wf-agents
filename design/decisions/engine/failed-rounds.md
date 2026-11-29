@@ -16,7 +16,7 @@ The kind of a failed round, and when a usage limit resets, are read from the fie
 - rejected: an agent proposed adding the weekly limit's words to those the engine looks for, and reading the day from "resets Fri 5pm"; the owner rejected it, because what had been lost was the ability to tell the errors apart, not the weekly limit.
 
 ### decision a-shared-cause-is-one-wait
-When a round fails for a cause outside all works and the same for all of them, the agents' rounds of every work are held in one wait; no work is paused for it, and every work goes on once it ends.
+When a round fails for a cause outside all works and the same for all of them, the agents' rounds of every work are held in one wait, and no work is paused for it unless the round's cost is not known.
 - replaced: Each work trying its failed round again on its own, less and less often, and pausing at the ninth failure in a row, was on main; the owner changed it, because each try put the round's whole message into its session once more, a dozen copies for two works in an hour's outage.
 - rejected: an agent proposed trying no round once the agents' program could not run, until the owner pressed a button to go on; the owner rejected it, because the engine can find out by itself that the outside works again, and every work then goes on without anyone pressing anything.
 

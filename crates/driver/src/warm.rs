@@ -186,10 +186,7 @@ fn over_budget(work: &Work, warm: &Warm) -> bool {
         return false;
     };
     let engine = (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine);
-    // A work whose spend is partly not known cannot be compared with the bar, and what it has not priced is a model no
-    // report prices, which its pings would run on too: each would add to what is not known. It is kept no more warm
-    // than one that is past the bar, so that nothing spends again and again unseen (principle no-unseen-spending-loop).
-    engine && (crate::history::has_unpriced(work) || crate::history::totals(work).0 > budget.bar(work) as f64)
+    engine && crate::history::totals(work).0 > budget.bar(work) as f64
 }
 
 /// How a line's session stands for keeping it warm: the session, when its next ping is due, whether or not that time

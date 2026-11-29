@@ -2137,11 +2137,11 @@ fn no_session_of_a_work_the_engine_paused_for_spending_more_than_it_may_is_pinge
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
 }
 
-// A work paused by the engine that has a round whose cost is not known may have spent past its budget, so none of its
-// sessions is pinged, as for one known to have; the part of its spend that is known is well under the bar. Fails where
-// a cost that is not known counts as what is known of it.
+// A cost that is not known keeps no session from being pinged: the engine's pause of a work for a round whose cost is
+// not known is the owner's to let on, and the cache a session holds is paid for whatever a round cost. Fails where a
+// cost that is not known counts as being past the budget.
 #[test]
-fn no_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_cost_not_known() {
+fn a_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_cost_not_known() {
     let budget = Some(BUDGET);
     let mut s = S::warmed(warm_within("opus", budget));
     s.usd = 300_000;
@@ -2162,9 +2162,10 @@ fn no_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_co
         waits_for: Vec::new(),
     });
     let todos = s.driver.tick(Time(at), None, None).unwrap();
-    assert!(
-        pings(&s, &todos).is_empty(),
-        "a ping of a work that may have spent past its budget"
+    assert_eq!(
+        pings(&s, &todos),
+        [("engineer".to_string(), 0)],
+        "a work whose cost is not all known is kept warm as one whose cost is"
     );
 }
 

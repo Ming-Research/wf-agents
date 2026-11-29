@@ -337,17 +337,20 @@ impl<'a> Build<'a> {
     }
 
     /// The path of a file of the flow, given from its directory, from the directory that holds the flows'
-    /// directory: one beside the flows, as `../data/`, from there.
+    /// directory: one beside the flows, as `../data/`, from there; as the flow names it where the flow's directory is
+    /// not known.
     fn flow_file(&self, file: &str) -> String {
         match file.strip_prefix("../") {
             Some(beside) => self.source(beside),
-            None => {
-                let flow = (self.alike.flow.as_deref())
-                    .and_then(Path::file_name)
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default();
-                self.source(&format!("{flow}/{file}"))
-            }
+            // Where the page was not told which directory holds the flow, the file is named as the flow names it, from
+            // the flow's directory, and no directory is made up for it.
+            None => match (self.alike.flow.as_deref())
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+            {
+                Some(flow) => self.source(&format!("{flow}/{file}")),
+                None => file.to_string(),
+            },
         }
     }
 

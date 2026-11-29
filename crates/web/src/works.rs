@@ -465,9 +465,14 @@ pub struct Summary {
     /// What it changed: the files touched and the lines added and removed between where its branch left main and its
     /// latest head, together with what its worktree holds not yet committed while the worktree is there, as git in the
     /// project's repository says ([`Summary::saw`]). None where nothing of it is there to tell, as before its branch is
-    /// made, and where git could not say, which the engine's standard error says.
+    /// made, and where git could not say, which `look_failed` says.
     #[serde(default)]
     pub changed: Option<Diffstat>,
+    /// Why git could not say what the work changed, where the engine's last look at its repository failed: none where
+    /// the look ended well or none has ended ([`Summary::look_failed`]). The page says it where it would show what git
+    /// says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_failed: Option<String>,
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -1165,7 +1170,14 @@ impl QuestionPage {
                         (Some(ask.clone()), options, *recommends, None, *tree == Some(true))
                     }
                     Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone()), false),
-                    None => (None, Vec::new(), None, None, false),
+                    // A question the work names and does not keep is no question with nothing to ask: the work's page
+                    // cannot be worked out.
+                    None => {
+                        return Err(Broken(format!(
+                            "the work keeps no question {name} at place {}, which its records name",
+                            q.latest.at.0
+                        )));
+                    }
                 };
                 // Why its cell does not run says why a question that stands holds nothing: one answered or withdrawn
                 // holds nothing and has nothing to be answered, so it says none.
@@ -2585,6 +2597,7 @@ impl Summary {
             pull,
             // What git says of it is worked out off the loop, after this ([`Summary::saw`]).
             changed: None,
+            look_failed: None,
             unread: false,
         })
     }
@@ -2625,7 +2638,13 @@ impl Summary {
             held: capped,
             pull: own_pull(work),
             changed: None,
+            look_failed: None,
         }
+    }
+
+    /// The summary with why the look at the repository of its work's project could not say what the work changed.
+    pub fn look_failed(&mut self, why: String) {
+        self.look_failed = Some(why);
     }
 
     /// The summary with what the repository of its work's project says of the work beside its records: what it
@@ -4780,6 +4799,36 @@ pub(crate) mod tests {
 
     // A question of a cell whose condition does not hold says why its cell does not run, in the words a stalled work
     // says it in; one of a cell that runs says nothing, and the cell applying again takes what was said away.
+    /// The work keeps the question this name, as the return of the first round of the run asked it.
+    fn keeps_question(work: &mut Work, run: u64, name: &str) {
+        work.back.insert(
+            (RunId(run), 1),
+            work::Back::Returned {
+                dealt_with: Vec::new(),
+                handed: Vec::new(),
+                asks: Vec::new(),
+                found: Vec::new(),
+                said: work::Said {
+                    questions: vec![work::Question::Asked {
+                        name: name.to_string(),
+                        waits: true,
+                        tree: None,
+                        recommends: None,
+                        ask: format!("Which of {name}?"),
+                        options: Vec::new(),
+                        about: None,
+                        reasons: BTreeMap::new(),
+                    }],
+                    observations: Vec::new(),
+                },
+                engine: Vec::new(),
+                waits_for: None,
+                read: Vec::new(),
+                protected: BTreeMap::new(),
+            },
+        );
+    }
+
     #[test]
     fn a_question_of_a_skipped_cell_is_drawn_with_why_and_one_of_a_cell_that_runs_with_none() {
         use decide::{Questioned, Started};
@@ -4816,8 +4865,19 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(at),
         };
-        r.questions.push(asked("how", "design", 1, 5));
-        r.questions.push(asked("which", "write", 2, 6));
+        // Each run's first round returned, asking its question, before the question is recorded.
+        r.returned.push(decide::Returned {
+            run: RunId(1),
+            at: Seq(8),
+        });
+        r.returned.push(decide::Returned {
+            run: RunId(2),
+            at: Seq(9),
+        });
+        r.questions.push(asked("how", "design", 1, 10));
+        r.questions.push(asked("which", "write", 2, 11));
+        keeps_question(&mut work, 1, "how");
+        keeps_question(&mut work, 2, "which");
         let said = |work: &Work| -> BTreeMap<String, Option<String>> {
             let stored = Stored::new("skipping");
             let on = driver::On::installed_flow(&flow);
@@ -4835,14 +4895,14 @@ pub(crate) mod tests {
         let mut answered = work.clone();
         answered.records.answers.push(decide::Answered {
             question: "how".to_string(),
-            version: Seq(5),
+            version: Seq(10),
             option: 1,
             why: None,
-            at: Seq(7),
+            at: Seq(12),
         });
         assert_eq!(said(&answered)["how"], None);
         // The owner turns the design on: its cell applies, and its question says nothing of why it does not run.
-        work.records.written.push(wrote("deep", Some("yes"), 8));
+        work.records.written.push(wrote("deep", Some("yes"), 13));
         assert_eq!(said(&work)["how"], None);
     }
 
@@ -5099,6 +5159,7 @@ pub(crate) mod tests {
         });
         r.written.push(wrote("write_questions", Outsider::Outside, 7));
         work.given.insert((run, 1), GivenOf::Task);
+        keeps_question(&mut work, 1, "which");
         work.spent.insert((run, 1), work::Spent::NOTHING);
         work.moments.push(Moment {
             from: Seq(1),

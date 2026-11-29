@@ -187,3 +187,7 @@ As the window opens an item with something new and nothing waiting on the owner,
 The outline of the version a work runs on names, from its flow's `card`, the data the item's card shows, in order; the page draws a section for each by its name and names no datum or flow of its own.
 - replaced: The page using `delivered` where the flow was `deliver`, else `plan_owner`, was on main; the owner changed it, because page code that names a block breaks principle engine-knows-no-cell, and would not pass a review in the engine.
 - replaced: Reading the card from the flow installed was on main; the owner changed it, because a work that ended would show the card of a flow it never ran on (principle the-past-as-it-ran).
+
+### decision a-failed-look-at-git-is-said-where-git-would-speak
+The item window says a failed look at git where git's account of the work would stand, in the look of a refusal, with the reason, and says nothing once a look ends well.
+- rejected: an agent proposed a row on the System view listing the works whose look failed; the owner rejected it, because the reason belongs where the owner sees the work, in the look the window has for a refusal, though the item then carries one more field.

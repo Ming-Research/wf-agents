@@ -200,17 +200,7 @@ async fn wait(
         });
     }
     // The standard error is read beside, so that neither pipe fills while the other is read.
-    let stderr = child.stderr.take().map(|mut pipe| {
-        tokio::spawn(async move {
-            let mut read = Vec::new();
-            if let Err(why) = pipe.read_to_end(&mut read).await {
-                read.extend_from_slice(
-                    format!("\n(the standard error could not be read to its end: {why})").as_bytes(),
-                );
-            }
-            read
-        })
-    });
+    let stderr = child.stderr.take().map(|mut pipe| tokio::spawn(read_stderr(pipe)));
     let stdout = child.stdout.take();
     let read = async {
         let mut kept = Vec::new();
@@ -261,9 +251,7 @@ async fn wait(
         output = &mut output => {
             let (status, stdout, left) = output?;
             let stderr = match stderr {
-                Some(read) => read
-                    .await
-                    .unwrap_or_else(|why| format!("(the standard error could not be read: {why})").into_bytes()),
+                Some(read) => stderr_joined(read.await),
                 None => Vec::new(),
             };
             Ok(Ran::Ended { status, stdout, stderr, left })
@@ -283,6 +271,21 @@ async fn wait(
             Ok(Ran::Stopped)
         }
     }
+}
+
+/// What a program printed on its standard error, to the end of the pipe; where the pipe cannot be read to its end, what
+/// was read, and why it is no more.
+async fn read_stderr(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
+    let mut read = Vec::new();
+    if let Err(why) = pipe.read_to_end(&mut read).await {
+        read.extend_from_slice(format!("\n(the standard error could not be read to its end: {why})").as_bytes());
+    }
+    read
+}
+
+/// What the reader of the standard error gave, or why it gave none.
+fn stderr_joined(joined: Result<Vec<u8>, tokio::task::JoinError>) -> Vec<u8> {
+    joined.unwrap_or_else(|why| format!("(the standard error could not be read: {why})").into_bytes())
 }
 
 /// What a program's overseer runs, the group being `$1` and the wait `$2`: it waits for its standard input to close,
@@ -678,6 +681,42 @@ pub(crate) fn tail(output: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pipe that gives these bytes and then fails.
+    struct Breaks(Option<&'static [u8]>);
+
+    impl tokio::io::AsyncRead for Breaks {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            match self.0.take() {
+                Some(bytes) => {
+                    buf.put_slice(bytes);
+                    std::task::Poll::Ready(Ok(()))
+                }
+                None => std::task::Poll::Ready(Err(std::io::Error::other("the pipe broke"))),
+            }
+        }
+    }
+
+    // What a program printed on its standard error is kept with why the rest of it was not read, where its pipe breaks
+    // or its reader panics, and not as what it printed alone. Fails where either is taken for a standard error that
+    // ended well. A few milliseconds; no other test reads a standard error that fails.
+    #[tokio::test]
+    async fn a_standard_error_that_cannot_be_read_to_its_end_is_kept_with_why() {
+        let said = String::from_utf8(read_stderr(Breaks(Some(b"half a line"))).await).unwrap();
+        assert!(said.starts_with("half a line"), "{said}");
+        assert!(said.contains("could not be read to its end: the pipe broke"), "{said}");
+        fn reader() -> Vec<u8> {
+            panic!("the reader broke")
+        }
+        let panicked = tokio::spawn(async { reader() }).await;
+        let said = String::from_utf8(stderr_joined(panicked)).unwrap();
+        assert!(said.contains("the standard error could not be read"), "{said}");
+        assert_eq!(stderr_joined(Ok(b"all".to_vec())), b"all");
+    }
 
     // The tests ask about processes of the machine they run on, where `ps` and `kill` run: a failure to run them stops the
     // test, as it would be no answer.

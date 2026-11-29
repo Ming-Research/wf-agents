@@ -168,12 +168,13 @@ impl Offered {
 }
 
 impl Flows {
-    /// The one flow in this directory, named by the directory's name: see [`Offered::dir`].
+    /// The one flow in this directory, named by the directory's name: see [`Offered::dir`]. A directory with no final
+    /// name names no flow, which is a fault of the caller and is not given the empty name.
     pub fn dirs(shown: PathBuf, has: Has) -> Self {
         let name = shown
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .unwrap_or_else(|| panic!("{} names no flow: it has no final name", shown.display()));
         Flows(vec![Offered::dir(name, shown, has)])
     }
 
