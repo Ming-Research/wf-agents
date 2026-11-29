@@ -137,6 +137,8 @@ struct Seen {
     /// it.
     waited_for_the_turn: usize,
     held_the_turn: usize,
+    /// Bars drawn of works that wait for the turn, each saying so as the walk does.
+    bars_of_the_wait_for_the_turn: usize,
     /// Works found waiting at rest, and works found ended.
     rested_waiting: usize,
     rested_ended: usize,
@@ -767,6 +769,9 @@ impl History {
                         self.h.decision(number),
                         d.held(number)
                     );
+                    if turn_waited {
+                        self.seen.bars_of_the_wait_for_the_turn += 1;
+                    }
                 }
             }
             if waits {
@@ -1236,6 +1241,7 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
                 seen.held_by_everything += s.held_by_everything;
                 seen.waited_for_the_turn += s.waited_for_the_turn;
                 seen.held_the_turn += s.held_the_turn;
+                seen.bars_of_the_wait_for_the_turn += s.bars_of_the_wait_for_the_turn;
                 seen.rested_waiting += s.rested_waiting;
                 seen.rested_ended += s.rested_ended;
                 seen.given_again += s.given_again;
@@ -1289,6 +1295,10 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
             seen.waited_for_the_turn,
         ),
         ("works holding the turn to check and merge", seen.held_the_turn),
+        (
+            "bars drawn of works that wait for the turn, which say so",
+            seen.bars_of_the_wait_for_the_turn,
+        ),
         ("works waiting at rest", seen.rested_waiting),
         ("works ended at rest", seen.rested_ended),
         ("items changed", seen.changed),

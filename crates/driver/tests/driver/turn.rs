@@ -260,6 +260,69 @@ fn a_work_waits_for_the_turn_of_the_work_first_to_want_it_that_has_begun_no_roun
     assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
 }
 
+// A work that comes to the check after another that has wanted the turn longer, and has begun no round as it waits for
+// a slot, waits for that work's turn and not for a slot, and its bar draws it so, the walk and the bar reading whose
+// turn it is alike. Here two works of another project take, one after the other, the slots that the two works' writers
+// free before the first to want the turn can begin its check. Fails where the bar draws the wait for a slot, as it did
+// when it read only the turns that were held.
+#[test]
+fn a_work_that_comes_to_the_check_after_one_that_waits_for_a_slot_draws_its_wait_as_one_for_the_turn_of_that_work() {
+    let mut h = H::with_slots(vec![turning_of(true, "Check main.")], 2);
+    let other = |name: &str| driver::NewItem {
+        project: "two".to_string(),
+        ..new_item(name, &[], "turning")
+    };
+    let (_, c1) = h.add_let_on(other("c1"));
+    let (_, c2) = h.add_let_on(other("c2"));
+    let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
+    let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
+    assert_eq!(
+        begun(&h.outside("main", "Main is at 1.")),
+        [(a, "write".to_string(), 1), (b, "write".to_string(), 1)]
+    );
+    assert_eq!(begun(&h.outside_of("two", "main", "Main is at 1.")), []);
+    // The second work's writer ends first: the slot goes to the first work of the other project, and the second, come
+    // to the check, wants the turn and waits for a slot.
+    assert_eq!(finishes(&mut h, b, "text"), [(c1, "write".to_string(), 1)]);
+    let b_wanted = Time(h.clock);
+    // The first work's writer ends after it: its slot goes to the other project's second work, and the first work, come
+    // to the check, waits for the turn of the second, which has wanted it longer.
+    assert_eq!(finishes(&mut h, a, "text"), [(c2, "write".to_string(), 1)]);
+    let a_came = Time(h.clock);
+    assert_eq!(
+        h.decision(b),
+        Decision::Wait {
+            at: "check".into(),
+            on: vec![Waited::Slot]
+        }
+    );
+    assert_eq!(h.decision(a), waits_for_the_turn("check", b, a_came));
+    assert!(b_wanted < a_came);
+    // And the bar of the first work draws that wait as the wait for the turn from the time it came to want it.
+    let now = Time(h.clock + 1000);
+    let driver = h.d();
+    let kept = driver.work(a).expect("the work is there");
+    let turns: Vec<(WorkNumber, Vec<work::TurnSpan>)> = (driver.turn_spans().into_iter())
+        .filter(|(project, _, _)| *project == kept.item.project)
+        .map(|(_, work, spans)| (work, spans))
+        .collect();
+    let stretches = driver::time::stretches_to(
+        &kept,
+        driver.everything_spans(),
+        &driver.stop_spans(),
+        &driver.outside_spans(),
+        turns,
+        now,
+        Some(now),
+        &mut driver::time::Decided::default(),
+    );
+    let waited: Vec<(Time, Time, work::Went)> = (stretches.iter())
+        .filter(|s| s.from >= a_came && !matches!(s.went, work::Went::Model | work::Went::Tools))
+        .map(|s| (s.from, s.until, s.went))
+        .collect();
+    assert_eq!(waited, [(a_came, now, work::Went::Turn)]);
+}
+
 // A work its own pause holds, to which a person writes a note at a cell that takes the turn that has run, still waits
 // for the turn: a pause does not hold back a run for a note. The walk says whose turn it is and since when the work has
 // wanted it (the time its pause did not break), which the page reads, and the bar draws the wait for the turn there and
