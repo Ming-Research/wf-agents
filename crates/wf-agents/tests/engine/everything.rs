@@ -30,7 +30,8 @@ fn everything_is_paused_and_let_on_again_from_the_command_line() {
     // A work let on under the pause of everything is said to be held back still.
     assert_eq!(
         engine.says(&["resume", "1"]),
-        "Work W1 is let on, and held back by the pause of everything until `wf-agents resume --all`.\n"
+        "Work W1 is let on, and held back by the pause of everything until `wf-agents resume --all`, or \
+         `wf-agents let-through 1` lets it through alone.\n"
     );
     assert_eq!(
         plain(&engine.says(&["list"])),
@@ -43,6 +44,72 @@ fn everything_is_paused_and_let_on_again_from_the_command_line() {
     engine.until(&["list"], |line| {
         line.starts_with("#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan")
     });
+}
+
+// The command line lets works through the pause of everything, each said let through or refused with why: none is let
+// through where no pause holds; each let through goes on while the other stays held, and `list` says which; and the pause
+// set again lists none. Fails where the command is not there, where it lets a work through no pause, or where a work let
+// through stays held or the pause set again keeps it.
+#[test]
+fn works_are_let_through_the_pause_of_everything_from_the_command_line_and_the_pause_set_again_lists_none() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    for title in ["First", "Second"] {
+        engine.says(&[
+            "add",
+            "--title",
+            title,
+            "--flow",
+            "trial",
+            "--project",
+            "script",
+            "--write",
+            "request=Greet the user, please.",
+        ]);
+    }
+    let none = engine.refuses(&["let-through", "1"]);
+    assert!(
+        none.contains("Work W1 is not let through") && none.contains("does not hold"),
+        "{none}"
+    );
+    engine.says(&["pause", "--all"]);
+    engine.says(&["resume", "1"]);
+    engine.says(&["resume", "2"]);
+    assert_eq!(
+        engine.says(&["let-through", "2"]),
+        "Work W2 is let through the pause of everything.\n"
+    );
+    let said = engine.says(&["list"]);
+    assert!(said.lines().next().unwrap().contains(", but W2 let through"), "{said}");
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("#1 ") && line.contains("held back at plan by the pause of everything")),
+        "{said}"
+    );
+    assert!(
+        !said
+            .lines()
+            .any(|line| line.starts_with("#2 ") && line.contains("held back")),
+        "{said}"
+    );
+    // Works asked together are each said, and one refused makes the command fail with all that was said.
+    let said = engine.refuses(&["let-through", "1", "99"]);
+    assert!(
+        said.contains("Work W1 is let through the pause of everything."),
+        "{said}"
+    );
+    assert!(said.contains("Work W99 is not let through: "), "{said}");
+    assert!(
+        engine
+            .says(&["list"])
+            .lines()
+            .next()
+            .unwrap()
+            .contains(", but W2, W1 let through")
+    );
+    // The pause set again lists none.
+    assert!(!engine.says(&["pause", "--all"]).contains("let through"));
+    assert!(!engine.says(&["list"]).lines().next().unwrap().contains("let through"));
 }
 
 #[test]

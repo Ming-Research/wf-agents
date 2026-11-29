@@ -20,12 +20,12 @@ A slot that comes free goes to a work that has started an agent's round before o
 - replaced: Giving a free slot by the works' numbers alone, whether they had begun or not, was on main; the owner changed it, because works already under way waited twenty or thirty minutes for a slot while new ones started.
 
 ### decision pause-of-everything-is-the-installations
-The owner's pause of every work is one record of the installation, separate from each work's own pause and from what a work waits for; lifting it lets no work go on that its own pause holds.
+The owner's pause of every work is one record, apart from each work's own pause; the owner may let works through it, each kept under that record, and a pause set again or lifted clears them.
 - replaced: A hidden Run or Hold switch in the engine, which a restart set back to Run, was on main; the owner changed it, because he wants one control that pauses every work or starts them all, so that they do not all set off at once.
 - replaced: Writing a wait of its own on every held work, and ending it when the pause was lifted, was on main; the owner changed it, because the pause of every work and a work's own waits are two different things, and one pause was counted as five things waiting.
 
 ### decision a-start-pauses-everything-only-over-works-going-on
-If the engine starts while a work is going on (not ended, and not held by its own pause), it pauses everything itself until the owner lifts the pause; if none is going on, it pauses nothing.
+If the engine starts while a work is going on (not ended, not held by its own pause), it pauses everything itself, letting none through, until the owner lifts it; with none going, it pauses nothing.
 - replaced: An engine that, when it started again, ran whatever had been let go on before it stopped was on main; the owner changed it, because the works are not to set off again at once: he starts them himself once the engine is up.
 - rejected: an agent proposed keeping, across a stop, the state that every work was in and the state of everything as a whole; the owner rejected it, because an engine that starts is to stand still until he starts the works.
 

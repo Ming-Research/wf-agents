@@ -5,6 +5,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { LET_THROUGH, LET_THROUGH_TITLE, isLetThrough, useEverything } from '../everything';
 import { type MarkKey, StateMark, markName } from '../marks';
 import type { CellNow, Summary } from '../works-api';
 import { type RunState, cellRunState, stripStyle } from './state-marks';
@@ -118,18 +119,24 @@ export function pauseDiffers(work: Pick<Summary, 'now' | 'cells' | 'waits' | 'pa
 /// What a work does now: a dot in its tone, its state's words, the state's word first, from the one catalogue, with how
 /// long it has waited for the calls of tools it waits for, kept current, and why, but where it stands in a column of
 /// states, which holds the state alone (principle a-column-holds-what-is-alike); and its pause where the state says
-/// something else.
+/// something else; and, beside it, that the work is let through the pause of everything, where it is.
 export function NowLine({ work, why = true }: {
-  work: Pick<Summary, 'now' | 'cells' | 'waits' | 'paused'>;
+  work: Pick<Summary, 'number' | 'now' | 'cells' | 'waits' | 'paused'>;
   why?: boolean;
 }) {
   const now = useNow(callsWaited(work).length > 0);
+  const everything = useEverything();
   const words = why ? nowWords(work, now) : stateWords(work, now);
   return (
     <span className={`now now-${nowTone(work)}`} title={words}>
       <span className="now-dot" aria-hidden="true" />
       <span className="now-words">{words}</span>
       {pauseDiffers(work) && <span className="now-paused">{STATE.paused}</span>}
+      {isLetThrough(everything, work.number) && (
+        <span className="now-let-through" title={LET_THROUGH_TITLE}>
+          {LET_THROUGH}
+        </span>
+      )}
     </span>
   );
 }

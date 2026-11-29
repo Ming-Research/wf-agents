@@ -5,10 +5,12 @@ import { act } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { type Everything, EverythingProvider } from '../everything';
 import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
 import { outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
+import { type Source, SourceContext } from '../works/source';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
   MESSAGE_BOX,
@@ -24,6 +26,7 @@ import {
 import type {
   Act,
   CellNow,
+  EngineAct,
   Item,
   Items,
   NewTalkMessage,
@@ -533,6 +536,61 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Cancel').disabled).toBe(true);
     await act(async () => answers[0].yes());
     expect(button(el, 'Cancel').disabled).toBe(false);
+  });
+
+  // While the pause of everything holds, the window offers to let the work through it, as an act on the engine; once the
+  // work is let through, the button is the one that cannot be pressed, with why; no pause, no button. Fails where the
+  // button stands while no pause holds, where a work let through can be let through again, or where a refusal is not said.
+  it('lets a work through the pause of everything while that holds, and only then', async () => {
+    const sent: EngineAct[] = [];
+    const letting = (n: number, everything: Everything, engine: (what: EngineAct) => Promise<null>) => {
+      const item = itemOf(n);
+      container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+      const r = root;
+      act(() =>
+        r.render(
+          <SourceContext.Provider value={{ actOnEngine: engine } as unknown as Source}>
+            <EverythingProvider value={everything}>
+              <ItemTitlesProvider items={null}>
+                <ItemPanel
+                  item={item}
+                  page={pageOf(item)}
+                  act={answered([])}
+                  loadTalk={SILENT.loadTalk}
+                  sayInTalk={SILENT.sayInTalk}
+                  onTitle={() => undefined}
+                />
+              </ItemTitlesProvider>
+            </EverythingProvider>
+          </SourceContext.Provider>,
+        ),
+      );
+      return { el: container, work: item.work.number };
+    };
+    const taken = async (what: EngineAct) => {
+      sent.push(what);
+      return null;
+    };
+    // Nothing paused everything: no button.
+    const none = letting(2, { paused: false, letThrough: [] }, taken);
+    expect(button(none.el, 'Let through')).toBeUndefined();
+    // Paused, the work not let through: the button is pressed, and sends the act on the engine, for this work.
+    const held = letting(2, { paused: true, letThrough: [{ work: 99, title: 'Another' }] }, taken);
+    expect(button(held.el, 'Let through').disabled).toBe(false);
+    await act(async () => button(held.el, 'Let through').click());
+    expect(sent).toEqual([{ kind: 'letThrough', work: held.work }]);
+    // Let through already: the button cannot be pressed, and says why on pointing at it.
+    const through = letting(2, { paused: true, letThrough: [{ work: held.work, title: 'This' }] }, taken);
+    expect(button(through.el, 'Let through').disabled).toBe(true);
+    expect(button(through.el, 'Let through').title).toContain('Pause all clears it');
+    await act(async () => button(through.el, 'Let through').click());
+    expect(sent).toHaveLength(1);
+    // Refused, why is said under the item it was for.
+    const refused = letting(2, { paused: true, letThrough: [] }, () => Promise.reject(new Error('The work has ended')));
+    await act(async () => button(refused.el, 'Let through').click());
+    expect(text(refused.el, '.cw-acts .failed')).toEqual(['The work has ended']);
   });
 
   it('sends a message once: Send waits while it is under way', async () => {

@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { age } from '../console/items';
+import { type Everything, EverythingProvider } from '../everything';
 import { levelWords } from '../marks';
 import type { Act, Changed, Items, Now, Pauser, Wait, WorkPage } from '../works-api';
 import {
@@ -420,6 +421,29 @@ describe('the list of works', () => {
     expect(pauseDiffers(at({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }, null))).toBe(false);
     const page = draw(<WorksTable items={fixtureItems()} />, fixtureSource());
     expect(page.querySelector('[data-work="46"] .now-paused')).toBeNull();
+  });
+
+  // The works the engine says are let through the pause of everything have the word beside their state, as a pause of the
+  // owner's does, and no other work has it; with no pause holding, nothing is let through, though the list says so.
+  // Fails where the word stands on a work not in the list, or where the list is not read while no pause holds.
+  it('says Let through beside the state of each work let through the pause of everything, and of no other', () => {
+    const listed = [{ work: 46, title: 'Greet the user' }];
+    const rows = (everything: Everything) => {
+      const page = draw(
+        <EverythingProvider value={everything}>
+          <WorksTable items={fixtureItems()} />
+        </EverythingProvider>,
+        fixtureSource(),
+      );
+      return [...page.querySelectorAll<HTMLElement>('.now-let-through')].map((tag) => [
+        tag.closest('tr')?.getAttribute('data-work'),
+        tag.textContent,
+        tag.getAttribute('title')?.startsWith('The owner let this work through'),
+      ]);
+    };
+    expect(rows({ paused: true, letThrough: listed })).toEqual([['46', 'Let through', true]]);
+    expect(rows({ paused: false, letThrough: listed })).toEqual([]);
+    expect(rows({ paused: true, letThrough: [] })).toEqual([]);
   });
 
   it('keeps the list when a read fails, says so, and reads again when the stream opens again', async () => {

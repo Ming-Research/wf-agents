@@ -66,6 +66,10 @@ impl Storage for Failing {
         self.store.pause_everything(paused, by, at)
     }
 
+    fn let_work_through(&mut self, work: WorkNumber, at: Time) -> Result<(), store::Fault> {
+        self.store.let_work_through(work, at)
+    }
+
     fn everything_pauses(&self) -> Result<Vec<store::PauseOfEverything>, store::Fault> {
         self.store.everything_pauses()
     }

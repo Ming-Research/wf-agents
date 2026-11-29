@@ -290,6 +290,14 @@ pub fn stretches_to(
     let mut points: Vec<Time> = vec![from, until];
     points.extend(kept.work.moments.iter().map(|m| m.at));
     points.extend(spans.iter().flat_map(|span| [Some(span.from), span.until]).flatten());
+    // The work let through the pause of everything is no longer held by it from then.
+    let number = kept.head.number;
+    points.extend(
+        (spans.iter())
+            .flat_map(|span| span.let_through.iter())
+            .filter(|(work, _)| *work == number)
+            .map(|(_, time)| *time),
+    );
     points.extend(stops.iter().flat_map(|stop| [Some(stop.from), stop.until]).flatten());
     for span in outside {
         points.extend([Some(span.from), span.until].into_iter().flatten());
@@ -481,8 +489,16 @@ impl<'a> Waits<'a> {
         } else {
             (work.moments.iter()).find(|m| m.at > at).map(|m| m.from)
         };
+        // The pause of everything holds the work unless the owner had let it through that pause by then.
+        let number = self.kept.head.number;
         let everything = (self.spans.iter())
             .find(|span| span.from <= at && span.until.is_none_or(|until| at < until))
+            .filter(|span| {
+                !span
+                    .let_through
+                    .iter()
+                    .any(|(work, time)| *work == number && *time <= at)
+            })
             .map(|span| span.by);
         let cause_of = |service: Service| {
             (self.outside.iter())
@@ -1019,6 +1035,7 @@ mod tests {
             from: Time(from),
             until: until.map(Time),
             by,
+            let_through: Vec::new(),
         };
         let spans = [span(4000, Some(5000), Pauser::Owner), span(5500, None, Pauser::Engine)];
         let stretches = with_kept(&flow, &work, |kept| {
@@ -1035,6 +1052,54 @@ mod tests {
                 stretch(5000, 5500, Went::Slot),
                 stretch(5500, 6000, Went::Paused),
             ]
+        );
+    }
+
+    // A work the owner let through the pause of everything is held by it up to the time it was let through, and by it
+    // no more from then: the stretch the pause held begins to be another at that time, not at the next time something
+    // else changed, and a work let through is read as another work's let through is not. Fails where the time it was
+    // let through is no point the stretches are cut at, where the pause is read as holding at and after that time, or
+    // where another work's being let through frees this one. Milliseconds; the one test that reads a let-through.
+    #[test]
+    fn a_work_let_through_the_pause_of_everything_is_held_by_it_only_up_to_the_time_it_was_let_through() {
+        let flow = flow();
+        let work = held_back(&flow);
+        let span = |let_through: &[(u64, u64)]| Span {
+            from: Time(4000),
+            until: Some(Time(5000)),
+            by: Pauser::Owner,
+            let_through: (let_through.iter())
+                .map(|(work, at)| (WorkNumber(*work), Time(*at)))
+                .collect(),
+        };
+        let engines = Span {
+            from: Time(5500),
+            until: None,
+            by: Pauser::Engine,
+            let_through: Vec::new(),
+        };
+        let stretches = |spans: &[Span]| {
+            with_kept(&flow, &work, |kept| {
+                stretches(kept, spans, &[], &[], Vec::new(), Time(9000))
+            })
+        };
+        // The work here is number 1, let through at 4400 of the pause that held from 4000 to 5000.
+        assert_eq!(
+            stretches(&[span(&[(1, 4400)]), engines.clone()]),
+            [
+                stretch(0, 1000, Went::Model),
+                stretch(6000, 7000, Went::Model),
+                stretch(1000, 3000, Went::Owner),
+                stretch(3000, 4000, Went::Slot),
+                stretch(4000, 4400, Went::Paused),
+                stretch(4400, 5500, Went::Slot),
+                stretch(5500, 6000, Went::Paused),
+            ]
+        );
+        // Another work's being let through holds this one as it was held.
+        assert_eq!(
+            stretches(&[span(&[(2, 4400)]), engines.clone()]),
+            stretches(&[span(&[]), engines]),
         );
     }
 
@@ -1281,6 +1346,7 @@ mod tests {
             from: Time(4000),
             until: Some(Time(5000)),
             by: Pauser::Owner,
+            let_through: Vec::new(),
         }];
         let paused = with_kept(&flow, &work, |kept| {
             stretches(kept, &spans, &[], &limit, Vec::new(), Time(9000))
@@ -1615,6 +1681,7 @@ mod tests {
             from: Time(4000),
             until: Some(Time(5000)),
             by: Pauser::Owner,
+            let_through: Vec::new(),
         }];
         let stops = [StopSpan {
             from: Time(4500),

@@ -1154,16 +1154,30 @@ export interface Stopping {
 }
 
 /// The pause of everything: when it began, and who set it, the owner, or the engine as it started with works going on,
-/// which holds everything until the owner has seen how things stand and lifts it as they lift their own.
+/// which holds everything until the owner has seen how things stand and lifts it as they lift their own; and the works
+/// the owner let through it, which it does not hold, in the order they were let through. This is the one place the page
+/// reads which works those are.
 export interface EverythingPaused {
   since: number;
   by: Pauser;
+  /// Absent from an engine that does not give it yet, as none.
+  letThrough?: LetThrough[];
+}
+
+/// A work the owner let through the pause of everything, with its item's title.
+export interface LetThrough {
+  work: number;
+  title: string;
 }
 
 /// What the owner does to the engine as a whole: pauses everything, lifts the pause of everything, theirs or the
-/// engine's, or sets whether waiting sessions are kept warm. The keep-warm act says where the switch now stands, not
-/// which way it was moved.
-export type EngineAct = { kind: 'pause' } | { kind: 'resume' } | { kind: 'keepWarm'; on: boolean };
+/// engine's, lets a work through the pause of everything that holds, or sets whether waiting sessions are kept warm. The
+/// keep-warm act says where the switch now stands, not which way it was moved.
+export type EngineAct =
+  | { kind: 'pause' }
+  | { kind: 'resume' }
+  | { kind: 'letThrough'; work: number }
+  | { kind: 'keepWarm'; on: boolean };
 
 /// The item and the work that were added, and what the add says of each item it left with more open children than the
 /// warning, left out where there is none.

@@ -133,6 +133,8 @@ fn failed_words(failed: &Failed) -> String {
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")
         }
+        Failed::NotPaused => "the pause of everything does not hold, so no work is let through it".to_string(),
+        Failed::HasEnded(work) => format!("work {work} has ended, and nothing holds it back to be let through"),
     }
 }
 
@@ -459,6 +461,8 @@ pub fn store_fault_words(fault: &store::Fault) -> String {
         F::NoSuchWork(work) => format!("it has no work {work}"),
         F::NoSuchDependency(item) => format!("an item was to depend on {item}, which it does not have"),
         F::NoSuchItem(item) => format!("it has no item {item}"),
+        F::NoPauseOfEverything => "no pause of everything holds, so no work is let through it".to_string(),
+        F::LetThroughAlready(work) => format!("work {work} is let through the pause of everything already"),
         F::Diverged { table, entry, how } => {
             let how = match how {
                 store::Divergence::Changed => "holds something else",

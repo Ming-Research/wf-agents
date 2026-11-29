@@ -58,6 +58,7 @@ fn the_starts(h: &H) -> Option<EverythingPaused> {
     Some(EverythingPaused {
         since: Time(h.clock),
         by: Pauser::Engine,
+        let_through: Vec::new(),
     })
 }
 
@@ -187,11 +188,13 @@ fn every_stretch_the_pause_of_everything_held_is_kept_by_whom_and_read_back_whol
             from: held,
             until: Some(theirs),
             by: Pauser::Engine,
+            let_through: Vec::new(),
         },
         Span {
             from: theirs,
             until: Some(lifted),
             by: Pauser::Owner,
+            let_through: Vec::new(),
         },
     ];
     assert_eq!(h.d().everything_spans(), spans.as_slice());
@@ -202,6 +205,7 @@ fn every_stretch_the_pause_of_everything_held_is_kept_by_whom_and_read_back_whol
         from: Time(h.clock),
         until: None,
         by: Pauser::Engine,
+        let_through: Vec::new(),
     });
     assert_eq!(h.d().everything_spans(), spans.as_slice());
     // Opened again under its own pause, it keeps that stretch as it is.

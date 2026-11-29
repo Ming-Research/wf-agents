@@ -58,6 +58,7 @@ import {
   useState,
 } from 'react';
 
+import { isLetThrough, useEverything } from '../everything';
 import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
 import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
@@ -67,6 +68,7 @@ import {
   type Act,
   type ChangesPage,
   type DiffPage,
+  type EngineAct,
   type FileChange,
   type Item,
   loadVersion as loadVersionOf,
@@ -941,7 +943,7 @@ function ItemView({
           <Progress w={work} page={read} />
         </ItemLine>
         <WorkLine w={work} page={read} />
-        {!ended(work) && <Acts paused={work.paused === 'owner'} act={send} />}
+        {!ended(work) && <Acts work={work.number} paused={work.paused === 'owner'} act={send} />}
         <StopCards work={work} act={send} />
         <div className="drawer-body">
           <div className="cw-tabs">
@@ -1174,10 +1176,22 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
 }
 
 /// What the owner does to a work that goes on: start it or pause it, with one switch, named the owner's own pause, whose
-/// pressed choice says whether that pause holds it, the engine's being let on from its card alone; cancel it, once they
-/// confirm and say why. While one is under way, none takes effect.
-function Acts({ paused, act }: { paused: boolean; act: (what: Act) => Promise<unknown> }) {
-  const { waiting, refused, send } = useSending(act);
+/// pressed choice says whether that pause holds it, the engine's being let on from its card alone; let it through the
+/// pause of everything while that holds, a button that cannot be pressed once it is; cancel it, once they confirm and
+/// say why. While one is under way, none takes effect.
+function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what: Act) => Promise<unknown> }) {
+  const source = useSource();
+  const everything = useEverything();
+  const letThrough = isLetThrough(everything, work);
+  const engine = useSending<EngineAct>((what) =>
+    source.actOnEngine === undefined
+      ? Promise.reject(new Error('The engine cannot be asked to let the work through.'))
+      : source.actOnEngine(what),
+  );
+  const own = useSending(act);
+  const waiting = own.waiting || engine.waiting;
+  const refused = own.refused ?? engine.refused;
+  const send = own.send;
   const [asking, setAsking] = useState(false);
   const [why, setWhy] = useState('');
   return (
@@ -1196,6 +1210,19 @@ function Acts({ paused, act }: { paused: boolean; act: (what: Act) => Promise<un
           void send({ kind: to === 'paused' ? 'pause' : 'resume' });
         }}
       />
+      {everything.paused && source.actOnEngine !== undefined && (
+        <Button
+          title={
+            letThrough
+              ? 'Let through the pause of everything: this work goes on while the others stay held. Pause all clears it.'
+              : 'Let this work through the pause of everything: it goes on while the other works stay held, until Pause all clears it or Start all lifts the pause.'
+          }
+          disabled={waiting || letThrough}
+          onClick={() => void engine.send({ kind: 'letThrough', work })}
+        >
+          Let through
+        </Button>
+      )}
       <Button
         title="Cancel the work and its item"
         disabled={waiting}

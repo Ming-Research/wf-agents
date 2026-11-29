@@ -2261,7 +2261,7 @@ pub struct NewItem {
 }
 
 /// The engine as a whole: its slots, the pause of everything, and the stop it was asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
     /// How many rounds of agents may go on at once.
@@ -2288,12 +2288,25 @@ pub struct Stopping {
 }
 
 /// The pause of everything: when it began, and who set it, the owner, or the engine as it started with works going on,
-/// which holds everything until the owner has seen how things stand and lifts it as they lift their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// which holds everything until the owner has seen how things stand and lifts it as they lift their own; and the works
+/// the owner let through it, which it does not hold, in the order they were let through. This is the one place the
+/// pages read which works those are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EverythingPaused {
     pub since: u64,
     pub by: Pauser,
+    #[serde(default)]
+    pub let_through: Vec<LetThrough>,
+}
+
+/// A work the owner let through the pause of everything, with its item's title, which is what the pages name it by
+/// where they list the works let through.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LetThrough {
+    pub work: u64,
+    pub title: String,
 }
 
 /// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: the pause of
@@ -2307,10 +2320,14 @@ pub struct EverythingPaused {
     deny_unknown_fields
 )]
 pub enum EngineAct {
-    /// Pauses everything: no work begins a round but those of a run that answers a note, until it is lifted.
+    /// Pauses everything: no work begins a round but those of a run that answers a note and those of a work let
+    /// through it, until it is lifted. A pause set again lets no work through.
     Pause {},
     /// Lifts the pause of everything, the owner's or the engine's: every work goes on that its own pause does not hold.
     Resume {},
+    /// Lets this work through the pause of everything that holds, the owner's or the engine's: the work goes on as if
+    /// it were not paused, the other works stay held, until the pause is set again or lifted.
+    LetThrough { work: u64 },
     /// Keeps the sessions of works that wait warm, or keeps them so no longer, as `on` says: one act for a switch the
     /// owner sets either way, so that it says where the switch now stands and not which way it was moved.
     KeepWarm { on: bool },
@@ -3761,6 +3778,15 @@ impl Engine {
             paused: driver.everything_paused().map(|paused| EverythingPaused {
                 since: paused.since.0,
                 by: Pauser::of(paused.by),
+                let_through: (paused.let_through.iter())
+                    .map(|(work, _)| LetThrough {
+                        work: work.0,
+                        title: driver
+                            .work(*work)
+                            .map(|kept| kept.item.title.clone())
+                            .unwrap_or_default(),
+                    })
+                    .collect(),
             }),
             keep_warm: driver.keeping_warm(),
             stopping: driver.stopping().map(|stop| Stopping {
@@ -4235,7 +4261,7 @@ impl Outages {
         Outages {
             agents: at_once.agents.as_ref().map(|outage| Outage::of(outage, agents)),
             host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
-            everything: at_once.everything.map(|paused| Pauser::of(paused.by)),
+            everything: at_once.everything.as_ref().map(|paused| Pauser::of(paused.by)),
             stopping: at_once.stopping.map(|stop| stop.since.0),
         }
     }
@@ -5309,6 +5335,7 @@ pub(crate) mod tests {
                 from: Time(t + 150),
                 until: Some(Time(t + 350 + 50 * i)),
                 by: decide::Pauser::Owner,
+                let_through: Vec::new(),
             });
             t += 600 + 70 * i;
             let effects =

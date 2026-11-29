@@ -73,7 +73,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 46;
+pub const SCHEMA_VERSION: u32 = 47;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -236,6 +236,9 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(include_str!(
         "../../../db/migrations/202611291300-keep-the-switches-of-the-installation-in-one-table.sql"
     )),
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611291430-let-works-through-the-pause-of-everything.sql"
+    )),
 ];
 
 // The migrations bring a database of every earlier version to this one.
@@ -276,19 +279,30 @@ impl Switch {
 }
 
 /// The pause of everything, while it holds: when it began, and who set it, the owner or the engine as it started with
-/// works going on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// works going on, and the works the owner let through it, each with when, in the order they were let through. A pause
+/// set again or lifted lets none through.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EverythingPaused {
     pub since: Time,
     pub by: Pauser,
+    pub let_through: Vec<(WorkNumber, Time)>,
 }
 
-/// A pause of everything set, or lifted, at this time, by this pauser: what the store keeps of it, every one in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl EverythingPaused {
+    /// Whether the owner let this work through the pause.
+    pub fn lets_through(&self, work: WorkNumber) -> bool {
+        self.let_through.iter().any(|(let_through, _)| *let_through == work)
+    }
+}
+
+/// A pause of everything set, or lifted, at this time, by this pauser, with the works let through it, each with when:
+/// what the store keeps of it, every one in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PauseOfEverything {
     pub paused: bool,
     pub by: Pauser,
     pub at: Time,
+    pub let_through: Vec<(WorkNumber, Time)>,
 }
 
 /// An account the agents' program may run under, added, removed or taken as the one the agents run under, by the name
@@ -367,6 +381,10 @@ pub enum Fault {
     NoSuchDependency(ItemNumber),
     /// The store has no item of this number.
     NoSuchItem(ItemNumber),
+    /// A work was to be let through the pause of everything, which does not hold.
+    NoPauseOfEverything,
+    /// This work was let through the pause of everything that holds already.
+    LetThroughAlready(WorkNumber),
     /// The work given to be saved is not what the store holds with more added: at this entry of this table it holds
     /// something else, or lacks what the store holds. Nothing was saved.
     Diverged {
@@ -463,10 +481,16 @@ pub trait Storage {
     /// that never kept one.
     fn everything_paused(&self) -> Result<Option<EverythingPaused>, Fault>;
 
-    /// Keeps that everything was paused, or that pause lifted, by this pauser at this time.
+    /// Keeps that everything was paused, or that pause lifted, by this pauser at this time. A pause set holds no work
+    /// let through, whichever were let through the one before.
     fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), Fault>;
 
-    /// Every pause of everything set or lifted, in the order they were kept.
+    /// Keeps that this work was let through the pause of everything that holds, at this time, under the row of that
+    /// pause. It is refused, and nothing is kept, where no pause holds, where the store has no such work, and where
+    /// the work was let through that pause already.
+    fn let_work_through(&mut self, work: WorkNumber, at: Time) -> Result<(), Fault>;
+
+    /// Every pause of everything set or lifted, in the order they were kept, each with the works let through it.
     fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault>;
 
     /// Whether the sessions of works that wait are kept warm, as it was last switched; they are where it was never
@@ -503,19 +527,48 @@ pub trait Storage {
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault>;
 }
 
+/// The latest row of a switch, with its number: whether it is on, who turned it so and when; none where it has no row.
+fn latest_numbered(db: &Connection, switch: Switch) -> Result<Option<(u64, bool, Pauser, Time)>, Fault> {
+    let latest = db
+        .query_row(
+            "SELECT n, is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT 1",
+            [switch.name()],
+            |row| {
+                Ok((
+                    row.get::<_, u64>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, u64>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    latest
+        .map(|(n, on, by, time)| Ok((n, on, tables::from_name("switches", by)?, Time(time))))
+        .transpose()
+}
+
 impl Store {
     /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
     fn latest(&self, switch: Switch) -> Result<Option<(bool, Pauser, Time)>, Fault> {
-        let latest = (self.db)
-            .query_row(
-                "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT 1",
-                [switch.name()],
-                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?)),
-            )
-            .optional()?;
-        latest
-            .map(|(on, by, time)| Ok((on, tables::from_name("switches", by)?, Time(time))))
-            .transpose()
+        Ok(latest_numbered(&self.db, switch)?.map(|(_, on, by, time)| (on, by, time)))
+    }
+
+    /// The latest row of a switch with its number, which says what a row kept under it belongs to.
+    fn latest_numbered(&self, switch: Switch) -> Result<Option<(u64, bool, Pauser, Time)>, Fault> {
+        latest_numbered(&self.db, switch)
+    }
+
+    /// The works let through the pause of everything of this row of `switches`, each with when, in the order they were.
+    fn let_through_of(&self, pause: u64) -> Result<Vec<(WorkNumber, Time)>, Fault> {
+        let mut query = (self.db).prepare("SELECT work, time FROM let_through WHERE pause = ?1 ORDER BY rowid")?;
+        let rows = query.query_map([pause], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)))?;
+        let mut works = Vec::new();
+        for row in rows {
+            let (work, time) = row?;
+            works.push((WorkNumber(work), Time(time)));
+        }
+        Ok(works)
     }
 
     /// Keeps a switch as turned on or off by this person at this time.
@@ -690,14 +743,41 @@ impl Storage for Store {
     }
 
     fn everything_paused(&self) -> Result<Option<EverythingPaused>, Fault> {
-        Ok(match self.latest(Switch::EverythingPaused)? {
-            Some((true, by, since)) => Some(EverythingPaused { since, by }),
+        Ok(match self.latest_numbered(Switch::EverythingPaused)? {
+            Some((pause, true, by, since)) => Some(EverythingPaused {
+                since,
+                by,
+                let_through: self.let_through_of(pause)?,
+            }),
             _ => None,
         })
     }
 
     fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), Fault> {
         self.keep_switch(Switch::EverythingPaused, paused, by, at)
+    }
+
+    fn let_work_through(&mut self, work: WorkNumber, at: Time) -> Result<(), Fault> {
+        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let pause = match latest_numbered(&tx, Switch::EverythingPaused)? {
+            Some((pause, true, ..)) => pause,
+            _ => return Err(Fault::NoPauseOfEverything),
+        };
+        items::known(&tx, work)?;
+        let kept: bool = tx.query_row(
+            "SELECT count(*) > 0 FROM let_through WHERE pause = ?1 AND work = ?2",
+            rusqlite::params![pause, work.0],
+            |row| row.get(0),
+        )?;
+        if kept {
+            return Err(Fault::LetThroughAlready(work));
+        }
+        tx.execute(
+            "INSERT INTO let_through (pause, work, time) VALUES (?1, ?2, ?3)",
+            rusqlite::params![pause, work.0, at.0],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     fn keeping_warm(&self) -> Result<bool, Fault> {
@@ -798,17 +878,23 @@ impl Storage for Store {
     }
 
     fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {
-        let mut query = (self.db).prepare("SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n")?;
+        let mut query = (self.db).prepare("SELECT n, is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n")?;
         let rows = query.query_map([Switch::EverythingPaused.name()], |row| {
-            Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?))
+            Ok((
+                row.get::<_, u64>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, u64>(3)?,
+            ))
         })?;
         let mut pauses = Vec::new();
         for row in rows {
-            let (paused, pauser, time) = row?;
+            let (n, paused, pauser, time) = row?;
             pauses.push(PauseOfEverything {
                 paused,
                 by: tables::from_name("switches", pauser)?,
                 at: Time(time),
+                let_through: self.let_through_of(n)?,
             });
         }
         Ok(pauses)

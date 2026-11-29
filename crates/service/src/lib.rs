@@ -131,6 +131,11 @@ pub enum Message {
         paused: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
+    /// The owner lets a work through the pause of everything.
+    LetThrough {
+        work: WorkNumber,
+        reply: oneshot::Sender<Result<(), Refusal>>,
+    },
     /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once.
     Stop {
         at_once: bool,
@@ -636,6 +641,34 @@ impl Service {
             Message::Everything { paused, reply } => {
                 let now = self.now()?;
                 match self.driver.pause_everything(now, paused) {
+                    Ok(todos) => {
+                        let _ = reply.send(Ok(()));
+                        self.hand(now, todos)?;
+                        // What every work does now may have changed, though no record of one grew.
+                        let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
+                        let _ = self.changed.send(Changed {
+                            works,
+                            items: false,
+                            copies: false,
+                            accounts: false,
+                            observations: false,
+                            going: false,
+                        });
+                        return Ok(());
+                    }
+                    Err(failed) => {
+                        let refusal = Refusal::Failed(failed);
+                        let stopped = stopped(&refusal);
+                        let _ = reply.send(Err(refusal));
+                        if let Some(fault) = stopped {
+                            return Err(fault);
+                        }
+                    }
+                }
+            }
+            Message::LetThrough { work, reply } => {
+                let now = self.now()?;
+                match self.driver.let_through(now, work) {
                     Ok(todos) => {
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
@@ -1355,6 +1388,16 @@ impl Handle {
         let (reply, answer) = oneshot::channel();
         (self.to)
             .send(Message::Everything { paused, reply })
+            .map_err(|_| Refusal::Gone)?;
+        answer.await.map_err(|_| Refusal::Gone)?
+    }
+
+    /// Lets the work through the pause of everything that holds, the owner's or the engine's: it goes on as if nothing
+    /// paused everything, and the other works stay held, until the pause is set again or lifted.
+    pub async fn let_through(&self, work: WorkNumber) -> Result<(), Refusal> {
+        let (reply, answer) = oneshot::channel();
+        (self.to)
+            .send(Message::LetThrough { work, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }

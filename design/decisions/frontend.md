@@ -14,7 +14,7 @@ Beside Console the bar shows, as a card's tags do, areas new in followed items i
 - replaced: Counting the replies the owner had not read, in the accent, was on main; the owner changed it, because the owner wanted the blue count to be the total of the areas that are new in the items followed.
 
 ### decision what-stands-at-the-bars-right
-The right end of the bar shows the engine's state, Pause all or Start all with no confirmation, the switch that keeps waiting sessions warm, the slots in use, and the light and dark switch.
+The bar's right end shows the engine's state and works let through, Pause all or Start all (both while works are let through) with no confirmation, the keep-warm switch, the slots, and light and dark.
 - rejected: an agent proposed leaving the keep-warm switch out of the bar and removing the light and dark switch; the owner rejected it, because he wanted to see the whole page at once, with what is not built yet shown as a mock, and the light and dark switch kept.
 - replaced: A confirmation before Start all was on main; the owner changed it, because the dialog's question was not worth asking.
 - rejected: an agent proposed putting the keep-warm switch on the Settings page, as a new kind of setting; the owner rejected it, because the bar holds the installation's other controls of this kind: the pause of all works and the slots.
@@ -33,7 +33,7 @@ A work whose state the engine cannot work out is marked in the red of a fault, i
 - rejected: an agent proposed the word Unreadable; the owner rejected it, because the engine already names this state Broken, and one thing has one name everywhere (principle one-name-one-meaning).
 
 ### decision the-owners-pause-stands-beside-the-state
-In the list and the System view, Paused stands beside a work's state while the owner's pause holds it and the state is not a pause's own (Paused, Not started); the engine's pause is the state itself.
+In the list and the System view, Paused stands beside a work's state while the owner's pause holds it and the state is not a pause's own; Let through stands there while it is let through the pause.
 - replaced: One place saying a work was paused and another that it waited for the owner was on main; the owner changed it, because he could not tell which of the two stopped the work.
 
 ### decision a-paused-work-with-no-round-is-not-started
