@@ -103,12 +103,16 @@ An agent reads the engine's records through `query`: one read-only SQL query it 
 - replaced: Giving a query's rows as one escaped JSON string was on main; the owner changed it, because the form belongs to the flow and the engine follows it: the engine once changed it on its own and stopped a work by disagreeing with the flow.
 
 ### decision the-stores-comments-are-what-agents-are-told
-What `query` tells agents about the store is made from the comments in `db/schema.sql`; what the comments mark as hidden from agents is left out and cannot be read.
+A session is given the schema's opening and each table's columns; a query reads a table's description from `table_descriptions`; what `db/schema.sql` marks hidden from agents is left out of both.
 - rejected: an agent proposed a layer of views for agents, one for each need; the owner rejected it, because a view for each need is a guess, and many views will not fit in the context.
 - rejected: an agent proposed no views and no description, with an agent reading `sqlite_master`; the owner rejected it, because an agent would then not know what the store holds and how, which a short text kept with the tables tells it.
 - replaced: Giving the agents the whole of `db/schema.sql` as a rule was on main; the owner changed it, because it is over 20 KB of context and belongs in the tool.
 - replaced: Every table and column open to agents was on main; the owner changed it, because a few columns hold this machine's paths, or raw text that may hold them.
 - rejected: an agent proposed keeping `query` closed; the owner rejected it, because cells such as the research need it to look up earlier works.
+- replaced: The whole description of every table, made from the schema's comments, in each system prompt was on main; the owner changed it, because it had grown to 29,708 characters and each comment change changed every prompt (data: `research/store-description-trial.md`).
+- rejected: an agent proposed adding a table's description to the result of the first query of a session that reads it; the owner rejected it, because that first query is written without it (7 of 10 right with names alone), and the engine must keep which descriptions each session holds.
+- rejected: an agent proposed keeping the whole description and hiding the installation's tables from agents; the owner rejected it, because those tables could then not be read, and the description would still grow with the schema and change the prompt with each comment.
+- rejected: an agent proposed giving `query` only to the lines that use it; the owner rejected it, because it saves only the review and test lines' part (641 of 3,936 calls to the model), those lines lose the tool, and decision the-flow-names-its-tools gives every cell the same tools.
 
 ### decision a-tools-result-is-kept-whole-and-given-cut
 A tool's result is kept whole in the work's records; when a round is given it cut at the tool's limit, the cut names a file in the temporary directory that holds the whole result.
