@@ -322,12 +322,12 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   lines: { name: 'lines', draw: () => <LinesChanged added={210} removed={40} /> },
-  age: { name: 'age', draw: () => <AgeSample /> },
+  age: { name: 'time its rounds took', draw: () => <AgeSample /> },
   ended: {
-    name: 'how long ago it merged or was cancelled',
+    name: 'the same, once ended',
     draw: () => (
       <span className="mono" style={{ color: 'var(--muted)' }} aria-hidden="true">
-        2d
+        2h
       </span>
     ),
   },
