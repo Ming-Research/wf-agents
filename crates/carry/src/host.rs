@@ -304,7 +304,7 @@ pub trait Host: Send + Sync + 'static {
 }
 
 /// The tests, the checks and the measurements an agent names to `run_tests`, each as it wrote it, the commit it names
-/// to run them on, and whether it asks for the commit to be left on the host.
+/// to run them on, whether it asks for the commit to be left on the host, and whether it asks for the lock files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Named {
     pub tests: Vec<String>,
@@ -316,6 +316,9 @@ pub struct Named {
     /// Whether the commit is to be left on the host, on a reference of the work's own, for as long as the work lasts, so
     /// that a workflow the agent starts itself can be given it.
     pub publish: bool,
+    /// Whether the project's lock files are to be brought up to date first, which the tool does before it asks the host
+    /// for anything: a host reads nothing of it.
+    pub lock: bool,
 }
 
 /// A measurement an agent names: the name the project's declaration gives it, and the inputs of its workflow the agent
@@ -331,6 +334,11 @@ impl Named {
     /// does not make a request to run anything.
     pub fn is_empty(&self) -> bool {
         self.tests.is_empty() && self.checks.is_empty() && self.measure.is_empty() && !self.publish
+    }
+
+    /// Whether the lock files are asked for and nothing else is: there is nothing to ask the host to run.
+    pub fn asks_only_lock(&self) -> bool {
+        self.lock && self.is_empty()
     }
 }
 
