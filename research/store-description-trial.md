@@ -103,3 +103,21 @@ Read through `query` on 2026-11-28, over the works numbered 500 to 562 (15 of th
   the schema's opening paragraph, which says it, reached only C, which still missed it.
 - This is one subject for each arm on ten questions, in new sessions that could not run a query: it says that names
   and a lookup lose nothing seen against the whole description on these questions, not how real rounds will do.
+
+## As built
+
+The owner chose arm C's shape: each session is given the schema's opening and, for each table agents may read, its name
+and its columns' names; a table's description is read from the temporary table `table_descriptions`, which the engine
+makes on each query's connection. Measured on 2026-11-28 by the test `the_store_part_of_the_words_is_measured`, run on
+the commit `a8ec2a4961ac27922a256b66e3231b23778621fd` (made off `a9fe2a4a2afc9aa0affb6e392bd455483a08e578`, which no
+branch holds; the fast workflow run 46233198129), with the real schema (72 tables) and the real
+`flow/agents/tools/query.toml`:
+
+- the store part of the words of `query`, which every session's system prompt holds: 3,897 characters, where it was
+  29,708;
+- the words of `query` whole: 4,533 characters;
+- what is read from `table_descriptions` on request: 28,948 characters in all (each table's name and description),
+  which a session reads only for the tables it queries.
+
+The parser also read four lines of the check of `observations` as columns, and the schema's opening paragraph never
+reached an agent; both are mended, and the description of every table now holds only the columns SQLite keeps.
