@@ -306,7 +306,7 @@ async fn the_kind_of_the_first_refusal_in_declared_order_is_the_kind_the_check_f
         hub.green(&head);
         hub.github().refuse_dispatch_of("ci.yml", first);
         hub.github().refuse_dispatch_of("slow.yml", second);
-        let failed = hub.failing(&head).await.err().expect("the check fails");
+        let failed = hub.failing(&head).await.expect_err("the check fails");
         assert!(failed.why.contains(first), "{} for {first}", failed.why);
         assert_eq!(failed.hindrance.is_some(), held, "{failed:?}");
     }
