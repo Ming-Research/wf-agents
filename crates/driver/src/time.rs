@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::records::Obstacle;
-use decide::run::{Failure, Hold};
+use decide::run::Failure;
 use decide::{CallId, Decision, Holder, Pauser, Records, Room, RunId, Seq, TurnWait, Waited};
 use store::WorkNumber;
 use work::{Ask, Back, Call, Stretch, Time, TurnSpan, Went, Work};
@@ -562,8 +562,7 @@ fn waited(
     });
     match decision {
         Decision::Paused { .. } => Went::Paused,
-        Decision::Stalled { .. } | Decision::Run { .. } if paused => Went::Paused,
-        Decision::GoOn { run, .. } if paused && pause_holds(kept, records, run) => Went::Paused,
+        Decision::Stalled { .. } | Decision::Run { .. } | Decision::GoOn { .. } if paused => Went::Paused,
         _ if held.is_some() => Went::Paused,
         Decision::Run { .. } | Decision::GoOn { .. } if stopping => Went::Stopping,
         Decision::Wait { on, .. } if stopping && matches!(on.as_slice(), [Waited::Slot] | [Waited::Turn(_)]) => {
@@ -587,12 +586,6 @@ fn is_agent(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
 fn takes_slot(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
     let flow = &kept.flow.flow;
     flow.place(cell).is_some_and(|i| flow.cells()[i].slot)
-}
-
-/// Whether the work's own pause holds back the next round of the run at rest: it does not where the round answers a note
-/// a person wrote, which the pause lets begin, so that the turn or a slot alone can hold it.
-fn pause_holds(kept: &Kept<'_>, records: &Records, run: RunId) -> bool {
-    decide::hold_in(&kept.flow.flow, records, run, Room::FREE) != Hold::Nothing
 }
 
 /// Whether the cell takes the turn of its work's project, as the flow that decides the work has it.
