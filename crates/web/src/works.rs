@@ -2604,7 +2604,7 @@ impl Summary {
                 open: None,
             }
         };
-        let cells = match &view.decision {
+        let cells: Vec<CellNow> = match &view.decision {
             Decision::Ended(_) => {
                 let came_from = |id: &CellId| kept.came_from(id).cloned();
                 let outline = OutlineView::of(kept.on.outline(), &kept.flow.card, &work.records, &came_from);

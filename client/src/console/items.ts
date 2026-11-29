@@ -10,7 +10,7 @@
 //
 // It reads the items as `works-api.ts` gives them, each with its main dependent as the engine's store keeps it.
 
-import type { CellNow, Fresh, Held, Item, Items, Now, Pauser, Summary, Wait } from '../works-api';
+import type { CellNow, Fresh, Held, Item, Items, Now, Pauser, StateOf, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
 import { stateOf } from '../works/words';
@@ -27,6 +27,8 @@ export const STANDINGS: readonly ItemStanding[] = ['open', 'done', 'cancelled'];
 export type ShownWork = {
   number: number;
   now: Now;
+  /// Which state it is in, as the engine works it out (`Summary.state`).
+  state: StateOf;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
   cells: CellNow[];
@@ -331,6 +333,7 @@ export function shownTree(
           ? {
               number: w.number,
               now: w.now,
+              state: w.state,
               paused: w.paused,
               cells: w.cells,
               waits: waitsOf(w),

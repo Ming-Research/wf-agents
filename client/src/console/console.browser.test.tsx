@@ -98,6 +98,7 @@ const running = (number: number): ShownWork => {
   return {
     number,
     now: { kind: 'round', cell: 'implement', run: 1, round: 1, since: now },
+    state: 'running',
     paused: null,
     cells: [{ cell: 'implement', state: 'running', finished: 0, record: null, open: 1 }],
     waits: [],
@@ -291,7 +292,7 @@ describe('the tree', () => {
     const waits: Now = { kind: 'waits', at: 'implement', on: [{ kind: 'items', items: [9] }] };
     const never: Now = { kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null };
     const standing = (id: number, now: Now, cells: CellNow[]): Shown => {
-      const work = { ...running(id), now, cells, paused: now.kind === 'paused' ? ('owner' as const) : null };
+      const work = keyed({ ...running(id), now, cells, paused: now.kind === 'paused' ? ('owner' as const) : null });
       return { ...card(id), begun: true, stands: keyed({ now, cells, waits: [] }), work };
     };
     const left = () => scene.place().left;

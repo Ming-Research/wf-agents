@@ -289,7 +289,7 @@ describe("what waits for the owner, as the engine's one list names it", () => {
     expect(waitsOnOwner(summary)).toBe(true);
     expect(asksOf(summary)).toBe(1);
     expect(waitingCount([summary, { waits: [] }])).toBe(1);
-    expect(toneOf({ now, cells: [], waits: [w] })).toBe('red');
+    expect(toneOf(keyed({ now, cells: [], waits: [w] }))).toBe('red');
     const container = draw(now, [w], w.key, none, { read: RULING_READ });
     // A ruling is read with the body, once the page has drawn.
     await act(async () => undefined);
@@ -378,7 +378,7 @@ describe('a stop that no one waits on', () => {
     }
     const fault: Now = { kind: 'fault', words: 'Two entries at 3' };
     const summary = (now: Now) => keyed({ ...base.work, now, waits: [] });
-    expect(toneOf({ now: STALLED, cells: [], waits: [] })).toBe(toneOf({ now: fault, cells: [], waits: [] }));
+    expect(toneOf(keyed({ now: STALLED, cells: [], waits: [] }))).toBe(toneOf(keyed({ now: fault, cells: [], waits: [] })));
     expect(nowTone(summary(STALLED))).toBe(nowTone(summary(fault)));
     // In the list's column of states the two stand together, after what waits for the owner and before what runs.
     const running = summary({ kind: 'round', cell: 'plan', run: 1, round: 1, since: 0 });
@@ -388,7 +388,7 @@ describe('a stop that no one waits on', () => {
     expect(standingOf(summary(STALLED))).toBe('halted');
     // A state that cannot be worked out is a stop in the same red, and stands in a tile of its own, not the halted one.
     const broken: Now = { kind: 'broken', words: 'the driver names no turn' };
-    expect(toneOf({ now: broken, cells: [], waits: [] })).toBe(toneOf({ now: fault, cells: [], waits: [] }));
+    expect(toneOf(keyed({ now: broken, cells: [], waits: [] }))).toBe(toneOf(keyed({ now: fault, cells: [], waits: [] })));
     expect(nowTone(summary(broken))).toBe(nowTone(summary(fault)));
     expect(standingOf(summary(broken))).toBe('broken');
     expect(stateOf(summary(broken)).word).not.toBe(stateOf(summary(fault)).word);

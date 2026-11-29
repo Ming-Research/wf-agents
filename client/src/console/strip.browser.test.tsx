@@ -45,7 +45,7 @@ const working = (id: number, cells: CellNow[]): Shown => ({
   underWay: true,
   shadow: false,
   stands: null,
-  work: {
+  work: keyed({
     number: id,
     now: { kind: 'round', cell: 'c1', run: 1, round: 1, since: Date.now() },
     paused: null,
@@ -61,7 +61,7 @@ const working = (id: number, cells: CellNow[]): Shown => ({
     cellLevel: '2',
     held: null,
     lines: null,
-  },
+  }),
   children: [],
 });
 
