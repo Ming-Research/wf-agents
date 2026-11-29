@@ -518,6 +518,10 @@ export const REPLY_READ = {
 /// speaks with there.
 export const WINDOW_SECTIONS = { talk: 'Architect', agents: 'Agents' } as const;
 
+/// What the button under a question's card does, said on pointing at it: fold the card down to what it asks, or show it
+/// whole.
+export const FOLD_WORDS = { fold: 'Fold it', show: 'Show it all' } as const;
+
 /// Whether the page runs on a Mac, whose keyboard has the Command key that others lack.
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 

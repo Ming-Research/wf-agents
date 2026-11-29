@@ -262,8 +262,10 @@
   width: var(--track-width);
 }
 
-/* What the owner does to the work: its buttons, under the lines. */
+/* What the owner does to the work: its buttons, under the lines, further apart than a switch's choices. */
 .cw-acts {
+  display: flex;
+  gap: var(--space-8);
   margin-top: var(--space-12);
 }
 
@@ -442,27 +444,6 @@
   mask-image: linear-gradient(to bottom, var(--card) 55%, transparent);
 }
 
-/* What folds a card and unfolds it: one button across the card, under what it holds, in the muted text, with a
-   hairline over it so that it belongs to the card and takes no room of its own. */
-.cw-choice-turn {
-  display: block;
-  width: 100%;
-  margin: var(--space-8) 0 0;
-  padding: var(--space-4) 0 0;
-  border: 0;
-  border-top: var(--hairline) solid var(--line);
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--size-small);
-  text-align: center;
-  cursor: pointer;
-}
-
-.cw-choice-turn:hover {
-  color: var(--text);
-}
-
 /* A question answered: framed in the accent on its tint, so that where a question was asked is told from the body's
    text, every question not answered being red or orange. */
 .cw-choice-done {
@@ -482,13 +463,6 @@
 /* The stop chosen, by n and N or by a click on its frame: in a soft light, a blurred glow in the stop's own colour. */
 .cw-choice.cw-stop-chosen {
   box-shadow: 0 0 var(--glow-blur) var(--glow-spread) color-mix(in srgb, var(--stop-colour) var(--glow-strength), transparent);
-}
-
-/* The button that ends a stop is in the stop's colour, red, as its frame is, so that it belongs to the card; a card
-   framed in orange keeps the accent's. */
-.cw-choice-holds .button-primary:not(:disabled) {
-  border-color: var(--red);
-  background-color: var(--red);
 }
 
 /* The buttons that end a stop, and what the owner does where no button can, inside its card, under its reason. */
@@ -593,14 +567,16 @@
   font-size: var(--size-small);
 }
 
-/* The options of a question answered, settled: no frame, no radio mark and nothing under the pointer, each its words
-   alone, muted; the one taken in the text's colour and semibold, marked at its left by a tick, as wide as a radio mark,
-   in the green of what the owner did, taken. */
+/* The options of a question answered, settled: each in the box it had, edged in grey, with no radio mark and nothing under
+   the pointer, since none can be pressed; the one taken filled and edged as the choice taken of a switch (`.switch`),
+   marked at its left by a tick, as wide as a radio mark, in the green of what the owner did. */
 .cw-settled {
   display: flex;
   align-items: flex-start;
   gap: var(--space-8);
-  color: var(--muted);
+  padding: var(--space-8);
+  border: var(--hairline) solid var(--option-edge);
+  border-radius: var(--corner);
 }
 
 .cw-settled + .cw-settled {
@@ -612,11 +588,16 @@
 }
 
 .cw-settled-taken {
-  color: var(--text);
+  border-color: var(--button-edge);
+  background: var(--taken);
 }
 
 .cw-settled-taken .cw-option-label {
   font-weight: var(--weight-strong);
+}
+
+.cw-settled-taken .cw-option-detail {
+  color: var(--text);
 }
 
 .cw-tick {
@@ -771,15 +752,6 @@
 .cw-to {
   align-self: flex-start;
   margin-bottom: var(--space-4);
-}
-
-.cw-to .switch-choice:disabled {
-  color: var(--line);
-  cursor: default;
-}
-
-.cw-to .switch-choice:disabled:hover {
-  background: transparent;
 }
 
 /* The boxes that tick which kinds of item the tree shows, one under another in the frame a switch has (`.switch`), on

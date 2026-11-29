@@ -271,7 +271,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
               git {page.git.committed ? 'committed' : 'changes not committed'}
             </span>
           )}
-          <Button primary disabled={why !== undefined} title={why ?? 'Write what changed into the file'} onClick={save}>
+          <Button disabled={why !== undefined} title={why ?? 'Write what changed into the file'} onClick={save}>
             Save
           </Button>
         </span>
