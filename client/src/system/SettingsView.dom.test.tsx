@@ -130,7 +130,10 @@ function type(box: HTMLInputElement | HTMLSelectElement, value: string) {
   });
 }
 
-const box = (root: ParentNode, key: string) => root.querySelector(`[aria-label="${key}"]`) as HTMLInputElement;
+// A key that names a model with dots in it quotes the model, as the file writes it; the quotes are escaped in the
+// selector.
+const box = (root: ParentNode, key: string) =>
+  root.querySelector(`[aria-label="${key.replace(/["\\]/g, '\\$&')}"]`) as HTMLInputElement;
 const accountRows = (root: ParentNode) => [...root.querySelectorAll('table[aria-label="The accounts"] tbody tr')];
 const buttons = (root: ParentNode) => [...root.querySelectorAll('button')].map((b) => b.textContent);
 const button = (root: ParentNode, text: string) =>
@@ -526,8 +529,8 @@ describe('the Settings view', () => {
     // The token added 350 days ago, which would end within a month were it Claude's, has no end, and no row warns.
     const rows = accountRows(page);
     expect(rows.map((r) => r.children[0].querySelector('.warn-text'))).toEqual([null, null, null]);
-    expect((rows[2].children[0] as HTMLElement).title).toMatch(/^Added [-\d]+ [:\d]+\.$/);
-    expect(page.textContent).not.toContain('lasts until');
+    // Pointed at, each row says only when it was added: no "lasts until".
+    for (const r of rows) expect((r.children[0] as HTMLElement).title).toMatch(/^Added [-\d]+ [:\d]+\.$/);
     type(accountBox(page, 'name'), 'key');
     expect(button(page, 'Add').title).toBe("Paste the account's token");
   });

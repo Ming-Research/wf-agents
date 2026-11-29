@@ -276,7 +276,7 @@ async fn wait(
                 // What its descendants lead now is noted while it still runs, and stopped with it.
                 note(group, noted).await;
                 let groups = locked(noted).groups.clone();
-                for (noted, _) in &groups {
+                for noted in groups.keys() {
                     signal(*noted, "TERM").await;
                 }
                 signal(group, "TERM").await;
