@@ -225,7 +225,10 @@ pub fn last_place(r: &Records) -> Seq {
         .chain(r.let_go.iter().map(|e| e.at))
         .chain(r.pauses.iter().map(|e| e.at))
         .chain(r.cancels.iter().copied())
+        .chain(r.outside_merges.iter().map(|e| e.at))
         .chain(r.releases.iter().copied())
+        .chain(r.follows.iter().map(|e| e.at))
+        .chain(r.clears.iter().map(|e| e.at))
         .max()
         .unwrap_or_default()
 }
@@ -253,8 +256,10 @@ pub fn as_of(r: &Records, upto: Seq) -> Records {
         pauses: kept(&r.pauses, |e| e.at, upto),
         cancels: kept(&r.cancels, |at| *at, upto),
         reopens: kept(&r.reopens, |at| *at, upto),
+        outside_merges: kept(&r.outside_merges, |e| e.at, upto),
         releases: kept(&r.releases, |at| *at, upto),
-        owner_reads: kept(&r.owner_reads, |e| e.at, upto),
+        follows: kept(&r.follows, |e| e.at, upto),
+        clears: kept(&r.clears, |e| e.at, upto),
     }
 }
 
@@ -1133,6 +1138,7 @@ pub fn abandoned(v: &mut Verdict, flow: &Flow, reading: &Reading, run: RunId, be
     let now = Seq(u64::MAX);
     let ok = match because {
         Abandoning::Cancelled => reading.records.cancelled().is_some(),
+        Abandoning::MergedOutside => reading.records.merged_outside().is_some(),
         Abandoning::NoLongerApplies => !(flow.place(&s.cell)).is_some_and(|i| reading.applies(flow, i)),
         Abandoning::Stopped { cell, block } => {
             v.count(STOPS);
@@ -1328,7 +1334,7 @@ pub fn reaches(v: &mut Verdict, flow: &Flow, records: &Records, moments: &[Momen
     let merge = cells.len() - 1;
     let place = |cell: &decide::CellId| flow.place(cell).expect("a cell of the flow");
     let (then, exempt_from) = match Reading::new(flow, records).rest(flow) {
-        Rest::Ended if records.cancelled().is_some() => return,
+        Rest::Ended if records.stopped().is_some() => return,
         Rest::Ended => {
             let began = moments.iter().rev().find(|m| match &m.decision {
                 Decision::Run { cell, .. } | Decision::GoOn { cell, .. } => place(cell) == merge,

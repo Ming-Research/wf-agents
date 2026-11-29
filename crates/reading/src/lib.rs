@@ -617,7 +617,7 @@ impl Reading<'_> {
         {
             return Rest::Ended;
         }
-        if records.cancelled().is_some() {
+        if records.stopped().is_some() {
             return match self.started.values().find(|s| open(s)) {
                 Some(s) => Rest::Moving { at: s.cell.clone() },
                 None => Rest::Ended,

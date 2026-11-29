@@ -15,7 +15,7 @@ import {
 } from 'react';
 
 import { hashOf } from './route';
-import { NO_PROJECT, workName } from './works/words';
+import { NEW_WORD, NO_PROJECT, workName } from './works/words';
 
 /// The bar: the page's name, the views as text tabs (the one shown marked), and at its right what belongs to the page
 /// as a whole.
@@ -69,11 +69,13 @@ export function Bar({ name, views, current, end }: {
 
 /// A button: words in a hairline box; `primary` for the one action a view exists for. `submit` sends the form it is
 /// in; `disabled` while it cannot be pressed yet, or while what it sent is on its way.
-export function Button({ primary, submit, disabled, title, onClick, children }: {
+export function Button({ primary, submit, disabled, title, keys, onClick, children }: {
   primary?: boolean;
   submit?: boolean;
   disabled?: boolean;
   title?: string;
+  /// The keys that press it, drawn in brackets after its words.
+  keys?: string;
   onClick?: () => void;
   children: ReactNode;
 }) {
@@ -83,6 +85,7 @@ export function Button({ primary, submit, disabled, title, onClick, children }: 
       className={primary ? 'button button-primary' : 'button'}
       disabled={disabled}
       title={title}
+      data-keys={keys}
       onClick={onClick}
     >
       {children}
@@ -497,15 +500,23 @@ export function RoundLink({ work, run, round }: { work: number; run: number; rou
 /// A section `chosen` is one the owner was brought to, as by a link: it is open whatever was kept, stands in the accent's
 /// soft light and says in these words, on pointing at it, what the light is; it keeps nothing of its being opened.
 /// `section` is the section's element, for the one that scrolls to it.
-export function Fold({ title, count, note, children, chosen, section }: {
+export function Fold({ title, count, note, children, chosen, section, isNew = false, shut = false, onTurn }: {
   title: string;
   count?: number;
   note?: ReactNode;
   children: ReactNode;
   chosen?: string;
   section?: RefObject<HTMLElement | null>;
+  /// Whether what it holds is new to the owner, as the engine says: on the ground of what is new, the word New after
+  /// its name (`NewMark`).
+  isNew?: boolean;
+  /// Whether it is drawn folded at first though the owner has not folded it, as the item's window folds what holds
+  /// nothing new; a press opens it as any other, and keeps nothing more of it.
+  shut?: boolean;
+  /// Told of each press of its head, with whether the section is now open.
+  onTurn?: (open: boolean) => void;
 }) {
-  const [folded, setFolded] = useState(() => chosen === undefined && foldedNow().includes(title));
+  const [folded, setFolded] = useState(() => chosen === undefined && (shut || foldedNow().includes(title)));
   // A section that becomes the one chosen opens as it is drawn, not in an effect after it: the one that scrolls to it
   // measures the section open.
   const [wasChosen, setWasChosen] = useState(chosen);
@@ -522,18 +533,30 @@ export function Fold({ title, count, note, children, chosen, section }: {
     } catch {
       // Kept only where the browser lets it be.
     }
+    onTurn?.(!now);
   };
   return (
     <section
       ref={section}
-      className={chosen === undefined ? 'cw-fold' : 'cw-fold cw-fold-chosen'}
+      className={[
+        'cw-fold',
+        ...(chosen === undefined ? [] : ['cw-fold-chosen']),
+        ...(isNew ? ['cw-fold-new'] : []),
+      ].join(' ')}
       title={chosen}
+      data-new={isNew ? '' : undefined}
     >
       <button type="button" className="cw-fold-head" aria-expanded={!folded} onClick={turn}>
         <span className="cw-fold-sign" aria-hidden="true">
           <FoldMark open={!folded} />
         </span>
         <span>{title}</span>
+        {isNew && (
+          <>
+            {' '}
+            <NewMark />
+          </>
+        )}
         {count !== undefined && (
           <>
             {' '}
@@ -550,6 +573,12 @@ export function Fold({ title, count, note, children, chosen, section }: {
       {!folded && <div className="cw-fold-body">{children}</div>}
     </section>
   );
+}
+
+/// The mark of what is new to the owner in an item's window, after the name of a section or the writer of a reply: the
+/// word New, bold, in the accent's text.
+export function NewMark() {
+  return <span className="new-mark">{NEW_WORD}</span>;
 }
 
 /// The head of a project's group in a list grouped by project (the works, the observations), outside the group's rows:

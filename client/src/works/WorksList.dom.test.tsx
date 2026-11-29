@@ -106,6 +106,12 @@ function manySource(n: number): ManySource {
       loadCall: async () => {
         throw new Error('not read here');
       },
+      loadTalk: async () => {
+        throw new Error('not read here');
+      },
+      sayInTalk: async () => {
+        throw new Error('not said here');
+      },
       act: async () => null,
       changes: (onChanged, onOpened) => {
         const l = { onChanged, onOpened };

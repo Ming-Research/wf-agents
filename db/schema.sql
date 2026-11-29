@@ -22,7 +22,7 @@ CREATE TABLE schema_version (
 -- branch (`branch:<name>`) or the pull request (`pull:<number>`) its work starts from as it is added, null for an item
 -- that continues nothing and starts from the head of main. What happened to an item is in `item_changes`; its one work
 -- is in `works`, whose records are the tables keyed by `work`, a block's content in `contents`; why its work was
--- cancelled is in `cancelled`.
+-- cancelled is in `cancelled`, and how it was ended as merged outside the engine in `merged_outside`.
 CREATE TABLE items (
     number INTEGER PRIMARY KEY,
     title TEXT NOT NULL,
@@ -326,17 +326,30 @@ CREATE TABLE let_go (
     PRIMARY KEY (work, at)
 );
 
--- The owner read these versions of the work's blocks, as of this place in the work's order: a place holds the versions
--- read together, a row for each, a version named by its block and the place of the entry that wrote it, as in
--- `contents`. The versions that have no row are the ones the owner has not read. A work kept before the engine kept
--- what the owner read has one such place, the first after its latest entry, which holds every version it had then
--- except each version a run wrote to a cell's words block: those are the cells' replies, and they stay unread.
-CREATE TABLE owner_read (
+-- The work's item came to be followed (1) or ceased to be (0), as of this place in the work's order; the latest row
+-- says which it is, and none that it is not followed. `cause` is why it came to be followed: `added` (it was added
+-- with the follow option, which the command line sets), `asked` (someone asked for it, with `why` where they gave a
+-- reason), `upgraded` (it was followed as the store was brought to version 41, for a reply the owner had not read) or
+-- `talked` (the owner said something in the item's talk). `baseline` is the place after which what is written is new
+-- to the owner while the row stands, if no clear is later; NULL where nothing is read.
+CREATE TABLE follows (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
-    block TEXT NOT NULL,
-    version INTEGER NOT NULL,
-    PRIMARY KEY (work, at, block, version)
+    followed INTEGER NOT NULL CHECK (followed IN (0, 1)),
+    cause TEXT NOT NULL CHECK (cause IN ('added', 'asked', 'upgraded', 'talked')),
+    why TEXT,
+    baseline INTEGER,
+    PRIMARY KEY (work, at)
+);
+
+-- The owner cleared what was new in the work's item at this place in the work's order: all that was written up to the
+-- place `upto` is read. What is new in a followed item is what stands after the latest `upto` and the baseline of the
+-- latest follow.
+CREATE TABLE clears (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    upto INTEGER NOT NULL,
+    PRIMARY KEY (work, at)
 );
 
 -- The work was paused (1) or let on again (0), by `pauser` (`Owner` or `Engine`), and why where it was paused with a
@@ -375,6 +388,16 @@ CREATE TABLE reopened (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     why TEXT NOT NULL,
+    PRIMARY KEY (work, at)
+);
+
+-- The work's item was ended as merged by pull request `pull` on the host of the project's repository, which was merged
+-- outside the engine, with why where whoever ended it said. A row stays: an item so ended is never reopened.
+CREATE TABLE merged_outside (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    pull INTEGER NOT NULL,
+    why TEXT,
     PRIMARY KEY (work, at)
 );
 
@@ -803,6 +826,25 @@ CREATE TABLE observation_changes (
     change TEXT NOT NULL,
     why TEXT NOT NULL,
     PRIMARY KEY (observation, n)
+);
+
+-- A message in the talk between the owner and the architect in an item, its nth counting from one within the item, said
+-- at `at` by `who`, who had read the item's talk up to the message numbered `after` (none, 0) when they said it: it
+-- answers the other's messages numbered `after` or lower, and those of the other's numbered higher stay unanswered.
+-- `place` is its place in the order of what happened to the item's work, as an entry of the work's: what is new to the
+-- owner in the item, and the place the owner clears up to, read it by that place. Hidden from agents: the talk is no
+-- cell's input and no agent's to read. The rows are only added to; an item has a talk once it has a message, with or
+-- without a work that goes on.
+CREATE TABLE item_talk (
+    item INTEGER NOT NULL REFERENCES items (number),
+    n INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    who TEXT NOT NULL CHECK (who IN ('Owner', 'Architect')),
+    after INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    place INTEGER NOT NULL,
+    PRIMARY KEY (item, n),
+    UNIQUE (item, place)
 );
 
 -- A copy of the database was taken, under this name, at `taken`. `seq` is the order the copies were recorded in, which

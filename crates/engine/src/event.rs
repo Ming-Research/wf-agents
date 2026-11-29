@@ -46,14 +46,35 @@ pub enum Event {
         /// The items, by their numbers, that the pause waits for ([`decide::Pause::waits_for`]).
         waits_for: Vec<u64>,
     },
-    /// The owner read these versions of the work's blocks, each named by its block and its number among the block's
-    /// versions, as the owner and the agents name a version. Anywhere a version is not one of the work's it is refused
-    /// ([`Refused::NoSuchBlockVersion`]), and nothing of it is kept. A work that has ended takes it too.
-    Read { versions: Vec<(BlockId, u64)> },
+    /// The work's item came to be followed: by the command line as it was added (`added`), or because someone asked,
+    /// who may say why. One already followed adds nothing. A work that has ended takes it too.
+    Followed { added: bool, why: Option<String> },
+    /// The work's item ceased to be followed, for this reason where one is given. One not followed adds nothing. A work
+    /// that has ended takes it too.
+    Unfollowed { why: Option<String> },
+    /// The owner cleared what was new in the work's item: all written up to this place is read. A place no entry of the
+    /// work has reached is refused ([`Refused::NoSuchPlace`]); one not later than the latest clear adds nothing. A work
+    /// that has ended takes it too.
+    Cleared { upto: Seq },
+    /// The owner or the architect said this in the work's item's talk, as having read it up to the message numbered
+    /// `after` (none, 0): the message is the talk's next, at a place of its own ([`work::talk`]). Where the owner said it
+    /// and the item is not followed, the item comes to be followed from then on, so that what the architect answers is
+    /// new to the owner (decision an-item-is-followed-until-the-owner-says-not). A message that says nothing is refused
+    /// ([`Refused::SaysNothing`]), and so is one said as having read more than the talk holds ([`Refused::ReadTooFar`]).
+    /// A work that has ended takes it too.
+    Talked {
+        who: work::talk::Who,
+        after: u64,
+        text: String,
+    },
     /// The work was let on again.
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
+    /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever
+    /// ended it gave one. A work that is stopped already, cancelled or ended, takes no such end
+    /// ([`Refused::AlreadyStopped`]).
+    MergedOutside { pull: u64, why: Option<String> },
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.
     Reopened { why: String },
@@ -374,10 +395,18 @@ pub enum Refused {
     NoSuchVersion { question: String, version: u64 },
     /// The version of the question has no option of this number.
     NotAnOption { question: String, option: u64 },
-    /// The block has no version of this number, among the versions the work has of it.
-    NoSuchBlockVersion { block: BlockId, version: u64 },
+    /// The work has no entry at or after this place: a clear cannot reach what is not written yet.
+    NoSuchPlace { upto: u64 },
+    /// A message of the item's talk says nothing.
+    SaysNothing,
+    /// A message of the item's talk says it was said as having read up to the message numbered `after`, and the talk
+    /// holds only `latest`.
+    ReadTooFar { after: u64, latest: u64 },
     /// The work's item is not cancelled: there is no cancel to reopen.
     NotCancelled,
+    /// The work is stopped already, by a cancel or by a merge outside the engine, or has ended: it takes no merge
+    /// outside the engine, and a cancel is taken no more once one stands.
+    AlreadyStopped,
     /// No cell can take the owner's words, for this reason: they go to no other.
     NoOneSpokenTo(NoOne),
     /// The work ended on a version of its flow that is not installed, or on none that was kept, and no flow decides it

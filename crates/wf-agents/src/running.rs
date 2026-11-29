@@ -260,7 +260,19 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             about
         });
         let (levels_of_observations, projects_of_observations) = (levels.clone(), projects.clone());
-        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, about);
+        // The talks between the owner and the architect are kept in the store's file, which the loop has opened, each
+        // message with its item's work: they are read from the file through connections of their own.
+        let talks = match web::talks::Talks::open(data.join(store::FILE)) {
+            Ok(talks) => talks,
+            Err(fault) => {
+                eprintln!(
+                    "The talks of the items cannot be read: {}.",
+                    service::store_fault_words(&fault)
+                );
+                return ExitCode::FAILURE;
+            }
+        };
+        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, talks, about);
         // The observations are read, added to, changed and marked read through connections of their own to the store's
         // file.
         let router = router.merge(web::observations::router(
