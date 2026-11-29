@@ -588,6 +588,17 @@ fn a_block_written_both_beside_outputs_and_in_them_is_not_read_and_left_as_writt
 }
 
 #[test]
+fn outputs_that_is_not_an_object_is_left_as_written_with_a_block_beside_it() {
+    let r = json!({"outcome": {"dealt_with": [], "plan": "Greet.", "outputs": "not a table"}});
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let normal = normalised(&r, &["write_questions"], &outputs);
+    assert_eq!(normal["outcome"]["outputs"], json!("not a table"));
+    assert_eq!(normal["outcome"]["plan"], json!("Greet."));
+    let error = read(&r).expect_err("it is taken");
+    assert!(!error.contains("missing field"), "{error}");
+}
+
+#[test]
 fn a_block_beside_outputs_is_moved_as_it_was_written() {
     let r = json!({"outcome": {"dealt_with": [], "ok": {"value": "yes"}, "outputs": {"plan": "Greet."}}});
     let outputs = ["plan", "ok", "write_words", "write_questions"];

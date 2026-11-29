@@ -214,19 +214,18 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
         }
         // A block of the cell's written one level up, beside `outputs`: which block is meant is plain, so it goes where
         // it is written.
-        if let Some(Value::Object(mut written)) = outcome.remove(OUTPUTS) {
-            for name in outputs
-                .iter()
-                .filter(|n| !LISTS.contains(n) && **n != PROTECTED_CHANGES)
-            {
-                if written.contains_key(*name) {
-                    continue;
-                }
-                if let Some(block) = outcome.remove(*name) {
-                    written.insert(name.to_string(), block);
-                }
-            }
-            outcome.insert(OUTPUTS.to_string(), Value::Object(written));
+        let to_move: Vec<&str> = match outcome.get(OUTPUTS) {
+            Some(Value::Object(written)) => (outputs.iter().copied())
+                .filter(|n| !LISTS.contains(n) && *n != PROTECTED_CHANGES)
+                .filter(|n| outcome.contains_key(*n) && !written.contains_key(*n))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let moved: Vec<(String, Value)> = (to_move.into_iter())
+            .filter_map(|n| outcome.remove(n).map(|block| (n.to_string(), block)))
+            .collect();
+        if let Some(Value::Object(written)) = outcome.get_mut(OUTPUTS) {
+            written.extend(moved);
         }
         if let Some(Value::Object(written)) = outcome.get_mut(OUTPUTS) {
             for name in questions {
