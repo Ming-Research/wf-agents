@@ -10,7 +10,7 @@ fn the_store_is_always_open_to_agents_and_the_engine_starts_with_it_whatever_the
     assert!(described.contains("### `items`"), "{described}");
     let flows = [real.flow.clone()];
     assert!(
-        carry::carriers(real.settings.clone(), &real.data, beside(), &flows).is_ok(),
+        carry::carriers(real.settings.clone(), crate::programs(), &real.data, beside(), &flows).is_ok(),
         "the engine starts"
     );
 }

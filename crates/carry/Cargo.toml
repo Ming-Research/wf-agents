@@ -1,6 +1,6 @@
 [package]
 name = "carry"
-description = "The real carriers: the engine's acts with git, the agents' rounds with the claude command line, and the tools"
+description = "The real carriers: the engine's acts with git, the agents' rounds with the agents' program, and the tools"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,6 +15,8 @@ decide = { path = "../decide" }
 driver = { path = "../driver" }
 engine = { path = "../engine" }
 flow = { path = "../flow" }
+# The agents' program, reached through its interface alone: no program's own crate is a dependency.
+program = { path = "../program" }
 # The JUnit XML a fast CI reports its tests' results in.
 roxmltree = "0.21.1"
 # The read-only connection of the tool `query`: its authorizer and its time limit are hooks, its value limit a limit.
@@ -29,6 +31,8 @@ uuid.workspace = true
 work = { path = "../work" }
 
 [dev-dependencies]
+# The tests of the rounds that `claude` runs, which the binary registers.
+claude = { path = "../claude" }
 tempfile.workspace = true
 tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
 

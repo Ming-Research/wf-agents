@@ -389,15 +389,15 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
         ("allowed.toml", "may = ", "colour = \"red\"\nmay = ", "colour"),
         (
             "refused.toml",
-            "\"{agents.command}\"",
+            "\"{agents.commands}\"",
             "\"{agents.cmd}\"",
-            "the only slot is {agents.command}",
+            "the only slot is {agents.commands}",
         ),
         (
             "refused.toml",
-            "\"{agents.command}\"",
-            "\"{agents.command} {x}\"",
-            "the only slot is {agents.command}",
+            "\"{agents.commands}\"",
+            "\"{agents.commands} {x}\"",
+            "the only slot is {agents.commands}",
         ),
         (
             "refused.toml",
@@ -1070,6 +1070,7 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
                 "lines_too_long",
                 "not_a_result",
                 "no_reason",
+                "unregistered",
             ],
         ),
         ("cost.toml", &["check"], &["request"]),
