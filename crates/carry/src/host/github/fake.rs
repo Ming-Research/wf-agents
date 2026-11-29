@@ -56,6 +56,9 @@ struct Kept {
     runners: Option<Runners>,
     /// Whether the runs by hand start and go on until they are finished or cancelled, as a run that takes minutes.
     going: bool,
+    /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
+    /// finishes or cancels it.
+    holds_cancel: bool,
     /// The log of each job given one, by the job's id; GitHub has no log of any other.
     logs: BTreeMap<u64, String>,
     asked: Vec<Asked>,
@@ -257,6 +260,12 @@ impl Fake {
     /// Has every run by hand asked for from now on start and go on until it is finished or cancelled.
     pub(crate) fn runs_go_on(&self) {
         self.kept().going = true;
+    }
+
+    /// Has a cancel of a run take no effect when it is asked, as GitHub's does not at once: the run is asked to be
+    /// cancelled and goes on, its jobs as they stand, until [`Fake::finish_runs`] or [`Fake::cancel_runs`] ends it.
+    pub(crate) fn hold_cancels(&self) {
+        self.kept().holds_cancel = true;
     }
 
     /// Lists, as runs by hand of the workflow on the branch that other requests asked for before, one that completed
@@ -661,6 +670,9 @@ impl Api for Fake {
     async fn cancel(&self, run: u64) -> Result<(), Failed> {
         let mut kept = self.kept();
         kept.asked.push(Asked::Cancel(run));
+        if kept.holds_cancel {
+            return Ok(());
+        }
         for asked in (kept.runs.iter_mut()).filter(|d| d.run.id == run && !d.run.completed) {
             asked.run.completed = true;
             asked.run.cancelled = true;

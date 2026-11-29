@@ -39,7 +39,11 @@ async fn a_wait_that_sees_nothing_change_costs_nothing_against_githubs_limit() {
         looked_at(&hub, 20).await;
         hub.github().finish_runs();
     };
-    let (said, ()) = tokio::join!(hub.host.run_tests(&branch, &asked, call, &mut stop), finishing);
+    let repository = tokio::sync::Mutex::new(());
+    let (said, ()) = tokio::join!(
+        hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
+        finishing
+    );
     let said = said.unwrap().expect("nothing stopped it");
     let ran =
         format!("The fast workflow ran on the commit {head} (https://github.example/actions/runs/1000): 1 of the 1");
@@ -186,7 +190,11 @@ async fn a_run_is_looked_at_often_only_from_half_the_time_its_workflow_usually_t
         hub.github().finish_runs();
         (early, late)
     };
-    let (said, (early, late)) = tokio::join!(hub.host.run_tests(&branch, &asked, call, &mut stop), watching);
+    let repository = tokio::sync::Mutex::new(());
+    let (said, (early, late)) = tokio::join!(
+        hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
+        watching
+    );
     let said = said.unwrap().expect("nothing stopped it");
     assert!(said.contains("1 of the 1"), "{said}");
     assert!(

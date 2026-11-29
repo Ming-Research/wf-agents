@@ -116,7 +116,8 @@ struct Inner<H> {
     data: PathBuf,
     /// The installation's part of the names of the works' branches and worktrees.
     tag: String,
-    /// Held while an act or the watch of main works in the repository.
+    /// Held while an act, the watch of main or a call of the tool `run_tests` works in the repository; the tools are
+    /// given it ([`Acts::repository`]).
     repository: Arc<Mutex<()>>,
     held: Held<(WorkNumber, RunId, usize), RoundReply>,
     /// Told after each merge, so that the watch of main looks at once.
@@ -157,7 +158,7 @@ impl<H: Host> Acts<H> {
     }
 
     /// The lock the acts hold while they work in the project's repository, which the tools take as they make and take
-    /// away a checkout there.
+    /// away a checkout there, so that only one of them works there at a time.
     pub fn repository(&self) -> Arc<Mutex<()>> {
         self.inner.repository.clone()
     }
@@ -2564,9 +2565,9 @@ mod tests {
 
     // What the project's check leaves running as it ends is stopped, and said through the way of saying what the host
     // found of what ran it, before its verdict or its result is given: for the act's round that ran it as the check
-    // before the merge, and for the call of `run_tests` that ran it on the worktree. Nobody reads what it does once the
-    // check has ended. Under a second alone, most of it the two leftovers ending on TERM; no other test holds a check of
-    // the local host that leaves something running.
+    // before the merge, and for the call of `run_tests` that ran it on a checkout of its commit. Nobody reads what it
+    // does once the check has ended. Under a second alone, most of it the two leftovers ending on TERM; no other test
+    // holds a check of the local host that leaves something running.
     #[tokio::test]
     async fn what_the_local_check_leaves_running_is_stopped_and_said_for_its_round_or_call() {
         let mut repo = Repo::new("true");
@@ -2622,16 +2623,23 @@ mod tests {
         let call = decide::CallId(4);
         let mut stop = Stop::never().hosting(reply.hosting());
         let ran = host
-            .run_tests(&branch(&work.place), &Named::default(), Asking::Call(call), &mut stop)
+            .run_tests(
+                &branch(&work.place),
+                &Named::default(),
+                Asking::Call(call),
+                &lock,
+                &mut stop,
+            )
             .await;
         assert!(ran.expect("it ran").is_some(), "nothing stopped it");
         assert!(stopped(), "what the check left runs on after its result was given");
         let of = work::Left::Call { call };
-        // The local host reads no JUnit, so it says the run of its command with no job and no test before it ends.
+        // The local host reads no JUnit, so it says the run of its command, on the commit it ran, with no job and no test
+        // before it ends.
         let reading = work::Reading {
             asking: Asking::Call(call).name(),
             source: work::Source::Command,
-            commit: String::new(),
+            commit,
             workflow: String::new(),
             jobs: Vec::new(),
             tests: Vec::new(),

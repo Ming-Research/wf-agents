@@ -30,7 +30,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use flow::agents::{Agents, Declaration};
+use flow::agents::{Agents, Ci, Declaration, Tool};
 use flow::{Compiled, Kind};
 use uuid::Uuid;
 
@@ -157,22 +157,30 @@ pub fn filling(settings: &Settings, beside: &Agents, declaration: &Declaration) 
         Some(_) => ways.get("none_named").cloned(),
         None => ways.get("whole").cloned(),
     });
-    let measure = beside.tools.values().find_map(|tool| {
-        let ways = tool.places.get(MEASURE)?;
-        match declaration.ci.as_ref().filter(|ci| !ci.measure.is_empty()) {
-            Some(ci) => {
-                let each = measurements(ways, tool.measurement.as_ref(), &ci.measure)?;
-                (ways.get("declared")).map(|words| words.replace("{measurements}", &each))
-            }
-            None => ways.get("none").cloned(),
-        }
-    });
+    let measure = beside
+        .tools
+        .values()
+        .find_map(|tool| measure_words(tool, declaration.ci.as_ref()));
     let store = crate::store(beside);
     Filling {
         named: named(settings, beside, declaration),
         named_checks,
         measure,
         store,
+    }
+}
+
+/// What fills `{measure}` where a tool's file gives words for it, as the project declares its measurements (`ci` of its
+/// declaration): `declared` of the words with `{measurements}` in it each as `each` says it ([`measurements`]), or
+/// `none` where it declares none. The host says it too, where a request names nothing, so that one way works it out.
+pub fn measure_words(tool: &Tool, ci: Option<&Ci>) -> Option<String> {
+    let ways = tool.places.get(MEASURE)?;
+    match ci.filter(|ci| !ci.measure.is_empty()) {
+        Some(ci) => {
+            let each = measurements(ways, tool.measurement.as_ref(), &ci.measure)?;
+            (ways.get("declared")).map(|words| words.replace("{measurements}", &each))
+        }
+        None => ways.get("none").cloned(),
     }
 }
 

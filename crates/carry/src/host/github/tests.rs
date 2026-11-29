@@ -11,6 +11,7 @@
 
 mod again;
 mod continued;
+mod ended;
 mod ends;
 mod looks;
 mod queued;
@@ -573,8 +574,12 @@ async fn a_red_test_and_a_red_job_hold_the_work_and_are_said_with_what_the_test_
         "{failed}"
     );
     assert!(!failed.contains("tools::tests::a"), "what passed is left out: {failed}");
+    // The jobs come before the tests, so that a result cut at its end loses tests, not jobs.
+    let jobs = failed
+        .find("The jobs:\n- test: failed (failure) in 60 s https://github.example/checks/test")
+        .expect("the job that did not pass");
     assert!(
-        failed.ends_with("The jobs:\n- test: failed (failure) in 60 s https://github.example/checks/test"),
+        jobs < failed.find("- tools::tests::b: failed").expect("the test that failed"),
         "{failed}"
     );
     assert!(
@@ -610,7 +615,11 @@ async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_the_
          failed (failure) in 60 s https://github.example/checks/docs\n  Its log could not be read: HTTP 404: Not Found",
         fast::CLIPPY_STEP
     );
-    assert!(failed.ends_with(&jobs), "{failed}");
+    let at = failed.find(&jobs).expect("the jobs");
+    assert!(
+        at < failed.find("- tools::tests::b: failed").expect("the test that failed"),
+        "{failed}"
+    );
     assert_eq!(hub.github().logs_asked(), [2, 3]);
 }
 
@@ -757,10 +766,11 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
     assert_eq!(failed.kind, Some(Failure::Other));
 }
 
-// A full run not complete in the time the project gives it is cancelled and is what it found: the check fails, its
-// jobs not complete said so, and no round of the check is failed for it.
+// A full run not complete in the time the project gives it is cancelled, and is what it is once it has ended: the check
+// fails, its jobs said as they ended (the job GitHub cancelled says so, not "not complete", which was only what it was
+// when the cancel was asked), and no round of the check is failed for it.
 #[tokio::test]
-async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_not_complete() {
+async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
@@ -773,7 +783,10 @@ async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs
         failed.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
         "{failed}"
     );
-    assert!(failed.contains("- test: not complete"), "{failed}");
+    assert!(
+        failed.contains("- test: ended without judging the code (cancelled)") && !failed.contains(": not complete"),
+        "{failed}"
+    );
     assert_eq!(cancelled(&hub), [1000]);
 }
 
