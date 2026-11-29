@@ -1249,14 +1249,16 @@ mod tests {
         std::fs::write(&under_a_file, b"").unwrap();
         let mut command = Command::new("sh");
         command.args(["-c", &format!("echo $$ > '{}'; exec sleep 30", pid.display())]);
-        let why = run(
+        let ran = run(
             command,
             None,
             Some(&under_a_file.join("group.pgid")),
             &mut Stop::never(),
         )
-        .await
-        .expect_err("the run fails");
+        .await;
+        let Err(why) = ran else {
+            panic!("the run did not fail");
+        };
         assert!(why.contains("could not be written down"), "{why}");
         let began = std::time::Instant::now();
         if let Ok(text) = std::fs::read_to_string(&pid) {
