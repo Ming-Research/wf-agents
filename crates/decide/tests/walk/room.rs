@@ -12,14 +12,14 @@ use super::*;
 const PAUSED: Room = Room {
     paused: true,
     slot: true,
-    turn: true,
+    turn: None,
 };
 
 /// No slot free, nothing paused.
 const FULL: Room = Room {
     paused: false,
     slot: false,
-    turn: true,
+    turn: None,
 };
 
 /// A research that reads the background, which people write, and a note to it; an implementation that reads the plan;
@@ -132,7 +132,7 @@ fn a_note_answered_under_the_pause_of_everything_waits_for_a_slot_too() {
     let neither = Room {
         paused: true,
         slot: false,
-        turn: true,
+        turn: None,
     };
     assert_eq!(
         decide_in(&w.flow, &w.records, neither),

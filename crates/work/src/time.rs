@@ -58,22 +58,45 @@ pub struct Stretch {
     pub went: Went,
 }
 
-/// A stretch of time in which a work held the turn of its project, from a time up to another: none while it holds it.
+/// A stretch of time in which a work stood one way as to the turn of its project, from a time up to another: none while
+/// it stands so. The stretches of a work do not overlap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnSpan {
     pub from: Time,
     pub until: Option<Time>,
+    /// How it stood. What was kept before a stretch of wanting was kept has none, and is read as holding: the only
+    /// stretches then kept.
+    #[serde(default)]
+    pub stand: Stand,
+}
+
+/// How a work stands as to the turn of its project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stand {
+    /// The work holds the turn.
+    #[default]
+    Holds,
+    /// The work wants the turn and does not hold it. Its own pause does not end the stretch, for the work keeps its
+    /// place and the time it has wanted it, and it is the stretch where the pause holds it that is `passed_over`: the
+    /// turn is not given to it then, though the walk may still make it wait for it (a note written to its cell).
+    Wants {
+        /// Since when the work has wanted the turn without a break, its own pause not breaking it.
+        since: Time,
+        /// Whether the work's own pause holds it, so that another work has the turn before it.
+        passed_over: bool,
+    },
 }
 
 /// What a work's time went to from its first round to its last, kept as it ended, at a place of its own in the order of
-/// what happened to it, with each stretch it held the turn of its project, which the time of the project's other works
-/// that waited for the turn is read by. A work reopened and ended again keeps it again; the latest is the work's.
+/// what happened to it, with each stretch it held or wanted the turn of its project, which the time of the project's
+/// works that waited for the turn is read by. A work reopened and ended again keeps it again; the latest is the work's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptTime {
     pub at: Seq,
     pub stretches: Vec<Stretch>,
-    /// Each stretch the work held the turn, in order, as the flow it ended on decided it. None for a work that kept its
-    /// time before the turn was worked out from records: it is read as one that never held it.
+    /// Each stretch the work held or wanted the turn, in order, as the flow it ended on decided it. None for a work that
+    /// kept its time before the turn was worked out from records: it is read as one that never held it. A work that
+    /// kept it before the wanting was kept has only the stretches it held.
     pub turn: Option<Vec<TurnSpan>>,
     /// Whether the stretches tell a wait for a slot apart from the other waits ([`Went::Slot`]): what was kept before
     /// that was told apart has such waits among its `Other`, and they cannot be told again, the version it ended on no

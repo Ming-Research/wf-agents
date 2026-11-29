@@ -40,6 +40,12 @@ The works of a project take turns at the cells that say they take it: a work hol
 - rejected: an agent proposed two records beside that memory, one as a check began to wait and one as its turn came; the owner rejected it, because the wait would stay outside the flow and be lost at a restart, the records saying again what the memory holds.
 - rejected: an agent proposed bringing each branch that is behind main up to date with it and checking it again, with the works side by side; the owner rejected it, because one pull request was brought up to date with main four times in an hour while main broke twice.
 
+### decision whose-turn-it-is-is-read-once
+The driver works out once, from the project's works, whose turn it is and since when a work has wanted it; the walk, what holds a run back, the page and the time bar read that one.
+- replaced: The walk saying only that a work waits for the turn, the page asking the driver whose it is and since when, and the time bar working it out from the others' holds, were on main; the owner changed it, because the readings disagreed and showed the work as Broken.
+- rejected: an agent proposed keeping the decision as it was and making whose-and-since one function the page and the time bar ask; the owner rejected it, because the page would match the decision with the function by convention, the decision not carrying it.
+- rejected: an agent proposed the engine writing the turn into each waiting work as a block, as it writes the dependencies; the owner rejected it, because each change of hands would write a version for every waiting work, and a wait kept outside the flow was rejected before.
+
 ### decision the-slots-set-are-kept-with-their-time
 Each number the slots are set to, at the engine's start and on the Settings view, is kept with its time, to set the slots held against the slots there were; no wait is read from it.
 - replaced: The slots known only from the installation's file and the engine's memory, so that a change left no trace, was on main; the owner changed it, because the past held no record of how many slots there were against how many were taken.

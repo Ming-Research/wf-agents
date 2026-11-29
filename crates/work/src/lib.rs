@@ -25,7 +25,7 @@ pub use measured::{BesideKind, Forked, Measured, Measures, Pinged, SpentBeside};
 pub use observations::Observed;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
-pub use time::{KeptTime, Stretch, TurnSpan, Went};
+pub use time::{KeptTime, Stand, Stretch, TurnSpan, Went};
 pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
 
 /// Everything kept of one work.

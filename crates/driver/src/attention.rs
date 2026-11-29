@@ -336,7 +336,7 @@ pub fn on_items(waited: &Waited) -> bool {
         | Waited::Limit { .. }
         | Waited::Calls { .. }
         | Waited::Slot
-        | Waited::Turn
+        | Waited::Turn(_)
         | Waited::Answer { .. }
         | Waited::Outside { .. } => false,
     }

@@ -4,7 +4,7 @@
 
 use decide::{BlockId, CellId, Reading};
 use store::{Divergence, Entry, KeptFlow, KeptOutline, SCHEMA_VERSION};
-use work::{KeptTime, OnFlow, Stretch, TurnSpan, Went};
+use work::{KeptTime, OnFlow, Stand, Stretch, TurnSpan, Went};
 
 use super::diverged::{Change, refused};
 use super::opening::{
@@ -81,10 +81,29 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
     d.work.kept_time.push(KeptTime {
         at,
         stretches: vec![stretch],
-        turn: Some(vec![TurnSpan {
-            from: Time(START),
-            until: Some(Time(START + 500)),
-        }]),
+        turn: Some(vec![
+            TurnSpan {
+                from: Time(START),
+                until: Some(Time(START + 500)),
+                stand: Stand::Holds,
+            },
+            TurnSpan {
+                from: Time(START + 500),
+                until: Some(Time(START + 800)),
+                stand: Stand::Wants {
+                    since: Time(START + 500),
+                    passed_over: false,
+                },
+            },
+            TurnSpan {
+                from: Time(START + 800),
+                until: None,
+                stand: Stand::Wants {
+                    since: Time(START + 500),
+                    passed_over: true,
+                },
+            },
+        ]),
         separated: true,
     });
     // A work that held the turn nowhere keeps none held, apart from one kept before they were kept, which keeps none.
@@ -155,6 +174,42 @@ fn a_file_of_version_21_is_migrated_with_no_version_kept_no_work_on_one_and_no_t
 /// The work as a file of version 21 of the schema holds it, and a file of this version that holds it.
 fn kept_in_21(work: &Work) -> (Db, Db) {
     super::opening::kept_in(21, work)
+}
+
+// What was kept of the stretches a work held the turn before it kept the stretches it wanted it has only the first, and
+// is read as holding, which it was: the stretches kept since say each how the work stood, a pause of its own breaking
+// none of wanting.
+#[test]
+fn stretches_kept_before_wanting_was_kept_are_read_as_holding() {
+    let mut d = Driver::new();
+    history(&mut d);
+    let mut work = d.work;
+    let at = work.tick();
+    work.kept_time.push(KeptTime {
+        at,
+        stretches: Vec::new(),
+        turn: Some(Vec::new()),
+        separated: true,
+    });
+    let db = Db::new();
+    let mut store = db.open();
+    store.save(WorkNumber(1), &work).expect("the work saves");
+    let file = Connection::open(&db.path).expect("the database opens");
+    file.execute(
+        "UPDATE kept_time SET turn = '[{\"from\": 100, \"until\": 600}, {\"from\": 700, \"until\": null}]'",
+        [],
+    )
+    .expect("the kept turn is written as it was before wanting was kept");
+    let loaded = db.open().load(WorkNumber(1)).expect("the work loads");
+    let held = |from: u64, until: Option<u64>| TurnSpan {
+        from: Time(from),
+        until: until.map(Time),
+        stand: Stand::Holds,
+    };
+    assert_eq!(
+        loaded.kept_time[0].turn,
+        Some(vec![held(100, Some(600)), held(700, None)])
+    );
 }
 
 // A file of version 32 kept no stretches a work held the turn of its project: what it kept of the time of its works is

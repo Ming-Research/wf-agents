@@ -159,7 +159,7 @@ pub fn waits(
     // round ([`would_begin`]), or that waits for a slot or for the turn alone, which the owner's mend of the wait ends
     // for it as for every other.
     let shared_holds = would_begin(decision, held).or(match decision {
-        Decision::Wait { at, on } if on.as_slice() == [Waited::Slot] || on.as_slice() == [Waited::Turn] => Some(at),
+        Decision::Wait { at, on } if matches!(on.as_slice(), [Waited::Slot] | [Waited::Turn(_)]) => Some(at),
         _ => None,
     });
     if let Decision::Wait { at, on } = decision {
@@ -258,7 +258,7 @@ fn at_cell(
                 question(kept, name, standing, waits);
             }
         }
-        Waited::Precondition { .. } | Waited::Slot | Waited::Turn | Waited::Outside { .. } => {}
+        Waited::Precondition { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } => {}
     }
 }
 

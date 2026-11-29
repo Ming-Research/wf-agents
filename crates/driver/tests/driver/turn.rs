@@ -5,8 +5,8 @@
 //! it is given to it again; the others wait, a paused one passed over and keeping its place; and the turn is the same
 //! after a restart, being worked out from the works' records alone.
 
-use decide::Holder;
 use decide::run::Failure;
+use decide::{Holder, TurnWait};
 use flow::{Compiled, Has, Source, compile};
 
 use super::*;
@@ -19,6 +19,11 @@ fn turning() -> Compiled {
 /// The same, with a writer before the check, which takes no turn, where `written` says so, and the check told to do
 /// this task.
 fn turning_of(written: bool, task: &str) -> Compiled {
+    turning_with(written, task, false)
+}
+
+/// The same, where `noted` says so with a block of notes, which people write and the check reads.
+fn turning_with(written: bool, task: &str, noted: bool) -> Compiled {
     let flow = format!(
         r#"
         name = "turning"
@@ -34,13 +39,19 @@ fn turning_of(written: bool, task: &str) -> Compiled {
         [blocks.verdict]
         [blocks.merged]
         shown = true
+        {words}
     "#,
         order = if written {
             r#""write", "check", "land""#
         } else {
             r#""check", "land""#
         },
-        text = if written { "[blocks.text]" } else { "" }
+        text = if written { "[blocks.text]" } else { "" },
+        words = if noted {
+            "[blocks.words]\npeople = true\nnote = true"
+        } else {
+            ""
+        }
     );
     let write = r#"
         title = "Write"
@@ -63,12 +74,19 @@ fn turning_of(written: bool, task: &str) -> Compiled {
         line = "main"
         task = "{task}"
         takes_turn = true
-        watches = ["{watched}"]
+        watches = [{watches}]
         outputs = ["verdict"]
 
         [kinds]
         {watched} = "last_and_latest"
-    "#
+        {words_kind}
+    "#,
+        watches = if noted {
+            format!(r#""{watched}", "words""#)
+        } else {
+            format!(r#""{watched}""#)
+        },
+        words_kind = if noted { r#"words = "last_and_latest""# } else { "" }
     );
     let land = r#"
         title = "Land"
@@ -102,11 +120,22 @@ fn turning_of(written: bool, task: &str) -> Compiled {
     compile(&source, &has).expect("the flow compiles")
 }
 
-/// The work waits at its check for the turn.
-fn waits_for_the_turn(at: &str) -> Decision {
+/// The work waits at its check for the turn, which this work has, the waiting work having wanted it since this time.
+fn waits_for_the_turn(at: &str, holder: WorkNumber, since: Time) -> Decision {
     Decision::Wait {
         at: at.into(),
-        on: vec![Waited::Turn],
+        on: vec![Waited::Turn(TurnWait {
+            holder: holder.0,
+            since: since.0,
+        })],
+    }
+}
+
+/// The work that has the turn the work's next round waits for, where the engine holds that round back for it.
+fn kept_from(h: &H, work: WorkNumber) -> Option<WorkNumber> {
+    match h.d().held(work) {
+        Some(Holder::Turn(turn)) => Some(WorkNumber(turn.holder)),
+        _ => None,
     }
 }
 
@@ -166,38 +195,117 @@ fn of_two_works_due_to_check_at_once_the_lower_number_begins_and_the_other_waits
     let (mut h, works, todos) = due(2);
     let (a, b) = (works[0], works[1]);
     assert_eq!(begun(&todos), [(a, "check".to_string(), 1)]);
+    let wanted = Time(h.clock);
     assert_eq!(h.d().held(a), None);
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
-    assert_eq!(h.decision(b), waits_for_the_turn("check"));
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
     // The first keeps the turn through its merge: the check that passed is followed by the merge in the same step, the
     // second still waiting.
     assert_eq!(finishes(&mut h, a, "verdict"), [(a, "land".to_string(), 1)]);
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
-    assert_eq!(h.decision(b), waits_for_the_turn("check"));
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
     // The second begins in the step in which the first has merged.
     assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
     assert_eq!(h.d().held(b), None);
 }
 
-// What the page says of a work that waits for the turn is what the driver gives it: whose turn it is, which is none for
-// the holder itself, and since when the work has wanted it, which is when its walk came to the check and goes on
+// What the page says of a work that waits for the turn is what the walk decides of it: whose turn it is, which is none
+// for the holder itself, and since when the work has wanted it, which is when its walk came to the check and goes on
 // through the holder's merge. Fails where the time is the holder's, or the turn is named to the work that holds it.
 #[test]
-fn the_driver_says_whose_turn_a_waiting_work_waits_for_and_since_when_it_has_wanted_it() {
+fn the_walk_says_whose_turn_a_waiting_work_waits_for_and_since_when_it_has_wanted_it() {
     let (mut h, works, _) = due(3);
     let (a, b, c) = (works[0], works[1], works[2]);
     let wanted = Time(h.clock);
-    let at_once = h.d().at_once();
-    assert_eq!(h.d().turn_waited_at(a, &at_once), None);
-    assert_eq!(h.d().turn_waited_at(b, &at_once), Some((a, wanted)));
-    assert_eq!(h.d().turn_waited_at(c, &at_once), Some((a, wanted)));
+    assert!(matches!(h.decision(a), Decision::Busy { .. }));
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
+    assert_eq!(h.decision(c), waits_for_the_turn("check", a, wanted));
     // The turn passes to the next, and the one after waits for it from the same time.
     finishes(&mut h, a, "verdict");
     finishes(&mut h, a, "merged");
-    let at_once = h.d().at_once();
-    assert_eq!(h.d().turn_waited_at(a, &at_once), None);
-    assert_eq!(h.d().turn_waited_at(b, &at_once), None);
-    assert_eq!(h.d().turn_waited_at(c, &at_once), Some((b, wanted)));
+    assert!(matches!(h.decision(b), Decision::Busy { .. }));
+    assert_eq!(h.decision(c), waits_for_the_turn("check", b, wanted));
+}
+
+// A work its own pause holds, to which a person writes a note at the cell that takes the turn, still waits for the turn:
+// a pause does not hold back a round for a note. The walk says whose turn it is and since when the work has wanted it
+// (the time its pause did not break), which the page reads from the walk, and the work is not found broken. Fails where
+// the driver, which read only the stretch the work wanted the turn and was not paused, says of it neither.
+#[test]
+fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() {
+    let mut h = H::with_slots(vec![turning_with(false, "Check main.", true)], 8);
+    let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
+    let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
+    h.outside("main", "Main is at 1.");
+    // The first lets go of the turn at its limit of returns, having run its check, and the second begins its own.
+    let word = h.at_limit(a);
+    assert_eq!(h.round(b).1, "check");
+    // The owner's word brings the first back to the check, which waits for the turn; its own pause holds it then.
+    h.answer(a, word);
+    let wanted = Time(h.clock);
+    assert_eq!(h.decision(a), waits_for_the_turn("check", b, wanted));
+    pauses(&mut h, a);
+    let paused_at = Time(h.clock);
+    assert!(matches!(h.decision(a), Decision::Paused { .. }));
+    h.on(
+        a,
+        Event::Wrote {
+            block: "words".into(),
+            by: decide::Outsider::Person,
+            content: "Look at it again.".to_string(),
+            matters: true,
+            value: None,
+        },
+    );
+    let noted_at = Time(h.clock);
+    // A pause does not hold back a round for a note: the work waits for the turn, which the second holds, since the
+    // time it came back to its check and not since the note.
+    assert_eq!(h.decision(a), waits_for_the_turn("check", b, wanted));
+    assert_eq!(kept_from(&h, a), Some(b));
+    // Its own pause does not break its stretch of wanting, which keeps the time it began and says the pause held it.
+    let driver = h.d();
+    let stored = (driver.turn_spans().into_iter())
+        .find(|(_, work, _)| *work == a)
+        .map(|(_, _, spans)| spans)
+        .expect("the work has stretches");
+    let wanting = |passed_over| work::Stand::Wants {
+        since: wanted,
+        passed_over,
+    };
+    let [.., before, after] = stored.as_slice() else {
+        panic!("the work stood two ways since it came back: {stored:?}");
+    };
+    assert_eq!((before.stand, before.until), (wanting(false), Some(paused_at)));
+    assert_eq!((after.stand, after.until), (wanting(true), None));
+    // And the bar draws what the walk said at each time: the wait for the turn, the pause, then the wait for the turn
+    // again once the note ran the cell, not the pause where the walk said the turn.
+    let now = Time(h.clock + 1000);
+    let kept = driver.work(a).expect("the work is there");
+    let turns: Vec<(WorkNumber, Vec<work::TurnSpan>)> = (driver.turn_spans().into_iter())
+        .map(|(_, work, spans)| (work, spans))
+        .collect();
+    let stretches = driver::time::stretches_to(
+        &kept,
+        driver.everything_spans(),
+        &driver.stop_spans(),
+        &driver.outside_spans(),
+        turns,
+        now,
+        Some(now),
+        &mut driver::time::Decided::default(),
+    );
+    let waited: Vec<(Time, Time, work::Went)> = (stretches.iter())
+        .filter(|s| s.from >= wanted && !matches!(s.went, work::Went::Model | work::Went::Tools))
+        .map(|s| (s.from, s.until, s.went))
+        .collect();
+    assert_eq!(
+        waited,
+        [
+            (wanted, paused_at, work::Went::Turn),
+            (paused_at, noted_at, work::Went::Paused),
+            (noted_at, now, work::Went::Turn),
+        ]
+    );
 }
 
 // A check that fails in passing is tried again after a wait, which the engine makes as a call of the check's run: the
@@ -212,11 +320,10 @@ fn a_check_that_failed_in_passing_keeps_the_turn_while_it_waits_to_be_tried_agai
     let todos = super::outage::fails(&mut h, a, Failure::Passing, None);
     let wait = call_made(&todos);
     assert_eq!(begun(&todos), [], "the other work does not begin its check");
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
+    assert_eq!(kept_from(&h, b), Some(a));
     assert_eq!(begun(&h.answer(a, wait)), [(a, "check".to_string(), 2)]);
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
-    let at_once = h.d().at_once();
-    assert_eq!(h.d().turn_waited_at(b, &at_once), Some((a, wanted)));
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
     finishes(&mut h, a, "verdict");
     assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
 }
@@ -240,10 +347,14 @@ fn a_work_that_let_go_of_the_turn_waits_for_it_once_its_walk_comes_back_to_the_c
     );
     assert_eq!(begun(&h.answer(a, word)), [], "the first waits for the turn");
     let came_back = Time(h.clock);
-    assert_eq!(h.d().held(a), Some(Holder::Turn));
-    let at_once = h.d().at_once();
-    assert_eq!(at_once.turn_of(Some(PROJECT)), Some(b));
-    assert_eq!(h.d().turn_waited_at(a, &at_once), Some((b, came_back)));
+    assert_eq!(
+        h.d().held(a),
+        Some(Holder::Turn(TurnWait {
+            holder: b.0,
+            since: came_back.0
+        }))
+    );
+    assert_eq!(h.d().at_once().turn_of(Some(PROJECT)), Some(b));
     // The other keeps the turn through its merge, and the first checks once the other has merged.
     assert_eq!(finishes(&mut h, b, "verdict"), [(b, "land".to_string(), 1)]);
     let after: Vec<(WorkNumber, String)> = (finishes(&mut h, b, "merged").into_iter())
@@ -259,7 +370,7 @@ fn three_works_take_the_turn_one_after_another_in_the_order_of_their_numbers_whe
     assert_eq!(begun(&todos), [(a, "check".to_string(), 1)]);
     finishes(&mut h, a, "verdict");
     assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
-    assert_eq!(h.d().held(c), Some(Holder::Turn));
+    assert_eq!(kept_from(&h, c), Some(b));
     finishes(&mut h, b, "verdict");
     assert_eq!(finishes(&mut h, b, "merged"), [(c, "check".to_string(), 1)]);
 }
@@ -288,7 +399,7 @@ fn the_pause_of_everything_keeps_the_work_that_holds_the_turn_its_turn() {
     assert_eq!(finishes(&mut h, a, "verdict"), []);
     // Lifted, the holder goes on to its merge and the other work does not begin its check.
     assert_eq!(begun(&h.pause_everything(false)), [(a, "land".to_string(), 1)]);
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
+    assert_eq!(kept_from(&h, b), Some(a));
 }
 
 #[test]
@@ -301,7 +412,7 @@ fn a_paused_work_that_waits_for_the_turn_is_passed_over_and_keeps_its_place() {
     assert_eq!(finishes(&mut h, a, "merged"), [(c, "check".to_string(), 1)]);
     // Let on again, the paused one waits for the work that has the turn, as one that came to want it before.
     assert_eq!(begun(&h.let_on(b)), []);
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
+    assert_eq!(kept_from(&h, b), Some(c));
     finishes(&mut h, c, "verdict");
     assert_eq!(finishes(&mut h, c, "merged"), [(b, "check".to_string(), 1)]);
 }
@@ -315,7 +426,7 @@ fn a_work_paused_before_its_check_ended_lets_the_next_begin_and_waits_behind_tho
     assert_eq!(finishes(&mut h, a, "verdict"), [(b, "check".to_string(), 1)]);
     // Let on, it waits behind the work that began, and the one that wanted the turn before its pause comes before it.
     assert_eq!(begun(&h.let_on(a)), []);
-    assert_eq!(h.d().held(a), Some(Holder::Turn));
+    assert_eq!(kept_from(&h, a), Some(b));
     finishes(&mut h, b, "verdict");
     assert_eq!(finishes(&mut h, b, "merged"), [(c, "check".to_string(), 1)]);
     finishes(&mut h, c, "verdict");
@@ -326,6 +437,7 @@ fn a_work_paused_before_its_check_ended_lets_the_next_begin_and_waits_behind_tho
 fn a_driver_opened_on_the_store_again_gives_the_same_work_the_turn() {
     let (mut h, works, _) = due(3);
     let (a, b, c) = (works[0], works[1], works[2]);
+    let wanted = Time(h.clock);
     let todos = h.restart();
     // Nothing of the works that wait is begun, and the holder's round under way is given again.
     assert!(
@@ -333,14 +445,14 @@ fn a_driver_opened_on_the_store_again_gives_the_same_work_the_turn() {
         "only the holder's round is given: {todos:?}"
     );
     assert_eq!(h.d().held(a), None);
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
-    assert_eq!(h.d().held(c), Some(Holder::Turn));
-    assert_eq!(h.decision(b), waits_for_the_turn("check"));
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(kept_from(&h, c), Some(a));
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
     finishes(&mut h, a, "verdict");
     assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
     // And again between the two that are left.
     h.restart();
-    assert_eq!(h.d().held(c), Some(Holder::Turn));
+    assert_eq!(kept_from(&h, c), Some(b));
     assert_eq!(h.d().held(b), None);
 }
 
@@ -360,7 +472,7 @@ fn a_work_that_waited_for_a_work_that_ended_still_draws_the_wait_once_another_ve
     assert_eq!(finishes(&mut h, a, "text"), [(a, "check".to_string(), 1)]);
     let a_began = Time(h.clock);
     assert_eq!(finishes(&mut h, b, "text"), []);
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
+    assert_eq!(kept_from(&h, b), Some(a));
     let b_waited = Time(h.clock);
     finishes(&mut h, a, "verdict");
     assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
@@ -368,6 +480,7 @@ fn a_work_that_waited_for_a_work_that_ended_still_draws_the_wait_once_another_ve
     let held = work::TurnSpan {
         from: a_began,
         until: Some(a_ended),
+        stand: work::Stand::Holds,
     };
     let kept = h.d().work(a).expect("the work is there").work.kept_time.clone();
     assert_eq!(kept.len(), 1);
@@ -376,9 +489,8 @@ fn a_work_that_waited_for_a_work_that_ended_still_draws_the_wait_once_another_ve
     let waited = |h: &H| -> Vec<(Time, Time)> {
         let driver = h.d();
         let kept = driver.work(b).expect("the work is there");
-        let turns: Vec<work::TurnSpan> = (driver.turn_spans().into_iter())
-            .filter(|(_, work, _)| *work != b)
-            .flat_map(|(_, _, spans)| spans)
+        let turns: Vec<(WorkNumber, Vec<work::TurnSpan>)> = (driver.turn_spans().into_iter())
+            .map(|(_, work, spans)| (work, spans))
             .collect();
         let stretches = driver::time::stretches(
             &kept,

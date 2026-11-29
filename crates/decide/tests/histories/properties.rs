@@ -653,7 +653,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, r
                     }
                     Waited::Call { .. }
                     | Waited::Slot
-                    | Waited::Turn
+                    | Waited::Turn(_)
                     | Waited::Answer { .. }
                     | Waited::Outside { .. } => {}
                 }
@@ -695,7 +695,10 @@ pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, r
     let merge_begins = match d {
         Decision::Run { cell, .. } => flow.place(cell) == Some(merge),
         Decision::GoOn { cell, .. } => {
-            !paused && room.slot && (room.turn || !flow.cells()[merge].turn) && flow.place(cell) == Some(merge)
+            !paused
+                && room.slot
+                && (room.turn.is_none() || !flow.cells()[merge].turn)
+                && flow.place(cell) == Some(merge)
         }
         _ => false,
     };
@@ -717,13 +720,13 @@ fn rest_read(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision) {
             at == a && on.len() == o.len() && on.iter().all(|k| o.contains(k))
         }
         (Rest::Waiting { at }, Decision::Wait { at: a, on }) => {
-            at == a && !on.iter().all(|w| matches!(w, Waited::Slot | Waited::Turn))
+            at == a && !on.iter().all(|w| matches!(w, Waited::Slot | Waited::Turn(_)))
         }
         (Rest::Moving { at }, Decision::Wait { at: a, on }) => {
             at == a
                 && on
                     .iter()
-                    .all(|w| matches!(w, Waited::Slot | Waited::Turn | Waited::Call { on: None, .. }))
+                    .all(|w| matches!(w, Waited::Slot | Waited::Turn(_) | Waited::Call { on: None, .. }))
         }
         (
             Rest::Moving { at },

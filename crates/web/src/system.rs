@@ -1079,7 +1079,7 @@ fn stops_of(
                 &held.everything,
                 &held.stops,
                 &held.outside,
-                held.turns_of_others(&kept),
+                held.turns_of_project(&kept),
                 now,
                 going.then_some(now),
                 decided,

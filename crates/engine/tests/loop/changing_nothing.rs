@@ -69,7 +69,7 @@ fn letting_on_a_work_only_the_pause_of_everything_holds_is_refused_naming_that_p
     let paused = Room {
         paused: true,
         slot: true,
-        turn: true,
+        turn: None,
     };
     let before = w.work.clone();
     let now = w.tick();

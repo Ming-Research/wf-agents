@@ -666,7 +666,9 @@ impl History {
         // most, whatever stopped or failed before, the turn being worked out from the records alone. A work holds it
         // where the last stretch it held it is open.
         let holding: BTreeSet<u64> = (d.turn_spans().into_iter())
-            .filter(|(_, _, spans)| spans.last().is_some_and(|span| span.until.is_none()))
+            .filter(|(_, _, spans)| {
+                (spans.last()).is_some_and(|span| span.until.is_none() && span.stand == work::Stand::Holds)
+            })
             .map(|(_, work, _)| work.0)
             .collect();
         let holders: Vec<u64> = (d.works())
@@ -687,14 +689,82 @@ impl History {
                 Some(decide::Holder::Everything) => self.seen.held_by_everything += 1,
                 _ => {}
             }
-            // A work that waits for the turn is told whose it is and since when it has wanted it, as the page shows it.
-            let waits = matches!(self.h.decision(number), Decision::Wait { on, .. } if on == [Waited::Turn]);
-            if waits || d.held(number) == Some(decide::Holder::Turn) {
-                assert!(
-                    d.turn_waited_at(number, &d.at_once()).is_some(),
-                    "W{} waits for the turn of its project, and the driver says neither whose it is nor since when",
+            // A work that waits for the turn is told whose it is and since when it has wanted it, as the page shows it,
+            // by the decision of the walk or by what holds its next round back: the work that has the turn as the
+            // driver works it out, and the time its stretch of wanting began, a pause of its own not breaking it.
+            let waits = matches!(self.h.decision(number), Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]));
+            let told = match (self.h.decision(number), d.held(number)) {
+                (Decision::Wait { on, .. }, _) => match on.as_slice() {
+                    [Waited::Turn(turn)] => Some(*turn),
+                    _ => None,
+                },
+                (_, Some(decide::Holder::Turn(turn))) => Some(turn),
+                _ => None,
+            };
+            if let Some(turn) = told {
+                assert_eq!(
+                    d.at_once().turn_of(kept.item.project.as_deref()),
+                    Some(WorkNumber(turn.holder)),
+                    "W{} is told a turn that is not the one the driver gives its project",
                     number.0
                 );
+                let since = (d.turn_spans().into_iter())
+                    .find(|(_, work, _)| *work == number)
+                    .and_then(|(_, _, spans)| spans.last().copied())
+                    .map(|span| match span.stand {
+                        work::Stand::Wants { since, .. } => since.0,
+                        work::Stand::Holds => span.from.0,
+                    });
+                assert_eq!(
+                    Some(turn.since),
+                    since,
+                    "W{} is told it has wanted the turn since a time its stretches do not say",
+                    number.0
+                );
+            }
+            // The bar of the work, drawn at the latest time, says the work waits for the turn where the walk or what
+            // holds its next round back says it: sampled, for drawing a bar decides the walk at each place of the work.
+            if self.reads.chance(15) {
+                let turn_waited = told.is_some();
+                let at_once = d.at_once();
+                let shared_holds = at_once.everything.is_some()
+                    || at_once.stopping.is_some()
+                    || at_once.agents.is_some()
+                    || at_once.host.is_some();
+                let now = Time(self.h.clock + 1000);
+                let drawn = driver::time::stretches_to(
+                    &kept,
+                    d.everything_spans(),
+                    &d.stop_spans(),
+                    &d.outside_spans(),
+                    (d.turn_spans().into_iter())
+                        .filter(|(project, _, _)| project.as_deref() == kept.item.project.as_deref())
+                        .map(|(_, work, spans)| (work, spans))
+                        .collect(),
+                    now,
+                    Some(now),
+                    &mut driver::time::Decided::default(),
+                );
+                let at = Time(now.0 - 1);
+                let went = (drawn.iter())
+                    .find(|s| s.from <= at && at < s.until && !matches!(s.went, work::Went::Model | work::Went::Tools))
+                    .map(|s| s.went);
+                let held_back = (driver::time::held_waits(kept.work, now).iter())
+                    .any(|(from, until, _)| *from <= at && at < *until);
+                // A work no round of which began has no bar to draw.
+                let has_bar = drawn
+                    .iter()
+                    .any(|s| matches!(s.went, work::Went::Model | work::Went::Tools));
+                if has_bar && !shared_holds && !held_back {
+                    assert_eq!(
+                        went == Some(work::Went::Turn),
+                        turn_waited,
+                        "W{}: the bar says {went:?} and the walk {:?}, held back {:?}",
+                        number.0,
+                        self.h.decision(number),
+                        d.held(number)
+                    );
+                }
             }
             if waits {
                 self.seen.waited_for_the_turn += 1;
@@ -1090,7 +1160,7 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
                 Decision::Wait { on, .. } => {
                     assert!(!on.is_empty(), "work {} waits for nothing", number.0);
                     assert!(
-                        !on.contains(&Waited::Turn),
+                        !on.iter().any(|waited| matches!(waited, Waited::Turn(_))),
                         "work {} waits at rest for a turn no work holds or has: {on:?}",
                         number.0
                     );

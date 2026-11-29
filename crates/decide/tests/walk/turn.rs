@@ -5,15 +5,18 @@
 //! round began, is the driver's to work out over the work's moments.
 
 use decide::run::Hold;
-use decide::{Room, Test, TestKind, comes_to_turn, decide_in, hold_in, keeps_turn};
+use decide::{Room, Test, TestKind, TurnWait, comes_to_turn, decide_in, hold_in, keeps_turn};
 
 use super::*;
+
+/// What keeps the work from the turn: work 2 has it, and this work has wanted it since 700.
+const THEIRS: TurnWait = TurnWait { holder: 2, since: 700 };
 
 /// Another work of the project holds the turn, a slot free, nothing paused.
 const NOT_OURS: Room = Room {
     paused: false,
     slot: true,
-    turn: false,
+    turn: Some(THEIRS),
 };
 
 /// A plan that a request runs, a check of it that takes the turn and runs again where main moved, and the merge that
@@ -53,7 +56,7 @@ fn where_it_is_not_the_works_turn_a_cell_that_takes_it_waits_and_one_that_takes_
         decide_in(&w.flow, &w.records, NOT_OURS),
         Decision::Wait {
             at: "check".into(),
-            on: vec![Waited::Turn],
+            on: vec![Waited::Turn(THEIRS)],
         }
     );
     assert!(matches!(
@@ -69,13 +72,13 @@ fn the_pause_comes_before_the_turn_and_the_turn_before_the_slot() {
     let neither = Room {
         paused: false,
         slot: false,
-        turn: false,
+        turn: Some(THEIRS),
     };
     assert_eq!(
         decide_in(&w.flow, &w.records, neither),
         Decision::Wait {
             at: "check".into(),
-            on: vec![Waited::Turn],
+            on: vec![Waited::Turn(THEIRS)],
         }
     );
     let paused_too = Room {

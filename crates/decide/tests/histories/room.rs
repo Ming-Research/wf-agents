@@ -9,9 +9,12 @@
 //! of such a cell, and nothing else.
 
 use decide::run::Hold;
-use decide::{Decision, Flow, Pause, Pauser, Records, Room, Seq, Waited, decide_in, hold_in};
+use decide::{Decision, Flow, Pause, Pauser, Records, Room, Seq, TurnWait, Waited, decide_in, hold_in};
 
 use crate::properties::{Verdict, last_place};
+
+/// What keeps the work from the turn in the rooms where it is not the work's.
+const THEIRS: TurnWait = TurnWait { holder: 2, since: 700 };
 
 pub const AS_ITS_OWN: &str = "the pause of everything holds back what the work's own pause does";
 pub const SLOT_HOLDS: &str = "with no slot free, a cell that takes one begins no round, and nothing else is held";
@@ -58,7 +61,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
             Room {
                 paused: true,
                 slot,
-                turn: true,
+                turn: None,
             },
         );
         let itself = decide_in(
@@ -67,7 +70,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
             Room {
                 paused: false,
                 slot,
-                turn: true,
+                turn: None,
             },
         );
         if under != itself {
@@ -89,7 +92,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
                 Room {
                     paused: true,
                     slot,
-                    turn: true,
+                    turn: None,
                 },
             );
             let itself = hold_in(
@@ -99,7 +102,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
                 Room {
                     paused: false,
                     slot,
-                    turn: true,
+                    turn: None,
                 },
             );
             if under != itself {
@@ -117,7 +120,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
             Room {
                 paused,
                 slot: true,
-                turn: true,
+                turn: None,
             },
         );
         let full = decide_in(
@@ -126,7 +129,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
             Room {
                 paused,
                 slot: false,
-                turn: true,
+                turn: None,
             },
         );
         let expected = match &free {
@@ -153,7 +156,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
                 Room {
                     paused,
                     slot: true,
-                    turn: true,
+                    turn: None,
                 },
             );
             let full = hold_in(
@@ -163,7 +166,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
                 Room {
                     paused,
                     slot: false,
-                    turn: true,
+                    turn: None,
                 },
             );
             let takes = flow.place(&s.cell).is_none_or(|i| flow.cells()[i].slot);
@@ -189,12 +192,12 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
         let mine = Room {
             paused,
             slot: true,
-            turn: true,
+            turn: None,
         };
         let theirs = Room {
             paused,
             slot: true,
-            turn: false,
+            turn: Some(THEIRS),
         };
         let free = decide_in(flow, records, mine);
         let not_mine = decide_in(flow, records, theirs);
@@ -203,7 +206,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
                 v.count(TURN_WAITED);
                 Decision::Wait {
                     at: cell.clone(),
-                    on: vec![Waited::Turn],
+                    on: vec![Waited::Turn(THEIRS)],
                 }
             }
             other => other.clone(),
@@ -242,7 +245,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
 /// takes the turn begins no run, in a room where it is not the work's.
 pub fn begins(v: &mut Verdict, flow: &Flow, decision: &Decision, room: Room) {
     if let Decision::Run { cell, .. } = decision
-        && !room.turn
+        && room.turn.is_some()
         && flow.place(cell).is_some_and(|i| flow.cells()[i].turn)
     {
         v.fail(

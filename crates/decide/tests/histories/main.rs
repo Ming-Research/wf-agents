@@ -79,7 +79,7 @@ use std::sync::{Mutex, PoisonError};
 use decide::run::{self, Failure, Log, Requires, Return, ReturnRules, Step, Unmet};
 use decide::{
     BlockId, CallId, Called, Cell, CellId, Condition, Decision, End, Finished, PutIn, Questioned, Returned, Room,
-    Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write,
+    Round, RunId, Seq, Started, Test, TestKind, TestName, TurnWait, Waited, Who, Write,
 };
 use properties::{Moment, Seen, Verdict};
 use reading::{Reading, Writer};
@@ -700,7 +700,7 @@ impl History {
                 }
                 people
             }
-            Decision::Wait { on, .. } if on == &[Waited::Turn] => {
+            Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]) => {
                 if people {
                     self.toggle_turn();
                 }
@@ -1059,13 +1059,13 @@ impl History {
     /// People lift what holds the work back: the work's own pause, or, where the owner's pause of everything holds,
     /// no slot is free or it is not the work's turn, in half the acts drawn apart from the rest, that instead.
     fn lift(&mut self) {
-        let other = (self.room.paused || !self.room.slot || !self.room.turn)
+        let other = (self.room.paused || !self.room.slot || self.room.turn.is_some())
             && self.rooms.as_mut().is_some_and(|r| r.chance(50));
         if !other {
             self.toggle_pause();
         } else if !self.room.slot {
             self.toggle_slot();
-        } else if !self.room.turn {
+        } else if self.room.turn.is_some() {
             self.toggle_turn();
         } else {
             self.toggle_everything();
@@ -1094,8 +1094,11 @@ impl History {
     }
 
     fn toggle_turn(&mut self) {
-        self.room.turn = !self.room.turn;
-        let what = if self.room.turn {
+        self.room.turn = match self.room.turn {
+            Some(_) => None,
+            None => Some(TurnWait { holder: 2, since: 700 }),
+        };
+        let what = if self.room.turn.is_none() {
             "comes to the work"
         } else {
             "goes to another work of the project"

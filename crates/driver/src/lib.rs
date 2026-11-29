@@ -1091,7 +1091,7 @@ impl Driver {
         let taking = Room {
             paused: true,
             slot: false,
-            turn: true,
+            turn: None,
         };
         let gate = self.holding();
         for event in first {
@@ -1557,7 +1557,7 @@ impl Driver {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
-            let turns = self.turns_of_others(number);
+            let turns = self.turns_of_project(number);
             let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
@@ -2797,39 +2797,24 @@ impl Driver {
         outage::outside_spans(self.rounds())
     }
 
-    /// Each stretch another work of the work's project held the turn to check and merge, which what the work waited for
-    /// is read by: each as the work kept it as it ended, or as it is worked out.
-    fn turns_of_others(&self, work: WorkNumber) -> Vec<TurnSpan> {
+    /// Each stretch each work of the work's project, its own among them, held or wanted the turn to check and merge,
+    /// which what the work waited for is read by: each as the work kept it as it ended, or as it is worked out.
+    fn turns_of_project(&self, work: WorkNumber) -> Vec<(WorkNumber, Vec<TurnSpan>)> {
         let Some(project) = self.works.get(&work).map(|held| held.item.project.as_deref()) else {
             return Vec::new();
         };
         (self.works.values())
-            .filter(|held| held.head.number != work && held.item.project.as_deref() == project)
-            .flat_map(Held::turn_spans)
+            .filter(|held| held.item.project.as_deref() == project)
+            .map(|held| (held.head.number, held.turn_spans()))
             .collect()
     }
 
-    /// The stretches each work held the turn of its project, with the project's name, for a reader of many works, which
-    /// reads the others' stretches of each ([`Driver::turns_of_others`]) from them.
+    /// The stretches each work held or wanted the turn of its project, with the project's name, for a reader of many
+    /// works, which reads the stretches of the works of each work's project ([`Driver::turns_of_project`]) from them.
     pub fn turn_spans(&self) -> Vec<(Option<String>, WorkNumber, Vec<TurnSpan>)> {
         (self.works.values())
             .map(|held| (held.item.project.clone(), held.head.number, held.turn_spans()))
             .collect()
-    }
-
-    /// Whose turn it is to check and merge, where the work waits for it, and since when the work has stood at the cells
-    /// that take it without the turn: since it wanted it, or, of a work that holds it where another that holds it too
-    /// began first, as records kept before one work alone could hold it can say, since its hold began. None where it
-    /// waits for no turn, or it is the work's own.
-    pub fn turn_waited_at(&self, work: WorkNumber, at_once: &AtOnce) -> Option<(WorkNumber, Time)> {
-        let held = self.works.get(&work)?;
-        let whose = at_once
-            .turn_of(held.item.project.as_deref())
-            .filter(|whose| *whose != work)?;
-        let holding = (held.turned.spans.last())
-            .filter(|span| held.turned.holds && span.until.is_none())
-            .map(|span| span.from);
-        Some((whose, held.turned.wants.or(holding)?))
     }
 
     /// The items a pause waits for, as the pause keeps them, in the order of their numbers, each once: where it is made
@@ -2929,18 +2914,16 @@ impl Driver {
 
     /// The room the engine leaves a work: the pause of everything, as it stands; and, where `slot` says a slot
     /// may be given at all, whether fewer are taken by the other works than there are.
-    /// And whether it is the work's turn to check and merge, which no work given is not asking for.
+    /// And what keeps the work from the turn to check and merge, which no work given is not asking for.
     fn room(&self, work: Option<WorkNumber>, slot: bool) -> Room {
-        let project = work
-            .and_then(|work| self.works.get(&work))
-            .map(|held| held.item.project.as_deref());
+        let held = work.and_then(|work| self.works.get(&work));
         Room {
             paused: self.paused.is_some(),
             slot: slot && self.taken(work) < self.slots,
-            turn: match (work, project) {
-                (Some(work), Some(project)) => self.turn_in(project).is_none_or(|turn| turn == work),
-                _ => true,
-            },
+            turn: held.and_then(|held| {
+                let whose = self.turn_in(held.item.project.as_deref());
+                turn::standing_of(whose, held.head.number, held.turned.now())
+            }),
         }
     }
 
@@ -2950,7 +2933,7 @@ impl Driver {
         turn::whose(
             (self.works.values())
                 .filter(|held| held.item.project.as_deref() == project)
-                .map(|held| (held.head.number, &held.turned)),
+                .map(|held| (held.head.number, held.turned.now())),
         )
     }
 
@@ -2966,11 +2949,14 @@ impl Driver {
     /// The room the engine leaves a work ([`Driver::room`], a slot given where one is free), as what holds every work
     /// at once says.
     pub fn room_at(&self, work: WorkNumber, at_once: &AtOnce) -> Room {
-        let project = self.works.get(&work).and_then(|held| held.item.project.as_deref());
+        let held = self.works.get(&work);
         Room {
             paused: at_once.everything.is_some(),
             slot: taken_among(&at_once.taking, Some(work)) < self.slots,
-            turn: at_once.turn_of(project).is_none_or(|turn| turn == work),
+            turn: held.and_then(|held| {
+                let whose = at_once.turn_of(held.item.project.as_deref());
+                turn::standing_of(whose, work, held.turned.now())
+            }),
         }
     }
 

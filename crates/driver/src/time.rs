@@ -20,12 +20,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::records::Obstacle;
 use decide::run::Failure;
-use decide::{CallId, Decision, Holder, Pauser, Records, Room, RunId, Seq, Waited};
-use work::{Ask, Back, Call, Stretch, Time, TurnSpan, Went, Work};
+use decide::{CallId, Decision, Holder, Pauser, Records, Room, RunId, Seq, TurnWait, Waited};
+use store::WorkNumber;
+use work::{Ask, Back, Call, Stand, Stretch, Time, TurnSpan, Went, Work};
 
 use crate::attention::on_items;
 use crate::outage::{OutsideSpan, Service};
-use crate::{Kept, Span, StopSpan, owner};
+use crate::{Kept, Span, StopSpan, owner, turn};
 
 /// Each stretch of the work's time that ran, from its begin to its end, one under way to `now`: each round, a model's
 /// where `model` says its run is an agent's, else the tools'; and each call of a tool, the tools', from when it was made
@@ -255,7 +256,7 @@ pub fn stretches(
     spans: &[Span],
     stops: &[StopSpan],
     outside: &[OutsideSpan],
-    turns: Vec<TurnSpan>,
+    turns: Vec<(WorkNumber, Vec<TurnSpan>)>,
     now: Time,
 ) -> Vec<Stretch> {
     stretches_to(kept, spans, stops, outside, turns, now, None, &mut Decided::default())
@@ -271,7 +272,7 @@ pub fn stretches_to(
     spans: &[Span],
     stops: &[StopSpan],
     outside: &[OutsideSpan],
-    turns: Vec<TurnSpan>,
+    turns: Vec<(WorkNumber, Vec<TurnSpan>)>,
     now: Time,
     to: Option<Time>,
     decided: &mut Decided,
@@ -302,6 +303,7 @@ pub fn stretches_to(
         waits
             .turns
             .iter()
+            .flat_map(|(_, spans)| spans)
             .flat_map(|span| [Some(span.from), span.until])
             .flatten(),
     );
@@ -334,7 +336,7 @@ pub fn stretches_to(
 /// as they stood then, with the pause of everything as `spans` say it held, the stop of the engine as `stops` say it
 /// stood, the rounds of each service held by a cause every work shares, in each stretch of `outside` with what it said,
 /// what the engine held back for the host, as the records of the hold say ([`held_waits`]), and the turn of the work's
-/// project as `turns` say another work of the project held it ([`waited`]). The span runs from the first of what ran
+/// project as `turns` say the works of the project stood as to it ([`waited`]). The span runs from the first of what ran
 /// or the first time the work was let on, whichever was earlier, to the last of what ran. The times of one wait share the
 /// place of the first entry after them, who set the pause of everything then, whether a stop stood, which cause held the
 /// rounds of each service and whether another work held the turn, and each such wait is decided once: the bar of
@@ -348,8 +350,8 @@ pub struct Waits<'a> {
     outside: &'a [OutsideSpan],
     /// Each time the engine held a call or an act's round back for the host, which nothing of the work ran in.
     pub held: Vec<(Time, Time, Went)>,
-    /// Each stretch another work of the work's project held the turn to check and merge, as the work's own is none.
-    turns: Vec<TurnSpan>,
+    /// Each stretch each work of the work's project, its own among them, held or wanted the turn to check and merge.
+    turns: Vec<(WorkNumber, Vec<TurnSpan>)>,
     /// What ran ([`ran`]), as of the time given.
     pub ran: Vec<Stretch>,
     /// What ran, as stretches that do not overlap or touch, in order.
@@ -365,7 +367,7 @@ pub struct Waits<'a> {
 
 /// What a wait is decided by: the place of the first entry after the time, who set the pause of everything then (whether
 /// the engine), whether a stop stood, what held the rounds of the agents' service and of the acts' host, and whether
-/// another work of the project held the turn.
+/// what kept the work from the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Then {
     place: Option<Seq>,
@@ -373,7 +375,7 @@ struct Then {
     stopping: bool,
     agents: Option<Went>,
     host: Option<Went>,
-    held: bool,
+    turn: Option<TurnWait>,
 }
 
 /// What held the rounds of each service at a time, where a cause every work shares did.
@@ -420,7 +422,7 @@ impl<'a> Waits<'a> {
         spans: &'a [Span],
         stops: &'a [StopSpan],
         outside: &'a [OutsideSpan],
-        turns: Vec<TurnSpan>,
+        turns: Vec<(WorkNumber, Vec<TurnSpan>)>,
         now: Time,
     ) -> Waits<'a> {
         let (flow, work) = (kept.flow, kept.work);
@@ -491,7 +493,11 @@ impl<'a> Waits<'a> {
         };
         let (agents, host) = (cause_of(Service::Agents), cause_of(Service::Host));
         let stopping = (self.stops.iter()).any(|stop| stop.from <= at && stop.until.is_none_or(|until| at < until));
-        let held = (self.turns.iter()).any(|span| span.from <= at && span.until.is_none_or(|until| at < until));
+        let turn = turn::standing_at(
+            self.turns.iter().map(|(number, spans)| (*number, spans.as_slice())),
+            at,
+            self.kept.head.number,
+        );
         let outside = Outside {
             agents: agents.map(|(failure, _)| went_of_failure(failure)),
             host: host.map(|(failure, _)| went_of_failure(failure)),
@@ -502,7 +508,7 @@ impl<'a> Waits<'a> {
             stopping,
             agents: outside.agents,
             host: outside.host,
-            held,
+            turn,
         };
         let kept = self.kept;
         Some(*self.decided.entry(key).or_insert_with(|| {
@@ -514,11 +520,8 @@ impl<'a> Waits<'a> {
                 everything,
                 cannot_run: could_not_run,
             };
-            // Another work holding the turn is the room the work was left, the walk deciding it as the driver did.
-            let room = Room {
-                turn: !held,
-                ..Room::FREE
-            };
+            // What kept the work from the turn is the room the work was left, the walk deciding it as the driver did.
+            let room = Room { turn, ..Room::FREE };
             match place {
                 Some(place) => waited(&kept, &work.records.before(place), then, stopping, outside, room),
                 None => waited(&kept, &work.records, then, stopping, outside, room),
@@ -546,7 +549,7 @@ fn waited(
     let decision = decide::decide_in(&kept.flow.flow, records, room);
     let paused = decide::paused(records);
     let begins = matches!(&decision, Decision::Run { .. } | Decision::GoOn { .. })
-        || matches!(&decision, Decision::Wait { on, .. } if on == &[Waited::Turn]);
+        || matches!(&decision, Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]));
     // The pause of everything holds a work that would begin a round, where its own pause does not.
     let held = (then.everything.is_some() && begins && !paused).then_some(Holder::Everything);
     if !owner::waits(kept, records, &decision, held, then).is_empty() {
@@ -562,9 +565,11 @@ fn waited(
         Decision::Stalled { .. } | Decision::Run { .. } | Decision::GoOn { .. } if paused => Went::Paused,
         _ if held.is_some() => Went::Paused,
         Decision::Run { .. } | Decision::GoOn { .. } if stopping => Went::Stopping,
-        Decision::Wait { on, .. } if stopping && (on == [Waited::Slot] || on == [Waited::Turn]) => Went::Stopping,
-        Decision::Wait { on, .. } if on == [Waited::Turn] => Went::Turn,
-        Decision::GoOn { cell, .. } if !room.turn && takes_turn(kept, &cell) => Went::Turn,
+        Decision::Wait { on, .. } if stopping && matches!(on.as_slice(), [Waited::Slot] | [Waited::Turn(_)]) => {
+            Went::Stopping
+        }
+        Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]) => Went::Turn,
+        Decision::GoOn { cell, .. } if kept_from_turn(kept, records, &cell, room) => Went::Turn,
         Decision::Run { .. } | Decision::GoOn { .. } if outside_of.is_some() => outside_of.unwrap_or(Went::Other),
         Decision::Wait { on, .. } if on.iter().any(on_items) => Went::Items,
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if takes_slot(kept, &cell) => Went::Slot,
@@ -587,6 +592,22 @@ fn takes_slot(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
 fn takes_turn(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
     let flow = &kept.flow.flow;
     flow.place(cell).is_some_and(|i| flow.cells()[i].turn)
+}
+
+/// Whether the turn keeps a run at rest, which the walk goes on at the cell, from beginning its next round, as the
+/// engine says it of the same records in the same room ([`engine::held`]): the room keeps the work from the turn, the
+/// cell takes it, and what the run does next is a round, for a run that sends back what it returned or ends begins
+/// none and waits for nothing. A work is read as the engine reads it, the records as they stood then with what else it
+/// holds, which only a run at a cell that takes the turn in a room that keeps the work from it needs.
+fn kept_from_turn(kept: &Kept<'_>, records: &Records, cell: &decide::CellId, room: Room) -> bool {
+    if room.turn.is_none() || !takes_turn(kept, cell) {
+        return false;
+    }
+    let then = Work {
+        records: records.clone(),
+        ..kept.work.clone()
+    };
+    matches!(engine::held(kept.flow, &then, room), Some(Holder::Turn(_)))
 }
 
 #[cfg(test)]
@@ -678,6 +699,20 @@ mod tests {
             work,
         };
         read(&kept)
+    }
+
+    /// The stretches of the works of a project as the bar of the work reads them: another work's, as given, and the
+    /// work's own, which wants the turn from the time it was let on, 3000, until its round began, 6000.
+    fn project_turns(other: Vec<TurnSpan>) -> Vec<(WorkNumber, Vec<TurnSpan>)> {
+        let wants = TurnSpan {
+            from: Time(3000),
+            until: Some(Time(6000)),
+            stand: Stand::Wants {
+                since: Time(3000),
+                passed_over: false,
+            },
+        };
+        vec![(WorkNumber(2), other), (WorkNumber(1), vec![wants])]
     }
 
     /// What a work on these records waited for, with what held every work at once then.
@@ -1074,11 +1109,15 @@ mod tests {
     fn a_work_that_would_begin_a_round_of_a_cell_that_takes_the_turn_waits_for_it_while_another_work_holds_it() {
         let flow = flow_with("takes_turn = true\n");
         let work = held_back(&flow);
-        let at =
-            |turns: Vec<TurnSpan>| with_kept(&flow, &work, |kept| stretches(kept, &[], &[], &[], turns, Time(9000)));
+        let at = |others: Vec<TurnSpan>| {
+            with_kept(&flow, &work, |kept| {
+                stretches(kept, &[], &[], &[], project_turns(others), Time(9000))
+            })
+        };
         let held = |from: u64, until: Option<u64>| TurnSpan {
             from: Time(from),
             until: until.map(Time),
+            stand: Stand::Holds,
         };
         let rest = [
             stretch(0, 1000, Went::Model),
@@ -1108,10 +1147,11 @@ mod tests {
     fn a_cell_that_takes_no_turn_is_not_held_back_by_another_work_holding_it() {
         let flow = flow();
         let work = held_back(&flow);
-        let turns = vec![TurnSpan {
+        let turns = project_turns(vec![TurnSpan {
             from: Time(2000),
             until: Some(Time(6000)),
-        }];
+            stand: Stand::Holds,
+        }]);
         let got = with_kept(&flow, &work, |kept| stretches(kept, &[], &[], &[], turns, Time(9000)));
         assert!(!got.iter().any(|s| s.went == Went::Turn), "{got:?}");
     }
@@ -1120,10 +1160,11 @@ mod tests {
     fn a_stop_of_the_engine_is_said_before_the_turn() {
         let flow = flow_with("takes_turn = true\n");
         let work = held_back(&flow);
-        let turns = vec![TurnSpan {
+        let turns = project_turns(vec![TurnSpan {
             from: Time(2000),
             until: Some(Time(6000)),
-        }];
+            stand: Stand::Holds,
+        }]);
         let stops = [StopSpan {
             from: Time(3500),
             until: Some(Time(4500)),
@@ -1312,10 +1353,11 @@ mod tests {
         );
         let takes_turn = flow_with("takes_turn = true\n");
         let work = held_back(&takes_turn);
-        let turns = vec![TurnSpan {
+        let turns = project_turns(vec![TurnSpan {
             from: Time(2000),
             until: Some(Time(6000)),
-        }];
+            stand: Stand::Holds,
+        }]);
         let turned = with_kept(&takes_turn, &work, |kept| {
             stretches(kept, &[], &[], &limit, turns, Time(9000))
         });
