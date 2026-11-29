@@ -592,6 +592,38 @@ async fn the_files_in_conflict_are_listed_as_they_are_written() {
     assert_eq!(conflict.files, "笔记.txt");
 }
 
+// A commit that merges into main with no conflict gives the tree the merge makes, written into the repository without a
+// commit or a change of any branch; one that conflicts gives the conflict, and no tree.
+#[tokio::test]
+async fn a_merge_that_is_clean_gives_the_tree_it_makes_and_changes_nothing() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    run(dir, &["checkout", "-q", "-b", "side"]);
+    let side = commit(dir, "farewell.txt", "Bye.\n");
+    run(dir, &["checkout", "-q", "main"]);
+    let main = commit(dir, "weather.txt", "Sunny.\n");
+    let Merged::Clean(tree) = merge_of(&repo.project, &main, &side).await.unwrap() else {
+        panic!("the two commits merge");
+    };
+    let files = run(dir, &["ls-tree", "-r", "--name-only", &tree]);
+    assert_eq!(
+        files.lines().collect::<Vec<_>>(),
+        ["farewell.txt", "greeting.txt", "weather.txt"]
+    );
+    assert_eq!(run(dir, &["rev-parse", "main"]), main);
+    assert_eq!(run(dir, &["rev-parse", "side"]), side);
+    assert_eq!(run(dir, &["status", "--porcelain"]), "");
+    assert_eq!(conflicts(&repo.project, &main, &side).await, Ok(None));
+    let theirs = commit(dir, "greeting.txt", "Good day.\n");
+    run(dir, &["checkout", "-q", "side"]);
+    let ours = commit(dir, "greeting.txt", "Hello, you.\n");
+    let merged = merge_of(&repo.project, &theirs, &ours).await.unwrap();
+    assert!(
+        matches!(&merged, Merged::Conflict(Conflict { files, .. }) if files == "greeting.txt"),
+        "{merged:?}"
+    );
+}
+
 // A call of `run_tests` on the local host runs on a checkout of its own beside the work's worktree: a call asked again
 // finds its own place, and the work's end takes away every one a stopped engine left, with the checkout of the check.
 #[tokio::test]

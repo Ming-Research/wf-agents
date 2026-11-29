@@ -3079,7 +3079,7 @@ mod tests {
                 "tree",
                 "words",
             ]),
-            acts: names(&["start", "check", "merge", "deliver"]),
+            acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
             tools: names(&["query", "run_tests"]),
             ..Default::default()
         };

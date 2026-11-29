@@ -1,0 +1,10 @@
+# Why this cell exists: so that a branch that does not merge into main, or whose change to the design tree is not as the
+# tree's rules ask, is found as the branch or main moves, and the implementation mends it at once, instead of hours
+# later at the check before the merge, after the reviews and the wait for the project's turn.
+title = "Look at whether the work merges"
+kind = "engine"
+act = "mergeable"
+# As the implementation's: nothing is changed before the plan has passed its reviews, so there is nothing to look at.
+requires = { plan_ok = "yes", tree_ok = "yes" }
+watches = ["head", "main"]
+outputs = ["mergeable_found"]

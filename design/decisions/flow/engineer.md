@@ -3,7 +3,7 @@
 What the engineer's flow is from its start to the merge: its cells and their order, and what is true of all of them.
 
 ### decision the-cells-are-laid-out-from-what-each-solves
-The flow's order is S1, R0, R1, R2, D1, D2, P1, P2, I1, T1, T2, T3, T4, M1, M2, and each agent cell's file opens with the problem it is there to solve.
+The flow's order is S1, R0, R1, R2, D1, D2, P1, P2, I1, I2, T1, T2, T3, T4, M1, M2, and each cell's file opens with the problem it is there to solve.
 - replaced: The old engineer's flow, of about twenty-five cells, was on main; the owner changed it, because in the new design the cells were to be laid out from the problem each one solves, since copying the old cells would bring their problems back.
 - rejected: an agent proposed mapping the old cells onto thirteen new ones; the owner rejected it, because what he wants is the problems solved, by a layout that follows the new design, not the old cells copied.
 
@@ -36,8 +36,9 @@ The design tree is a datum that the cells reading it are given as the files chan
 - replaced: A changed design tree running R0 again was on main; the owner changed it, because R0 needs only one of main and the tree, and the tree given as context reaches the next cell that enters the session.
 - rejected: an agent proposed that the design tree review watch the tree, so that the works under way are reviewed again when the tree changes on main; the owner rejected it, because that is rare, and it is main moving on, which runs the check before the merge.
 
-### decision main-is-watched-by-the-check-alone
-Main runs only the check before the merge; R0, D1 and I1 take main in as their runs start and are told what came in, but they do not watch it.
+### decision main-is-watched-by-the-look-and-the-check
+Main runs only I2, the look at whether the work merges, and the check before the merge; R0, D1 and I1 take main in as their runs start and are told what came in, but they do not watch it.
+- replaced: Main running only the check before the merge was on main; the owner changed it, because a conflict with main was found only at the check, after the reviews and the wait for the project's turn, and the work went back to the implementation then.
 - rejected: the owner proposed that main, like the tree, run no cell and reach every cell only as context; the owner rejected it, because before the merge the check must run again on the new main, which is a real run, not information to fill in.
 
 ### decision the-work-ends-at-the-merge

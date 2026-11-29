@@ -702,10 +702,18 @@ pub(crate) struct Conflict {
     pub(crate) kinds: String,
 }
 
-/// The conflict between the commit and main's head at `main`, worked out with main's attributes ([`attributes_of`])
-/// without changing anything; none where the commit merges into main cleanly. A name with characters outside ASCII is
-/// listed as written, not as git's escape of its bytes.
-pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Result<Option<Conflict>, String> {
+/// What merging a commit into main's head comes to, worked out without changing anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Merged {
+    /// It merges with no conflict: the id of the tree the merge makes, written into the repository's objects.
+    Clean(String),
+    Conflict(Conflict),
+}
+
+/// How the commit merges into main's head at `main`, worked out with main's attributes ([`attributes_of`]) without
+/// changing anything: the tree of a clean merge, or the conflict. A name with characters outside ASCII is listed as
+/// written, not as git's escape of its bytes.
+pub(crate) async fn merge_of(project: &Project, main: &str, commit: &str) -> Result<Merged, String> {
     let attributes = attributes_of(main);
     let args = [
         attributes.as_str(),
@@ -717,19 +725,31 @@ pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Re
     ];
     let merged = said_with(&project.repo, &verbatim(), &args).await?;
     match merged.code {
-        Some(0) => Ok(None),
+        Some(0) => match merged.out.lines().next() {
+            Some(tree) => Ok(Merged::Clean(tree.to_string())),
+            None => Err("git merge-tree said no tree for a merge with no conflict".to_string()),
+        },
         // The tree it wrote, the files in conflict, then a blank line before what it says of each.
         Some(1) => {
             let mut lines = merged.out.lines().skip(1);
             let files: Vec<&str> = lines.by_ref().take_while(|line| !line.is_empty()).collect();
             let kinds: Vec<&str> = lines.filter(|line| line.starts_with("CONFLICT")).collect();
-            Ok(Some(Conflict {
+            Ok(Merged::Conflict(Conflict {
                 files: files.join("\n"),
                 kinds: kinds.join("\n"),
             }))
         }
         _ => Err(format!("git merge-tree failed: {}", merged.err)),
     }
+}
+
+/// The conflict between the commit and main's head at `main` ([`merge_of`]); none where the commit merges into main
+/// cleanly.
+pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Result<Option<Conflict>, String> {
+    Ok(match merge_of(project, main, commit).await? {
+        Merged::Clean(_) => None,
+        Merged::Conflict(conflict) => Some(conflict),
+    })
 }
 
 /// The messages of the commits the head holds that `base` does not, oldest first, those that merge excluded: what a

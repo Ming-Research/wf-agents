@@ -39,6 +39,7 @@ watches = [
   "design_review",
   "testing",
   "check",
+  "mergeable_found",
   "i1_questions",
   "i1_words",
 ]
@@ -67,6 +68,7 @@ test_review = """Answer each point in `test_review` there: fixed, with its commi
 design_review = """Answer each point in `design_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 testing = """Answer each point in `testing` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 check = """Fix what `check` found and commit. If you judge it is not this change's to fix, ask the owner."""
+mergeable_found = """Fix what `mergeable_found` found and commit."""
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
 # questions and words are of the kind every agent cell takes them in.
@@ -86,3 +88,4 @@ test_review = "all"
 design_review = "all"
 testing = "all"
 check = "latest"
+mergeable_found = "latest"

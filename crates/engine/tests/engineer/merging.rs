@@ -341,10 +341,9 @@ fn the_owners_answer_alone_to_the_checks_question_leads_to_the_merge() {
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
-// A check held because what fails also fails on main says that what it wrote waits for main: the work waits for main,
-// with the check's run and its choice, and not for the owner; main moving runs the check again.
-#[test]
-fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
+/// The work from its start to a check held for main: what fails also fails on main, so the work waits for main with the
+/// check's run and its choice, and not for the owner.
+fn held_for_main() -> W {
     let mut w = W::reviewed();
     let (run, cell) = w.round();
     assert_eq!(cell, "M1");
@@ -375,6 +374,63 @@ fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
             on: vec![outside]
         }
     );
+    w
+}
+
+// A check held because what fails also fails on main says that what it wrote waits for main: the work waits for main,
+// with the check's run and its choice, and not for the owner; main moving runs the check again, after the look at
+// whether the work merges into the new main, which finds nothing here.
+#[test]
+fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
+    let mut w = held_for_main();
     w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(w.round().1, "I2", "the look at whether the work merges comes first");
+    w.hands_in("I2", &[], Vec::new());
     assert_eq!(w.round().1, "M1");
+}
+
+// A work that waits for the check, here held for main, learns that main moved into a conflict with it before the check
+// runs again: the look at whether the work merges tells the implementation, which mends it, and the reviews and the
+// check follow its new head. A look that then finds nothing hands in nothing, and runs the implementation no more.
+#[test]
+fn main_moving_into_a_conflict_sends_a_work_waiting_for_main_back_to_the_implementation_and_a_clean_look_does_not() {
+    let mut w = held_for_main();
+    w.finds_nothing = false;
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(w.round().1, "I2");
+    w.hands_in("I2", &[("mergeable_found", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1", "the conflict goes to the implementation, not to the check");
+    assert_eq!(w.told(run, "I1"), ["mergeable_found"]);
+    assert_eq!(
+        runs(&w, "M1"),
+        1,
+        "the check does not run on a branch that does not merge"
+    );
+    w.commits("I1", &[], &[("head", "c2")]);
+    assert_eq!(w.round().1, "I2", "the new head is looked at before the reviews");
+    w.hands_in("I2", &[], Vec::new());
+    assert_eq!(
+        w.round().1,
+        "T1",
+        "a look that finds nothing hands in nothing: the implementation is not run again for it"
+    );
+    assert_eq!(runs(&w, "I1"), 2);
+}
+
+// The look is for the implementation's change: it runs once the plan passed its reviews, not before, whatever main does.
+#[test]
+fn the_look_at_whether_the_work_merges_does_not_run_before_the_plan_has_passed_its_reviews() {
+    let mut w = W::started();
+    w.finds_nothing = false;
+    w.hands_in("S1", &[("place", None)], Vec::new());
+    w.hands_in("R0", &[("tree_entries", None)], Vec::new());
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(w.round().1, "R1");
+    assert_eq!(runs(&w, "I2"), 0);
+    let mut w = W::planned();
+    w.finds_nothing = false;
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(w.round().1, "I1", "the implementation is before the look");
+    assert_eq!(runs(&w, "I2"), 0);
 }

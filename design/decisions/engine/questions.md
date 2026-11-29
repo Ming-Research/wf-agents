@@ -47,14 +47,15 @@ What the engine itself asks of a work is asked in the questions of the cell its 
 - replaced: Keeping the engine's questions in the work's one record of questions and answers was on main; the owner changed it, because the implementation can change the work as the answer asks, and the owner can speak to it to ask why it was asked.
 
 ### decision the-check-holds-a-protected-change-until-the-owner-lets-it-merge
-The engine asks the owner whether a work's change to protected paths may merge, recommending that it may: asked as a round ends it holds nothing, and the check before the merge passes only on his yes.
+The engine asks the owner whether a work's change to protected paths may merge, file by file, recommending it may: asked as a round ends it holds nothing, and the check passes once he let each merge.
 - replaced: Nothing stopping a change to the protected paths was on main; the owner changed it, because such a change should wait for his yes before the merge, as one more question waited for like the others.
 - rejected: the owner proposed a cell of its own that checks a change to the protected paths; the owner rejected it, because the engine asking a question about it needs no cell of its own.
 - replaced: The question asked when a round changed protected files, holding the work until the owner answered, was on main; the owner changed it, because the check holds to the change he let merge and a later change is asked about again, so a stop midway only made the work wait.
 - rejected: an agent proposed that the question recommend no option, with the work going on as if the change may merge; the owner rejected it, because going on by that option before the answer is recommending it.
+- replaced: One yes for the whole change, told apart by the content each file ends with, was on main; the owner changed it, because the same change was asked again each time main moved, and one file changed asked all of them.
 
 ### decision a-protected-change-is-asked-with-the-work-s-reason-for-each-file
-The engine asks about a protected change only once the work says why each file is needed; the question says the work changes files the project protects, then each file's path and reason over its diff.
+The engine asks about a protected change only once the work says why each file is needed; it says the work changes protected files, then the path, reason and diff of each file not yet let merge.
 - replaced: The question with only the diff was on main; the owner changed it, because where a change to a protected file is really needed, the agent should say why.
 - replaced: A question that opened by asking whether the work's change to files that govern the agents may merge, with the full diff after it, was on main; the owner changed it, because he could not read it, and he knows what protected files are.
 - rejected: an agent proposed a first sentence counting the files, a line for each, the diffs folded behind a link, and shorter options; the owner rejected it, because that was more than needed: the question should say that protected files changed, then the agent's reasons, then each change.
