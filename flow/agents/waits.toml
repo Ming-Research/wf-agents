@@ -3,13 +3,18 @@
 # engine paused a work, which the pause keeps and its card says; and why a stalled work rests. Read with each flow. A
 # name or a value in backticks is shown as one.
 
-# Why the engine paused a work, each a sentence of its own that gives the cause, `{why}`, after a colon: what carried
+# Why the engine paused a work, each a sentence of its own. Most give the cause, `{why}`, after a colon: what carried
 # the round out said it, or the act that lets go of what the work held, as it said it, whatever it is and however it
 # begins. `too_long` where the prompt is too long for the model; `passing` where the round failed in passing `{failed}`
 # times in a row; `outside` where it failed `{failed}` times in a row for a cause outside every work; `flagged_again`
 # where the service's safety check flagged it again, in the new session its line was given; `let_go` where letting go
 # of what an ended work held failed; `no_model` where the service has no model `{model}`, which the level `{level}`
-# runs on, as a round of the work `{work}` found; `failed` for any other cause.
+# runs on, as a round of the work `{work}` found; `failed` for any other cause. A round that ended with its first call
+# reading under half of what its session held from the prompt cache, with the cache alive and no cause the agents'
+# program makes by design, is said with `{read}` the tokens it read and `{held}` the tokens its session held:
+# `cache_miss_fault` where the records hold what both calls were given and nothing differs, a fault of wf-agents, or
+# `cache_miss_unknown` where they do not say why. `between` joins two reasons the engine pauses a work for, or a reason
+# and why its round failed, where one round gave both.
 [paused]
 too_long = "Running the round again cannot help. The cause: {why}"
 passing = "The round failed in passing {failed} times in a row, and running it again has not helped. The cause: {why}"
@@ -18,6 +23,9 @@ flagged_again = "The service's safety check flagged the round again, in the new 
 let_go = "Letting go of what the work held failed. The cause: {why}"
 no_model = "The service has no model {model}, which the level {level} runs on, as a round of work {work} found: {why}"
 failed = "The round failed. The cause: {why}"
+cache_miss_fault = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and nothing that comes before the session's messages had changed since the call before: wf-agents lost the session's cache, which the round wrote again."
+cache_miss_unknown = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and the work's records do not say why: the session's cache was lost, and the round wrote it again."
+between = " "
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
 # a question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;
