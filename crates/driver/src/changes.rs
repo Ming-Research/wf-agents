@@ -222,8 +222,12 @@ pub fn crowding(
 /// as the act leaves them. A main dependency that went round before and still does is not new, so that an act that
 /// leaves one alone is not refused for it.
 pub fn new_detours(before: (&[Item], &Mains), after: (&[Item], &Mains)) -> Vec<Detour> {
+    let now = store::detours(after.0, after.1);
+    if now.is_empty() {
+        return now;
+    }
     let was = store::detours(before.0, before.1);
-    (store::detours(after.0, after.1).into_iter())
+    (now.into_iter())
         .filter(|now| !was.iter().any(|was| (was.of, was.main) == (now.of, now.main)))
         .collect()
 }

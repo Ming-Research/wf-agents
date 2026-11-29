@@ -140,6 +140,8 @@ fn a_main_dependency_that_goes_round_already_is_kept_and_does_not_refuse_what_le
             &[],
         )
         .expect("the store keeps it");
+    // The checks hold that no call of the driver makes one go round: this one was made before it.
+    h.going_round.borrow_mut().insert((x, y));
     h.reopen();
     assert_eq!(h.d().main_dependent(x), Some(y));
     let held = store::detours(

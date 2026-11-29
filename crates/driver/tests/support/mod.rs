@@ -781,6 +781,45 @@ pub struct H {
     pub policy: Option<fn() -> driver::Policy>,
     /// How much of a result of `run_tests` the driver is opened with as given, each time; none for a result whole.
     pub tests_given: Option<flow::agents::ResultGiven>,
+    /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
+    /// them: no call of the driver adds one ([`going_round`]).
+    pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
+}
+
+/// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
+/// project of the item and reaches the item through another dependent of it of that project. Worked out here by
+/// walking what each item depends on, apart from the store's own working out.
+pub fn going_round(items: &[Item], mains: &store::Mains) -> BTreeSet<(ItemNumber, ItemNumber)> {
+    let project: BTreeMap<ItemNumber, Option<&str>> = items.iter().map(|i| (i.number, i.project.as_deref())).collect();
+    let depends: BTreeMap<ItemNumber, &[ItemNumber]> =
+        items.iter().map(|i| (i.number, i.depends_on.as_slice())).collect();
+    let reaches = |from: ItemNumber, to: ItemNumber| {
+        let mut seen = BTreeSet::new();
+        let mut left = vec![from];
+        while let Some(at) = left.pop() {
+            for on in depends[&at] {
+                if *on == to {
+                    return true;
+                }
+                if seen.insert(*on) {
+                    left.push(*on);
+                }
+            }
+        }
+        false
+    };
+    (mains.iter())
+        .filter(|(of, main)| {
+            project[*main] == project[*of]
+                && items.iter().any(|other| {
+                    other.number != **main
+                        && other.depends_on.contains(of)
+                        && project[&other.number] == project[*of]
+                        && reaches(**main, other.number)
+                })
+        })
+        .map(|(of, main)| (*of, *main))
+        .collect()
 }
 
 /// What the driver answered to a call that the store of the tests may have stopped.
@@ -835,6 +874,7 @@ impl H {
             begun: 0,
             policy,
             tests_given: None,
+            going_round: std::cell::RefCell::new(BTreeSet::new()),
         }
     }
 
@@ -1433,6 +1473,18 @@ impl H {
             d.mains(),
             "the store holds other main dependencies than the driver"
         );
+        // A call of the driver leaves no main dependency going round that did not before, whichever way it was
+        // chosen or made, by walking what each item depends on.
+        let round = going_round(&items, &mains);
+        let mut known = self.going_round.borrow_mut();
+        assert!(
+            round.is_subset(&known),
+            "a main dependency came to go round: {:?} of {:?}",
+            round.difference(&known).collect::<Vec<_>>(),
+            mains
+        );
+        *known = round;
+        drop(known);
         let mut dependents: BTreeMap<ItemNumber, Vec<ItemNumber>> = BTreeMap::new();
         for item in &items {
             for on in &item.depends_on {

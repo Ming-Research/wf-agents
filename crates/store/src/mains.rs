@@ -159,8 +159,8 @@ pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -
             let stays = (kept.get(&of)).filter(|main| {
                 by.iter().any(|(dependent, _)| dependent == *main) && (every_one_cancelled || !is_cancelled(main))
             });
-            let siblings = siblings(of, by.iter().map(|(dependent, _)| *dependent), &project);
             let chosen = || {
+                let siblings = siblings(of, by.iter().map(|(dependent, _)| *dependent), &project);
                 (by.iter())
                     .filter(|(dependent, _)| reach.round(*dependent, &siblings).is_none())
                     .min_by_key(|(dependent, made)| {
