@@ -4,9 +4,8 @@
 // Mock, field by field:
 // - In the window's item line: the item's `tier`, and whether it is a `goal`.
 // - In the window's work tab: the work's `tier`, and the `verdicts` of its judges (item 262 only).
-// - In the item tab: the body (`MOCK_SECTIONS`), the plan's choices, which of them the owner
-//   already confirmed, and its Confirm (kept in this page only), and the messages written before (who wrote them, to whom,
-//   what they quote, and the replies). Item 262 has a whole made-up content of its own; the others take one of the
+// - In the item tab: the body (`MOCK_SECTIONS`), and the messages written before (who wrote them, to whom, what they
+//   quote, and the replies). Item 262 has a whole made-up content of its own; the others take one of the
 //   bodies below by what their work does, or a short one.
 // Real, from the engine: everything else, such as the item's standing, when it was added and what it waits for; whether
 // the owner follows it and what is new in it, which name what the made-up body draws (`MOCK_SECTIONS`, `MOCK_REPLY`)
@@ -25,9 +24,9 @@ export const MOCK_SECTIONS = ['Background', 'Problem', 'Plan'] as const;
 /// new: its block and the place of the entry that wrote it.
 export const MOCK_REPLY = { block: 'builder_words', version: 2, at: 7 } as const;
 
-/// A made-up body, in the parts the console draws: where the item came from, the problem it solves and
-/// the plan for it, whose choices may wait for the owner, and the messages under them.
-type Made = { background: Part[]; problem: Part[]; plan: Part[]; planWaits: boolean; messages: Message[] };
+/// A made-up body, in the parts the console draws: where the item came from, the problem it solves and the plan for
+/// it, and the messages under them.
+type Made = { background: Part[]; problem: Part[]; plan: Part[]; messages: Message[] };
 
 const DIAGRAM = `\`\`\`mermaid
 flowchart LR
@@ -80,56 +79,10 @@ const ITEM_263: Partial<Made> = {
         ITEM_263_PLAN,
     },
     {
-      kind: 'choice',
-      question: 'Which rule draws the line? One rule for the whole system; #242 will use it later.',
-      options: [
-        {
-          label: 'Median + 3 × 1.4826 × MAD',
-          detail:
-            "The last 7 days, filled up to 20 values. Built from each number's own history, and one extreme value does not " +
-            'raise it; the constants are part of the rule, not taken from the data.',
-        },
-        {
-          label: 'Mean + 3 standard deviations',
-          detail:
-            "The item's own example: common and easy to read, but one extreme value pulls the line up for the next.",
-        },
-        {
-          label: "The run guard's 2 × max − median",
-          detail: "Reuses the guard's rule, which is known to stop nothing: all 13 of its rows are only noted.",
-        },
-      ],
-      recommended: 0,
-      chosen: null,
-    },
-    {
       kind: 'text',
       text:
         'Watched at first: time to merge, spend per hour, progress (a new sample: the oldest unfinished work of each ' +
         'project), returns sent back, queue backlog, and, for projects, the wait for CI.',
-    },
-    {
-      kind: 'choice',
-      question: "When one of the system's own numbers (queue backlog, return rate) crosses its line, who gets it?",
-      options: [
-        {
-          label: 'forward_faults',
-          detail:
-            "A fault of wf-agents: a notice the owner's setting forwards to a project's architect, left with the owner while " +
-            'unset. No new rule, and the owner can change where it goes at any time.',
-        },
-        {
-          label: 'wf_agents_project()',
-          detail:
-            'The project matched by repository gets it in its queue: handled without a setting, but never redirected.',
-        },
-        {
-          label: 'A new install setting',
-          detail: 'Explicit, but a third way of naming the wf-agents project, which may disagree with the other two.',
-        },
-      ],
-      recommended: 0,
-      chosen: null,
     },
     {
       kind: 'text',
@@ -140,32 +93,12 @@ const ITEM_263: Partial<Made> = {
         'ways: an item to fix it, accepted with its reason, or a new check.',
     },
     {
-      kind: 'choice',
-      question:
-        "When do the run guard (#193, the held #242) and #236 move onto these records? Until then the guard's records " +
-        'and these stand side by side.',
-      options: [
-        {
-          label: 'Item by item',
-          detail: 'This item leaves the line and the records ready, and #242 moves the guard onto them: a small scope.',
-        },
-        {
-          label: 'Here, with this item',
-          detail:
-            'One set of records sooner, but the guard stops rounds as they run and #242 is held: the scope runs away.',
-        },
-      ],
-      recommended: 0,
-      chosen: null,
-    },
-    {
       kind: 'text',
       text:
         "What changes: the health crate (line, watch, record), a migration with the table `anomalies`, the engine's hourly " +
         "beat, one architect check, the text of cell H1, and the fault's words on the page.",
     },
   ],
-  planWaits: true,
 };
 
 /// The messages of item 263's work, in English.
@@ -283,31 +216,9 @@ const ITEM_262: Partial<Made> = {
         '`totals::cost` reads every row of `round_tries` that falls in the period, one amount for each, and a try still ' +
         'open counts what it has used so far. A try belongs to one round only, so nothing is counted twice.',
     },
-    ITEM_262_OPEN,
     {
       kind: 'text',
       text: "The number's `missing` drops `failed`, and `FAILED_UNCOUNTED` is deleted with it.",
-    },
-    {
-      kind: 'choice',
-      question: 'Before 4 March (migration 0042) there is no round_tries: how is the cost of a failed try before then counted?',
-      options: [
-        {
-          label: 'Marked unmeasured, with the day it starts',
-          detail: 'Keeps missing, with a start date; the chart shows that stretch empty rather than zero. Cost: missing must carry a date.',
-        },
-        {
-          label: "Worked out from the provider's bills",
-          detail: 'Gives the past numbers. Cost: a bill covers a day, not a try, so the split by cell would be a guess.',
-        },
-        {
-          label: 'Counted as zero',
-          detail: 'The least work. Cost: the chart looks as if failed tries began on 4 March.',
-        },
-      ],
-      recommended: 0,
-      chosen: 0,
-      confirmed: true,
     },
     {
       kind: 'text',
@@ -323,7 +234,6 @@ const ITEM_262: Partial<Made> = {
         'spent. No index on round_tries: a few dozen rows a day, and a scan by `started` takes 0.3 ms on the demo data.',
     },
   ],
-  planWaits: true,
 };
 
 /// The messages of item 262's work, in time order: the owner asks about the open question, the deep research that wrote
@@ -420,27 +330,10 @@ const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
           text: "Watch each work's health numbers after every round, and give each anomaly an ending:\n\n" + DIAGRAM,
         },
         {
-          kind: 'choice',
-          question: "Where does each health number's line come from?",
-          options: [
-            {
-              label: 'Fixed lines',
-              detail: 'One value per number in the configuration. Simple, but wrong for unusual projects.',
-            },
-            {
-              label: "From the project's own history",
-              detail: 'The line is the 95th percentile of the last 50 works. Needs a history first.',
-            },
-          ],
-          recommended: 1,
-          chosen: null,
-        },
-        {
           kind: 'text',
           text: "Then the ending is chosen by the anomaly's kind: a round too long is retried once, a work sent back too often is paused for the owner.",
         },
       ],
-      planWaits: true,
     }),
   },
   {
@@ -533,7 +426,6 @@ export function bodyMock(item: Item): Body {
     background: plain('Made by the architect from a matter it was handling.'),
     problem: plain('What the item fixes or adds, in a few sentences.'),
     plan: plain('How it is to be done, once researched.'),
-    planWaits: false,
     messages: [],
     ...rich,
   };
@@ -544,7 +436,6 @@ export function bodyMock(item: Item): Body {
       { title: problem, parts: made.problem },
       { title: plan, parts: made.plan },
     ],
-    choicesWait: made.planWaits,
     messages: made.messages,
   };
 }

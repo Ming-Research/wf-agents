@@ -121,11 +121,11 @@ function NodeSample({ lit = false }: { lit?: boolean }) {
   return <span className={`legend-node${lit ? ' lit' : ''}`} aria-hidden="true" />;
 }
 
-type CardLook = 'stopped' | 'running' | 'waiting' | 'paused' | 'elsewhere';
+type CardLook = 'stopped' | 'running' | 'waiting' | 'paused' | 'done' | 'elsewhere';
 
 /// A card of the console's tree, as a sample, by who moves it next, as the canvas draws it (`Tone`): filled red for
 /// the owner, filled blue for the system; edged in yellow while it waits its turn; grey, plain, where it does not move
-/// by itself; a shadow of an item shown elsewhere edged in dashes. A card whose own work moves `glows` round its edges
+/// by itself; edged in green where it is done; a shadow of an item shown elsewhere edged in dashes. A card whose own work moves `glows` round its edges
 /// in its colour.
 function CardSample({ look, glows = false }: { look: CardLook; glows?: boolean }) {
   return <span className={`legend-card ${look}${glows ? ' glows' : ''}`} aria-hidden="true" />;
@@ -146,13 +146,11 @@ function LitSample({ whole }: { whole: boolean }) {
   );
 }
 
-/// An item's number on a card whose work ended, as a sample: green where it merged, a pale grey where it was cancelled,
-/// its title then struck through.
-function NumberSample({ look }: { look: 'merged' | 'cancelled' }) {
+/// The title of a cancelled item's card, as a sample: grey and struck through.
+function CancelledSample() {
   return (
     <span aria-hidden="true">
-      <span className={`mono legend-number ${look}`}>12</span>
-      {look === 'cancelled' && <span className="legend-title cancelled"> title</span>}
+      <span className="legend-title cancelled">title</span>
     </span>
   );
 }
@@ -279,8 +277,8 @@ export const MARKS: Record<MarkKey, Entry> = {
   cardGlows: { name: 'its own work moves: its edges lit in its colour', draw: () => <CardSample look="running" glows /> },
   pointedAt: { name: 'under the pointer: lit from its ends in', draw: () => <LitSample whole={false} /> },
   chosen: { name: 'chosen: lit all round', draw: () => <LitSample whole /> },
-  cardMerged: { name: 'merged', draw: () => <NumberSample look="merged" /> },
-  cardCancelled: { name: 'cancelled', draw: () => <NumberSample look="cancelled" /> },
+  cardMerged: { name: 'done', draw: () => <CardSample look="done" /> },
+  cardCancelled: { name: 'cancelled', draw: () => <CancelledSample /> },
   cardElsewhere: { name: 'shown elsewhere', draw: () => <CardSample look="elsewhere" /> },
   followed: { name: 'you follow it', draw: () => <FollowStar /> },
   forYou: {

@@ -45,7 +45,7 @@ export function itemOf(item: Item): ItemShown {
 export const workTierOf = (): string | null => (mocksShown() ? workTierMock() : null);
 
 /// A body with nothing in it.
-const EMPTY: Body = { sections: [], choicesWait: false, messages: [] };
+const EMPTY: Body = { sections: [], messages: [] };
 
 /// The body the window shows before the work is read: the made-up one with the mocks, an empty one without, which
 /// `readBody` fills.
@@ -151,7 +151,7 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
       ...(taken === undefined ? {} : { taken }),
       ...(reply === undefined ? {} : { reply }),
     }));
-  return { sections, choicesWait: false, messages };
+  return { sections, messages };
 }
 
 /// A block the owner may write that keeps a precondition the work waits for from holding, as the engine's list of what
