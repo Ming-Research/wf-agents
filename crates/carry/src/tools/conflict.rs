@@ -78,10 +78,13 @@ mod tests {
             said: &said,
             tools: &[],
         };
+        let locking = super::super::Locking::none();
         let call = Call {
             id: CallId(1),
             name: RUN_TESTS,
             input,
+            locking: &locking,
+            may_change: true,
         };
         match answer(
             &host,

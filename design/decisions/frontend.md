@@ -8,9 +8,10 @@ The bar's tabs are Console, Works, Flow, Observations, System and Settings, in t
 - replaced: Eight tabs, with Messages first, the architect second and Items among them, was on main; the owner changed it, because the console is the centre of the page, and the observations, the system and the settings each need a view.
 
 ### decision the-console-tab-counts-as-the-cards-do
-Beside Console the bar shows, as a card's tags do, replies not read in the accent, questions to answer ahead in orange, and in red what waits, the engine's pause of all works too; each above nought.
+Beside Console the bar shows, as a card's tags do, areas new in followed items in the accent, questions to answer ahead in orange, and in red what waits, the pause of all works too; each above nought.
 - replaced: The red count alone beside Console was on main; the owner changed it, because an item's card showed an orange count that nothing beside Console said, and the bar and the cards should agree.
 - replaced: Counting the replies the owner had not read nowhere, with only the orange and the red counts beside Console, was on main; the owner changed it, because the owner wanted them counted on the cards and beside Console in the page's accent, shaped as the red and the orange are.
+- replaced: Counting the replies the owner had not read, in the accent, was on main; the owner changed it, because the owner wanted the blue count to be the total of the areas that are new in the items followed.
 
 ### decision what-stands-at-the-bars-right
 The right end of the bar shows the engine's state, Pause all or Start all with no confirmation, the switch that keeps waiting sessions warm, the slots in use, and the light and dark switch.
@@ -43,12 +44,17 @@ A work that is paused and has begun no round has the state Not started, which th
 Red is the only colour of a stop: a work that waits for the owner and a work halted by a fault are red in every view.
 - replaced: Orange for what waits for the owner on the Works page and in the bar, but red on the console, was on main; the owner changed it, because one meaning has one colour, and he had chosen red for every stop.
 
+### decision five-colours-say-who-moves-a-thing
+Red is what needs the owner, blue what the system does, yellow what waits its turn, grey what does not move by itself, green what is done: on cards, ways, strips, the time bar and the map alike.
+- replaced: Yellow for a call under way and the tools' time, teal for the turn, a light blue for a cell handed in, and only the cards coloured by who moves them, was on main; the owner changed it, because he wants to see at a glance what moves, what waits and what needs him.
+
 ### decision a-call-waited-for-is-no-run
-Wherever the page shows a work waiting for tools' results, it says in a call's yellow that it waits for each tool, where it runs and how long, never that it runs; a held call, until when and why.
+Wherever the page shows a work waiting for tools' results, it says it waits for each tool, where and how long, never that it runs; its cell's mark is blue while carried out, yellow while queued.
 - rejected: an agent proposed a separate mark for the tool, after the cell that asked for it; the owner rejected it, because every call that takes time should keep the motion on the card: its cell's mark turned yellow and still blinking.
 - rejected: an agent proposed a cell in the flow for each tool, as the old system had; the owner rejected it, because cells for tools do not fit the flow's new model.
 - replaced: Different words for such a work in each place, finished in one, a call under way in another and running in a third, was on main; the owner changed it, because every place should show the same thing.
 - replaced: Teal for the part of a work's time spent in a tool, while the cells marked a call in yellow, was on main; the owner changed it, because one meaning in two colours breaks the rule that one meaning has one colour.
+- replaced: A call's yellow for every call waited for, and for the tools' time, was on main; the owner changed it, because yellow is waiting one's turn, and a call the engine carries out is the system at work (decision five-colours-say-who-moves-a-thing).
 
 ### decision one-set-of-marks-for-how-a-run-stands
 One set of marks shows how a run ended or how it stands now, filled for a run that ran or is running and hollow for one still to run; a work's strip of cells and its history both use it.
@@ -61,7 +67,7 @@ A run whose next round is its last again, failed or sent back, has the failed ma
 - rejected: an agent proposed a mark of its own for a round a pause holds back, beside the words; the owner rejected it, because marks are not added: the state line already says Paused and the cell (decision one-set-of-marks-for-how-a-run-stands).
 
 ### decision a-level-looks-as-the-level-it-runs-at
-A card, under its number, and the item's window write the level a cell really runs at as `L2`, or `L2+1` where it runs above its item's, in the look of that level: muted, text, accent, accent in bold.
+A card, under its number, and the item's window write the level a cell really runs at as `L2`, or `L2+1` where it runs above its item's, in that level's look: grey, text, accent, accent in bold.
 - replaced: The name of the cell the work stood at, under the card's number, was on main; the owner changed it, because that place is for the level, and the strip already marks where the work stands.
 - replaced: The item's level plus the line's `levels_above` as `L3+1`, in the look of the level it asks, even where `agents.highest_level` held the cell lower, was on main; the owner changed it, because the page wrote a level the cell never ran at.
 - rejected: an agent proposed a small grey number after the cell's name, and the words level 2 and cell level 3 in the window; the owner rejected it, because the place of the cell's name is for the level, which must plainly show both the base level and the current one.
@@ -78,10 +84,12 @@ The flow's views draw a way back in the accent, a thick line and arrow on the ma
 Every mark the page draws is defined once, with a name of a word or two, in one table, and each view's legend lists only the marks that view draws, on one line, or on the console in a panel.
 - replaced: Separate marks and legends in each view, which named one thing in several ways, was on main; the owner changed it, because a legend's words had grown too long for its line, and things that were alike looked different from view to view.
 
-### decision the-wait-for-the-turn-has-a-colour-of-its-own
-The time bar draws a work's wait for its project's turn to check and merge in a teal of its own, said on pointing at it and listed with the bar's other colours in the console's legend.
-- rejected: an agent proposed drawing it in the grey of the items it waits for and of nothing running, told apart only on pointing; the owner rejected it, because a glance could not tell a work queued for the turn from any other grey stretch, each having to be pointed at.
-- rejected: an agent proposed a violet for it; the owner rejected it, because the accent would then also have to keep clear of violet, leaving only a short stretch of blue to choose from, and its rule would gain one more colour.
+### decision a-wait-for-its-turn-is-yellow-on-the-time-bar
+The time bar draws a work's wait for its project's turn to check and merge, and its wait for a slot, in the yellow of waiting its turn; pointing at it says which, and the legend lists it once.
+- replaced: The turn in a teal of its own, and a wait for a slot in the colour of nothing having run, was on main; the owner changed it, because both are a work waiting its turn (decision five-colours-say-who-moves-a-thing).
+- rejected: an agent proposed drawing the turn in the grey of the items it waits for and of nothing running, told apart only on pointing; the owner rejected it, because a glance could not tell a work queued for the turn from any other grey stretch, each having to be pointed at.
+- rejected: an agent proposed a violet for the turn; the owner rejected it, because the accent would then also have to keep clear of violet, leaving only a short stretch of blue to choose from, and its rule would gain one more colour.
+- rejected: an agent proposed a colour of its own for a wait for a slot, listed in the legend; the owner rejected it, because no colour is left that does not clash with a state's: teal was the turn's, and violet was refused for the accent.
 
 ### decision the-page-draws-markdown-itself
 The page draws the Markdown that agents write with its own renderer and its own parts, and uses no Markdown library.
@@ -153,6 +161,10 @@ While the page is open, a browser notification tells the owner of each work that
 - rejected: an agent proposed a push notification to the owner's phone; the owner rejected it, because the browser's notifications are enough for now.
 - rejected: an agent proposed a notification of the operating system, sent by the engine, as well as the browser's; the owner rejected it, because the browser's notifications are enough.
 - replaced: The engine's pause of all works, which it sets as it starts with works going on, left out of the notifications and of the bar's count, was on main; the owner changed it, because the engine stopped every work by itself and told the owner nothing.
+
+### decision the-browser-tells-the-owner-a-followed-item-is-done
+While the page is open and not looked at, a browser notification tells the owner once of each item he follows whose work merges, and a click opens it in the console; a cancel is told of not at all.
+- rejected: an agent proposed a notification of every merge; the owner rejected it, because he wants to be told only of the items he follows.
 
 ### decision a-hidden-page-reads-only-the-changed-items
 While the page is hidden it reads only the changed items, at each notice, so the browser's notifications still come; it reads the rest, and the items once more, when it is seen again.

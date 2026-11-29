@@ -154,8 +154,8 @@ impl<H: Host> Acts<H> {
         }
     }
 
-    /// The lock held while the acts work in the project's repository, which the tools hold as well while a call works
-    /// there, so that only one of them does at a time.
+    /// The lock the acts hold while they work in the project's repository, which the tools take as they make and take
+    /// away a checkout there, so that only one of them works there at a time.
     pub fn repository(&self) -> Arc<Mutex<()>> {
         self.inner.repository.clone()
     }
@@ -480,9 +480,11 @@ impl<H: Host> Inner<H> {
         let place = git::place(&self.data, &self.tag, of.work);
         let changed = self.known.stat(repo, &main, (of.work, &place)).await?;
         let merged = (of.merged.as_deref()).and_then(|said| changed::merged_commit(said, &self.words.merge.text));
-        let named = match merged {
-            Some(commit) => self.known.pull_named(repo, &commit).await?,
-            None => None,
+        // Where the item was ended as merged outside the engine, its pull request is the one it was ended by.
+        let named = match (of.outside, merged) {
+            (Some(number), _) => Some(number),
+            (None, Some(commit)) => self.known.pull_named(repo, &commit).await?,
+            (None, None) => None,
         };
         let pull = named.and_then(|number| {
             Some(Pull {

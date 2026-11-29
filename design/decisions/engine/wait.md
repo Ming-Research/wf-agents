@@ -7,7 +7,7 @@ Whoever plans the work learns what needs them through `wf-agents wait`, a call t
 - rejected: an agent proposed that the board push a message to whoever plans the work as each item is done; the owner rejected it, because a message pushed while the assistant talks with the owner breaks into that talk, and that talk's context must stay on it.
 
 ### decision wait-gives-what-stands-until-it-is-gone
-`wf-agents wait` gives everything the owner's page shows as needing someone, counted as the page counts it, and gives what stands again every `wait.again_minutes` until it is gone.
+`wf-agents wait` gives what the owner's page shows as needing someone, as the page counts it, and the owner's words in an item's talk not yet answered, again every `wait.again_minutes` until gone.
 - replaced: `wf-agents wait` telling each thing once, as it came to stand, and leaving out what the page counts in orange and what holds work back with no one asked, was on main; the owner changed it, because things told once were forgotten, and what he sees needing handling must be handled.
 
 ### decision only-a-sign-in-waits-on-the-owner

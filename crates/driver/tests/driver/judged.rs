@@ -363,6 +363,32 @@ fn a_call_withdrawn_with_its_work_is_neither_judged_nor_part_of_its_tool_s_histo
 }
 
 #[test]
+fn a_call_withdrawn_with_its_work_merged_outside_the_engine_is_not_judged_either() {
+    let mut h = harness();
+    call(&mut h, Some((5_000, "x".repeat(5_000))));
+    call(&mut h, Some((10_000, "x".repeat(10_000))));
+    // The third work's item is ended as merged outside the engine while its call waits for its result: the call is
+    // withdrawn as a cancel's is, and is not judged however long the withdrawal takes, nor once it has its result.
+    let (merged, withdrawn) = call(&mut h, None);
+    h.on(merged, Event::MergedOutside { pull: 559, why: None });
+    assert!(
+        (h.d().pending().iter()).any(|todo| matches!(todo.effect, Effect::Withdraw { call } if call == withdrawn)),
+        "the call is withdrawn"
+    );
+    let judged = h.d().judged(None, Time(h.clock + 600_000));
+    assert!(!judged.calls.contains_key(&(merged, withdrawn)), "{judged:?}");
+    h.on(
+        merged,
+        Event::Done {
+            call: withdrawn,
+            result: "w".repeat(1_000_000),
+        },
+    );
+    let judged = h.d().judged(None, Time(h.clock));
+    assert!(!judged.calls.contains_key(&(merged, withdrawn)), "{judged:?}");
+}
+
+#[test]
 fn nothing_is_judged_without_a_policy() {
     let mut h = H::with(vec![plain()]);
     for ms in [10_000, 20_000, 100_000] {
