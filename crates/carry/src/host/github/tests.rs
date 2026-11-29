@@ -16,6 +16,7 @@ mod ended;
 mod ends;
 mod looks;
 mod nightly;
+mod nightly_edges;
 mod queued;
 mod red;
 
