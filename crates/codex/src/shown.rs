@@ -44,7 +44,10 @@ pub fn done(line: &[u8]) -> Vec<Done> {
     };
     let item = &value["item"];
     match (value["type"].as_str(), item["type"].as_str()) {
-        (Some("item.started"), Some("command_execution" | "file_change" | "web_search" | "mcp_tool_call")) => {
+        (
+            Some("item.started"),
+            Some("command_execution" | "file_change" | "web_search" | "mcp_tool_call" | "collab_tool_call"),
+        ) => {
             let (name, on) = read::tool(item);
             vec![Done::Tool { name, on }]
         }

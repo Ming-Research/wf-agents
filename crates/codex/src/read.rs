@@ -52,6 +52,9 @@ pub struct Read {
     error: Option<String>,
     /// How many times in a row it said it waits for the network.
     waiting: usize,
+    /// The prompt of the latest call of the session's own agent in the turn under way, which is the context the turn
+    /// ends with: a subagent's calls are of contexts of their own.
+    context: Option<u64>,
     /// The commands it ran, by their ids, said once each.
     tools: Vec<String>,
     answered: bool,
@@ -181,6 +184,7 @@ impl Read {
             _ => true,
         };
         if own {
+            self.context = Some(tokens.prompt());
             said.push(Said::Own {
                 fresh: tokens.input,
                 read: tokens.read,
@@ -201,7 +205,9 @@ impl Read {
     fn item(&mut self, item: &Value, said: &mut Vec<Said>) {
         let id = item["id"].as_str().unwrap_or_default().to_string();
         match item["type"].as_str().unwrap_or_default() {
-            "command_execution" | "file_change" | "web_search" | "mcp_tool_call" if !self.tools.contains(&id) => {
+            "command_execution" | "file_change" | "web_search" | "mcp_tool_call" | "collab_tool_call"
+                if !self.tools.contains(&id) =>
+            {
                 let (name, on) = tool(item);
                 self.tools.push(id.clone());
                 said.push(Said::Tool {
@@ -227,8 +233,8 @@ impl Read {
             usage.written += call.tokens.written_short + call.tokens.written_long;
             usage.read += call.tokens.read;
             usage.output += call.tokens.output;
-            usage.context = Some(call.tokens.prompt());
         }
+        usage.context = self.context.take();
         self.results.push(Reported {
             since: None,
             total: None,
@@ -249,6 +255,11 @@ pub fn tool(item: &Value) -> (String, Option<String>) {
             ("apply_patch".to_string(), (!paths.is_empty()).then(|| paths.join(", ")))
         }
         "web_search" => ("web_search".to_string(), item["query"].as_str().map(str::to_string)),
+        // A tool for the subagents, as `spawn_agent` or `wait` (t9 `d`).
+        "collab_tool_call" => (
+            item["tool"].as_str().unwrap_or("subagent").to_string(),
+            item["prompt"].as_str().map(str::to_string),
+        ),
         other => (other.to_string(), item["tool"].as_str().map(str::to_string)),
     }
 }
@@ -270,7 +281,7 @@ mod tests {
 
     /// The words beside the flows.
     fn words() -> ProgramWords {
-        flow::agents::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/agents"))
+        flow::agents::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
             .expect("the words beside the flows read")
             .cost
             .program
@@ -334,6 +345,214 @@ mod tests {
             37 + 143 + 1,
             "what the calls came to, not the session's whole"
         );
+        assert_eq!(usage.context, Some(32554), "the session's context, not the subagent's");
+    }
+
+    /// What t9 kept of a run (`research/codex-trials/results/t9/`): its record, and the lines the hook after each call
+    /// appended, as the program wrote them but for their paths.
+    fn t9(run: &str) -> (Vec<String>, Vec<String>) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../research/codex-trials/results/t9");
+        let read = |path: std::path::PathBuf| {
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        };
+        let calls = read(dir.join("hooks").join(run).join("calls.jsonl"));
+        (
+            stream(&read(dir.join(format!("{run}.json")))),
+            calls.lines().map(str::to_string).collect(),
+        )
+    }
+
+    /// The stream of a run of t9 read with the lines its hook appended for its calls, taken before the turn's end as
+    /// the carrier takes them before each line of the program's own: what each line said, and the reader.
+    fn read_t9(run: &str) -> (Vec<Said>, Read) {
+        let (stream, calls) = t9(run);
+        let mut read = Read::default();
+        let mut said = Vec::new();
+        for line in &stream {
+            if line.contains("\"turn.completed\"") {
+                for call in &calls {
+                    said.extend(read.line(call.as_bytes()).said);
+                }
+            }
+            said.extend(read.line(line.as_bytes()).said);
+        }
+        (said, read)
+    }
+
+    // A call t9's hook kept with reasoning in what came back reads as its fresh prompt, what it read from the cache and
+    // what came back, the reasoning among it and not added again; and a round whose agent ran a subagent spends every
+    // call, the subagent's too, while only the session's own are its own and give its context. Fails where a
+    // subagent's call is taken as the session's, or left out of what the round spent.
+    #[test]
+    fn a_rounds_calls_are_its_hooks_lines_and_a_subagents_are_spent_but_not_the_sessions() {
+        let (_, calls) = t9("r1");
+        let reasoned: Value = serde_json::from_str(&calls[3]).expect("a line of JSON");
+        assert_eq!(reasoned["token_usage"]["reasoning_output_tokens"], 115);
+        let tokens = tokens(&reasoned["token_usage"]);
+        assert_eq!(
+            (tokens.input, tokens.read, tokens.written_short, tokens.output),
+            (23819 - 23680, 23680, 0, 280)
+        );
+        let (said, read) = read_t9("d");
+        let session = read.session().expect("the session").to_string();
+        let (_, lines) = t9("d");
+        let threads: Vec<String> = (lines.iter())
+            .map(|line| {
+                serde_json::from_str::<Value>(line).expect("JSON")["thread_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            threads.iter().filter(|t| **t != session).count(),
+            2,
+            "the subagent's two calls"
+        );
+        assert_eq!(read.calls().len(), 5);
+        let own = said.iter().filter(|s| matches!(s, Said::Own { .. })).count();
+        assert_eq!(own, 3);
+        let usage = read.results()[0].usage;
+        assert_eq!(usage.output, 61 + 21 + 36 + 7 + 15);
+        assert_eq!(
+            usage.input,
+            (17715 + (17796 - 17536) + (17289 - 13440) + (17382 - 17280) + (17878 - 17792))
+        );
+        assert_eq!(usage.context, Some(17878));
+        let tools: Vec<String> = (said.iter())
+            .filter_map(|s| match s {
+                Said::Tool { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(tools.contains(&"wait".to_string()), "{tools:?}");
+    }
+
+    /// What of a value a JSON schema of the engine's form refuses, by where: each keyword the form uses (types, enums,
+    /// branches, required and named keys, a map's values, items, and how many keys an object holds), which is not all
+    /// of JSON schema.
+    fn breaks(value: &Value, schema: &Value, at: &str, out: &mut Vec<String>) {
+        if let Some(branches) = schema.get("anyOf").and_then(Value::as_array) {
+            let fits = |branch: &Value| {
+                let mut found = Vec::new();
+                breaks(value, branch, at, &mut found);
+                found.is_empty()
+            };
+            if !branches.iter().any(fits) {
+                out.push(format!("{at}: no branch of anyOf takes it"));
+            }
+            return;
+        }
+        if let Some(options) = schema.get("enum").and_then(Value::as_array)
+            && !options.contains(value)
+        {
+            out.push(format!("{at}: {value} is none of {options:?}"));
+        }
+        let kind = match value {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(n) if n.is_i64() || n.is_u64() => "integer",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        if let Some(wanted) = schema.get("type").and_then(Value::as_str)
+            && wanted != kind
+            && !(wanted == "number" && kind == "integer")
+        {
+            out.push(format!("{at}: a {kind}, not a {wanted}"));
+            return;
+        }
+        match value {
+            Value::Object(object) => {
+                let named = schema.get("properties").and_then(Value::as_object);
+                for key in
+                    (schema.get("required").and_then(Value::as_array).into_iter().flatten()).filter_map(Value::as_str)
+                {
+                    if !object.contains_key(key) {
+                        out.push(format!("{at}: lacks {key}"));
+                    }
+                }
+                for (key, inner) in object {
+                    match (
+                        named.and_then(|named| named.get(key)),
+                        schema.get("additionalProperties"),
+                    ) {
+                        (Some(sub), _) => breaks(inner, sub, &format!("{at}.{key}"), out),
+                        (None, Some(Value::Bool(false))) => out.push(format!("{at}: {key} is not named")),
+                        (None, Some(extra @ Value::Object(_))) => breaks(inner, extra, &format!("{at}.{key}"), out),
+                        _ => {}
+                    }
+                }
+                let n = object.len() as u64;
+                if schema
+                    .get("minProperties")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|least| n < least)
+                    || schema
+                        .get("maxProperties")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|most| n > most)
+                {
+                    out.push(format!("{at}: {n} keys"));
+                }
+            }
+            Value::Array(items) => {
+                if let Some(sub) = schema.get("items") {
+                    for (n, item) in items.iter().enumerate() {
+                        breaks(item, sub, &format!("{at}[{n}]"), out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The engineer's form of return as the engine gave it in #530's trials, which t9 made strict.
+    fn engineers_form() -> Value {
+        let situation = include_str!("../../../research/codex-trials/results/inputs/i1-situation.md");
+        let (_, form) = situation
+            .split_once("===== return form =====")
+            .expect("the form is there");
+        serde_json::from_str(form).expect("the form is JSON")
+    }
+
+    // Each return the model wrote in t9 under the engineer's form made strict, and t8's, reads as a return that the
+    // form takes; t9 ran the form as the crate makes it strict; and the message as the model wrote it, nulls and all, is
+    // one the form refuses, as the check of a return would. Fails where a return is not taken back, or taken back to
+    // one the form refuses.
+    #[test]
+    fn the_returns_written_under_the_form_made_strict_read_as_returns_the_form_takes() {
+        let form = engineers_form();
+        let ran: Value = serde_json::from_str(include_str!(
+            "../../../research/codex-trials/results/t9/engineer-form-strict.json"
+        ))
+        .expect("the form t9 ran");
+        assert_eq!(strict::to_strict(&form).expect("made strict"), ran);
+        let words = words();
+        for run in ["n1", "r1", "ping", "fork"] {
+            let (_, read) = read_t9(run);
+            let returned = read.returned(&words).expect("a return");
+            let mut found = Vec::new();
+            breaks(&returned, &form, "$", &mut found);
+            assert!(found.is_empty(), "{run}: {found:?} in {returned}");
+            let written: Value = serde_json::from_str(&read.answer().expect("its message")).expect("JSON");
+            let mut found = Vec::new();
+            breaks(&written, &form, "$", &mut found);
+            assert!(
+                !found.is_empty(),
+                "{run}: the message as written holds a null the form refuses: {written}"
+            );
+        }
+        let mut read = Read::default();
+        for line in stream(include_str!("../../../research/codex-trials/results/t8/round.json")) {
+            read.line(line.as_bytes());
+        }
+        let returned = read.returned(&words).expect("t8's return");
+        let mut found = Vec::new();
+        breaks(&returned, &form, "$", &mut found);
+        assert!(found.is_empty(), "t8: {found:?} in {returned}");
     }
 
     // A return is the last message of the model, taken back from its strict form; and t8's return of a real round,

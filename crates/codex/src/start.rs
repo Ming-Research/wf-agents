@@ -210,14 +210,20 @@ pub fn refusing_all() -> String {
     format!("cat > /dev/null; printf '%s\\n' {why}")
 }
 
-/// A hook as `-c hooks.<event>=` takes it: the command, a matcher where it is given one, how long it may run, and how
-/// much of what it prints the session is given.
+/// A hook as `-c hooks.<event>=` takes it: the command, a matcher where it is given one, how long it may run, and, of
+/// a hook whose output the session is given, how much of it. The hook after a call gives the session nothing, and the
+/// program warns at every start that it ignores a limit given it (t9).
 fn hook(event: &str, matcher: Option<&str>, command: &str) -> Vec<String> {
     let matcher = matcher
         .map(|m| format!("matcher={},", toml_string(m)))
         .unwrap_or_default();
+    let cap = if event == "PostModelRequest" {
+        String::new()
+    } else {
+        format!(",additionalContextLimit={CONTEXT_CAP}")
+    };
     let handler = format!(
-        "{{type=\"command\",command={},timeout={HOOK_SECONDS},additionalContextLimit={CONTEXT_CAP}}}",
+        "{{type=\"command\",command={},timeout={HOOK_SECONDS}{cap}}}",
         toml_string(command)
     );
     vec![
@@ -423,9 +429,9 @@ mod tests {
         ]
     }
 
-    // Each start's arguments are those of its fixture list, which #530's t9 ran under the program, each list taken
-    // and its call ended by a turn's end (`research/codex-trials/report.md`, t9 check f). Fails where a start is
-    // changed and no longer the list the program was seen to take.
+    // Each start's arguments are those of its fixture list, which t9 ran under the program, each list taken and its
+    // call ended by a turn's end (`research/codex-trials/report.md`, t9 check f). Fails where a start is changed and
+    // no longer the list the program was seen to take.
     #[test]
     fn each_starts_arguments_are_those_of_its_fixture_list() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/args");
@@ -469,6 +475,100 @@ mod tests {
         let form: Value = serde_json::from_slice(&of("new").files[0].1).expect("the form is JSON");
         assert_eq!(form["additionalProperties"], json!(false));
         assert_eq!(of("new").files[1].1, b"<SYSTEM>");
+    }
+
+    /// What a hook of a run of t9 was given, as the program wrote it but for its paths, which the trial replaced
+    /// (`research/codex-trials/results/t9/hooks/`).
+    fn given(run: &str, hook: &str) -> Vec<u8> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../research/codex-trials/results/t9/hooks")
+            .join(run)
+            .join(format!("{hook}.stdin"));
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    /// What a hook's command prints, run by `sh` on this input.
+    fn ran(command: &str, input: &[u8]) -> String {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = (Command::new("sh").arg("-c").arg(command))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("sh runs");
+        (child.stdin.take().expect("its input"))
+            .write_all(input)
+            .expect("the input is written");
+        let out = child.wait_with_output().expect("it ends");
+        assert!(out.status.success(), "{command}: {:?}", out.status);
+        String::from_utf8(out.stdout).expect("it prints text")
+    }
+
+    /// Whether what the hook before a use of a tool printed refuses it.
+    fn denies(printed: &str) -> bool {
+        serde_json::from_str::<Value>(printed.trim())
+            .is_ok_and(|value| value["hookSpecificOutput"]["permissionDecision"] == "deny")
+    }
+
+    // The hook before a use of a tool, run by `sh` on what the program gave it in t9, refuses a heavy command to
+    // every line, and a commit and an edit of a file to a line that only reads; it lets be a command neither line is
+    // refused. Fails where its patterns miss the input as the program writes it, without a space after a colon.
+    #[test]
+    fn the_hook_before_a_tool_refuses_what_the_line_is_refused_as_the_program_gives_it() {
+        let inputs = [
+            ("r1", "PreToolUse.3", "\"command\":\"cargo build\""),
+            ("n1", "PreToolUse.3", "\"command\":\"git commit --allow-empty"),
+            ("r1", "PreToolUse.1", "\"tool_name\":\"apply_patch\""),
+            ("n1", "PreToolUse.1", "\"command\":\"env | grep"),
+        ]
+        .map(|(run, hook, holds)| {
+            let input = given(run, hook);
+            assert!(String::from_utf8_lossy(&input).contains(holds), "{run} {hook}");
+            input
+        });
+        let [heavy, commit, edit, other] = &inputs;
+        let (writes, reads) = (
+            refusing_command(&permissions(false)),
+            refusing_command(&permissions(true)),
+        );
+        assert!(denies(&ran(&writes, heavy)) && denies(&ran(&reads, heavy)));
+        assert!(!denies(&ran(&writes, commit)) && denies(&ran(&reads, commit)));
+        assert!(!denies(&ran(&writes, edit)) && denies(&ran(&reads, edit)));
+        assert_eq!(
+            (ran(&writes, other), ran(&reads, other)),
+            (String::new(), String::new())
+        );
+    }
+
+    // The hook at a session's start, run by `sh` on what the program gave it in t9, prints and marks nothing as a
+    // session begins or is gone on in, and once the program compacted the session marks it once and prints the line's
+    // system prompt and then the round's whole message. Fails where it gives them again at every start, or misses the
+    // compaction as the program writes it.
+    #[test]
+    fn the_hook_at_a_sessions_start_gives_the_system_prompt_and_message_again_only_after_a_compaction() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let [marks, again, waiting, given_, calls, system] =
+            ["marks", "again.md", "waiting.json", "given", "calls.jsonl", "system.md"].map(|n| dir.path().join(n));
+        std::fs::write(&system, "The system prompt.").expect("written");
+        std::fs::write(&again, "The round's message.").expect("written");
+        let files = Hooks {
+            marks: &marks,
+            again: &again,
+            waiting: &waiting,
+            given: &given_,
+            calls: &calls,
+        };
+        let command = compacted_command(&files, &system);
+        for (run, source) in [("n1", "startup"), ("r1", "resume")] {
+            let input = given(run, "SessionStart-all.1");
+            assert!(String::from_utf8_lossy(&input).contains(&format!("\"source\":\"{source}\"")));
+            assert_eq!(ran(&command, &input), "", "{source}");
+            assert!(!marks.exists(), "{source}");
+        }
+        let input = given("a_with", "SessionStart.1");
+        assert!(String::from_utf8_lossy(&input).contains("\"source\":\"compact\""));
+        assert_eq!(ran(&command, &input), "The system prompt.\n\nThe round's message.");
+        assert_eq!(std::fs::read(&marks).expect("marked"), b"x");
     }
 
     // A text a `-c` value gives is a TOML string that reads back as the text, whatever it holds.
