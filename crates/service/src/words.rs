@@ -605,7 +605,10 @@ mod tests {
                 Refused::NotPaused { everything: true },
                 &["not paused itself", "pause of every work", "lifting that"],
             ),
-            (Refused::HasEnded(End::Cancelled), &["cancelled", "reopening it pauses it again"]),
+            (
+                Refused::HasEnded(End::Cancelled),
+                &["cancelled", "reopening it pauses it again"],
+            ),
             (Refused::HasEnded(End::Merged), &["has merged", "no cell reads"]),
             (
                 Refused::NotTheLatest {

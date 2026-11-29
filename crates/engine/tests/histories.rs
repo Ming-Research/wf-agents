@@ -276,7 +276,8 @@ impl Part for Shape {
                 Event::LetGo { cell }
             }
             50..=61 => {
-                if d.paused {
+                // The work is let on where it is paused, and now and then where it is not: that is refused.
+                if d.paused || (d.clock / 1000) % 5 == 0 {
                     Event::Resumed
                 } else {
                     Event::Paused {
@@ -487,6 +488,9 @@ fn whole_works_keep_the_engines_properties_with_and_without_stops() {
                 seen.released += s.released;
                 seen.let_go += s.let_go;
                 seen.let_go_refused += s.let_go_refused;
+                seen.resume_refused += s.resume_refused;
+                seen.pause_refused += s.pause_refused;
+                seen.write_refused += s.write_refused;
             }
             Err(e) => {
                 let message = (e.downcast_ref::<String>().cloned())
@@ -522,7 +526,10 @@ fn whole_works_keep_the_engines_properties_with_and_without_stops() {
         && seen.paused_rounds > 0
         && seen.released > 0
         && seen.let_go > 0
-        && seen.let_go_refused > 0;
+        && seen.let_go_refused > 0
+        && seen.resume_refused > 0
+        && seen.pause_refused > 0
+        && seen.write_refused > 0;
     // What the histories reached, said whatever comes of the test: written to the standard error itself, which the
     // test harness does not hold back as it holds back what a test prints.
     let _ = writeln!(std::io::stderr(), "the engine's histories reached: {seen:?}");
