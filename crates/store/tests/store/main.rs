@@ -502,6 +502,7 @@ fn history(d: &mut Driver) {
         (Some("high"), Some("/a/directory"), Some("an account")),
     ] {
         let on = engine::RanOn {
+            program: "claude".to_string(),
             level: "2".to_string(),
             model: "a model".to_string(),
             effort: effort.map(str::to_string),
@@ -852,6 +853,7 @@ impl Building {
             round,
             attempt,
             on: engine::RanOn {
+                program: "claude".to_string(),
                 level: "2".to_string(),
                 model: "a model".to_string(),
                 effort: None,

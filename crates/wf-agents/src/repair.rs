@@ -27,7 +27,7 @@ pub fn run(data: &Path, limit: usize) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match carry::repair::repair(data, &mut store, limit) {
+    match carry::repair::repair(data, &mut store, limit, &crate::programs()) {
         Ok(said) => {
             said.iter().for_each(|line| println!("{line}"));
             ExitCode::SUCCESS

@@ -1,0 +1,21 @@
+[package]
+name = "claude"
+description = "The agents' program `claude` (Claude Code) behind the interface of the crate program"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+decide = { path = "../decide" }
+flow = { path = "../flow" }
+program = { path = "../program" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

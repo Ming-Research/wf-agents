@@ -95,6 +95,8 @@ pub struct SettingsPage {
     /// The names of the levels the file gives, for the highest level an item may be at and the highest one round may
     /// run at.
     pub levels: Vec<String>,
+    /// The names of the agents' programs the file gives a table of, for the program the rounds are run with.
+    pub programs: Vec<String>,
     /// How the directory the file is in keeps it in git; none where it does not.
     pub git: Option<Kept>,
     /// The file each project declares what is its own in, at the root of its repository.
@@ -164,6 +166,8 @@ pub enum Change {
     Count,
     /// One of the levels.
     Level,
+    /// One of the agents' programs the file gives a table of.
+    Program,
 }
 
 /// How git keeps the file: whether its changes are all committed.
@@ -324,15 +328,25 @@ pub struct AccountDone {
     pub not_let_go: Option<String>,
 }
 
-/// The keys the page may change, by their tables and themselves joined by dots, a level's model by any level.
+/// The keys the page may change, by their tables and themselves joined by dots: of each agents' program, the model of
+/// any level and where it compacts a session.
 fn change_of(path: &[String]) -> Option<Change> {
     let parts: Vec<&str> = path.iter().map(String::as_str).collect();
     match parts.as_slice() {
-        ["owner", "language"] | ["agents", "levels", _, "model"] => Some(Change::Name),
-        ["agents", "slots"] | ["sessions", "compact_at"] => Some(Change::Count),
+        ["owner", "language"] | ["agents", "programs", _, "models", _] => Some(Change::Name),
+        ["agents", "slots"] | ["agents", "programs", _, "compact_at"] => Some(Change::Count),
         ["items", "highest_level"] | ["agents", "highest_level"] => Some(Change::Level),
+        ["agents", "program"] => Some(Change::Program),
         _ => None,
     }
+}
+
+/// The names of the tables the file gives under `[agents.<table>]`, in the order it writes them.
+fn named_under(doc: &DocumentMut, table: &str) -> Vec<String> {
+    (doc.get("agents").and_then(|agents| agents.get(table)))
+        .and_then(Item::as_table_like)
+        .map(|tables| tables.iter().map(|(name, _)| name.to_string()).collect())
+        .unwrap_or_default()
 }
 
 /// One writer of the file at a time: two changes at once would each be made on the text the other replaces.
@@ -645,16 +659,13 @@ fn shown(install: &Install, slots: usize) -> Result<SettingsPage, Refused> {
     }
     left_out(&running, &mut Vec::new(), &doc, &mut tables);
     let projects = projects_of(&mut tables, &install.declarations)?;
-    let levels = (doc.get("agents").and_then(|agents| agents.get("levels")))
-        .and_then(Item::as_table_like)
-        .map(|levels| levels.iter().map(|(name, _)| name.to_string()).collect())
-        .unwrap_or_default();
     Ok(SettingsPage {
         file: install.file.display().to_string(),
         base: digest(&text),
         unreadable: read.err(),
         tables,
-        levels,
+        levels: named_under(&doc, "levels"),
+        programs: named_under(&doc, "programs"),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
         declaration_file: flow::agents::DECLARATION.to_string(),
         projects,
@@ -970,17 +981,14 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Option<
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e| refused(format!("the file is not TOML: {e}")))?;
-    let levels: Vec<String> = (doc.get("agents").and_then(|agents| agents.get("levels")))
-        .and_then(Item::as_table_like)
-        .map(|levels| levels.iter().map(|(name, _)| name.to_string()).collect())
-        .unwrap_or_default();
+    let (levels, programs) = (named_under(&doc, "levels"), named_under(&doc, "programs"));
     let mut sets = Vec::new();
     for set in &change.set {
         let path = path_of(&set.key);
         let Some(kind) = change_of(&path) else {
             return Err(refused(format!("{} is changed only in the file", set.key)));
         };
-        let value = valued(&set.key, &kind, &set.value, &levels).map_err(refused)?;
+        let value = valued(&set.key, &kind, &set.value, (&levels, &programs)).map_err(refused)?;
         sets.push((path, value));
     }
     let (saved, read) = write(
@@ -997,8 +1005,14 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Option<
     Ok((saved, slots))
 }
 
-/// The value asked for a key, checked against what the key may be; or why it may not be that.
-fn valued(key: &str, kind: &Change, value: &JsonValue, levels: &[String]) -> Result<Value, String> {
+/// The value asked for a key, checked against what the key may be, of the levels and the programs the file names; or
+/// why it may not be that.
+fn valued(
+    key: &str,
+    kind: &Change,
+    value: &JsonValue,
+    (levels, programs): (&[String], &[String]),
+) -> Result<Value, String> {
     match (kind, value) {
         (Change::Name, JsonValue::String(name)) if !name.trim().is_empty() && !name.contains(['\n', '\r']) => {
             Ok(Value::from(name.as_str()))
@@ -1010,6 +1024,13 @@ fn valued(key: &str, kind: &Change, value: &JsonValue, levels: &[String]) -> Res
         (Change::Count, _) => Err(format!("{key} is a whole number")),
         (Change::Level, JsonValue::String(level)) if levels.contains(level) => Ok(Value::from(level.as_str())),
         (Change::Level, _) => Err(format!("{key} is one of the levels: {}", levels.join(", "))),
+        (Change::Program, JsonValue::String(program)) if programs.contains(program) => {
+            Ok(Value::from(program.as_str()))
+        }
+        (Change::Program, _) => Err(format!(
+            "{key} is one of the agents' programs the file gives a table of: {}",
+            programs.join(", ")
+        )),
     }
 }
 

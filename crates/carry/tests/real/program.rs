@@ -1,0 +1,926 @@
+//! A second agents' program, registered with the carriers as the engine's binary registers Claude's command line, and
+//! unlike it in every way the interface lets a program be (crate `program`): a script that takes its message as plain
+//! text, its form of return wrapped as the one field `reply` of an object, what its agents may do as `--allow` and
+//! `--deny`, and the account's token in a variable of its own; that names the sessions it begins itself, forks one only
+//! at its end, reports no cost, and prints a line of JSON for each thing it says. The rounds it runs, through the real
+//! carriers and the loop, show that the carriers reach a program through the interface alone: a path that went around
+//! it to Claude's command line would fail here.
+//!
+//! The script keeps, for each start, its arguments, its environment, its standard input and the form it was given
+//! beside the calls of the test, numbered as the fake of Claude's command line numbers its own.
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use decide::{BlockId, RunId};
+use program::{
+    Begin, Begun, Call, CheckStart, Done, Ending, Failure, Fields, Line, Naming, NoReturn, PriceShape, Reader,
+    Reported, RoundStart, Said, Shown, Start, Tokens, Usage,
+};
+use serde_json::{Value, json};
+use service::Act;
+use store::WorkNumber;
+
+use crate::{ACCOUNT, DECLARED_VARIABLE, Fake, On, Real, beside};
+
+/// The name the settings and the records give the program.
+pub const NAME: &str = "stand-in";
+
+/// The variable the program takes the account's token in.
+const TOKEN: &str = "WF_TEST_PROGRAM_TOKEN";
+
+/// The one field of the object the program's form of return is: the line's form, wrapped.
+const REPLY: &str = "reply";
+
+/// The program.
+struct StandIn;
+
+impl program::Program for StandIn {
+    fn name(&self) -> &str {
+        NAME
+    }
+
+    fn naming(&self) -> Naming {
+        Naming::Program
+    }
+
+    fn forks_at_earlier_round(&self) -> bool {
+        false
+    }
+
+    fn round(&self, round: &RoundStart) -> Start {
+        Start {
+            args: arguments(round),
+            stdin: round.message.as_bytes().to_vec(),
+        }
+    }
+
+    fn fork(&self, round: &RoundStart, _: Option<&str>, first: &str, question: &str) -> Start {
+        let resumed = RoundStart {
+            begin: Begin::Resume,
+            ..round.clone()
+        };
+        let mut args = arguments(&resumed);
+        args.push("--fork".to_string());
+        Start {
+            args,
+            stdin: format!("{first}\n\n{question}").into_bytes(),
+        }
+    }
+
+    fn ping(&self, round: &RoundStart) -> Start {
+        let mut args = arguments(round);
+        args.push("--refuse-tools".to_string());
+        Start {
+            args,
+            stdin: round.message.as_bytes().to_vec(),
+        }
+    }
+
+    fn check(&self, check: &CheckStart) -> Start {
+        Start {
+            args: vec!["--check".to_string(), "--model".to_string(), check.model.to_string()],
+            stdin: check.message.as_bytes().to_vec(),
+        }
+    }
+
+    fn reader(&self) -> Box<dyn Reader> {
+        Box::new(Read::default())
+    }
+
+    fn last_message(&self, _: &[u8]) -> Option<String> {
+        None
+    }
+
+    fn ending(&self, line: &[u8]) -> Ending {
+        match serde_json::from_slice::<Value>(line) {
+            Ok(value) if value.get("return").is_some() || value.get("error").is_some() => Ending::Result,
+            _ => Ending::Other,
+        }
+    }
+
+    fn shown(&self, result: &[u8]) -> Result<Shown, String> {
+        let value: Value = serde_json::from_slice(result).map_err(|e| e.to_string())?;
+        if let Some(error) = value.get("error") {
+            return Ok(Shown::Failed(error.as_str().map(str::to_string)));
+        }
+        Ok(Shown::Returned {
+            text: None,
+            structured: value["return"].get(REPLY).cloned(),
+            turns: None,
+            duration_ms: None,
+            models: Vec::new(),
+            written: None,
+        })
+    }
+
+    fn done(&self, _: &[u8]) -> Vec<Done> {
+        Vec::new()
+    }
+
+    fn refuses(&self, _: Begin, said: &str) -> bool {
+        said.contains("no such session")
+    }
+
+    fn words(&self, report: &str) -> Option<Failure> {
+        report.contains("at its usage limit").then_some(Failure::UsageLimit)
+    }
+
+    fn gave_up(&self, _: &str, _: &Fields) -> bool {
+        false
+    }
+
+    fn resets_at(&self, _: &str, _: u64, _: &dyn Fn(Option<&str>) -> Option<i64>) -> Option<u64> {
+        None
+    }
+
+    fn words_given(&self, context: &str) -> String {
+        context.to_string()
+    }
+
+    fn words_of(&self, given: &str) -> Option<String> {
+        Some(given.to_string())
+    }
+
+    fn variables(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn directory(&self) -> Option<&str> {
+        None
+    }
+
+    fn token(&self) -> &str {
+        TOKEN
+    }
+
+    fn owns(&self, variable: &str) -> bool {
+        variable.starts_with("WF_TEST_PROGRAM_")
+    }
+
+    fn credential(&self, variable: &str) -> bool {
+        variable == "WF_TEST_PROGRAM_KEY"
+    }
+
+    fn directory_faults(&self, _: &Path) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn making_token(&self, command: &str) -> String {
+        format!("{command} make-token")
+    }
+
+    fn token_life_ms(&self) -> u64 {
+        30 * 24 * 60 * 60 * 1000
+    }
+
+    fn service(&self, _: &dyn Fn(&str) -> Option<String>) -> String {
+        "stand-in.invalid:443".to_string()
+    }
+
+    fn knows_model(&self, model: &str) -> bool {
+        !model.is_empty()
+    }
+
+    fn model_of<'a>(&self, name: &'a str) -> &'a str {
+        name
+    }
+
+    fn cache_ms(&self) -> Option<u64> {
+        Some(10 * 60 * 1000)
+    }
+
+    fn compact_range(&self) -> (u64, u64) {
+        (1_000, 100_000)
+    }
+
+    fn price_shape(&self) -> PriceShape {
+        PriceShape {
+            written_short: 1.0,
+            written_long: 1.0,
+            output: 4.0,
+            read_most: 0.5,
+        }
+    }
+}
+
+/// The arguments of a start of the program in the session `round` says: its model, effort and system prompt, the line's
+/// form wrapped as the one field [`REPLY`] of an object, where it compacts, what the agents may do and are refused,
+/// and the session gone on in, where it is gone on in.
+fn arguments(round: &RoundStart) -> Vec<String> {
+    let form: Value = serde_json::from_str(round.form).unwrap_or(Value::Null);
+    let wrapped = json!({ "type": "object", "properties": { REPLY: form }, "required": [REPLY] });
+    let mut args = vec![
+        "--model".to_string(),
+        round.model.to_string(),
+        "--system".to_string(),
+        round.system.to_string(),
+        "--form".to_string(),
+        wrapped.to_string(),
+        "--compact-at".to_string(),
+        round.compact_at.to_string(),
+    ];
+    if let Some(effort) = round.effort {
+        args.extend(["--effort".to_string(), effort.to_string()]);
+    }
+    let permissions = round.permissions;
+    if permissions.reads_only {
+        args.push("--reads-only".to_string());
+    }
+    for ability in &permissions.may {
+        args.extend(["--allow".to_string(), ability.word().to_string()]);
+    }
+    let changes = permissions.changes.iter().filter(|_| permissions.reads_only);
+    for command in permissions.commands.iter().chain(changes) {
+        args.extend(["--deny".to_string(), command.clone()]);
+    }
+    if let (Begin::Resume, Some(session)) = (round.begin, round.session) {
+        args.extend(["--resume".to_string(), session.to_string()]);
+    }
+    args
+}
+
+/// The program's stream as it is read: a line `{"session":…}` names the session it began, `{"call":…}` is a call to
+/// the model with its tokens, `{"return":…}` is its result holding its return, and `{"error":…}` its result as an
+/// error, in words.
+#[derive(Default)]
+struct Read {
+    lines: usize,
+    session: Option<String>,
+    calls: Vec<Call>,
+    results: Vec<Reported>,
+    returned: Option<Value>,
+    error: Option<String>,
+    begun: Option<Begun>,
+}
+
+impl Reader for Read {
+    fn line(&mut self, line: &[u8]) -> Line {
+        let Ok(value) = serde_json::from_slice::<Value>(line) else {
+            return Line::default();
+        };
+        self.lines += 1;
+        self.begun.get_or_insert_with(Begun::default);
+        let mut said = Vec::new();
+        if let Some(session) = value["session"].as_str() {
+            self.session = Some(session.to_string());
+        }
+        if let Some(call) = value.get("call") {
+            let count = |key: &str| call[key].as_u64().unwrap_or_default();
+            let tokens = Tokens {
+                input: count("input"),
+                written_long: count("written"),
+                read: count("read"),
+                output: count("output"),
+                ..Tokens::default()
+            };
+            said.push(Said::Own {
+                fresh: tokens.input,
+                read: tokens.read,
+                written: tokens.written_long,
+            });
+            self.calls.push(Call {
+                model: call["model"].as_str().unwrap_or_default().to_string(),
+                tokens,
+                span: self.results.len(),
+            });
+        }
+        let result = value
+            .get("return")
+            .cloned()
+            .map(Ok)
+            .or_else(|| value.get("error").cloned().map(Err));
+        if let Some(result) = result {
+            let spent = self.calls.iter().filter(|call| call.span == self.results.len());
+            let mut usage = Usage {
+                turns: 1,
+                ..Usage::default()
+            };
+            for call in spent {
+                usage.input += call.tokens.input;
+                usage.written += call.tokens.written_long;
+                usage.read += call.tokens.read;
+                usage.output += call.tokens.output;
+                usage.context = Some(call.tokens.prompt());
+            }
+            self.results.push(Reported {
+                since: None,
+                total: None,
+                usage,
+                unreadable: None,
+            });
+            match result {
+                Ok(returned) => self.returned = Some(returned),
+                Err(error) => self.error = Some(error.as_str().unwrap_or_default().to_string()),
+            }
+        }
+        Line { kept: true, said }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lines == 0
+    }
+
+    fn calls(&self) -> &[Call] {
+        &self.calls
+    }
+
+    fn results(&self) -> &[Reported] {
+        &self.results
+    }
+
+    fn returned(&self, words: &flow::agents::ProgramWords) -> Result<Value, NoReturn> {
+        if let Some(error) = &self.error {
+            return Err(NoReturn {
+                why: flow::agents::fill(&words.error, &[("said", error.as_str())]),
+                report: error.clone(),
+            });
+        }
+        (self.returned.as_ref())
+            .and_then(|returned| returned.get(REPLY).cloned())
+            .ok_or_else(|| NoReturn {
+                why: words.no_return.clone(),
+                report: String::new(),
+            })
+    }
+
+    fn has_result(&self) -> bool {
+        !self.results.is_empty()
+    }
+
+    fn answer(&self) -> Option<String> {
+        None
+    }
+
+    fn fields(&self) -> Fields {
+        Fields {
+            printed: self.has_result(),
+            began: self.begun.is_some(),
+            ..Fields::default()
+        }
+    }
+
+    fn answered(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
+    fn begun(&self) -> Option<&Begun> {
+        self.begun.as_ref()
+    }
+
+    fn session(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
+    fn refusal(&self) -> Option<Begin> {
+        None
+    }
+}
+
+/// The program's script, which keeps what it is given in `calls` and answers the trial flow's cells: it names a
+/// session `stand-in-<n>` where it begins one, makes one call to the model for each message, and prints its return
+/// wrapped as its form is, dealing with what its message says ran it; a fork and a ping return which they are and the
+/// session they went on in.
+fn script(dir: &Path, calls: &Path) -> PathBuf {
+    let script = format!(
+        r#"#!/bin/sh
+# The short request that checks the outside, which no test here is about, is answered and kept apart from the starts.
+if [ "$1" = --check ]; then
+    cat > /dev/null
+    printf '{{"call":{{"model":"%s","input":10,"read":0,"written":0,"output":1}}}}\n{{"return":{{"reply":{{}}}}}}\n' "$3"
+    exit 0
+fi
+log='{calls}'
+# Each start takes the first number no start has taken, by making a directory of it, which only one start can make:
+# starts that run at once, as a round of another line beside a fork, keep what they are given apart.
+n=1
+while ! mkdir "$log/$n.start" 2>/dev/null; do
+    n=$((n + 1))
+done
+printf '%s\n' "$@" > "$log/$n.args"
+env > "$log/$n.env"
+prev=''
+resume=''
+model=''
+kind=round
+for arg in "$@"; do
+    [ "$prev" = --form ] && printf '%s' "$arg" > "$log/$n.schema"
+    [ "$prev" = --resume ] && resume=$arg
+    [ "$prev" = --model ] && model=$arg
+    [ "$arg" = --fork ] && kind=fork
+    [ "$arg" = --refuse-tools ] && kind=ping
+    prev=$arg
+done
+cat > "$log/$n.stdin"
+if [ -z "$resume" ]; then
+    printf '{{"session":"stand-in-%s"}}\n' "$n"
+fi
+call() {{
+    printf '{{"call":{{"model":"%s","input":100,"read":1000,"written":0,"output":10}}}}\n' "$model"
+}}
+call
+# A fork is given two messages, its first and the question, each answered by a result of its own.
+if [ "$kind" = fork ]; then
+    printf '{{"return":{{"reply":{{"first":"read"}}}}}}\n'
+    call
+fi
+if [ "$kind" != round ]; then
+    printf '{{"return":{{"reply":{{"%s":"of %s"}}}}}}\n' "$kind" "$resume"
+    exit 0
+fi
+first=$(grep -m 1 -E '^# (Plan|Build|Review)$' "$log/$n.stdin" | sed 's/^# //')
+dealt=$(sed -n '/^## Why you are run$/,$p' "$log/$n.stdin" | sed -n 's/^- `\([^`]*\)`.*$/"\1"/p' | paste -sd, -)
+case "$first" in
+    Plan) out='"plan":"Greet by name."' ;;
+    Build)
+        echo "$n" >> built.txt
+        git add built.txt
+        git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Build the greeting'
+        out="\"code\":\"A greeting, in commit $(git rev-parse HEAD).\"" ;;
+    Review) out='"verdict":{{"value":"yes","why":"Fine."}}' ;;
+esac
+printf '{{"return":{{"reply":{{"outcome":{{"dealt_with":[%s],"meaning_unchanged":[],"outputs":{{%s}}}}}}}}}}\n' "$dealt" "$out"
+"#,
+        calls = calls.display(),
+    );
+    let path = dir.join("stand-in");
+    std::fs::write(&path, script).expect("the script is written");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("the script can be run");
+    path
+}
+
+/// The trial flow's loop, the account [`ACCOUNT`] in use, its rounds run with the stand-in, registered beside Claude's
+/// command line as the binary registers its own, its table naming the script, a model of each level, and where it
+/// compacts and keeps a session warm.
+fn stand_in() -> Real {
+    let mut real = Real::open(On::Trial, Fake::default(), None, "true");
+    beside_claude(&mut real);
+    real.settings.agents.program = NAME.to_string();
+    real.restart();
+    real
+}
+
+/// Registers the stand-in beside Claude's command line, as the binary registers its own, and gives it a table in the
+/// settings naming the script, a model of each level, and where it compacts and keeps a session warm; the program in
+/// use is left as it is, and the loop is not started again. Gives the script's command.
+fn beside_claude(real: &mut Real) -> String {
+    std::fs::create_dir_all(calls(real)).expect("the directory of the calls is made");
+    let command = script(real.calls_dir().parent().expect("the test's directory"), &calls(real));
+    let command = command.display().to_string();
+    let table = carry::settings::Program {
+        command: command.clone(),
+        models: [("1", "small"), ("2", "large")]
+            .map(|(level, model)| (level.to_string(), model.to_string()))
+            .into(),
+        compact_at: 50_000,
+        warm_minutes: 5,
+    };
+    real.settings.agents.programs.insert(NAME.to_string(), table);
+    real.programs =
+        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(StandIn)], claude::NAME).expect("two programs");
+    command
+}
+
+/// What the program was given at its start of this number, the first being one.
+struct Given {
+    args: Vec<String>,
+    env: BTreeMap<String, String>,
+    stdin: String,
+}
+
+/// Where the script keeps what it is given, beside the calls of the fake of Claude's command line.
+fn calls(real: &Real) -> PathBuf {
+    real.calls_dir().with_file_name("stand-in-calls")
+}
+
+impl Given {
+    fn of(real: &Real, n: usize) -> Given {
+        let read = |what: &str| std::fs::read_to_string(calls(real).join(format!("{n}.{what}")));
+        let env = read("env").expect("the environment is kept");
+        Given {
+            args: read("args")
+                .expect("the arguments are kept")
+                .lines()
+                .map(str::to_string)
+                .collect(),
+            env: (env.lines())
+                .filter_map(|line| line.split_once('='))
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            stdin: read("stdin").unwrap_or_default(),
+        }
+    }
+
+    /// The value after the flag, where the arguments name it.
+    fn after(&self, flag: &str) -> Option<&str> {
+        let at = self.args.iter().position(|a| a == flag)?;
+        self.args.get(at + 1).map(String::as_str)
+    }
+
+    /// Each value given after the flag, in order.
+    fn all(&self, flag: &str) -> Vec<&str> {
+        (self.args.windows(2))
+            .filter(|pair| pair[0] == flag)
+            .map(|pair| pair[1].as_str())
+            .collect()
+    }
+}
+
+/// How many starts of the program its script kept.
+fn starts(real: &Real) -> usize {
+    (1..)
+        .take_while(|n| calls(real).join(format!("{n}.args")).exists())
+        .count()
+}
+
+/// The number of the one start of the program the script kept of which `which` holds.
+fn start_of(real: &Real, which: impl Fn(&Given) -> bool) -> usize {
+    let found: Vec<usize> = (1..=starts(real)).filter(|n| which(&Given::of(real, *n))).collect();
+    let [one] = found[..] else {
+        panic!("{} starts of the kind, not one", found.len())
+    };
+    one
+}
+
+/// The numbers of the starts of the program the script kept whose arguments name the flag.
+fn starts_with(real: &Real, flag: &str) -> Vec<usize> {
+    (1..=starts(real))
+        .filter(|n| Given::of(real, *n).args.iter().any(|a| a == flag))
+        .collect()
+}
+
+/// Lets the work on once its round's cost, not known, has made it wait for the owner, until its run of the cell has
+/// finished.
+async fn let_on_until_finished(real: &mut Real, work: WorkNumber, cell: &str) {
+    while !real.finished(work).iter().any(|c| c == cell) {
+        real.until(|real| real.paused(work) || real.finished(work).iter().any(|c| c == cell))
+            .await;
+        if real.paused(work) {
+            real.act(work, Act::Resume);
+        }
+    }
+}
+
+// A round under a program that is not Claude's command line runs through the carriers as that program says: given its
+// message as it takes it, the line's form wrapped as its own form, what its agents may do in its own flags and the
+// account's token in its own variable, none of Claude's; its return read back unwrapped and handed in. Its try records
+// the program and the session the program named; and a cost it reports none of, on a work with no report of its
+// model, is not known, by the carriers' rule, not the program's. Fails where the carriers start, read or price a
+// round in Claude's way. A plan's round: a second or so.
+#[tokio::test]
+async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_return_is_read_back_unwrapped() {
+    let mut real = stand_in();
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    let_on_until_finished(&mut real, work, "plan").await;
+    let n = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Plan"));
+    let given = Given::of(&real, n);
+    // The form it was given is the line's, as the one field of its own.
+    let form: Value = serde_json::from_str(&real.form("engineer")).expect("the line's form");
+    let schema = std::fs::read_to_string(calls(&real).join(format!("{n}.schema"))).expect("the form given is kept");
+    let schema: Value = serde_json::from_str(&schema).expect("the form given is JSON");
+    assert_eq!(schema["properties"][REPLY], form);
+    assert_eq!(schema["required"], json!([REPLY]));
+    // Its return, unwrapped, handed in as the plan.
+    let kept = real.work(work);
+    let plan = BlockId::from("plan");
+    let at = (kept.records.finished.iter())
+        .filter(|f| f.writes.iter().any(|w| w.block == plan))
+        .map(|f| f.at)
+        .max()
+        .expect("the plan was written");
+    assert_eq!(kept.contents[&(plan, at)], "Greet by name.");
+    // What its agents may do, in its flags, and none of Claude's.
+    assert!(given.all("--allow").contains(&"shell"), "{:?}", given.args);
+    assert!(given.all("--deny").contains(&"git push"), "{:?}", given.args);
+    for claude in [
+        "--allowedTools",
+        "--disallowedTools",
+        "--json-schema",
+        "--session-id",
+        "--input-format",
+    ] {
+        assert!(!given.args.iter().any(|a| a == claude), "{claude}: {:?}", given.args);
+    }
+    // The account's token, in its own variable, and none in Claude's.
+    assert_eq!(given.env.get(TOKEN).map(String::as_str), Some(crate::TOKEN));
+    assert!(!given.env.contains_key("CLAUDE_CODE_OAUTH_TOKEN"), "{:?}", given.env);
+    assert!(!given.env.contains_key("CLAUDE_CONFIG_DIR"), "{:?}", given.env);
+    // The try records the program and the session it named.
+    let plan_run = real.run_of(work, "plan");
+    let tries: Vec<&str> = (kept.ran.iter())
+        .filter(|ran| ran.run == plan_run)
+        .map(|ran| ran.on.program.as_str())
+        .collect();
+    assert_eq!(tries, [NAME]);
+    let said: Vec<&str> = (kept.said_sessions.iter())
+        .filter(|said| said.run == plan_run)
+        .map(|said| said.id.as_str())
+        .collect();
+    assert_eq!(said, ["stand-in-1"]);
+    // Its cost, which it reports none of, not known.
+    let spent = kept.spent[&(plan_run, 1)];
+    assert_eq!((spent.usd_micros, spent.unpriced), (0, true));
+}
+
+// A line's next round under a program that names its sessions goes on in the session the program named in the line's
+// round before, as the records keep it, and so does every start that goes on in it: a fork at the session's end and a
+// keep-warm ping, which refuses every tool. A fork that would begin at an earlier round, which the program cannot,
+// is refused, saying so, and runs nothing. Every start has GIT_ALLOW_PROTOCOL=none and the variable the project's
+// declaration names. Fails where a session is gone on in under the engine's id, a fork is run that the program cannot
+// begin there, or a start is given its environment otherwise than every other. Two rounds, a fork and a ping: a few
+// seconds.
+#[tokio::test]
+async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_program_named() {
+    let mut real = stand_in();
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    let_on_until_finished(&mut real, work, "build").await;
+    let plan = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Plan"));
+    let build = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Build"));
+    assert_eq!(Given::of(&real, plan).after("--resume"), None);
+    assert_eq!(Given::of(&real, build).after("--resume"), Some("stand-in-1"));
+    let kept = real.work(work);
+    let said: Vec<&str> = kept.said_sessions.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(said, ["stand-in-1"], "a session gone on in is named by none");
+    // The carriers as the loop hands them a fork and a ping: the loop's own way to a fork reads the works through the
+    // loop, which this test runs itself.
+    let carriers = carry::carriers_keeping(
+        real.settings.clone(),
+        real.programs.clone(),
+        &real.data,
+        beside(),
+        std::slice::from_ref(&real.flow),
+        real.tokens.clone(),
+    )
+    .expect("the carriers are made");
+    let fork_of = |run: RunId, question: &str| {
+        let driver = real.service.driver();
+        let kept = driver.work(work).expect("the work");
+        service::Fork {
+            work,
+            outline: Arc::new(kept.on.outline().expect("the version the work is on is kept").clone()),
+            item: kept.item.clone(),
+            kept: Arc::new(kept.work.clone()),
+            run,
+            round: 1,
+            question: question.to_string(),
+            ended: false,
+            accounts: driver.accounts().clone(),
+            limits: driver.limits(),
+        }
+    };
+    // The plan's round is an earlier one of the session, which the build went on past.
+    let earlier = fork_of(real.run_of(work, "plan"), "Why the plan?");
+    let refused = carriers.agents.fork(earlier).await.expect_err("refused");
+    assert!(
+        refused.why.contains(&format!(
+            "the agents' program {NAME} can fork a session only at its end"
+        )),
+        "{}",
+        refused.why
+    );
+    assert!(starts_with(&real, "--fork").is_empty(), "a refused fork runs nothing");
+    let at_end = fork_of(real.run_of(work, "build"), "Why the build?");
+    let forked = carriers
+        .agents
+        .fork(at_end)
+        .await
+        .expect("the fork at the session's end runs");
+    assert_eq!(forked.answer.as_deref(), Some(r#"{"fork":"of stand-in-1"}"#));
+    let [fork] = starts_with(&real, "--fork")[..] else {
+        panic!("one fork ran")
+    };
+    let forked = Given::of(&real, fork);
+    assert_eq!(forked.after("--resume"), Some("stand-in-1"), "{:?}", forked.args);
+    assert!(forked.stdin.ends_with("\n\nWhy the build?"), "{}", forked.stdin);
+    // A keep-warm ping of the line's session.
+    let ping = {
+        let kept = real.service.driver().work(work).expect("the work");
+        service::Ping {
+            work,
+            flow: Arc::new(real.flow.clone()),
+            line: "engineer".to_string(),
+            session: 0,
+            item: kept.item.clone(),
+            kept: Arc::new(kept.work.clone()),
+            account: Some(ACCOUNT.to_string()),
+        }
+    };
+    let (to, mut pinged) = tokio::sync::mpsc::unbounded_channel();
+    carriers
+        .agents
+        .ping(ping, service::PingReply::new(work, "engineer".to_string(), 0, to));
+    tokio::time::timeout(Duration::from_secs(20), pinged.recv())
+        .await
+        .expect("the ping ends")
+        .expect("it says how it ended");
+    let [ping] = starts_with(&real, "--refuse-tools")[..] else {
+        panic!("one ping ran")
+    };
+    assert_eq!(Given::of(&real, ping).after("--resume"), Some("stand-in-1"));
+    for (n, start) in [(plan, "plan"), (build, "build"), (fork, "fork"), (ping, "ping")] {
+        let given = Given::of(&real, n);
+        assert_eq!(
+            given.env.get("GIT_ALLOW_PROTOCOL").map(String::as_str),
+            Some("none"),
+            "{start}"
+        );
+        assert_eq!(
+            given.env.get("RUSTUP_AUTO_INSTALL").map(String::as_str),
+            Some(DECLARED_VARIABLE),
+            "{start}"
+        );
+        assert_eq!(given.env.get(TOKEN).map(String::as_str), Some(crate::TOKEN), "{start}");
+    }
+}
+
+// The environment of a start of the program, as the carriers build it for every program alike: the engine's own
+// variables, the program's, the project's declared ones, the token in the program's own variable, and last what every
+// agent's program has beside the flows, which a declared value cannot change. Fails where the program's environment
+// is built in another order than Claude's. Microseconds.
+#[test]
+fn a_declared_git_protocol_does_not_change_what_every_program_has_beside_the_flows() {
+    let settings =
+        carry::Settings::read(include_str!("../../install.sample.toml"), &crate::programs()).expect("the sample reads");
+    let declared = BTreeMap::from([
+        ("GIT_ALLOW_PROTOCOL".to_string(), "file".to_string()),
+        ("RUSTUP_AUTO_INSTALL".to_string(), DECLARED_VARIABLE.to_string()),
+    ]);
+    let refused = beside().refused.environment;
+    let env = carry::cli::environment(
+        &settings.agents,
+        &StandIn,
+        Path::new("/the/profile"),
+        [("PATH".to_string(), "/bin".to_string())],
+        &declared,
+        &refused,
+        &service::Token::new("a token".to_string()),
+    );
+    let last = |name: &str| env.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+    assert_eq!(last("GIT_ALLOW_PROTOCOL"), Some("none"));
+    assert_eq!(last("RUSTUP_AUTO_INSTALL"), Some(DECLARED_VARIABLE));
+    assert_eq!(last(TOKEN), Some("a token"));
+    assert_eq!(last("CLAUDE_CODE_OAUTH_TOKEN"), None);
+    assert_eq!(last("CLAUDE_CONFIG_DIR"), None, "the program reads no directory");
+}
+
+// The command the owner runs to make an account's token, as the Settings view shows it, is the program in use's, made
+// from its command, and not Claude's. Fails where the carriers make the tokens' command Claude's whatever the program.
+// Milliseconds.
+#[tokio::test]
+async fn the_command_that_makes_an_accounts_token_is_the_program_in_uses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let mut settings =
+        carry::Settings::read(include_str!("../../install.sample.toml"), &crate::programs()).expect("the sample reads");
+    settings.projects.clear();
+    let mut table = settings.program().clone();
+    table.command = "/the/stand-in".to_string();
+    (table.compact_at, table.warm_minutes) = (50_000, 5);
+    settings.agents.program = NAME.to_string();
+    settings.agents.programs.insert(NAME.to_string(), table);
+    let programs =
+        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(StandIn)], claude::NAME).expect("two programs");
+    let carriers = carry::carriers(settings, programs, dir.path(), beside(), &[]).expect("the carriers are made");
+    assert_eq!(carriers.tokens.making(), "/the/stand-in make-token");
+}
+
+// The owner takes another program into use while a work goes on (the Settings view writes `agents.program`, and the
+// engine reads it as it starts). A session holds what its own program kept of it, under that program's id, which no
+// other program can go on in: the stand-in knows only the sessions it named itself, as a second program such as Codex
+// knows nothing of a session of Claude's command line (#447, section 5). So the line's next round, under the stand-in,
+// begins a new session, recorded as begun for the change of program (`Why::Program`), and is not handed the id of the
+// session Claude's command line ran; a fork of that session is refused, saying which program made it. And every agent
+// is refused the command of each agents' program the installation names, not only the one in use, so that no round
+// starts a program where nothing counts it (decision heavy-commands-are-the-projects, `flow/agents/refused.toml`): the
+// plan's round under Claude's command line is refused the stand-in, and the build's round under the stand-in is refused
+// Claude's command line. Fails where a line goes on under the new program in the old program's session, or a round is
+// refused only the program in use. Three rounds and a fork: a few seconds.
+#[tokio::test]
+async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_taken_into_use_and_each_is_refused_both() {
+    let fake = Fake {
+        question_first: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Trial, fake, None, "true");
+    let stand_in = beside_claude(&mut real);
+    real.restart();
+    let claude_command = real.settings.agents.programs[claude::NAME].command.clone();
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    // The plan, and the build's first run, which asks the owner, run under Claude's command line.
+    real.until(|real| real.waited_question(work).is_some()).await;
+    let plan_call = (real.calls().into_iter())
+        .find(|call| call.of("Plan"))
+        .expect("the plan ran under Claude's command line");
+    let refused = format!("Bash({stand_in} *)");
+    assert!(
+        plan_call.args.iter().any(|arg| arg.contains(&refused)),
+        "the round is not refused the stand-in: {:?}",
+        plan_call.args
+    );
+    // The owner takes the stand-in into use, and the engine starts again with it.
+    real.settings.agents.program = NAME.to_string();
+    real.restart();
+    real.answer(work);
+    // The answer runs the build again, under the stand-in, until that run has finished: its cost, which the stand-in
+    // reports none of, has the work wait for the owner, who lets it on.
+    let builds = |real: &Real| -> Vec<RunId> {
+        (real.work(work).records.started.iter())
+            .filter(|s| s.cell.as_str() == "build")
+            .map(|s| s.run)
+            .collect()
+    };
+    let again = |real: &Real| {
+        let runs = builds(real);
+        runs.len() == 2 && real.work(work).records.finished.iter().any(|f| f.run == runs[1])
+    };
+    while !again(&real) {
+        real.until(|real| real.paused(work) || again(real)).await;
+        if real.paused(work) {
+            real.act(work, Act::Resume);
+        }
+    }
+    let kept = real.work(work);
+    // Each try records the program it ran with: the build's first run Claude's, its second the stand-in's, which said
+    // the session it began.
+    let runs = builds(&real);
+    let programs: Vec<(RunId, usize, &str)> = (kept.ran.iter())
+        .filter(|ran| runs.contains(&ran.run))
+        .map(|ran| (ran.run, ran.round, ran.on.program.as_str()))
+        .collect();
+    assert_eq!(programs, [(runs[0], 1, claude::NAME), (runs[1], 1, NAME)]);
+    let build_run = runs[1];
+    let anew: Vec<&work::Why> = (kept.sessions.iter())
+        .filter(|s| s.line == "engineer")
+        .map(|s| &s.why)
+        .collect();
+    assert!(
+        anew.contains(&&work::Why::Program {
+            was: claude::NAME.to_string()
+        }),
+        "{anew:?}"
+    );
+    // The build's second run is the stand-in's one start of the engineer's line: the review is another line's.
+    let builds: Vec<usize> = (1..=starts(&real))
+        .filter(|n| !Given::of(&real, *n).stdin.lines().any(|line| line == "# Review"))
+        .collect();
+    let [build] = builds[..] else {
+        let heads: Vec<String> = (1..=starts(&real))
+            .map(|n| {
+                Given::of(&real, n)
+                    .stdin
+                    .lines()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            })
+            .collect();
+        panic!("{} starts of the build, not one: {heads:?}", builds.len())
+    };
+    let given = Given::of(&real, build);
+    assert_eq!(given.after("--resume"), None, "{:?}", given.args);
+    let denied = given.all("--deny");
+    assert!(denied.contains(&claude_command.as_str()), "{denied:?}");
+    assert!(denied.contains(&stand_in.as_str()), "{denied:?}");
+    let said = (kept.said_sessions.iter().rev())
+        .find(|said| said.run == build_run)
+        .map(|said| said.id.clone());
+    assert_eq!(said, Some(format!("stand-in-{build}")));
+    // A fork of the plan's round, in the session Claude's command line made, is refused, saying so.
+    let carriers = carry::carriers_keeping(
+        real.settings.clone(),
+        real.programs.clone(),
+        &real.data,
+        beside(),
+        std::slice::from_ref(&real.flow),
+        real.tokens.clone(),
+    )
+    .expect("the carriers are made");
+    let fork = {
+        let driver = real.service.driver();
+        let kept = driver.work(work).expect("the work");
+        service::Fork {
+            work,
+            outline: Arc::new(kept.on.outline().expect("the version the work is on is kept").clone()),
+            item: kept.item.clone(),
+            kept: Arc::new(kept.work.clone()),
+            run: real.run_of(work, "plan"),
+            round: 1,
+            question: "Why the plan?".to_string(),
+            ended: false,
+            accounts: driver.accounts().clone(),
+            limits: driver.limits(),
+        }
+    };
+    let refused = carriers.agents.fork(fork).await.expect_err("refused");
+    assert!(
+        refused.why.contains("made by the agents' program claude"),
+        "{}",
+        refused.why
+    );
+    assert!(starts_with(&real, "--fork").is_empty(), "a refused fork runs nothing");
+}

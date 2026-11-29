@@ -15,6 +15,10 @@ The project's setting `project.test_names`, which the tool's words name, says ho
 What is one project's alone (its files, tests, workflows, heavy, check and lock commands, how its pull requests merge) is in its declaration; the installation keeps what is of its machine.
 - replaced: Keeping the local check command, the merge method, branch deletion and the fast workflow's time limit in the installation's settings was on main; the owner changed it, because each installation had to copy them, and it was not clear whose they were.
 
+### decision a-programs-own-settings-are-in-its-table
+What only one agents' program means (its command, each level's model, the warm minutes and the compaction context) is in its table `[agents.programs.<name>]`; `agents.program` names the one in use.
+- rejected: an agent proposed adding only `agents.program`, keeping the command and the numbers of `[sessions]` as the program in use's, with each level's models by program; the owner rejected it, because a switch of program would then need the command and any number out of its range changed too.
+
 ### decision a-declaration-is-wf-agents-toml-at-the-root
 A project's declaration is `wf-agents.toml` at the root of its repository, read from its main branch; no default declaration stands beside the flows for a project that has none.
 - replaced: The declaration was `flow/project.toml`, beside the flows, with a copy of it read there for the page and the commands, was on main; the owner changed it, because the declaration is the project's, not the flows', and a copy beside the flows is a default no project owns.

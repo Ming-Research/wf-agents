@@ -161,6 +161,40 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     assert!(w.moments.len() > 20);
 }
 
+// Each try loads back with the agents' program it ran with, one try of another program beside one of `claude`, and the
+// session id its program said loads back with the try that said it. Fails where the program or the id is not kept, or
+// is kept of another try. Milliseconds, on a file of its own.
+#[test]
+fn a_try_loads_back_with_the_program_it_ran_with_and_the_session_id_its_program_said() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    for (attempt, program) in [(1, "claude"), (2, "another program")] {
+        let on = engine::RanOn {
+            program: program.to_string(),
+            level: "2".to_string(),
+            model: "a model".to_string(),
+            effort: None,
+            directory: None,
+            account: None,
+        };
+        d.on(Event::Ran { run, attempt, on });
+    }
+    d.on(Event::SaidSession {
+        run,
+        attempt: 2,
+        id: "the program's own id".to_string(),
+    });
+    let tries: Vec<(usize, &str)> = (d.work.ran.iter())
+        .map(|r| (r.attempt, r.on.program.as_str()))
+        .collect();
+    assert_eq!(tries, [(1, "claude"), (2, "another program")]);
+    let said: Vec<(RunId, usize, usize, &str)> = (d.work.said_sessions.iter())
+        .map(|s| (s.run, s.round, s.attempt, s.id.as_str()))
+        .collect();
+    assert_eq!(said, [(run, 1, 2, "the program's own id")]);
+}
+
 #[test]
 fn a_new_work_loads_with_nothing_kept_of_it() {
     let mut store = Store::in_memory().expect("the store opens");

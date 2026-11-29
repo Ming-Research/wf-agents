@@ -61,7 +61,7 @@ fn repository(repo: &Path, declaration: Option<&[u8]>) {
 
 /// What the engine finds of one project of each name, hosted in its local repository holding that declaration on main.
 fn found(dir: &Path, projects: &[(&str, Vec<u8>)]) -> (BTreeMap<String, Result<Declared, String>>, Vec<String>) {
-    let mut settings = Settings::read(SAMPLE).expect("the sample reads");
+    let mut settings = Settings::read(SAMPLE, &crate::programs()).expect("the sample reads");
     let sample = settings.projects["example"].clone();
     settings.projects.clear();
     for (name, declaration) in projects {
@@ -71,7 +71,7 @@ fn found(dir: &Path, projects: &[(&str, Vec<u8>)]) -> (BTreeMap<String, Result<D
         settings.projects.insert(name.to_string(), project);
     }
     let beside = flow::agents::read(&flows()).expect("the files beside the flows");
-    declared(&settings, &beside, &[])
+    declared(&settings, &crate::programs(), &beside, &[])
 }
 
 // A declaration is the owner's to let change, as it names commands the engine runs: it holds its project unless
