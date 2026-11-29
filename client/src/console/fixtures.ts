@@ -649,14 +649,20 @@ type TalkSaid = Omit<TalkMessage, 'answered'>;
 /// works from 30000, each titled by the state it stands in, so that how each is drawn can be looked at side by side;
 /// groups of an item over items in mixed states, to look at what an item over others takes from them; and a larger
 /// tree of a hundred or so items in states drawn at random, the same each time, to look at the tree as a whole. With
-/// them, what was said in the talks of some of them, by the item.
-export function stateItems(start = Date.now()): { items: Item[]; talks: Map<number, TalkSaid[]> } {
+/// them, by the item, what was said in the talks of some of them and the question each work that waits for one asks.
+export function stateItems(start = Date.now()): {
+  items: Item[];
+  talks: Map<number, TalkSaid[]>;
+  questions: Map<number, Question[]>;
+} {
   const project = 'States';
   let number = 3000;
   let workNumber = 30000;
   let seed = 11;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const items: Item[] = [];
+  // The questions put to the owner, by the item whose work waits for them.
+  const questions = new Map<number, Question[]>();
   const call = (o: Partial<Extract<Waited, { kind: 'call' }>> = {}): Waited => ({
     kind: 'call',
     call: 7,
@@ -681,19 +687,56 @@ export function stateItems(start = Date.now()): { items: Item[]; talks: Map<numb
       mayMove: false,
     },
   };
-  const answer = (q: string, why: string): Wait => wait(`answer-${q}`, why, { kind: 'answer', question: q, version: 1 });
+  /// How a work stands, and the question it waits for the owner to answer, where it waits for one.
+  type State = { now: Now; cells: CellNow[]; waits?: Wait[]; paused?: Pauser; asks?: Question };
+  /// A work that waits at `cell` for the owner's answer to the question `q`, its first version, which recommends the
+  /// first option; `why` is what the wait says.
+  const asking = (
+    cell: string,
+    why: string,
+    q: { name: string; engine: boolean; ask: string; options: [string, string][] },
+  ): State => ({
+    now: { kind: 'waits', at: cell, on: [{ kind: 'answer', question: q.name }] },
+    cells: cellsAt(cell, 'resting'),
+    waits: [wait(`answer-${q.name}`, why, { kind: 'answer', question: q.name, version: 1 })],
+    asks: {
+      name: q.name,
+      cell,
+      version: 1,
+      engine: q.engine,
+      waits: true,
+      tree: false,
+      withdrawn: null,
+      ask: q.ask,
+      options: q.options.map(([does, follows]) => ({ does, follows })),
+      recommends: 1,
+      answer: null,
+    },
+  });
   /// How a work stands, by a name of the state the owner reads.
-  const states: Record<string, { now: Now; cells: CellNow[]; waits?: Wait[]; paused?: Pauser }> = {
-    问题等你回答: {
-      now: { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'scope' }] },
-      cells: cellsAt('research', 'resting'),
-      waits: [answer('scope', 'Which of two scopes should the work take?')],
-    },
-    改了受保护文件等你批准: {
-      now: { kind: 'waits', at: 'merge', on: [{ kind: 'answer', question: 'protected_files' }] },
-      cells: cellsAt('merge', 'resting'),
-      waits: [answer('protected_files', 'This work changes files the project protects.')],
-    },
+  const states: Record<string, State> = {
+    问题等你回答: asking('research', 'Which of two scopes should the work take?', {
+      name: 'scope',
+      engine: false,
+      ask: 'Which of two scopes should the work take?',
+      options: [
+        ['The console alone', 'the console takes the counts from the event; the works list keeps its timer.'],
+        ['The console and the works list', 'both drop the timer, and the work changes twice as many files.'],
+      ],
+    }),
+    // As the engine asks it (`flow/agents/asks.toml`).
+    改了受保护文件等你批准: asking('merge', 'This work changes files the project protects.', {
+      name: 'protected_files',
+      engine: true,
+      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md`: it gives none.',
+      options: [
+        ['Let it merge', 'the change merges with the work as it stands.'],
+        [
+          'Take it back',
+          'the work takes the change back. It does not merge while it changes these files, unless you let a change to them merge.',
+        ],
+      ],
+    }),
     退回到了上限等你放行: {
       now: { kind: 'waits', at: 'review_plan', on: [{ kind: 'limit', runs: 3 }] },
       cells: cellsAt('review_plan', 'again'),
@@ -789,8 +832,9 @@ export function stateItems(start = Date.now()): { items: Item[]; talks: Map<numb
     cells: cellsAt(ORDER[0], 'notYet'),
   });
   /// An item of `title` whose work stands as `state`, depending on `on`, numbered next; gives its number.
-  const add = (title: string, state: { now: Now; cells: CellNow[]; waits?: Wait[]; paused?: Pauser }, on: number[] = []) => {
+  const add = (title: string, state: State, on: number[] = []) => {
     const n = number++;
+    if (state.asks !== undefined) questions.set(n, [structuredClone(state.asks)]);
     const begun = state.now.kind === 'round' || state.cells.some((c) => c.state !== 'notYet' && c.state !== 'skipped');
     const summary: Summary = {
       number: workNumber++,
@@ -918,7 +962,7 @@ export function stateItems(start = Date.now()): { items: Item[]; talks: Map<numb
     over('下面有跟进的条目，都不动', [follow(s('做到一半被你暂停')), s('还没开始')]),
     over('下面没有跟进的条目，都不动', [s('做到一半被你暂停'), s('还没开始')]),
   ]);
-  return { items, talks };
+  return { items, talks, questions };
 }
 
 /// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
@@ -1046,7 +1090,9 @@ function pageOf(item: Item, summary: Summary, questions: Record<number, Question
 /// The made-up items as a source the console reads: what the owner does changes them, and the console is told.
 export function fixtureSource(start = Date.now(), projects = 1, states = false): Source {
   const made = withProjects(fixtureItems(start), projects);
-  const stated = states ? stateItems(start) : { items: [], talks: new Map<number, TalkSaid[]>() };
+  const stated = states
+    ? stateItems(start)
+    : { items: [], talks: new Map<number, TalkSaid[]>(), questions: new Map<number, Question[]>() };
   const data = states ? { items: withMains([...made.items, ...stated.items]) } : made;
   // What was said in each item's talk, by the item; what the owner says from the page is kept here too.
   const talks = stated.talks;
@@ -1071,7 +1117,10 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
   const named = [...new Set(data.items.flatMap((i) => (i.project === null ? [] : [i.project])))];
   const empty = MORE_PROJECTS.find((p) => !named.includes(p));
   if (projects > 1 && empty !== undefined) named.push(empty);
-  const questions = structuredClone(QUESTIONS);
+  const questions: Record<number, Question[]> = {
+    ...structuredClone(QUESTIONS),
+    ...Object.fromEntries(stated.questions),
+  };
   const listeners = new Set<(c: Changed) => void>();
   const find = (work: number) => {
     const item = data.items.find((i) => i.work.number === work);
