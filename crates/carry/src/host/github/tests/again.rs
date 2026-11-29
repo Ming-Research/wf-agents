@@ -36,7 +36,11 @@ impl Hub {
     async fn tests_asked(&self, named: &Named, call: Asking) -> Result<Option<String>, String> {
         let place = self.place();
         let branch = branch(&place);
-        (self.host.run_tests(&branch, named, call, &mut Stop::never()).await).map_err(|failed| failed.why)
+        (self
+            .host
+            .run_tests(&branch, named, call, &tokio::sync::Mutex::new(()), &mut Stop::never())
+            .await)
+            .map_err(|failed| failed.why)
     }
 
     /// The verdict the round of the check finds on the commit.
