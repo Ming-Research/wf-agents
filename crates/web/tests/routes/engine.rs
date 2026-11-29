@@ -108,6 +108,10 @@ async fn a_work_let_through_the_pause_of_everything_goes_on_and_the_engine_lists
     let router = &running.router;
     let act = |work: u64| json!({ "kind": "letThrough", "work": work });
     let acts = "/api/v1/engine/acts";
+    // Two works, added paused and not let on: no pause of everything holds yet, and none is let through.
+    for title in ["First", "Second"] {
+        assert_eq!(post(router, "/api/v1/items", &item(title)).await.0, StatusCode::OK);
+    }
     let (status, refused) = post(router, acts, &act(1)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
@@ -118,8 +122,17 @@ async fn a_work_let_through_the_pause_of_everything_goes_on_and_the_engine_lists
         post(router, acts, &json!({ "kind": "pause" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
-    add_let_on(router, "First", 1).await;
-    add_let_on(router, "Second", 2).await;
+    for work in [1, 2] {
+        assert_eq!(
+            post(
+                router,
+                &format!("/api/v1/works/{work}/acts"),
+                &json!({ "kind": "resume" })
+            )
+            .await,
+            (StatusCode::NO_CONTENT, Value::Null)
+        );
+    }
     assert_eq!(now_of(router, 1).await, "everything");
     assert_eq!(now_of(router, 2).await, "everything");
     assert_eq!(post(router, acts, &act(99)).await.0, StatusCode::NOT_FOUND);

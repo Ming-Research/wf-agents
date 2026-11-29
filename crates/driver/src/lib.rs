@@ -3080,7 +3080,12 @@ impl Driver {
             let waiting = self.room(None, false);
             let next = (self.works.values())
                 .filter(|held| held.standing == Standing::Going && !looked.contains(&held.head.number))
-                .filter(|held| engine::held(&held.flow, &held.work, waiting) == Some(Holder::Slot))
+                .filter(|held| {
+                    // A work let through the pause of everything waits for a slot as any work does.
+                    let paused =
+                        waiting.paused && !self.paused.as_ref().is_some_and(|p| p.lets_through(held.head.number));
+                    engine::held(&held.flow, &held.work, Room { paused, ..waiting }) == Some(Holder::Slot)
+                })
                 .min_by_key(|held| {
                     let number = held.head.number;
                     (

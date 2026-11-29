@@ -56,7 +56,9 @@ export function Engine({
   const listedKey = JSON.stringify((!mocks && real?.paused?.letThrough) || NONE);
   const letThrough = useMemo(() => JSON.parse(listedKey) as LetThrough[], [listedKey]);
   const everything = useMemo<Everything>(() => ({ paused, letThrough }), [paused, letThrough]);
-  useEffect(() => onEverything?.(everything), [everything, onEverything]);
+  useEffect(() => {
+    onEverything?.(everything);
+  }, [everything, onEverything]);
   const setWarm = (on: boolean) => {
     if (mocks) {
       change({ keepWarm: on });
