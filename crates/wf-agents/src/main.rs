@@ -305,11 +305,11 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// The observations, the newest first: each with its number, whether the owner read it, when it was kept and where
-    /// it came from (the item, work, cell, run and round of one an agent reported, or the project that reported one an
-    /// architect added), what project it is of, its title, tags and the item that took it in where it has them, then
-    /// its whole text. Those an item that is not cancelled took in are left out unless --all. At most twenty are
-    /// given; the line after them says how many more there are and the command to give them.
+    /// The observations, the newest first: each with its number, when it was kept and where it came from (the item,
+    /// work, cell, run and round of one an agent reported, or the project that reported one an architect added), what
+    /// project it is of, its title, tags and the item that took it in where it has them, then its whole text. Those an
+    /// item that is not cancelled took in are left out unless --all. At most twenty are given; the line after them says
+    /// how many more there are and the command to give them.
     Observations {
         /// The number of the observation to give from, going down to the older ones; the newest where none is given.
         #[arg(long, value_name = "NUMBER")]

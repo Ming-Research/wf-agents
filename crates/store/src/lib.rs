@@ -34,8 +34,8 @@
 //!   to no work, and the backup's own task keeps them through a connection of its own ([`Backups`]).
 //! - `observations`: what agents came across beyond their works, the observations each run kept as it finished, which
 //!   are kept with the rest of the work and numbered as the installation's, and those an architect adds; each one's
-//!   title, tags and later changes; and the owner's reading of each. They are read for the page, added to, changed and
-//!   marked read through a connection of their own ([`Observations`]).
+//!   title, tags and later changes. They are read for the page, added to and changed through a connection of their own
+//!   ([`Observations`]).
 //! - `talks`: the talk between the owner and the architect in each item, a message at a time, with who said it and how
 //!   far into the talk they had read, each message an entry of the item's work that is kept with the rest of it; read
 //!   through a connection of their own ([`Talks`]).
@@ -73,7 +73,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 44;
+pub const SCHEMA_VERSION: u32 = 45;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -229,6 +229,9 @@ const MIGRATIONS: &[Migration] = &[
     },
     Migration::sql(include_str!(
         "../../../db/migrations/202611281952-keep-the-program-of-each-try-and-the-session-it-said.sql"
+    )),
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611291200-drop-the-table-of-what-the-owner-read-of-the-observations.sql"
     )),
 ];
 

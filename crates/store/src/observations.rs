@@ -9,11 +9,10 @@
 //! change is a title, a tag come or gone, the item that took it in, or its being deleted, after which no change is
 //! made. It is handled while an item whose work is not cancelled has taken it in.
 //!
-//! The owner reads them on the page and marks each read. Nothing the engine decides reads them and their tables are
-//! only added to, so they are read, added to and changed, and the owner's reading of one is kept, through connections
-//! of their own beside the engine's turn, as the records of the copies are. A connection
-//! is opened for each call, on a file the store has opened already, so the schema is at its version; it waits for a
-//! lock another connection holds rather than failing.
+//! The owner reads them on the page. Nothing the engine decides reads them and their tables are only added to, so they
+//! are read, added to and changed through connections of their own beside the engine's turn, as the records of the
+//! copies are. A connection is opened for each call, on a file the store has opened already, so the schema is at its
+//! version; it waits for a lock another connection holds rather than failing.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,8 +50,6 @@ pub struct Observation {
     pub round: Option<FromRound>,
     /// When it was kept: as its run finished, or as it was added.
     pub kept: Time,
-    /// When the owner read it; none while it is unread.
-    pub read: Option<Time>,
     /// The item that took it in, the latest to have.
     pub taken_in_by: Option<ItemNumber>,
     /// Whether an item whose work is not cancelled has taken it in.
@@ -192,7 +189,6 @@ struct Row {
     n: Option<usize>,
     back: Option<String>,
     kept: Option<u64>,
-    read: Option<u64>,
     text: Option<String>,
     project: Option<String>,
     reported_by: Option<String>,
@@ -252,13 +248,12 @@ impl Observations {
                       ELSE (SELECT m.time FROM moments m WHERE m.work = o.work AND m.place <= f.at
                             ORDER BY m.place DESC LIMIT 1)
                  END,
-                 r.at, o.text, o.project, o.reported_by, o.title
+                 o.text, o.project, o.reported_by, o.title
              FROM observations o
              LEFT JOIN works w ON w.number = o.work
              LEFT JOIN started s ON s.work = o.work AND s.run = o.run
              LEFT JOIN finished f ON f.work = o.work AND f.run = o.run
              LEFT JOIN back b ON b.work = o.work AND b.run = o.run AND b.round = o.round
-             LEFT JOIN observations_read r ON r.observation = o.number
              ORDER BY o.number DESC",
         )?;
         let rows = query
@@ -273,11 +268,10 @@ impl Observations {
                     n: row.get(6)?,
                     back: row.get(7)?,
                     kept: row.get(8)?,
-                    read: row.get(9)?,
-                    text: row.get(10)?,
-                    project: row.get(11)?,
-                    reported_by: row.get(12)?,
-                    title: row.get(13)?,
+                    text: row.get(9)?,
+                    project: row.get(10)?,
+                    reported_by: row.get(11)?,
+                    title: row.get(12)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -366,7 +360,6 @@ impl Observations {
                 reported_by,
                 round,
                 kept: Time(kept),
-                read: row.read.map(Time),
                 taken_in_by: standing.taken_in_by,
                 handled,
             });
@@ -479,29 +472,6 @@ impl Observations {
                 unhandled,
             })
             .collect())
-    }
-
-    /// Keeps that the owner read the observation of this number at `at`, and gives when it was read: then, or when it
-    /// was read before, which stays as it was; none where there is no observation of this number, as for one past the
-    /// numbers the store can give.
-    pub fn read(&self, number: u64, at: Time) -> Result<Option<Time>, Fault> {
-        if i64::try_from(number).is_err() {
-            return Ok(None);
-        }
-        let db = self.connect()?;
-        db.execute(
-            "INSERT OR IGNORE INTO observations_read (observation, at)
-             SELECT number, ?2 FROM observations WHERE number = ?1",
-            params![number, at.0],
-        )?;
-        let read: Option<u64> = db
-            .query_row(
-                "SELECT at FROM observations_read WHERE observation = ?1",
-                [number],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(read.map(Time))
     }
 }
 
