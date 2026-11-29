@@ -578,7 +578,8 @@ export interface Version {
   saidTo: string | null;
   /// How long its content is, in characters.
   chars: number;
-  /// Whether it holds nothing, as the engine recorded it and a test of content reads it.
+  /// Whether it holds nothing, as the engine recorded it and a test of content reads it. The page takes it from here
+  /// and judges none from `chars` or from the content.
   empty: boolean;
   /// Whether it is a cell's reply to the owner, as the engine's one definition of a reply says. Absent from an engine
   /// that does not give it yet, as no reply.

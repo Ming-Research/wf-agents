@@ -1651,7 +1651,7 @@ function RulingBox({ ruling, act, links }: {
             <p>
               <Coded text={ruling.why} />
             </p>
-            {ruling.text.trim() !== '' && <Markdown text={ruling.text} pointers={links} />}
+            {ruling.text !== '' && <Markdown text={ruling.text} pointers={links} />}
           </div>
           {options.length > 0 && (
             <Options
