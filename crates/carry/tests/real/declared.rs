@@ -196,3 +196,55 @@ fn a_declaration_that_names_the_variable_the_flows_give_every_agents_program_hol
         "{why}"
     );
 }
+
+// The repository declares a command for each lock file CI reads strictly, and the command for `Cargo.lock`, run on a
+// workspace that has no lock, writes one that holds each crate: cargo itself, not the engine's earlier output, is what
+// says it. The crates depend on each other by path, so that nothing is fetched.
+#[test]
+fn the_repository_declares_a_command_for_each_of_its_lock_files_and_the_cargo_one_writes_the_lock() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let beside = flow::agents::read(&flows()).expect("what is written beside the flows is read");
+    let text = std::fs::read_to_string(root.join("wf-agents.toml")).expect("the declaration is read");
+    let declaration = flow::agents::Declaration::read(&text, "wf-agents.toml", &beside).expect("it is read");
+    let files: Vec<&str> = (declaration.lock.iter())
+        .flat_map(|entry| entry.files.iter().map(String::as_str))
+        .collect();
+    assert_eq!(files, ["Cargo.lock", "client/package-lock.json"]);
+    for file in &files {
+        assert!(root.join(file).is_file(), "{file} is a file of the repository");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"3\"\n",
+    );
+    write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nb = { path = \"../b\" }\n",
+    );
+    write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write("a/src/lib.rs", "");
+    write("b/src/lib.rs", "");
+    let ran = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&declaration.lock[0].command)
+        .current_dir(dir.path())
+        .output()
+        .expect("the shell runs");
+    assert!(
+        ran.status.success(),
+        "{}: {}",
+        declaration.lock[0].command,
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let lock = std::fs::read_to_string(dir.path().join("Cargo.lock")).expect("the command wrote the lock");
+    assert!(lock.contains("name = \"a\"") && lock.contains("name = \"b\""), "{lock}");
+}

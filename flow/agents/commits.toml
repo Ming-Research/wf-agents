@@ -19,6 +19,9 @@ merge = "{name}"
 # nothing in the block its flow's merge is named by. Filled in a run: `{work}` the work's number.
 unnamed = "Work {work}"
 
+# The commit of the lock files an agent's request for them makes, where the project's lock commands change them.
+lock = "Update the lock files"
+
 # The two lines every commit of a work ends with, the agents' commits and the engine's alike, so that the item and the
 # work are found from a commit by `git log --grep='^Item: 36$'`. They follow the message after a blank line. Filled in
 # a run: `{item_number}` the item's number alone, without the `#` its other mentions have, which the host would link to
