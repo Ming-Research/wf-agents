@@ -100,6 +100,22 @@ async fn each_row_says_the_version_the_engine_runs_that_flow_on_and_whether_its_
 }
 
 #[tokio::test]
+async fn a_name_that_holds_a_space_and_a_slash_is_found_by_the_address_that_encodes_it() {
+    let router = web::router(Flows(vec![
+        offered("plain", &Shared::new(Ok(tiny())), None),
+        offered("a b/c", &Shared::new(Ok(with_runs(4))), None),
+    ]));
+    assert_eq!(
+        get_json(&router, "/api/v1/flows/a%20b%2Fc").await["flow"]["limits"]["runs"],
+        4
+    );
+    assert_eq!(
+        get_json(&router, "/api/v1/flows/a%20b%2Fc/given").await["state"],
+        json!("unread")
+    );
+}
+
+#[tokio::test]
 async fn a_flow_is_found_by_its_name_and_a_name_that_is_not_a_flow_is_no_flow() {
     let router = web::router(Flows(vec![
         offered("zeta", &Shared::new(Ok(tiny())), None),

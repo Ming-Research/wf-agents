@@ -722,6 +722,37 @@ describe('what an agent is sent', () => {
   });
 });
 
+describe('the flow and what its agents are sent, read by the flow’s name', () => {
+  it('are each the flow’s own, at the address of the name as it is encoded', async () => {
+    const [flowA, flowB] = [small(), small()];
+    flowA.name = 'a';
+    flowB.name = 'b c/d';
+    const answers: Record<string, unknown> = {
+      '/api/v1/flows/a': { state: 'compiled', flow: flowA },
+      '/api/v1/flows/a/given': { state: 'notCompiled' },
+      '/api/v1/flows/b%20c%2Fd': { state: 'compiled', flow: flowB },
+      '/api/v1/flows/b%20c%2Fd/given': { state: 'unread', why: 'for b' },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) =>
+        path in answers
+          ? new Response(JSON.stringify(answers[path]), { status: 200 })
+          : new Response('no such flow', { status: 404 }),
+      ),
+    );
+    try {
+      const [a, b] = [await load('a'), await load('b c/d')];
+      expect(a.definition.state === 'compiled' && a.definition.flow.name).toBe('a');
+      expect(a.given).toEqual({ state: 'notCompiled' });
+      expect(b.definition.state === 'compiled' && b.definition.flow.name).toBe('b c/d');
+      expect(b.given).toEqual({ state: 'unread', why: 'for b' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('a task written in a file of its own', () => {
   it('is shown as written, with the file it comes from as a key', () => {
     const flow = flowOf([cell('a', { taskFile: 'tasks/better_way.md', outputs: ['x'] })], { x: { shown: true } });

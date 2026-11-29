@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Definition, Listed } from './api';
+import type { Definition, Given, Listed, SentPart } from './api';
 import { Views } from './App';
 import type { Route } from './route';
 import type { Serves } from './serves';
@@ -71,15 +71,35 @@ const LISTED: Listed = {
   ],
 };
 
+/// What the agent of the plan cell is sent as the flow of this name enters it: a task of its own for each flow.
+function givenOf(name: string): Given {
+  const task: SentPart = {
+    what: 'task',
+    carried: 'message',
+    name: 'task',
+    source: 'cells/plan.toml',
+    only: null,
+    block: null,
+    kind: null,
+    pieces: [{ piece: 'text', text: `Task of the flow ${name}.` }],
+    held: [],
+    heldNew: [],
+    whole: [],
+    items: [],
+    after: [],
+  };
+  return { state: 'compiled', cells: { plan: [task] }, acts: {}, toolFiles: {}, unknown: [], unchecked: null };
+}
+
 /// Draws the views and gives the way to go to another route, and how often the flows were read, the list of them and
 /// each flow by its name.
 function drawViews(first: Route, serves: Serves | null = 'all') {
   let reads = 0;
   const flowsRead: string[] = [];
-  const loadFlow = async (name: string): Promise<{ definition: Definition }> => {
+  const loadFlow = async (name: string): Promise<{ definition: Definition; given: Given }> => {
     reads += 1;
     flowsRead.push(name);
-    return { definition: { state: 'compiled', flow: small() } };
+    return { definition: { state: 'compiled', flow: small() }, given: givenOf(name) };
   };
   const loadList = async (): Promise<Listed> => LISTED;
   const container = document.createElement('div');
@@ -149,7 +169,7 @@ describe('the views', () => {
     expect(shown(container).querySelector('.matrix')).not.toBeNull();
   });
 
-  it('keeps the flow as the owner left it while another tab is shown, and does not read it again', async () => {
+  it('keeps the flow as the owner left it while another tab or the list of the flows is shown, and does not read it again', async () => {
     const { container, go, reads } = drawViews({ view: 'flow', name: 'small' });
     await settle();
     const plan = () =>
@@ -167,30 +187,31 @@ describe('the views', () => {
     await settle();
     expect(reads()).toBe(1);
     expect(plan()?.className).toContain('chosen');
-  });
-
-  it('keeps the last flow opened while the list of the flows is shown, and reads each flow by its name', async () => {
-    const { container, go, flowsRead } = drawViews({ view: 'flow', name: 'small' });
-    await settle();
-    const plan = () =>
-      [...container.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('.block-name')?.textContent === 'plan');
-    act(() => (plan()?.querySelector('.head-button') as HTMLElement).click());
+    // The list of the flows is another view of the flow's tab: the flow opened last stands behind it as it was left.
     go({ view: 'flow' });
     await settle();
     expect(shown(container).querySelector('table.flows')).not.toBeNull();
     expect(container.querySelector('.matrix')?.closest('.view')?.hasAttribute('hidden')).toBe(true);
     go({ view: 'flow', name: 'small' });
     await settle();
+    expect(reads()).toBe(1);
     expect(plan()?.className).toContain('chosen');
-    expect(flowsRead).toEqual(['small']);
   });
 
-  it('opens another flow of the list as that flow, not as the one before it', async () => {
-    const { go, flowsRead } = drawViews({ view: 'flow', name: 'small' });
+  it('opens another flow of the list as that flow, with what its agents are sent, not as the one before it', async () => {
+    const { container, go, flowsRead } = drawViews({ view: 'flow', name: 'small' });
     await settle();
+    const panelOf = () => shown(container).querySelector('section[aria-label="Cell plan"]')?.textContent ?? '';
+    const chooseThePlan = () =>
+      act(() => (shown(container).querySelector('thead .cell-head .head-button') as HTMLElement).click());
+    chooseThePlan();
+    expect(panelOf()).toContain('Task of the flow small.');
     go({ view: 'flow', name: 'other' });
     await settle();
+    chooseThePlan();
     expect(flowsRead).toEqual(['small', 'other']);
+    expect(panelOf()).toContain('Task of the flow other.');
+    expect(panelOf()).not.toContain('Task of the flow small.');
   });
 
   it('chooses the round a link names again however the owner chose after it, and draws the work anew for none of them', async () => {

@@ -40,7 +40,8 @@ const flowOf = (name: string, cells: number): FlowRow => ({
   limits: small().limits,
 });
 
-const LISTED: Listed = { flows: [flowOf('short', 2), flowOf('long', 400)] };
+/// The third flow's name holds a space and a slash, which an address carries encoded.
+const LISTED: Listed = { flows: [flowOf('short', 2), flowOf('long', 400), flowOf('a b/c', 3)] };
 
 /// Draws the page's views, followed by the address as the page follows it, and gives the flows read by their names.
 function draw() {
@@ -62,37 +63,36 @@ function draw() {
 }
 
 describe('the list of the flows', () => {
-  it('keeps each row on one line and the list inside its window, whatever the number of cells a flow has', async () => {
+  it('keeps each row on one line, opens a flow at an address that holds its name, and leads back to the list', async () => {
+    write(CHOICE_KEYS.flowView, 'matrix');
     history.replaceState(null, '', '#/flow');
-    const { host } = draw();
-    await expect.poll(() => host.querySelectorAll('tr.flow-row').length).toBe(2);
+    const { host, read } = draw();
+    await expect.poll(() => host.querySelectorAll('tr.flow-row').length).toBe(3);
+    // Each row stays on one line and the list inside its window, whatever the number of cells a flow has: the cells of
+    // the long flow are cut at the edge of their column, and are whole on pointing at them.
     const [short, long] = [...host.querySelectorAll<HTMLElement>('tr.flow-row')];
     expect(long.offsetHeight).toBe(short.offsetHeight);
     const list = host.querySelector<HTMLElement>('.list-view');
     expect(list?.scrollWidth).toBeLessThanOrEqual(list?.clientWidth ?? 0);
-    // The cells of the long flow are cut at the edge of their column, and are whole on pointing at them.
     const cells = long.querySelector<HTMLElement>('.col-flow-cells');
     expect(cells?.scrollWidth).toBeGreaterThan(cells?.clientWidth ?? 0);
     expect(cells?.querySelector('span')?.getAttribute('title')).toContain('R400');
-  });
-
-  it('opens a flow at an address that holds its name, names the flow whatever brought the owner there, and leads back to the list', async () => {
-    write(CHOICE_KEYS.flowView, 'matrix');
-    history.replaceState(null, '', '#/flow');
-    const { host, read } = draw();
-    await expect.poll(() => host.querySelectorAll('tr.flow-row').length).toBe(2);
-    await userEvent.click(host.querySelectorAll('tr.flow-row .col-flow-cells')[1]);
+    // A row opens its flow at the address of its name, and the way back leads to the list, where the owner came from.
+    await userEvent.click(long.querySelector('.col-flow-cells') as HTMLElement);
     await expect.poll(() => window.location.hash).toBe('#/flow/long');
     await expect.poll(() => host.querySelector('.matrix') !== null).toBe(true);
     expect(read).toEqual(['long']);
-    // The way back leads to the list, where the owner came from.
     const back = [...host.querySelectorAll<HTMLElement>('.view:not([hidden]) a')].find((a) => a.textContent === '← Back');
     expect(back).toBeDefined();
     await userEvent.click(back as HTMLElement);
     await expect.poll(() => host.querySelector('.view:not([hidden]) table.flows') !== null).toBe(true);
     expect(window.location.hash).toBe('#/flow');
-    // The address names the flow, whatever brought the owner there: a link, a reload.
+    // A name that holds a space and a slash is carried encoded, and read from the address as it was.
+    await userEvent.click(host.querySelectorAll('tr.flow-row .col-flow-cells')[2]);
+    await expect.poll(() => window.location.hash).toBe('#/flow/a%20b%2Fc');
+    await expect.poll(() => read).toEqual(['long', 'a b/c']);
+    // The address names the flow whatever brought the owner to it: a link typed in, as a reload brings it.
     window.location.hash = '#/flow/short';
-    await expect.poll(() => read).toEqual(['long', 'short']);
+    await expect.poll(() => read).toEqual(['long', 'a b/c', 'short']);
   });
 });
