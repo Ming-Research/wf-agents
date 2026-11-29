@@ -83,7 +83,10 @@ fn files_under(root: &Path) -> Result<Vec<String>, String> {
             let path = entry.path();
             if is_dir(&entry)? {
                 walk(root, &path, out)?;
-            } else if let Ok(rest) = path.strip_prefix(root) {
+            } else {
+                let rest = path
+                    .strip_prefix(root)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                 let parts: Vec<String> = rest.iter().map(|part| part.to_string_lossy().into_owned()).collect();
                 out.push(parts.join("/"));
             }

@@ -171,3 +171,35 @@ fn a_head_of_main_that_cannot_be_read_is_kept_since_its_first_look_and_ended_by_
     assert_eq!(h.d().unread_main(), vec![], "a head read ends it");
     assert_eq!(said(&h, work, "main"), (Some("Main is at 2.".to_string()), 2));
 }
+
+// A head of main the watch could not read holds back no work and is in no line for the planner, which `wf-agents wait`
+// lists: what the driver is to do, what it says to the planner and the work's records and decision stand as they did, and
+// nothing of the failure is written into the work. Fails where the failure is written into the work (as a head was), where
+// it holds the work back or where it makes a line.
+#[test]
+fn a_head_of_main_that_cannot_be_read_holds_back_no_work_and_is_in_no_line_for_the_planner() {
+    let mut h = H::with(vec![watched()]);
+    let (_, work) = h.add(new_item("a", &[], "watched"));
+    h.outside("main", "Main is at 1.");
+    let standing = |h: &H| {
+        (
+            h.d().pending(),
+            h.d().attention().expect("the planner's lines are given"),
+            h.d().work(work).unwrap().work.records.clone(),
+            h.d().work(work).unwrap().decision(),
+        )
+    };
+    let before = standing(&h);
+    assert!(
+        !before.0.is_empty(),
+        "the work has a round to do, which is what a hold would take away"
+    );
+    let now = h.now();
+    h.dm().main_unread(now, PROJECT, "GitHub could not be reached");
+    assert_eq!(standing(&h), before);
+    assert_eq!(
+        h.d().unread_main().len(),
+        1,
+        "the failure is kept, as it is said on the System view"
+    );
+}

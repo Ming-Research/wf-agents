@@ -852,3 +852,17 @@ async fn a_deep_directory_set_aside_goes_back_whole_where_the_merge_then_fails()
     assert_eq!(run(&dir, &["status", "--porcelain"]), status);
     assert!(!aside::aside_of(&dir).exists());
 }
+
+// A merge that failed and could not be taken back says so with what git said of it, and one taken back says only why it
+// failed: the worktree standing in a merge is not left unsaid. Fails where the failure of `merge --abort` is dropped.
+// Microseconds; the one test of the words that both merges (the work's into main, and main's into the work) say.
+#[test]
+fn a_merge_that_could_not_be_taken_back_says_so_with_what_git_said_of_it() {
+    let why = "CONFLICT in greeting.txt".to_string();
+    assert_eq!(with_abort(why.clone(), Ok(String::new())), why);
+    let said = with_abort(why.clone(), Err("fatal: index file corrupt".to_string()));
+    assert_eq!(
+        said,
+        "CONFLICT in greeting.txt\nThe merge could not be taken back, and is still under way: fatal: index file corrupt"
+    );
+}
