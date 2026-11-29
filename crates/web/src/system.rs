@@ -922,6 +922,101 @@ enum Ended {
     },
 }
 
+/// What the work's programs left running as they ended, each with when it was kept and what left it. A record of one left
+/// by a run, a call or a round the work does not hold, by a call that is no tool's, or kept at no time, cannot be read:
+/// the work's part of the view is broken and says which, and no process is dropped from it unsaid.
+fn left_behind_of(kept: Kept<'_>, runs: &[Run]) -> Result<Vec<(u64, LeftOf, usize)>, Broken> {
+    let mut left_behind = Vec::new();
+    for left in &kept.work.left_behind {
+        let place = left.at.0;
+        let at = (kept.work.time_of(left.at))
+            .map(|at| at.0)
+            .ok_or_else(|| Broken(format!("the process left behind at place {place} was kept at no time")))?;
+        let cell_of = |of: RunId| {
+            (runs.iter().find(|run| run.run == of.0))
+                .map(|run| run.cell.clone())
+                .ok_or_else(|| {
+                    Broken(format!(
+                        "the process left behind at place {place} was left by run {}, which the work does not hold",
+                        of.0
+                    ))
+                })
+        };
+        let of = match &left.of {
+            work::Left::Try { run, round, attempt } => LeftOf::Try {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+                attempt: *attempt,
+            },
+            work::Left::Act { run, round } => LeftOf::Act {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+            },
+            work::Left::Call { call } => {
+                let (run, made) = runs
+                    .iter()
+                    .find_map(|run| run.calls.iter().find(|c| c.call == call.0).map(|made| (run, made)))
+                    .ok_or_else(|| {
+                        Broken(format!(
+                            "the process left behind at place {place} was left by call {}, which the work does not hold",
+                            call.0
+                        ))
+                    })?;
+                let Call::Tool { name, .. } = &made.what else {
+                    return Err(Broken(format!(
+                        "the process left behind at place {place} was left by call {}, which is no tool's",
+                        call.0
+                    )));
+                };
+                LeftOf::Call {
+                    cell: run.cell.clone(),
+                    run: run.run,
+                    call: call.0,
+                    tool: name.clone(),
+                }
+            }
+            work::Left::Ping { line, session } => LeftOf::Ping {
+                line: line.clone(),
+                session: *session,
+            },
+            work::Left::Fork { run, round } => LeftOf::Fork {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+            },
+        };
+        left_behind.push((at, of, left.processes));
+    }
+    Ok(left_behind)
+}
+
+/// The calls of `run_tests` whose budget kept tests from their end, each with when it was kept and how many tests it
+/// stopped, did not start and refused. One kept at no time cannot be placed: the work's part of the view is broken and
+/// says so, and the call is not left out unsaid.
+fn short_of_time_of(kept: Kept<'_>) -> Result<Vec<(u64, [usize; 3])>, Broken> {
+    (kept.work.short_of_time.iter())
+        .map(|short| {
+            let at = (kept.work.time_of(short.at)).map(|at| at.0).ok_or_else(|| {
+                Broken(format!(
+                    "the tests kept from their end at place {} were kept at no time",
+                    short.at.0
+                ))
+            })?;
+            let count = |how: work::ShortHow| short.tests.iter().filter(|t| t.how == how).count();
+            Ok((
+                at,
+                [
+                    count(work::ShortHow::Stopped),
+                    count(work::ShortHow::NotStarted),
+                    count(work::ShortHow::Refused),
+                ],
+            ))
+        })
+        .collect()
+}
+
 impl Part {
     /// What the work adds to the System view, as the driver holds it, in the room what holds every work at once leaves
     /// it.
@@ -935,63 +1030,8 @@ impl Part {
     ) -> Result<Part, Broken> {
         let runs = runs(kept)?;
         let models = models(kept);
-        let mut left_behind = Vec::new();
-        for left in &kept.work.left_behind {
-            let Some(at) = kept.work.time_of(left.at).map(|at| at.0) else {
-                continue;
-            };
-            let cell_of = |of: RunId| runs.iter().find(|run| run.run == of.0).map(|run| run.cell.clone());
-            let of = match &left.of {
-                work::Left::Try { run, round, attempt } => cell_of(*run).map(|cell| LeftOf::Try {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                    attempt: *attempt,
-                }),
-                work::Left::Act { run, round } => cell_of(*run).map(|cell| LeftOf::Act {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                }),
-                work::Left::Call { call } => (runs.iter()).find_map(|run| {
-                    let made = run.calls.iter().find(|c| c.call == call.0)?;
-                    let tool = match &made.what {
-                        Call::Tool { name, .. } => name.clone(),
-                        _ => return None,
-                    };
-                    Some(LeftOf::Call {
-                        cell: run.cell.clone(),
-                        run: run.run,
-                        call: call.0,
-                        tool,
-                    })
-                }),
-                work::Left::Ping { line, session } => Some(LeftOf::Ping {
-                    line: line.clone(),
-                    session: *session,
-                }),
-                work::Left::Fork { run, round } => cell_of(*run).map(|cell| LeftOf::Fork {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                }),
-            };
-            if let Some(of) = of {
-                left_behind.push((at, of, left.processes));
-            }
-        }
-        let short_of_time = (kept.work.short_of_time.iter())
-            .filter_map(|short| {
-                let at = kept.work.time_of(short.at)?.0;
-                let count = |how: work::ShortHow| short.tests.iter().filter(|t| t.how == how).count();
-                let counts = [
-                    count(work::ShortHow::Stopped),
-                    count(work::ShortHow::NotStarted),
-                    count(work::ShortHow::Refused),
-                ];
-                Some((at, counts))
-            })
-            .collect();
+        let left_behind = left_behind_of(kept, &runs)?;
+        let short_of_time = short_of_time_of(kept)?;
         let ending = match ended(driver, kept, at_once)? {
             Some(Ending::Merged(at)) => Some(Ended::Merged {
                 at,
@@ -2023,6 +2063,115 @@ mod tests {
                 spent.rounds
             ),
             (320_000, 23, 102, 18_100, 0)
+        );
+    }
+
+    /// The work, with a process left behind by this, kept at the place 2 which a moment covers, and one that covers none
+    /// where `timed` says so.
+    fn left_by(of: work::Left, timed: bool) -> Work {
+        let mut work = Work::default();
+        if timed {
+            work.moments.push(work::Moment {
+                from: decide::Seq(1),
+                at: Time(1_000),
+            });
+        }
+        work.left_behind.push(work::LeftBehind {
+            at: decide::Seq(2),
+            of,
+            processes: 1,
+        });
+        work
+    }
+
+    /// What the work's part of the System view says of the process the work's records name as left behind by this.
+    fn said_of(of: work::Left, timed: bool) -> Result<Vec<(u64, LeftOf, usize)>, Broken> {
+        let installed = flow();
+        let on = driver::On::NotKept { end: End::Merged };
+        let work = left_by(of, timed);
+        let stored = Stored::new(&installed.name);
+        let kept = stored.kept(&installed, &on, &work);
+        left_behind_of(kept, &runs(kept)?)
+    }
+
+    // A process left behind by a run, a try or a call the work does not hold, or kept at no time, is a record the part
+    // of the view cannot be made from: it is Broken and says which, where it was dropped from the view with the rest
+    // shown. Fails where such a process is left out. Milliseconds.
+    #[test]
+    fn a_process_left_behind_by_what_the_work_does_not_hold_breaks_its_part_of_the_view_and_says_which() {
+        let run = RunId(9);
+        for of in [
+            work::Left::Try {
+                run,
+                round: 1,
+                attempt: 1,
+            },
+            work::Left::Act { run, round: 1 },
+            work::Left::Fork { run, round: 1 },
+        ] {
+            let broken = said_of(of, true).expect_err("the part is broken");
+            assert_eq!(
+                broken.0,
+                "the process left behind at place 2 was left by run 9, which the work does not hold"
+            );
+        }
+        let broken = said_of(work::Left::Call { call: CallId(5) }, true).expect_err("the part is broken");
+        assert_eq!(
+            broken.0,
+            "the process left behind at place 2 was left by call 5, which the work does not hold"
+        );
+        let ping = work::Left::Ping {
+            line: "engineer".to_string(),
+            session: 0,
+        };
+        let broken = said_of(ping.clone(), false).expect_err("the part is broken");
+        assert_eq!(broken.0, "the process left behind at place 2 was kept at no time");
+        // A process of a line's session needs no run, and is given as it was kept.
+        assert_eq!(
+            said_of(ping, true).expect("the part is made"),
+            vec![(
+                1_000,
+                LeftOf::Ping {
+                    line: "engineer".to_string(),
+                    session: 0
+                },
+                1
+            )]
+        );
+    }
+
+    // The tests a budget kept from their end, kept at no time, break the work's part of the view and say so, where the
+    // call was left out of it; kept at a time, they are counted by how they were kept. Fails where the call is left out.
+    // Milliseconds.
+    #[test]
+    fn tests_kept_from_their_end_at_no_time_break_the_part_of_the_view_and_say_so() {
+        let installed = flow();
+        let on = driver::On::NotKept { end: End::Merged };
+        let stored = Stored::new(&installed.name);
+        let short = |how| work::ShortOfTime {
+            at: decide::Seq(2),
+            call: CallId(1),
+            budget: 60,
+            tests: vec![work::Short {
+                name: "a".to_string(),
+                how,
+                millis: None,
+            }],
+        };
+        let mut work = Work::default();
+        work.short_of_time.push(short(work::ShortHow::Stopped));
+        let broken = short_of_time_of(stored.kept(&installed, &on, &work)).expect_err("the part is broken");
+        assert_eq!(
+            broken.0,
+            "the tests kept from their end at place 2 were kept at no time"
+        );
+        work.moments.push(work::Moment {
+            from: decide::Seq(1),
+            at: Time(1_000),
+        });
+        assert_eq!(
+            short_of_time_of(stored.kept(&installed, &on, &work)).expect("the part is made"),
+            vec![(1_000, [1, 0, 0])]
         );
     }
 

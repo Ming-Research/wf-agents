@@ -151,12 +151,14 @@ pub fn judge(
     let mut refused = Vec::new();
     for (at, (item, asked)) in changes.iter().enumerate() {
         match judge_one(&items, *item, asked) {
-            Ok(changes) => {
-                if changes {
-                    made(&mut items, *item, asked);
-                }
-                changed.push(changes);
-            }
+            Ok(changes) => match if changes {
+                made(&mut items, *item, asked)
+            } else {
+                Ok(())
+            } {
+                Ok(()) => changed.push(changes),
+                Err(why) => refused.push(NotMade { at, item: *item, why }),
+            },
             Err(why) => refused.push(NotMade { at, item: *item, why }),
         }
     }
@@ -417,8 +419,10 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
     }
 }
 
-/// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened.
-fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) {
+/// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened. An item
+/// the items do not hold is refused, and the change made to the others before that is no part of an outcome: a refusal
+/// leaves no change made.
+fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) -> Result<(), Refused> {
     // Which dependency is the main one of an item is known while no change takes it away; a dependency made the main
     // one is known to be. What the store makes of it otherwise is not judged here.
     for other in items.values_mut() {
@@ -433,7 +437,7 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
         }
     }
     let Some(planned) = items.get_mut(&number) else {
-        return;
+        return Err(Refused::NoSuchItem(number));
     };
     match asked {
         Asked::Item(change) => planned.item.is(change),
@@ -450,6 +454,7 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
         }
         Asked::Reopen => planned.ended = None,
     }
+    Ok(())
 }
 
 /// A way from one item to another through what each depends on, both included, where there is one: the first found,

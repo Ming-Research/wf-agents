@@ -842,3 +842,15 @@ fn a_main_dependency_asked_for_is_missed_only_where_the_act_leaves_another_or_no
         [missed(1, 4, Some(2))]
     );
 }
+
+// A change made to an item the items do not hold is refused as no such item, where it was left unmade with nothing said.
+// Fails where the change is taken as made. Microseconds.
+#[test]
+fn a_change_made_to_an_item_the_items_do_not_hold_is_refused() {
+    let mut items = graph();
+    let why = made(&mut items, ItemNumber(9), &Asked::Cancel).expect_err("the change is refused");
+    assert_eq!(why, Refused::NoSuchItem(ItemNumber(9)));
+    assert_eq!(items, graph());
+    made(&mut items, ItemNumber(2), &Asked::Cancel).expect("an item it holds is changed");
+    assert_eq!(items[&ItemNumber(2)].ended, Some(End::Cancelled));
+}

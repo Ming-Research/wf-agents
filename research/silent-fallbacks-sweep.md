@@ -27,7 +27,7 @@ share a line. A line says the function, a class, and why.
 
 ## What it came to
 
-1236 lines: 617 default is right, 512 not a fallback, 107 fixed here. No line stands as changed with no test, or as found and not fixed.
+1237 lines: 617 default is right, 511 not a fallback, 109 fixed here. No line stands as changed with no test, or as found and not fixed.
 
 ## The lines
 
@@ -714,7 +714,8 @@ share a line. A line says the function, a class, and why.
 - crates/web/src/system.rs:latest — not a fallback: where either rest is longer than any before, the later is longer, which is what `_` says.
 - crates/web/src/system.rs:rest_of_rounds — default is right: a round with no rest is taken as longer than any before, which is documented and the cautious end.
 - crates/web/src/system.rs:day_of — default is right: with no week at or before the time, days are counted from 1970 as the doc says.
-- crates/web/src/system.rs:of — fixed here: an entry with no recorded time cannot be given by the store, which refuses such a work at load; test: a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_given; a run or call that is not found is still dropped from the view unsaid.
+- crates/web/src/system.rs:left_behind_of — fixed here: a process left behind by a run, a call or a round the work does not hold, by a call that is no tool's, or kept at no time was dropped from the view unsaid, and now breaks the work's part of the view saying which; test: a_process_left_behind_by_what_the_work_does_not_hold_breaks_its_part_of_the_view_and_says_which.
+- crates/web/src/system.rs:short_of_time_of — fixed here: tests kept from their end at no time were dropped from the view unsaid, and now break the work's part of the view saying so; test: tests_kept_from_their_end_at_no_time_break_the_part_of_the_view_and_say_so.
 - crates/web/src/system.rs:stops_of — not a fallback: what the work waited for that is not known is `None` and is counted in `uncounted`, and each wait kind is listed with its reason for being counted or not.
 - crates/web/src/system.rs:joined — not a fallback: an open stretch sorts last and joins to an open end, which is its meaning.
 - crates/web/src/system.rs:bring_up — default is right: a work with no part before has decided nothing, and one with no revision is worked out again at every read as the comment says.
@@ -990,7 +991,7 @@ share a line. A line says the function, a class, and why.
 - crates/driver/src/changes.rs:crowding — default is right: an item missing from the before counts has no open children, since open_children lists only items that have any.
 - crates/driver/src/changes.rs:merging — default is right: a flow with no cells has no last-cell run open, so false is the true answer.
 - crates/driver/src/changes.rs:judge_one — not a fallback: an unknown item is refused as NoSuchItem, and the is_some_and and get calls come after the existence checks.
-- crates/driver/src/changes.rs:made — not a fallback: the catch-all arm leaves alone changes that move no main dependency, and the missing-item return cannot happen after judge_one refused unknown items.
+- crates/driver/src/changes.rs:made — fixed here: a change made to an item the items do not hold was left unmade with nothing said, and is now refused as no such item; test: a_change_made_to_an_item_the_items_do_not_hold_is_refused.
 - crates/driver/src/changes.rs:reversed — default is right: an item outside the planned set has no dependencies listed, and every dependency named is checked to exist by judge_one.
 - crates/driver/src/history.rs:median_of_sorted — not a fallback: the `_ =>` arm is the even-count case, and an empty history returns None, never a number.
 - crates/driver/src/history.rs:judged_sorted — default is right: a median that is none or not above nothing moves on to the flow's history, and too few values give no line.
@@ -1251,7 +1252,7 @@ share a line. A line says the function, a class, and why.
 - crates/reading/src/lib.rs:Reading::point — not a fallback: with no current version before the place, no other side's point is open, which is the true state; both cases are handled by the rule.
 - crates/reading/src/lib.rs:Reading::owed — not a fallback: causes other than results carry no calls, and the let-else drops a call of a run not finished before the place, which is not yet owed.
 - crates/reading/src/lib.rs:Reading::entering — not a fallback: `filter_map` over `told_before` leaves out runs told of nothing of the block, and `max` of none is "never seen".
-- crates/reading/src/lib.rs:Reading::behind — default is right: a writer cell the flow does not name counts as not after; records only hold cells of the flow, so the case does not arise.
+- crates/reading/src/lib.rs:Reading::behind — default is right: a writer cell that the flow the records are read against does not have, as when a changed flow has taken the cell out and is asked what it would do over the same records, has no place to be after or before; it is not taken as written after, which a run would be stopped for as a way round on a fact that is not known; test: a_version_written_by_a_cell_a_changed_flow_has_taken_out_is_not_taken_as_written_after.
 - crates/reading/src/lib.rs:Reading::way_round — not a fallback: `filter_map` drops the results reasons, which name no block, by design; the rest are judged one by one.
 - crates/reading/src/lib.rs:Reading::refuses — not a fallback: no latest version, or no write of its own by a cell, means that source does not hold the cell back; the rule handles both.
 - crates/reading/src/lib.rs:Reading::ways_round_in_a_row — not a fallback: a return that did not name what it dealt with is a recorded state, read as dealing with what it began from, as `dealt_with` does.
