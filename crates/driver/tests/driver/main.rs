@@ -26,6 +26,7 @@ mod outage;
 mod outside;
 mod scheduling;
 mod sessions;
+mod start_pass_cost;
 mod starting;
 mod stopped;
 mod stopping;
