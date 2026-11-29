@@ -1,5 +1,8 @@
 //! What the engine says to every agent, read from its files beside the flows into their shapes.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

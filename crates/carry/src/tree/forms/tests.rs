@@ -926,10 +926,18 @@ fn assert_as_the_script_said(cases: Vec<Case>) {
     for (name, files, held, expected) in cases {
         let told = told_of(&files, &held);
         if told != expected {
-            differing.push(format!("{name}:\n  told:     {told:#?}\n  expected: {expected:#?}"));
+            differing.push(format!(
+                "{name}:\n  told:     {}\n  expected: {}",
+                test_support::short(&told),
+                test_support::short(&expected)
+            ));
         }
     }
-    assert!(differing.is_empty(), "{}", differing.join("\n"));
+    assert!(
+        differing.is_empty(),
+        "{}",
+        test_support::cut(&differing.join("\n"), 3_000)
+    );
 }
 
 #[test]

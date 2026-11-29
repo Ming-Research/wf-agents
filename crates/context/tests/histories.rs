@@ -40,6 +40,9 @@
 //! rounds of one session, what random steps reach too seldom; each says where the work stands if it does not come to
 //! the round it is for.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1540,7 +1543,11 @@ impl History {
                 Stands::Unread => {
                     let sent = sent.expect("the tree the session has read none of");
                     let text = as_written(&sent.pieces);
-                    assert!(text.contains("this session has read none of it"), "{text}");
+                    assert!(
+                        text.contains("this session has read none of it"),
+                        "{}",
+                        test_support::cut(&text, 2_000)
+                    );
                     reached.unread += 1;
                 }
             }

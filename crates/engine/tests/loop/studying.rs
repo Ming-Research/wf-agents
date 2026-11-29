@@ -25,7 +25,8 @@ fn study() -> Compiled {
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| panic!("the study flow does not compile: {faults:#?}"))
+    compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the study flow does not compile: {}", test_support::short(&faults)))
 }
 
 /// A work on the study flow whose study, its third cell, has its first round under way: the work and the study's run.

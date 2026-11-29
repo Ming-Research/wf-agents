@@ -13,6 +13,10 @@
 //! - `offsite`: the place off the machine, the real one on GitHub being in the crate `carry`.
 //! - `state`: how the copies stand.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 mod ground;
 mod offsite;
 mod snapshot;

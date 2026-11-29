@@ -135,7 +135,7 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         ..Default::default()
     };
     compile(&source, &has(&["answer", "asked", "words"]))
-        .unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 /// A question asked, which the cell waits for or not, with two options, recommending the first.
@@ -894,7 +894,7 @@ fn laid_out() -> Compiled {
         ..Default::default()
     };
     compile(&source, &has(&["answer", "words"]))
-        .unwrap_or_else(|faults| panic!("the flow does not compile: {faults:#?}"))
+        .unwrap_or_else(|faults| panic!("the flow does not compile: {}", test_support::short(&faults)))
 }
 
 // Each version of a question and each answer is a version of the asking cell's questions, which the engine writes in
@@ -1064,7 +1064,8 @@ fn asking_then_checked() -> Compiled {
         acts: ["check", "merge"].map(str::to_string).into(),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+    compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 // A question the owner has answered gets no answer to come, which is what would run the check again: a return that

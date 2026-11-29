@@ -46,6 +46,10 @@
 //! - `scripted`: the test carriers, which follow a script.
 //! - `words`: the faults and the refusals in words.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 mod carriers;
 mod clock;
 mod levels;

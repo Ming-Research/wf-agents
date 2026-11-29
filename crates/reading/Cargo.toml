@@ -10,5 +10,8 @@ repository.workspace = true
 [dependencies]
 decide = { path = "../decide" }
 
+[dev-dependencies]
+test_support = { path = "../test_support" }
+
 [lints]
 workspace = true
