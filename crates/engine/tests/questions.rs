@@ -26,6 +26,9 @@
 //!
 //! A failing case prints its seed and the steps it took.
 
+#[macro_use]
+extern crate test_support;
+
 // The driver's counts of the engine's own histories are not read here.
 #[allow(dead_code)]
 mod support;
@@ -130,7 +133,8 @@ fn asking() -> Compiled {
         acts: ["merge".to_string()].into(),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+    compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 /// The question the engine itself asks in these histories.
@@ -544,20 +548,18 @@ fn reached(work: &Work, seen: &support::Seen) -> Reached {
 
 #[test]
 fn questions_and_answers_at_any_step_keep_the_waits_and_the_merge_gate() {
-    // The hook is the whole process's: this test must stay alone in its binary, or it hides the panics of the others.
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Reached::default();
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (stopped, s) = one_history(seed, true, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, &mut quiet);
             assert_eq!(stopped, straight, "the history with stops ended otherwise than without");
             s
-        }));
+        });
         match outcome {
             Ok(s) => {
                 seen.ran += s.ran;
@@ -570,23 +572,12 @@ fn questions_and_answers_at_any_step_keep_the_waits_and_the_merge_gate() {
                 seen.let_go += s.let_go;
                 seen.merged_after_waiting += s.merged_after_waiting;
             }
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     let _ = writeln!(std::io::stderr(), "the histories of questions reached: {seen:?}");
     let every = seen.ran > 0

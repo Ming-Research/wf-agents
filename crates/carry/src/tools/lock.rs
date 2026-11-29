@@ -782,7 +782,7 @@ mod tests {
                 faults.push(format!("{what}: a checkout was left"));
             }
         }
-        assert!(faults.is_empty(), "{faults:#?}");
+        assert!(faults.is_empty(), "{}", test_support::short(&faults));
     }
 
     // Two requests for the lock files of one work at once, as two requests of one return are, follow one another: each

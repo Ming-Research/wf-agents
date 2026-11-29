@@ -1,5 +1,8 @@
 //! A small work taken through the loop: what the engine gives to be done at each thing that happens.
 
+#[macro_use]
+extern crate test_support;
+
 use decide::{Cause, Decision, Maker, Outsider, Waited, decide};
 use engine::{Came, Effect, Event, Given, Handed, Spent, Time, Work, handle, pending};
 use flow::{Compiled, Has, Source, compile};

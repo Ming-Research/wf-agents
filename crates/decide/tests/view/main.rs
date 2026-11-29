@@ -3,6 +3,9 @@
 //! a cell consumed, what is new to it, skipped, at rest), never from its code. The tests are kept in modules by
 //! subject.
 
+#[macro_use]
+extern crate test_support;
+
 // The view's tests use only part of the helper the walk's tests share.
 #[allow(dead_code)]
 #[path = "../support/mod.rs"]

@@ -94,7 +94,8 @@ pub(crate) fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compil
         tools: names(&["query"]),
         ..Default::default()
     };
-    flow::compile(&source, &has).unwrap_or_else(|faults| panic!("the small flow does not compile: {faults:#?}"))
+    flow::compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the small flow does not compile: {}", test_support::short(&faults)))
 }
 
 /// The cell `write`.

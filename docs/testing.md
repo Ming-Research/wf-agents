@@ -50,6 +50,14 @@ of each part.
    to catch a fault that needs an order of events nobody wrote down: a stop between two steps, a write while a round
    is under way, a return after a send-back.
 
+   What such a test says when histories fail is one report, written by the crate `test_support` for every test of
+   histories: a line for each place where a property broke (how many histories, the first seeds, how it began), the
+   whole failure message of the one shortest history that failed, and the last of its steps; in all at most 4,000
+   bytes. A comparison that fails says only where the two sides first differ: the crate's `assert_eq!` and
+   `assert_ne!` take the standard library's names, each crate takes them in at its root with `#[macro_use] extern
+   crate test_support;`, and `clippy.toml` forbids the standard library's, so a root without the line fails the lint.
+   A message that prints a whole value another way goes through `test_support::short`.
+
 5. **The flows as the repository defines them.** The flow's routing is kept right by tests in the suite, which run at
    every change, not by trying the flow once; a cell's words are tried apart (10), not its routing. A trial goes
    one way through the flow; the next change then meets a way no one ever ran.

@@ -36,6 +36,7 @@ work = { path = "../work" }
 # The tests of the rounds that `claude` runs, which the binary registers.
 claude = { path = "../claude" }
 tempfile.workspace = true
+test_support = { path = "../test_support" }
 tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
 
 [lints]
