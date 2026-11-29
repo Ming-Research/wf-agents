@@ -15,8 +15,8 @@ The engine merges a work's pull request itself once the check before the merge p
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
 
 ### decision the-repository-is-worked-in-one-act-at-a-time
-The engine's acts, its watch on main and the tool `run_tests` of a local host work in a project's repository one at a time, under a lock held in the engine's process.
-- replaced: The lock held by the acts and the watch alone was on main; the owner changed it, because `run_tests` of a local host now makes and takes away a checkout in the repository, as the check does, and two of them at once would race over its worktrees.
+The engine's acts, its watch on main and the checkouts of `run_tests` (a local host's calls, the lock step) work in a project's repository one at a time, under a lock held in the engine's process.
+- replaced: The lock held by the acts and the watch alone was on main; the owner changed it, because `run_tests` makes and takes away a checkout in the repository, in a local host's call as the check does and in its lock step, and two at once would race over its worktrees.
 - rejected: an agent proposed a file lock in the git directory; the owner rejected it, because a lock in the process is reached by every caller, and the git commands it guards are fast, so a wait for it costs little.
 - rejected: an agent proposed trying a git command again when git reports a lock; the owner rejected it, because retrying hides real failures behind expected ones.
 
