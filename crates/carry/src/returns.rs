@@ -216,7 +216,7 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
         // it is written.
         let to_move: Vec<&str> = match outcome.get(OUTPUTS) {
             Some(Value::Object(written)) => (outputs.iter().copied())
-                .filter(|n| !LISTS.contains(n) && *n != PROTECTED_CHANGES)
+                .filter(|n| !LISTS.contains(n) && *n != OUTPUTS && *n != PROTECTED_CHANGES)
                 .filter(|n| outcome.contains_key(*n) && !written.contains_key(*n))
                 .collect(),
             _ => Vec::new(),
