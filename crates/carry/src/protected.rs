@@ -1064,6 +1064,36 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn the_owners_last_answer_to_a_version_is_the_one_that_stands() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        let asked = looked(&repo, &place, &Work::default()).await.unwrap().unwrap();
+        let change = change_now(&repo, &place).await;
+        let (words, none) = (words(), BTreeMap::new());
+        let other = if words.merges == 1 { 2 } else { 1 };
+        // A second answer to the version `asked_with` gives, which the first answer's record precedes.
+        let then = |mut work: Work, option: u64| {
+            work.records.answers.push(Answered {
+                question: words.name.clone(),
+                version: Seq(3),
+                option,
+                why: None,
+                at: Seq(5),
+            });
+            work
+        };
+        // A yes that a later answer to the same version takes back lets nothing merge, and the change is asked anew.
+        let taken_back = then(asked_with(asked.clone(), Some(words.merges)), other);
+        assert_eq!(held_back(&taken_back, &words, &change), ["AGENTS.md"]);
+        let anew = asking(&taken_back, &words, &change, &none);
+        assert!(matches!(anew, Some(Question::Asked { .. })), "asked anew: {anew:?}");
+        // Another option that a later yes follows lets it merge.
+        let let_it = then(asked_with(asked, Some(other)), words.merges);
+        assert!(held_back(&let_it, &words, &change).is_empty());
+        assert_eq!(asking(&let_it, &words, &change, &none), None);
+    }
+
+    #[tokio::test]
     async fn only_the_option_that_lets_it_merge_lets_this_very_change_merge_and_any_other_asks_anew() {
         let (repo, place) = started().await;
         commits(&place.dir, "AGENTS.md", "Rules.\n");
