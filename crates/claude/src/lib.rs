@@ -89,6 +89,7 @@ impl program::Program for Claude {
         Start {
             args: start::arguments(round),
             stdin: start::stdin(round.message),
+            files: Vec::new(),
         }
     }
 
@@ -100,6 +101,7 @@ impl program::Program for Claude {
         Start {
             args: start::forked(start::arguments(&resumed), begins),
             stdin: start::fork_stdin(first, question),
+            files: Vec::new(),
         }
     }
 
@@ -107,6 +109,7 @@ impl program::Program for Claude {
         Start {
             args: start::refusing(start::arguments(round)),
             stdin: start::stdin(round.message),
+            files: Vec::new(),
         }
     }
 
@@ -182,12 +185,15 @@ impl program::Program for Claude {
         account::settings_file_faults(directory)
     }
 
-    fn making_token(&self, command: &str) -> String {
-        format!("{command} {}", account::MAKE_TOKEN)
+    fn adding(&self, command: &str) -> String {
+        format!(
+            "Run `{command} {}` while the browser is signed in to that account, and paste the token it prints.",
+            account::MAKE_TOKEN
+        )
     }
 
-    fn token_life_ms(&self) -> u64 {
-        account::LIFE_MS
+    fn token_life_ms(&self) -> Option<u64> {
+        Some(account::LIFE_MS)
     }
 
     fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String {
@@ -214,9 +220,13 @@ impl program::Program for Claude {
         PriceShape {
             written_short: 1.25,
             written_long: 2.0,
-            output: 5.0,
+            output: Some(5.0),
             read_most: 0.1,
         }
+    }
+
+    fn reports_cost(&self) -> bool {
+        true
     }
 }
 

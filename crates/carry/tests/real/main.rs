@@ -992,6 +992,7 @@ fn program(command: &Path) -> carry::settings::Program {
     sample.models = [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
         .map(|(level, model)| (level.to_string(), model.to_string()))
         .into();
+    sample.compact_at.retain(|level, _| sample.models.contains_key(level));
     sample
 }
 

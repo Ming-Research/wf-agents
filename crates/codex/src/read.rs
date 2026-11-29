@@ -1,0 +1,390 @@
+//! The command line's stream as it comes, line by line, read into facts ([`program::Reader`]).
+//!
+//! As runs of version 0.172.0 show (#530, t1, t3, t6, t8): `codex exec --json` prints a line of JSON for each thing
+//! that happens: `thread.started` with the session's id, `turn.started`, an `item.started` and an `item.completed` for
+//! each command it runs, a message of the model's (`agent_message`) or a notice of its own (`error`), an `error` line
+//! for each try again, and at the end `turn.completed` or `turn.failed`. The return, under `--output-schema`, is the
+//! text of the last message of the model. No line tells a call to the model: the usage of `turn.completed` is the
+//! whole session's, summed over its every round. A hook after each call appends the call's own usage to a file, a line
+//! of JSON as the hook was given it, which the carrier takes into the stream as it comes ([`program::Hooks::calls`]):
+//! there `input_tokens` is the whole prompt, of which `cached_input_tokens` was read from the cache and
+//! `cache_write_input_tokens` written to it, and `output_tokens` is what came back, the reasoning among it.
+
+use flow::agents::{ProgramWords, fill};
+use program::{Begin, Begun, Call, Fields, Line, NoReturn, Reported, Said, Tokens, Usage};
+use serde_json::Value;
+
+use crate::{failure, strict};
+
+/// How much of what a command was run on is kept to say what the agent was doing, in characters.
+const ON: usize = 160;
+
+/// How many times the program says in a row that it waits for the network before its round is stopped as offline: it
+/// waits without end (#530, t6 `no_network`, still waiting after 150 s).
+pub const WAITS: usize = 3;
+
+/// The tokens of one call to the model, as the hook after it was given them.
+pub fn tokens(usage: &Value) -> Tokens {
+    let n = |key: &str| usage[key].as_u64().unwrap_or(0);
+    let (read, written) = (n("cached_input_tokens"), n("cache_write_input_tokens"));
+    Tokens {
+        input: n("input_tokens").saturating_sub(read + written),
+        written_short: written,
+        written_long: 0,
+        read,
+        output: n("output_tokens"),
+    }
+}
+
+/// The stream as it was read.
+#[derive(Debug, Default)]
+pub struct Read {
+    lines: usize,
+    session: Option<String>,
+    begun: Option<Begun>,
+    calls: Vec<Call>,
+    results: Vec<Reported>,
+    /// The text of the model's latest message of the turn under way.
+    said: Option<String>,
+    /// What the program said as its turn failed.
+    failed: Option<String>,
+    /// The latest of the program's notices of an error.
+    error: Option<String>,
+    /// How many times in a row it said it waits for the network.
+    waiting: usize,
+    /// The commands it ran, by their ids, said once each.
+    tools: Vec<String>,
+    answered: bool,
+}
+
+impl program::Reader for Read {
+    fn line(&mut self, line: &[u8]) -> Line {
+        let Ok(value) = serde_json::from_slice::<Value>(line) else {
+            return Line::default();
+        };
+        self.lines += 1;
+        let mut said = Vec::new();
+        if value["hook_event_name"] == "PostModelRequest" {
+            self.call(&value, &mut said);
+            return Line { kept: true, said };
+        }
+        let waits = value["type"] == "error"
+            && value["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("waiting for network"));
+        self.waiting = if waits { self.waiting + 1 } else { 0 };
+        if self.waiting == WAITS {
+            said.push(Said::Stop(decide::run::Failure::Offline));
+        }
+        match value["type"].as_str().unwrap_or_default() {
+            "thread.started" => {
+                self.session = value["thread_id"].as_str().map(str::to_string);
+                self.begun = Some(Begun::default());
+            }
+            "turn.started" => self.said = None,
+            "error" => self.error = value["message"].as_str().map(str::to_string),
+            "item.started" | "item.completed" => self.item(&value["item"], &mut said),
+            "turn.completed" => self.result(None),
+            "turn.failed" => {
+                let why = value["error"]["message"].as_str().map(str::to_string);
+                self.failed = why.or_else(|| self.error.clone()).or_else(|| Some(String::new()));
+                self.result(None);
+            }
+            _ => {}
+        }
+        Line { kept: true, said }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lines == 0
+    }
+
+    fn calls(&self) -> &[Call] {
+        &self.calls
+    }
+
+    fn results(&self) -> &[Reported] {
+        &self.results
+    }
+
+    fn returned(&self, words: &ProgramWords) -> Result<Value, NoReturn> {
+        if let Some(failed) = &self.failed {
+            return Err(NoReturn {
+                why: fill(&words.error, &[("said", failed.as_str())]),
+                report: failed.clone(),
+            });
+        }
+        let Some(said) = &self.said else {
+            return Err(NoReturn {
+                why: words.no_return.clone(),
+                report: String::new(),
+            });
+        };
+        match serde_json::from_str::<Value>(said) {
+            Ok(value) => Ok(strict::from_strict(value)),
+            Err(e) => Err(NoReturn {
+                why: fill(
+                    &words.last_attempt,
+                    &[
+                        ("reason", words.no_return.as_str()),
+                        ("error", &e.to_string()),
+                        ("refused", ""),
+                    ],
+                ),
+                report: String::new(),
+            }),
+        }
+    }
+
+    fn has_result(&self) -> bool {
+        !self.results.is_empty()
+    }
+
+    fn answer(&self) -> Option<String> {
+        self.said.clone()
+    }
+
+    fn fields(&self) -> Fields {
+        let said = self.failed.as_deref().or(self.error.as_deref()).unwrap_or_default();
+        Fields {
+            status: failure::status(said),
+            printed: self.has_result(),
+            began: self.begun.is_some(),
+            ..Fields::default()
+        }
+    }
+
+    fn answered(&self) -> bool {
+        self.answered
+    }
+
+    fn begun(&self) -> Option<&Begun> {
+        self.begun.as_ref()
+    }
+
+    fn session(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
+    fn refusal(&self) -> Option<Begin> {
+        None
+    }
+}
+
+impl Read {
+    /// Takes a call as the hook after it was given it: a call of the session's own agent where it is of the session's
+    /// thread, else a subagent's, whose context is not the session's.
+    fn call(&mut self, hook: &Value, said: &mut Vec<Said>) {
+        let tokens = tokens(&hook["token_usage"]);
+        let own = match (&self.session, hook["thread_id"].as_str()) {
+            (Some(session), Some(thread)) => session == thread,
+            _ => true,
+        };
+        if own {
+            said.push(Said::Own {
+                fresh: tokens.input,
+                read: tokens.read,
+                written: tokens.written_short,
+            });
+        }
+        if hook["status"] == "completed" && hook["error"].is_null() {
+            self.answered = true;
+        }
+        self.calls.push(Call {
+            model: hook["model"].as_str().unwrap_or_default().to_string(),
+            tokens,
+            span: self.results.len(),
+        });
+    }
+
+    /// Takes an item: a command run, said once as it starts, and a message of the model's.
+    fn item(&mut self, item: &Value, said: &mut Vec<Said>) {
+        let id = item["id"].as_str().unwrap_or_default().to_string();
+        match item["type"].as_str().unwrap_or_default() {
+            "command_execution" | "file_change" | "web_search" | "mcp_tool_call" if !self.tools.contains(&id) => {
+                let (name, on) = tool(item);
+                self.tools.push(id.clone());
+                said.push(Said::Tool {
+                    id,
+                    name,
+                    on: on.unwrap_or_default().chars().take(ON).collect(),
+                });
+            }
+            "agent_message" => self.said = item["text"].as_str().map(str::to_string),
+            _ => {}
+        }
+    }
+
+    /// Takes the end of a turn, which answered the message the program was given: what its calls came to.
+    fn result(&mut self, unreadable: Option<String>) {
+        let span = self.results.len();
+        let mut usage = Usage {
+            turns: 1,
+            ..Usage::default()
+        };
+        for call in self.calls.iter().filter(|call| call.span == span) {
+            usage.input += call.tokens.input;
+            usage.written += call.tokens.written_short + call.tokens.written_long;
+            usage.read += call.tokens.read;
+            usage.output += call.tokens.output;
+            usage.context = Some(call.tokens.prompt());
+        }
+        self.results.push(Reported {
+            since: None,
+            total: None,
+            usage,
+            unreadable,
+        });
+    }
+}
+
+/// The tool an item is a use of, as the page names it, and what it was used on.
+pub fn tool(item: &Value) -> (String, Option<String>) {
+    match item["type"].as_str().unwrap_or_default() {
+        "command_execution" => ("shell".to_string(), item["command"].as_str().map(str::to_string)),
+        "file_change" => {
+            let paths: Vec<&str> = (item["changes"].as_array().into_iter().flatten())
+                .filter_map(|change| change["path"].as_str())
+                .collect();
+            ("apply_patch".to_string(), (!paths.is_empty()).then(|| paths.join(", ")))
+        }
+        "web_search" => ("web_search".to_string(), item["query"].as_str().map(str::to_string)),
+        other => (other.to_string(), item["tool"].as_str().map(str::to_string)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use program::Reader;
+    use serde_json::json;
+
+    use super::*;
+
+    /// The lines of a run of #530 as its record keeps its stream.
+    fn stream(record: &str) -> Vec<String> {
+        let run: Value = serde_json::from_str(record).expect("a run's record");
+        (run["events"].as_array().expect("its events").iter())
+            .map(Value::to_string)
+            .collect()
+    }
+
+    /// The words beside the flows.
+    fn words() -> ProgramWords {
+        flow::agents::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/agents"))
+            .expect("the words beside the flows read")
+            .cost
+            .program
+    }
+
+    /// The lines of a hook after each call, as t1 kept what each was given.
+    fn hooked(record: &str) -> Vec<String> {
+        let hooks: Value = serde_json::from_str(record).expect("the hooks' record");
+        let events = hooks["events"].as_array().cloned().unwrap_or_default();
+        (events.iter())
+            .filter(|event| event["hook_event_name"] == "PostModelRequest")
+            .map(Value::to_string)
+            .collect()
+    }
+
+    // The session is the thread the stream says it started, and each line the hook after a call appended is a call of
+    // the session's own agent, its prompt sent fresh being the whole less what was read from the cache, and what came
+    // back its output tokens, the reasoning among them and not added again. Fails where the turn's usage, the
+    // session's whole, is read as the round's calls.
+    #[test]
+    fn the_session_is_its_threads_and_each_hooked_line_is_a_call() {
+        let mut read = Read::default();
+        for line in stream(include_str!("../../../research/codex-trials/results/t1/run-cli.json")) {
+            read.line(line.as_bytes());
+        }
+        assert_eq!(read.session(), Some("01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2"));
+        assert_eq!(read.calls().len(), 0, "the stream itself tells no call");
+        let mut read = Read::default();
+        read.line(br#"{"thread_id":"01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2","type":"thread.started"}"#);
+        let hooks = hooked(include_str!(
+            "../../../research/codex-trials/results/t1/hook-events.json"
+        ));
+        assert!(hooks.len() >= 3, "{}", hooks.len());
+        let first = read.line(hooks[0].as_bytes());
+        assert_eq!(
+            first.said,
+            [Said::Own {
+                fresh: 16602 - 13952,
+                read: 13952,
+                written: 0
+            }]
+        );
+        assert_eq!(read.calls()[0].tokens.output, 37);
+        assert_eq!(read.calls()[0].model, "gpt-6.2-sol");
+        // A call whose reasoning is counted among what came back, as t8's was: 143 out, 9 of them reasoning.
+        let reasoned = json!({ "hook_event_name": "PostModelRequest", "thread_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+            "model": "gpt-6.2-sol", "status": "completed", "error": null, "token_usage": { "input_tokens": 32554,
+            "cached_input_tokens": 30000, "cache_write_input_tokens": 0, "output_tokens": 143,
+            "reasoning_output_tokens": 9, "total_tokens": 32697 } });
+        read.line(reasoned.to_string().as_bytes());
+        assert_eq!(read.calls()[1].tokens.output, 143);
+        // A subagent's call, of another thread, is spent but is not the session's.
+        let other = json!({ "hook_event_name": "PostModelRequest", "thread_id": "another", "model": "gpt-6.2-sol",
+            "token_usage": { "input_tokens": 10, "cached_input_tokens": 0, "output_tokens": 1 } });
+        assert!(read.line(other.to_string().as_bytes()).said.is_empty());
+        assert_eq!(read.calls().len(), 3);
+        read.line(br#"{"type":"turn.completed","usage":{"input_tokens":999999}}"#);
+        let usage = read.results()[0].usage;
+        assert_eq!(
+            usage.output,
+            37 + 143 + 1,
+            "what the calls came to, not the session's whole"
+        );
+    }
+
+    // A return is the last message of the model, taken back from its strict form; and t8's return of a real round,
+    // which asked for a tool, reads so. Fails where the return is read from the turn's end, which holds none.
+    #[test]
+    fn the_return_is_the_models_last_message_taken_back() {
+        let mut read = Read::default();
+        for line in stream(include_str!("../../../research/codex-trials/results/t8/round.json")) {
+            read.line(line.as_bytes());
+        }
+        assert!(read.has_result());
+        let returned = read.returned(&words()).expect("a return");
+        assert!(
+            returned.get("outcome").is_none(),
+            "a null is a key left out: {returned}"
+        );
+        assert_eq!(
+            returned["tools"]["query"][0]["sql"]
+                .as_str()
+                .map(|s| s.starts_with("SELECT")),
+            Some(true)
+        );
+        assert!(returned["tools"].get("run_tests").is_none());
+    }
+
+    // A failed turn holds no return, and says why in the program's words, which tell its kind; a stream that waits for
+    // the network says at its third wait in a row that the round is to be stopped as offline. Fails where a round that
+    // waits without end is waited for.
+    #[test]
+    fn a_failed_turn_says_why_and_a_third_wait_for_the_network_stops_the_round() {
+        let mut read = Read::default();
+        for line in stream(include_str!(
+            "../../../research/codex-trials/results/t6/bad_api_key.json"
+        )) {
+            read.line(line.as_bytes());
+        }
+        let no = read.returned(&words()).expect_err("no return");
+        assert!(no.report.contains("401 Unauthorized"), "{}", no.report);
+        assert_eq!(read.fields().status, Some(401));
+        let mut read = Read::default();
+        let mut stops = Vec::new();
+        for line in stream(include_str!(
+            "../../../research/codex-trials/results/t6/no_network.json"
+        )) {
+            stops.extend(
+                read.line(line.as_bytes())
+                    .said
+                    .into_iter()
+                    .filter(|said| matches!(said, Said::Stop(_))),
+            );
+        }
+        assert_eq!(stops, [Said::Stop(decide::run::Failure::Offline)]);
+    }
+}

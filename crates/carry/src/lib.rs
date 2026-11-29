@@ -159,11 +159,11 @@ fn carry_keeping(
     let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
     let installation = session::installation(&data)?;
     let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
-        let making = program.making_token(&settings.program().command);
+        let adding = program.adding(&settings.program().command);
         Arc::new(keychain::Keychain::new(
             Path::new(keychain::SECURITY),
             &installation,
-            making,
+            adding,
             program.token_life_ms(),
         ))
     });

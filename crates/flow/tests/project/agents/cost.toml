@@ -11,6 +11,7 @@
 exited = "{command} exited with code {code}: {said}"
 signal = "{command} was ended by signal {signal}: {said}"
 cut_off = "The engine that ran {command} ended before it saw the program end, and what the program printed until then holds no result."
+stopped = "The engine stopped the command line, whose stream said it would not end by itself: {said}"
 
 # What the engine says of the result the command line printed where there is no return to take in it, and of what a
 # try kept of its stream: `no_stream_result` where the stream holds none; `unreadable_result`, with `{why}`, where it

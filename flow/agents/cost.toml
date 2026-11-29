@@ -6,11 +6,13 @@
 # with no result to read: `exited` where it exited with the code `{code}`, `signal` where the signal `{signal}` ended
 # it; `{command}` the command line, and `{said}` the end of what it said. `cut_off`, with `{command}` alone, where the
 # process of the engine that ran a round's program ended before it saw the program end, and what the program printed
-# until then holds no result.
+# until then holds no result. `stopped`, with `{said}` the line of its stream that said so, where the engine stopped
+# a program whose stream said it would not end by itself, as one that waits for the network without end.
 [program]
 exited = "{command} exited with code {code}: {said}"
 signal = "{command} was ended by signal {signal}: {said}"
 cut_off = "The engine that ran {command} ended before it saw the program end, and what the program printed until then has no result in it."
+stopped = "The engine stopped the command line, whose stream said it would not end by itself: {said}"
 
 # What the engine says of the result the command line printed where there is no return to take in it, and of what a
 # try kept of its stream: `no_stream_result` where the stream holds none; `unreadable_result`, with `{why}`, where it

@@ -14,7 +14,7 @@
 //! installation's settings name the one in use.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use decide::run::Failure;
@@ -127,6 +127,9 @@ pub struct Hooks<'a> {
     /// Where the hook moves the words it gives, without the number and the extension: as the first `<given>.<n>.json`
     /// there is none of.
     pub given: &'a Path,
+    /// The file a hook of a program whose stream tells no call of the model appends a line to for each call, which the
+    /// carrier reads into the round's stream as the lines come, in the order they come ([`Reader::line`]).
+    pub calls: &'a Path,
 }
 
 /// What a round's start of the program is made of.
@@ -142,7 +145,10 @@ pub struct RoundStart<'a> {
     pub form: &'a str,
     pub permissions: &'a Permissions,
     pub hooks: &'a Hooks<'a>,
-    /// The context, in tokens, at which the program compacts the session.
+    /// A directory of this start's own, which no other start uses, for the files it names ([`Start::files`]): the
+    /// carrier makes it as it writes them.
+    pub dir: &'a Path,
+    /// The context, in tokens, at which the program compacts the session: the number of the level the round runs at.
     pub compact_at: u64,
     /// The session's id, where it has one: the one the engine works out for it where the engine names sessions, else
     /// the one its tries recorded; none of a session the program is to begin and name.
@@ -160,13 +166,15 @@ pub struct CheckStart<'a> {
     pub message: &'a str,
 }
 
-/// A start of the program, as the program makes it: its arguments and its standard input. The carrier builds its
+/// A start of the program, as the program makes it: its arguments, its standard input, and the files its arguments name
+/// that the carrier writes before it starts the program, each by its path and its bytes. The carrier builds its
 /// environment itself, the same way for every program and every start ([`Program::variables`],
 /// [`Program::directory`], [`Program::token`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Start {
     pub args: Vec<String>,
     pub stdin: Vec<u8>,
+    pub files: Vec<(PathBuf, Vec<u8>)>,
 }
 
 /// The tokens of one call to the model, as its program reports them.
@@ -274,6 +282,9 @@ pub enum Said {
     Tool { id: String, name: String, on: String },
     /// The usage of the account the program runs under.
     Usage(UsageSaid),
+    /// The round is to be stopped, as failed for this kind of cause: the program will not end by itself, as one that
+    /// waits for the network without end does not.
+    Stop(Failure),
 }
 
 /// What a line of the stream was, as the program's reader took it.
@@ -471,11 +482,11 @@ pub trait Program: Send + Sync {
     fn credential(&self, variable: &str) -> bool;
     /// Every reason the program's own settings in its directory are wrong, each a sentence; none where they are right.
     fn directory_faults(&self, directory: &Path) -> Vec<String>;
-    /// What the owner runs to make a token of an account, the browser signed in to it, given the command the program is
-    /// started by.
-    fn making_token(&self, command: &str) -> String;
-    /// How long a token it makes lasts from when it is made, in milliseconds.
-    fn token_life_ms(&self) -> u64;
+    /// The sentence the page shows under the form that adds an account: how the owner gets the token to paste, given
+    /// the command the program is started by.
+    fn adding(&self, command: &str) -> String;
+    /// How long a token lasts from when it is added, in milliseconds; none where it has no end.
+    fn token_life_ms(&self) -> Option<u64>;
     /// The host and port of the agents' service, as the engine's environment `env` names it or else the program's own,
     /// which a look at the network connects to.
     fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String;
@@ -492,17 +503,21 @@ pub trait Program: Send + Sync {
     fn compact_range(&self) -> (u64, u64);
     /// How the service prices a model's tokens in the program's calls, from what a token sent fresh costs.
     fn price_shape(&self) -> PriceShape;
+    /// Whether the program reports what its rounds cost. One that does not is priced from the installation's settings,
+    /// which give each of its models' prices.
+    fn reports_cost(&self) -> bool;
 }
 
 /// How the service prices a model's tokens, each as a number of tokens sent fresh: a write to the cache kept a short
-/// while, one kept as long as the program keeps a session there ([`Program::cache_ms`]), a token that comes back. A
-/// read from the cache costs a share of a token sent fresh that differs from model to model, which the work's own
-/// reports tell, and is at most `read_most`, on any of the service's models.
+/// while, one kept as long as the program keeps a session there ([`Program::cache_ms`]), a token that comes back,
+/// where it is the same share on every model, and none where it differs from model to model, which the model's prices
+/// in the settings then give. A read from the cache costs a share of a token sent fresh that differs from model to
+/// model, which the work's own reports tell, and is at most `read_most`, on any of the service's models.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PriceShape {
     pub written_short: f64,
     pub written_long: f64,
-    pub output: f64,
+    pub output: Option<f64>,
     pub read_most: f64,
 }
 

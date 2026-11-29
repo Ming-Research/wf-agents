@@ -35,8 +35,18 @@ const TOKEN: &str = "WF_TEST_PROGRAM_TOKEN";
 /// The one field of the object the program's form of return is: the line's form, wrapped.
 const REPLY: &str = "reply";
 
-/// The program.
-struct StandIn;
+/// The program: one that reports its cost, though its rounds report none, and its calls are priced from the work's
+/// reports; or, where `reports` is false, one that reports no cost, its calls priced at what the settings give.
+#[derive(Clone, Copy)]
+struct StandIn {
+    reports: bool,
+}
+
+/// The program that says it reports its cost.
+const STAND_IN: StandIn = StandIn { reports: true };
+
+/// The program that reports no cost, priced from the settings.
+const PRICED: StandIn = StandIn { reports: false };
 
 impl program::Program for StandIn {
     fn name(&self) -> &str {
@@ -55,6 +65,7 @@ impl program::Program for StandIn {
         Start {
             args: arguments(round),
             stdin: round.message.as_bytes().to_vec(),
+            files: files(round),
         }
     }
 
@@ -68,6 +79,7 @@ impl program::Program for StandIn {
         Start {
             args,
             stdin: format!("{first}\n\n{question}").into_bytes(),
+            files: files(round),
         }
     }
 
@@ -77,6 +89,7 @@ impl program::Program for StandIn {
         Start {
             args,
             stdin: round.message.as_bytes().to_vec(),
+            files: files(round),
         }
     }
 
@@ -84,6 +97,7 @@ impl program::Program for StandIn {
         Start {
             args: vec!["--check".to_string(), "--model".to_string(), check.model.to_string()],
             stdin: check.message.as_bytes().to_vec(),
+            files: Vec::new(),
         }
     }
 
@@ -169,12 +183,12 @@ impl program::Program for StandIn {
         Vec::new()
     }
 
-    fn making_token(&self, command: &str) -> String {
-        format!("{command} make-token")
+    fn adding(&self, command: &str) -> String {
+        format!("Run `{command} make-token`, and paste the token it prints.")
     }
 
-    fn token_life_ms(&self) -> u64 {
-        30 * 24 * 60 * 60 * 1000
+    fn token_life_ms(&self) -> Option<u64> {
+        Some(30 * 24 * 60 * 60 * 1000)
     }
 
     fn service(&self, _: &dyn Fn(&str) -> Option<String>) -> String {
@@ -201,10 +215,21 @@ impl program::Program for StandIn {
         PriceShape {
             written_short: 1.0,
             written_long: 1.0,
-            output: 4.0,
+            output: self.reports.then_some(4.0),
             read_most: 0.5,
         }
     }
+
+    fn reports_cost(&self) -> bool {
+        self.reports
+    }
+}
+
+/// The file every start of the program names, written before it starts: its message's first line, in the start's own
+/// directory.
+fn files(round: &RoundStart) -> Vec<(PathBuf, Vec<u8>)> {
+    let first = round.message.lines().next().unwrap_or_default();
+    vec![(round.dir.join("first.txt"), first.as_bytes().to_vec())]
 }
 
 /// The arguments of a start of the program in the session `round` says: its model, effort and system prompt, the line's
@@ -222,6 +247,10 @@ fn arguments(round: &RoundStart) -> Vec<String> {
         wrapped.to_string(),
         "--compact-at".to_string(),
         round.compact_at.to_string(),
+        "--calls".to_string(),
+        round.hooks.calls.display().to_string(),
+        "--first".to_string(),
+        round.dir.join("first.txt").display().to_string(),
     ];
     if let Some(effort) = round.effort {
         args.extend(["--effort".to_string(), effort.to_string()]);
@@ -244,8 +273,9 @@ fn arguments(round: &RoundStart) -> Vec<String> {
 }
 
 /// The program's stream as it is read: a line `{"session":…}` names the session it began, `{"call":…}` is a call to
-/// the model with its tokens, `{"return":…}` is its result holding its return, and `{"error":…}` its result as an
-/// error, in words.
+/// the model with its tokens, which its hook appends to the calls file, `{"return":…}` is its result holding its
+/// return, `{"error":…}` its result as an error, in words, and `{"stop":…}` says it will not end by itself, the prompt
+/// being too long.
 #[derive(Default)]
 struct Read {
     lines: usize,
@@ -267,6 +297,9 @@ impl Reader for Read {
         let mut said = Vec::new();
         if let Some(session) = value["session"].as_str() {
             self.session = Some(session.to_string());
+        }
+        if value.get("stop").is_some() {
+            said.push(Said::Stop(Failure::PromptTooLong));
         }
         if let Some(call) = value.get("call") {
             let count = |key: &str| call[key].as_u64().unwrap_or_default();
@@ -381,9 +414,11 @@ impl Reader for Read {
 }
 
 /// The program's script, which keeps what it is given in `calls` and answers the trial flow's cells: it names a
-/// session `stand-in-<n>` where it begins one, makes one call to the model for each message, and prints its return
-/// wrapped as its form is, dealing with what its message says ran it; a fork and a ping return which they are and the
-/// session they went on in.
+/// session `stand-in-<n>` where it begins one, makes one call to the model for each message, which it appends to the
+/// file of the calls its start names as a hook would, and prints its return wrapped as its form is, dealing with what
+/// its message says ran it; a fork and a ping return which they are and the session they went on in. It keeps the file
+/// its start had written before it, and where a file `stop` is beside what it keeps, it says it will not end by itself
+/// and waits to be stopped.
 fn script(dir: &Path, calls: &Path) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
@@ -405,11 +440,14 @@ env > "$log/$n.env"
 prev=''
 resume=''
 model=''
+calls=''
 kind=round
 for arg in "$@"; do
     [ "$prev" = --form ] && printf '%s' "$arg" > "$log/$n.schema"
     [ "$prev" = --resume ] && resume=$arg
     [ "$prev" = --model ] && model=$arg
+    [ "$prev" = --calls ] && calls=$arg
+    [ "$prev" = --first ] && cp "$arg" "$log/$n.first"
     [ "$arg" = --fork ] && kind=fork
     [ "$arg" = --refuse-tools ] && kind=ping
     prev=$arg
@@ -419,9 +457,13 @@ if [ -z "$resume" ]; then
     printf '{{"session":"stand-in-%s"}}\n' "$n"
 fi
 call() {{
-    printf '{{"call":{{"model":"%s","input":100,"read":1000,"written":0,"output":10}}}}\n' "$model"
+    printf '{{"call":{{"model":"%s","input":100,"read":1000,"written":0,"output":10}}}}\n' "$model" >> "$calls"
 }}
 call
+if [ -e "$log/stop" ]; then
+    printf '{{"stop":true}}\n'
+    sleep 1000
+fi
 # A fork is given two messages, its first and the question, each answered by a result of its own.
 if [ "$kind" = fork ]; then
     printf '{{"return":{{"reply":{{"first":"read"}}}}}}\n'
@@ -463,6 +505,27 @@ fn stand_in() -> Real {
     real
 }
 
+/// The trial flow's loop as [`stand_in`] opens it, its rounds run with the stand-in that reports no cost, its table
+/// giving each level's model the prices [`PRICES`].
+fn priced() -> Real {
+    let mut real = Real::open(On::Trial, Fake::default(), None, "true");
+    beside_claude(&mut real);
+    real.programs =
+        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(PRICED)], claude::NAME).expect("two programs");
+    let table = (real.settings.agents.programs.get_mut(NAME)).expect("the stand-in's table");
+    table.prices = ["small", "large"].map(|model| (model.to_string(), PRICES)).into();
+    real.settings.agents.program = NAME.to_string();
+    real.restart();
+    real
+}
+
+/// What each model of [`priced`] costs, in dollars a million tokens: a token that comes back six times one sent fresh.
+const PRICES: carry::settings::ModelPrices = carry::settings::ModelPrices {
+    input: 2.5,
+    cached: 0.25,
+    output: 15.0,
+};
+
 /// Registers the stand-in beside Claude's command line, as the binary registers its own, and gives it a table in the
 /// settings naming the script, a model of each level, and where it compacts and keeps a session warm; the program in
 /// use is left as it is, and the loop is not started again. Gives the script's command.
@@ -475,13 +538,107 @@ fn beside_claude(real: &mut Real) -> String {
         models: [("1", "small"), ("2", "large")]
             .map(|(level, model)| (level.to_string(), model.to_string()))
             .into(),
-        compact_at: 50_000,
+        compact_at: [("1", 50_000), ("2", 60_000)]
+            .map(|(level, at)| (level.to_string(), at))
+            .into(),
         warm_minutes: 5,
+        prices: BTreeMap::new(),
     };
     real.settings.agents.programs.insert(NAME.to_string(), table);
     real.programs =
-        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(StandIn)], claude::NAME).expect("two programs");
+        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(STAND_IN)], claude::NAME).expect("two programs");
     command
+}
+
+// A round of a program that reports no cost and whose stream tells no call is counted from the lines its hook appends
+// for the calls, kept in its stream in the order they came, and priced at the settings' prices of its model: its
+// one call of 100 tokens sent fresh, 1,000 read from the cache and 10 that came back costs 100 × 2.5 + 1,000 × 0.25 +
+// 10 × 15 millionths of a dollar, by hand, is not unpriced, and pauses nothing. The file its start names is written
+// before it starts, in a directory of the start's own. Fails where the calls file is not read into the stream, where
+// a program that reports no cost is priced from reports, or where a start's files are written after it starts. A
+// plan's round: a second or so.
+#[tokio::test]
+async fn a_round_is_counted_from_its_hooks_calls_and_priced_at_the_settings_prices_of_a_program_that_reports_none() {
+    let mut real = priced();
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.until(|real| real.paused(work) || real.finished(work).iter().any(|c| c == "plan"))
+        .await;
+    assert!(
+        !real.paused(work),
+        "a round priced at the settings' prices pauses nothing"
+    );
+    let plan_run = real.run_of(work, "plan");
+    let kept = real.work(work);
+    let spent = kept.spent[&(plan_run, 1)];
+    assert_eq!(
+        (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+        (100, 1000, 10)
+    );
+    assert_eq!((spent.usd_micros, spent.unpriced), (250 + 250 + 150, false));
+    let stream = real
+        .data
+        .join(format!("rounds/{}/{}-1.stream.jsonl", work.0, plan_run.0));
+    let stream = std::fs::read_to_string(&stream).expect("the try's stream is kept");
+    let kinds: Vec<&str> = (stream.lines())
+        .map(|line| {
+            let value: Value = serde_json::from_str(line).expect("a line of JSON");
+            ["session", "call", "return"]
+                .into_iter()
+                .find(|kind| value.get(kind).is_some())
+                .unwrap_or("other")
+        })
+        .collect();
+    assert_eq!(kinds, ["session", "call", "return"], "{stream}");
+    let n = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Plan"));
+    let first = std::fs::read_to_string(calls(&real).join(format!("{n}.first"))).expect("the start's file was there");
+    assert_eq!(Some(first.as_str()), Given::of(&real, n).stdin.lines().next());
+}
+
+// Each round is given the context at which the session is compacted of the level it runs at: a plan of an item at
+// level 1 is given level 1's, one at level 2 level 2's. Fails where one number stands for every level. Two plans'
+// rounds: a few seconds.
+#[tokio::test]
+async fn each_round_is_given_the_context_to_compact_at_of_the_level_it_runs_at() {
+    let mut real = priced();
+    let mut plans = Vec::new();
+    for level in ["1", "2"] {
+        real.level = level.to_string();
+        let work = real.add().await;
+        real.act(work, Act::Resume);
+        real.until(|real| real.finished(work).iter().any(|c| c == "plan")).await;
+        plans.push(work);
+    }
+    let compact = |n: usize| Given::of(&real, n).after("--compact-at").map(str::to_string);
+    let plans: Vec<Option<String>> = (1..=starts(&real))
+        .filter(|n| Given::of(&real, *n).stdin.lines().any(|line| line == "# Plan"))
+        .map(compact)
+        .collect();
+    assert_eq!(plans, [Some("50000".to_string()), Some("60000".to_string())]);
+}
+
+// A program whose stream says it will not end by itself is stopped, and its round fails for the cause the stream says,
+// in the words beside the flows with the line that said it, having taken what its calls came to: here a prompt too
+// long, which pauses the work. Fails where the carrier waits for such a program to end, or fails its round of another
+// kind. A plan's round stopped: a second or so.
+#[tokio::test]
+async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fails_for_the_cause_said() {
+    let mut real = priced();
+    std::fs::write(calls(&real).join("stop"), "").expect("the script is told to say it");
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.until(|real| real.paused(work)).await;
+    let kept = real.work(work);
+    let plan_run = real.run_of(work, "plan");
+    let Some(work::Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)) else {
+        panic!("the plan's round did not fail: {:?}", kept.back);
+    };
+    assert_eq!(*failure, Failure::PromptTooLong);
+    assert_eq!(
+        why,
+        "The engine stopped the command line, whose stream said it would not end by itself: {\"stop\":true}"
+    );
+    assert_eq!(kept.spent[&(plan_run, 1)].uncached_tokens, 100, "its call is counted");
 }
 
 /// What the program was given at its start of this number, the first being one.
@@ -753,7 +910,7 @@ fn a_declared_git_protocol_does_not_change_what_every_program_has_beside_the_flo
     let refused = beside().refused.environment;
     let env = carry::cli::environment(
         &settings.agents,
-        &StandIn,
+        &STAND_IN,
         Path::new("/the/profile"),
         [("PATH".to_string(), "/bin".to_string())],
         &declared,
@@ -768,24 +925,28 @@ fn a_declared_git_protocol_does_not_change_what_every_program_has_beside_the_flo
     assert_eq!(last("CLAUDE_CONFIG_DIR"), None, "the program reads no directory");
 }
 
-// The command the owner runs to make an account's token, as the Settings view shows it, is the program in use's, made
-// from its command, and not Claude's. Fails where the carriers make the tokens' command Claude's whatever the program.
-// Milliseconds.
+// How the owner gets an account's token, as the Settings view says it under the form that adds one, is the program in
+// use's sentence, made from its command, and not Claude's. Fails where the carriers make the tokens' sentence Claude's
+// whatever the program. Milliseconds.
 #[tokio::test]
-async fn the_command_that_makes_an_accounts_token_is_the_program_in_uses() {
+async fn the_sentence_that_says_how_to_get_an_accounts_token_is_the_program_in_uses() {
     let dir = tempfile::tempdir().expect("a directory");
     let mut settings =
         carry::Settings::read(include_str!("../../install.sample.toml"), &crate::programs()).expect("the sample reads");
     settings.projects.clear();
     let mut table = settings.program().clone();
     table.command = "/the/stand-in".to_string();
-    (table.compact_at, table.warm_minutes) = (50_000, 5);
+    table.compact_at = table.compact_at.keys().map(|level| (level.clone(), 50_000)).collect();
+    table.warm_minutes = 5;
     settings.agents.program = NAME.to_string();
     settings.agents.programs.insert(NAME.to_string(), table);
     let programs =
-        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(StandIn)], claude::NAME).expect("two programs");
+        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(STAND_IN)], claude::NAME).expect("two programs");
     let carriers = carry::carriers(settings, programs, dir.path(), beside(), &[]).expect("the carriers are made");
-    assert_eq!(carriers.tokens.making(), "/the/stand-in make-token");
+    assert_eq!(
+        carriers.tokens.adding(),
+        "Run `/the/stand-in make-token`, and paste the token it prints."
+    );
 }
 
 // The owner takes another program into use while a work goes on (the Settings view writes `agents.program`, and the

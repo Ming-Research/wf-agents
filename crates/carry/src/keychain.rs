@@ -28,20 +28,20 @@ pub struct Keychain {
     program: PathBuf,
     /// The service every item of the installation is kept under.
     service: String,
-    /// The command that makes a token, as the agents' program in use says it.
-    making: String,
-    /// How long a token it makes lasts from when it is made, in milliseconds, as the program says.
-    life_ms: u64,
+    /// How the owner gets a token to add, as the agents' program in use says it.
+    adding: String,
+    /// How long a token lasts from when it is added, in milliseconds, as the program says; none where it has no end.
+    life_ms: Option<u64>,
 }
 
 impl Keychain {
-    /// The keychain of the installation of this id, through this program, a token made by this command and lasting
-    /// this long, in milliseconds.
-    pub fn new(program: &Path, installation: &uuid::Uuid, making: String, life_ms: u64) -> Keychain {
+    /// The keychain of the installation of this id, through this program, a token got as `adding` says and lasting
+    /// this long, in milliseconds, or with no end.
+    pub fn new(program: &Path, installation: &uuid::Uuid, adding: String, life_ms: Option<u64>) -> Keychain {
         Keychain {
             program: program.to_path_buf(),
             service: format!("wf-agents.{installation}"),
-            making,
+            adding,
             life_ms,
         }
     }
@@ -179,11 +179,11 @@ impl Tokens for Keychain {
         })
     }
 
-    fn making(&self) -> String {
-        self.making.clone()
+    fn adding(&self) -> String {
+        self.adding.clone()
     }
 
-    fn life_ms(&self) -> u64 {
+    fn life_ms(&self) -> Option<u64> {
         self.life_ms
     }
 }
@@ -264,7 +264,7 @@ esac
             &stand_in(dir.path()),
             &uuid::Uuid::nil(),
             "claude setup-token".into(),
-            service::YEAR_MS,
+            Some(service::YEAR_MS),
         );
         let token = Token::new("sk-ant-oat01-secret_token-1".to_string());
         assert_eq!(keychain.closed(), None);
@@ -298,7 +298,7 @@ esac
             &stand_in(dir.path()),
             &uuid::Uuid::nil(),
             "claude setup-token".into(),
-            service::YEAR_MS,
+            Some(service::YEAR_MS),
         );
         std::fs::write(dir.path().join("locked"), "").unwrap();
         let token = Token::new("sk-ant-oat01-secret".to_string());
@@ -321,7 +321,7 @@ esac
             &stand_in(dir.path()),
             &uuid::Uuid::nil(),
             "claude setup-token".into(),
-            service::YEAR_MS,
+            Some(service::YEAR_MS),
         );
         for secret in ["sk-ant oat01", "sk-\"ant", "sk-ant\n"] {
             let refused = keychain.keep("work", &Token::new(secret.to_string())).unwrap_err();
@@ -332,7 +332,7 @@ esac
             &dir.path().join("missing"),
             &uuid::Uuid::nil(),
             String::new(),
-            service::YEAR_MS,
+            Some(service::YEAR_MS),
         );
         assert!(
             missing
@@ -348,7 +348,7 @@ esac
             &stand_in(dir.path()),
             &uuid::Uuid::nil(),
             "claude setup-token".into(),
-            service::YEAR_MS,
+            Some(service::YEAR_MS),
         );
         let token = Token::new("sk-ant-oat01-secret".to_string());
         for name in ["", "two words", "quo\"te", "it's", "back\\slash", "line\nbreak"] {
@@ -370,7 +370,7 @@ esac
             &stand_in(dir.path()),
             &uuid::Uuid::nil(),
             "claude setup-token".into(),
-            service::YEAR_MS,
+            Some(service::YEAR_MS),
         );
         std::fs::write(dir.path().join("item-empty"), "").unwrap();
         assert_eq!(keychain.token("empty"), Err("the token kept is empty".to_string()));

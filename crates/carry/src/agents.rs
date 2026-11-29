@@ -547,6 +547,13 @@ impl Inner {
     /// What the tokens of each model cost, as the work's own reports tell them ([`driver::prices::learned_all`]), in
     /// the shape the service of the program of a stream prices them, by the name of the model its program gives it.
     fn learned(&self, flow: &flow::Compiled, work: &Work, program: &dyn Program) -> BTreeMap<String, Prices> {
+        // A program that reports no cost has no reports to learn from: the settings give its models' prices, which
+        // settings that were read give every level's model.
+        if !program.reports_cost() {
+            return (self.settings.program().prices.iter())
+                .map(|(model, prices)| (program.model_of(model).to_string(), prices.prices()))
+                .collect();
+        }
         let model_of =
             |program: &str, model: &str| crate::settings::model_id(self.programs.registered(), program, model);
         driver::prices::learned_all(flow, work, &model_of, &crate::settings::shape(program.price_shape()))
@@ -711,6 +718,8 @@ impl Inner {
             marks: base.with_extension("compacted"),
             again: base.with_extension("again.md"),
         };
+        // Where a hook of a program whose stream tells no call appends a line for each call, which the stream takes in.
+        let calls = base.with_extension("calls");
         // The session the program lost is begun again under its id, and that is recorded once for the round.
         let recorded = lost_in(work, line, round);
         let (status, stream, stderr, compactions) = match begun {
@@ -772,6 +781,7 @@ impl Inner {
                     // The round takes what its last try took, so it counts that try's compactions alone: an earlier
                     // try's, or a try's before the engine stopped, are not its.
                     let _ = tokio::fs::remove_file(&compacted.marks).await;
+                    let _ = tokio::fs::remove_file(&calls).await;
                     let (n, told_at, stream_at) = attempt(&base).await;
                     // What the try runs on is said before its message is written, which makes the try one that was
                     // kept, and what its message fills, before the program is given it. Both are kept beside the try
@@ -794,12 +804,14 @@ impl Inner {
                         system: &system,
                         form: &form,
                         permissions: &permissions,
-                        hooks: &cli::hooks(&compacted, &words),
-                        compact_at: self.settings.program().compact_at,
+                        hooks: &cli::hooks(&compacted, &words, &calls),
+                        dir: &own_files(&base, &n.to_string()),
+                        compact_at: self.settings.compact_at(&on.level)?,
                         session: id.as_deref(),
                         begin,
                         message: told,
                     });
+                    write_files(&start.files).await?;
                     let command = self.started(
                         &start,
                         &dir,
@@ -817,7 +829,7 @@ impl Inner {
                     // The stream is kept as it comes, so that what the agent is doing can be read while it does it; and
                     // the run guard judges each call as the stream tells it, halting the program at a signal past its
                     // lines.
-                    let mut kept = Keeping::to(&stream_at, self.programs.in_use())?;
+                    let mut kept = Keeping::to(&stream_at, self.programs.in_use(), Some(&calls))?;
                     // A call the program reports no cost of is priced at what its earlier reports of the work's calls
                     // on the model tell.
                     kept.stream.learned = self.learned(&round.flow, &round.kept, self.programs.in_use().as_ref());
@@ -878,12 +890,21 @@ impl Inner {
                                     let _ = halt.send(());
                                 }
                             }
+                            // A program its stream says will not end by itself is stopped, its round failed for the
+                            // cause the stream says.
+                            if kept.stream.stopped().is_some()
+                                && let Some(halt) = halt.take()
+                            {
+                                let _ = halt.send(());
+                            }
                         };
                         // A program that cannot be started printed no result and never began: it is the command line
                         // failing to run, which holds every work, whatever its words say of why.
                         let stdin = Some(start.stdin);
                         process::streamed(command, stdin, Some(&group), stop, Some(halted), &mut each).await
                     };
+                    // What the hook wrote for the calls after the program's last line is the try's too.
+                    kept.calls_in();
                     // Each compaction of the try is a reopening of the session, told while the round is still under
                     // way, however the try ended; and so is what the calls of a try whose program ran came to. A round
                     // the guard stopped printed no result: what it took is its calls at their models' prices. So is
@@ -919,6 +940,16 @@ impl Inner {
                         if let Some(crossing) = crossed.filter(|_| halted) {
                             let words = &of.beside.cost.guard;
                             return Ok(guarded(&crossing, words, &kept.stream, compactions, guarded_before));
+                        }
+                        // Stopped as its stream said it would not end by itself, the round failed for the cause it
+                        // said, having taken what its calls cost.
+                        if let Some(stopped) = kept.stream.stopped() {
+                            return Ok(stopped_by_its_stream(
+                                stopped,
+                                &of.beside.cost.program,
+                                &kept.stream,
+                                compactions,
+                            ));
                         }
                         return Ok(Carried::Stopped);
                     };
@@ -1730,7 +1761,9 @@ impl Inner {
             waiting: base.with_extension("words.json"),
             given: base.with_extension("given"),
         };
+        let calls_at = base.with_extension("calls");
         let _ = tokio::fs::remove_file(&compacted.marks).await;
+        let _ = tokio::fs::remove_file(&calls_at).await;
         // A ping's compaction gives the session nothing again: its next round is filled from the top.
         write(&compacted.again, b"").await.map_err(failed)?;
         let start = self.programs.in_use().ping(&RoundStart {
@@ -1739,12 +1772,14 @@ impl Inner {
             system: &system,
             form: &form,
             permissions: &permissions,
-            hooks: &cli::hooks(&compacted, &words),
-            compact_at: self.settings.program().compact_at,
+            hooks: &cli::hooks(&compacted, &words, &calls_at),
+            dir: &own_files(&base, "ping"),
+            compact_at: self.settings.compact_at(&on.level).map_err(failed)?,
             session: id.as_deref(),
             begin: Begin::Resume,
             message: &said.message,
         });
+        write_files(&start.files).await.map_err(failed)?;
         let command = self.started(&start, &dir, of, &token, &[]);
         let message = start.stdin;
         // The ping is given what is left of the cache's life after it was due.
@@ -1763,13 +1798,26 @@ impl Inner {
         let mut stream = cli::Stream::of(self.programs.in_use());
         stream.learned = self.learned(flow, work, self.programs.in_use().as_ref());
         let mut lines = Vec::new();
-        let mut each = |line: &[u8]| {
+        // The lines a hook appends for the calls come in the order they were made, before the program's own after
+        // them ([`Keeping::calls_in`]).
+        let mut calls = Tail::of(&calls_at);
+        let take = |line: &[u8], stream: &mut cli::Stream, lines: &mut Vec<u8>| {
             stream.line(line);
             lines.extend_from_slice(line);
             lines.push(b'\n');
         };
+        let mut each = |line: &[u8]| {
+            for call in calls.lines().unwrap_or_default() {
+                take(&call, &mut stream, &mut lines);
+            }
+            take(line, &mut stream, &mut lines);
+        };
         let mut never = crate::held::Stop::never();
         let ran = process::streamed(command, Some(message), None, &mut never, Some(halted), &mut each).await;
+        for call in calls.lines().unwrap_or_default() {
+            take(&call, &mut stream, &mut lines);
+        }
+        let _ = tokio::fs::remove_file(&calls_at).await;
         timer.abort();
         *usage = stream.usage().cloned();
         let marks = marked(&compacted.marks).await;
@@ -2146,6 +2194,7 @@ impl Inner {
             waiting: at("words.json"),
             given: at("given"),
         };
+        let calls_at = at("calls");
         // A fork's compaction gives the session nothing again.
         write(&compacted.again, b"").await?;
         write(&at("message.md"), fork.question.as_bytes()).await?;
@@ -2156,8 +2205,9 @@ impl Inner {
             system: &made.system,
             form: &made.form,
             permissions: &made.permissions,
-            hooks: &cli::hooks(&compacted, &words),
-            compact_at: self.settings.program().compact_at,
+            hooks: &cli::hooks(&compacted, &words, &calls_at),
+            dir: &at("files"),
+            compact_at: self.settings.compact_at(&made.on.level)?,
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",
@@ -2166,17 +2216,30 @@ impl Inner {
             .programs
             .in_use()
             .fork(&round, begins, &of.beside.cost.fork.first, &fork.question);
+        write_files(&start.files).await?;
         let command = self.started(&start, dir, of, token, &[]);
         let mut stream = cli::Stream::of(self.programs.in_use());
         let mut lines = Vec::new();
-        let mut each = |line: &[u8]| {
+        // The lines a hook appends for the calls come in the order they were made, before the program's own after
+        // them ([`Keeping::calls_in`]).
+        let mut calls = Tail::of(&calls_at);
+        let take = |line: &[u8], stream: &mut cli::Stream, lines: &mut Vec<u8>| {
             stream.line(line);
             lines.extend_from_slice(line);
             lines.push(b'\n');
         };
+        let mut each = |line: &[u8]| {
+            for call in calls.lines().unwrap_or_default() {
+                take(&call, &mut stream, &mut lines);
+            }
+            take(line, &mut stream, &mut lines);
+        };
         let mut never = crate::held::Stop::never();
         let ran = process::streamed(command, Some(start.stdin), None, &mut never, None, &mut each).await;
-        for file in [&compacted.marks, &compacted.again, &words.waiting] {
+        for call in calls.lines().unwrap_or_default() {
+            take(&call, &mut stream, &mut lines);
+        }
+        for file in [&compacted.marks, &compacted.again, &words.waiting, &calls_at] {
             let _ = tokio::fs::remove_file(file).await;
         }
         write(&at("stream.jsonl"), &lines).await?;
@@ -2587,18 +2650,88 @@ struct Keeping {
     file: std::fs::File,
     path: PathBuf,
     fault: Option<std::io::Error>,
+    /// The file a hook of the program appends a line to for each call, read as the program's own lines come.
+    calls: Option<Tail>,
+}
+
+/// A file another process appends lines to, read from where it was last read: each line once it is whole.
+struct Tail {
+    path: PathBuf,
+    /// How much of the file was read.
+    at: u64,
+    /// What was read after the last whole line.
+    part: Vec<u8>,
+}
+
+impl Tail {
+    /// The file at this path, read from its start.
+    fn of(path: &Path) -> Tail {
+        Tail {
+            path: path.to_path_buf(),
+            at: 0,
+            part: Vec::new(),
+        }
+    }
+
+    /// The lines appended whole since it was last read, each without its newline; none where the file is not there,
+    /// as before its first line.
+    fn lines(&mut self) -> std::io::Result<Vec<Vec<u8>>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = match std::fs::File::open(&self.path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        file.seek(SeekFrom::Start(self.at))?;
+        let read = file.read_to_end(&mut self.part)?;
+        self.at += read as u64;
+        let Some(end) = self.part.iter().rposition(|b| *b == b'\n') else {
+            return Ok(Vec::new());
+        };
+        let rest = self.part.split_off(end + 1);
+        let whole = std::mem::replace(&mut self.part, rest);
+        Ok((whole.split(|b| *b == b'\n'))
+            .filter(|line| !line.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect())
+    }
 }
 
 impl Keeping {
-    /// Keeping a stream of the program in the file, which is made anew.
-    fn to(path: &Path, program: &Arc<dyn Program>) -> Result<Keeping, String> {
+    /// Keeping a stream of the program in the file, which is made anew, with the lines a hook appends to `calls` for
+    /// each call, where it is given, taken into the stream in the order they come.
+    fn to(path: &Path, program: &Arc<dyn Program>, calls: Option<&Path>) -> Result<Keeping, String> {
         let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Keeping {
             stream: cli::Stream::of(program),
             file,
             path: path.to_path_buf(),
             fault: None,
+            calls: calls.map(Tail::of),
         })
+    }
+
+    /// Takes into the stream the lines the hook appended for calls since they were last taken, in their order, and
+    /// says whether any is kept. The hook appends a call's line before the program goes on and prints what follows
+    /// the call, so lines taken before each of the program's own come in the order the program made them.
+    fn calls_in(&mut self) -> bool {
+        let Some(tail) = self.calls.as_mut() else {
+            return false;
+        };
+        let lines = match tail.lines() {
+            Ok(lines) => lines,
+            Err(e) => {
+                let path = tail.path.display().to_string();
+                self.fault
+                    .get_or_insert(std::io::Error::new(e.kind(), format!("{path}: {e}")));
+                return false;
+            }
+        };
+        let mut kept = false;
+        for line in lines {
+            kept |= self.take(&line);
+        }
+        kept
     }
 
     /// The calls of the session's own agent the stream has told so far.
@@ -2611,9 +2744,16 @@ impl Keeping {
         measures(&self.stream, given, before, crossed, priced)
     }
 
-    /// Takes a line of the stream, without its newline, and says whether it is kept with the round: a line that is
-    /// not changes nothing of what the stream holds, calls and cost included.
+    /// Takes a line of the program's output, without its newline, after the lines the hook appended for calls before
+    /// it, and says whether any is kept with the round: a line that is not changes nothing of what the stream holds,
+    /// calls and cost included.
     fn line(&mut self, line: &[u8]) -> bool {
+        let calls = self.calls_in();
+        self.take(line) || calls
+    }
+
+    /// Takes a line of the stream, without its newline, keeping it where the program's reader says it is kept.
+    fn take(&mut self, line: &[u8]) -> bool {
         use std::io::Write;
         let kept = self.stream.line(line);
         if kept && self.fault.is_none() {
@@ -2623,8 +2763,10 @@ impl Keeping {
         kept
     }
 
-    /// The stream as it was read; or why it could not be kept.
-    fn done(self) -> Result<cli::Stream, String> {
+    /// The stream as it was read, with the lines the hook appended for calls after the program's last line; or why it
+    /// could not be kept.
+    fn done(mut self) -> Result<cli::Stream, String> {
+        self.calls_in();
         match self.fault {
             Some(e) => Err(format!("{}: {e}", self.path.display())),
             None => Ok(self.stream),
@@ -2736,6 +2878,38 @@ fn guarded(
         ..stream.took().unwrap_or_default()
     };
     Carried::Failed(why, Failure::Guarded, program::Fields::default(), spent)
+}
+
+/// Why a try whose stream said it would not end by itself failed, in the words beside the flows with what the line
+/// that said so said, of the kind of cause it said; and what it took: its calls at their models' prices, with its
+/// compactions.
+fn stopped_by_its_stream(
+    (kind, said): &(Failure, String),
+    words: &flow::agents::ProgramWords,
+    stream: &cli::Stream,
+    compactions: u32,
+) -> Carried {
+    let why = flow::agents::fill(&words.stopped, &[("said", said.as_str())]);
+    let spent = Spent {
+        compactions,
+        ..stream.took().unwrap_or_default()
+    };
+    Carried::Failed(why, *kind, program::Fields::default(), spent)
+}
+
+/// The directory the files of a start of the program are written in, which no other start uses: beside the round,
+/// as its base names it, by what the start is of (a try's number, a ping).
+fn own_files(base: &Path, of: &str) -> PathBuf {
+    base.with_extension(format!("{of}.files"))
+}
+
+/// Writes each file a start of the program names, before the program is started, making its directory where there
+/// is none.
+async fn write_files(files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+    for (path, bytes) in files {
+        write(path, bytes).await?;
+    }
+    Ok(())
 }
 
 /// What a try the process of the engine that gave it left took, as what it kept of its stream says: what its result

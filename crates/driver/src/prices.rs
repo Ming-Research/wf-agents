@@ -25,12 +25,13 @@ use flow::Compiled;
 use work::{Spent, Work};
 
 /// How the service the agents' program calls prices a model's tokens, each as a number of tokens sent fresh: a write
-/// to the prompt cache, kept as long as the program keeps its sessions there, and a token that comes back; and the
-/// most a token read from the cache costs on any of its models. The program says it; none is written here.
+/// to the prompt cache, kept as long as the program keeps its sessions there, and a token that comes back, where that
+/// is the same share on every model, none where it is not; and the most a token read from the cache costs on any of
+/// its models. The program says it; none is written here.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub written: f64,
-    pub output: f64,
+    pub output: Option<f64>,
     pub read_most: f64,
 }
 
@@ -41,18 +42,21 @@ impl Shape {
         Prices {
             input: 1.0,
             read: self.read_most,
+            output: None,
         }
         .pings_worth(self)
     }
 }
 
 /// What a model's tokens cost, in millionths of a dollar a token, which is dollars a million tokens: one sent fresh,
-/// neither read from the cache nor written to it, and one read from the cache. What a write and a token that comes
-/// back cost follows from the first, in the service's shape ([`Shape`]).
+/// neither read from the cache nor written to it, one read from the cache, and one that comes back where it is given.
+/// What a write costs follows from the first in the service's shape ([`Shape`]), and so does what a token that comes
+/// back costs where it is not given: the work's reports tell only the first two.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prices {
     pub input: f64,
     pub read: f64,
+    pub output: Option<f64>,
 }
 
 impl Prices {
@@ -127,9 +131,10 @@ struct Reports {
 impl Reports {
     /// Adds what a round or a ping took, in the service's shape. One that cost nothing reports no price, one whose cost
     /// was not all known reports a part of it, and one kept before what was written to the cache was kept apart cannot
-    /// be split: each of them is left out.
+    /// be split: each of them is left out; and so is every report, where the shape does not say what a token that
+    /// comes back costs, since its cost cannot then be split into the two prices.
     fn add(&mut self, spent: &Spent, shape: &Shape) {
-        let Some(written) = spent.cache_written_tokens else {
+        let (Some(written), Some(output)) = (spent.cache_written_tokens, shape.output) else {
             return;
         };
         if spent.usd_micros == 0 || spent.unpriced {
@@ -137,7 +142,7 @@ impl Reports {
         }
         let cost = spent.usd_micros as f64;
         let sent = spent.uncached_tokens.saturating_sub(written) as f64;
-        let a = (sent + shape.written * written as f64 + shape.output * spent.output_tokens as f64) / cost;
+        let a = (sent + shape.written * written as f64 + output * spent.output_tokens as f64) / cost;
         let b = spent.cached_tokens as f64 / cost;
         self.aa += a * a;
         self.ab += a * b;
@@ -155,7 +160,11 @@ impl Reports {
         }
         let input = (self.a * self.bb - self.b * self.ab) / d;
         let read = (self.aa * self.b - self.ab * self.a) / d;
-        (input.is_finite() && read.is_finite() && input > 0.0 && read > 0.0).then_some(Prices { input, read })
+        (input.is_finite() && read.is_finite() && input > 0.0 && read > 0.0).then_some(Prices {
+            input,
+            read,
+            output: None,
+        })
     }
 }
 
@@ -167,15 +176,24 @@ mod tests {
     /// a read at a tenth at the dearest.
     const SHAPE: Shape = Shape {
         written: 2.0,
-        output: 5.0,
+        output: Some(5.0),
         read_most: 0.1,
     };
+
+    /// What these prices of a token sent fresh and one read from the cache are, a token that comes back following.
+    const fn p(input: f64, read: f64) -> Prices {
+        Prices {
+            input,
+            read,
+            output: None,
+        }
+    }
 
     /// What a call of these tokens took at these prices: its cost in millionths of a dollar, and its tokens sent fresh,
     /// written to the cache, read from it and come back.
     fn spent(p: Prices, fresh: u64, written: u64, read: u64, output: u64) -> Spent {
-        let usd = p.input * (fresh as f64 + SHAPE.written * written as f64 + SHAPE.output * output as f64)
-            + p.read * read as f64;
+        let usd =
+            p.input * (fresh as f64 + SHAPE.written * written as f64 + 5.0 * output as f64) + p.read * read as f64;
         Spent {
             usd_micros: usd.round() as u64,
             uncached_tokens: fresh + written,
@@ -208,10 +226,10 @@ mod tests {
     #[test]
     fn a_few_reports_tell_a_models_prices_and_the_pings_a_wait_is_worth() {
         for (prices, worth) in [
-            (Prices { input: 8.0, read: 0.2 }, 79),
-            (Prices { input: 4.0, read: 0.2 }, 39),
-            (Prices { input: 0.1, read: 0.01 }, 19),
-            (Prices { input: 3.0, read: 0.3 }, 19),
+            (p(8.0, 0.2), 79),
+            (p(4.0, 0.2), 39),
+            (p(0.1, 0.01), 19),
+            (p(3.0, 0.3), 19),
         ] {
             let learned = reports(prices).prices().expect("three reports tell two prices");
             assert!(
@@ -222,7 +240,7 @@ mod tests {
             assert_eq!(learned.pings_worth(&SHAPE), worth, "{prices:?}");
         }
         // Two rounds alone tell them too, where they mix their tokens in different measure.
-        let p = Prices { input: 8.0, read: 0.2 };
+        let p = p(8.0, 0.2);
         let mut rounds = Reports::default();
         rounds.add_in(&spent(p, 5_000, 50_000, 3_000_000, 20_000));
         rounds.add_in(&spent(p, 20_000, 300_000, 100_000, 5_000));
@@ -234,7 +252,7 @@ mod tests {
     // wrote was kept apart.
     #[test]
     fn reports_that_cannot_tell_the_prices_give_none() {
-        let p = Prices { input: 8.0, read: 0.2 };
+        let p = p(8.0, 0.2);
         let round = spent(p, 5_000, 50_000, 3_000_000, 20_000);
         let of = |spents: &[Spent]| {
             let mut reports = Reports::default();
