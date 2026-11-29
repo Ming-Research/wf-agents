@@ -27,10 +27,6 @@
   "evidence": "exit 1; final words '{\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format \\'codex_output_schema\\': \\'schema.additionalProperties\\' is required to be supplied and to be false when strict is true.\",\"type\":\"invalid_request_error\",\"param\":\"text.format.schema\",\"code\":\"invalid_json_schema\"},\"status\":400}'; 0 notices before it; events ['thread.started', 'turn.started', 'error', 'turn.failed']; same as none",
   "verdict": "YES"
  },
- "t6.too_long": {
-  "evidence": "the call did not fail: it ended with exit 0 and used 417611 input tokens",
-  "verdict": "UNKNOWN"
- },
  "t6.too_many_characters": {
   "evidence": "exit 1; final words 'Error: turn/start: turn/start failed: Input exceeds the maximum length of 1048576 characters. (code -32602), data: {\"input_error_code\":\"input_too_large\",\"max_chars\":1048576,\"actual_chars\":1350009}'; 0 notices before it; events ['thread.started']; same as none",
   "verdict": "YES"

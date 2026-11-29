@@ -133,9 +133,12 @@ with the events in order. A refused login or API key sends nine `Reconnecting...
 is not strict, give `turn.failed` at once. A session id that does not exist and an input past the program's own limit of
 1,048,576 characters are not in the stream at all: only an `Error:` line on standard error. With the network refused the
 program kept sending notices until the script stopped it at 150 seconds (exit code -9 is the script's own).
-Two large inputs did not fail: 417,611 tokens (`large_input`) and 479,611 tokens (`past_window`, more than the
-475,000-token window the session file reports for `gpt-6.2-sol`) were each accepted in one model call. A context past
-the model's window was not reached; the program's limit on the characters of an input comes first.
+Two large inputs did not fail: 417,611 tokens (`large_input`) and 479,611 tokens (`past_window`) were each accepted in
+one model call. The second is more than the 475,000 tokens the session file reports as the context window of
+`gpt-6.2-sol`; the session file holds one model call of 479,611 input tokens for it, and the records keep nothing that
+tells whether the program made room by compressing. Whether that number limits an input, or the program makes room, was
+not separated, so the words of a failure for a context past the window were not seen. The program's limit on the
+characters of an input is another case: `too_many_characters` (1,350,009 characters) ended with the `Error:` line above.
 The usage limit was not reached on purpose and no report of it was seen.
 
 ### Login directories (t7)
@@ -197,7 +200,9 @@ cost more.
 - Whether concurrent refreshes of a login that is about to expire are safe.
 - A direction opposite to t7's copy (a session made in B, resumed in A), which would have left a session file in the
   owner's everyday directory.
-- A context past the model's window.
+- The words of a failure for a context past the model's window: two inputs, 417,611 and 479,611 tokens (the second
+  above the 475,000 the session file gives as the window), were accepted, and whether that number limits an input or the
+  program makes room was not separated.
 
 ## Notes
 
@@ -272,7 +277,6 @@ cost more.
 | t6 | t6.no_network | YES | exit -9 (stopped by the script after its time); final words None; 9 notices before it (the last: 'Reconnecting... waiting for network (Connection failed: error sending request)'); events ['thread.started', 'turn.started', 'error', 'error', 'error', 'error', 'item.completed', 'error']; same as none |
 | t6 | t6.past_window | UNKNOWN | the call did not fail: it ended with exit 0 and used 479611 input tokens |
 | t6 | t6.schema_not_strict | YES | exit 1; final words '{"type":"error","error":{"message":"Invalid schema for response_format \'codex_output_schema\': \'schema.additionalProperties\' is required to be supplied and to be false when strict is true.","type":"invalid_request_error","param":"text.format.schema","code":"invalid_json_schem |
-| t6 | t6.too_long | UNKNOWN | the call did not fail: it ended with exit 0 and used 417611 input tokens |
 | t6 | t6.too_many_characters | YES | exit 1; final words 'Error: turn/start: turn/start failed: Input exceeds the maximum length of 1048576 characters. (code -32602), data: {"input_error_code":"input_too_large","max_chars":1048576,"actual_chars":1350009}'; 0 notices before it; events ['thread.started']; same as none |
 | t6 | t6.unknown_session | YES | exit 1; final words 'Error: thread/resume: thread/resume failed: no rollout found for thread id 00000000-0000-0000-0000-000000000000 (code -32600)'; 0 notices before it; events []; same as none |
 | t6 | t6.usage_limit | UNKNOWN | not reached; it is not caused on purpose |
