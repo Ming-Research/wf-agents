@@ -50,7 +50,7 @@
   /* The height of the tab on the window's edge. */
   --chart-tab: 72px;
   /* The most a wide cell of a view's table takes before it is cut; the other cells take half of it. */
-  --wide-cell: 360px;
+  --wide-cell: min(360px, 28vw);
   /* The window that floats over a view (the console's, the flow's): its left edge, thick enough to be seen at the
      screen's side. */
   --window-edge: 2px;
@@ -299,18 +299,18 @@
   --button-press: color-mix(in srgb, var(--accent) 40%, var(--card));
   --choice-hover: color-mix(in srgb, var(--accent) 12%, var(--card));
   --choice-press: color-mix(in srgb, var(--accent) 24%, var(--card));
-  --taken: color-mix(in srgb, var(--accent) 40%, var(--card));
+  --taken: color-mix(in srgb, var(--accent) 52%, var(--card));
   --turn-line: color-mix(in srgb, currentColor 45%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --taken: color-mix(in srgb, var(--accent) 36%, black);
+    --taken: color-mix(in srgb, var(--accent) 52%, black);
   }
 }
 
 :root[data-theme='dark'] {
-  --taken: color-mix(in srgb, var(--accent) 36%, black);
+  --taken: color-mix(in srgb, var(--accent) 52%, black);
 }
 
 /* Tints: a colour at about a tenth over the card, for a fill that says the colour's meaning. Worked out from the

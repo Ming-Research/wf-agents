@@ -6,7 +6,7 @@ kind = "agent"
 line = "code_reviewer"
 effort = "high"
 task = '''
-Review the code of the change in `code`, in a session of your own, and change no files. Read the diff from main to
+Review the code of the change in `code`, in a session of your own. Read the diff from main to
 `head`. Judge only by what the implementation was asked to do (`plan_owner`, `acceptance`) and by the repository's
 rules. Old code that already lagged behind a decision before this work is not a point. Do not review the tests or the
 design tree.
