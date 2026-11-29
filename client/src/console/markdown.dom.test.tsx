@@ -64,6 +64,27 @@ describe('a passage drawn with the blocks that changed lit', () => {
     ]);
   });
 
+  // Reference: acceptance 6 of #589, the card of a question is on no ground; a card stands as well in a list or a quote
+  // that is all an item holds (`pointersIn` finds the pointers of both). Fails where such an item is lit as the item.
+  it('does not light the card of a question in a list or a quote that is all a list item holds', () => {
+    const pointers: Pointers = {
+      hold: (name) => (name === 'ask' ? <div className="card">the card</div> : null),
+      link: () => null,
+    };
+    for (const marker of ['- ', '> ']) {
+      const el = drawn(
+        `- Before.\n- ${marker}Words {{ask}} more.`,
+        `- Before.\n- ${marker}Words changed {{ask}} more changed.`,
+        pointers,
+      );
+      expect(el.querySelector('.card')?.closest('.cw-md-edit')).toBeNull();
+      expect(litOf(el)).toEqual([
+        ['P', 'Words changed ', true],
+        ['P', ' more changed.', true],
+      ]);
+    }
+  });
+
   // A pointer that draws no card (a link, or the words as written) leaves nothing to stand outside the ground.
   it('lights a list item that is one block alone as the item where its pointer draws no card', () => {
     const pointers: Pointers = { hold: () => null, link: () => <a className="question-link">the question</a> };

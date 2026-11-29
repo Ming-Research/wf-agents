@@ -588,16 +588,11 @@ function words(pieces: Inline[], pointers: Pointers | undefined, titles: Titles)
 /// Whether pieces say anything: more than blanks and breaks.
 const says = (pieces: Inline[]) => pieces.some((p) => (p.kind === 'text' ? p.text.trim() !== '' : p.kind !== 'break'));
 
-/// Whether a paragraph among these blocks would draw the card of a question, which one drawn already does not.
+/// Whether these blocks would draw the card of a question: a pointer in a paragraph of them, or of a quote or an item of
+/// a list in them (`heldIn`, as the passage's pointers are found), to which the passage gives a card and which it has
+/// not drawn one for already.
 function holdsCard(blocks: Block[], pointers: Pointers | undefined, held: Set<string>): boolean {
-  return blocks.some(
-    (b) =>
-      b.kind === 'paragraph' &&
-      b.pieces.some(
-        (p) =>
-          p.kind === 'pointer' && p.href === null && !held.has(p.name) && (pointers?.hold(p.name) ?? null) !== null,
-      ),
-  );
+  return heldIn(blocks).some((name) => !held.has(name) && (pointers?.hold(name) ?? null) !== null);
 }
 
 /// Draws the blocks of a passage. `held` is the questions it drew a card of: a pointer to one again is a link. `edits`
