@@ -247,7 +247,8 @@ pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptF
             .expect("the new file is attached");
         for table in dump(&old.path).into_keys().filter(|t| t != "schema_version") {
             // A table a new file no longer has holds no row of it: `owner_read` of versions 37 to 40 is replaced by what
-            // version 41 keeps, and a file made with it keeps no reads.
+            // version 41 keeps, and a file made with it keeps no reads; `observations_read` is dropped by version 45,
+            // which nothing ever wrote a row to.
             let kept_in_new: bool = file
                 .query_row(
                     "SELECT count(*) > 0 FROM new.sqlite_master WHERE type = 'table' AND name = ?1",
@@ -256,7 +257,10 @@ pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptF
                 )
                 .expect("the new file's tables are listed");
             if !kept_in_new {
-                assert_eq!(table, "owner_read", "a new file lacks the table {table}");
+                assert!(
+                    ["owner_read", "observations_read"].contains(&table.as_str()),
+                    "a new file lacks the table {table}"
+                );
                 continue;
             }
             let mut query = file
