@@ -34,11 +34,13 @@ pub enum Asked {
     Add(NewItem),
     /// The items a listing gives.
     List(Listing),
-    /// A work; or one part of it alone, from the entry at this place, the first being one.
+    /// A work; or one part of it alone, from the entry at this place, the first being one. Each free text of a work
+    /// is given up to [`SHOWN_TEXT`] characters, unless `whole`.
     Show {
         work: u64,
         part: Option<Part>,
         from: Option<usize>,
+        whole: bool,
     },
     /// How the system ran over this many days until now, at most this many of each kind of thing listed.
     System {
@@ -328,9 +330,10 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 }
                 Ok(stop_said(&system, if now { Stopped::AtOnce } else { Stopped::Once }))
             }
-            Asked::Show { work, part, from } => {
+            Asked::Show { work, part, from, whole } => {
                 let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
                 Ok(match part {
+                    None if whole => show_as(&page, clock(), Fit::Whole),
                     None => show(&page, clock()),
                     Some(part) => show_part(&page, part, from.unwrap_or(1)),
                 })
@@ -401,7 +404,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     Now::Merged { .. } => Err(format!("Work {work} is not cancelled: it has merged.")),
                     now => Err(format!(
                         "Work {work} is not cancelled: it {}",
-                        sentence(&self::now(&now, Fit::Whole))
+                        sentence(&self::now(&now, Fit::Excerpt(after.summary.number)))
                     )),
                 }
             }
@@ -1519,9 +1522,15 @@ impl Part {
 
 /// One work: what it does now, when something last happened to it, its pull request, what its item depends on and what
 /// depends on it, its cells and blocks and what it took; and of each part that grows with it, at most [`SHOWN`] entries, the latest, or of the questions those not
-/// answered first, with how many more there are and the command that gives them. `now` is the time it is shown, to say
-/// how long ago that was.
+/// answered first, with how many more there are and the command that gives them. Each free text of it, a reason or a
+/// fault or the words of a wait, is given up to [`SHOWN_TEXT`] characters, with how many were left out and the command
+/// that gives the whole. `now` is the time it is shown, to say how long ago that was.
 fn show(page: &WorkPage, now: u64) -> String {
+    show_as(page, now, Fit::Within(page.summary.number))
+}
+
+/// [`show`], each free text as `fit` gives it.
+fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
     let summary = &page.summary;
     let work = summary.number;
     let happened = entries(page, Part::History);
@@ -1534,7 +1543,7 @@ fn show(page: &WorkPage, now: u64) -> String {
             project(page.project.as_deref()),
             summary.flow
         ),
-        format!("Now: {}", sentence(&self::now(&summary.now, Fit::Whole))),
+        format!("Now: {}", sentence(&self::now(&summary.now, fit))),
         format!(
             "Paused: {}.",
             match summary.paused {
@@ -1569,7 +1578,7 @@ fn show(page: &WorkPage, now: u64) -> String {
         format!("Depends on: {}.", dependencies(&page.dependencies.on)),
         format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
     ];
-    lines.extend(waits_said(summary));
+    lines.extend(waits_said(summary, fit));
     // What is new to the owner comes before the item's own line, which ends where its history begins.
     lines.extend(news_said(summary));
     lines.push(format!(
@@ -1647,15 +1656,16 @@ fn show(page: &WorkPage, now: u64) -> String {
     lines.join("\n")
 }
 
-/// What the work waits on the owner for, each by what names it and why, whole: the lines of `list` and `wait` give only
-/// the first line of a reason and point here. None where it waits for nothing of the owner.
-fn waits_said(summary: &web::works::Summary) -> Vec<String> {
+/// What the work waits on the owner for, each by what names it and why as `fit` gives the reason: the lines of `list`
+/// and `wait` give only the first line of a reason and point here. None where it waits for nothing of the owner.
+fn waits_said(summary: &web::works::Summary, fit: Fit) -> Vec<String> {
     if summary.waits.is_empty() {
         return Vec::new();
     }
     let mut lines = vec!["Waits for the owner:".to_string()];
     for wait in &summary.waits {
-        let mut why = wait.why.trim().lines();
+        let why = fit.text(&wait.why);
+        let mut why = why.lines();
         lines.push(format!("  {}: {}", wait.key, why.next().unwrap_or_default()));
         lines.extend(why.map(|line| format!("    {line}")));
     }
@@ -2339,6 +2349,9 @@ fn texts_of(page: &WorkPage, block: Option<&str>) -> Result<Vec<(String, u64)>, 
 /// How many characters of a section's first paragraph a short text keeps.
 const PARAGRAPH: usize = 240;
 
+/// How many characters of each free text of a work `show` gives, unless it is asked for the whole.
+const SHOWN_TEXT: usize = 2_000;
+
 /// The text of an item's blocks: each in short, of each section its heading and first paragraph, cut, with the length
 /// of the whole; or one whole, where asked. Without a block named, the other blocks the work has are named after.
 fn text_said(item: u64, page: &WorkPage, texts: &[(String, String)], whole: bool, named: bool) -> String {
@@ -2839,14 +2852,17 @@ fn first_line(text: &str) -> String {
 }
 
 /// How much of each free text a clause holds, the words of an agent, a person or the engine's own reasons that have no
-/// bound of their own: the whole of it, or, where a line must stay short, only the first line of it, cut to a
-/// paragraph's length, with where the whole is.
+/// bound of their own: where a line must stay short, only the first line of it, cut to a paragraph's length, with where
+/// more is; where one work is shown, up to [`SHOWN_TEXT`] characters of it, with where the whole is; and the whole of it
+/// only where it is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
-    /// Every text whole, as `show` and the commands that act on one work say it.
+    /// Every text whole, as `wf-agents show <work> --whole` says it.
     Whole,
     /// Each text as [`excerpt`] gives it, for the work of this number.
     Excerpt(u64),
+    /// Each text as [`within`] gives it, for the work of this number.
+    Within(u64),
 }
 
 impl Fit {
@@ -2855,19 +2871,48 @@ impl Fit {
         match self {
             Fit::Whole => text.trim().to_string(),
             Fit::Excerpt(work) => excerpt(text, work),
+            Fit::Within(work) => {
+                let (text, left) = within(text, work);
+                format!("{text}{left}")
+            }
+        }
+    }
+
+    /// The text in quotes, as one line: whole as the characters of it say, and where some is left out, what says so
+    /// after the quotes.
+    fn quoted(self, text: &str) -> String {
+        match self {
+            Fit::Whole => format!("{text:?}"),
+            Fit::Excerpt(_) => format!("\"{}\"", self.text(text)),
+            Fit::Within(work) => {
+                let (text, left) = within(text, work);
+                format!("{text:?}{left}")
+            }
         }
     }
 }
 
 /// The first line of a text, cut to a paragraph's length; where anything of the text was left out, after it that it was
-/// and where the whole is, which is `wf-agents show` of the work.
+/// and where more is, which is `wf-agents show` of the work.
 fn excerpt(text: &str, work: u64) -> String {
     let line = first_line(text);
     if line == text.trim() {
         line
     } else {
-        format!("{line} (cut; the whole is in `wf-agents show {work}`)")
+        format!("{line} (cut; more in `wf-agents show {work}`)")
     }
+}
+
+/// The first [`SHOWN_TEXT`] characters of a text, and where some are left out, after them how many of how many were
+/// given and the command that gives the whole.
+fn within(text: &str, work: u64) -> (String, String) {
+    let text = text.trim();
+    let length = text.chars().count();
+    if length <= SHOWN_TEXT {
+        return (text.to_string(), String::new());
+    }
+    let left = format!(" (cut: {SHOWN_TEXT} of {length} characters; the whole: `wf-agents show {work} --whole`)");
+    (text.chars().take(SHOWN_TEXT).collect(), left)
 }
 
 /// Why an item waited for is not going on, after its number.
@@ -3288,13 +3333,10 @@ fn obstacle(obstacle: web::works::Obstacle) -> &'static str {
 fn called(call: &Call, fit: Fit) -> String {
     match call {
         Call::Tool { name, input } => match fit {
-            Fit::Whole => format!("the tool {name} on {input:?}"),
             Fit::Excerpt(work) => format!("the tool {name} (its input is in `wf-agents show {work}`)"),
+            Fit::Whole | Fit::Within(_) => format!("the tool {name} on {}", fit.quoted(input)),
         },
-        Call::Question { question, .. } => match fit {
-            Fit::Whole => format!("{question:?}"),
-            Fit::Excerpt(_) => format!("\"{}\"", fit.text(question)),
-        },
+        Call::Question { question, .. } => fit.quoted(question),
         Call::AtLimit {
             limit: Limit::Returns { sent_back },
         } => format!("its run reached its limit, {sent_back} returns having been sent back"),
@@ -4143,7 +4185,7 @@ mod tests {
         // A reason cut to its first line says so, and where the whole is, wherever the pause is said.
         assert_eq!(
             paused(owner, Some("After the base.\nThen the page."), &[], &[]),
-            "paused at plan: After the base. (cut; the whole is in `wf-agents show 7`)"
+            "paused at plan: After the base. (cut; more in `wf-agents show 7`)"
         );
     }
 
@@ -4162,7 +4204,7 @@ mod tests {
     // A pause that is over says the reason it was made for, so that whoever lets the work on reads it first: its first
     // line, and where more is left out, that and where the whole is; with no reason it says none.
     #[test]
-    fn a_pause_that_is_over_says_its_reason_and_that_it_was_cut_and_where_the_whole_is() {
+    fn a_pause_that_is_over_says_its_reason_and_that_it_was_cut_and_where_more_is() {
         let said = |why: Option<&str>| {
             let line = Line::PauseOver {
                 of: web::attention::Of {
@@ -4186,20 +4228,20 @@ mod tests {
         );
         assert_eq!(
             said(Some("Built in the session.\nThen the page is tuned.")),
-            format!("{head}; its reason: Built in the session. (cut; the whole is in `wf-agents show 5`).")
+            format!("{head}; its reason: Built in the session. (cut; more in `wf-agents show 5`).")
         );
         let long = "x".repeat(PARAGRAPH + 1);
         assert_eq!(
             said(Some(&long)),
             format!(
-                "{head}; its reason: {}… (cut; the whole is in `wf-agents show 5`).",
+                "{head}; its reason: {}… (cut; more in `wf-agents show 5`).",
                 "x".repeat(PARAGRAPH)
             )
         );
     }
 
-    // `show` says the pause in its `Now` line with the whole of its reason, which the lines of `list` and `wait` cut to
-    // the first line and point to `show` for.
+    // `show` says the pause in its `Now` line with the reason as the owner gave it where it is within the bound, which the
+    // lines of `list` and `wait` cut to the first line and point to `show` for.
     #[test]
     fn show_prints_the_whole_reason_of_the_owners_pause_where_the_pause_is_said_cut() {
         let said = |why: Option<&str>| {
@@ -6670,11 +6712,11 @@ mod tests {
     }
 
     // The lines of a list are bounded: whatever free text a clause holds, the line gives its first line cut to a
-    // paragraph and where the whole is. Fails where a source of text enters a line whole, or the pointer is not a command
+    // paragraph and where more is. Fails where a source of text enters a line whole, or the pointer is not a command
     // that runs: `show` takes the work's number bare.
     #[test]
     fn a_list_line_is_bounded_whatever_text_its_clause_holds() {
-        let pointer = " (cut; the whole is in `wf-agents show 1`)";
+        let pointer = " (cut; more in `wf-agents show 1`)";
         for (source, now_of) in texted() {
             let base = listed_doing(now_of("Short.")).lines().nth(1).unwrap().chars().count();
             let said = listed_doing(now_of(&long_text()));
@@ -6689,22 +6731,49 @@ mod tests {
         }
     }
 
-    // `show` is where the whole of each text is: its `Now` line gives it whole, and a reason of a wait on the owner is
-    // in its own section. Fails where a text the list cuts is in no line of `show`.
+    // `show` is where more of each text is, which a line of `list` cuts to its first line: its `Now` line gives each up
+    // to a bound, and a reason of a wait on the owner is in its own section, given so too; each says how many characters
+    // it left out and the command that gives the whole, and `show --whole` gives the whole. Fails where a text enters
+    // `show` past the bound, or is cut without saying so, or is not whole where the whole is asked for.
     #[test]
-    fn show_gives_the_whole_of_every_text_the_list_cuts() {
+    fn show_gives_each_text_the_list_cuts_within_a_bound_and_whole_where_asked() {
         let text = long_text();
+        let length = text.chars().count();
+        let left = format!(" (cut: {SHOWN_TEXT} of {length} characters; the whole: `wf-agents show 1 --whole`)");
+        let head: String = text.chars().take(SHOWN_TEXT).collect();
+        // What the first SHOWN_TEXT characters hold of the text's second line, and one more than that.
+        let past = "b".repeat(SHOWN_TEXT - 301 + 1);
+        assert!(length > SHOWN_TEXT && head.contains(&past[1..]) && !head.contains(&past));
         for (source, now_of) in texted() {
             let mut page = work(0, 0, 0, 0, 0);
+            let base = {
+                page.summary.now = now_of("Short.");
+                show(&page, 0).chars().count()
+            };
             page.summary.now = now_of(&text);
             let shown = show(&page, 0);
-            let whole = if source == "a question for a person" {
-                format!("{text:?}")
+            // A question for a person is said in quotes, its newline written as the two characters of it.
+            let (said_head, said_whole) = if source == "a question for a person" {
+                (format!("{head:?}"), format!("{text:?}"))
             } else {
-                text.clone()
+                (head.clone(), text.clone())
             };
-            assert!(shown.contains(&whole), "{source}: the whole text is not in `show`");
-            assert!(!shown.contains("(cut;"), "{source}");
+            assert!(shown.contains(&format!("{said_head}{left}")), "{source}: {shown}");
+            assert!(
+                !shown.contains(&past),
+                "{source}: more than the bound of the text is in `show`"
+            );
+            assert!(
+                shown.chars().count() <= base + SHOWN_TEXT + left.chars().count() + 1,
+                "{source}: `show` of {} characters, where its skeleton takes {base}",
+                shown.chars().count()
+            );
+            let whole = show_as(&page, 0, Fit::Whole);
+            assert!(
+                whole.contains(&said_whole),
+                "{source}: the whole text is not in `show --whole`"
+            );
+            assert!(!whole.contains("(cut"), "{source}");
         }
         let mut page = work(0, 0, 0, 0, 0);
         page.summary.waits = vec![web::works::Wait {
@@ -6717,9 +6786,59 @@ mod tests {
         }];
         let shown = show(&page, 0);
         assert!(shown.contains("\nWaits for the owner:\n  answer-way: "), "{shown}");
-        for line in text.lines() {
-            assert!(shown.contains(line), "a line of the reason is left out");
+        for line in head.lines() {
+            assert!(shown.contains(line), "a line of the reason's beginning is left out");
         }
+        assert!(shown.contains(&left), "{shown}");
+        assert!(!shown.contains(&past), "{shown}");
+        let whole = show_as(&page, 0, Fit::Whole);
+        for line in text.lines() {
+            assert!(
+                whole.contains(line),
+                "a line of the reason is left out of `show --whole`"
+            );
+        }
+        assert!(!whole.contains("(cut"), "{whole}");
+    }
+
+    // A text within the bound is given as it is, where `show` is not asked for the whole, and a tool's call is given
+    // with its input, cut as any text is.
+    #[test]
+    fn show_gives_a_text_within_the_bound_as_it_is_and_a_tool_calls_input_cut() {
+        let mut page = work(0, 0, 0, 0, 0);
+        let short = "c".repeat(SHOWN_TEXT);
+        page.summary.now = Now::Fault { words: short.clone() };
+        let shown = show(&page, 0);
+        assert!(shown.contains(&short) && !shown.contains("(cut"), "{shown}");
+        page.summary.now = Now::Fault {
+            words: format!("{short}c"),
+        };
+        assert!(show(&page, 0).contains("(cut: 2000 of 2001 characters;"));
+        let input = format!("{{\"checks\":[\"{}\"]}}", "lint".repeat(1_000));
+        page.summary.now = Now::Waits {
+            at: "plan".to_string(),
+            on: vec![Waited::Call {
+                call: 2,
+                who: None,
+                what: Call::Tool {
+                    name: "run_tests".to_string(),
+                    input: input.clone(),
+                },
+                made: 0,
+                at: None,
+                queued_for: None,
+                machine: None,
+                held: None,
+            }],
+        };
+        let shown = show(&page, 0);
+        assert!(
+            shown.contains("the tool run_tests on \"{\\\"checks\\\":[\\\"lintlint"),
+            "{shown}"
+        );
+        assert!(shown.contains("wf-agents show 1 --whole"), "{shown}");
+        assert!(!shown.contains(&"lint".repeat(1_000)), "{shown}");
+        assert!(show_as(&page, 0, Fit::Whole).contains(&"lint".repeat(1_000)));
     }
 
     // A work that waits for two things says both: a long text of the first is cut where it enters the clause, and the
@@ -6742,7 +6861,7 @@ mod tests {
             Fit::Excerpt(4),
         );
         assert!(
-            said.ends_with("(cut; the whole is in `wf-agents show 4`); and for a free slot"),
+            said.ends_with("(cut; more in `wf-agents show 4`); and for a free slot"),
             "{said}"
         );
     }
@@ -6831,7 +6950,7 @@ mod tests {
             },
         };
         let said = heed(&for_a_person, 0);
-        assert!(said.contains("(cut; the whole is in `wf-agents show 5`)"), "{said}");
+        assert!(said.contains("(cut; more in `wf-agents show 5`)"), "{said}");
         assert!(
             said.chars().count() <= 500,
             "{} characters: {said}",
@@ -6850,7 +6969,7 @@ mod tests {
             },
         };
         let said = heed(&engine, 0);
-        assert!(said.contains("(cut; the whole is in `wf-agents show 6`)"), "{said}");
+        assert!(said.contains("(cut; more in `wf-agents show 6`)"), "{said}");
         assert!(
             said.chars().count() <= 500,
             "{} characters: {said}",
@@ -6867,7 +6986,7 @@ mod tests {
             },
         };
         let said = heed(&stalled, 0);
-        assert!(said.contains("(cut; the whole is in `wf-agents show 7`)"), "{said}");
+        assert!(said.contains("(cut; more in `wf-agents show 7`)"), "{said}");
         assert!(
             said.chars().count() <= 500,
             "{} characters: {said}",

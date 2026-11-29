@@ -451,3 +451,32 @@ fn a_list_counts_each_project_by_state_is_asked_by_project_and_refuses_an_unknow
     let shown = engine.says(&["show", "1"]);
     assert!(shown.contains("\nNow: not started, paused at "), "{shown}");
 }
+
+// The reason of a pause that is 5,001 characters long is cut to its first line in `list`, which says where more is; `show`
+// gives 2,000 characters of it and says how many it left out and the command that gives the whole; and `show --whole`
+// gives the whole, which a part of the work does not take.
+#[test]
+fn show_gives_a_long_reason_within_a_bound_and_whole_where_asked_for_it() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.says(&add("A", "request=Please."));
+    let why = format!("{}\n{}", "a".repeat(300), "b".repeat(4_700));
+    let mut waiting = add("B", "request=Please.");
+    waiting.extend(["--why", &why, "--waits-for", "1"]);
+    engine.says(&waiting);
+    let list = engine.says(&["list"]);
+    assert!(list.contains("(cut; more in `wf-agents show 2`)"), "{list}");
+    assert!(!list.contains(&"b".repeat(10)), "{list}");
+    let shown = engine.says(&["show", "2"]);
+    assert!(
+        shown.contains("(cut: 2000 of 5001 characters; the whole: `wf-agents show 2 --whole`)"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&"b".repeat(1_699)) && !shown.contains(&"b".repeat(1_700)),
+        "{shown}"
+    );
+    let whole = engine.says(&["show", "2", "--whole"]);
+    assert!(whole.contains(&why) && !whole.contains("(cut"), "{whole}");
+    assert!(!engine.refuses(&["show", "2", "history", "--whole"]).is_empty());
+}

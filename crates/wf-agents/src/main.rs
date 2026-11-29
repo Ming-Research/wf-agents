@@ -470,7 +470,8 @@ enum Command {
     /// Shows a work: what it does now, what its item depends on and what depends on it, each dependency that is the main
     /// one of the item depended on said to be, its cells and its blocks, and the latest ten of what happened to its
     /// item, of its runs and of its sessions, and ten of its questions, those not answered first, saying how many more
-    /// there are.
+    /// there are. Each free text of it (a reason, a fault, a question, the input of a tool's call) is given up to 2,000
+    /// characters, saying how many were left out; with --whole, each is given whole.
     /// With a part, that part alone, a hundred at a time.
     Show {
         work: u64,
@@ -479,6 +480,9 @@ enum Command {
         /// The place in the part to give it from, the first being one.
         #[arg(long, requires = "part", value_name = "N")]
         from: Option<usize>,
+        /// Give each free text of the work whole.
+        #[arg(long, conflicts_with = "part")]
+        whole: bool,
         #[command(flatten)]
         at: At,
     },
@@ -991,7 +995,21 @@ fn main() -> ExitCode {
         }
         Command::Tags { at } => talk::ask(at.port, Asked::Tags),
         Command::Text { item, block, whole, at } => talk::ask(at.port, Asked::Text { item, block, whole }),
-        Command::Show { work, part, from, at } => talk::ask(at.port, Asked::Show { work, part, from }),
+        Command::Show {
+            work,
+            part,
+            from,
+            whole,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::Show {
+                work,
+                part,
+                from,
+                whole,
+            },
+        ),
         Command::Resume { work, all, at } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
             _ => talk::ask(at.port, Asked::Everything(EngineAct::Resume {})),
