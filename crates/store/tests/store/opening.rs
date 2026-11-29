@@ -432,7 +432,7 @@ fn a_file_of_version_10_is_migrated_with_the_observations_of_the_returns_its_run
         "the migrated file has other tables than a new one"
     );
     // Its observations are kept as the file of that version kept them: those of the returns taken, numbered in the
-    // order the runs finished, and unread. A file of this version keeps the sent-back return's too, as its runs
+    // order the runs finished. A file of this version keeps the sent-back return's too, as its runs
     // finish; the past is read as it ran, and the migration does not change it.
     let migrated = super::observations::kept(&old.path);
     assert_eq!(super::observations::kept(&new.path).len(), 4);
@@ -463,11 +463,10 @@ fn a_file_of_version_10_is_migrated_with_the_observations_of_the_returns_its_run
             (1, "The writer's first.", "write")
         ]
     );
-    assert!(migrated.iter().all(|o| o.read.is_none()));
 }
 
 #[test]
-fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migrated() {
+fn a_file_of_version_28_keeps_its_observations_and_loses_the_table_of_their_readings_as_it_is_migrated() {
     let mut d = Driver::new();
     d.wrote("request", Outsider::Person, None);
     d.end(Came {
@@ -475,7 +474,7 @@ fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migra
         ..hands_in(&[("text", None)])
     });
     let (old, new) = kept_in(28, &d.work);
-    // The owner read the first, in the file made before.
+    // A reading of the first, in the file made before: the table that held it is dropped with it.
     (Connection::open(&old.path).expect("the database opens"))
         .execute("INSERT INTO observations_read (observation, at) VALUES (1, 5000)", [])
         .expect("the reading is kept");
@@ -487,12 +486,22 @@ fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migra
         "the migrated file has other tables than a new one"
     );
     let migrated = super::observations::kept(&old.path);
-    let said: Vec<(u64, &str, Option<Time>)> = (migrated.iter()).map(|o| (o.number, o.text.as_str(), o.read)).collect();
+    let said: Vec<(u64, &str)> = (migrated.iter()).map(|o| (o.number, o.text.as_str())).collect();
     assert_eq!(
         said,
-        [(2, "The second.", None), (1, "The first.", Some(Time(5000)))],
-        "the observations or their readings were not kept"
+        [(2, "The second."), (1, "The first.")],
+        "the observations were not kept"
     );
+    for path in [&old.path, &new.path] {
+        let tables: u64 = (Connection::open(path).expect("the database opens"))
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'observations_read'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("the tables are counted");
+        assert_eq!(tables, 0, "the table of the readings is still in {path:?}");
+    }
     assert!(
         migrated
             .iter()
@@ -513,7 +522,7 @@ fn a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migra
 // The migrated file's foreign keys must name the tables as they are now, which a table made anew under another name and
 // renamed can get wrong. The reference is SQLite's own `PRAGMA foreign_key_check` and its enforcement of the keys.
 #[test]
-fn a_migrated_file_has_sound_foreign_keys_and_takes_the_reading_and_the_changes_of_each_kind_of_observation() {
+fn a_migrated_file_has_sound_foreign_keys_and_takes_the_changes_of_each_kind_of_observation() {
     let mut d = Driver::new();
     d.wrote("request", Outsider::Person, None);
     d.end(Came {
@@ -540,9 +549,7 @@ fn a_migrated_file_has_sound_foreign_keys_and_takes_the_reading_and_the_changes_
         reported_by: "one".to_string(),
     };
     assert_eq!(observations.add(&added, Time(6000)), Ok(2));
-    // Both are read by the owner, and both are changed, in the migrated file, with the keys enforced.
-    assert_eq!(observations.read(1, Time(7000)), Ok(Some(Time(7000))));
-    assert_eq!(observations.read(2, Time(7001)), Ok(Some(Time(7001))));
+    // Both are changed, in the migrated file, with the keys enforced.
     let changes = [
         (1, store::ObservationChange::Titled("Kept".to_string())),
         (1, store::ObservationChange::Tagged("tests".to_string())),
@@ -553,12 +560,12 @@ fn a_migrated_file_has_sound_foreign_keys_and_takes_the_reading_and_the_changes_
         Ok(Ok(vec![true, true, true]))
     );
     let all = observations.all().expect("read");
-    let said: Vec<_> = (all.into_iter()).map(|o| (o.number, o.title, o.tags, o.read)).collect();
+    let said: Vec<_> = (all.into_iter()).map(|o| (o.number, o.title, o.tags)).collect();
     assert_eq!(
         said,
         [
-            (2, Some("Named".to_string()), Vec::new(), Some(Time(7001))),
-            (1, Some("Kept".to_string()), vec!["tests".to_string()], Some(Time(7000)))
+            (2, Some("Named".to_string()), Vec::new()),
+            (1, Some("Kept".to_string()), vec!["tests".to_string()])
         ]
     );
     // A row of the migrated table that is neither a run's nor an architect's is refused by its check.
