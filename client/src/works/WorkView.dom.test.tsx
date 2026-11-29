@@ -728,6 +728,16 @@ describe("the Step of the work's item window", () => {
     expect(calls.querySelector('pre.content')?.textContent).toBe('Found 0 errors.');
   });
 
+  it('says the work shows no result where a call that has ended is read with none, and shows no empty result', async () => {
+    const source = fixtureSource({ loadCall: async (n, call) => ({ ...fixtureCall(n, call), result: null }) });
+    const { page } = await drawWork(41, source);
+    await chooseRun(page, 2);
+    const calls = part(step(page), 'Details');
+    await click(button(calls, 'Show result'));
+    expect(calls.querySelector('pre.content')).toBeNull();
+    expect(calls.textContent).toContain('The work shows no result of call');
+  });
+
   it('shows the run the address names, chosen as the work is first shown, and with nothing chosen the run the work stands at', async () => {
     const named = draw(<WorkScreen page={fixtureWork(41)} onActed={() => undefined} run={3} />, fixtureSource());
     await settle();

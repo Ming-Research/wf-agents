@@ -53,8 +53,12 @@ pub fn write(asked: &Asked, has: &flow::Has) -> Result<Vec<String>, String> {
     // A cell's directory that holds files already is not written over, which is told before the search, which takes time.
     for cell in &cells {
         let at = asked.out.join(cell.id.as_str());
-        let held = std::fs::read_dir(&at).map(|mut entries| entries.next().is_some());
-        if held.unwrap_or(false) {
+        let held = match std::fs::read_dir(&at) {
+            Ok(mut entries) => entries.next().is_some(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(format!("{}: {e}", at.display())),
+        };
+        if held {
             return Err(format!("{} holds files already", at.display()));
         }
     }
@@ -122,7 +126,11 @@ fn system(
     project: Option<&Path>,
     named: &flow::system::Settings,
 ) -> Result<String, String> {
-    let read = |path: &str| Ok(project.and_then(|checkout| std::fs::read_to_string(checkout.join(path)).ok()));
+    let read = |path: &str| match project {
+        None => Ok(None),
+        Some(checkout) => (std::fs::read_to_string(checkout.join(path)).map(Some))
+            .map_err(|e| format!("{path} cannot be read in the project's checkout: {e}")),
+    };
     let parts = flow::system::parts(beside, declaration, flow, cell, read).map_err(|wrong| wrong.join("; "))?;
     let open = |name: &str| Some(format!("{{{name}}}"));
     flow::system::prompt(&parts, named, open).map_err(|wrong| wrong.join("; "))
