@@ -2260,6 +2260,7 @@ impl Inner {
             .fork(&round, begins, &of.beside.cost.fork.first, &fork.question);
         write_files(&start.files).await?;
         let command = self.started(&start, dir, of, token, &[]);
+        let messages = start.messages;
         let mut stream = cli::Stream::of(self.programs.in_use());
         // A program that reports no cost has the fork's calls priced at the settings' prices, as a round's are; one
         // that reports its cost prices them in its results.
@@ -2326,11 +2327,11 @@ impl Inner {
                 (!stream.has_result()).then(|| process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes()));
             limit_met(self.programs.in_use(), &lines, report, &of.beside.cost.program)
         };
-        // The question is the second message: a stream that holds one result holds only the first message's return,
-        // which is no answer to it.
-        if stream.results() < 2 {
+        // The question is the last of the messages the start gives: a stream that holds fewer results than the start
+        // gives messages holds no answer to it, the last result it holds answering an earlier message.
+        if stream.results() < messages {
             let mut why = format!(
-                "The fork's question was not answered: its program ended {} of the fork's 2 messages",
+                "The fork's question was not answered: its program ended {} of the fork's {messages} messages",
                 stream.results()
             );
             if !status.success() {

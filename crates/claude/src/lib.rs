@@ -90,6 +90,7 @@ impl program::Program for Claude {
             args: start::arguments(round),
             stdin: start::stdin(round.message),
             files: Vec::new(),
+            messages: 1,
         }
     }
 
@@ -102,6 +103,8 @@ impl program::Program for Claude {
             args: start::forked(start::arguments(&resumed), begins),
             stdin: start::fork_stdin(first, question),
             files: Vec::new(),
+            // Its first message and its question, each a message of the stream it is given.
+            messages: 2,
         }
     }
 
@@ -110,6 +113,7 @@ impl program::Program for Claude {
             args: start::refusing(start::arguments(round)),
             stdin: start::stdin(round.message),
             files: Vec::new(),
+            messages: 1,
         }
     }
 

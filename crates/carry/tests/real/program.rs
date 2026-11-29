@@ -2,7 +2,8 @@
 //! unlike it in every way the interface lets a program be (crate `program`): a script that takes its message as plain
 //! text, its form of return wrapped as the one field `reply` of an object, what its agents may do as `--allow` and
 //! `--deny`, and the account's token in a variable of its own; that names the sessions it begins itself, forks one only
-//! at its end, reports no cost, and prints a line of JSON for each thing it says. The rounds it runs, through the real
+//! at its end and given its first message and its question as one message, answered by one result, reports no cost,
+//! and prints a line of JSON for each thing it says. The rounds it runs, through the real
 //! carriers and the loop, show that the carriers reach a program through the interface alone: a path that went around
 //! it to Claude's command line would fail here.
 //!
@@ -66,6 +67,7 @@ impl program::Program for StandIn {
             args: arguments(round),
             stdin: round.message.as_bytes().to_vec(),
             files: files(round),
+            messages: 1,
         }
     }
 
@@ -80,6 +82,7 @@ impl program::Program for StandIn {
             args,
             stdin: format!("{first}\n\n{question}").into_bytes(),
             files: files(round),
+            messages: 1,
         }
     }
 
@@ -90,6 +93,7 @@ impl program::Program for StandIn {
             args,
             stdin: round.message.as_bytes().to_vec(),
             files: files(round),
+            messages: 1,
         }
     }
 
@@ -98,6 +102,7 @@ impl program::Program for StandIn {
             args: vec!["--check".to_string(), "--model".to_string(), check.model.to_string()],
             stdin: check.message.as_bytes().to_vec(),
             files: Vec::new(),
+            messages: 1,
         }
     }
 
@@ -464,11 +469,6 @@ if [ -e "$log/stop" ]; then
     printf '{{"stop":true}}\n'
     sleep 1000
 fi
-# A fork is given two messages, its first and the question, each answered by a result of its own.
-if [ "$kind" = fork ]; then
-    printf '{{"return":{{"reply":{{"first":"read"}}}}}}\n'
-    call
-fi
 if [ "$kind" != round ]; then
     printf '{{"return":{{"reply":{{"%s":"of %s"}}}}}}\n' "$kind" "$resume"
     exit 0
@@ -649,9 +649,9 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
     assert_eq!(kept.spent[&(plan_run, 1)].uncached_tokens, 100, "its call is counted");
 }
 
-// A fork of a session of a program that reports no cost is priced at the settings' prices, as its rounds are: its two
-// calls, each of 100 tokens sent fresh, 1,000 read from the cache and 10 that came back, cost 2 × (100 × 2.5 + 1,000 ×
-// 0.25 + 10 × 15) millionths of a dollar, by hand, none of it not known. And a fork whose stream says it will not end
+// A fork of a session of a program that reports no cost is priced at the settings' prices, as its rounds are: its one
+// call, of 100 tokens sent fresh, 1,000 read from the cache and 10 that came back, costs 100 × 2.5 + 1,000 × 0.25 + 10
+// × 15 millionths of a dollar, by hand, none of it not known. And a fork whose stream says it will not end
 // by itself is stopped, and fails for the cause it says, in the words a round's failure has. Fails where a fork's
 // calls are priced from reports such a program never gives, or a fork waits for a program that will not end. A work
 // to its build, and two forks: a few seconds.
@@ -670,7 +670,7 @@ async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_no
         .expect("the fork at the session's end runs");
     assert_eq!(
         (forked.spent.usd_micros, forked.spent.unpriced),
-        (2 * (250 + 250 + 150), false)
+        (250 + 250 + 150, false)
     );
     std::fs::write(calls(&real).join("stop"), "").expect("the script is told to say it");
     let stopped = tokio::time::timeout(
@@ -863,11 +863,12 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
 
 // A line's next round under a program that names its sessions goes on in the session the program named in the line's
 // round before, as the records keep it, and so does every start that goes on in it: a fork at the session's end and a
-// keep-warm ping, which refuses every tool. A fork that would begin at an earlier round, which the program cannot,
+// keep-warm ping, which refuses every tool. The fork, given its first message and its question as one message, is
+// answered by the one result its stream holds. A fork that would begin at an earlier round, which the program cannot,
 // is refused, saying so, and runs nothing. Every start has GIT_ALLOW_PROTOCOL=none and the variable the project's
-// declaration names. Fails where a session is gone on in under the engine's id, a fork is run that the program cannot
-// begin there, or a start is given its environment otherwise than every other. Two rounds, a fork and a ping: a few
-// seconds.
+// declaration names. Fails where a session is gone on in under the engine's id, a fork of one message is taken as not
+// answered, a fork is run that the program cannot begin there, or a start is given its environment otherwise than
+// every other. Two rounds, a fork and a ping: a few seconds.
 #[tokio::test]
 async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_program_named() {
     let mut real = stand_in();

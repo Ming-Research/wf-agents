@@ -54,6 +54,10 @@ A session's system prompt is made as it starts, from the project's files as they
 The form of return a session is given is made when the session starts, from the flow installed at that time, and kept with the session beside its system prompt, in the same way.
 - replaced: Making the form anew for every round from the installed flow was on main; the owner changed it, because the form is part of the system prompt sent by another route, and the two must be kept alike.
 
+### decision a-codex-session-is-given-the-system-prompt-as-it-begins
+A Codex session is given the line's system prompt only as it begins, and by the hook before the round's message at a compaction, which keeps none of it; Claude Code reads it only as a session begins.
+- rejected: an agent proposed giving it again at every resume of the session; the owner rejected it, because Codex adds it to the session each time, about 7,000 tokens a round, a session growing from 42,090 to 71,363 tokens over a few resumes (data: `research/codex-trials/report.md`).
+
 ### decision a-changed-system-prompt-or-form-begins-a-new-session
 A line begins a new session at its next round, as for a change of model, when the system prompt or form a new session would begin with now differs from its session's, or cannot be made.
 - replaced: Leaving a line on the system prompt and form its session began with, until something else began a new session, was on main; the owner changed it, because a work under way then ran every later round on replaced rules and form, and an old form cannot hand in a field made required since.

@@ -254,6 +254,7 @@ pub fn check(check: &CheckStart) -> Start {
         args: args.iter().map(|a| a.to_string()).collect(),
         stdin: Vec::new(),
         files: Vec::new(),
+        messages: 1,
     }
 }
 

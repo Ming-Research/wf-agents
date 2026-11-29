@@ -166,15 +166,18 @@ pub struct CheckStart<'a> {
     pub message: &'a str,
 }
 
-/// A start of the program, as the program makes it: its arguments, its standard input, and the files its arguments name
-/// that the carrier writes before it starts the program, each by its path and its bytes. The carrier builds its
-/// environment itself, the same way for every program and every start ([`Program::variables`],
-/// [`Program::directory`], [`Program::token`]).
+/// A start of the program, as the program makes it: its arguments, its standard input, the files its arguments name
+/// that the carrier writes before it starts the program, each by its path and its bytes, and how many messages it gives
+/// the program. The carrier builds its environment itself, the same way for every program and every start
+/// ([`Program::variables`], [`Program::directory`], [`Program::token`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Start {
     pub args: Vec<String>,
     pub stdin: Vec<u8>,
     pub files: Vec<(PathBuf, Vec<u8>)>,
+    /// How many messages the start gives the program, in its standard input or its arguments, each answered by a
+    /// result of its own: a fork's question is answered once its stream holds this many results.
+    pub messages: usize,
 }
 
 /// The tokens of one call to the model, as its program reports them.

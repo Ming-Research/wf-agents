@@ -49,6 +49,11 @@ The carrier reaches the agents' program only through the interface of `crates/pr
 Where the program's stream tells no call to the model, as Codex's does not, its hook after each call appends the call's report to a file, which the carrier takes into the round's stream as it comes.
 - rejected: an agent proposed following the session's file in the program's directory, which tells the subscription's windows too; the owner rejected it, because its format is the program's own and undocumented, and it is found only by the session's id once the stream names it.
 
+### decision a-start-says-how-many-messages-it-gives
+Each start of the agents' program says how many messages it gives, each answered by a result of its own, and a fork's question is answered once its stream holds that many results.
+- rejected: an agent proposed a method of the program saying how many messages only a fork gives; the owner rejected it, because the count and the input would then be given in two places, and a change to one could miss the other.
+- rejected: an agent proposed running Codex's fork as two starts, its first message and then its question; the owner rejected it, because a fork would be two processes, each able to fail, and Codex's forks read no cache, so the first only costs more (data: `research/codex-trials/report.md`).
+
 ### decision the-programs-own-system-prompt-stays
 The agents' program keeps its own system prompt, with the line's system prompt appended after it, and keeps its tool for sub-agents.
 - rejected: an agent proposed loading only the tools the agents use and dropping the program's own system prompt and its sub-agent tool; the owner rejected it, because he wanted to keep the prompt, and leaned toward keeping the sub-agents, though he was unsure about them.

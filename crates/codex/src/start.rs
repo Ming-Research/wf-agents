@@ -311,6 +311,7 @@ pub fn round(round: &RoundStart) -> Start {
         args: arguments(round, &refusing_command(round.permissions)),
         stdin: round.message.as_bytes().to_vec(),
         files: files(round),
+        messages: 1,
     }
 }
 
@@ -324,6 +325,7 @@ pub fn ping(round: &RoundStart) -> Start {
         args: arguments(&resumed, &refusing_all()),
         stdin: round.message.as_bytes().to_vec(),
         files: files(round),
+        messages: 1,
     }
 }
 
@@ -340,6 +342,7 @@ pub fn fork(round: &RoundStart, first: &str, question: &str) -> Start {
         args,
         stdin: format!("{first}\n\n{question}").into_bytes(),
         files: files(round),
+        messages: 1,
     }
 }
 
@@ -359,6 +362,7 @@ pub fn check(check: &CheckStart) -> Start {
         args,
         stdin: check.message.as_bytes().to_vec(),
         files: Vec::new(),
+        messages: 1,
     }
 }
 
@@ -430,8 +434,10 @@ mod tests {
     }
 
     // Each start's arguments are those of its fixture list, which t9 ran under the program, each list taken and its
-    // call ended by a turn's end (`research/codex-trials/report.md`, t9 check f). Fails where a start is changed and
-    // no longer the list the program was seen to take.
+    // call ended by a turn's end (`research/codex-trials/report.md`, t9 check f); and each gives the program one
+    // message, a fork its first message and its question together, which t9's fork answered with one turn. Fails where
+    // a start is changed and no longer the list the program was seen to take, or a fork is said to give two messages,
+    // which the carrier would then wait for two results of.
     #[test]
     fn each_starts_arguments_are_those_of_its_fixture_list() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/args");
@@ -439,6 +445,7 @@ mod tests {
             let text = std::fs::read_to_string(dir.join(format!("{name}.json"))).expect("the fixture list is there");
             let fixture: Vec<String> = serde_json::from_str(&text).expect("a list of arguments");
             assert_eq!(start.args, fixture, "{name}");
+            assert_eq!(start.messages, 1, "{name}");
         }
     }
 
