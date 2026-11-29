@@ -255,6 +255,7 @@ fn handing_renumbered() -> Compiled {
 fn measured(h: &mut H, work: WorkNumber, blocks: &[(&str, Option<&str>)]) {
     let (run, ..) = h.round(work);
     let on = engine::RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: "opus".to_string(),
         effort: None,
@@ -304,6 +305,8 @@ fn changed_on_the_renumbered_version() -> driver::Policy {
     let renumbered = work::version_of(&renumbered().files).version;
     driver::Policy {
         samples: 1,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some("opus".to_string())),
         changed: Some(Box::new(move |flow, _, _, _, session| {
             session == 0 && work::version_of(&flow.files).version == renumbered

@@ -48,9 +48,10 @@ pub const REFUSED_FILE: &str = "refused.toml";
 /// tree's rules, the same for every project.
 pub const TREE_FILE: &str = "tree.toml";
 
-/// The slot in an entry of [`REFUSED_FILE`] that stands for the agents' program the installation names
-/// (`agents.command`): the only slot the file may hold, filled where the refusals are made.
-pub const PROGRAM_SLOT: &str = "{agents.command}";
+/// The slot in an entry of [`REFUSED_FILE`] that stands for the command of each agents' program the installation names
+/// (`agents.programs.<name>.command`), the entry refused once for each: the only slot the file may hold, filled where
+/// the refusals are made.
+pub const PROGRAM_SLOT: &str = "{agents.commands}";
 
 /// The file, in `agents/`, of what every agent may do, in words that name no program.
 pub const ALLOWED_FILE: &str = "allowed.toml";
@@ -303,6 +304,9 @@ pub struct ProgramWords {
     pub not_a_result: String,
     /// The program said it failed and gave no reason.
     pub no_reason: String,
+    /// A try ran with an agents' program this build of the engine does not register, so that none of those it
+    /// registers reads what the try printed: `{program}` the program's name.
+    pub unregistered: String,
 }
 
 /// What the engine's check of the outside of the agents' rounds found down, where it says it itself.
@@ -775,8 +779,8 @@ pub struct Protected {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Refused {
-    /// Each a command with the start of its arguments. An entry may be [`PROGRAM_SLOT`], the agents' program the
-    /// installation names.
+    /// Each a command with the start of its arguments. An entry may hold [`PROGRAM_SLOT`], the command of each agents'
+    /// program the installation names.
     pub commands: Vec<String>,
     /// The variables every start of the agents' program has in its environment, whatever its project, each by its
     /// name, for what a command's spelling cannot refuse: they are the engine's own and no declaration or setting may
@@ -2398,6 +2402,7 @@ fn cost(path: &Path) -> Result<Cost, String> {
             ("program.lines_too_long", &program.lines_too_long),
             ("program.not_a_result", &program.not_a_result),
             ("program.no_reason", &program.no_reason),
+            ("program.unregistered", &program.unregistered),
             ("check.request", &check.request),
             ("work.failed", &work.failed),
         ],

@@ -327,8 +327,9 @@ export interface Going {
   cost: Figure | null;
 }
 
-/// What kind of value the page may change a key to: a name on one line, a whole number, or one of the levels.
-export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' };
+/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, or one of
+/// the agents' programs the file gives a table of.
+export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' };
 
 export interface SettingsKey {
   /// The key within its table.
@@ -356,6 +357,8 @@ export interface SettingsPage {
   /// The file's tables, but the projects', which are each project's own.
   tables: SettingsTable[];
   levels: string[];
+  /// The agents' programs the file gives a table of, for the program the rounds run with.
+  programs: string[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
   /// The file each project declares what is its own in, at the root of its repository.

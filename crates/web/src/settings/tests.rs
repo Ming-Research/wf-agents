@@ -1,7 +1,7 @@
 //! The settings as the page shows them and changes them, over a file of their own in a directory of its own, read by
-//! a reading that stands in for the engine's: it refuses no slots and a key it does not know, and gives a context
-//! limit and a budget where the file leaves them out. The engine holds the slots the file gives as it starts
-//! ([`RUNNING`]), but where a test says it holds others.
+//! a reading that stands in for the engine's: it refuses no slots, a key it does not know and a program it does not
+//! know ([`PROGRAMS`]), and gives each program's context limit and a budget where the file leaves them out. The engine
+//! holds the slots the file gives as it starts ([`RUNNING`]), but where a test says it holds others.
 
 use std::process::Command;
 
@@ -14,7 +14,7 @@ const FILE: &str = r#"# The settings.
 language = "Chinese" # as the owner asked
 
 [agents]
-command = "claude"
+program = "claude"
 slots = 2
 env = [
   "HTTPS_PROXY",
@@ -23,11 +23,24 @@ subagents = { most = 3 }
 
 [agents.levels.1]
 desc = "Easy work"
-model = "claude-haiku-5-5"
 
 [agents.levels.2]
 desc = "Ordinary work"
-model = "claude-sonnet-5-5"
+
+[agents.programs.claude]
+command = "claude"
+
+[agents.programs.claude.models]
+1 = "claude-haiku-5-5"
+2 = "claude-sonnet-5-5"
+
+[agents.programs.other]
+command = "other"
+compact_at = 200000
+
+[agents.programs.other.models]
+1 = "small"
+2 = "large"
 
 [items]
 default_level = "1"
@@ -38,15 +51,25 @@ title_max = 40
 const RUNNING: usize = 2;
 
 /// The keys the stand-in reading knows, by table.
-const KNOWN: [(&str, &[&str]); 4] = [
+const KNOWN: [(&str, &[&str]); 3] = [
     ("owner", &["language"]),
     (
         "agents",
-        &["command", "slots", "env", "subagents", "levels", "highest_level"],
+        &[
+            "program",
+            "programs",
+            "slots",
+            "env",
+            "subagents",
+            "levels",
+            "highest_level",
+        ],
     ),
     ("items", &["default_level", "highest_level", "title_max"]),
-    ("sessions", &["compact_at"]),
 ];
+
+/// The agents' programs the stand-in reading knows, as the engine's binary registers its own.
+const PROGRAMS: [&str; 2] = ["claude", "other"];
 
 /// The stand-in for the engine's reading of the settings.
 fn read(text: &str) -> Result<JsonValue, String> {
@@ -66,8 +89,24 @@ fn read(text: &str) -> Result<JsonValue, String> {
     if json["agents"]["slots"] == 0 {
         return Err("agents.slots: at least one round must be able to run".to_string());
     }
-    if json.get("sessions").is_none() {
-        json["sessions"] = serde_json::json!({ "compact_at": 500000 });
+    let programs = json["agents"]["programs"]
+        .as_object_mut()
+        .ok_or("agents.programs: no table")?;
+    for (name, program) in programs.iter_mut() {
+        if !PROGRAMS.contains(&name.as_str()) {
+            return Err(format!("agents.programs.{name}: there is no agents' program named so"));
+        }
+        let program = program
+            .as_object_mut()
+            .ok_or(format!("agents.programs.{name}: no table"))?;
+        program.entry("compact_at").or_insert(serde_json::json!(500000));
+    }
+    let in_use = json["agents"]["program"].as_str().unwrap_or_default();
+    if !json["agents"]["programs"]
+        .as_object()
+        .is_some_and(|p| p.contains_key(in_use))
+    {
+        return Err(format!("agents.program: {in_use:?} has no table"));
     }
     json["agents"]["work_budget_usd"] = serde_json::json!(5.0);
     // The engine's settings hold the highest levels left out as none, which its serialization writes as null.
@@ -164,8 +203,11 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
             "agents",
             "agents.levels.1",
             "agents.levels.2",
+            "agents.programs.claude",
+            "agents.programs.claude.models",
+            "agents.programs.other",
+            "agents.programs.other.models",
             "items",
-            "sessions"
         ],
         "the file's tables in its order, then those it leaves out"
     );
@@ -186,21 +228,29 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
         key(&page, "agents", "subagents").written.as_deref(),
         Some("{ most = 3 }")
     );
-    assert_eq!(key(&page, "agents", "command").change, None, "only the file changes it");
-    assert_eq!(key(&page, "agents.levels.2", "model").change, Some(Change::Name));
+    assert_eq!(
+        key(&page, "agents.programs.claude", "command").change,
+        None,
+        "only the file changes it"
+    );
+    assert_eq!(key(&page, "agents", "program").change, Some(Change::Program));
+    assert_eq!(
+        key(&page, "agents.programs.claude.models", "2").change,
+        Some(Change::Name)
+    );
     let budget = key(&page, "agents", "work_budget_usd");
     assert_eq!(
         (budget.written.as_deref(), budget.running.as_deref()),
         (None, Some("5.0"))
     );
-    assert!(table(&page, "sessions").left_out);
-    let limit = key(&page, "sessions", "compact_at");
+    let limit = key(&page, "agents.programs.claude", "compact_at");
     assert_eq!(
         (limit.written.as_deref(), limit.running.as_deref()),
         (None, Some("500000"))
     );
     assert_eq!(limit.change, Some(Change::Count));
     assert_eq!(page.levels, ["1", "2"]);
+    assert_eq!(page.programs, ["claude", "other"]);
     assert_eq!(page.unreadable, None);
     assert_eq!(page.git, None, "the directory is no work tree of git");
 }
@@ -217,9 +267,9 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
             &[
                 ("owner.language", serde_json::json!("English")),
                 ("agents.slots", serde_json::json!(3)),
-                ("agents.levels.2.model", serde_json::json!("claude-opus-5-5")),
+                ("agents.programs.claude.models.2", serde_json::json!("claude-opus-5-5")),
                 ("items.highest_level", serde_json::json!("2")),
-                ("sessions.compact_at", serde_json::json!(400000)),
+                ("agents.programs.claude.compact_at", serde_json::json!(400000)),
             ],
         ),
     )
@@ -228,8 +278,8 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
     assert_eq!(
         saved.said,
         "owner.language = \"English\" instead of \"Chinese\"; agents.slots = 3 instead of 2; \
-         agents.levels.2.model = \"claude-opus-5-5\" instead of \"claude-sonnet-5-5\"; items.highest_level = \"2\"; \
-         sessions.compact_at = 400000"
+         agents.programs.claude.models.2 = \"claude-opus-5-5\" instead of \"claude-sonnet-5-5\"; \
+         items.highest_level = \"2\"; agents.programs.claude.compact_at = 400000"
     );
     assert!(!saved.committed, "no git keeps it");
     let text = std::fs::read_to_string(&install.file).unwrap();
@@ -238,18 +288,24 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
         "{text}"
     );
     assert!(text.contains("slots = 3\n"), "{text}");
-    assert!(text.contains("model = \"claude-opus-5-5\"\n"), "{text}");
+    assert!(text.contains("\n2 = \"claude-opus-5-5\"\n"), "{text}");
     assert!(
         text.contains("[items]\ndefault_level = \"1\"\ntitle_max = 40\nhighest_level = \"2\"\n"),
         "{text}"
     );
-    assert!(text.contains("[sessions]\ncompact_at = 400000\n"), "{text}");
+    assert!(
+        text.contains("[agents.programs.claude]\ncommand = \"claude\"\ncompact_at = 400000\n"),
+        "{text}"
+    );
     // The engine takes the slots at once, as the file gives them, and the rest as it starts again.
     assert_eq!(slots, Some(3));
     let page = shown(&install, 3).map_err(|r| r.1).unwrap();
     assert_eq!(key(&page, "agents", "slots").running, None);
     assert_eq!(key(&page, "owner", "language").running.as_deref(), Some("\"Chinese\""));
-    assert_eq!(key(&page, "sessions", "compact_at").running.as_deref(), Some("500000"));
+    assert_eq!(
+        key(&page, "agents.programs.claude", "compact_at").running.as_deref(),
+        Some("500000")
+    );
 }
 
 // The highest level one round may run at is listed as the highest level an item may be at is, though the file leaves it
@@ -324,8 +380,12 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
     let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
     for (sets, why) in [
         (
-            vec![("agents.command", serde_json::json!("other"))],
-            "agents.command is changed only in the file",
+            vec![("agents.programs.claude.command", serde_json::json!("other"))],
+            "agents.programs.claude.command is changed only in the file",
+        ),
+        (
+            vec![("agents.program", serde_json::json!("codex"))],
+            "agents.program is one of the agents' programs the file gives a table of: claude, other",
         ),
         // What the engine refuses, its own reading refuses, in its words.
         (
@@ -357,6 +417,51 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
         assert_eq!((status, said.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, why));
     }
     assert_eq!(std::fs::read_to_string(&install.file).unwrap(), FILE);
+}
+
+// The program the rounds run with is chosen on the page among those the file gives a table of, as a level is among
+// the levels: written into the file, and taken as the engine starts again. A table of a program the engine does not
+// know keeps the file from reading, and no choice of it is saved.
+#[test]
+fn the_program_in_use_is_chosen_among_those_the_file_gives_a_table_of_and_one_the_engine_does_not_know_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install(dir.path(), FILE);
+    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
+    let (saved, slots) = changed(&install, &set(&base, &[("agents.program", serde_json::json!("other"))]))
+        .map_err(|r| r.1)
+        .unwrap();
+    assert_eq!(
+        (saved.said.as_str(), slots),
+        ("agents.program = \"other\" instead of \"claude\"", None)
+    );
+    let text = std::fs::read_to_string(&install.file).unwrap();
+    assert!(text.contains("[agents]\nprogram = \"other\"\n"), "{text}");
+    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    let row = key(&page, "agents", "program");
+    assert_eq!(
+        (row.written.as_deref(), row.running.as_deref()),
+        (Some("\"other\""), Some("\"claude\"")),
+        "until the engine starts again it runs with the program it started with"
+    );
+    let unknown = format!("{FILE}\n[agents.programs.gone]\ncommand = \"gone\"\n");
+    std::fs::write(&install.file, &unknown).unwrap();
+    let page = shown(&install, RUNNING).map_err(|r| r.1).unwrap();
+    assert_eq!(
+        page.unreadable.as_deref(),
+        Some("agents.programs.gone: there is no agents' program named so")
+    );
+    let (status, said) = refusal(changed(
+        &install,
+        &set(&page.base, &[("agents.program", serde_json::json!("gone"))]),
+    ));
+    assert_eq!(
+        (status, said.as_str()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the settings would not read: agents.programs.gone: there is no agents' program named so"
+        )
+    );
+    assert_eq!(std::fs::read_to_string(&install.file).unwrap(), unknown);
 }
 
 #[test]
