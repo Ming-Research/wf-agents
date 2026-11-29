@@ -10,7 +10,8 @@ use super::fast::{junit_green, measured, measuring, named, timings};
 use super::*;
 use crate::host::Named;
 
-/// Waits until GitHub was asked for this many runs, or for as long as a test may.
+/// Waits until GitHub was asked for this many runs, and fails the test where it was not within as long as a test may,
+/// so that a test that goes on from here never goes on as if it had been.
 pub(super) async fn asked_for(hub: &Hub, runs: usize) {
     for _ in 0..2000 {
         if hub.dispatched().len() >= runs {
@@ -18,6 +19,11 @@ pub(super) async fn asked_for(hub: &Hub, runs: usize) {
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+    panic!(
+        "GitHub was asked for {} runs, not {runs}: {:?}",
+        hub.dispatched().len(),
+        hub.dispatched()
+    );
 }
 
 /// Drives what asks for a run until GitHub was asked for one more, and drops it there, as the engine that stops
@@ -281,11 +287,6 @@ async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on
     let (place, main, repository, round) = (hub.place(), hub.main_on_github(), Mutex::new(()), hub.round());
     let stopping = async {
         asked_for(&hub, 2).await;
-        assert_eq!(
-            hub.dispatched().len(),
-            2,
-            "both runs were asked for before the first ended"
-        );
         hub.github().finish_workflow("ci.yml");
         tokio::time::sleep(Duration::from_millis(100)).await;
         held.stop(1, ());
