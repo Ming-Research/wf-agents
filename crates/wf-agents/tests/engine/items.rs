@@ -99,10 +99,10 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
     assert_eq!(engine.says(&["list"]), "Works go on; 0 of 2 slots taken.\nNo items.\n");
     engine.says(&add("1"));
     // Added with no request, nothing runs its first cell, and only the review makes the merge's precondition hold: the
-    // work is stalled, and shown as the pause it was added with holds it.
+    // work is stalled, and shown as the pause it was added with holds it: no round of it has begun, so it is not started.
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: paused at merge\n"
+        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: not started, paused at merge\n"
     );
     // An item is put at another level as it is added, and refused alike.
     assert_eq!(
