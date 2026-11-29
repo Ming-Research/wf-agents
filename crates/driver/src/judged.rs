@@ -33,7 +33,8 @@ use flow::Compiled;
 use store::WorkNumber;
 use work::{Ask, Back, Call, Time, Work};
 
-use crate::history::{Line, Sample, Scope, Sorted, judged_sorted, median_of_sorted, model_of};
+use crate::history::{Line, Sample, Scope, Sorted, judged_sorted, median_of_sorted};
+use crate::prices::ModelOf;
 
 #[cfg(test)]
 thread_local! {
@@ -71,13 +72,14 @@ impl Part {
         reading: Option<&Reading>,
         work: &Work,
         samples: &[Sample],
+        model_of: ModelOf<'_>,
     ) -> Part {
         #[cfg(test)]
         WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
         let cells = cells(compiled, reading, work);
         Part {
             values: values(number, work, samples, &cells),
-            judging: judging(number, work, &cells),
+            judging: judging(number, work, &cells, model_of),
         }
     }
 }
@@ -236,8 +238,8 @@ struct Value {
 #[derive(Clone, Debug, PartialEq)]
 enum Kind {
     /// An agent's round that is history: its cell, where the flow installed has it, how long it took, where the records
-    /// tell, and the model it ran on, by the name its kind goes by ([`model_of`]), with what it cost, where one was
-    /// recorded.
+    /// tell, and the model it ran on, by the name its program gives the model ([`crate::Policy::model_of`]), with what
+    /// it cost, where one was recorded.
     Agent {
         cell: Option<CellId>,
         ms: Option<f64>,
@@ -281,7 +283,7 @@ enum What {
         number: usize,
         cell: CellId,
         act: bool,
-        /// The model its latest try ran on, where one was recorded.
+        /// The model its latest try ran on, by the name its program gives the model, where one was recorded.
         model: Option<String>,
         /// What it cost, once it ended.
         cost: Option<f64>,
@@ -328,7 +330,8 @@ fn cells(compiled: Option<&Compiled>, reading: Option<&Reading>, work: &Work) ->
 }
 
 /// Whether the call was withdrawn, as the records tell: its run was abandoned, or its work's item cancelled and not
-/// reopened since, before it had its result, or by now where it has none. Whatever it then had came of the withdrawal.
+/// reopened since, or ended as merged outside the engine, before it had its result, or by now where it has none.
+/// Whatever it then had came of the withdrawal.
 pub fn withdrawn(work: &Work, call: CallId) -> bool {
     let r = &work.records;
     let Some(called) = r.called.iter().find(|called| called.call == call) else {
@@ -340,7 +343,8 @@ pub fn withdrawn(work: &Work, call: CallId) -> bool {
     let cancelled = (r.cancels.iter())
         .filter(|cancel| before(**cancel))
         .any(|cancel| !r.reopens.iter().any(|reopen| reopen > cancel && before(*reopen)));
-    abandoned || cancelled
+    let merged_outside = (r.outside_merges.iter()).any(|merge| before(merge.at));
+    abandoned || cancelled || merged_outside
 }
 
 /// The tool a call runs, where it is a call of a tool.
@@ -387,7 +391,7 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
                     // A round some of whose cost is not known tells no cost.
                     cost: (sample.model.as_deref())
                         .filter(|_| !sample.spent.unpriced)
-                        .map(|model| (model_of(model).to_string(), sample.spent.usd_micros as f64)),
+                        .map(|model| (model.to_string(), sample.spent.usd_micros as f64)),
                 },
             })
         })
@@ -437,7 +441,12 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
 }
 
 /// The work's rounds and calls of tools to judge, each where the records tell when it began.
-fn judging(number: WorkNumber, work: &Work, cells: &BTreeMap<RunId, (CellId, bool)>) -> Vec<Judging> {
+fn judging(
+    number: WorkNumber,
+    work: &Work,
+    cells: &BTreeMap<RunId, (CellId, bool)>,
+    model_of: ModelOf<'_>,
+) -> Vec<Judging> {
     let mut out = Vec::new();
     for (run, number_in_run, began_at, ended_at) in rounds(work) {
         let (Some((cell, act)), Some(began)) = (cells.get(&run), work.time_of(began_at)) else {
@@ -446,7 +455,7 @@ fn judging(number: WorkNumber, work: &Work, cells: &BTreeMap<RunId, (CellId, boo
         let ended = ended_at.and_then(|at| work.time_of(at));
         let model = (work.ran.iter().rev())
             .find(|ran| ran.run == run && ran.round == number_in_run)
-            .map(|ran| ran.on.model.clone());
+            .map(|ran| model_of(&ran.on.program, &ran.on.model));
         let cost = (ended.and(work.spent.get(&(run, number_in_run))))
             .filter(|spent| !spent.unpriced)
             .map(|spent| spent.usd_micros as f64);
@@ -725,7 +734,7 @@ impl<'a> History<'a> {
                 model,
                 cost,
             } => {
-                let on = model.as_deref().map(model_of);
+                let on = model.as_deref();
                 let cost_line = on.and_then(|on| {
                     let own = self.list(self.cost_of_cell.get(&(cell, on)));
                     judged_sorted(own, self.list(self.cost.get(on)), least, Scope::Cell, Scope::Flow)
@@ -839,11 +848,10 @@ mod tests {
     }
 
     /// What six works add to the judgments of one flow, made up from the seed: few distinct times, so that many things
-    /// end as others begin, of two agents' cells, an act's cell and two tools, on two models, one named with what it
-    /// was run with.
+    /// end as others begin, of two agents' cells, an act's cell and two tools, on two models.
     fn parts(seed: &mut u64) -> Vec<(WorkNumber, Part)> {
         let cells = ["a", "b"].map(CellId::from);
-        let models = ["m1", "m1[1m]", "m2"];
+        let models = ["m1", "m2"];
         let tools = ["t1", "t2"];
         (1..=6)
             .map(|work| {
@@ -854,7 +862,7 @@ mod tests {
                             0 => {
                                 let cell = pick(seed, &[Some(cells[0].clone()), Some(cells[1].clone()), None]);
                                 let ms = maybe(seed, 9);
-                                let model = model_of(pick(seed, &models)).to_string();
+                                let model = pick(seed, &models).to_string();
                                 let cost = maybe(seed, 7).map(|usd| (model, usd));
                                 Kind::Agent { cell, ms, cost }
                             }
@@ -972,7 +980,7 @@ mod tests {
                     cost,
                     ..
                 } => {
-                    let on = model.as_deref().map(model_of);
+                    let on = model.as_deref();
                     let cost_of = |of_cell: bool| {
                         list(&|kind| match kind {
                             Kind::Agent {

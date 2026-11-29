@@ -12,12 +12,14 @@ wf-agents runs coding agents through a defined flow.
   other jobs off while a measurement times, which [docs/installing.md](docs/installing.md) says how to install.
 - `db/`: the engine's database schema (`schema.sql`) and its migrations; a change of the schema adds a migration to
   `migrations/`, named by the minute it was written and what it does.
-- `crates/`: the engine's Rust crates. `crates/wf-agents` is the `wf-agents` command; `wf-agents flow page <dir>` serves
-  the owner's flow page for the definition in a directory, and `wf-agents run` runs the engine with the owner's pages,
-  on the flows in the directories `--flow` gives, or, given `--program-flow <name>` for each, on the flows the program
-  carries, built in from the source it was built from. `wf-agents --version` says the commit it was built from, as the
-  build was given it in `WF_BUILD_COMMIT`.
-  Its agents run with the `claude` command line and its acts with git, as the installation's settings say
+- `crates/`: the engine's Rust crates. `crates/wf-agents` is the `wf-agents` command; `wf-agents flow page <dir>...`
+  serves the owner's flow page for the definitions in these directories, and `wf-agents run` runs the engine with the
+  owner's pages, on the flows in the directories `--flow` gives, or, given `--program-flow <name>` for each, on the flows
+  the program carries, built in from the source it was built from. `wf-agents --version` says the commit it was built
+  from, as the build was given it in `WF_BUILD_COMMIT`.
+  Its agents run with the agents' program the installation's settings name, of those the command registers (today
+  only `claude`, Claude Code's command line, in `crates/claude`, behind the interface of `crates/program`), and its
+  acts with git, as the installation's settings say
   (`<data>/install.toml`, of which `crates/carry/install.sample.toml` is a sample: what is of one machine, such as the
   repositories, the tokens and the runners); what is a project's own (its files, tests, workflows, heavy and lock
   commands, the command that checks it where its repository is the host, and how its pull requests are merged) is its
@@ -40,7 +42,12 @@ wf-agents runs coding agents through a defined flow.
   observations with `wf-agents observations`, the newest first, which leaves out those an item took in unless given
   `--all` and takes `--tag` and `--project`; they add one with `add-observation`, naming the project it is of and the
   project that reported it, and give each a title and tags, delete it or have an item take it in with
-  `change-observations --why <sentence> <observation>:<kind>[=<value>]...`, all or none. They read the plan
+  `change-observations --why <sentence> <observation>:<kind>[=<value>]...`, all or none. Each item has a talk between
+  the owner and the architect that no agent is given: `wf-agents talks` lists the items the owner follows that have
+  one, the items whose owner's words are unanswered first (`--project`, `--from`, `--limit`), `wf-agents talk <item>`
+  reads one and `wf-agents talk-say <item> --after <message> --text <words>` says something in it as having read up to
+  that message, which is new to the owner in an item they follow; the owner's words follow the item, and
+  `wf-agents wait` gives them until they are answered. They read the plan
   with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on and
   down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
   requests open on each project's host, each with the work that keeps it) and `list`, which leaves out what merged or

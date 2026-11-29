@@ -780,7 +780,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
 }
 
 /// Names each with how many rounds it holds of, on one line, the most first: a reason by its key in `[faults]` of
-/// `agents/return/sent_back.toml`, in the monospace as the Step shows it, or a cell.
+/// `agents/return/sent_back.toml` and the block or name it is about, in the monospace as the Step shows them, or a cell.
 function CountedList({ list }: { list: Counted[] }) {
   return (
     <>
@@ -838,7 +838,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
               </td>
               <td
                 className="view-cell-wide"
-                title={`${countedWords(b.reasons)}: each reason by its key in [faults] of agents/return/sent_back.toml, with how many of these rounds were told it; the work's Step gives what was recorded of each`}
+                title={`${countedWords(b.reasons)}: each reason by its key in [faults] of agents/return/sent_back.toml and the block or name it is about, with how many of these rounds were told it; the work's Step gives what was recorded of each`}
               >
                 <CountedList list={b.reasons} />
               </td>

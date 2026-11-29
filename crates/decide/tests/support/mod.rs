@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use decide::{
     Abandoned, Abandoning, Answered, BlockId, CallId, Called, Cause, Cell, CellId, Decision, Done, Finished, Flow,
-    Hurried, LetGo, Maker, Outsider, Outsiders, Pause, Pauser, PutIn, Questioned, Records, Returned, Round, RunId, Seq,
-    Started, Test, TestKind, TestName, Waited, Who, Write, Written, decide,
+    Hurried, LetGo, Maker, OutsideMerge, Outsider, Outsiders, Pause, Pauser, PutIn, Questioned, Records, Returned,
+    Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write, Written, decide,
 };
 
 /// The owner's word of this name: a named test of the choice of the same name, which people write, that holds unless
@@ -624,6 +624,12 @@ impl World {
     pub fn cancel(&mut self) {
         let at = self.tick();
         self.records.cancels.push(at);
+    }
+
+    /// A person ends the work's item as merged by this pull request, which was merged outside the engine.
+    pub fn merge_outside(&mut self, pull: u64) {
+        let at = self.tick();
+        self.records.outside_merges.push(OutsideMerge { at, pull, why: None });
     }
 
     /// The cell's latest run asks the owner the question of this name, which its cell waits for or not: a version of

@@ -172,7 +172,7 @@ describe('the Settings view', () => {
     );
     const slots = box(page, 'agents.slots').closest('tr')!;
     expect(slots.lastElementChild?.textContent).toBe('2');
-    const limit = box(page, 'sessions.compact_at').closest('tr')!;
+    const limit = box(page, 'agents.programs.claude.compact_at').closest('tr')!;
     expect(limit.lastElementChild?.textContent).toBe('500000 · left out of the file');
     const fileOnly = [...part(page, 'Changed in install.toml only').querySelectorAll('.file-table')];
     expect(fileOnly.map((t) => t.querySelector('h4')?.textContent)).toEqual([
@@ -180,17 +180,32 @@ describe('the Settings view', () => {
       '[agents.levels.1]',
       '[agents.levels.2]',
       '[agents.levels.3]',
+      '[agents.programs.claude]',
       '[items]',
     ]);
     const agents = fileOnly[0];
-    expect([...agents.querySelectorAll('dt')].map((d) => d.textContent)).toEqual([
-      'command',
-      'env',
-      'work_budget_usd',
-    ]);
+    expect([...agents.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['env', 'work_budget_usd']);
+    expect([...fileOnly[4].querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['command', 'warm_minutes']);
     expect(page.textContent).toContain('"upstream"');
     expect(save(page).disabled).toBe(true);
     expect(save(page).title).toBe('Nothing is changed yet');
+  });
+
+  it('picks the program the rounds run with among those the file gives a table of, and saves it as a name', async () => {
+    const page0 = fixtureSettings();
+    page0.programs = ['claude', 'other'];
+    const s = settingsSource(page0);
+    const page = draw(s.source);
+    await settle();
+    const program = box(page, 'agents.program');
+    expect(program.tagName).toBe('SELECT');
+    expect(program.value).toBe('claude');
+    expect([...program.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['claude', 'other']);
+    type(program, 'other');
+    expect(save(page).disabled).toBe(false);
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent).toEqual([{ base: 'fixture', set: [{ key: 'agents.program', value: 'other' }] }]);
   });
 
   it('saves only what changed, a count as a number, and says what was done', async () => {

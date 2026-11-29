@@ -60,6 +60,12 @@ function sources(engine: Engine = { slots: 2, taken: 1, paused: null, keepWarm: 
     loadCall: async () => {
       throw new Error('not read here');
     },
+    loadTalk: async () => {
+      throw new Error('not read here');
+    },
+    sayInTalk: async () => {
+      throw new Error('not said here');
+    },
     act: async () => null,
     loadEngine: async () => engine,
     changes: (onChanged, onOpened) => {
@@ -217,7 +223,7 @@ describe('the System view', () => {
     );
   });
 
-  it('counts the rounds sent back and what they cost, and unfolds them by item: how many, each reason by its key, the cells, the cost and the latest, the items most sent back first', async () => {
+  it('counts the rounds sent back and what they cost, and unfolds them by item: how many, each reason by its key and its block, the cells, the cost and the latest, the items most sent back first', async () => {
     const s = sources();
     const at = Date.UTC(2026, 10, 20, 12);
     const round = (work: number, item: number, cell: string, n: number, began: number, usd: number | null, keys: string[]) => ({
@@ -251,12 +257,13 @@ describe('the System view', () => {
     const rows = [...table.querySelectorAll('tbody tr')];
     // The item sent back most first; a reason told twice in one round counts that round once.
     expect(rows.map((r) => texts(r, 'td').slice(1, 6))).toEqual([
-      ['W52', '3', 'not_handed_in ×3, written_twice ×1', 'implement ×2, review ×1', '$3.00 +1 under way'],
-      ['W51', '1', 'dealt_with_nothing ×1', 'plan ×1', '$0.50'],
+      ['W52', '3', 'not_handed_in code ×3, written_twice code ×1', 'implement ×2, review ×1', '$3.00 +1 under way'],
+      ['W51', '1', 'dealt_with_nothing code ×1', 'plan ×1', '$0.50'],
     ]);
-    // Each reason is its key in the monospace, as the Step shows it, and the cells' names are too.
+    // Each reason is its key and the block it is about in the monospace, as the Step shows them, and the cells' names are
+    // too.
     const reasons = rows[0].querySelectorAll('td')[3];
-    expect([...reasons.querySelectorAll('.mono')].map((m) => m.textContent)).toEqual(['not_handed_in', 'written_twice']);
+    expect([...reasons.querySelectorAll('.mono')].map((m) => m.textContent)).toEqual(['not_handed_in code', 'written_twice code']);
     expect(reasons.getAttribute('title')).toContain('[faults] of agents/return/sent_back.toml');
     expect(rows[0].querySelectorAll('td')[5].getAttribute('title')).toContain('1 still under way');
     // When the latest round of each began, whole on the pointer's tip.

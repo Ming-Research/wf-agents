@@ -232,6 +232,74 @@ fn what_the_installation_once_held_of_a_project_is_read_from_its_declaration() {
     assert_eq!((pull.merge_method.as_str(), pull.delete_branch), ("rebase", true));
 }
 
+// A project declares the commands that bring its lock files up to date, each with the files it may change, in the order
+// they are run; a project with none declares none.
+#[test]
+fn a_declaration_names_its_lock_commands_each_with_its_files() {
+    let text = declaration_text();
+    assert!(declared(&text).unwrap().lock.is_empty());
+    let declaration = declared(&format!(
+        "{text}\n[[lock]]\ncommand = \"cargo metadata > /dev/null\"\nfiles = [\"Cargo.lock\"]\n\n[[lock]]\ncommand = \"cd client && npm install --package-lock-only\"\nfiles = [\"client/package-lock.json\", \"client/npm-shrinkwrap.json\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(declaration.lock.len(), 2);
+    assert_eq!(declaration.lock[0].command, "cargo metadata > /dev/null");
+    assert_eq!(declaration.lock[0].files, ["Cargo.lock"]);
+    assert_eq!(
+        declaration.lock[1].files,
+        ["client/package-lock.json", "client/npm-shrinkwrap.json"]
+    );
+}
+
+// A lock entry that names no command, no file, or a file outside the checkout, and a key it does not know, are refused,
+// each said with where the declaration was read and which entry.
+#[test]
+fn a_lock_entry_that_names_nothing_or_a_file_outside_the_checkout_is_refused_with_where_it_is() {
+    let text = declaration_text();
+    for (what, entry, said) in [
+        (
+            "blank command",
+            "command = \" \"\nfiles = [\"a.lock\"]",
+            "lock[1].command: names a command",
+        ),
+        (
+            "no file",
+            "command = \"true\"\nfiles = []",
+            "lock[1].files: names a file",
+        ),
+        (
+            "absolute path",
+            "command = \"true\"\nfiles = [\"/etc/passwd\"]",
+            "lock[1].files: \"/etc/passwd\" is no path inside the checkout",
+        ),
+        (
+            "parent",
+            "command = \"true\"\nfiles = [\"a/../../b\"]",
+            "lock[1].files: \"a/../../b\" is no path inside the checkout",
+        ),
+        (
+            "blank file",
+            "command = \"true\"\nfiles = [\" \"]",
+            "lock[1].files: \" \" is no path inside the checkout",
+        ),
+        (
+            "unknown key",
+            "command = \"true\"\nfiles = [\"a.lock\"]\nname = \"x\"",
+            "unknown field `name`",
+        ),
+    ] {
+        let refused = declared(&format!("{text}\n[[lock]]\n{entry}\n")).expect_err(what);
+        assert!(refused.starts_with("main:wf-agents.toml: "), "{what}: {refused}");
+        assert!(refused.contains(said), "{what}: {refused}");
+    }
+    // The second entry is the one named where the first is sound.
+    let second = declared(&format!(
+        "{text}\n[[lock]]\ncommand = \"true\"\nfiles = [\"a.lock\"]\n\n[[lock]]\ncommand = \"\"\nfiles = [\"b.lock\"]\n"
+    ))
+    .expect_err("the second is blank");
+    assert!(second.contains("lock[2].command: names a command"), "{second}");
+}
+
 // A merge method the host does not take, a check that names no command, a key the declaration does not know and a
 // declaration that lacks its heavy commands are refused, each said with where the declaration was read.
 #[test]
@@ -321,15 +389,15 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
         ("allowed.toml", "may = ", "colour = \"red\"\nmay = ", "colour"),
         (
             "refused.toml",
-            "\"{agents.command}\"",
+            "\"{agents.commands}\"",
             "\"{agents.cmd}\"",
-            "the only slot is {agents.command}",
+            "the only slot is {agents.commands}",
         ),
         (
             "refused.toml",
-            "\"{agents.command}\"",
-            "\"{agents.command} {x}\"",
-            "the only slot is {agents.command}",
+            "\"{agents.commands}\"",
+            "\"{agents.commands} {x}\"",
+            "the only slot is {agents.commands}",
         ),
         (
             "refused.toml",
@@ -1002,6 +1070,7 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
                 "lines_too_long",
                 "not_a_result",
                 "no_reason",
+                "unregistered",
             ],
         ),
         ("cost.toml", &["check"], &["request"]),
@@ -1020,6 +1089,19 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
         }
     }
     fs::remove_dir_all(&dir).unwrap();
+}
+
+// A start where the words of the check lack the one for files the engine set aside is refused naming the file and the
+// key: the check would have no words for what it did to the worktree.
+#[test]
+fn the_words_of_the_check_lacking_the_one_for_files_set_aside_are_refused_naming_their_file_and_key() {
+    let dir = copy("set-aside");
+    assert!(agents::read(&dir).is_ok(), "the copy reads before it is changed");
+    let (path, _) = with_key(&dir, "acts/check.toml", &[], "set_aside", None);
+    let refused = agents::read(&dir).expect_err("the words lack set_aside");
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(refused.contains(&path.display().to_string()), "{refused}");
+    assert!(refused.contains("set_aside"), "{refused}");
 }
 
 /// The places of `text` that write a number's letter, `W` or `#`, by hand before a place the engine fills with a

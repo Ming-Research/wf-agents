@@ -457,6 +457,17 @@ async fn signal(group: u32, name: &str) {
 /// (`cli::KEPT`, every `LC_*`, and the variables named, which are the settings' `agents.env`): what it prints goes to
 /// an agent and into the records, and the engine's credentials must reach neither.
 pub(crate) fn shell(command: &str, dir: &std::path::Path, named: &[String]) -> Command {
+    shell_given(command, dir, named, &[])
+}
+
+/// A shell command as [`shell`] runs it, given besides those variables the ones in `given`, by name and value: what a
+/// project's declaration names for its toolchain and what every agent's program has beside the flows.
+pub(crate) fn shell_given(
+    command: &str,
+    dir: &std::path::Path,
+    named: &[String],
+    given: &[(String, String)],
+) -> Command {
     let kept =
         |name: &str| crate::cli::KEPT.contains(&name) || name.starts_with("LC_") || named.iter().any(|n| n == name);
     let mut shell = crate::programs::command("sh");
@@ -471,7 +482,8 @@ pub(crate) fn shell(command: &str, dir: &std::path::Path, named: &[String]) -> C
             (crate::programs::engine().iter())
                 .filter(|(name, _)| kept(name))
                 .cloned(),
-        );
+        )
+        .envs(given.iter().cloned());
     shell
 }
 
@@ -494,11 +506,37 @@ impl From<Unrun> for String {
 
 /// Runs the program to its end and gives what it printed; or, where it does not end within the limit, kills it and
 /// says so: a program the engine waits for, a network call above all, must not hold the engine for ever.
-pub(crate) async fn output(mut command: Command, limit: Duration) -> Result<std::process::Output, Unrun> {
+pub(crate) async fn output(command: Command, limit: Duration) -> Result<std::process::Output, Unrun> {
+    output_given(command, &[], limit).await
+}
+
+/// Runs the program to its end, given this on its standard input, and gives what it printed, as [`output`] does: with
+/// nothing to give, its standard input is closed.
+pub(crate) async fn output_given(
+    mut command: Command,
+    stdin: &[u8],
+    limit: Duration,
+) -> Result<std::process::Output, Unrun> {
     let program = crate::programs::named(command.as_std().get_program());
     command.kill_on_drop(true);
-    match tokio::time::timeout(limit, command.output()).await {
-        Ok(output) => output.map_err(|e| Unrun::Cannot(format!("{program} cannot be run: {e}"))),
+    let cannot = |e: std::io::Error| Unrun::Cannot(format!("{program} cannot be run: {e}"));
+    let ran = async {
+        if stdin.is_empty() {
+            return command.output().await.map_err(cannot);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(cannot)?;
+        if let Some(mut given) = child.stdin.take() {
+            // A program that ends before it reads all of it closes the pipe, which is its own to do.
+            let _ = given.write_all(stdin).await;
+        }
+        child.wait_with_output().await.map_err(cannot)
+    };
+    match tokio::time::timeout(limit, ran).await {
+        Ok(output) => output,
         Err(_) => Err(Unrun::Timeout(format!(
             "{program} did not end within {} seconds, and was stopped",
             limit.as_secs()

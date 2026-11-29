@@ -3,7 +3,7 @@
 // rounds sent back, by item.
 
 import type { Period } from '../route';
-import type { Spent, Summary } from '../works-api';
+import type { Spent, Summary, Unmet } from '../works-api';
 import { waitsOnOwner } from '../works/waiting';
 import { STATE, stateOf, waitingFor } from '../works/words';
 import type { Merged, SentBack } from './api';
@@ -117,16 +117,17 @@ export function spentPerMerge(spent: Spent, merged: Merged[]): number | null {
   return merged.length === 0 ? null : spent.usdMicros / merged.length;
 }
 
-/// A name with how many of an item's rounds sent back it holds of: a reason by its key, or a cell.
+/// A name with how many of an item's rounds sent back it holds of: a reason by its key and the block or name it is
+/// about, or a cell.
 export interface Counted {
   name: string;
   rounds: number;
 }
 
 /// What one item's rounds sent back in the span come to: how many there were; each reason they were told, by its key in
-/// `[faults]` of `agents/return/sent_back.toml`, with how many of them were told it; each cell they ran, with how many
-/// ran it; what they took, the rounds still under way counted in `underWay` and not yet in `spent`; when the latest
-/// began; and the work of the latest, which the item's row opens.
+/// `[faults]` of `agents/return/sent_back.toml` and what it is about, with how many of them were told it; each cell they
+/// ran, with how many ran it; what they took, the rounds still under way counted in `underWay` and not yet in `spent`;
+/// when the latest began; and the work of the latest, which the item's row opens.
 export interface ItemSentBack {
   item: number;
   work: number;
@@ -145,8 +146,14 @@ function countedOf(counts: Map<string, number>): Counted[] {
     .sort((a, b) => b.rounds - a.rounds || a.name.localeCompare(b.name));
 }
 
+/// A reason as it is counted: its key, and the block or the name it is about where it has one, as `not_handed_in code`.
+function reasonOf(u: Unmet): string {
+  const about = u.values.find((v) => v.name === 'block') ?? u.values.find((v) => v.name === 'name');
+  return about === undefined ? u.key : `${u.key} ${about.value}`;
+}
+
 /// The rounds sent back, by item: the items most sent back first, and of as many the one sent back latest first. A
-/// reason a round was told more than once, as of two blocks, counts that round once.
+/// reason a round was told more than once, of one block, counts that round once.
 export function sentBackByItem(list: SentBack[]): ItemSentBack[] {
   const by = new Map<number, SentBack[]>();
   for (const round of list) by.set(round.item, [...(by.get(round.item) ?? []), round]);
@@ -155,7 +162,7 @@ export function sentBackByItem(list: SentBack[]): ItemSentBack[] {
     const reasons = new Map<string, number>();
     const cells = new Map<string, number>();
     for (const round of rounds) {
-      for (const key of new Set(round.unmet.map((u) => u.key))) reasons.set(key, (reasons.get(key) ?? 0) + 1);
+      for (const key of new Set(round.unmet.map(reasonOf))) reasons.set(key, (reasons.get(key) ?? 0) + 1);
       cells.set(round.cell, (cells.get(round.cell) ?? 0) + 1);
     }
     return {

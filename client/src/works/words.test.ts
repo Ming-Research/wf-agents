@@ -9,7 +9,6 @@ import {
   clock,
   dollars,
   duration,
-  freshWords,
   givenAgain,
   isOpen,
   isWayRound,
@@ -78,8 +77,8 @@ describe('what a work does now, in words', () => {
   it('names every state by the one catalogue: the word first, then the cell, then why', () => {
     const since = Date.UTC(2026, 10, 9, 14, 2);
     expect(nowWords(doing({ kind: 'fault', words: 'Two entries at place 3' }))).toBe('Halted · Two entries at place 3');
-    expect(nowWords(doing({ kind: 'merged' }))).toBe('Merged');
-    expect(nowWords(doing({ kind: 'cancelled' }))).toBe('Cancelled');
+    expect(nowWords(doing({ kind: 'merged', time: 5000 }))).toBe('Merged');
+    expect(nowWords(doing({ kind: 'cancelled', time: 5000 }))).toBe('Cancelled');
     // A state the engine could not work out is said as broken, with the engine's words, not as a halt.
     expect(nowWords(doing({ kind: 'broken', words: 'the driver names no turn' }))).toBe(
       'Broken · the driver names no turn',
@@ -565,6 +564,13 @@ describe('why a line began a new session, in words', () => {
     );
     expect(sessionWords({ kind: 'changed', context: null })).toBe(changed);
   });
+
+  // The words of a session begun for another agents' program name the program the session left.
+  it('names the program the session it left was begun with', () => {
+    expect(sessionWords({ kind: 'program', was: 'claude' })).toBe(
+      "a new one, its rounds running with another agents' program than claude",
+    );
+  });
 });
 
 describe('reasons said one after another', () => {
@@ -588,14 +594,5 @@ describe('what the owner has not read of an item, in words', () => {
   it('counts the replies not read in one way, in the singular for one', () => {
     expect(unreadCount(1)).toBe('1 reply you have not read');
     expect(unreadCount(3)).toBe('3 replies you have not read');
-  });
-
-  it('says the item is new, or how many passages of it changed, and how many replies are not read, and nothing where nothing is', () => {
-    expect(freshWords('new', 0, 0)).toBe('New to you');
-    expect(freshWords('changed', 0, 0)).toBe('Changed since you last read it');
-    expect(freshWords('changed', 1, 0)).toBe('1 passage changed since you last read it');
-    expect(freshWords('changed', 2, 1)).toBe('2 passages changed since you last read it · 1 reply you have not read');
-    expect(freshWords('none', 0, 2)).toBe('2 replies you have not read');
-    expect(freshWords('none', 0, 0)).toBe('');
   });
 });

@@ -398,14 +398,17 @@ pub struct Summary {
     /// When its first round began; none before it has one.
     #[serde(default)]
     pub from: Option<u64>,
-    /// Where its time went, from its first round's begin to the end of the last round or tool's call (one under way
-    /// counted to now), cut into [`BAR_CELLS`] equal cells, one character each in order: `m` where an agent's rounds
-    /// ran most of the cell, `t` where an engine cell's rounds or the tools' calls did; where less than half of it was
-    /// run by either, what the work waited for at the cell's middle, on the records as they stood then: `o` where it
-    /// waited on the owner, as the one definition of that says ([`driver::owner`]), `p` where a pause held it, its own
-    /// or the owner's pause of everything, `w` where it waited for the items its item depends on, `q` where it waited
-    /// for its project's turn to check and merge, `s` where it waited for a slot, and `.` anything else, a stalled work
-    /// among it; empty for a work with no round or a span with no length.
+    /// Where its time went, from the owner's first letting it on, or its first round's begin where that was first, to
+    /// the end of the last round or tool's call (one under way counted to now), cut into [`BAR_CELLS`] equal cells, one
+    /// character each in order: `m` where an agent's rounds ran most of the cell, `t` where an engine cell's rounds or
+    /// the tools' calls did; where less than half of it was run by either, what the work waited for at the cell's
+    /// middle, on the records as they stood then: `o` where it waited on the owner, as the one definition of that says
+    /// ([`driver::owner`]), `p` where a pause held it, its own or the owner's pause of everything, `w` where it waited
+    /// for the items its item depends on, `q` where it waited for its project's turn to check and merge, `s` where it
+    /// waited for a slot, where a cause outside every work held its round: `l` the account's usage limit, `n` no
+    /// network, `u` the agents' service not serving, and where the engine held a call or an act's round for the host:
+    /// `g` GitHub's limit on its requests, `f` a fault of GitHub's, `r` no machine to run the project's CI; and `.`
+    /// anything else, a stalled work among it; empty for a work with no round or a span with no length.
     #[serde(default)]
     pub bar: String,
     /// How many of its rounds were given back what the round before handed in, sent back as it did not do.
@@ -420,14 +423,19 @@ pub struct Summary {
     /// ([`QuestionPage::ahead`]). A question that holds it counts in `waits` alone.
     #[serde(default)]
     pub ahead: usize,
-    /// Whether the item is new to the owner, or has changed since they read it, as the one definition of what the owner
-    /// has not read says ([`driver::unread`]): the card's left line and the item window's new and changed marks read it.
+    /// Whether the owner follows the item. Only a followed item has news: the card's count, the bar's and the places `m`
+    /// goes to read them.
     #[serde(default)]
-    pub fresh: Fresh,
-    /// How many of the cells' replies the owner has not read, as the same definition says: the card's count, the bar's
-    /// and the places `m` goes to read it.
+    pub followed: bool,
+    /// What is new to the owner in the item, by area, as the one definition of it says ([`driver::unread`]): each section
+    /// of its card with a new version, each new reply of a cell and each new message of the architect in the item's
+    /// talk. Empty for an item that is not followed.
     #[serde(default)]
-    pub replies_unread: u32,
+    pub news: Vec<Region>,
+    /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
+    /// it, and what is written after they looked stays new.
+    #[serde(default)]
+    pub seen: u64,
     /// The level its rounds run at, by the rule that gives a round its level ([`Levels::of_round`]): its item's, or
     /// the default where its item has none; none where that rule refuses it, the item's level being none an item may
     /// be at.
@@ -448,8 +456,10 @@ pub struct Summary {
     #[serde(default)]
     pub held: Option<Held>,
     /// The pull request the host of its repository checks it through: the latest the host found, as the work keeps
-    /// it; of a work that merged before works kept theirs, the one the title of the commit its merge made names. None
-    /// where it has none, as on a host with no pull requests.
+    /// it; of a work that merged before works kept theirs, the one the title of the commit its merge made names; of a
+    /// work whose item was ended as merged outside the engine, the one that merged it, by the number kept of it, which
+    /// the work's own pull request, closed by the engine, is not. None where it has none, as on a host with no pull
+    /// requests.
     #[serde(default)]
     pub pull: Option<Pull>,
     /// What it changed: the files touched and the lines added and removed between where its branch left main and its
@@ -520,25 +530,29 @@ pub struct DiffPage {
     pub cut: Option<u64>,
 }
 
-/// Whether an item is new to the owner, or has changed since they read it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Fresh {
-    /// Nothing a cell wrote for its card is unread.
-    #[default]
-    None,
-    /// A cell wrote what the card shows, and the owner has read none of it.
-    New,
-    /// The owner has read some of what the card shows, and a cell wrote a later version they have not.
-    Changed,
+/// One area of what is new to the owner in an item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Region {
+    /// A section of the item's card, by its block, that has a new version.
+    Section { block: String },
+    /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
+    Reply { block: String, at: u64 },
+    /// A message the architect said in the item's talk, by its number in the talk.
+    Talk { n: u64 },
 }
 
-impl Fresh {
-    pub(crate) fn of(fresh: driver::unread::Fresh) -> Fresh {
-        match fresh {
-            driver::unread::Fresh::None => Fresh::None,
-            driver::unread::Fresh::New => Fresh::New,
-            driver::unread::Fresh::Changed => Fresh::Changed,
+impl Region {
+    pub(crate) fn of(region: &driver::unread::Region) -> Region {
+        match region {
+            driver::unread::Region::Section { block } => Region::Section {
+                block: block.to_string(),
+            },
+            driver::unread::Region::Reply { block, version } => Region::Reply {
+                block: block.to_string(),
+                at: version.0,
+            },
+            driver::unread::Region::Talk { n } => Region::Talk { n: *n },
         }
     }
 }
@@ -613,10 +627,14 @@ pub enum Now {
     /// The engine could not work out what the work does now, and says why in the words of what it could not read; the
     /// engine goes on with the work, and the rest of the summary is as worked out.
     Broken { words: String },
-    /// It has ended: its last cell, the merge, has a record.
-    Merged,
-    /// It has ended: its item was cancelled.
-    Cancelled,
+    /// It has ended: its last cell, the merge, has a record; or its item was ended as merged by a pull request outside
+    /// the engine, which is said by a step of the history ([`Step::MergedOutside`]). At this time, the merge's finish or
+    /// the end outside ([`decide::ended_at`]); none where its records hold no such entry, as of a work that ended before
+    /// the engine kept its versions and kept no run.
+    Merged { time: Option<u64> },
+    /// It has ended: its item was cancelled, at this time, the cancel's that stands; none where its records hold no
+    /// cancel.
+    Cancelled { time: Option<u64> },
     /// A round of this run of this cell is under way, since this time; where it is an engine cell's act that runs as
     /// a CI run, the run's link, as the act says as it goes, and the runner its run, or the jobs of it, wait for where
     /// they wait for one.
@@ -1257,7 +1275,9 @@ pub struct Version {
     /// Whether it is a cell's reply to the owner, as the one definition of a reply says ([`driver::unread::replies`]).
     #[serde(default)]
     pub reply: bool,
-    /// Whether the owner has read it.
+    /// Whether it is no news to the owner: it holds nothing, the item is not followed, it stands at or before what the
+    /// owner cleared, or it was written from outside the work (the engine's own records of what came from elsewhere, and
+    /// the owner's words to a cell, which the engine writes so).
     #[serde(default)]
     pub read: bool,
 }
@@ -1306,6 +1326,9 @@ pub enum Step {
     Resumed { at: u64, time: u64 },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { at: u64, time: u64, why: Option<String> },
+    /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
+    /// gave one. The pull request is shown once, as the work's own (`Summary::pull`).
+    MergedOutside { at: u64, time: u64, why: Option<String> },
     /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
     Reopened { at: u64, time: u64, why: String },
     /// A new session of the line began, or begins with the line's next round, for this reason.
@@ -1324,6 +1347,8 @@ pub enum SessionWhy {
     /// The context of the line's session, as its last round ended, was past the limit the engine held it to, in
     /// tokens: of the records kept before no session is begun for its size.
     Limit { context: u64, limit: u64 },
+    /// The line's rounds run with another agents' program than this one, which the session was begun with.
+    Program { was: String },
     /// The line's rounds run on another model than this one, which the session was begun on.
     Model { was: String },
     /// What a new session of the line would begin with, its system prompt or its form of return, is not what its
@@ -1352,6 +1377,7 @@ impl SessionWhy {
                 context: *context,
                 limit: *limit,
             },
+            Why::Program { was } => SessionWhy::Program { was: was.clone() },
             Why::Model { was } => SessionWhy::Model { was: was.clone() },
             Why::Changed { context } => SessionWhy::Changed { context: *context },
             Why::Account { .. } => SessionWhy::Account,
@@ -1817,6 +1843,9 @@ pub enum ChangeAsked {
     Continues { item: u64, continues: Option<Continues> },
     /// The item is cancelled: nothing of its work goes on.
     Cancel { item: u64 },
+    /// The item is ended as merged by this pull request, which was merged outside the engine: nothing of its work goes
+    /// on, and the item is never reopened.
+    MergedOutside { item: u64, pull: u64 },
     /// The item, cancelled, is reopened: its work is paused, and goes on from its records once it is let on.
     Reopen { item: u64 },
 }
@@ -1842,6 +1871,7 @@ impl ChangeAsked {
             | ChangeAsked::Untag { item, .. }
             | ChangeAsked::Continues { item, .. }
             | ChangeAsked::Cancel { item }
+            | ChangeAsked::MergedOutside { item, .. }
             | ChangeAsked::Reopen { item } => *item,
         }
     }
@@ -1870,6 +1900,7 @@ impl ChangeAsked {
             ChangeAsked::Untag { tag, .. } => Asked::Item(C::Untagged(tag)),
             ChangeAsked::Continues { continues, .. } => Asked::Item(C::Continues(continues.map(Continues::kept))),
             ChangeAsked::Cancel { .. } => Asked::Cancel,
+            ChangeAsked::MergedOutside { pull, .. } => Asked::MergedOutside(pull),
             ChangeAsked::Reopen { .. } => Asked::Reopen,
         };
         Ok((item, asked))
@@ -2092,17 +2123,20 @@ pub enum Act {
     /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's
     /// page shows (`speaking`), and which the act answers with ([`Said`]).
     Say { to: SpokenTo, words: String },
-    /// Says the owner read these versions of the work's blocks, each by its block and its number among the block's
-    /// versions, as the work's page names them. A version the work has not is refused and none is kept.
-    Read { versions: Vec<ReadVersion> },
-}
-
-/// A version of a block of the work, by the block and its number among the block's versions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReadVersion {
-    pub block: String,
-    pub version: u64,
+    /// Follows the work's item, saying why where a reason is given: what is written to it from now on is new to the
+    /// owner. An item followed already is left as it is.
+    Follow {
+        #[serde(default)]
+        why: Option<String>,
+    },
+    /// Stops following the work's item, saying why where a reason is given.
+    Unfollow {
+        #[serde(default)]
+        why: Option<String>,
+    },
+    /// Clears what is new in the work's item: all that was written up to this place, which the summary's `seen` says,
+    /// is read. A place the work has not reached is refused.
+    Clear { upto: u64 },
 }
 
 /// A fork of a round's session asked by whoever plans the work (design document `testing`, 27): the round, the run's
@@ -2217,6 +2251,10 @@ pub struct NewItem {
     /// The items its work's pause waits for to merge or be cancelled, where whoever adds it says.
     #[serde(default)]
     pub waits_for: Vec<u64>,
+    /// Whether the owner follows it from the start: the command line sets it, so that what the architect adds is in the
+    /// items the owner follows; the owner's page does not (decision the-items-the-architect-adds-are-followed).
+    #[serde(default)]
+    pub follow: bool,
 }
 
 /// The engine as a whole: its slots, the pause of everything, and the stop it was asked for.
@@ -2487,16 +2525,13 @@ impl Summary {
                 .collect(),
         };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
-        let pull = (work.pulls.last()).map(|pulled| Pull {
-            number: pulled.number,
-            url: pulled.url.clone(),
-        });
+        let pull = own_pull(work);
         let waits: Vec<Wait> = (driver.waits_on_owner_at(number, view, held, &every.at_once).into_iter())
             .map(Wait::of)
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let beside = spent_beside_rounds(work, &|_| true)?;
-        let unread = driver::unread::of_work(&kept);
+        let news = driver::unread::of_work(&kept);
         Ok(Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,
@@ -2506,8 +2541,9 @@ impl Summary {
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             waits,
             ahead,
-            fresh: Fresh::of(unread.fresh),
-            replies_unread: unread.replies_unread,
+            followed: news.followed,
+            news: news.regions.iter().map(Region::of).collect(),
+            seen: news.seen.0,
             now,
             cells,
             spent: (runs.iter().fold(Spent::default(), |sum, run| sum.with(run.spent)))
@@ -2558,16 +2594,14 @@ impl Summary {
             sent_back: 0,
             waits,
             ahead: 0,
-            fresh: Fresh::None,
-            replies_unread: 0,
+            followed: false,
+            news: Vec::new(),
+            seen: 0,
             level,
             cell_level,
             raise,
             held: capped,
-            pull: (work.pulls.last()).map(|pulled| Pull {
-                number: pulled.number,
-                url: pulled.url.clone(),
-            }),
+            pull: own_pull(work),
             changed: None,
         }
     }
@@ -2589,6 +2623,19 @@ impl Summary {
     }
 }
 
+/// The pull request the work made itself, the latest: none for a work whose item was ended as merged outside the
+/// engine, whose own pull request the engine closed, and whose pull request is the one that merged it, read from the
+/// host ([`Summary::saw`]).
+fn own_pull(work: &Work) -> Option<Pull> {
+    if work.records.merged_outside().is_some() {
+        return None;
+    }
+    (work.pulls.last()).map(|pulled| Pull {
+        number: pulled.number,
+        url: pulled.url.clone(),
+    })
+}
+
 /// The work of this summary as the carrier of its project's repository is asked of it for what the summary shows
 /// beside the records ([`Summary::saw`]): with what its merge wrote, where it merged and keeps no pull request. None
 /// where the driver has no such work.
@@ -2596,7 +2643,8 @@ pub fn asked(driver: &Driver, summary: &Summary) -> Option<service::OfWork> {
     let number = WorkNumber(summary.number);
     let kept = driver.work(number)?;
     let merged = match (&summary.pull, &summary.now) {
-        (None, Now::Merged) => merge_wrote(&kept),
+        // What the run that merged the work wrote tells the pull request only of a work the engine merged.
+        (None, Now::Merged { .. }) if kept.work.records.merged_outside().is_none() => merge_wrote(&kept),
         _ => None,
     };
     Some(service::OfWork::of(&kept, merged))
@@ -2640,27 +2688,24 @@ fn levels_of(
 
 /// What holds every work at once, as the bar reads it at a moment: each stretch the pause of everything held, from the
 /// store's record of every pause set and lifted; each stretch a stop of the engine stood, from its record of each stop
-/// and each start after one; each wait in which the agents' command line could not run, from the rounds that failed so
-/// and the next round of an agent that began, and the one that stands now, from when it began; each stretch a cause
-/// every work shares held the rounds of agents, read the same way; and each stretch each work of a project held the
-/// turn to check and merge, by the project and the work, as the work kept it or as it is worked out.
+/// and each start after one; each stretch a cause every work shares held the rounds of a service, from the rounds that
+/// failed so and the next round of the service that began, the one that stands now included; and each stretch each
+/// work of a project held the turn to check and merge, by the project and the work, as the work kept it or as it is
+/// worked out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HeldAll {
     pub(crate) everything: Vec<driver::Span>,
     pub(crate) stops: Vec<driver::StopSpan>,
-    pub(crate) cannot_run: Vec<driver::CannotRun>,
-    pub(crate) down: Vec<driver::Down>,
+    pub(crate) outside: Vec<driver::OutsideSpan>,
     pub(crate) turns: Vec<(Option<String>, store::WorkNumber, Vec<work::TurnSpan>)>,
 }
 
 impl HeldAll {
-    pub(crate) fn of(driver: &Driver, at_once: &driver::AtOnce) -> HeldAll {
-        let (cannot_run, down) = driver.shared_waits(at_once);
+    pub(crate) fn of(driver: &Driver) -> HeldAll {
         HeldAll {
             everything: driver.everything_spans().to_vec(),
             stops: driver.stop_spans(),
-            cannot_run,
-            down,
+            outside: driver.outside_spans(),
             turns: driver.turn_spans(),
         }
     }
@@ -2698,8 +2743,7 @@ impl<'a> TimeOf<'a> {
                 kept,
                 &all.everything,
                 &all.stops,
-                &all.cannot_run,
-                &all.down,
+                &all.outside,
                 all.turns_of_others(&kept),
                 now,
             )));
@@ -2716,6 +2760,16 @@ impl<'a> TimeOf<'a> {
             TimeOf::Kept(stretches) => stretches.iter().filter(ran).collect(),
             TimeOf::Decided(waits) => waits.ran.iter().collect(),
             TimeOf::Ran(stretches) => stretches.iter().collect(),
+        }
+    }
+
+    /// When the work's time begins: where the owner first let it on, where that was before its first round, else its
+    /// first round's begin. None where no round of it began.
+    fn from(&self) -> Option<u64> {
+        match self {
+            TimeOf::Kept(stretches) => stretches.iter().map(|s| s.from.0).min(),
+            TimeOf::Decided(waits) => waits.from.map(|from| from.0),
+            TimeOf::Ran(stretches) => stretches.iter().map(|s| s.from.0).min(),
         }
     }
 
@@ -2742,24 +2796,32 @@ fn mark(went: Went) -> char {
         Went::Paused | Went::Stopping => 'p',
         Went::Items => 'w',
         Went::Turn => 'q',
-        // A wait for a slot has a character of its own, which the page draws as it draws what nothing says, saying on
-        // pointing at it what it is.
+        // A wait for a slot has a character of its own, which the page draws as it draws the turn, saying on pointing at
+        // it what it is.
         Went::Slot => 's',
+        // A wait on the outside has a character for each cause, which the page draws as it draws the turn and says on
+        // pointing at it which cause it is.
+        Went::UsageLimit => 'l',
+        Went::Offline => 'n',
+        Went::Unavailable => 'u',
+        Went::HostLimit => 'g',
+        Went::HostFault => 'f',
+        Went::NoRunner => 'r',
         Went::Other => '.',
     }
 }
 
-/// The work's time bar ([`Summary::bar`]): its span from its first round's begin to the end of its last round or
-/// tool's call cut into [`BAR_CELLS`] equal cells, each the character of what ran most of it: a model, or the tools. A
-/// cell less than half of which ran is the character of what the work waited for at its middle, `.` where nothing
-/// says, and `?` where what it waited for is not known ([`TimeOf`]). What is under way is counted to `now`, by the
-/// loop's clock.
+/// The work's time bar ([`Summary::bar`]): its span from the owner's first letting it on, or its first round's begin
+/// where that was first, to the end of its last round or tool's call, cut into [`BAR_CELLS`] equal cells, each the
+/// character of what ran most of it: a model, or the tools. A cell less than half of which ran is the character of what
+/// the work waited for at its middle, `.` where nothing says, and `?` where what it waited for is not known
+/// ([`TimeOf`]). What is under way is counted to `now`, by the loop's clock.
 fn bar(kept: Kept<'_>, all: &HeldAll, now: Time) -> String {
     let mut went = TimeOf::of(kept, all, now);
     let stretches: Vec<(u64, u64, bool)> = (went.ran().into_iter())
         .map(|s| (s.from.0, s.until.0, s.went == Went::Model))
         .collect();
-    let from = stretches.iter().map(|s| s.0).min();
+    let from = went.from();
     let until = stretches.iter().map(|s| s.1).max();
     let (Some(from), Some(until)) = (from, until) else {
         return String::new();
@@ -2836,7 +2898,7 @@ impl Now {
             Now::Paused { at, .. } | Now::Everything { at, .. } | Now::Waits { at, .. } | Now::Stalled { at, .. } => {
                 Some(at.as_str())
             }
-            Now::Fault { .. } | Now::Broken { .. } | Now::Merged | Now::Cancelled => None,
+            Now::Fault { .. } | Now::Broken { .. } | Now::Merged { .. } | Now::Cancelled { .. } => None,
         }
     }
 
@@ -2925,8 +2987,16 @@ impl Now {
             Decision::Fault(fault) => Now::Fault {
                 words: service::record_fault_words(fault),
             },
-            Decision::Ended(End::Merged) => Now::Merged,
-            Decision::Ended(End::Cancelled) => Now::Cancelled,
+            Decision::Ended(end) => {
+                let time = match decide::ended_at(*end, &work.records) {
+                    Some(place) => Some(time(work, place)?),
+                    None => None,
+                };
+                match end {
+                    End::Merged | End::MergedOutside => Now::Merged { time },
+                    End::Cancelled => Now::Cancelled { time },
+                }
+            }
             Decision::Busy { cell, run } => {
                 let began: Vec<Seq> = (work.records.rounds.iter())
                     .filter(|r| r.run == *run)
@@ -3300,23 +3370,24 @@ impl WorkPage {
         let work = kept.work;
         let records = &work.records;
         let replies = driver::unread::replies_of(&kept);
-        let read = driver::unread::read(records);
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
             let versions = (versions.iter())
                 .map(|version| {
+                    let by = writer_of(kept, block, version)?;
                     Ok(Version {
                         at: version.at.0,
                         number: numbered(records, block, version.at)?,
                         time: time(work, version.at)?,
-                        by: writer_of(kept, block, version)?,
+                        read: version.empty
+                            || !driver::unread::is_new(work, version.at, version.by == decide::Writer::Outside),
+                        by,
                         meaning: (version.meaning).map(|m| numbered(records, block, m)).transpose()?,
                         value: version.value.clone(),
                         said_to: said_to(work, block, version.at),
                         chars: chars(work, block, version.at)?,
                         empty: version.empty,
                         reply: replies.contains(&(block.clone(), version.at)),
-                        read: read.contains(&(block.clone(), version.at)),
                     })
                 })
                 .collect::<Result<_, Broken>>()?;
@@ -3397,6 +3468,13 @@ impl WorkPage {
                 why: work.why_cancelled.get(at).cloned(),
             });
         }
+        for merge in &work.records.outside_merges {
+            steps.push(Step::MergedOutside {
+                at: merge.at.0,
+                time: time(work, merge.at)?,
+                why: merge.why.clone(),
+            });
+        }
         for at in &work.records.reopens {
             steps.push(Step::Reopened {
                 at: at.0,
@@ -3447,6 +3525,7 @@ impl Step {
             | Step::Paused { at, .. }
             | Step::Resumed { at, .. }
             | Step::Cancelled { at, .. }
+            | Step::MergedOutside { at, .. }
             | Step::Reopened { at, .. }
             | Step::Session { at, .. } => *at,
         }
@@ -3611,9 +3690,9 @@ impl Act {
                 option,
             },
             Act::Say { to, words } => service::Act::Say { to: to.taken(), words },
-            Act::Read { versions } => service::Act::Read {
-                versions: (versions.into_iter()).map(|v| (BlockId(v.block), v.version)).collect(),
-            },
+            Act::Follow { why } => service::Act::Follow { why },
+            Act::Unfollow { why } => service::Act::Unfollow { why },
+            Act::Clear { upto } => service::Act::Clear { upto },
         }
     }
 }
@@ -3648,6 +3727,7 @@ impl NewItem {
                 .collect(),
             why: self.why,
             waits_for: self.waits_for.into_iter().map(ItemNumber).collect(),
+            follow: self.follow,
         })
     }
 }
@@ -4159,7 +4239,7 @@ impl EveryWork {
     pub(crate) fn with(driver: &Driver, at_once: driver::AtOnce) -> EveryWork {
         EveryWork {
             outages: Outages::of(&at_once),
-            held: HeldAll::of(driver, &at_once),
+            held: HeldAll::of(driver),
             at_once,
         }
     }
@@ -4466,7 +4546,7 @@ pub(crate) mod tests {
             "an engine cell's act runs on no level"
         );
         assert_eq!(
-            of(Some("1"), &Now::Merged),
+            of(Some("1"), &Now::Merged { time: Some(9) }),
             (given("1"), None, None, None),
             "a work that ended stands at no cell"
         );
@@ -4889,6 +4969,7 @@ pub(crate) mod tests {
             round: 1,
             attempt: 1,
             on: RanOn {
+                program: "claude".to_string(),
                 level: "2".to_string(),
                 model: "a-model".to_string(),
                 effort: None,
@@ -4902,8 +4983,7 @@ pub(crate) mod tests {
         let all = HeldAll {
             everything: Vec::new(),
             stops: Vec::new(),
-            cannot_run: Vec::new(),
-            down: Vec::new(),
+            outside: Vec::new(),
             turns: Vec::new(),
         };
         let third = (BAR_CELLS / 3) as usize;
@@ -5220,8 +5300,7 @@ pub(crate) mod tests {
         let all = HeldAll {
             everything,
             stops: Vec::new(),
-            cannot_run: Vec::new(),
-            down: Vec::new(),
+            outside: Vec::new(),
             turns: Vec::new(),
         };
         let stored = Stored::new(&flow.name);
@@ -5231,7 +5310,6 @@ pub(crate) mod tests {
             &stored.kept(&flow, &on, &work),
             &all.everything,
             &all.stops,
-            &[],
             &[],
             Vec::new(),
             now,
@@ -5247,6 +5325,122 @@ pub(crate) mod tests {
         for went in ['m', 'o', 'p', 's'] {
             assert!(live.contains(went), "{live}");
         }
+    }
+
+    // The bar begins where the owner first let the work on, and draws each wait on the outside by its cause, live and as
+    // kept alike (principle state-from-records and decision the-bar-begins-when-the-work-is-first-let-on): the
+    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000 while the agents' wait
+    // held its round back, and its round began at 9000 and ended at 12_000. A usage limit held the agents' rounds from
+    // 4000 to 6000 and no network from 7000 to 8000; between, the work waited for a slot. Fails where the bar begins at
+    // the round, or the time the work stood paused is drawn, or a cause is drawn as another or as a slot, or the live
+    // bar and the kept differ.
+    #[test]
+    fn the_bar_begins_where_the_work_was_first_let_on_and_draws_each_wait_on_the_outside_by_its_cause() {
+        use decide::run::Failure;
+        use engine::{Effect, Event, Gate};
+
+        let flow = flow();
+        let mut work = Work::default();
+        let free = decide::Room::FREE;
+        let paused = Event::Paused {
+            by: decide::Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+        };
+        engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: Outsider::Person,
+            content: "Greet.".to_string(),
+            matters: true,
+            value: None,
+        };
+        engine::handle_held(&flow, &mut work, Time(1000), wrote, free, Gate::Open).expect("the request is taken");
+        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
+        let effects =
+            engine::handle_held(&flow, &mut work, Time(9000), Event::Look, free, Gate::Open).expect("it is looked at");
+        let run = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let failed = Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: work::Spent::default(),
+        };
+        engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
+        let span = |from: u64, until: u64, failure| driver::OutsideSpan {
+            service: driver::Service::Agents,
+            from: Time(from),
+            until: Some(Time(until)),
+            failures: vec![(Time(from), failure, "why".to_string())],
+        };
+        let all = HeldAll {
+            everything: Vec::new(),
+            stops: Vec::new(),
+            outside: vec![
+                span(4000, 6000, Failure::UsageLimit),
+                span(7000, 8000, Failure::Offline),
+            ],
+            turns: Vec::new(),
+        };
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let now = Time(13_000);
+        let live = bar(stored.kept(&flow, &on, &work), &all, now);
+        let shape = |bar: &str| {
+            let mut cells: Vec<char> = bar.chars().collect();
+            cells.dedup();
+            cells.into_iter().collect::<String>()
+        };
+        assert_eq!(live.chars().count(), 96, "{live}");
+        assert_eq!(shape(&live), "slsnsm", "{live}");
+        let stretches =
+            driver::time::stretches(&stored.kept(&flow, &on, &work), &[], &[], &all.outside, Vec::new(), now);
+        let mut ended = work.clone();
+        ended.kept_time.push(work::KeptTime {
+            at: work.tick(),
+            stretches,
+            turn: Some(Vec::new()),
+            separated: true,
+        });
+        assert_eq!(live, bar(stored.kept(&flow, &on, &ended), &all, now));
+    }
+
+    // Each kind of what a stretch of a work's time went to has a character of its own in the bar, but a pause and a stop
+    // of the engine, which the bar draws alike. Fails where two kinds share a character.
+    #[test]
+    fn each_wait_the_bar_tells_apart_has_a_character_of_its_own() {
+        let drawn = [
+            (Went::Model, 'm'),
+            (Went::Tools, 't'),
+            (Went::Owner, 'o'),
+            (Went::Paused, 'p'),
+            (Went::Stopping, 'p'),
+            (Went::Items, 'w'),
+            (Went::Turn, 'q'),
+            (Went::Slot, 's'),
+            (Went::UsageLimit, 'l'),
+            (Went::Offline, 'n'),
+            (Went::Unavailable, 'u'),
+            (Went::HostLimit, 'g'),
+            (Went::HostFault, 'f'),
+            (Went::NoRunner, 'r'),
+            (Went::Other, '.'),
+        ];
+        for (went, character) in drawn {
+            assert_eq!(mark(went), character, "{went:?}");
+        }
+        let mut distinct: Vec<char> = drawn.iter().map(|(_, c)| *c).collect();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(distinct.len(), drawn.len() - 1, "only the pause and the stop share one");
     }
 
     // The engine's wait before a round the host only kept from running for now says what kept it, which the record of
@@ -5360,8 +5554,7 @@ pub(crate) mod tests {
         let held = |turns| HeldAll {
             everything: Vec::new(),
             stops: Vec::new(),
-            cannot_run: Vec::new(),
-            down: Vec::new(),
+            outside: Vec::new(),
             turns,
         };
         // Another work of the same project (an item of no project), and one of another project.
@@ -5387,7 +5580,7 @@ pub(crate) mod tests {
         let none = bar(stored.kept(&flow, &on, &work), &held(vec![elsewhere, own]), now);
         assert_eq!(shape(none), "mosm");
         let kept = stored.kept(&flow, &on, &work);
-        let stretches = driver::time::stretches(&kept, &[], &[], &[], &[], all.turns_of_others(&kept), now);
+        let stretches = driver::time::stretches(&kept, &[], &[], &[], all.turns_of_others(&kept), now);
         let mut ended = work.clone();
         ended.kept_time.push(work::KeptTime {
             at: work.tick(),
@@ -5518,7 +5711,10 @@ pub(crate) mod tests {
             panic!("a work the driver gives no turn for was worked out: {worked:?}");
         };
         assert_eq!(Now::or_broken(worked), Now::Broken { words: words.clone() });
-        assert_eq!(Now::or_broken(Ok(Now::Merged)), Now::Merged);
+        assert_eq!(
+            Now::or_broken(Ok(Now::Merged { time: Some(9) })),
+            Now::Merged { time: Some(9) }
+        );
         assert_eq!(Now::Broken { words: words.clone() }.cell(), None);
         let levels = Levels::new(
             [service::Level {
@@ -5570,6 +5766,7 @@ pub(crate) mod tests {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, number, _) = driver.add(Time(1000), new).expect("the item is added");
         let levels = Levels::new(

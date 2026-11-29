@@ -11,6 +11,7 @@ import './styles/parts.css';
 import './styles/chart.css';
 import './styles/graph.css';
 import './styles/works.css';
+import './styles/flows.css';
 import './styles/observations.css';
 import './styles/system.css';
 

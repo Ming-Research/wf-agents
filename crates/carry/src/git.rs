@@ -14,6 +14,12 @@ use crate::host::NotMerged;
 use crate::settings::Project;
 use flow::agents::{Commits, fill};
 
+mod aside;
+pub(crate) use aside::set_aside_for;
+// The tests of what stops the engine between the move and the merge move without merging.
+#[cfg(test)]
+pub(crate) use aside::set_aside;
+
 /// The directory in the data directory that holds the works' worktrees.
 pub const WORKTREES: &str = "worktrees";
 
@@ -345,16 +351,27 @@ pub(crate) fn a_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
-/// Takes the work's worktree away, uncommitted changes and all, and the checkout the local check ran on if a stopped
-/// engine left one ([`checking`]), and keeps its branch, whose commits are the work's: a worktree is a place to work in,
-/// and the work has ended. One taken away already is nothing to do; what is at its place and is no worktree of the
-/// repository, or is a symbolic link, which git would follow to whatever it leads to, another work's worktree among
-/// them, was not made by the engine, and is left as it is. Refused, as every act is, while the repository's
-/// configuration names a program git could run ([`configuration`]).
+/// Takes the work's worktree away, uncommitted changes and all, what the engine set aside from it (`aside`), and the
+/// checkouts the local check and the calls of `run_tests` ran on if a stopped engine left any ([`checking`],
+/// [`checking_of`]), and keeps its branch, whose commits are the work's: a worktree is a place to work in, and the work
+/// has ended. One taken away already is nothing to do; what is at its place and is no worktree of the repository, or is a
+/// symbolic link, which git would follow to whatever it leads to, another work's worktree among them, was not made by
+/// the engine, and is left as it is. Refused, as every act is, while the repository's configuration names a program git
+/// could run ([`configuration`]).
 pub async fn remove(project: &Project, place: &Place) -> Result<(), String> {
     configuration(project, place).await?;
     take_away(project, &place.dir).await?;
     take_away(project, &checking(place)).await?;
+    for left in checkouts_of_calls(place).await? {
+        take_away(project, &left).await?;
+    }
+    // What the engine set aside from the worktree goes with it.
+    let aside = aside::aside_of(&place.dir);
+    if aside.exists() && !a_link(&aside) {
+        tokio::fs::remove_dir_all(&aside)
+            .await
+            .map_err(|e| format!("{}: {e}", aside.display()))?;
+    }
     // A worktree whose directory was taken away by hand is named by the repository until it is pruned.
     git(&project.repo, &["worktree", "prune"]).await?;
     Ok(())
@@ -432,21 +449,58 @@ fn open_up(dir: &Path) -> bool {
     }
 }
 
-/// Where the local check runs, beside the work's worktree and named after it: a checkout of the commit checked and of
-/// nothing else, so that what the worktree holds besides the commit is no part of what is judged. One place for each
-/// work, so that a checkout a stopped engine left is found and taken away before the next is made.
+/// Where the local check before the merge runs, beside the work's worktree and named after it: a checkout of the commit
+/// checked and of nothing else, so that what the worktree holds besides the commit is no part of what is judged. One
+/// place for each work, so that a checkout a stopped engine left is found and taken away before the next is made.
 pub(crate) fn checking(place: &Place) -> PathBuf {
     let mut dir = place.dir.clone().into_os_string();
     dir.push(".check");
     PathBuf::from(dir)
 }
 
-/// Makes the checkout of the commit the local check runs on ([`checking`]), detached from every branch, and gives its
-/// directory. Refused, as every act is, while the repository's configuration names a program git could run
-/// ([`configuration`]), since making it runs git's filters.
-pub(crate) async fn check_out(project: &Project, place: &Place, commit: &str) -> Result<PathBuf, String> {
+/// Where a call of `run_tests` runs on the local host, beside the work's worktree: a checkout of the commit it runs and
+/// of nothing else, as [`checking`] is. One place for each call, named by `asking` ([`crate::host::Asking::name`] with its
+/// slashes made dashes), since the calls of one work run together and each takes away only its own. A call held and asked
+/// again has the same place, so that a checkout a stopped engine left is found and taken away before the next is made;
+/// one whose call was never asked again is taken away with the work ([`remove`]).
+pub(crate) fn checking_of(place: &Place, asking: &str) -> PathBuf {
+    let mut dir = place.dir.clone().into_os_string();
+    dir.push(format!("{CALL_CHECKOUTS}{asking}"));
+    PathBuf::from(dir)
+}
+
+/// What the directory of a call's checkout ([`checking_of`]) follows the work's worktree's with.
+const CALL_CHECKOUTS: &str = ".check.";
+
+/// The directories beside the work's worktree that [`checking_of`] names, as they stand.
+async fn checkouts_of_calls(place: &Place) -> Result<Vec<PathBuf>, String> {
+    let (Some(parent), Some(name)) = (place.dir.parent(), place.dir.file_name()) else {
+        return Ok(Vec::new());
+    };
+    let prefix = format!("{}{CALL_CHECKOUTS}", name.to_string_lossy());
+    let mut found = Vec::new();
+    let mut entries = match tokio::fs::read_dir(parent).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        Err(e) => return Err(format!("{}: {e}", parent.display())),
+    };
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|e| format!("{}: {e}", parent.display()))?
+    {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
+}
+
+/// Makes the checkout of the commit at `dir` ([`checking`], [`checking_of`]), detached from every branch, and gives its
+/// directory. A checkout there already is taken away first. Refused, as every act is, while the repository's
+/// configuration names a program git could run ([`configuration`]), since making it runs git's filters.
+pub(crate) async fn check_out(project: &Project, place: &Place, dir: PathBuf, commit: &str) -> Result<PathBuf, String> {
     configuration(project, place).await?;
-    let dir = checking(place);
     take_away(project, &dir).await?;
     // `--force`: the repository may name a checkout of this place whose directory a stopped engine's run lost.
     git(
@@ -457,9 +511,10 @@ pub(crate) async fn check_out(project: &Project, place: &Place, commit: &str) ->
     Ok(dir)
 }
 
-/// Takes away the checkout the local check ran on ([`check_out`]); one taken away already is nothing to do.
-pub(crate) async fn take_away_check(project: &Project, place: &Place) -> Result<(), String> {
-    take_away(project, &checking(place)).await
+/// Takes away the checkout at `dir` that the local check or a call ran on ([`check_out`]); one taken away already is
+/// nothing to do.
+pub(crate) async fn take_away_check(project: &Project, dir: &Path) -> Result<(), String> {
+    take_away(project, dir).await
 }
 
 /// The work's worktree, or why there is none: a round of the work is done in it, and `start` makes it.
@@ -476,14 +531,30 @@ pub fn worktree(place: &Place) -> Result<PathBuf, String> {
 
 /// What a work's worktree holds that is not committed, as `git status --porcelain` lists it; nothing where all is. A
 /// file git does not track is not a change: it is in no commit, and is left as it is ([`untracked`]).
+///
+/// A name with characters outside ASCII is listed as written, not as git's escape of its bytes.
 pub(crate) async fn uncommitted(dir: &Path) -> Result<String, String> {
-    git(dir, &["status", "--porcelain", "--untracked-files=no"]).await
+    git_with(dir, &verbatim(), &["status", "--porcelain", "--untracked-files=no"]).await
 }
 
 /// The files and directories of the worktree that git does not track and does not ignore, one to a line, a directory
-/// that holds only such files as its own name with its trailing slash; nothing where there are none.
+/// that holds only such files as its own name with its trailing slash; nothing where there are none. A name with
+/// characters outside ASCII is listed as written, not as git's escape of its bytes.
 pub(crate) async fn untracked(dir: &Path) -> Result<String, String> {
-    git(dir, &["ls-files", "--others", "--exclude-standard", "--directory"]).await
+    git_with(
+        dir,
+        &verbatim(),
+        &["ls-files", "--others", "--exclude-standard", "--directory"],
+    )
+    .await
+}
+
+/// The setting that has git list a name as it is written, in the lists an agent reads.
+fn verbatim() -> With {
+    With {
+        settings: vec!["core.quotepath=off".to_string()],
+        env: Vec::new(),
+    }
 }
 
 /// The words the check's merge of main into a work's branch is made with, as the project's `commits` says: a run's
@@ -494,8 +565,9 @@ fn taking_in(project: &Project, main: &str, whose: Whose) -> String {
 }
 
 /// Merges main's head into the branch checked out in the worktree, which merges it without a conflict, as a commit
-/// of the engine's, and gives the branch's head after it and whether the check made that commit; where the branch
-/// holds main's head already, its head as it is, so that a merge done before the engine stopped is not done again.
+/// of the engine's ([`merge_as`], which sets aside what stands in its way), and gives the branch's head after it and
+/// whether the check made that commit; where the branch holds main's head already, its head as it is, so that a merge
+/// done before the engine stopped is not done again.
 pub(crate) async fn take_in(dir: &Path, main: &str, project: &Project, whose: Whose) -> Result<(String, bool), String> {
     let message = taking_in(project, main, whose);
     let commits = &project.commits;
@@ -544,7 +616,9 @@ pub(crate) fn attributes_of(main: &str) -> String {
 
 /// Merges main's head at `main` into the branch checked out in the worktree, which merges it without a conflict, as a
 /// commit of the engine's made with these words, by whom `commits` says, and with main's attributes
-/// ([`attributes_of`]), and gives the branch's head after it; a merge that fails is taken back.
+/// ([`attributes_of`]), and gives the branch's head after it; a merge that fails is taken back. A file git does not
+/// track that stands where the merge writes a file is set aside first (`aside`), and put back where the merge fails;
+/// [`set_aside_for`] says which.
 pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Commits) -> Result<String, String> {
     let with = With {
         settings: vec![
@@ -563,13 +637,40 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
         message,
         main,
     ];
-    if let Err(why) = git_with(dir, &with, &args).await {
-        if said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await?.ok {
+    // What stands in the way of the merge and is no commit's is set aside first; where the merge then fails, it is put
+    // back, so that the worktree is as it was.
+    let merged = match aside::set_aside(dir, main).await {
+        Ok(()) => git_with(dir, &with, &args).await,
+        Err(why) => Err(why),
+    };
+    if let Err(why) = merged {
+        if said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
+            .await
+            .is_ok_and(|merging| merging.ok)
+        {
             let _ = git(dir, &["merge", "--abort"]).await;
         }
-        return Err(why);
+        let had = set_aside_for(dir, main);
+        let left = aside::put_back(dir, main);
+        return Err(failed_with(why, had.len(), &left));
     }
     git(dir, &["rev-parse", "HEAD"]).await
+}
+
+/// Why a merge failed, and, where the engine had set files aside for it, how many, and where those that could not be
+/// put back stand.
+fn failed_with(why: String, set_aside: usize, left: &[String]) -> String {
+    if set_aside == 0 {
+        return why;
+    }
+    let back = set_aside - left.len().min(set_aside);
+    let mut said = format!(
+        "{why}\nThe engine had set {set_aside} file(s) aside for the merge and put {back} back where they were."
+    );
+    if !left.is_empty() {
+        said.push_str(&format!(" These stand where they are: {}", left.join(", ")));
+    }
+    said
 }
 
 /// Whether a merge is under way in the worktree, begun and not committed: by an agent, or by the engine before it
@@ -602,7 +703,8 @@ pub(crate) struct Conflict {
 }
 
 /// The conflict between the commit and main's head at `main`, worked out with main's attributes ([`attributes_of`])
-/// without changing anything; none where the commit merges into main cleanly.
+/// without changing anything; none where the commit merges into main cleanly. A name with characters outside ASCII is
+/// listed as written, not as git's escape of its bytes.
 pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Result<Option<Conflict>, String> {
     let attributes = attributes_of(main);
     let args = [
@@ -613,7 +715,7 @@ pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Re
         main,
         commit,
     ];
-    let merged = said(&project.repo, &args).await?;
+    let merged = said_with(&project.repo, &verbatim(), &args).await?;
     match merged.code {
         Some(0) => Ok(None),
         // The tree it wrote, the files in conflict, then a blank line before what it says of each.

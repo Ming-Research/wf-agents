@@ -345,7 +345,27 @@
   box-shadow: inset 0 0 0 var(--hairline) var(--ran);
 }
 
-/* The cells' heads and the flow's lines under them, the matrix's own rows, stay at the top together while the runs
+/* How many times what a run handed in was sent back: an arrow turning back and the count, in red and strong, so that
+   the runs sent back stand out down the history; the legend's sample looks the same. */
+.sent-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--red);
+  font-family: var(--mono);
+  font-size: var(--size-label);
+  font-weight: var(--weight-strong);
+}
+
+/* On the history it stands at the top right of the run's cell, over nothing the pointer needs. */
+.history .spot .sent-back {
+  position: absolute;
+  top: 0;
+  right: var(--space-2);
+  pointer-events: none;
+}
+
+/* The cells' heads and the flow's lines under them, under the title of the lines, the matrix's own rows, stay at the top together while the runs
    scroll under them; a line's name stays at the left as the heads' corner does. */
 .history thead {
   position: sticky;
@@ -353,7 +373,8 @@
   z-index: 2;
 }
 
-.history thead .line-row > th {
+.history thead .line-row > th,
+.history thead .band-title > th {
   top: auto;
 }
 
@@ -361,8 +382,8 @@
   background-color: var(--ground);
 }
 
-/* Where the work was paused, let on again, cancelled or reopened, between two runs: a row half as high, a dashed line
-   in the accent across the cells, and what was done and when, small, at the right. */
+/* Where the work was paused, let on again, cancelled, merged outside the engine or reopened, between two runs: a row
+   half as high, a dashed line in the accent across the cells, and what was done and when, small, at the right. */
 .history .divider-row > th,
 .history .divider-row > td {
   height: calc(var(--row) / 2);
@@ -499,6 +520,12 @@
   display: flex;
   align-items: center;
   gap: var(--space-8);
+}
+
+/* A line with nothing to say before its button, as the talk's box, whose section's name says whom it goes to: the
+   button at its end still. */
+.write-line-end {
+  justify-content: flex-end;
 }
 
 .write-readers {

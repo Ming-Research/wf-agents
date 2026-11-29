@@ -20,7 +20,8 @@ cut_off = "The engine that ran {command} ended before it saw the program end, an
 # with the attempt and `{refused}` what `refused` makes, with `{said}`, of what the program said of it, where it said
 # something. `too_long`, with `{long}` and `{most}` bytes, and `lines_too_long`, with `{most}`, where what the stream
 # holds is longer than is read; `not_a_result`, with `{why}`, where it is no result; `no_reason` where the program said
-# it failed and gave no reason.
+# it failed and gave no reason; `unregistered`, with `{program}` its name, where a try ran with an agents' program this
+# build of the engine does not register, so that none it registers reads what the try printed.
 no_stream_result = "The command line's stream holds no result."
 unreadable_result = "The command line's result cannot be read: {why}"
 no_return = "The command line's result holds no structured return."
@@ -32,6 +33,7 @@ too_long = "It is {long} bytes long, more than the {most} that are read of a res
 lines_too_long = "Its last lines are longer than the {most} bytes that are read of a result."
 not_a_result = "It is not a result: {why}"
 no_reason = "The program said it failed, and gave no reason."
+unregistered = "It ran with the agents' program {program}, which this build of the engine does not register, so what it printed cannot be read."
 
 # What the engine's check of the outside of the agents' rounds found down, where it says it itself, a sentence each:
 # `no_account` where no account is in use, which a round, a ping or a fork that is given no token says too; `offline`

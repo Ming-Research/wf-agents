@@ -7,6 +7,7 @@ import { useState } from 'react';
 
 import { Label } from '../parts';
 import { Legend, type MarkKey, TRACK_MARKS } from '../marks';
+import { MESSAGE_BOX } from '../works/words';
 import { TRACK_KINDS } from './track';
 
 /// The marks the console draws, in the order its legend lists them: a card by how its work stands, then a card's tags
@@ -16,25 +17,28 @@ export const CONSOLE_MARKS: MarkKey[] = [
   'cardRunning',
   'cardWaiting',
   'cardPaused',
-  'cardNotStarted',
   'cardAbove',
+  'cardGlows',
+  'pointedAt',
+  'chosen',
   'cardMerged',
   'cardCancelled',
-  'cardDelivers',
   'cardElsewhere',
+  'followed',
   'forYou',
   'answerAhead',
   'unreadReplies',
-  'sentBack',
   'level',
   'cells',
   'lines',
   'notTakenIn',
   'takenIn',
   'age',
+  'ended',
   'funnel',
   'folded',
   'litWay',
+  'stillWay',
   'map',
   ...TRACK_KINDS.map((kind) => TRACK_MARKS[kind]),
 ];
@@ -43,12 +47,17 @@ export const CONSOLE_MARKS: MarkKey[] = [
 export const CONSOLE_KEYS: [string, string][] = [
   ['/', 'search'],
   ['e', 'fold or unfold the card under the pointer'],
-  ['o', 'fold every card with no work under way under it'],
+  ['o', 'fold every card with no work under way and nothing you follow under it'],
   ['O', 'unfold every card'],
   ['n / N', 'next / previous question'],
-  ['m / M', 'next / previous reply you have not read'],
+  ['m / M', 'next / previous area new to you'],
+  ['f', 'follow the item open in the window, or stop following it'],
+  ['r', 'mark what is new in the item open in the window as read'],
+  [MESSAGE_BOX.key, MESSAGE_BOX.keyDoes],
   ['1 – 9', 'the tree of the project of that place in the list'],
-  ['Space', "every project's tree at once"],
+  ['Space', 'the whole tree on the screen, and back'],
+  ['Shift + scroll', 'larger or smaller, as a pinch does'],
+  ['v', "every project's tree at once"],
   ['Esc', 'close'],
 ];
 

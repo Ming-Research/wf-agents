@@ -16,6 +16,8 @@ use decide::{CellId, RunId};
 use flow::Compiled;
 use work::{Back, Measures, Spent, Work};
 
+use crate::prices::ModelOf;
+
 /// How many values a history needs at least before it gives a line: 19, of which a value of the same kind is the largest
 /// one time in twenty, so that a line from fewer would stand on too little. It is the same for every installation, and
 /// the policy a judgment is made under carries it ([`crate::Policy`]).
@@ -150,24 +152,27 @@ pub struct Sample {
     pub line: Option<String>,
     pub measures: Measures,
     pub spent: Spent,
+    /// The model its latest try ran on, by the name of the model its program gives it ([`crate::Policy::model_of`]).
     pub model: Option<String>,
     pub ms: Option<u64>,
     pub before: Option<u64>,
 }
 
 /// The rounds of a work that are history: those that ended and whose carrier said what their calls came to, at least
-/// one, but for those the run guard stopped.
-pub fn samples(flow: &Compiled, work: &Work) -> Vec<Sample> {
+/// one, but for those the run guard stopped; each one's model by the name `model_of` gives it.
+pub fn samples(flow: &Compiled, work: &Work, model_of: ModelOf<'_>) -> Vec<Sample> {
     let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
-    samples_read(work, &line_of, &|cell| Some(cell.clone()))
+    samples_read(work, &line_of, &|cell| Some(cell.clone()), model_of)
 }
 
 /// The rounds of a work that are history ([`samples`]), the line of each round's cell as `line_of` tells it, of the
-/// version the work ran on, and its cell as `now` reads it on the flow installed.
+/// version the work ran on, its cell as `now` reads it on the flow installed, and its model by the name `model_of`
+/// gives it.
 pub fn samples_read(
     work: &Work,
     line_of: &dyn Fn(&CellId) -> Option<String>,
     now: &dyn Fn(&CellId) -> Option<CellId>,
+    model_of: ModelOf<'_>,
 ) -> Vec<Sample> {
     let mut out = Vec::new();
     let mut counted: Vec<RunId> = Vec::new();
@@ -204,7 +209,7 @@ pub fn samples_read(
         });
         let model = (work.ran.iter().rev())
             .find(|t| t.run == round.run && t.round == number)
-            .map(|t| t.on.model.clone());
+            .map(|t| model_of(&t.on.program, &t.on.model));
         let before = line
             .as_deref()
             .and_then(|line| last_prompt_by(line_of, work, line, round.run, number));
@@ -224,16 +229,6 @@ pub fn samples_read(
         });
     }
     out
-}
-
-/// Whether two names are of one model: a model named with its context window, as `[1m]`, is the model.
-fn same_model(a: &str, b: &str) -> bool {
-    model_of(a) == model_of(b)
-}
-
-/// The model a name is of, its context window left out.
-pub(crate) fn model_of(name: &str) -> &str {
-    name.split('[').next().unwrap_or(name)
 }
 
 /// The lines a round of a cell is judged by, each none where too few rounds tell it.
@@ -261,8 +256,9 @@ pub struct Lines {
 }
 
 impl Lines {
-    /// The lines of a round of the cell on the model, from the history, a cell's own where at least `least` of its
-    /// rounds tell it, else the flow's.
+    /// The lines of a round of the cell on the model, by the name of the model its program gives it
+    /// ([`crate::Policy::model_of`]), from the history, a cell's own where at least `least` of its rounds tell it, else
+    /// the flow's.
     pub fn of(history: &[Sample], cell: &CellId, model: &str, least: usize) -> Lines {
         Lines::of_refs(&history.iter().collect::<Vec<_>>(), cell, model, least)
     }
@@ -284,7 +280,7 @@ impl Lines {
         // A round some of whose cost is not known tells no cost.
         let on_model = |of: &[&Sample]| -> Vec<f64> {
             (of.iter())
-                .filter(|s| s.model.as_deref().is_some_and(|m| same_model(m, model)))
+                .filter(|s| s.model.as_deref() == Some(model))
                 .filter(|s| !s.spent.unpriced)
                 .map(|s| s.spent.usd_micros as f64)
                 .collect()
@@ -558,7 +554,7 @@ mod tests {
             sample("plan", "sonnet", 4, 300, 1),
             sample("build", "opus", 9, 9_000, 90),
         ];
-        let lines = Lines::of(&history, &CellId::from("plan"), "opus[1m]", 3);
+        let lines = Lines::of(&history, &CellId::from("plan"), "opus", 3);
         let added = lines.added.expect("a line of growth");
         assert_eq!((added.value, added.samples, added.scope), (400.0, 3, Scope::Cell));
         let cost = lines.cost.expect("a line of cost");

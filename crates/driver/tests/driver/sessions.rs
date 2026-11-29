@@ -210,6 +210,7 @@ fn remarks() -> Compiled {
 /// What a round runs on where the installation's model is this one.
 fn on(model: &str) -> RanOn {
     RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: model.to_string(),
         effort: None,
@@ -241,11 +242,27 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     todos
 }
 
-/// The policy where every round runs on this model, a history of one value giving a line, and no session kept warm.
+/// The shape the service of the tests' program prices a model's tokens in: a write to the cache at twice a token sent
+/// fresh, a token that comes back at five times, and a read at a tenth at the dearest.
+const SHAPE: driver::prices::Shape = driver::prices::Shape {
+    written: 2.0,
+    output: 5.0,
+    read_most: 0.1,
+};
+
+/// A model by the name a try recorded, as the tests' program names it.
+fn as_recorded(_: &str, model: &str) -> String {
+    model.to_string()
+}
+
+/// The policy where every round runs with the program `claude` on this model, a history of one value giving a line,
+/// and no session kept warm.
 fn policy(model: &str) -> Policy {
     let model = model.to_string();
     Policy {
         samples: 1,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(move |_, _| Some(model.clone())),
         changed: None,
         warm: None,
@@ -326,6 +343,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, before, _) = driver.add(Time(START), earlier).unwrap();
         let todos = driver.happened(Time(START), before, Event::Resumed).unwrap();
@@ -380,6 +398,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = driver.add(Time(START), new).unwrap();
         driver.happened(Time(START), work, Event::Resumed).unwrap();
@@ -417,6 +436,7 @@ impl S {
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         self.clock += 1000;
         let (_, work, _) = self.driver.add(Time(self.clock), new).expect("the work is added");
@@ -765,6 +785,35 @@ fn a_line_whose_rounds_now_run_on_another_model_begins_a_new_session_as_the_engi
     s.model = "sonnet".to_string();
     s.hands_in(100, true);
     assert_eq!(s.sessions().len(), 1);
+}
+
+// A line whose session's rounds ran with another agents' program than the one the rounds run with now begins a new
+// session for that reason as the engine opens, though its model is the same: no program goes on in a session another
+// made. That session is kept warm by none, before the new one is recorded and after, so no ping of it is given. Fails
+// where the program the session's tries recorded is not looked at, as the model alone is the same. Milliseconds, in
+// memory.
+#[test]
+fn a_line_whose_session_another_program_made_begins_a_new_session_and_that_session_gets_no_ping() {
+    let (mut s, at) = waiting(warm("opus"));
+    assert_eq!(
+        s.driver.wake().map(|wake| wake.at.0),
+        Some(at),
+        "kept warm by its own program"
+    );
+    let other = || Policy {
+        program: "other".to_string(),
+        ..warm("opus")
+    };
+    assert!(kept_warm_on(&s, &other()).is_empty(), "kept warm by another program");
+    let todos = reopened(&mut s, other());
+    let was = Why::Program {
+        was: "claude".to_string(),
+    };
+    assert_eq!(s.sessions(), [("engineer".to_string(), was)]);
+    assert!(pings(&s, &todos).is_empty(), "{todos:?}");
+    assert!(kept_warm_on(&s, &other()).is_empty());
+    let todos = s.driver.tick(Time(at), None, None).unwrap();
+    assert!(pings(&s, &todos).is_empty(), "{todos:?}");
 }
 
 /// The policy where every round runs on one model, whose carriers say, each time they are asked of a line and of the
@@ -1169,6 +1218,8 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
     // Level 1 runs on opus, which the service does not have; level 2 on sonnet.
     let by_level = Policy {
         samples: 1,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         changed: None,
         warm: None,
         model: Box::new(|item, _| {
@@ -1200,6 +1251,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
             }],
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _) = s.driver.add(Time(s.clock), new).expect("added");
         s.driver.happened(Time(s.clock), work, Event::Resumed).expect("let on");
@@ -1270,6 +1322,7 @@ fn warm(model: &str) -> Policy {
             life_ms: 3_600_000,
             after_ms: 3_300_000,
             unmeasured_pings: 2,
+            shape: SHAPE,
             budget: None,
         }),
         ..policy(model)
@@ -1449,7 +1502,7 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
     });
     let held = s.driver.work(s.work).expect("the work");
     assert_eq!(
-        driver::prices::learned(held.flow, held.work, "opus"),
+        driver::prices::learned(held.flow, held.work, "opus", &as_recorded, &SHAPE),
         None,
         "a round alone does not tell two prices"
     );
@@ -1462,10 +1515,11 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
         s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     }
     let held = s.driver.work(s.work).expect("the work");
-    let prices = driver::prices::learned(held.flow, held.work, "opus").expect("a ping and a round tell the prices");
+    let prices = driver::prices::learned(held.flow, held.work, "opus", &as_recorded, &SHAPE)
+        .expect("a ping and a round tell the prices");
     assert!((prices.input - 4.0).abs() < 1e-6, "{prices:?}");
     assert!((prices.read - 0.2).abs() < 1e-6, "{prices:?}");
-    assert_eq!(prices.pings_worth(), 39);
+    assert_eq!(prices.pings_worth(&SHAPE), 39);
     assert!(
         !kept_warm(&s).is_empty(),
         "three pings of the 39 the wait is worth were sent"
