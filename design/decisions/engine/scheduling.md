@@ -42,7 +42,7 @@ The works of a project take turns at the cells that say they take it: a work hol
 
 ### decision whose-turn-it-is-is-read-once
 The driver works out once, from the project's works, whose turn it is and since when a work has wanted it; the walk, what holds a run back, the page and the time bar read that one.
-- replaced: The walk saying only that a work waits for the turn, the page asking the driver whose it is and since when, and the time bar working it out from the others' holds, were on main; the owner changed it, because the readings disagreed and showed the work as Broken.
+- replaced: Each of the walk, the page and the time bar working out whose turn it is for itself was on main; the owner changed it, because the readings disagreed and the page showed such a work as Broken.
 - rejected: an agent proposed keeping the decision as it was and making whose-and-since one function the page and the time bar ask; the owner rejected it, because the page would match the decision with the function by convention, the decision not carrying it.
 - rejected: an agent proposed the engine writing the turn into each waiting work as a block, as it writes the dependencies; the owner rejected it, because each change of hands would write a version for every waiting work, and a wait kept outside the flow was rejected before.
 
