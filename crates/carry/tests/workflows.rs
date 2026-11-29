@@ -943,11 +943,23 @@ fn the_pages_tests_are_found_by_the_names_vitest_lists_and_chromium_starts_only_
     assert!(!said.contains("No page test"), "{said}");
 
     // A name of the form of a Rust test's that no result holds is looked for among the browser's tests, as before, and
-    // is neither said to be taken as a Rust test's nor said to be no page test's.
-    let said = run("mod::a_row\n", "mod::a_row\n", true, &[("rust.xml", &["another::one"])]);
+    // is neither said to be taken as a Rust test's nor said to be no page test's; the name a result holds is said.
+    let said = run(
+        "mod::a_row\nother::b\n",
+        "mod::a_row\nother::b\n",
+        true,
+        &[("rust.xml", &["other::b"])],
+    );
     assert!(calls().contains("playwright install"), "{}", calls());
     assert!(calls().contains("vitest list --project browser"), "{}", calls());
-    assert!(!said.contains("Taken as") && !said.contains("No page test"), "{said}");
+    assert!(
+        said.contains("Rust test's, not looked for among the browser's tests: other::b\n"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("tests: mod::a_row") && !said.contains("No page test"),
+        "{said}"
+    );
 
     // A name in the Node project's list that a Rust test ran is found there as before, and is not said to be taken as
     // a Rust test's: it was looked for.
