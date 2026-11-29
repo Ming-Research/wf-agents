@@ -139,6 +139,8 @@ struct Seen {
     /// Changes of an item the driver made, and those it refused or that changed nothing.
     changed: usize,
     change_refused: usize,
+    /// Changes refused for a main dependency that would go round.
+    detours_refused: usize,
     /// Works reopened, their items cancelled before.
     reopened: usize,
     /// Openings on works going on, at which the driver paused everything until the owner lifted it.
@@ -408,8 +410,8 @@ impl History {
         }
     }
 
-    /// Whoever plans the work changes items, one or two together: a title or a level, what one depends on, a cancel
-    /// or the reopening of a cancelled one, which may be refused.
+    /// Whoever plans the work changes items, one or two together: a title or a level, what one depends on, which of the
+    /// items depending on one is its main one, a cancel or the reopening of a cancelled one, which may be refused.
     fn change(&mut self) {
         let items: Vec<ItemNumber> = self.h.d().works().map(|k| k.head.item).collect();
         if items.is_empty() {
@@ -427,7 +429,7 @@ impl History {
                 .find(|k| k.head.item == item)
                 .map(|k| k.item.depends_on.clone())
                 .unwrap_or_default();
-            let change = match self.changes.below(12) {
+            let change = match self.changes.below(13) {
                 0..=2 => Asked::Item(ItemChange::Title(format!("retitled at step {}", self.step))),
                 3 => Asked::Item(ItemChange::Level(["1", "2"][self.changes.below(2)].to_string())),
                 4..=6 => Asked::Item(ItemChange::DependsOn(on)),
@@ -436,6 +438,10 @@ impl History {
                     some => some[self.changes.below(some.len())],
                 })),
                 9 => Asked::Cancel,
+                10 => Asked::Item(ItemChange::Main(match depends_on.as_slice() {
+                    [] => on,
+                    some => some[self.changes.below(some.len())],
+                })),
                 _ => match cancelled.as_slice() {
                     [] => Asked::Reopen,
                     some => {
@@ -452,7 +458,10 @@ impl History {
             })
         };
         let before = counts(&self.h);
-        if self.act(Act::Change(asked)).is_some() {
+        let refused = self.h.detours_refused;
+        let acted = self.act(Act::Change(asked));
+        self.seen.detours_refused += self.h.detours_refused - refused;
+        if acted.is_some() {
             let after = counts(&self.h);
             if after.1 > before.1 {
                 self.seen.reopened += after.1 - before.1;
@@ -1057,6 +1066,7 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
                 seen.given_again += s.given_again;
                 seen.changed += s.changed;
                 seen.change_refused += s.change_refused;
+                seen.detours_refused += s.detours_refused;
                 seen.reopened += s.reopened;
                 seen.held_at_start += s.held_at_start;
                 seen.pinged += s.pinged;
@@ -1112,6 +1122,10 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
         ("items changed", seen.changed),
         ("items reopened", seen.reopened),
         ("changes of items refused or changing nothing", seen.change_refused),
+        (
+            "changes refused for a main dependency that would go round",
+            seen.detours_refused,
+        ),
     ];
     let never: Vec<&str> = counts.iter().filter(|(_, n)| *n == 0).map(|(what, _)| *what).collect();
     assert!(never.is_empty(), "never put to the test: {never:?} ({seen:?})");
