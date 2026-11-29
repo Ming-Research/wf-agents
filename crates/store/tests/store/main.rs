@@ -32,7 +32,7 @@ use rusqlite::Connection;
 use rusqlite::types::Value;
 use store::{Storage, Store, WorkNumber};
 use tempfile::TempDir;
-use work::{Fill, Filled};
+use work::{Fill, Filled, Moment};
 
 /// A writer that reads a request, the outside's main and the opinions on what it wrote, and asks the owner in questions
 /// of its own, beside words of its own; a judge that reads what the writer wrote and the outside's checks, a choice,
@@ -806,6 +806,11 @@ fn of_the_new_form() -> Work {
     b.filled(writer, 1, fills);
     b.returns(writer);
     b.finishes(writer, &[("text", true, None)], &["request", "opinions"]);
+    // Every entry has the time of the thing that happened it, as the engine keeps them.
+    b.w.moments.push(Moment {
+        from: Seq(1),
+        at: Time(START),
+    });
     b.w
 }
 
