@@ -1711,6 +1711,7 @@ mod tests {
             [blocks.request]
             people = true
             [blocks.text]
+            shown = true
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Do it.\"\n\
                      watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
