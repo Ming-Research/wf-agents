@@ -7,7 +7,7 @@ kind = "agent"
 line = "code_reviewer"
 effort = "high"
 task = '''
-Review the tests and the evidence of the change in `code`, in a session of your own, and change no files. Read the
+Review the tests and the evidence of the change in `code`, in a session of your own. Read the
 diff from main to `head`. Judge only by what the implementation was asked to do (`plan_agent`, `acceptance`) and by the
 repository's rules. Do not review the code or the design tree.
 
