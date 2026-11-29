@@ -85,6 +85,20 @@ pub enum Piece {
     Slot { name: String },
 }
 
+/// A file of the project, by its path in the project's checkout, as [`parts`] asks for it: its text; nothing where there
+/// is no checkout or the file is not in it, which a project that does not write it leaves; or why it is there and cannot
+/// be read, which is no file that is not there.
+pub fn project_file(checkout: Option<&std::path::Path>, path: &str) -> Result<Option<String>, String> {
+    let Some(checkout) = checkout else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(checkout.join(path)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{path} cannot be read in the project's checkout: {e}")),
+    }
+}
+
 /// The parts of the system prompt of the session of the cell's line, in their order. A file of the project is read by
 /// `read`, by its path in the project's checkout: its text, nothing where there is nothing to read it in, or why it
 /// cannot be read. Or everything that keeps it from being made, as [`made`] says it. `declaration` is the project's;

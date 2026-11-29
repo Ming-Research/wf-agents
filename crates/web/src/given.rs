@@ -410,11 +410,7 @@ impl<'a> Build<'a> {
             out.push(self.part(What::Form, Carried::Call, "outputs", files.join(", "), written(blocks)));
         }
         // The system prompt, as the engine makes it (`flow::system`), the project's files as they are in its checkout.
-        let read = |path: &str| match self.alike.project.as_ref() {
-            None => Ok(None),
-            Some(checkout) => (std::fs::read_to_string(checkout.join(path)).map(Some))
-                .map_err(|e| format!("{path} cannot be read in the project's checkout: {e}")),
-        };
+        let read = |path: &str| flow::system::project_file(self.alike.project.as_deref(), path);
         let made = flow::system::parts(agents, self.declaration, self.flow, cell, read);
         for part in made.map_err(|wrong| wrong.join("; "))? {
             out.push(self.part(What::System, Carried::System, &part.name, part.source, part.pieces));

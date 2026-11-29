@@ -642,3 +642,24 @@ fn what_a_test_printed_with_fences_of_its_own_is_cut_in_one_piece_and_the_next_t
     assert_eq!(given.matches(&fake).count(), 0, "{given}");
     assert_eq!(given.matches(" of what it said are left out]").count(), 1, "{given}");
 }
+
+// A project's file of the system prompt is its text, nothing where the project does not write it or no checkout is
+// known, and why where it is there and cannot be read. Fails where a file that cannot be read is taken as one that is
+// not there, as the engine would send the session no part of the prompt and say nothing, or where one not there is
+// refused, as a project that writes none could not be shown.
+#[test]
+fn a_project_file_that_cannot_be_read_is_why_and_not_a_file_that_is_not_there() {
+    let checkout = std::env::temp_dir().join(format!("flow-project-file-{}", std::process::id()));
+    std::fs::create_dir_all(checkout.join("docs/unreadable")).expect("a directory where a file is read");
+    std::fs::write(checkout.join("docs/written.md"), "the rules\n").expect("a file");
+    let read = |path: &str| system::project_file(Some(&checkout), path);
+    assert_eq!(read("docs/written.md"), Ok(Some("the rules\n".to_string())));
+    assert_eq!(read("docs/absent.md"), Ok(None));
+    assert_eq!(system::project_file(None, "docs/written.md"), Ok(None));
+    let why = read("docs/unreadable").expect_err("a directory is no file to read");
+    assert!(
+        why.starts_with("docs/unreadable cannot be read in the project's checkout: "),
+        "{why}"
+    );
+    std::fs::remove_dir_all(&checkout).expect("the checkout is taken away");
+}

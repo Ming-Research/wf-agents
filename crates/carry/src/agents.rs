@@ -819,7 +819,7 @@ impl Inner {
                     let entered = if begin == Begin::New { &anew } else { &going_on };
                     // The round takes what its last try took, so it counts that try's compactions alone: an earlier
                     // try's, or a try's before the engine stopped, are not its.
-                    let _ = tokio::fs::remove_file(&compacted.marks).await;
+                    cleared(&compacted.marks).await?;
                     let (n, told_at, stream_at) = attempt(&base).await?;
                     // What the try runs on is said before its message is written, which makes the try one that was
                     // kept, and what its message fills, before the program is given it. Both are kept beside the try
@@ -1791,7 +1791,7 @@ impl Inner {
             waiting: base.with_extension("words.json"),
             given: base.with_extension("given"),
         };
-        let _ = tokio::fs::remove_file(&compacted.marks).await;
+        cleared(&compacted.marks).await.map_err(failed)?;
         // A ping's compaction gives the session nothing again: its next round is filled from the top.
         write(&compacted.again, b"").await.map_err(failed)?;
         let start = self.programs.in_use().ping(&RoundStart {
@@ -2546,6 +2546,16 @@ async fn marked(marks: &Path) -> Result<u32, String> {
     }
 }
 
+/// Takes the marks of a try's compactions away before the try, so that it counts its own alone: why, where a file that is
+/// there cannot be taken away, since the marks of an earlier try would then be counted as this try's.
+async fn cleared(marks: &Path) -> Result<(), String> {
+    match tokio::fs::remove_file(marks).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{} cannot be taken away: {e}", marks.display())),
+    }
+}
+
 /// The number of the next try of the round, and where it keeps what it is told and its stream: the first that has
 /// kept nothing yet; why, where it cannot be told whether a try kept something, since a number given to a try that
 /// kept something would write over it.
@@ -2940,6 +2950,28 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
         }
+    }
+
+    // The marks of a try's compactions are read and taken away as they are: a file that is not there is none and nothing
+    // to take, and one that cannot be looked at or taken away is why, not no compactions. Fails where either takes the
+    // failure as an absent file, which would count an earlier try's compactions as the next try's, or none at all.
+    #[tokio::test]
+    async fn marks_that_cannot_be_looked_at_or_taken_away_are_why_and_not_a_file_that_is_not_there() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (absent, standing) = (dir.path().join("absent"), dir.path().join("standing"));
+        assert_eq!(marked(&absent).await, Ok(0));
+        assert_eq!(cleared(&absent).await, Ok(()));
+        std::fs::write(&standing, [1, 1, 1]).expect("marks");
+        assert_eq!(marked(&standing).await, Ok(3));
+        assert_eq!(cleared(&standing).await, Ok(()));
+        assert_eq!(marked(&standing).await, Ok(0), "taken away");
+        // A name under a file is no path at all: the system says so, and not that the file is not there.
+        std::fs::write(&standing, b"").expect("a file");
+        let under = standing.join("marks");
+        let looked = marked(&under).await.expect_err("it cannot be looked at");
+        assert!(looked.contains(&under.display().to_string()), "{looked}");
+        let taken = cleared(&under).await.expect_err("it cannot be taken away");
+        assert!(taken.contains(&under.display().to_string()), "{taken}");
     }
 
     // A message a later try of the round is told again is stored once, under a second name of the file an earlier try
