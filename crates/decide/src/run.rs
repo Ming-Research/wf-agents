@@ -299,6 +299,32 @@ pub struct Standing {
     pub added: bool,
 }
 
+/// The rules of which blocks a cell's return holds, as the flow defines them: the check of a return reads them
+/// ([`unmet`]), and each round of the cell is told them (decision the-rules-of-a-return-are-told-every-round), so that
+/// what a round is told and what its return is held to are one list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReturnRules {
+    /// The blocks among those the cell may write that every return that asks for no call includes, but one with a
+    /// question that waits for the owner's answer, one of a round whose cell still waits for the results of calls
+    /// ([`Told::waits`]), one of a round told to hand in what it has ([`Told::hurried`]), and one that deals with the
+    /// cell's own words alone, writes nothing but its answer in them and asks nothing ([`Requires::words`]).
+    pub must_write: Vec<BlockId>,
+    /// Of each choice the cell may write, by a value of it, the other blocks a return that writes it with that value
+    /// may hold beside it, and no more of what its cell may write: no other block, and no question it asks or
+    /// withdraws, but where these name the cell's questions (`with_nothing_but` of the choice's file).
+    pub nothing_but: BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>>,
+    /// Of each verdict the cell hands in as a judge, the value that does not pass and its dialogue
+    /// ([`crate::Cell::verdicts`]).
+    pub verdicts: BTreeMap<BlockId, crate::Verdict>,
+}
+
+impl ReturnRules {
+    /// Whether the cell's returns are held to none of these rules.
+    pub fn is_empty(&self) -> bool {
+        self.must_write.is_empty() && self.nothing_but.is_empty() && self.verdicts.is_empty()
+    }
+}
+
 /// What the flow requires of what a cell's run returns.
 #[derive(Clone, Copy, Debug)]
 pub struct Requires<'a> {
@@ -307,17 +333,10 @@ pub struct Requires<'a> {
     /// The groups of blocks the cell watches, by the group's name, with the group's blocks
     /// ([`crate::Cell::groups`]).
     pub groups: &'a BTreeMap<BlockId, Vec<BlockId>>,
-    /// The blocks among those that every return that asks for no call includes, but one with a question that waits
-    /// for the owner's answer, one of a round whose cell still waits for the results of calls ([`Told::waits`]), and
-    /// one that deals with the cell's own words alone, writes nothing but its answer in them and asks nothing
-    /// ([`Requires::words`]).
-    pub must_write: &'a [BlockId],
+    /// The rules of which blocks its return holds, as each round of the cell is told them.
+    pub rules: &'a ReturnRules,
     /// The values of each block that is a choice.
     pub choices: &'a BTreeMap<BlockId, Vec<String>>,
-    /// Of each choice, by a value of it, the other blocks a return that writes it with that value may hold beside it,
-    /// and no more of what its cell may write: no other block, and no question it asks or withdraws, but where these
-    /// name the cell's questions (`with_nothing_but` of the choice's file).
-    pub nothing_but: &'a BTreeMap<BlockId, BTreeMap<String, Vec<BlockId>>>,
     /// The cell's own questions, where it may ask: the block a return writes the questions it asks or withdraws in.
     pub questions: Option<&'a BlockId>,
     /// The cell's own words, its dialogue with the owner, where it has them. A return that deals with them alone,
@@ -333,9 +352,6 @@ pub struct Requires<'a> {
     /// Of each dialogue the cell holds as the maker, the blocks the other side watches that it writes
     /// ([`crate::Cell::dialogues`]).
     pub dialogues: &'a BTreeMap<BlockId, Vec<BlockId>>,
-    /// Of each verdict the cell hands in as a judge, the value that does not pass and its dialogue
-    /// ([`crate::Cell::verdicts`]).
-    pub verdicts: &'a BTreeMap<BlockId, crate::Verdict>,
     /// Which blocks the cell may write, none of which a return of it holds yet, would let the work go on, where the work
     /// could not go on with the return taken ([`crate::walk::stuck_blocks`]); none where the cell is not an agent's. It
     /// is given the blocks the run would finish having dealt with and the blocks it would write.
@@ -1249,7 +1265,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     // said to be that alone.
     for (i, write) in writes.iter().enumerate() {
         let value = write.value.as_ref();
-        let only = value.and_then(|v| requires.nothing_but.get(&write.block)?.get(v));
+        let only = value.and_then(|v| requires.rules.nothing_but.get(&write.block)?.get(v));
         let (Some(value), Some(only)) = (value, only) else {
             continue;
         };
@@ -1312,7 +1328,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             }
         }
         for write in writes {
-            let Some(verdict) = requires.verdicts.get(&write.block) else {
+            let Some(verdict) = requires.rules.verdicts.get(&write.block) else {
                 continue;
             };
             let fails = write.value.as_deref() == Some(verdict.fails.as_str());
@@ -1332,7 +1348,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         (found.iter()).any(|u| matches!(u, Unmet::NoValue { block: b } | Unmet::NotAChoice { block: b } if b == block))
     };
     if held_to_hand_in(came, requires) {
-        for block in requires.must_write {
+        for block in &requires.rules.must_write {
             if !writes.iter().any(|w| w.block == *block) && !misshapen(block) {
                 unmet.push(Unmet::NotHandedIn { block: block.clone() });
             }

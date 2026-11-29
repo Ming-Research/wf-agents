@@ -349,6 +349,19 @@ async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_
             let pieces = line.unwrap_or_else(|| panic!("{id}: what runs it lacks {name}"));
             assert!(text_of(&json!({ "pieces": pieces[1] })).contains(name), "{id}: {name}");
         }
+        // The rules of what its return holds, from the file whose words tell them, name each block it hands in every
+        // time; the implementation, held to no rule, is told none.
+        let rules = (parts.iter()).find(|p| p["what"] == json!("message") && p["name"] == json!("hands_in"));
+        let must_write = strings(&cell["mustWrite"]);
+        if let Some(rules) = rules {
+            assert_eq!(rules["source"], json!("flow/agents/return/return.toml"), "{id}");
+            for block in &must_write {
+                let line = format!("`{block}` (hand it in every time)");
+                assert!(text_of(rules).contains(&line), "{id}: the rules lack {block}");
+            }
+        }
+        assert!(rules.is_some() || must_write.is_empty(), "{id}: no rules are told");
+        assert!(rules.is_none() || id != "I1", "{id}: rules are told");
         // Each datum of its context, in the order it names them, in the kind it gives it in; then each block it writes
         // that none of them is, its latest (design document `data-and-context`, 21).
         let inputs: Vec<&serde_json::Value> = parts.iter().filter(|p| p["what"] == json!("input")).collect();
