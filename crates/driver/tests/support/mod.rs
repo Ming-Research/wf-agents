@@ -422,6 +422,17 @@ pub fn dump(path: &Path) -> BTreeMap<String, Vec<Vec<String>>> {
     out
 }
 
+/// Takes the rows of the pause of everything out of a dump of the tables, where the table of the switches holds them
+/// among the rows of the others, and gives them.
+pub fn take_the_pauses_of_everything(file: &mut BTreeMap<String, Vec<Vec<String>>>) -> Vec<Vec<String>> {
+    let name = format!("{:?}", Value::Text(store::Switch::EverythingPaused.name().to_string()));
+    let rows = file.get_mut("switches").expect("the table of the switches");
+    // The columns of a row are its place, the switch's name, whether it is on, who turned it so and when.
+    let (pauses, others) = std::mem::take(rows).into_iter().partition(|row| row[1] == name);
+    *rows = others;
+    pauses
+}
+
 /// A function of the store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {

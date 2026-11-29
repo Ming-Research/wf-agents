@@ -73,7 +73,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 45;
+pub const SCHEMA_VERSION: u32 = 46;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -233,10 +233,47 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(include_str!(
         "../../../db/migrations/202611291200-drop-the-table-of-what-the-owner-read-of-the-observations.sql"
     )),
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611291300-keep-the-switches-of-the-installation-in-one-table.sql"
+    )),
 ];
 
 // The migrations bring a database of every earlier version to this one.
 const _: () = assert!(MIGRATIONS.len() as u32 + 1 == SCHEMA_VERSION);
+
+/// A switch of the installation, which the store keeps as the rows of one table, each switch standing as its latest
+/// row says. A switch added here is also added to the name check of the table `switches`, by a migration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// Whether the sessions of works that wait are kept warm.
+    KeepWarm,
+    /// Whether the engine may move to another account at the usage limit of the one in use.
+    MovingOn,
+    /// Whether every work is paused.
+    EverythingPaused,
+}
+
+impl Switch {
+    /// Every switch.
+    pub const ALL: [Switch; 3] = [Switch::KeepWarm, Switch::MovingOn, Switch::EverythingPaused];
+
+    /// The name the table `switches` keeps the switch under.
+    pub fn name(self) -> &'static str {
+        match self {
+            Switch::KeepWarm => "keep_warm",
+            Switch::MovingOn => "moving_on",
+            Switch::EverythingPaused => "everything_paused",
+        }
+    }
+
+    /// How the switch stands where the store holds no row of it, as in a store that never kept one.
+    fn default(self) -> bool {
+        match self {
+            Switch::KeepWarm => true,
+            Switch::MovingOn | Switch::EverythingPaused => false,
+        }
+    }
+}
 
 /// The pause of everything, while it holds: when it began, and who set it, the owner or the engine as it started with
 /// works going on.
@@ -467,6 +504,29 @@ pub trait Storage {
 }
 
 impl Store {
+    /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
+    fn latest(&self, switch: Switch) -> Result<Option<(bool, Pauser, Time)>, Fault> {
+        let latest = (self.db)
+            .query_row(
+                "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT 1",
+                [switch.name()],
+                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?)),
+            )
+            .optional()?;
+        latest
+            .map(|(on, by, time)| Ok((on, tables::from_name("switches", by)?, Time(time))))
+            .transpose()
+    }
+
+    /// Keeps a switch as turned on or off by this person at this time.
+    fn keep_switch(&mut self, switch: Switch, on: bool, by: Pauser, at: Time) -> Result<(), Fault> {
+        (self.db).execute(
+            "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![switch.name(), on, tables::name("switches", &by)?, at.0],
+        )?;
+        Ok(())
+    }
+
     /// Opens the database at this path, making it with the schema where it is new or empty, and migrating it where it
     /// was made with an earlier version of the schema; refuses one made with any other version. One that is to be
     /// migrated is copied whole first ([`before_migration`]), and is refused where the copy cannot be taken.
@@ -630,63 +690,34 @@ impl Storage for Store {
     }
 
     fn everything_paused(&self) -> Result<Option<EverythingPaused>, Fault> {
-        let latest = (self.db)
-            .query_row(
-                "SELECT paused, pauser, time FROM everything_paused ORDER BY n DESC LIMIT 1",
-                [],
-                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?)),
-            )
-            .optional()?;
-        let Some((true, pauser, time)) = latest else {
-            return Ok(None);
-        };
-        Ok(Some(EverythingPaused {
-            since: Time(time),
-            by: tables::from_name("everything_paused", pauser)?,
-        }))
+        Ok(match self.latest(Switch::EverythingPaused)? {
+            Some((true, by, since)) => Some(EverythingPaused { since, by }),
+            _ => None,
+        })
     }
 
     fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), Fault> {
-        let pauser = tables::name("everything_paused", &by)?;
-        (self.db).execute(
-            "INSERT INTO everything_paused (paused, pauser, time) VALUES (?1, ?2, ?3)",
-            rusqlite::params![paused, pauser, at.0],
-        )?;
-        Ok(())
+        self.keep_switch(Switch::EverythingPaused, paused, by, at)
     }
 
     fn keeping_warm(&self) -> Result<bool, Fault> {
-        let latest = (self.db)
-            .query_row("SELECT warm FROM keep_warm ORDER BY n DESC LIMIT 1", [], |row| {
-                row.get::<_, bool>(0)
-            })
-            .optional()?;
-        Ok(latest.unwrap_or(true))
+        Ok(self
+            .latest(Switch::KeepWarm)?
+            .map_or(Switch::KeepWarm.default(), |(on, ..)| on))
     }
 
     fn keep_warm(&mut self, warm: bool, at: Time) -> Result<(), Fault> {
-        (self.db).execute(
-            "INSERT INTO keep_warm (warm, time) VALUES (?1, ?2)",
-            rusqlite::params![warm, at.0],
-        )?;
-        Ok(())
+        self.keep_switch(Switch::KeepWarm, warm, Pauser::Owner, at)
     }
 
     fn moving_on(&self) -> Result<bool, Fault> {
-        let latest = (self.db)
-            .query_row("SELECT moving FROM moving_on ORDER BY n DESC LIMIT 1", [], |row| {
-                row.get::<_, bool>(0)
-            })
-            .optional()?;
-        Ok(latest.unwrap_or(false))
+        Ok(self
+            .latest(Switch::MovingOn)?
+            .map_or(Switch::MovingOn.default(), |(on, ..)| on))
     }
 
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault> {
-        (self.db).execute(
-            "INSERT INTO moving_on (moving, time) VALUES (?1, ?2)",
-            rusqlite::params![moving, at.0],
-        )?;
-        Ok(())
+        self.keep_switch(Switch::MovingOn, moving, Pauser::Owner, at)
     }
 
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
@@ -767,8 +798,8 @@ impl Storage for Store {
     }
 
     fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {
-        let mut query = (self.db).prepare("SELECT paused, pauser, time FROM everything_paused ORDER BY n")?;
-        let rows = query.query_map([], |row| {
+        let mut query = (self.db).prepare("SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n")?;
+        let rows = query.query_map([Switch::EverythingPaused.name()], |row| {
             Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?))
         })?;
         let mut pauses = Vec::new();
@@ -776,7 +807,7 @@ impl Storage for Store {
             let (paused, pauser, time) = row?;
             pauses.push(PauseOfEverything {
                 paused,
-                by: tables::from_name("everything_paused", pauser)?,
+                by: tables::from_name("switches", pauser)?,
                 at: Time(time),
             });
         }

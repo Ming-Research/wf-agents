@@ -472,7 +472,7 @@ fn a_block_left_to_bring_to_agree_on_a_store_that_fails_as_it_is_written_stops_t
             .map(|(head, work)| (head, by_time(&work)))
             .collect();
         state.file.remove("moments");
-        state.file.remove("everything_paused");
+        take_the_pauses_of_everything(&mut state.file);
         state
     };
     assert_eq!(
