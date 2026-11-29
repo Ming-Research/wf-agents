@@ -299,18 +299,18 @@
   --button-press: color-mix(in srgb, var(--accent) 40%, var(--card));
   --choice-hover: color-mix(in srgb, var(--accent) 12%, var(--card));
   --choice-press: color-mix(in srgb, var(--accent) 24%, var(--card));
-  --taken: color-mix(in srgb, var(--accent) 40%, var(--card));
+  --taken: color-mix(in srgb, var(--accent) 52%, var(--card));
   --turn-line: color-mix(in srgb, currentColor 45%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --taken: color-mix(in srgb, var(--accent) 36%, black);
+    --taken: color-mix(in srgb, var(--accent) 52%, black);
   }
 }
 
 :root[data-theme='dark'] {
-  --taken: color-mix(in srgb, var(--accent) 36%, black);
+  --taken: color-mix(in srgb, var(--accent) 52%, black);
 }
 
 /* Tints: a colour at about a tenth over the card, for a fill that says the colour's meaning. Worked out from the
