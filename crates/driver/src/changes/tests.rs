@@ -374,7 +374,7 @@ fn an_item_is_cancelled_whatever_depends_on_it() {
     }
     // What depends on the cancelled item still does.
     let mut items = graph();
-    made(&mut items, ItemNumber(1), &Asked::Cancel);
+    made(&mut items, ItemNumber(1), &Asked::Cancel).expect("the item is held");
     assert_eq!(items[&ItemNumber(2)].item.depends_on, n(&[1]));
     assert_eq!(items[&ItemNumber(4)].item.depends_on, n(&[1, 3]));
 }
@@ -761,7 +761,7 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
                 if let Ok(changed) = &judged
                     && changed[0]
                 {
-                    made(&mut in_turn, *item, asked);
+                    made(&mut in_turn, *item, asked).expect("the item is held");
                 }
                 each.push(judged.is_ok());
             }
@@ -773,7 +773,7 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
                     );
                     for ((item, asked), changed) in asked.iter().zip(changed) {
                         if changed {
-                            made(&mut items, *item, asked);
+                            made(&mut items, *item, asked).expect("the item is held");
                         }
                     }
                     assert_eq!(
