@@ -1090,14 +1090,12 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
 
 #[test]
 fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() {
-    // The hook is the whole process's: this test must stay alone in its binary, or it hides the panics of the others.
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Seen::default();
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (stopped, mut s) = one_history(seed, true, false, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, false, &mut quiet);
@@ -1107,7 +1105,7 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
             s.pinged += warm.pinged;
             s.judged += warm.judged;
             s
-        }));
+        });
         match outcome {
             Ok(s) => {
                 seen.stops.kept += s.stops.kept;
@@ -1140,23 +1138,12 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
                 seen.pinged += s.pinged;
                 seen.judged += s.judged;
             }
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     let counts = [
         ("kept as the driver stopped", seen.stops.kept),

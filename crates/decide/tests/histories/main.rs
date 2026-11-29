@@ -77,7 +77,7 @@ mod room;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
 
 use decide::run::{self, Failure, Log, Requires, Return, ReturnRules, Step, Unmet};
 use decide::{
@@ -1668,10 +1668,6 @@ fn one_history(seed: u64, drawn: Drawn, log: &mut Vec<String>, verdict: &mut Ver
     }
 }
 
-/// Held while a test runs its histories: each silences the panic hook while its histories run and gives it back
-/// before it fails, and two tests side by side would each take the other's.
-static HOOK: Mutex<()> = Mutex::new(());
-
 /// Runs `f` on each seed from `from` to below `to` on as many threads as the machine has cores, and gives the results
 /// in seed order.
 fn in_parallel<T: Send>(from: u64, to: u64, f: impl Fn(u64) -> T + Sync) -> Vec<T> {
@@ -1712,21 +1708,18 @@ const BATCHES: u64 = 10;
 /// them or [`BATCHES`] batches ran, and fails if one breaks a property, or if fewer than [`FLOOR`] reached one of them.
 /// The seeds are the same each time, so a run is: a rarer situation takes more of them.
 fn histories(drawn: Drawn, seeds: u64, reached: &[&str]) {
-    let _hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Seen::default();
     // In how many histories each situation was reached.
     let mut in_histories: BTreeMap<&'static str, u64> = BTreeMap::new();
-    let mut broken: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
     let mut ran = 0;
     while ran < seeds * BATCHES {
         let batch = ran..ran + seeds;
         let results = in_parallel(batch.start, batch.end, |seed| {
             let mut log = Vec::new();
             let mut verdict = Verdict::default();
-            let outcome = panic::catch_unwind(AssertUnwindSafe(|| one_history(seed, drawn, &mut log, &mut verdict)));
+            let outcome = panics.catch(|| one_history(seed, drawn, &mut log, &mut verdict));
             (verdict, outcome, log)
         });
         for (seed, (verdict, outcome, log)) in batch.clone().zip(results) {
@@ -1736,43 +1729,24 @@ fn histories(drawn: Drawn, seeds: u64, reached: &[&str]) {
                     *in_histories.entry(what).or_default() += 1;
                 }
             }
-            let mut message = match outcome {
-                Err(e) => (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default(),
-                Ok(()) => String::new(),
-            };
-            for (property, what) in &verdict.broken {
-                broken.entry(property).or_default().push(seed);
-                if !message.is_empty() {
-                    message.push_str("; ");
-                }
-                message.push_str(&format!("{property}: {what}"));
+            let log: Arc<[String]> = log.into();
+            if let Err(panicked) = &outcome {
+                cases.add_panic(seed, panicked, Arc::clone(&log));
             }
-            if !message.is_empty() {
-                failures.push((seed, message, log));
+            for (property, what) in &verdict.broken {
+                cases.add(seed, property, what, Arc::clone(&log));
             }
         }
         ran = batch.end;
         let short = (reached.iter()).any(|what| in_histories.get(what).copied().unwrap_or(0) < FLOOR);
-        if !short || !failures.is_empty() {
+        if !short || !cases.is_empty() {
             break;
         }
     }
     let seeds = ran;
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let by_property: Vec<_> = (broken.iter())
-            .map(|(p, s)| format!("{p}: {} histories, the first {:?}", s.len(), &s[..s.len().min(5)]))
-            .collect();
-        let seeds_failed: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {seeds} histories failed.\n\nproperties broken:\n{}\n\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            by_property.join("\n"),
-            seeds_failed.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(seeds) {
+        panic!("{report}");
     }
     // How often the rounds that failed were reached, said whatever comes of the test: written to the standard error
     // itself, which the test harness does not hold back as it holds back what a test prints.

@@ -81,9 +81,9 @@ impl Panics {
     /// Runs `f` and gives what it returns, or what it panicked with and where, on whichever thread it is called.
     pub fn catch<T>(&self, f: impl FnOnce() -> T) -> Result<T, Panicked> {
         PLACE.with(|cell| cell.borrow_mut().take());
-        CATCHING.with(|catching| catching.set(true));
+        let outer = CATCHING.with(|catching| catching.replace(true));
         let caught = panic::catch_unwind(AssertUnwindSafe(f));
-        CATCHING.with(|catching| catching.set(false));
+        CATCHING.with(|catching| catching.set(outer));
         caught.map_err(|payload| {
             let message = payload
                 .downcast_ref::<String>()
