@@ -477,8 +477,8 @@ fn a_name_that_tidy_cuts_short_makes_the_line_no_co_author() {
     let said = squash(&format!("Body.\n\n{line}"), &[], &cutting);
     assert_eq!(said, format!("Body.\n\n{line}\n(cut)\n\nItem: 36\nWork: W12"));
     let commit = format!("First\n\n{line}");
-    let from_a_commit = squash("", &[commit.as_str()], &cutting);
-    assert_eq!(from_a_commit, "Item: 36\nWork: W12");
+    let from_a_commit = squash("Body.", &[commit.as_str()], &cutting);
+    assert_eq!(from_a_commit, "Body.\n(cut)\n\nItem: 36\nWork: W12");
 }
 
 // A real co-author whose name holds a mention or a closing word still reaches the host as one, with the name broken and
