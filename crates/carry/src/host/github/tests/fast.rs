@@ -1721,3 +1721,80 @@ async fn the_tests_a_run_stopped_or_did_not_start_for_its_budget_are_said_apart_
         }]
     );
 }
+
+/// The lines `tools::tests::b` says in [`junit_said`]: a state of a work printed line by line, as the test that stopped
+/// the work W377 printed its whole state, with a character of more than one byte in each.
+pub(super) fn said_lines(lines: usize) -> String {
+    (0..lines)
+        .map(|n| format!("state of the work {n:06} é"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The JUnit of a run in which `tools::tests::a` passed, `tools::tests::b` failed saying `said` and `tools::tests::c`
+/// failed saying one line.
+pub(super) fn junit_said(said: &str) -> Vec<(String, Vec<u8>)> {
+    let xml = format!(
+        r#"<testsuites><testsuite name="carry">
+  <testcase name="tools::tests::a" time="0.12"/>
+  <testcase name="tools::tests::b" time="0.3"><failure message="assertion failed">{said}</failure></testcase>
+  <testcase name="tools::tests::c" time="0.2"><failure message="assertion failed">c panicked</failure></testcase>
+</testsuite></testsuites>"#
+    );
+    vec![("test.xml".to_string(), xml.into_bytes())]
+}
+
+/// What `tools::tests::b` is said to have said in a result, the fence not included, and how many bytes the result says
+/// it left out of it, none where it says none.
+pub(super) fn said_of_b(result: &str) -> (String, Option<usize>) {
+    let head = "- tools::tests::b: failed in 0.3 s\n  What it said:\n```\n";
+    let body = result.split_once(head).expect("the test is said").1;
+    let body = body
+        .split_once("\n```\n")
+        .expect("what it said is fenced")
+        .0
+        .to_string();
+    let words = tool().result.expect("the tool has result words").output_cut;
+    let (before, after) = words.split_once("{bytes}").expect("the words say how many bytes");
+    let left = body.lines().find_map(|line| {
+        let counted = line.strip_prefix(before)?.strip_suffix(after)?;
+        counted.parse().ok()
+    });
+    (body, left)
+}
+
+// A test that failed saying a million bytes is given as its beginning and its end in the bytes the tool's words allow,
+// the bytes left out said, and the next test that failed is still said whole: one test does not take the room of the
+// others. The one test of the bound on what a test said, for the fast workflow; alone, a repository on disk and GitHub
+// in memory.
+#[tokio::test]
+async fn a_failed_test_that_said_more_than_the_bound_is_given_its_beginning_and_its_end_with_the_bytes_left_out() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let said = said_lines(40_000);
+    hub.github().fast(
+        &head,
+        vec![job("test", Outcome::Failed("failure".into()), 5)],
+        Some(("test-results", junit_said(&said))),
+    );
+    let asked = named(&["tools::tests::a", "tools::tests::b", "tools::tests::c"], &[]);
+    let result = hub.named_check(&asked).await.unwrap().expect("nothing stopped it");
+    let bound = tool().result.expect("the tool has result words").output_bytes;
+    let (body, left) = said_of_b(&result);
+    assert!(body.len() <= bound, "{} of {bound}", body.len());
+    assert!(body.starts_with("state of the work 000000 é\n"), "{body}");
+    assert!(body.ends_with("\nstate of the work 039999 é"), "{body}");
+    let left = left.expect("what was left out is said");
+    let marker = tool().result.unwrap().output_cut.replace("{bytes}", &left.to_string());
+    let kept = body.len() - marker.len() - 2;
+    assert_eq!(
+        kept + left,
+        said.len(),
+        "the bytes said kept and left out are the bytes it said"
+    );
+    assert!(
+        result.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"),
+        "{result}"
+    );
+    assert!(result.len() < 3 * bound, "the result is {} bytes", result.len());
+}

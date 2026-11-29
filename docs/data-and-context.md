@@ -120,6 +120,11 @@ new session lacks it.
     At a cell's first round there is no version it last worked from, and a datum of the second kind is filled as its
     latest.
 
+    A version, and what changed in it, is filled whole only as far as a bound in the flow's words allows
+    (`agents/message/given.toml`). One longer is filled as its beginning and its end, with the bytes left out said where
+    they were and, after it, where the whole is kept: so that no one version makes a message longer than the model
+    takes. The records hold every version whole.
+
 18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
 
 19. Where several data are new in one round, each is filled by its own kind, and none changes how another is filled.

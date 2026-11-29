@@ -180,8 +180,10 @@ fn entered(
         let version = |v: &VersionView| -> Result<Version, String> {
             Ok(Version {
                 number: number_of(block, v.at)?,
+                place: v.at.0,
                 value: v.value.clone(),
                 content: given_as(work, carried, block, v.at).to_string(),
+                given_in_place: carried.given_as.contains_key(&(block.clone(), v.at)),
                 by: by(flow, &records, block, v),
             })
         };
@@ -354,8 +356,10 @@ fn entered(
                     if let (false, false, Some(v)) = (given, held, of) {
                         let written = Version {
                             number: number_of(block, v.at)?,
+                            place: v.at.0,
                             value: v.value.clone(),
                             content: given_as(work, carried, block, v.at).to_string(),
+                            given_in_place: carried.given_as.contains_key(&(block.clone(), v.at)),
                             by: by(flow, &records, block, v),
                         };
                         values.written_over.push((block.clone(), written));

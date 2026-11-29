@@ -633,6 +633,74 @@ pub fn fenced(text: &str) -> String {
     format!("{fence}\n{text}\n{fence}")
 }
 
+/// A text in at most `budget` bytes: as it is where it is no longer, and otherwise its beginning and its end with
+/// `left`, in which `{bytes}` is how many bytes were left out, on a line between them. The beginning is as many whole
+/// lines as fit in two thirds of what the marker leaves, the end as many whole lines as fit in the rest; where a line
+/// is longer than that room, the beginning or the end is a part of it, cut at a character. The marker is longer than
+/// `budget` only where `budget` has no room for it.
+pub fn within(text: &str, budget: usize, left: &str) -> String {
+    within_counted(text, budget, left).0
+}
+
+/// [`within`], and how many bytes it left out: none where the text is as it was.
+pub fn within_counted(text: &str, budget: usize, left: &str) -> (String, usize) {
+    if text.len() <= budget {
+        return (text.to_string(), 0);
+    }
+    let marker = |bytes: usize| left.replace("{bytes}", &bytes.to_string());
+    // Two bytes are the line breaks around the marker, which is at its longest where every byte is left out.
+    let room = budget.saturating_sub(marker(text.len()).len() + 2);
+    let head = head_within(text, room * 2 / 3);
+    let tail = tail_within(&text[head.len()..], room - head.len().min(room));
+    let (head, tail) = (head.trim_end_matches('\n'), tail.trim_start_matches('\n'));
+    let out = text.len() - head.len() - tail.len();
+    (format!("{head}\n{}\n{tail}", marker(out)), out)
+}
+
+/// The most whole lines of a text, each with its line break, that fit in `room` bytes; where the first is longer, the
+/// most of it that does, at a character.
+fn head_within(text: &str, room: usize) -> &str {
+    let cut = char_boundary_before(text, room);
+    match text[..cut].rfind('\n') {
+        Some(i) => &text[..=i],
+        None => &text[..cut],
+    }
+}
+
+/// The most whole lines at the end of a text that fit in `room` bytes; where the last is longer, the most of it that
+/// does, at a character.
+fn tail_within(text: &str, room: usize) -> &str {
+    let from = char_boundary_after(text, text.len().saturating_sub(room));
+    let starts_a_line = from == 0 || text.as_bytes()[from - 1] == b'\n';
+    let line = match text[from..].find('\n') {
+        _ if starts_a_line => from,
+        Some(i) => from + i + 1,
+        None => text.len(),
+    };
+    match line < text.len() {
+        true => &text[line..],
+        false => &text[from..],
+    }
+}
+
+/// The last place at or before `at` where a character begins, or the end of the text where `at` is past it.
+fn char_boundary_before(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// The first place at or after `at` where a character begins.
+fn char_boundary_after(text: &str, at: usize) -> usize {
+    let mut at = at;
+    while !text.is_char_boundary(at) {
+        at += 1;
+    }
+    at
+}
+
 /// A text sent as written, or nothing where there is none.
 pub fn written(text: &str) -> Vec<Piece> {
     if text.is_empty() {
@@ -868,5 +936,65 @@ mod tests {
                 "tools/y.toml: names the setting `github.checks`, which has no value",
             ]
         );
+    }
+    const LEFT: &str = "[{bytes} bytes left out]";
+
+    /// The bytes a cut text left out, as its marker says them.
+    fn said_left(cut: &str) -> usize {
+        let marker = cut
+            .lines()
+            .find(|l| l.starts_with('[') && l.ends_with(" bytes left out]"))
+            .expect("a marker");
+        marker
+            .trim_start_matches('[')
+            .trim_end_matches(" bytes left out]")
+            .parse()
+            .expect("a number")
+    }
+
+    #[test]
+    fn a_text_that_fits_is_given_as_it_is() {
+        let text = "a\n\nb  \n";
+        assert_eq!(within(text, text.len(), LEFT), text);
+        assert_eq!(within("", 0, LEFT), "");
+    }
+
+    #[test]
+    fn a_text_too_long_keeps_its_first_lines_and_its_end_in_the_bytes_given_and_says_how_many_it_left_out() {
+        let text: String = (0..1000).map(|n| format!("line {n:04}\n")).collect();
+        let cut = within(&text, 400, LEFT);
+        assert!(cut.len() <= 400, "{}", cut.len());
+        assert!(cut.starts_with("line 0000\n") && cut.ends_with("line 0999"), "{cut}");
+        // What stands before and after the marker, with what it says was left out, is the whole text.
+        let (head, rest) = cut.split_once("\n[").expect("a marker");
+        let tail = rest.split_once("]\n").expect("the marker ends").1;
+        assert_eq!(head.len() + said_left(&cut) + tail.len(), text.len(), "{cut}");
+        // A marker is on a line of its own, and only whole lines are kept where a line fits.
+        assert!(
+            head.lines().all(|l| l.len() == 9) && tail.lines().all(|l| l.len() == 9),
+            "{cut}"
+        );
+    }
+
+    #[test]
+    fn a_line_longer_than_the_bytes_given_keeps_its_beginning_and_its_end_at_characters() {
+        let line = "é".repeat(5000);
+        let cut = within(&line, 301, LEFT);
+        assert!(cut.len() <= 301, "{}", cut.len());
+        let (head, rest) = cut.split_once("\n[").expect("a marker");
+        let tail = rest.split_once("]\n").expect("the marker ends").1;
+        assert!(
+            head.starts_with('é') && tail.ends_with('é') && !head.is_empty() && !tail.is_empty(),
+            "{cut}"
+        );
+        assert_eq!(head.len() + said_left(&cut) + tail.len(), line.len());
+    }
+
+    #[test]
+    fn a_text_one_byte_over_is_cut_and_one_at_the_bytes_is_not() {
+        let text = "x".repeat(1000);
+        assert_eq!(within(&text, 1000, LEFT), text);
+        let cut = within(&text, 999, LEFT);
+        assert!(cut.len() <= 999 && cut.contains(" bytes left out]"), "{cut}");
     }
 }

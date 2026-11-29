@@ -55,6 +55,10 @@ skipped = "skipped"
 not_run = "not run: {why}"
 not_built = "not built: {why}"
 output = "  What it said:\n{said}"
+# What a test that failed said is given in at most `output_bytes`: one that said more is given as its beginning and its
+# end, with `output_cut` between them where the bytes it left out are said. One test cannot take the room of the others.
+output_bytes = 4000
+output_cut = "[{bytes} bytes of what it said are left out]"
 also_on_main = "  This test also failed on {main}, at its head {head}."
 job = "- {name}: {how}{time}{link}"
 link = " {url}"

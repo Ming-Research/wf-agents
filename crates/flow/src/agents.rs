@@ -1606,6 +1606,10 @@ pub struct ResultWords {
     pub not_built: String,
     /// What a test that failed said, as the results hold it: `{said}`.
     pub output: String,
+    /// The most bytes of what a test that failed said that a result holds: its beginning and its end, where it is
+    /// longer, and between them `output_cut`, in which `{bytes}` is how many bytes were left out.
+    pub output_bytes: usize,
+    pub output_cut: String,
     /// Said beneath the line of a test that failed and is red on the main of the project as well, as the engine knows
     /// it from the checks it ran on main's head: `{main}` the main branch's name, `{head}` the head it failed on.
     pub also_on_main: String,
@@ -1938,6 +1942,8 @@ pub struct Given {
     pub by_owner: String,
     /// How a block whose lines name entries of the design tree (`names_tree_entries`) is given in place of its names.
     pub entries: Entries,
+    /// How much of a version's content a round is given.
+    pub bound: Bound,
     pub latest: GivenKind,
     pub last_and_latest: GivenKind,
     pub all: GivenKind,
@@ -1950,6 +1956,26 @@ pub struct Given {
 pub struct Entries {
     pub file: String,
     pub gone: String,
+}
+
+/// How much of a version of a datum, and of what changed in it, a round is given: at most `content_bytes`, its
+/// beginning and its end where it is longer, with `inside` between them (`{bytes}` how many bytes were left out), and
+/// after it, outside what the datum holds, one line of words: `cut` where the content is a version's own and no longer
+/// than `readable_bytes`, the most the tool `query` reads of a stored value, `cut_unread` where it is longer,
+/// `cut_given` where it is what the carrier gives in place of the version's own, and `cut_change` where it is what
+/// changed. In them `{left}` is the bytes left out, `{size}` the bytes there were, `{block}` the datum, `{number}` the
+/// version's number among the datum's, and, in `cut`, `{place}` the place of the version in the records, which is
+/// `contents.version`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bound {
+    pub content_bytes: usize,
+    pub readable_bytes: usize,
+    pub inside: String,
+    pub cut: String,
+    pub cut_unread: String,
+    pub cut_given: String,
+    pub cut_change: String,
 }
 
 /// How a datum given in one kind is put in.
