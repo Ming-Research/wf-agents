@@ -3808,6 +3808,7 @@ mod tests {
                 held: None,
                 pull: None,
                 changed: None,
+                look_failed: None,
                 unread: false,
                 followed: false,
                 news: Vec::new(),
