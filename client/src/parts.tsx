@@ -69,11 +69,13 @@ export function Bar({ name, views, current, end }: {
 
 /// A button: words in a hairline box; `primary` for the one action a view exists for. `submit` sends the form it is
 /// in; `disabled` while it cannot be pressed yet, or while what it sent is on its way.
-export function Button({ primary, submit, disabled, title, onClick, children }: {
+export function Button({ primary, submit, disabled, title, keys, onClick, children }: {
   primary?: boolean;
   submit?: boolean;
   disabled?: boolean;
   title?: string;
+  /// The keys that press it, drawn in brackets after its words.
+  keys?: string;
   onClick?: () => void;
   children: ReactNode;
 }) {
@@ -83,6 +85,7 @@ export function Button({ primary, submit, disabled, title, onClick, children }: 
       className={primary ? 'button button-primary' : 'button'}
       disabled={disabled}
       title={title}
+      data-keys={keys}
       onClick={onClick}
     >
       {children}

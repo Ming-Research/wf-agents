@@ -349,6 +349,11 @@ button {
   color: var(--on-colour);
 }
 
+/* The keys that press a button, in brackets after its words, as its words are written. */
+.button[data-keys]::after {
+  content: '\00a0(' attr(data-keys) ')';
+}
+
 /* A button that cannot be pressed yet, or whose act is on its way: on the ground, muted, and no hover. */
 .button:disabled {
   border-color: var(--line);

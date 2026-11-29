@@ -1923,10 +1923,9 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
       <div className="write-line">
         {/* Only the cell the engine chooses: a name written with `@` is the owner's words, and reaches no one of itself. */}
         <span className="muted small write-readers">Goes to {title(reaches)}</span>
-        <Button primary disabled={waiting || text.trim() === ''} onClick={submit}>
+        <Button primary disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
-        <SendKey />
       </div>
       {refused !== null && <p className="failed small">{refused}</p>}
     </>
@@ -1941,12 +1940,8 @@ const sendsOnKey = (can: boolean, submit: () => void) => (e: KeyOnBox<HTMLTextAr
   if (can) submit();
 };
 
-/// After a box's Send, the keys that press it from the box, as the console's keys are drawn.
-const SendKey = () => (
-  <kbd className="key" title={`${MESSAGE_BOX.key}: ${MESSAGE_BOX.keyDoes}`}>
-    {MESSAGE_BOX.key}
-  </kbd>
-);
+/// What a box's Send says on pointing at it: the keys that press it from the box.
+const SEND_KEYS = `${MESSAGE_BOX.key}: ${MESSAGE_BOX.keyDoes}`;
 
 /// Where the owner's draft of a message to the architect in an item's talk is kept, by the item, the talk being the
 /// item's.
@@ -2047,12 +2042,10 @@ function TalkBox({ item, after, say, sent }: {
         onChange={(e) => type(e.target.value)}
         onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
       />
-      <div className="write-line">
-        <span className="muted small write-readers">{TALK_WORDS.goes}</span>
-        <Button primary disabled={waiting || text.trim() === ''} onClick={submit}>
+      <div className="write-line write-line-end">
+        <Button primary disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
-        <SendKey />
       </div>
       {refused !== null && <p className="failed small">{refused}</p>}
     </div>
