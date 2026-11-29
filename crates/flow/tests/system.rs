@@ -528,8 +528,10 @@ fn each_of_many_tests_that_said_a_great_deal_is_given_its_own_beginning_and_end(
 #[test]
 fn a_test_that_said_three_and_a_half_million_bytes_in_one_line_is_given_its_two_ends_at_characters() {
     let words = result_words();
-    let said = format!("{{\"state\":\"{}\"}}", "é".repeat(1_750_000));
-    assert!(!said.contains('\n'));
+    // Characters of two, three and four bytes, so that the places the two ends are cut at fall inside a character
+    // whatever the room they are given.
+    let said = format!("{{\"state\":\"{}\"}}", "é€😀".repeat(388_889));
+    assert!(!said.contains('\n') && said.len() > 3_500_000);
     let given = words.given(&failed_saying(&words, "tests::one_line", &said));
     let inside = given.split_once("```\n").expect("a fence opens").1;
     let inside = inside.rsplit_once("\n```").expect("a fence closes").0;
@@ -537,7 +539,10 @@ fn a_test_that_said_three_and_a_half_million_bytes_in_one_line_is_given_its_two_
     let parts: Vec<&str> = inside.split('\n').collect();
     assert_eq!(parts.len(), 3, "{inside}");
     let (head, marker, tail) = (parts[0], parts[1], parts[2]);
-    assert!(head.starts_with("{\"state\":\"é") && tail.ends_with("é\"}"), "{inside}");
+    assert!(
+        head.starts_with("{\"state\":\"é€😀é") && tail.ends_with("😀\"}"),
+        "{inside}"
+    );
     let left = words
         .output_cut
         .replace("{lines}", "0")
