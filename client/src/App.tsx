@@ -7,16 +7,16 @@
 import { Fragment, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Definition, type Flow, type Given, type Installed, load } from './api';
-import { Chart, type Chosen, MATRIX_MARKS } from './Chart';
+import { Chart, type Chosen, MATRIX_OWN } from './Chart';
 import { LazyConsolePage } from './console/lazy';
 import { type BarItems, Engine, useBarItems } from './Engine';
 import { ItemTitlesProvider } from './itemNumbers';
 import { aheadCount, installationWaits, areasNewCount, waitingCount } from './works/waiting';
 import { aheadCount as aheadWords, unreadCount, waitCount } from './works/words';
 import { LazyFlowChart } from './graph/lazy';
-import { FLOWCHART_MARKS, chartOf } from './graph/model';
+import { FLOWCHART_OWN, chartOf } from './graph/model';
 import { Legend, MARKS, type MarkKey } from './marks';
-import { matrix } from './matrix';
+import { FLOW_SHARED_MARKS, matrix } from './matrix';
 import { usesFixtures } from './mock-data';
 import { useNotifications } from './notify';
 import { ObservationsView } from './observations/ObservationsView';
@@ -436,9 +436,10 @@ export function FlowPage({ definition, given, active = true }: {
           {definition.installed && <InstalledVersion installed={definition.installed} />}
           <span className="view-facts" title="flow.toml">
             {limitsWords(flow)}
-            {/* The flowchart has no rows for the tools or for what every agent's cell is given alike: its view's line
-                names them, as `flow.toml` writes them; the matrix draws them as bands of rows. */}
-            {chartView === 'flowchart' && flow.tools.length > 0 && (
+            {/* The same on both charts: the tools and what every agent's cell is given alike are named here as
+                `flow.toml` writes them, each opening its panel; the matrix also draws them as bands of rows
+                (principle say-a-thing-once). */}
+            {flow.tools.length > 0 && (
               <>
                 {' · tools '}
                 {flow.tools.map((t, i) => (
@@ -456,7 +457,7 @@ export function FlowPage({ definition, given, active = true }: {
                 ))}
               </>
             )}
-            {chartView === 'flowchart' && flow.everyAgent.reads.length > 0 && (
+            {flow.everyAgent.reads.length > 0 && (
               <>
                 {' · '}
                 <button
@@ -472,6 +473,23 @@ export function FlowPage({ definition, given, active = true }: {
             )}
           </span>
           <span className="view-end">
+            {/* Always drawn, in one place, so that the switch at the right end never moves as the chart changes. */}
+            <label
+              className={`view-toggle ${chartView === 'matrix' ? 'off' : ''}`}
+              title={
+                chartView === 'matrix'
+                  ? 'Arrows a write runs are drawn on the flowchart only'
+                  : 'Every arrow a write runs; else only those into and out of the cell chosen'
+              }
+            >
+              <input
+                type="checkbox"
+                checked={dataArrows}
+                disabled={chartView === 'matrix'}
+                onChange={(e) => setDataArrows(e.target.checked)}
+              />
+              Data arrows
+            </label>
             <Switch<ChartView>
               label="Matrix or flowchart"
               value={chartView}
@@ -481,22 +499,13 @@ export function FlowPage({ definition, given, active = true }: {
                 { value: 'flowchart', name: 'Flowchart' },
               ]}
             />
-            {chartView === 'flowchart' && (
-              <label
-                className="view-toggle"
-                title="Every arrow a write runs; else only those into and out of the cell chosen"
-              >
-                <input type="checkbox" checked={dataArrows} onChange={(e) => setDataArrows(e.target.checked)} />
-                Data arrows
-              </label>
-            )}
           </span>
         </div>
         <div className="view-row">
           {chartView === 'matrix' ? (
-            <Legend marks={[...MATRIX_MARKS, ...changed]} counts={{ wayBack: drawn.waysBack }} />
+            <Legend marks={[...FLOW_SHARED_MARKS, ...changed]} own={MATRIX_OWN} counts={{ wayBack: drawn.waysBack }} />
           ) : (
-            <Legend marks={[...FLOWCHART_MARKS, ...changed]} counts={{ wayBack: graphWaysBack }} />
+            <Legend marks={[...FLOW_SHARED_MARKS, ...changed]} own={FLOWCHART_OWN} counts={{ wayBack: graphWaysBack }} />
           )}
         </div>
       </div>

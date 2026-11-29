@@ -24,10 +24,10 @@
 // cell's file says of it beside the condition's and its way back along it; the engine's tools, one to a tool, a small
 // square under each cell that may call it, since a call is a step of the work; and what `[every_agent]` names, one to a
 // name as `flow.toml` writes it, under each cell what runs it there and what its own file says of those data, the row's
-// words saying what every agent's cell only reads. A band's row is tagged with its kind, and a datum's is named with
-// its values and signs; the corner names only the cells.
+// words saying what every agent's cell only reads. Each group of rows, the data's too, is a band under a title that says
+// its kind (`BandTitle`), and a datum's row is named with its values and signs; the corner names only the cells.
 
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { Children, type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 
 import type { Block, Cell, InputKind } from './api';
 import {
@@ -38,6 +38,7 @@ import {
   type LineRow,
   type LineSpot,
   type Mark,
+  FLOW_SHARED_MARKS,
   type Matrix,
   type Spot,
   type ToolRow,
@@ -46,6 +47,8 @@ import type { MarkKey } from './marks';
 import { Arrow, CROSS, Edge, Sign, TICK } from './parts';
 import { WIDTH_KEYS, useKeptWidth, useKeptWidths } from './sizes';
 import {
+  BAND_TITLES,
+  type BandKind,
   cellSays,
   everyIs,
   everyMarkWords,
@@ -213,25 +216,12 @@ function conditionParts({ when, value, requires }: ConditionSpot): ReactNode[] {
   return parts;
 }
 
-/// The marks the chart draws, in the order its legend lists them (`Legend` in marks.tsx), each named by its key; the
-/// way back with how many the flow has.
-export const MATRIX_MARKS: MarkKey[] = [
-  'line',
-  'whenYes',
-  'whenNo',
-  'requires',
-  'tools',
-  'watches',
-  'reads',
-  'outputs',
-  'wayBack',
-  'latest',
-  'lastAndLatest',
-  'all',
-  'people',
-  'outside',
-  'shown',
-];
+/// The marks only the matrix draws, which its legend lists after the marks both charts draw (`FLOW_SHARED_MARKS` in
+/// marks.tsx): the line, the conditions' marks, the tools, what a cell writes and the sign of what is shown.
+export const MATRIX_OWN: MarkKey[] = ['line', 'whenYes', 'whenNo', 'tools', 'outputs', 'shown'];
+
+/// The marks the chart draws, in the order its legend lists them (`Legend` in marks.tsx).
+export const MATRIX_MARKS: MarkKey[] = [...FLOW_SHARED_MARKS, ...MATRIX_OWN];
 
 /// The widths the columns of a chart take, in pixels: the names' column at first and as dragged, and a cell's column at
 /// most when dragged. Kept in step with tokens.css.
@@ -365,63 +355,55 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
             <WordsHead about={about} saying={saying} onPoint={unpoint} />
           </tr>
         </thead>
-        {lines.length > 0 && (
-          <tbody className="band">
-            {lines.map((row) => (
-              <LineLine
-                key={row.name}
+        <Band kind="lines" cells={cells}>
+          {lines.map((row) => (
+            <LineLine
+              key={row.name}
+              row={row}
+              chosen={chosenLine === row.name}
+              onChoose={() => onChoose(chosenLine === row.name ? null : { line: row.name })}
+              {...band}
+            />
+          ))}
+        </Band>
+        <Band kind="conditions" cells={cells}>
+          {conditions.map((row) => {
+            const isChosen = row.test ? chosenTest === row.name : chosenBlock === row.block;
+            const chosenNow: Chosen = row.test ? { test: row.name } : { block: row.name };
+            return (
+              <ConditionLine
+                key={`${row.test ? 'test' : 'block'}:${row.name}`}
                 row={row}
-                chosen={chosenLine === row.name}
-                onChoose={() => onChoose(chosenLine === row.name ? null : { line: row.name })}
+                chosen={isChosen}
+                onChoose={() => onChoose(isChosen ? null : chosenNow)}
                 {...band}
               />
-            ))}
-          </tbody>
-        )}
-        {conditions.length > 0 && (
-          <tbody className="band">
-            {conditions.map((row) => {
-              const isChosen = row.test ? chosenTest === row.name : chosenBlock === row.block;
-              const chosenNow: Chosen = row.test ? { test: row.name } : { block: row.name };
-              return (
-                <ConditionLine
-                  key={`${row.test ? 'test' : 'block'}:${row.name}`}
-                  row={row}
-                  chosen={isChosen}
-                  onChoose={() => onChoose(isChosen ? null : chosenNow)}
-                  {...band}
-                />
-              );
-            })}
-          </tbody>
-        )}
-        {tools.length > 0 && (
-          <tbody className="band">
-            {tools.map((row) => (
-              <ToolLine
-                key={row.name}
-                row={row}
-                chosen={chosenTool === row.name}
-                onChoose={() => onChoose(chosenTool === row.name ? null : { tool: row.name })}
-                {...band}
-              />
-            ))}
-          </tbody>
-        )}
-        {every.length > 0 && (
-          <tbody className="band">
-            {every.map((row) => (
-              <EveryLine
-                key={row.name}
-                row={row}
-                chosen={chosenEvery || (chosenBlock !== null && row.blocks.includes(chosenBlock))}
-                onChoose={() => onChoose(chosenEvery ? null : { everyAgent: true })}
-                {...band}
-              />
-            ))}
-          </tbody>
-        )}
-        <tbody>
+            );
+          })}
+        </Band>
+        <Band kind="tools" cells={cells}>
+          {tools.map((row) => (
+            <ToolLine
+              key={row.name}
+              row={row}
+              chosen={chosenTool === row.name}
+              onChoose={() => onChoose(chosenTool === row.name ? null : { tool: row.name })}
+              {...band}
+            />
+          ))}
+        </Band>
+        <Band kind="every" cells={cells}>
+          {every.map((row) => (
+            <EveryLine
+              key={row.name}
+              row={row}
+              chosen={chosenEvery || (chosenBlock !== null && row.blocks.includes(chosenBlock))}
+              onChoose={() => onChoose(chosenEvery ? null : { everyAgent: true })}
+              {...band}
+            />
+          ))}
+        </Band>
+        <Band kind="data" cells={cells}>
           {blocks.map((row, r) => {
             const isChosen = row.group ? chosenGroup === row.name : chosenBlock === row.name;
             const what = row.group ? listed(row.group) : (row.block?.what ?? '');
@@ -460,7 +442,7 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
               </tr>
             );
           })}
-        </tbody>
+        </Band>
       </table>
     </div>
   );
@@ -595,7 +577,6 @@ function BlockHead(props: { row: BlockRow; chosen: boolean; onChoose: () => void
           <span className="block-name" title={row.name}>
             {row.name}
           </span>
-          <span className="row-label">group</span>
         </button>
       </th>
     );
@@ -638,11 +619,10 @@ export type BandProps = {
   onPoint: (c: number | null) => void;
 };
 
-/// The head of a band's row: its name, what kind of row it is, and what more its name carries; chosen by its name, it
-/// opens its panel.
+/// The head of a band's row: its name, and what more its name carries; chosen by its name, it opens its panel. What
+/// kind of row it is, the band's title says.
 function BandHead(props: {
   name: string;
-  label: string;
   dataKey?: string;
   aria: string;
   nameClass?: string;
@@ -651,17 +631,40 @@ function BandHead(props: {
   onPoint: (c: number | null) => void;
   children?: ReactNode;
 }) {
-  const { name, label, dataKey, aria, nameClass, chosen, onChoose, onPoint, children } = props;
+  const { name, dataKey, aria, nameClass, chosen, onChoose, onPoint, children } = props;
   return (
     <th scope="row" className="lead block-head" data-key={dataKey} onMouseEnter={() => onPoint(null)}>
       <button type="button" className="head-button" aria-pressed={chosen} aria-label={aria} onClick={onChoose}>
         <span className={`block-name ${nameClass ?? ''}`} title={name}>
           {name}
         </span>
-        <span className="row-label">{label}</span>
         {children}
       </button>
     </th>
+  );
+}
+
+/// The title of a group of rows, over its first row: in the column of the rows' names, which stays at the left as the
+/// chart scrolls sideways, and the rest of its row in the same ground. A work's history draws it over its lines too.
+export function BandTitle({ kind, span }: { kind: BandKind; span: number }) {
+  return (
+    <tr className="band-title">
+      <th scope="rowgroup" className={`lead ${kind === 'every' ? 'mono' : ''}`}>
+        {BAND_TITLES[kind]}
+      </th>
+      <td colSpan={span} />
+    </tr>
+  );
+}
+
+/// One group of rows of the chart, with its title as its first row; none for a group with no rows.
+function Band({ kind, cells, children }: { kind: BandKind; cells: Cell[]; children: ReactNode }) {
+  if (Children.count(children) === 0) return null;
+  return (
+    <tbody className={`band ${kind}`}>
+      <BandTitle kind={kind} span={cells.length + 1} />
+      {children}
+    </tbody>
   );
 }
 
@@ -691,7 +694,6 @@ export function LineLine(props: BandProps & { row: LineRow; chosen: boolean; onC
     <tr className={`row line-row ${chosen ? 'chosen' : ''}`}>
       <BandHead
         name={row.name}
-        label="line"
         dataKey={`line:${row.name}`}
         aria={`Line ${row.name}`}
         nameClass="line-name"
@@ -764,7 +766,6 @@ function ConditionLine(props: BandProps & { row: ConditionRow; chosen: boolean; 
       ) : (
         <BandHead
           name={row.name}
-          label={row.test ? 'test' : 'block'}
           dataKey={row.test ? `test:${row.name}` : undefined}
           aria={row.test ? `Test ${row.name}` : `Block ${row.name}`}
           chosen={chosen}
@@ -808,7 +809,6 @@ function ToolLine(props: BandProps & { row: ToolRow; chosen: boolean; onChoose: 
     <tr className={`row tool-row ${chosen ? 'chosen' : ''}`}>
       <BandHead
         name={row.name}
-        label="tool"
         dataKey={`tool:${row.name}`}
         aria={`Tool ${row.name}`}
         chosen={chosen}
@@ -844,7 +844,6 @@ function EveryLine(props: BandProps & { row: EveryRow; chosen: boolean; onChoose
     <tr className={`row every-row ${chosen ? 'chosen' : ''}`} data-blocks={row.blocks.join(' ')}>
       <BandHead
         name={row.name}
-        label="every_agent"
         aria={`every_agent reads ${row.name}`}
         chosen={chosen}
         onChoose={onChoose}

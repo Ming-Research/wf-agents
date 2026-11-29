@@ -4,6 +4,20 @@
 import type { Block, Cell, Condition, Fault, Flow, InputKind, Line, Test } from './api';
 import { type EveryRow, kindOf, namesItself } from './matrix';
 
+/// The title of each group of rows of the chart, in the order the matrix draws them: the flow's lines, the conditions
+/// its cells name, the engine's tools, what `[every_agent]` names, and the data. A key of the files is written as the
+/// files write it.
+export const BAND_TITLES = {
+  lines: 'lines',
+  conditions: 'conditions',
+  tools: 'tools',
+  every: 'every_agent',
+  data: 'data',
+} as const;
+
+/// The kind of a group of rows of the chart.
+export type BandKind = keyof typeof BAND_TITLES;
+
 /// A name or a value as the files write it: a key of the interface in the files' own spelling.
 export function snake(name: string): string {
   return name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
