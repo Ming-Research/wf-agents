@@ -38,6 +38,8 @@ struct Kept {
     of_workflow: BTreeMap<(String, String), ByHand>,
     /// Why a run by hand is refused, where every one is.
     refuses_dispatch: Option<String>,
+    /// Why a run by hand of each workflow named here is refused, where it is.
+    refuses_workflow: BTreeMap<String, String>,
     /// Why reading what a run uploaded is refused, where it is.
     refuses_artifact: Option<String>,
     /// Why reading the log of a job is refused, where it is.
@@ -216,6 +218,11 @@ impl Fake {
         self.kept().refuses_dispatch = Some(why.to_string());
     }
 
+    /// Refuses every run by hand of this workflow, with these words.
+    pub(crate) fn refuse_dispatch_of(&self, workflow: &str, why: &str) {
+        (self.kept().refuses_workflow).insert(workflow.to_string(), why.to_string());
+    }
+
     /// Refuses to give what a run uploaded, with these words, until it is told otherwise.
     pub(crate) fn refuse_artifact(&self, why: Option<&str>) {
         self.kept().refuses_artifact = why.map(str::to_string);
@@ -317,6 +324,15 @@ impl Fake {
     /// Completes every run by hand that is under way, as it ends with the jobs and results its commit is given.
     pub(crate) fn finish_runs(&self) {
         for asked in &mut self.kept().runs {
+            asked.run.started = true;
+            asked.run.completed = true;
+            asked.taken = true;
+        }
+    }
+
+    /// Completes every run by hand of this workflow that is under way, as [`Fake::finish_runs`] does for every workflow.
+    pub(crate) fn finish_workflow(&self, workflow: &str) {
+        for asked in (self.kept().runs.iter_mut()).filter(|d| d.workflow == workflow) {
             asked.run.started = true;
             asked.run.completed = true;
             asked.taken = true;
@@ -707,7 +723,11 @@ impl Api for Fake {
             branch: branch.to_string(),
             inputs: inputs.to_vec(),
         });
-        if let Some(why) = &kept.refuses_dispatch {
+        if let Some(why) = kept
+            .refuses_dispatch
+            .as_ref()
+            .or_else(|| kept.refuses_workflow.get(workflow))
+        {
             return Err(answered(why));
         }
         drop(kept);

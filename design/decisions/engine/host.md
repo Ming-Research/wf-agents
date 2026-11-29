@@ -25,8 +25,9 @@ The check merges main's head into the work's branch in a commit of the engine's 
 - rejected: an agent proposed GitHub's merge queue; the owner rejected it, because it cannot be used for every repository and knows only the required checks, and two ways would give two sets of rules.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-The check before the merge runs the project's full workflows once, by hand, on the exact commit to merge, and judges it by their JUnit and their jobs' conclusions.
+The check before the merge runs the project's full workflows together, each once, by hand, on the exact commit to merge, and judges them all by their JUnit and their jobs' conclusions.
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
+- replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 
 ### decision a-failed-job-is-said-by-its-failed-step
 Where a job failed with no failed test of its own to say why, the engine reads the job's log from GitHub and gives the end of the step that failed it.

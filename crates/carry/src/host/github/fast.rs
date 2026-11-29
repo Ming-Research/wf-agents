@@ -15,8 +15,8 @@
 //!   the declaration puts it there; it reports what it measured as a CSV file, which the engine gives as the file holds
 //!   it, after checking that each metric the declaration names is a number in every row, and works out nothing of its
 //!   own from it. On a machine of the project's own, it waits for its turn (`machines`).
-//! - full: the workflows that hold every job required to merge; the check before a merge runs them, once, on the
-//!   commit to merge, and nothing else does.
+//! - full: the workflows that hold every job required to merge; the check before a merge runs them, once, all together,
+//!   on the commit to merge, and nothing else does.
 //!
 //! A request of `run_tests` has a budget: the time the tests it names may take together, the project's `ci.fast.budget`
 //! or else the one `run_tests.toml` gives every project. Where the medians of their times in the project's earlier fast
@@ -71,6 +71,9 @@ struct Plan<'a> {
     /// Whether the run is a measurement's, which holds the turn on its machine itself; a run that is not waits, and is
     /// not timed, while a measurement holds the turn on its machine, as its jobs wait in the machine's gate then.
     measures: bool,
+    /// Which of the workflows run together this is, in the order they are declared; none where it is run alone. The run
+    /// of the first that is not over is the one said to be where the call or the round stands.
+    part: Option<usize>,
 }
 
 /// The runner that is GitHub's own machines, which a workflow's `runner` names `github`: they are never offline, and
@@ -694,7 +697,7 @@ impl<A: Api> GitHub<A> {
         measuring: &Measuring<'_>,
         base: &str,
         request: Request<'_>,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<String>, Failed> {
         let declared = measuring.declared;
         let tool = self.tool()?;
@@ -715,6 +718,7 @@ impl<A: Api> GitHub<A> {
             limit,
             runner: &declared.runner,
             measures: true,
+            part: None,
         };
         let turn = match declared.runner == HOSTED {
             true => None,
@@ -762,7 +766,7 @@ impl<A: Api> GitHub<A> {
         role: Role<'_>,
         request: Request<'_>,
         named: &Named,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<String>, Failed> {
         let Some(ran) = self.execute_role(&role, request, named, stop).await? else {
             return Ok(None);
@@ -813,14 +817,14 @@ impl<A: Api> GitHub<A> {
         call.simple().to_string()
     }
 
-    /// Runs the workflows of the role, one after the other, and gives what each came to; none where it was told to
-    /// stop.
+    /// Runs the workflows of the role and gives what each came to, in the order they are declared; none where it was
+    /// told to stop. The fast workflow is one run; the full workflows are asked for, and waited for, all together.
     async fn execute_role(
         &self,
         role: &Role<'_>,
         request: Request<'_>,
         named: &Named,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Vec<Ran>>, Failed> {
         let commit = request.commit;
         let mut ran = Vec::new();
@@ -856,6 +860,7 @@ impl<A: Api> GitHub<A> {
                     limit,
                     runner: &fast.runner,
                     measures: false,
+                    part: None,
                 };
                 match self.execute(&plan, commit, stop, &Junit).await? {
                     Some(one) => {
@@ -870,7 +875,9 @@ impl<A: Api> GitHub<A> {
             }
             Role::Full(full) => {
                 let limit = flow::agents::span(&full.too_long).map_err(|why| format!("ci.full.too_long: {why}"))?;
-                for workflow in &full.workflows {
+                // Each workflow is asked for and waited for as one run alone is, all together: the runs go on at GitHub
+                // at once, and each is looked at from its asking, so that its time and its start are its own.
+                let waits = (full.workflows.iter()).enumerate().map(|(part, workflow)| async move {
                     let call = self.call(request, workflow);
                     let mut inputs = vec![
                         (full.commit_input.clone(), commit.to_string()),
@@ -885,14 +892,31 @@ impl<A: Api> GitHub<A> {
                         limit,
                         runner: &full.runner,
                         measures: false,
+                        part: Some(part),
                     };
-                    match self.execute(&plan, commit, stop, &Junit).await? {
-                        Some(one) => {
+                    self.execute(&plan, commit, stop, &Junit).await
+                });
+                // Every wait goes on to its end, so that no run is left unread and each that ended says its time.
+                let waited = futures_util::future::join_all(waits).await;
+                if waited.iter().any(|one| matches!(one, Ok(None))) {
+                    return Ok(None);
+                }
+                let mut failed = None;
+                for (workflow, one) in full.workflows.iter().zip(waited) {
+                    match one {
+                        Ok(Some(one)) => {
                             stop.timed(reading(&one, Source::Full, workflow, request));
                             ran.push(one);
                         }
-                        None => return Ok(None),
+                        Ok(None) => {}
+                        // The first of the workflows, as they are declared, that failed is the one said.
+                        Err(why) => {
+                            failed.get_or_insert(why);
+                        }
                     }
+                }
+                if let Some(failed) = failed {
+                    return Err(failed);
                 }
             }
         }
@@ -908,7 +932,7 @@ impl<A: Api> GitHub<A> {
         &self,
         request: Request<'_>,
         main: &str,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Verdict>, Failed> {
         let (commit, named) = (request.commit, Named::default());
         let role = match self.full_role(self.config.ci.as_ref())? {
@@ -983,7 +1007,7 @@ impl<A: Api> GitHub<A> {
         main: &str,
         failing: Failing,
         words: &ResultWords,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Again>, Failed> {
         let Failing { first, tests, urls } = failing;
         let check = (self.config.check.as_ref())
@@ -1152,13 +1176,16 @@ impl<A: Api> GitHub<A> {
         &self,
         plan: &Plan<'_>,
         commit: &str,
-        stop: &mut Stop,
+        stop: &Stop,
         reader: &R,
     ) -> Result<Option<Ran<R::Read>>, Failed> {
         let mut run = None;
         let ran = self.wait_for(plan, commit, stop, &mut run, reader).await;
         if let Some(run) = run {
             self.looks.forget(run);
+        }
+        if let Some(part) = plan.part {
+            stop.part_ended(part);
         }
         ran
     }
@@ -1169,7 +1196,7 @@ impl<A: Api> GitHub<A> {
         &self,
         plan: &Plan<'_>,
         commit: &str,
-        stop: &mut Stop,
+        stop: &Stop,
         found: &mut Option<u64>,
         reader: &R,
     ) -> Result<Option<Ran<R::Read>>, Failed> {
@@ -1232,10 +1259,14 @@ impl<A: Api> GitHub<A> {
             waiting.tick(now, queued || measured_beside);
             // Once its run is found, the call or the act runs as it, at its link, and says the runner it waits for.
             if let Some(run) = &mine {
-                stop.say(Some(Along::Runs {
+                let along = Along::Runs {
                     at: run.url.clone(),
                     queued_for: queued.then(|| plan.runner.to_string()),
-                }));
+                };
+                match plan.part {
+                    Some(part) => stop.say_part(part, along),
+                    None => stop.say(Some(along)),
+                }
             }
             // Once the run is found, it is near its end from half the workflow's usual time after the wait began.
             let near_from = mine.as_ref().and(usual).map(|usual| began + usual / 2);
@@ -1399,7 +1430,7 @@ impl<A: Api> GitHub<A> {
         run: u64,
         limit: Duration,
         poll: Duration,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Vec<Check>>, Failed> {
         let began = tokio::time::Instant::now();
         loop {
@@ -1421,7 +1452,7 @@ impl<A: Api> GitHub<A> {
 
     /// The jobs of the run, as the look every wait on it shares found them, sent less than `within` ago, or else as one
     /// sent now finds them; none where it was told to stop.
-    async fn jobs_of(&self, run: u64, within: Duration, stop: &mut Stop) -> Result<Option<Vec<Check>>, Failed> {
+    async fn jobs_of(&self, run: u64, within: Duration, stop: &Stop) -> Result<Option<Vec<Check>>, Failed> {
         tokio::select! {
             jobs = self.looks.jobs(&self.api, run, within) => Ok(Some(jobs?)),
             () = stop.told() => Ok(None),
@@ -1435,7 +1466,7 @@ impl<A: Api> GitHub<A> {
         &self,
         plan: &Plan<'_>,
         within: Duration,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
         let found = tokio::select! {
             found = self.looks.runs(&self.api, plan.workflow, &self.project.main, within) => found?,
