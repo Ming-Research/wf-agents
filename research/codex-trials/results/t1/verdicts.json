@@ -1,0 +1,26 @@
+{
+ "t1.heavy_deny": {
+  "evidence": "message 'A=refused B=ran'; the second form (through sh -c) was not refused",
+  "verdict": "YES"
+ },
+ "t1.model_request_usage": {
+  "evidence": "PostModelRequest 3, model calls in the session file 3; token_usage keys ['cache_write_input_tokens', 'cached_input_tokens', 'input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens']",
+  "verdict": "YES"
+ },
+ "t1.post_context": {
+  "evidence": "message 'CODEWORD=PELICAN-7 SECOND=refused'",
+  "verdict": "YES"
+ },
+ "t1.pre_deny": {
+  "evidence": "marker exists False; message 'CODEWORD=PELICAN-7 SECOND=refused'",
+  "verdict": "YES"
+ },
+ "t1.registered": {
+  "evidence": "mode cli; events logged ['PostModelRequest', 'PostToolUse', 'PreToolUse', 'SessionStart']",
+  "verdict": "YES"
+ },
+ "t1.session_start_compact": {
+  "evidence": "SessionStart sources ['startup', 'compact']; model calls 3",
+  "verdict": "YES"
+ }
+}

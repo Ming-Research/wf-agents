@@ -1,0 +1,18 @@
+{
+ "by": ", written on the line `engineer`",
+ "changes": "none",
+ "content": "The change adds a retry with backoff to the job queue's worker. The worker now waits twice as long after each failed attempt, up to a bound, and gives the job back to the queue after the last one. The plan asks for a test that fails before the change and passes after it, and for the measurement of the queue's throughput. The change adds a retry with backoff to the job queue's worker. The worker now waits twice as long after each failed attempt, up to a bound, and gives the job back to the queue after the last one. The plan asks for a test that fails before the change and passes after it, and for the measurement of the queue's throughput. The change adds a retry with backoff to the job queue's worker. The worker now waits twice as long after each failed attempt, up to a bound, and gives the job back to the queue after the last one. The plan asks for a test that fails before the change and passes after it, and for the measurement of the queue's throughput. The change adds a retry with backoff to the job queue's worker. The worker now waits twice as long after each failed attempt, up to a bound, and gives the job back to the queue after the last one. The plan asks for a test that fails before the change and passes after it, and for the measurement of the queue's throughput. ",
+ "each_version": "(the versions are as given above)",
+ "first_number": "1",
+ "item": "#530",
+ "item_title": "Run Codex for real",
+ "main": "main",
+ "measure": "none",
+ "name": "plan_agent",
+ "named_checks": "lint",
+ "number": "2",
+ "store": "the store",
+ "versions": "1, 2",
+ "work": "W530",
+ "your_line": "engineer"
+}

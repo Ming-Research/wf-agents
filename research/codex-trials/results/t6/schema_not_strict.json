@@ -1,0 +1,61 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--skip-git-repo-check",
+  "-s",
+  "read-only",
+  "-C",
+  "<TMP>/run/work",
+  "--output-schema",
+  "<TMP>/run/loose.json",
+  "Reply with the single word OK."
+ ],
+ "at": "2026-11-29T06:51:51Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [
+  "{\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format 'codex_output_schema': 'schema.additionalProperties' is required to be supplied and to be false when strict is true.\",\"type\":\"invalid_request_error\",\"param\":\"text.format.schema\",\"code\":\"invalid_json_schema\"},\"status\":400}",
+  "{\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format 'codex_output_schema': 'schema.additionalProperties' is required to be supplied and to be false when strict is true.\",\"type\":\"invalid_request_error\",\"param\":\"text.format.schema\",\"code\":\"invalid_json_schema\"},\"status\":400}"
+ ],
+ "events": [
+  {
+   "thread_id": "01a22612-fb52-77f3-b6f1-32867a24ae80",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "message": "{\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format 'codex_output_schema': 'schema.additionalProperties' is required to be supplied and to be false when strict is true.\",\"type\":\"invalid_request_error\",\"param\":\"text.format.schema\",\"code\":\"invalid_json_schema\"},\"status\":400}",
+   "type": "error"
+  },
+  {
+   "error": {
+    "message": "{\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format 'codex_output_schema': 'schema.additionalProperties' is required to be supplied and to be false when strict is true.\",\"type\":\"invalid_request_error\",\"param\":\"text.format.schema\",\"code\":\"invalid_json_schema\"},\"status\":400}"
+   },
+   "type": "turn.failed"
+  }
+ ],
+ "exit": 1,
+ "group": "t6",
+ "label": "schema_not_strict",
+ "last_message": null,
+ "new_rollout_files": 1,
+ "pid": 67283,
+ "seconds": 3.71,
+ "session": {
+  "calls": [],
+  "effort": null,
+  "model": "gpt-6.2-sol",
+  "token_counts": 0,
+  "token_counts_all": []
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22612-fb52-77f3-b6f1-32867a24ae80",
+ "timed_out": false,
+ "turn_completed": false,
+ "usage": null
+}

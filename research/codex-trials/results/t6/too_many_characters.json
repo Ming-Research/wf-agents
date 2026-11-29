@@ -1,0 +1,37 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--skip-git-repo-check",
+  "-s",
+  "read-only",
+  "-C",
+  "<TMP>/run/work",
+  "-"
+ ],
+ "at": "2026-11-29T06:52:10Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22613-4ee2-7982-ac97-a5a217d46001",
+   "type": "thread.started"
+  }
+ ],
+ "exit": 1,
+ "group": "t6",
+ "label": "too_many_characters",
+ "last_message": null,
+ "new_rollout_files": 0,
+ "pid": 67482,
+ "seconds": 1.71,
+ "session": null,
+ "stderr": "Error: turn/start: turn/start failed: Input exceeds the maximum length of 1048576 characters. (code -32602), data: {\"input_error_code\":\"input_too_large\",\"max_chars\":1048576,\"actual_chars\":1350009}\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22613-4ee2-7982-ac97-a5a217d46001",
+ "timed_out": false,
+ "turn_completed": false,
+ "usage": null
+}

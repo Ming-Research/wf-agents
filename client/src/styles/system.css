@@ -20,7 +20,7 @@
 .tiles {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-4) var(--space-16);
+  gap: var(--space-8) var(--space-16);
   margin-bottom: var(--space-8);
 }
 
@@ -29,7 +29,7 @@
   flex-direction: column;
   align-items: flex-start;
   padding: var(--space-4) var(--space-8) var(--space-4) 0;
-  border: 0;
+  border: var(--hairline) solid transparent;
   border-radius: var(--corner);
   background: none;
   color: inherit;
@@ -45,22 +45,34 @@
   font-weight: var(--weight);
 }
 
-/* A number that counts a list opens it: a link's colour, and the list shown marked as chosen. */
+/* A number that counts a list opens it, and looks as a button does (styles/parts.css); while its list is shown it is
+   filled as the choice taken of a switch. */
 .tile-opens {
+  padding-left: var(--space-8);
+  border-color: var(--button-edge);
+  background: var(--card);
   cursor: pointer;
-  transition: background-color var(--hover-time);
+  transition:
+    background-color var(--hover-time),
+    border-color var(--hover-time);
 }
 
 .tile-opens:hover {
-  background: var(--accent-tint);
+  border-color: var(--accent);
+  background: var(--button-hover);
 }
 
-.tile-opens .tile-value {
-  color: var(--accent-text);
+.tile-opens:active {
+  background: var(--button-press);
 }
 
-.tile-opens[aria-expanded='true'] .label {
-  color: var(--accent-text);
+.tile-opens[aria-expanded='true'] {
+  background: var(--taken);
+}
+
+.tile-opens[aria-expanded='true'] .label,
+.tile-opens[aria-expanded='true'] .tile-more {
+  color: var(--text);
 }
 
 /* A table of the view: across the page, each cell on one line, cut at its edge, whole on the pointer's tip. */

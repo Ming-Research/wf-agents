@@ -1,0 +1,114 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--skip-git-repo-check",
+  "-s",
+  "read-only",
+  "-C",
+  "<TMP>/run/work",
+  "Reply with the single word OK."
+ ],
+ "at": "2026-11-29T06:49:11Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [
+  "CODEX_API_KEY"
+ ],
+ "error_messages": [
+  "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab593d25e03f-DFW, request id: req_4db5c1bf57154cd7a4574c701280252a, auth error: 401, auth error code: invalid_api_key)",
+  "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab5e4b396e88-DFW, request id: req_a4c1742d9c3b4913ba41643437c6a959, auth error: 401, auth error code: invalid_api_key)",
+  "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab665b5d85ae-DFW, request id: req_58d60cc89555462a8a44519baf9a99af, auth error: 401, auth error code: invalid_api_key)",
+  "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab73ad2534b4-LAX, request id: req_bde0363d1f5049b8a69eddf8f1be35b3, auth error: 401, auth error code: invalid_api_key)",
+  "Reconnecting... 1/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fab8d5ba7f0bc-DFW, request id: req_5f4ba91cbe8d447d93e8ae78ad46f55b, auth error: 401, auth error code: invalid_api_key)",
+  "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fab910fdc8083-DFW, request id: req_be257cd41e494577bb5e6f6b47000779, auth error: 401, auth error code: invalid_api_key)",
+  "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fab969c3eeb23-DFW, request id: req_1db87d0c67734b4a91cde4460fdca522, auth error: 401, auth error code: invalid_api_key)",
+  "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fab9e6e0c69d2-DFW, request id: req_f751895abee3460198baccde83d1c9bc, auth error: 401, auth error code: invalid_api_key)",
+  "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fabaac8bb6414-LAX, request id: req_8544d8d155a9461dbb6fe4ff49bc7abc, auth error: 401, auth error code: invalid_api_key)",
+  "unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fabbfdfcbe050-DFW, request id: req_71d7569f1b0c4280bf7cc912fcb2b115, auth error: 401, auth error code: invalid_api_key",
+  "unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fabbfdfcbe050-DFW, request id: req_71d7569f1b0c4280bf7cc912fcb2b115, auth error: 401, auth error code: invalid_api_key"
+ ],
+ "events": [
+  {
+   "thread_id": "01a22610-4be1-7431-844f-ceab66a50179",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab593d25e03f-DFW, request id: req_4db5c1bf57154cd7a4574c701280252a, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab5e4b396e88-DFW, request id: req_a4c1742d9c3b4913ba41643437c6a959, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab665b5d85ae-DFW, request id: req_58d60cc89555462a8a44519baf9a99af, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab73ad2534b4-LAX, request id: req_bde0363d1f5049b8a69eddf8f1be35b3, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "message": "Falling back from WebSockets to HTTPS transport. unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a61fab8a9a413464-DFW, request id: req_cc1d7ebb51414ac88f051fedeba63713, auth error: 401, auth error code: invalid_api_key",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "message": "Reconnecting... 1/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fab8d5ba7f0bc-DFW, request id: req_5f4ba91cbe8d447d93e8ae78ad46f55b, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fab910fdc8083-DFW, request id: req_be257cd41e494577bb5e6f6b47000779, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fab969c3eeb23-DFW, request id: req_1db87d0c67734b4a91cde4460fdca522, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fab9e6e0c69d2-DFW, request id: req_f751895abee3460198baccde83d1c9bc, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "message": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fabaac8bb6414-LAX, request id: req_8544d8d155a9461dbb6fe4ff49bc7abc, auth error: 401, auth error code: invalid_api_key)",
+   "type": "error"
+  },
+  {
+   "message": "unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fabbfdfcbe050-DFW, request id: req_71d7569f1b0c4280bf7cc912fcb2b115, auth error: 401, auth error code: invalid_api_key",
+   "type": "error"
+  },
+  {
+   "error": {
+    "message": "unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a61fabbfdfcbe050-DFW, request id: req_71d7569f1b0c4280bf7cc912fcb2b115, auth error: 401, auth error code: invalid_api_key"
+   },
+   "type": "turn.failed"
+  }
+ ],
+ "exit": 1,
+ "group": "t6",
+ "label": "bad_api_key",
+ "last_message": null,
+ "new_rollout_files": 1,
+ "pid": 65474,
+ "seconds": 19.23,
+ "session": {
+  "calls": [],
+  "effort": null,
+  "model": "gpt-6.2-sol",
+  "token_counts": 0,
+  "token_counts_all": []
+ },
+ "stderr": "Reading additional input from stdin...\n2026-11-29T06:48:52.234460Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://chatgpt.com/backend-api/codex/models?client_version=0.172.0, cf-ray: a61fab4daad2d930-QRO, request id: req_6abb22a6cbd34ccbbd581c3be65cec14, auth error: 401, auth error code: invalid_api_key\n2026-11-29T06:48:52.274412Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://chatgpt.com/backend-api/codex/models?client_version=0.172.0, cf-ray: a61fab4ded3cfe7c-LAX, request id: req_9a32e5e9715c4a2fa77e43d20e9c7acb, auth error: 401, auth error code: invalid_api_key\n2026-11-29T06:48:52.540521Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://chatgpt.com/backend-api/codex/models?client_version=0.172.0, cf-ray: a61fab4f8b5c5f80-LAX, request id: req_554c1c87a0a84129b5a237263b232d7d, auth error: 401, auth error code: invalid_api_key\n2026-11-29T06:48:52.869663Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: Incorrect API key provided: sk-not-a**********4711. You can find your API key at https://platform.openai.com/account/api-keys., url: https://chatgpt.com/backend-api/codex/models?client_version=0.172.0, cf-ray: a61fab517ad45638-QRO, request id: req_2ee991b04b69447d9ae393d6673f79de, auth error: 401, auth error code: invalid_api_key\n2026-11-29T06:48:53.021835Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:53.470790Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:54.061465Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:54.933412Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:56.194987Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:48:58.426536Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T06:49:02.033367Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22610-4be1-7431-844f-ceab66a50179",
+ "timed_out": false,
+ "turn_completed": false,
+ "usage": null
+}

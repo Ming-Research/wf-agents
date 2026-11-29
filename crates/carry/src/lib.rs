@@ -270,9 +270,11 @@ fn carry_keeping(
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
     }
     let slots = settings.agents.slots;
+    let children = Some(settings.items.children());
     let outside = outside::Check::of(&settings, &beside, tokens.clone(), &profile, program)?;
     let carriers = Carriers {
         slots,
+        children,
         agents: Arc::new(Agents::new(
             settings,
             programs,
