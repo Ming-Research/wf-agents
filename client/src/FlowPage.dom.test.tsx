@@ -50,8 +50,8 @@ function click(element: Element | null | undefined) {
 const headNames = (page: HTMLElement) =>
   [...page.querySelectorAll('thead .cell-head .head-button')].map((b) => b.getAttribute('aria-label'));
 
-/// The rows of the data and of the groups a cell watches, under the bands.
-const rows = (page: HTMLElement) => [...page.querySelectorAll('tbody:not(.band) tr')];
+/// The rows of the data and of the groups a cell watches, in the band of the data, under its title.
+const rows = (page: HTMLElement) => [...page.querySelectorAll('tbody.data tr:not(.band-title)')];
 
 /// The row of a datum, or of a group, of this name.
 const rowOf = (page: HTMLElement, name: string) =>
@@ -68,7 +68,7 @@ describe('the chart', () => {
     const page = draw({ state: 'compiled', flow: small() });
     expect(texts(page, 'thead .cell-head .cell-id')).toEqual(['plan', 'judge', 'design', 'answer', 'check', 'merge']);
     expect(page.querySelector('tbody.triggers')).toBeNull();
-    // The corner names the cells across and no kind of row: each row's tag says its own.
+    // The corner names the cells across and no kind of row: each group of rows has a title that says its own.
     expect(page.querySelector('thead th.corner')?.textContent?.trim()).toBe('Cells');
     // A datum a condition reads has its one row with the condition's, over the data's rows.
     expect(rows(page).map((tr) => tr.querySelector('.block-name')?.textContent)).toEqual([
@@ -151,8 +151,8 @@ describe('the chart', () => {
     // Nothing of the conditions stays on the blocks' rows.
     expect(texts(rowOf(page, 'commented'), '.spot .visually-hidden')).toEqual([]);
     expect(texts(rowOf(page, 'ci'), '.spot .visually-hidden')).toEqual(['check outputs ci', 'merge watches ci']);
-    expect(page.querySelectorAll('tbody:not(.band) .part.condition')).toHaveLength(0);
-    expect(page.querySelectorAll('tbody:not(.band) .part.precondition')).toHaveLength(0);
+    expect(page.querySelectorAll('tbody.data .part.condition')).toHaveLength(0);
+    expect(page.querySelectorAll('tbody.data .part.precondition')).toHaveLength(0);
     expect(bandRow(page, 'condition-row', 'may_merge').querySelectorAll('.part.precondition')).toHaveLength(1);
     expect(bandRow(page, 'condition-row', 'needs_design').querySelectorAll('.part.holds')).toHaveLength(1);
     expect(page.querySelector('.legend')?.textContent).toContain('when no');
@@ -751,7 +751,7 @@ describe('a group a cell watches by its name', () => {
   it('has a row of its own over its blocks, as flow.toml names it, opening the group’s panel', () => {
     const page = draw({ state: 'compiled', flow: flow() });
     const row = rowOf(page, 'planned');
-    expect(row.querySelector('.row-label')?.textContent).toBe('group');
+    expect(row.querySelector('.row-label')).toBeNull();
     expect(row.querySelector('.head-button')?.getAttribute('aria-label')).toBe('Group planned');
     expect(row.querySelector('.words')?.textContent).toBe('[a, b]');
     expect(texts(row, '.spot .visually-hidden')).toEqual(['w outputs a', 'r watches planned', 'v outputs b']);
@@ -1114,16 +1114,17 @@ describe('the window with what is chosen, the console\'s', () => {
 describe('the panel and the widths', () => {
   afterEach(() => localStorage.clear());
 
-  it('draws each of the flow’s tools as a row, marked under each cell that may call it, and names them in the view’s line on the flowchart alone', () => {
+  it('draws each of the flow’s tools as a row, marked under each cell that may call it, and names them in the view’s line on both charts', () => {
     const tooled = flowOf(
       [cell('a', { tools: ['query', 'run_tests'] }), cell('e', { kind: 'engine', line: null, act: 'merge', task: null })],
       {},
     );
     const page = draw({ state: 'compiled', flow: tooled });
-    expect(page.querySelector('.view-facts')?.textContent).toBe('limits runs 3, returns 2, calls 40');
+    const named = 'limits runs 3, returns 2, calls 40 · tools query, run_tests';
+    expect(page.querySelector('.view-facts')?.textContent).toBe(named);
     expect(texts(page, 'tbody.band .tool-row .block-name')).toEqual(['query', 'run_tests']);
     const query = bandRow(page, 'tool-row', 'query');
-    expect(query.querySelector('.row-label')?.textContent).toBe('tool');
+    expect(query.querySelector('.row-label')).toBeNull();
     expect(texts(query, '.spot .visually-hidden')).toEqual(['a tools query']);
     expect(query.querySelectorAll('.part.tool')).toHaveLength(1);
     click(query.querySelector('.head-button'));
@@ -1132,14 +1133,14 @@ describe('the panel and the widths', () => {
     click(page.querySelectorAll('thead .cell-head .head-button')[0]);
     const panel = page.querySelector('section[aria-label="Cell a"]') as HTMLElement;
     expect(texts(panel, '.panel-part-label').some((label) => label.startsWith('tools'))).toBe(false);
-    // The flowchart has no rows: there the view's line names them, each opening its panel.
+    // The view's line names them on the flowchart as on the matrix, each opening its panel there too.
     click([...page.querySelectorAll('button')].find((b) => b.textContent === 'Flowchart'));
-    expect(page.querySelector('.view-facts')?.textContent).toBe(
-      'limits runs 3, returns 2, calls 40 · tools query, run_tests',
-    );
+    expect(page.querySelector('.view-facts')?.textContent).toBe(named);
+    click([...page.querySelectorAll('.view-facts button.link')].find((b) => b.textContent === 'run_tests'));
+    expect(page.querySelector('section[aria-label="Tool run_tests"]')).not.toBeNull();
   });
 
-  it('draws what every agent cell is given alike as a band of rows as flow.toml writes them, and names it in the view’s line on the flowchart', () => {
+  it('draws what every agent cell is given alike as a band of rows as flow.toml writes them, and names it in the view’s line on both charts', () => {
     const every = everyAgent({
       reads: [['{each}_questions', ['a_questions', 'b_questions']]],
       kinds: { '{each}_questions': 'all' },
@@ -1164,7 +1165,7 @@ describe('the panel and the widths', () => {
     // The data a name stands for have no rows of their own.
     expect(rows(page).map((tr) => tr.querySelector('.block-name')?.textContent)).toEqual([]);
     const questions = bandRow(page, 'every-row', '{each}_questions');
-    expect(questions.querySelector('.row-label')?.textContent).toBe('every_agent');
+    expect(questions.querySelector('.row-label')).toBeNull();
     expect(questions.querySelector('[title="from answer"]')).not.toBeNull();
     expect(texts(questions, '.spot .visually-hidden')).toEqual([
       'a watches a_questions, all; outputs a_questions',
@@ -1191,11 +1192,17 @@ describe('the panel and the widths', () => {
     click(questions.querySelector('.head-button'));
     click(questions.querySelector('.head-button'));
     expect(page.querySelector('section[aria-label="every_agent"]')).not.toBeNull();
-    expect(page.querySelector('.view-facts')?.textContent).toBe('limits runs 3, returns 2, calls 40');
+    // The view's line names it on both charts, and opens the same panel there.
+    const named = 'limits runs 3, returns 2, calls 40 · every_agent reads {each}_questions';
+    expect(page.querySelector('.view-facts')?.textContent).toBe(named);
     click([...page.querySelectorAll('button')].find((b) => b.textContent === 'Flowchart'));
-    expect(page.querySelector('.view-facts')?.textContent).toBe(
-      'limits runs 3, returns 2, calls 40 · every_agent reads {each}_questions',
-    );
+    expect(page.querySelector('.view-facts')?.textContent).toBe(named);
+    const entry = page.querySelector('.view-facts button.link') as HTMLElement;
+    expect(entry.getAttribute('aria-pressed')).toBe('true');
+    click(entry);
+    expect(entry.getAttribute('aria-pressed')).toBe('false');
+    click(entry);
+    expect(page.querySelector('section[aria-label="every_agent"]')).not.toBeNull();
   });
 
   it('says the flow’s limits once, in the view’s line, and a cell’s own limit in its panel, by their keys', () => {
@@ -1255,6 +1262,125 @@ describe('the panel and the widths', () => {
       'levels_above 1',
       'reads_only true',
       'rules [general, engineering]',
+    ]);
+  });
+});
+
+describe('the groups of rows and the view’s line, on both charts', () => {
+  /// A flow with a line, a condition, a tool, what every agent's cell is given alike and a datum of its own, so that
+  /// every group of rows has rows.
+  function full() {
+    return flowOf(
+      [
+        cell('a', {
+          watches: ['a_questions'],
+          outputs: ['a_questions', 'needs', 'plain'],
+          kinds: { a_questions: 'all' },
+          tools: ['query'],
+        }),
+        cell('b', {
+          line: 'review',
+          when: [{ on: 'block', block: 'needs', value: 'yes' }],
+          watches: ['needs', 'plain'],
+        }),
+      ],
+      {
+        a_questions: { outside: 'answer', what: 'The questions.' },
+        needs: { values: ['yes', 'no'] },
+        plain: {},
+      },
+      'small',
+      {},
+      everyAgent({ reads: [['{each}_questions', ['a_questions']]], kinds: { '{each}_questions': 'all' } }),
+    );
+  }
+
+  /// What the legend lists, one entry for each mark by its name alone (the words beside the mark's drawing, with no
+  /// count), and `|` for its divider.
+  const legendNames = (page: HTMLElement) =>
+    [...page.querySelectorAll('ul.legend > li')].map((li) =>
+      li.classList.contains('legend-divider')
+        ? '|'
+        : [...li.childNodes]
+            .filter((n) => n.nodeType === 3)
+            .map((n) => n.textContent)
+            .join('')
+            .trim()
+            .replace(/ \(\d+\)$/, ''),
+    );
+
+  const flowchart = (page: HTMLElement) =>
+    click([...page.querySelectorAll('button')].find((b) => b.textContent === 'Flowchart'));
+
+  it('puts each group of rows under a title of its own, the first row of the group, and draws no title for a group with no rows', () => {
+    const page = draw({ state: 'compiled', flow: full() });
+    expect(texts(page, 'tbody.band > tr.band-title > th')).toEqual([
+      'lines',
+      'conditions',
+      'tools',
+      'every_agent',
+      'data',
+    ]);
+    const groups = [...page.querySelectorAll('tbody.band')];
+    expect(groups.map((g) => g.firstElementChild?.classList.contains('band-title'))).toEqual([true, true, true, true, true]);
+    expect(groups.map((g) => g.children.length > 1)).toEqual([true, true, true, true, true]);
+    // The data's rows are in the last group, under its title.
+    expect(groups[4].classList.contains('data')).toBe(true);
+    expect(rows(page).map((tr) => tr.querySelector('.block-name')?.textContent)).toEqual(['plain']);
+    unmount?.();
+    // The small flow has no tool and nothing for every agent: its groups are the other three.
+    const small3 = draw({ state: 'compiled', flow: small() });
+    expect(texts(small3, 'tbody.band > tr.band-title > th')).toEqual(['lines', 'conditions', 'data']);
+  });
+
+  it('writes no word of a row’s kind after its name: the title of its group says it', () => {
+    const page = draw({ state: 'compiled', flow: full() });
+    expect(page.querySelectorAll('tbody.band .row-label')).toHaveLength(0);
+    unmount?.();
+    const other = draw({ state: 'compiled', flow: small() });
+    expect(other.querySelectorAll('tbody.band .row-label')).toHaveLength(0);
+  });
+
+  it('says the same in the view’s line on the matrix and on the flowchart, the arrows’ switch in its place, off on the matrix', () => {
+    const page = draw({ state: 'compiled', flow: full() });
+    const facts = () => page.querySelector('.view-facts')?.textContent;
+    const same = 'limits runs 3, returns 2, calls 40 · tools query · every_agent reads {each}_questions';
+    expect(facts()).toBe(same);
+    const arrows = () => page.querySelector('.view-end .view-toggle input') as HTMLInputElement;
+    expect(arrows().disabled).toBe(true);
+    expect(page.querySelector('.view-end .view-toggle')?.getAttribute('title')).toContain('flowchart only');
+    flowchart(page);
+    expect(facts()).toBe(same);
+    expect(arrows().disabled).toBe(false);
+    // It stands left of the switch, so that the switch is the last thing at the right end on both charts.
+    const end = page.querySelector('.view-end') as HTMLElement;
+    expect([...end.children].map((c) => c.className.split(' ')[0])).toEqual(['view-toggle', 'switch']);
+  });
+
+  it('lists the marks both charts draw first, in one order, then a divider and the marks of the chart alone', () => {
+    const page = draw({ state: 'compiled', flow: full(), installed: { version: 'a'.repeat(40), same: false } });
+    const shared = ['watches', 'reads', 'latest', 'last_and_latest', 'all', 'requires', 'way back', 'people', 'outside'];
+    expect(legendNames(page)).toEqual([
+      ...shared,
+      'files changed',
+      '|',
+      'line',
+      'when yes',
+      'when no',
+      'tools',
+      'outputs',
+      'shown',
+    ]);
+    flowchart(page);
+    expect(legendNames(page)).toEqual([
+      ...shared,
+      'files changed',
+      '|',
+      'main path',
+      'wakes',
+      'from outside',
+      'when',
+      'writer',
     ]);
   });
 });
