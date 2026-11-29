@@ -155,9 +155,10 @@ async fn a_check_told_to_stop_while_its_full_runs_go_on_gives_no_verdict_and_ask
         asked_for(&hub, 2).await;
         held.stop(1, ());
     };
+    let on_branch = branch(&place);
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&branch(&place), &head, &main, round, &repository, &mut stop),
+            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
         stopping
     );
     assert!(verdict.expect("no failure").is_none());
