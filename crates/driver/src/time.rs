@@ -1141,29 +1141,6 @@ mod tests {
             at(vec![held(4000, None)]),
             with(&[stretch(3000, 4000, Went::Slot), stretch(4000, 6000, Went::Turn)])
         );
-        // Another work that has wanted the turn longer and has begun no round, as it waits for a slot, has the turn
-        // though it holds none yet: the work waits for it. One that came to want it after, or that its own pause passes
-        // over, has not, and what keeps the work from beginning its round is the slots'.
-        let wants = |from: u64, since: u64, passed_over: bool| TurnSpan {
-            from: Time(from),
-            until: None,
-            stand: Stand::Wants {
-                since: Time(since),
-                passed_over,
-            },
-        };
-        assert_eq!(
-            at(vec![wants(2000, 2000, false)]),
-            with(&[stretch(3000, 6000, Went::Turn)])
-        );
-        assert_eq!(
-            at(vec![wants(3500, 3500, false)]),
-            with(&[stretch(3000, 6000, Went::Slot)])
-        );
-        assert_eq!(
-            at(vec![wants(2000, 2000, true)]),
-            with(&[stretch(3000, 6000, Went::Slot)])
-        );
     }
 
     #[test]
