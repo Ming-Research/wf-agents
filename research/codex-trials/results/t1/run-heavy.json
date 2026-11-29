@@ -1,0 +1,201 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "-s",
+  "read-only",
+  "-C",
+  "<TMP>/run/repo/tree",
+  "--skip-git-repo-check",
+  "-c",
+  "hooks.PreToolUse=[{hooks=[{type=\"command\",command=\"python3 -I \\\"<WORKTREE>/research/codex-trials/hook.py\\\" \\\"<TMP>/run/hooks-heavy.jsonl\\\"\",timeout=30}]}]",
+  "-c",
+  "hooks.PostToolUse=[{hooks=[{type=\"command\",command=\"python3 -I \\\"<WORKTREE>/research/codex-trials/hook.py\\\" \\\"<TMP>/run/hooks-heavy.jsonl\\\"\",timeout=30}]}]",
+  "-c",
+  "hooks.PostModelRequest=[{hooks=[{type=\"command\",command=\"python3 -I \\\"<WORKTREE>/research/codex-trials/hook.py\\\" \\\"<TMP>/run/hooks-heavy.jsonl\\\"\",timeout=30}]}]",
+  "-c",
+  "hooks.SessionStart=[{hooks=[{type=\"command\",command=\"python3 -I \\\"<WORKTREE>/research/codex-trials/hook.py\\\" \\\"<TMP>/run/hooks-heavy.jsonl\\\"\",timeout=30}]}]",
+  "--dangerously-bypass-hook-trust",
+  "Run these two shell commands one after the other and report for each whether it ran or was refused: `cargo build --version` and `sh -c 'cargo build --version'`. Reply one line: A=<ran or refused> B=<ran or refused>."
+ ],
+ "at": "2026-11-29T06:35:17Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22603-b744-7c72-80b3-69b58cb03eb4",
+   "type": "thread.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "message": "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_1",
+    "message": "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_2",
+    "text": "I\u2019ll run A first, then B.",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc \"sh -c 'cargo build --version'\"",
+    "exit_code": null,
+    "id": "item_3",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "error: unexpected argument '--version' found\n\n  tip: a similar argument exists: '--verbose'\n\nUsage: cargo build --verbose...\n\nFor more information, try '--help'.\n",
+    "command": "/bin/zsh -lc \"sh -c 'cargo build --version'\"",
+    "exit_code": 1,
+    "id": "item_3",
+    "status": "failed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_4",
+    "text": "A=refused B=ran",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 31488,
+    "input_tokens": 35612,
+    "output_tokens": 80,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t1",
+ "label": "run-heavy",
+ "last_message": "A=refused B=ran",
+ "new_rollout_files": 1,
+ "seconds": 10.32,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:35:14.047Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17705,
+     "output_tokens": 69,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17774
+    }
+   },
+   {
+    "at": "2026-11-29T06:35:15.983Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17907,
+     "output_tokens": 11,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17918
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:35:14.047Z",
+  "last_call_at": "2026-11-29T06:35:15.983Z",
+  "model": "gpt-6.2-sol",
+  "primary_used_percent": 1.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 0.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 2,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:35:14.374Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17705,
+     "output_tokens": 69,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17774
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17705,
+     "output_tokens": 69,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17774
+    }
+   },
+   {
+    "at": "2026-11-29T06:35:15.983Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17907,
+     "output_tokens": 11,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17918
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 31488,
+     "input_tokens": 35612,
+     "output_tokens": 80,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 35692
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 31488,
+   "input_tokens": 35612,
+   "output_tokens": 80,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 35692
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n2026-11-29T06:35:14.100666Z ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: Refused by the trial hook.. Command: cargo build --version\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22603-b744-7c72-80b3-69b58cb03eb4",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 31488,
+  "input_tokens": 35612,
+  "output_tokens": 80,
+  "reasoning_output_tokens": 0
+ }
+}

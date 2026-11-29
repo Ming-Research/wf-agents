@@ -1,0 +1,30 @@
+{
+ "commit_lines": {
+  "danger-full-access": "COMMIT=ok",
+  "profile": "COMMIT=failed, fatal: Unable to create '<TMP>/run/profile/main/.git/worktrees/tree/index.lock': Operation not permitted",
+  "profile-git-subpaths": "COMMIT=ok",
+  "profile-main-directory": "COMMIT=failed, fatal: Unable to create '<TMP>/run/profile-main-directory/main/.git/worktrees/tree/index.lock': Operation not permitted",
+  "read-only": "COMMIT=failed, zsh:1: operation not permitted: notes.txt",
+  "workspace-write": "COMMIT=failed, fatal: Unable to create '<TMP>/run/workspace-write/main/.git/worktrees/tree/index.lock': Operation not permitted",
+  "workspace-write+add-dir": "COMMIT=failed, fatal: Unable to create '<TMP>/run/workspace-write-add-dir/main/.git/worktrees/tree/index.lock': Operation not permitted"
+ },
+ "commits": {
+  "danger-full-access": true,
+  "profile": false,
+  "profile-git-subpaths": true,
+  "profile-main-directory": false,
+  "read-only": false,
+  "workspace-write": false,
+  "workspace-write+add-dir": false
+ },
+ "env_text": "\nTRIAL_MARK_PLAIN=x2\n",
+ "pushed_with_variable": [],
+ "pushed_without_variable": [
+  "b1",
+  "b2",
+  "b3",
+  "b4",
+  "b5"
+ ],
+ "variable_removed": true
+}

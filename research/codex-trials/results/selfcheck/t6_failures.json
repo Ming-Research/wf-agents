@@ -1,0 +1,69 @@
+{
+ "allowed_not_no": [
+  "t6.usage_limit"
+ ],
+ "ok": true,
+ "problems": [],
+ "right": [],
+ "script": "t6_failures",
+ "wrong": [
+  {
+   "because": null,
+   "evidence": {
+    "t6.bad_model": "exit 1; final words 'boom'; 0 notices before it; events ['turn.failed']; same as ['unknown_session']",
+    "t6.no_final": "exit 1; final words None; 0 notices before it; events []; same as none",
+    "t6.unknown_session": "exit 1; final words 'boom'; 0 notices before it; events ['turn.failed']; same as ['bad_model']",
+    "t6.usage_limit": "not reached; it is not caused on purpose"
+   },
+   "expect": {},
+   "given": {
+    "bad_model": {
+     "error_messages": [
+      "boom"
+     ],
+     "events": [
+      {
+       "error": {
+        "message": "boom"
+       },
+       "type": "turn.failed"
+      }
+     ],
+     "exit": 1,
+     "stderr": "",
+     "timed_out": false
+    },
+    "no_final": {
+     "error_messages": [],
+     "events": [],
+     "exit": 1,
+     "stderr": "",
+     "timed_out": false
+    },
+    "unknown_session": {
+     "error_messages": [
+      "boom"
+     ],
+     "events": [
+      {
+       "error": {
+        "message": "boom"
+       },
+       "type": "turn.failed"
+      }
+     ],
+     "exit": 1,
+     "stderr": "",
+     "timed_out": false
+    }
+   },
+   "judged": {
+    "t6.bad_model": "NO",
+    "t6.no_final": "NO",
+    "t6.unknown_session": "NO",
+    "t6.usage_limit": "UNKNOWN"
+   },
+   "name": "wrong-0"
+  }
+ ]
+}

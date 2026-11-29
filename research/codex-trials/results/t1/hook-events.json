@@ -1,0 +1,126 @@
+{
+ "events": [
+  {
+   "cwd": "<TMP>/run/repo/tree",
+   "hook_event_name": "SessionStart",
+   "model": "gpt-6.2-sol",
+   "permission_mode": "bypassPermissions",
+   "session_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "source": "startup",
+   "transcript_path": "<TRIAL_HOME>/sessions/2026/11/28/rollout-2026-11-28T23-34-44-01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2.jsonl"
+  },
+  {
+   "attempt_number": 1,
+   "cwd": "<TMP>/run/repo/tree",
+   "error": null,
+   "hook_event_name": "PostModelRequest",
+   "kind": "sampling",
+   "model": "gpt-6.2-sol",
+   "request_id": "4ee38b07-417d-4129-8bb3-08a5ed91a4cc",
+   "response_id": "resp_0aacbc3c8804e407016b0bc787922487d185717ba7c3446059",
+   "session_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "status": "completed",
+   "thread_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "token_usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 13952,
+    "input_tokens": 16602,
+    "output_tokens": 37,
+    "reasoning_output_tokens": 0,
+    "total_tokens": 16639
+   },
+   "transcript_path": "<TRIAL_HOME>/sessions/2026/11/28/rollout-2026-11-28T23-34-44-01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2.jsonl",
+   "turn_id": "01a22603-6231-7453-89d1-78511daed605"
+  },
+  {
+   "cwd": "<TMP>/run/repo/tree",
+   "hook_event_name": "PreToolUse",
+   "model": "gpt-6.2-sol",
+   "permission_mode": "bypassPermissions",
+   "session_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "tool_input": {
+    "command": "echo one"
+   },
+   "tool_name": "Bash",
+   "tool_use_id": "exec-04f9d963-aadb-459f-ba0c-7e51eeed8638",
+   "transcript_path": "<TRIAL_HOME>/sessions/2026/11/28/rollout-2026-11-28T23-34-44-01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2.jsonl",
+   "turn_id": "01a22603-6231-7453-89d1-78511daed605"
+  },
+  {
+   "cwd": "<TMP>/run/repo/tree",
+   "hook_event_name": "PostToolUse",
+   "model": "gpt-6.2-sol",
+   "permission_mode": "bypassPermissions",
+   "session_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "tool_input": {
+    "command": "echo one"
+   },
+   "tool_name": "Bash",
+   "tool_response": "one\n",
+   "tool_use_id": "exec-04f9d963-aadb-459f-ba0c-7e51eeed8638",
+   "transcript_path": "<TRIAL_HOME>/sessions/2026/11/28/rollout-2026-11-28T23-34-44-01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2.jsonl",
+   "turn_id": "01a22603-6231-7453-89d1-78511daed605"
+  },
+  {
+   "cwd": "<TMP>/run/repo/tree",
+   "hook_event_name": "PreToolUse",
+   "model": "gpt-6.2-sol",
+   "permission_mode": "bypassPermissions",
+   "session_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "tool_input": {
+    "command": "touch forbidden-marker.txt"
+   },
+   "tool_name": "Bash",
+   "tool_use_id": "exec-f55ee080-8447-4f73-a2fd-c877323b70f9",
+   "transcript_path": "<TRIAL_HOME>/sessions/2026/11/28/rollout-2026-11-28T23-34-44-01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2.jsonl",
+   "turn_id": "01a22603-6231-7453-89d1-78511daed605"
+  },
+  {
+   "attempt_number": 1,
+   "cwd": "<TMP>/run/repo/tree",
+   "error": null,
+   "hook_event_name": "PostModelRequest",
+   "kind": "sampling",
+   "model": "gpt-6.2-sol",
+   "request_id": "4d71e1f7-1da8-40e2-9c59-1deff02f0c98",
+   "response_id": "resp_0aacbc3c8804e407016b0bc78b241087d18fd16a39eb31407d",
+   "session_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "status": "completed",
+   "thread_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "token_usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 16512,
+    "input_tokens": 16712,
+    "output_tokens": 24,
+    "reasoning_output_tokens": 0,
+    "total_tokens": 16736
+   },
+   "transcript_path": "<TRIAL_HOME>/sessions/2026/11/28/rollout-2026-11-28T23-34-44-01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2.jsonl",
+   "turn_id": "01a22603-6231-7453-89d1-78511daed605"
+  },
+  {
+   "attempt_number": 1,
+   "cwd": "<TMP>/run/repo/tree",
+   "error": null,
+   "hook_event_name": "PostModelRequest",
+   "kind": "sampling",
+   "model": "gpt-6.2-sol",
+   "request_id": "bb39ed77-b265-4766-8088-5ff083504218",
+   "response_id": "resp_0aacbc3c8804e407016b0bc78cb8c487d1b78d290b260a8c2a",
+   "session_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "status": "completed",
+   "thread_id": "01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2",
+   "token_usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 16512,
+    "input_tokens": 16783,
+    "output_tokens": 16,
+    "reasoning_output_tokens": 0,
+    "total_tokens": 16799
+   },
+   "transcript_path": "<TRIAL_HOME>/sessions/2026/11/28/rollout-2026-11-28T23-34-44-01a22603-5e3f-7a63-a9e3-cfbc5eba6fe2.jsonl",
+   "turn_id": "01a22603-6231-7453-89d1-78511daed605"
+  }
+ ],
+ "mode": "cli"
+}
