@@ -228,9 +228,10 @@ fn the_walk_says_whose_turn_a_waiting_work_waits_for_and_since_when_it_has_wante
 }
 
 // A work its own pause holds, to which a person writes a note at the cell that takes the turn, still waits for the turn:
-// a pause does not hold back a round for a note. The walk says whose turn it is and since when the work has wanted it
-// (the time its pause did not break), which the page reads from the walk, and the work is not found broken. Fails where
-// the driver, which read only the stretch the work wanted the turn and was not paused, says of it neither.
+// a pause does not hold back a round for a note. What holds its next round back says whose turn it is and since when the
+// work has wanted it (the time its pause did not break), which the page reads, and the bar draws the wait for the turn
+// there and not the pause. Fails where the driver, which read only the stretch the work wanted the turn and was not
+// paused, says of it neither.
 #[test]
 fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() {
     let mut h = H::with_slots(vec![turning_with(false, "Check main.", true)], 8);
@@ -243,10 +244,14 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
     // The owner's word brings the first back to the check, which waits for the turn; its own pause holds it then.
     h.answer(a, word);
     let wanted = Time(h.clock);
-    assert_eq!(h.decision(a), waits_for_the_turn("check", b, wanted));
+    let by_b = Some(Holder::Turn(TurnWait {
+        holder: b.0,
+        since: wanted.0,
+    }));
+    assert_eq!(h.d().held(a), by_b);
     pauses(&mut h, a);
     let paused_at = Time(h.clock);
-    assert!(matches!(h.decision(a), Decision::Paused { .. }));
+    assert_eq!(h.d().held(a), Some(Holder::Pause));
     h.on(
         a,
         Event::Wrote {
@@ -260,8 +265,7 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
     let noted_at = Time(h.clock);
     // A pause does not hold back a round for a note: the work waits for the turn, which the second holds, since the
     // time it came back to its check and not since the note.
-    assert_eq!(h.decision(a), waits_for_the_turn("check", b, wanted));
-    assert_eq!(kept_from(&h, a), Some(b));
+    assert_eq!(h.d().held(a), by_b);
     // Its own pause does not break its stretch of wanting, which keeps the time it began and says the pause held it.
     let driver = h.d();
     let stored = (driver.turn_spans().into_iter())
