@@ -34,6 +34,7 @@ As a work ends, the engine keeps what its time went to as its version reads it, 
 - rejected: an agent proposed drawing the bar of a work that ended from its records alone, a pause as a pause and every other wait as not known; the owner rejected it, because no ended work would show what waited on the owner or on items, and reading those again would need a second definition.
 - replaced: Reading what a work's time went to anew from its whole flow at each look was on main; the owner changed it, because a version no longer installed is compiled no more, so what its time went to could not be read again.
 - rejected: an agent proposed reading again at each engine start the time of each work ended on the installed version, keeping it once more where it differs; the owner rejected it, because each start would take longer by a reading of each (data: `research/flow-versions/start-pass-cost.md`).
+- rejected: an agent proposed keeping in each kept time the version of the reading that made it, and at a start reading again only the works kept by an older version; the owner rejected it, because it needs a new field, a migration and a version number kept by hand.
 
 ### decision a-live-bar-asks-at-its-cells-middles
 The bar of a work going on asks what the work waited for only at the middle of each cell less than half of which ran, by the one decision its kept stretches are made by.
@@ -47,7 +48,3 @@ Where the walk, asked in a room with every slot free, would begin a round of an 
 A work's time bar begins when the owner first lets the work on, or at its first round where that came first, the time paused before not drawn; a bar kept earlier stays as it was kept.
 - replaced: A bar that began at the work's first round, so that what the work waited for before it was never drawn, was on main; the owner changed it, because a wait for a slot before the first round could not be seen.
 - rejected: an agent proposed drawing the bar from when the item was added, the time before the work was let on as a pause; the owner rejected it, because an item can stand paused for days before it is let on, and the pause would fill the bar and squeeze the work's real run into a small stretch.
-
-### decision a-wait-is-read-from-the-records-alone
-What a work waited for is read from the records of its rounds, calls and pauses and the engine's stops alone, never from what the engine holds in memory, so a restart of the engine draws the same bar.
-- rejected: an agent proposed recording that a service answered a round while it was under way, so that the seconds before the round ends are drawn exactly; the owner rejected it, because it needs a table and a migration for a few seconds, and the bar is worked out from the records already kept.

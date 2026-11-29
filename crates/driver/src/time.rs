@@ -14,7 +14,7 @@
 //! work the walk would run, where nothing holds every work and no round of it began, waited for the slots. What the
 //! engine held a call or an act's round for, until the host could carry it out, is read from the records of the hold
 //! ([`held_waits`]). All of it is read from the records alone, so that a restart of the engine changes none of it
-//! (decision `a-wait-is-read-from-the-records-alone`).
+//! (principle `state-from-records`).
 
 use std::collections::{BTreeMap, BTreeSet};
 

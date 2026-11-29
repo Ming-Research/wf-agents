@@ -5328,7 +5328,7 @@ pub(crate) mod tests {
     }
 
     // The bar begins where the owner first let the work on, and draws each wait on the outside by its cause, live and as
-    // kept alike (decisions a-wait-is-read-from-the-records-alone and the-bar-begins-when-the-work-is-first-let-on): the
+    // kept alike (principle state-from-records and decision the-bar-begins-when-the-work-is-first-let-on): the
     // owner paused the work at once, a request was written at 1000, the owner let it on at 3000 while the agents' wait
     // held its round back, and its round began at 9000 and ended at 12_000. A usage limit held the agents' rounds from
     // 4000 to 6000 and no network from 7000 to 8000; between, the work waited for a slot. Fails where the bar begins at
