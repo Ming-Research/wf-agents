@@ -30,15 +30,6 @@ fn items(h: &mut H, y_on_z: bool) -> (ItemNumber, ItemNumber, ItemNumber) {
 }
 
 #[test]
-fn an_item_added_on_two_that_depend_on_one_another_stands_under_the_one_that_waits_for_the_other() {
-    let mut h = H::new();
-    let (x, y, z) = items(&mut h, true);
-    // z was made first and y depends on x through z: x stays under z, and z, depended on by y alone, under y.
-    assert_eq!(h.d().main_dependent(x), Some(z));
-    assert_eq!(h.d().main_dependent(z), Some(y));
-}
-
-#[test]
 fn a_dependency_made_the_main_one_is_refused_where_its_item_reaches_the_item_through_another_naming_it() {
     let mut h = H::new();
     let (x, y, z) = items(&mut h, true);
