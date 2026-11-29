@@ -32,7 +32,9 @@ use work::sessions::{began_at, number_at, of_line, of_round};
 use work::{Ask, Back, Call, Fill, Given, Why, Work};
 
 use crate::diff;
-use crate::message::{self, By, Called, Datum, Form, Main, NewVersions, Run, Sent, Situation, Stands, Values, Version};
+use crate::message::{
+    self, By, Called, Datum, Form, Main, NewVersions, Run, Sent, Situation, Standing, Stands, Values, Version,
+};
 use crate::text::as_written;
 use decide::run::Unmet;
 
@@ -49,6 +51,10 @@ pub struct For<'a> {
 /// itself, by the datum and the earlier version.
 pub type Changes = BTreeMap<(BlockId, Seq), String>;
 
+/// Where in what a version is given in place of the records' content each cut of it put what it added to it, the marker
+/// with the line breaks around it, as the byte it begins at and the byte it ends before, by the datum and the version.
+pub type Added = BTreeMap<(BlockId, Seq), Vec<(usize, usize)>>;
+
 /// What the carrier brings to an entry that neither the flow nor the work's records hold: which work the round is of;
 /// what came of taking main in as the run started, where the cell takes main in and the branch did not hold it
 /// already; what changed in the data whose versions the carrier compares itself; what a version is given as in place
@@ -64,9 +70,13 @@ pub struct Carried<'a> {
     pub compared: &'a BTreeSet<BlockId>,
     pub changes: &'a Changes,
     /// What a version is given as in place of its own content, by the block and the version's place: the entries of
-    /// the design tree a block's lines name, whole (`names_tree_entries`), as the carrier reads them. The records keep
-    /// the version as it was written.
+    /// the design tree a block's lines name, whole (`names_tree_entries`), as the carrier reads them; or, of a block
+    /// that holds test results (`holds_test_results`), the version with what each test said cut. The records keep the
+    /// version as it was written.
     pub given_as: &'a Changes,
+    /// Of a version given in `given_as` that is the records' own content cut, where each cut put what it added; a
+    /// version given there that is not here is given in place of content the records do not hold.
+    pub added: &'a Added,
     pub named: &'a flow::system::Settings,
     pub results: &'a BTreeMap<CallId, String>,
 }
@@ -180,8 +190,10 @@ fn entered(
         let version = |v: &VersionView| -> Result<Version, String> {
             Ok(Version {
                 number: number_of(block, v.at)?,
+                place: v.at.0,
                 value: v.value.clone(),
                 content: given_as(work, carried, block, v.at).to_string(),
+                standing: standing(work, carried, block, v.at),
                 by: by(flow, &records, block, v),
             })
         };
@@ -240,7 +252,7 @@ fn entered(
                     changes.get(&(block.clone(), since)).map(|c| (since, c.clone()))
                 }
                 (InputKind::LastAndLatest, Some(since)) => {
-                    diff::diff(content(work, block, since), &datum.latest.content)
+                    diff::diff(given_as(work, carried, block, since), &datum.latest.content)
                         .filter(|d| d.len() <= datum.latest.content.len())
                         .map(|d| (since, d))
                 }
@@ -354,8 +366,10 @@ fn entered(
                     if let (false, false, Some(v)) = (given, held, of) {
                         let written = Version {
                             number: number_of(block, v.at)?,
+                            place: v.at.0,
                             value: v.value.clone(),
                             content: given_as(work, carried, block, v.at).to_string(),
+                            standing: standing(work, carried, block, v.at),
                             by: by(flow, &records, block, v),
                         };
                         values.written_over.push((block.clone(), written));
@@ -451,6 +465,20 @@ fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: S
     match carried.given_as.get(&(block.clone(), at)) {
         Some(text) => text,
         None => content(work, block, at),
+    }
+}
+
+/// What the content a version of a block is given as is, against what the records hold of it: its own; the records'
+/// content cut, where the carrier says where each cut put what it added; or what the carrier gives in place of it.
+fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Standing {
+    let key = (block.clone(), at);
+    match (carried.given_as.contains_key(&key), carried.added.get(&key)) {
+        (false, _) => Standing::Own,
+        (true, Some(added)) => Standing::Shortened {
+            stored: content(work, block, at).trim_end_matches('\n').len(),
+            added: added.clone(),
+        },
+        (true, None) => Standing::InPlace,
     }
 }
 
