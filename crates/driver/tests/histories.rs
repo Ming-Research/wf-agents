@@ -410,8 +410,32 @@ impl History {
         }
     }
 
+    /// A change that would make a main dependency go round, where the items stand so that one can: an item that
+    /// depends on the main dependent of another item is made to depend on that other item too. None where no item
+    /// stands so. Without this the draws all but never make the main dependency of an item reach another item that
+    /// depends on it.
+    fn round_about(&mut self) -> Option<(ItemNumber, Asked)> {
+        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.d().works())
+            .map(|k| (k.head.item, k.item.depends_on.clone()))
+            .collect();
+        let mut made = Vec::new();
+        for (of, main) in self.h.d().mains() {
+            for other in depends.get(main).into_iter().flatten().filter(|other| *other != of) {
+                if !depends.get(other).is_some_and(|on| on.contains(of)) {
+                    made.push((*other, *of));
+                }
+            }
+        }
+        if made.is_empty() {
+            return None;
+        }
+        let (item, on) = made[self.changes.below(made.len())];
+        Some((item, Asked::Item(ItemChange::DependsOn(on))))
+    }
+
     /// Whoever plans the work changes items, one or two together: a title or a level, what one depends on, which of the
-    /// items depending on one is its main one, a cancel or the reopening of a cancelled one, which may be refused.
+    /// items depending on one is its main one, a cancel or the reopening of a cancelled one, which may be refused; and,
+    /// three times in ten, a change that would make a main dependency go round, where the items stand so.
     fn change(&mut self) {
         let items: Vec<ItemNumber> = self.h.d().works().map(|k| k.head.item).collect();
         if items.is_empty() {
@@ -423,6 +447,12 @@ impl History {
             .collect();
         let mut asked = Vec::new();
         for _ in 0..1 + usize::from(self.changes.chance(25)) {
+            if self.changes.chance(30) {
+                if let Some(round_about) = self.round_about() {
+                    asked.push(round_about);
+                    continue;
+                }
+            }
             let item = items[self.changes.below(items.len())];
             let on = items[self.changes.below(items.len())];
             let depends_on = (self.h.d().works())
