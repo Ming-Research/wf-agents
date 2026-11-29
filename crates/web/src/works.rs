@@ -5323,6 +5323,122 @@ pub(crate) mod tests {
         }
     }
 
+    // The bar begins where the owner first let the work on, and draws each wait on the outside by its cause, live and as
+    // kept alike (decisions a-wait-is-read-from-the-records-alone and the-bar-begins-when-the-work-is-first-let-on): the
+    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000 while the agents' wait
+    // held its round back, and its round began at 9000 and ended at 12_000. A usage limit held the agents' rounds from
+    // 4000 to 6000 and no network from 7000 to 8000; between, the work waited for a slot. Fails where the bar begins at
+    // the round, or the time the work stood paused is drawn, or a cause is drawn as another or as a slot, or the live
+    // bar and the kept differ.
+    #[test]
+    fn the_bar_begins_where_the_work_was_first_let_on_and_draws_each_wait_on_the_outside_by_its_cause() {
+        use decide::run::Failure;
+        use engine::{Effect, Event, Gate};
+
+        let flow = flow();
+        let mut work = Work::default();
+        let free = decide::Room::FREE;
+        let paused = Event::Paused {
+            by: decide::Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+        };
+        engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: Outsider::Person,
+            content: "Greet.".to_string(),
+            matters: true,
+            value: None,
+        };
+        engine::handle_held(&flow, &mut work, Time(1000), wrote, free, Gate::Open).expect("the request is taken");
+        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
+        let effects =
+            engine::handle_held(&flow, &mut work, Time(9000), Event::Look, free, Gate::Open).expect("it is looked at");
+        let run = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let failed = Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: work::Spent::default(),
+        };
+        engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
+        let span = |from: u64, until: u64, failure| driver::OutsideSpan {
+            service: driver::Service::Agents,
+            from: Time(from),
+            until: Some(Time(until)),
+            failures: vec![(Time(from), failure, "why".to_string())],
+        };
+        let all = HeldAll {
+            everything: Vec::new(),
+            stops: Vec::new(),
+            outside: vec![
+                span(4000, 6000, Failure::UsageLimit),
+                span(7000, 8000, Failure::Offline),
+            ],
+            turns: Vec::new(),
+        };
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let now = Time(13_000);
+        let live = bar(stored.kept(&flow, &on, &work), &all, now);
+        let shape = |bar: &str| {
+            let mut cells: Vec<char> = bar.chars().collect();
+            cells.dedup();
+            cells.into_iter().collect::<String>()
+        };
+        assert_eq!(live.chars().count(), 96, "{live}");
+        assert_eq!(shape(&live), "slsnsm", "{live}");
+        let stretches =
+            driver::time::stretches(&stored.kept(&flow, &on, &work), &[], &[], &all.outside, Vec::new(), now);
+        let mut ended = work.clone();
+        ended.kept_time.push(work::KeptTime {
+            at: work.tick(),
+            stretches,
+            turn: Some(Vec::new()),
+            separated: true,
+        });
+        assert_eq!(live, bar(stored.kept(&flow, &on, &ended), &all, now));
+    }
+
+    // Each kind of what a stretch of a work's time went to has a character of its own in the bar, but a pause and a stop
+    // of the engine, which the bar draws alike. Fails where two kinds share a character.
+    #[test]
+    fn each_wait_the_bar_tells_apart_has_a_character_of_its_own() {
+        let drawn = [
+            (Went::Model, 'm'),
+            (Went::Tools, 't'),
+            (Went::Owner, 'o'),
+            (Went::Paused, 'p'),
+            (Went::Stopping, 'p'),
+            (Went::Items, 'w'),
+            (Went::Turn, 'q'),
+            (Went::Slot, 's'),
+            (Went::UsageLimit, 'l'),
+            (Went::Offline, 'n'),
+            (Went::Unavailable, 'u'),
+            (Went::HostLimit, 'g'),
+            (Went::HostFault, 'f'),
+            (Went::NoRunner, 'r'),
+            (Went::Other, '.'),
+        ];
+        for (went, character) in drawn {
+            assert_eq!(mark(went), character, "{went:?}");
+        }
+        let mut distinct: Vec<char> = drawn.iter().map(|(_, c)| *c).collect();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(distinct.len(), drawn.len() - 1, "only the pause and the stop share one");
+    }
+
     // The engine's wait before a round the host only kept from running for now says what kept it, which the record of
     // the round holds beside its kind; the wait before a round that failed in passing says none.
     #[test]
