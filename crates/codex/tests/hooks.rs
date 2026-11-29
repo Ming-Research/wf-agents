@@ -113,3 +113,21 @@ fn the_hook_before_a_tool_refuses_a_refused_command_under_a_wrapper_an_assignmen
         assert!(!refuses(&writes, &running(let_be)), "{let_be:?}");
     }
 }
+
+// A refused command is refused after an assignment whose value is a command substitution, as a model sets a variable
+// to a directory it makes for the run: Claude Code's documentation ("Wrappers") says a deny rule matches past any
+// leading assignment, giving `FOO=bar rm -rf tmp/` as its example, and names no kind of value it does not match past.
+// The same assignment before a command that is not refused is let be. Fails where an assignment's value may hold no
+// parenthesis, which lets `CARGO_TARGET_DIR=$(mktemp -d) cargo build` run the heavy work on the host.
+#[test]
+fn the_hook_before_a_tool_refuses_a_refused_command_after_an_assignment_of_a_command_substitution() {
+    let writes = codex::start::refusing_command(&permissions(false));
+    for assigned in [
+        "CARGO_TARGET_DIR=$(mktemp -d) cargo build --release",
+        "cd crates/codex && TARGET=$(pwd)/target cargo build --release",
+    ] {
+        assert!(refuses(&writes, &running(assigned)), "{assigned:?}");
+    }
+    let let_be = "CARGO_TARGET_DIR=$(mktemp -d) ls";
+    assert!(!refuses(&writes, &running(let_be)), "{let_be:?}");
+}
