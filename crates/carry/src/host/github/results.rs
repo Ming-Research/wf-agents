@@ -398,6 +398,26 @@ error[E0599]: no method named `rounds_mark` found
 
     // Each test is of the job its file is named by, the file's name without its directories and `.xml`, and each job
     // that reported a file is said once, in the order of the files.
+    // A testcase that names no test, or that no named testsuite holds, is no test read as passed: the file is refused,
+    // saying which.
+    #[test]
+    fn a_testcase_with_no_name_or_in_no_named_testsuite_refuses_the_file() {
+        let nameless =
+            r#"<testsuites><testsuite name="u"><testcase classname="c"><failure/></testcase></testsuite></testsuites>"#;
+        let Err(refused) = read(&[file("a.xml", nameless)]) else {
+            panic!("a testcase with no name is refused");
+        };
+        assert!(refused.contains("a.xml") && refused.contains("no name"), "{refused}");
+        let unplaced = r#"<testsuites><testsuite><testcase name="t"/></testsuite></testsuites>"#;
+        let Err(refused) = read(&[file("b.xml", unplaced)]) else {
+            panic!("a testcase in no named testsuite is refused");
+        };
+        assert!(
+            refused.contains("b.xml") && refused.contains("the testcase t"),
+            "{refused}"
+        );
+    }
+
     #[test]
     fn each_test_is_of_the_job_its_file_is_named_by() {
         let xml = |name: &str| {

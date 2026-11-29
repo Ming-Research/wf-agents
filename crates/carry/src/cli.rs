@@ -1672,6 +1672,47 @@ mod tests {
         assert!(!told.unpriced(), "the program told what it cost");
     }
 
+    // A line of the stream that cannot be read may have held a call: what the round took is then not known, and is not
+    // said to be nothing. A stream that made no call and has every line read took nothing. Fails where a stream of
+    // lines nobody can read costs nothing.
+    #[test]
+    fn a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known() {
+        let torn = feed(&["not json at all".to_string()]);
+        assert_eq!(torn.took(), None, "no call was read");
+        assert_eq!(torn.took_or_not_known(), Some(Spent::not_known()));
+        assert!(torn.spent().unpriced);
+        let mut bytes = Stream::default();
+        bytes.line(&[0xff, 0xfe]);
+        assert!(bytes.spent().unpriced, "a line that is no text is not read as nothing");
+        let silent = feed(&[]);
+        assert_eq!(silent.took_or_not_known(), None);
+        assert_eq!(
+            silent.spent(),
+            Spent::NOTHING,
+            "nothing was run, and nothing is said not known"
+        );
+        let whole = feed(&real_message());
+        assert!(
+            !whole.spent().unpriced,
+            "a stream read whole, whose result says what it cost"
+        );
+    }
+
+    // A result that does not give the tokens sent and returned is a result of a round whose tokens are not known, and
+    // its cost is said so, though it gives a cost. Fails where its tokens are read as zero.
+    #[test]
+    fn a_result_that_gives_no_count_of_tokens_says_the_cost_is_not_known() {
+        let mut lines = real_message();
+        let at = result_at(&lines);
+        let mut result: Value = serde_json::from_str(&lines[at]).expect("JSON");
+        result["usage"].as_object_mut().expect("usage").remove("output_tokens");
+        lines[at] = result.to_string();
+        let got = read(lines.join("\n").as_bytes(), &program()).expect("it reads");
+        assert!(got.spent.unpriced);
+        let whole = read(real_message().join("\n").as_bytes(), &program()).expect("it reads");
+        assert!(!whole.spent.unpriced);
+    }
+
     // A stream cut off before its result prices each call by the tokens its `message_delta` says it wrote: the messages the
     // program prints as a call goes hold the few it began with (17 and 5 here, against 74 and 251).
     #[test]

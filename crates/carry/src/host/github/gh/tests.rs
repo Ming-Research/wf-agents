@@ -873,6 +873,134 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
     assert!(asked[1].iter().any(|a| a == "If-None-Match: W/\"3\""), "{:?}", asked[1]);
 }
 
+/// A `gh` in this directory that answers each look with the whole answer, status line and body, kept for the page the
+/// look names, the first where it names none; each look's arguments are written to the file `asked`.
+fn gh_with_pages(dir: &std::path::Path, pages: &[String]) -> Gh {
+    for (i, page) in pages.iter().enumerate() {
+        std::fs::write(dir.join(format!("{}.out", i + 1)), page).unwrap();
+    }
+    let text = r#"#!/bin/sh
+echo "$*" >> '{dir}/asked'
+case "$*" in
+*'page=3'*) cat '{dir}/3.out' ;;
+*'page=2'*) cat '{dir}/2.out' ;;
+*) cat '{dir}/1.out' ;;
+esac
+"#
+    .replace("{dir}", &dir.display().to_string());
+    let script = dir.join("gh");
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir,
+    )
+}
+
+/// A job of a run as GitHub lists it, that ran and passed.
+fn passed_job(id: u64) -> Value {
+    json!({ "id": id, "name": format!("job {id}"), "status": "completed", "conclusion": "success",
+        "html_url": format!("https://github.com/o/r/runs/{id}") })
+}
+
+// A run of more jobs than a page holds has every page read, by the total GitHub says: a list read as its first page
+// would show 100 jobs of 150, and the check would be read as whole. A script stands in for `gh`; it runs in milliseconds.
+#[tokio::test]
+async fn a_run_of_more_jobs_than_a_page_holds_has_every_page_of_them_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = |from: u64, to: u64| {
+        let jobs: Vec<Value> = (from..=to).map(passed_job).collect();
+        answer("200 OK", &json!({ "total_count": 150, "jobs": jobs }).to_string())
+    };
+    let gh = gh_with_pages(dir.path(), &[page(1, 100), page(101, 150)]);
+    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+        panic!("the jobs are listed");
+    };
+    assert_eq!(
+        jobs.iter().map(|j| j.id).collect::<Vec<_>>(),
+        (1..=150).collect::<Vec<_>>()
+    );
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert!(asked.lines().any(|look| look.contains("page=2")), "{asked}");
+}
+
+// A list that gives no total, or whose next page is empty or longer than a page, is refused, not read as the jobs it
+// holds: what GitHub did not say is not that there are no more.
+#[tokio::test]
+async fn a_list_of_jobs_that_says_no_total_or_pages_it_cannot_be_read_by_is_refused() {
+    let jobs = |n: u64, total: Option<u64>| {
+        let list: Vec<Value> = (1..=n).map(passed_job).collect();
+        let mut body = json!({ "jobs": list });
+        if let Some(total) = total {
+            body["total_count"] = json!(total);
+        }
+        answer("200 OK", &body.to_string())
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let refused = gh_with_pages(dir.path(), &[jobs(2, None)])
+        .jobs(9, None)
+        .await
+        .expect_err("no total");
+    assert!(refused.why.contains("total_count"), "{}", refused.why);
+    let dir = tempfile::tempdir().unwrap();
+    let empty = answer("200 OK", r#"{"total_count":150,"jobs":[]}"#);
+    let refused = gh_with_pages(dir.path(), &[jobs(100, Some(150)), empty])
+        .jobs(9, None)
+        .await
+        .expect_err("an empty page");
+    assert!(refused.why.contains("page=2"), "{}", refused.why);
+}
+
+// A job that gives no status is not one that passed or is pending: it is broken, saying so; one that gives no name is
+// not read at all, and the list that holds it is refused. Fails where such a job is left out of the list.
+#[tokio::test]
+async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let body =
+        json!({ "total_count": 1, "jobs": [{ "id": 7, "name": "lint", "html_url": "https://github.com/o/r/runs/7" }] });
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+        panic!("the jobs are listed");
+    };
+    assert_eq!(jobs[0].outcome, Outcome::Broken("no status".to_string()));
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({ "total_count": 2, "jobs": [passed_job(1), { "id": 2, "status": "queued" }] });
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+    let refused = gh.jobs(9, None).await.expect_err("a job with no name");
+    assert!(refused.why.contains("1 of its 2"), "{}", refused.why);
+}
+
+// A list of runs that gives a run no status is refused, as a list of jobs is: the run is not left out.
+#[tokio::test]
+async fn a_list_of_runs_that_holds_a_run_with_no_status_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({ "total_count": 1, "workflow_runs": [{ "id": 3, "display_title": "t", "html_url": "u" }] });
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+    let refused = gh
+        .runs("fast.yml", "main", None)
+        .await
+        .expect_err("a run with no status");
+    assert!(refused.why.contains("1 of its 1"), "{}", refused.why);
+}
+
+// A layer of runners whose answer holds no `runners` is unread, saying so, and is not a layer with none.
+#[tokio::test]
+async fn a_layer_of_runners_that_gives_no_list_is_unread_and_not_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_runners(
+        dir.path(),
+        "User",
+        &answer("200 OK", r#"{"total_count":0}"#),
+        &answer("404 Not Found", "{}"),
+    );
+    let runners = gh.runners().await;
+    let why = runners.repository.expect_err("the layer is unread");
+    assert!(why.contains("no `runners`"), "{why}");
+}
+
 /// What GitHub answers with this body and status line.
 fn answer(status: &str, body: &str) -> String {
     format!("HTTP/2.0 {status}\r\n\r\n{body}")

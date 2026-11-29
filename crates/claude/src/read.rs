@@ -720,6 +720,52 @@ mod tests {
         assert!(stream.attempts.last().is_none());
     }
 
+    // A usage that does not say the tokens sent and the tokens that came back is not a count of nothing: the result and
+    // the call it belongs to are said not to be counted, which the carrier prices as not known.
+    #[test]
+    fn a_usage_that_gives_no_count_of_tokens_is_said_not_to_be_counted() {
+        let whole = json!({ "type": "result", "usage": { "input_tokens": 3, "output_tokens": 4 } });
+        assert!(!reported(&whole).uncounted);
+        let no_output = json!({ "type": "result", "usage": { "input_tokens": 3 } });
+        assert!(reported(&no_output).uncounted);
+        let no_usage = json!({ "type": "result" });
+        assert!(reported(&no_usage).uncounted);
+        let mut read = Read::default();
+        let call = |usage: Value| json!({ "type": "assistant", "message": { "id": "m1", "model": "claude-x", "usage": usage } });
+        read.line(call(json!({ "input_tokens": 5 })).to_string().as_bytes());
+        assert!(read.calls()[0].unread);
+        let mut read = Read::default();
+        read.line(
+            call(json!({ "input_tokens": 5, "output_tokens": 1 }))
+                .to_string()
+                .as_bytes(),
+        );
+        assert!(!read.calls()[0].unread);
+    }
+
+    // The real stream gives every count, so none of its calls or results is said not to be counted, and each line of it
+    // is read.
+    #[test]
+    fn the_real_stream_is_read_whole_and_counted_whole() {
+        let mut read = Read::default();
+        for line in STREAM.lines() {
+            read.line(line.as_bytes());
+        }
+        assert_eq!(read.unreadable(), 0);
+        assert!(!read.calls().is_empty() && read.calls().iter().all(|call| !call.unread));
+        assert!(!read.results().is_empty() && read.results().iter().all(|result| !result.uncounted));
+    }
+
+    // A line that is no text or no JSON is counted, where the carrier prices the round as not known.
+    #[test]
+    fn a_line_that_is_no_text_or_no_json_is_counted_as_unreadable() {
+        let mut read = Read::default();
+        read.line(b"not json at all");
+        read.line(&[0xff, 0xfe, 0xfd]);
+        read.line(br#"{"type":"system","subtype":"init"}"#);
+        assert_eq!(read.unreadable(), 2);
+    }
+
     #[test]
     fn a_rounds_last_message_is_the_last_of_its_own_thread_the_program_wrote_to_its_session() {
         // The real stream's last message of its own is the result of the tool that took the return; a subagent's message
