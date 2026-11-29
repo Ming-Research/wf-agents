@@ -14,6 +14,12 @@ use crate::host::NotMerged;
 use crate::settings::Project;
 use flow::agents::{Commits, fill};
 
+mod aside;
+pub(crate) use aside::set_aside_for;
+// The tests of what stops the engine between the move and the merge move without merging.
+#[cfg(test)]
+pub(crate) use aside::set_aside;
+
 /// The directory in the data directory that holds the works' worktrees.
 pub const WORKTREES: &str = "worktrees";
 
@@ -345,16 +351,23 @@ pub(crate) fn a_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
-/// Takes the work's worktree away, uncommitted changes and all, and the checkout the local check ran on if a stopped
-/// engine left one ([`checking`]), and keeps its branch, whose commits are the work's: a worktree is a place to work in,
-/// and the work has ended. One taken away already is nothing to do; what is at its place and is no worktree of the
-/// repository, or is a symbolic link, which git would follow to whatever it leads to, another work's worktree among
-/// them, was not made by the engine, and is left as it is. Refused, as every act is, while the repository's
-/// configuration names a program git could run ([`configuration`]).
+/// Takes the work's worktree away, uncommitted changes and all, what the engine set aside from it (`aside`), and the
+/// checkout the local check ran on if a stopped engine left one ([`checking`]), and keeps its branch, whose commits
+/// are the work's: a worktree is a place to work in, and the work has ended. One taken away already is nothing to do;
+/// what is at its place and is no worktree of the repository, or is a symbolic link, which git would follow to
+/// whatever it leads to, another work's worktree among them, was not made by the engine, and is left as it is.
+/// Refused, as every act is, while the repository's configuration names a program git could run ([`configuration`]).
 pub async fn remove(project: &Project, place: &Place) -> Result<(), String> {
     configuration(project, place).await?;
     take_away(project, &place.dir).await?;
     take_away(project, &checking(place)).await?;
+    // What the engine set aside from the worktree goes with it.
+    let aside = aside::aside_of(&place.dir);
+    if aside.exists() && !a_link(&aside) {
+        tokio::fs::remove_dir_all(&aside)
+            .await
+            .map_err(|e| format!("{}: {e}", aside.display()))?;
+    }
     // A worktree whose directory was taken away by hand is named by the repository until it is pruned.
     git(&project.repo, &["worktree", "prune"]).await?;
     Ok(())
@@ -494,8 +507,9 @@ fn taking_in(project: &Project, main: &str, whose: Whose) -> String {
 }
 
 /// Merges main's head into the branch checked out in the worktree, which merges it without a conflict, as a commit
-/// of the engine's, and gives the branch's head after it and whether the check made that commit; where the branch
-/// holds main's head already, its head as it is, so that a merge done before the engine stopped is not done again.
+/// of the engine's ([`merge_as`], which sets aside what stands in its way), and gives the branch's head after it and
+/// whether the check made that commit; where the branch holds main's head already, its head as it is, so that a merge
+/// done before the engine stopped is not done again.
 pub(crate) async fn take_in(dir: &Path, main: &str, project: &Project, whose: Whose) -> Result<(String, bool), String> {
     let message = taking_in(project, main, whose);
     let commits = &project.commits;
@@ -544,7 +558,9 @@ pub(crate) fn attributes_of(main: &str) -> String {
 
 /// Merges main's head at `main` into the branch checked out in the worktree, which merges it without a conflict, as a
 /// commit of the engine's made with these words, by whom `commits` says, and with main's attributes
-/// ([`attributes_of`]), and gives the branch's head after it; a merge that fails is taken back.
+/// ([`attributes_of`]), and gives the branch's head after it; a merge that fails is taken back. A file git does not
+/// track that stands where the merge writes a file is set aside first (`aside`), and put back where the merge fails;
+/// [`set_aside_for`] says which.
 pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Commits) -> Result<String, String> {
     let with = With {
         settings: vec![
@@ -563,13 +579,40 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
         message,
         main,
     ];
-    if let Err(why) = git_with(dir, &with, &args).await {
-        if said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await?.ok {
+    // What stands in the way of the merge and is no commit's is set aside first; where the merge then fails, it is put
+    // back, so that the worktree is as it was.
+    let merged = match aside::set_aside(dir, main).await {
+        Ok(()) => git_with(dir, &with, &args).await,
+        Err(why) => Err(why),
+    };
+    if let Err(why) = merged {
+        if said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
+            .await
+            .is_ok_and(|merging| merging.ok)
+        {
             let _ = git(dir, &["merge", "--abort"]).await;
         }
-        return Err(why);
+        let had = set_aside_for(dir, main);
+        let left = aside::put_back(dir, main);
+        return Err(failed_with(why, had.len(), &left));
     }
     git(dir, &["rev-parse", "HEAD"]).await
+}
+
+/// Why a merge failed, and, where the engine had set files aside for it, how many, and where those that could not be
+/// put back stand.
+fn failed_with(why: String, set_aside: usize, left: &[String]) -> String {
+    if set_aside == 0 {
+        return why;
+    }
+    let back = set_aside - left.len().min(set_aside);
+    let mut said = format!(
+        "{why}\nThe engine had set {set_aside} file(s) aside for the merge and put {back} back where they were."
+    );
+    if !left.is_empty() {
+        said.push_str(&format!(" These stand where they are: {}", left.join(", ")));
+    }
+    said
 }
 
 /// Whether a merge is under way in the worktree, begun and not committed: by an agent, or by the engine before it
