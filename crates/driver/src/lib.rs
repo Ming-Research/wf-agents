@@ -145,7 +145,7 @@ use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, Vie
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{ResultGiven, fill};
-pub use outage::{Candidate, CannotRun, Checked, Found, Limit, Move, Outage, Service, Until};
+pub use outage::{Candidate, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
 use store::{
     AccountAct, AccountRecord, AccountTaker, Change, Continues, EverythingPaused, First, Item, ItemChange, ItemNumber,
     Mains, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
@@ -289,6 +289,9 @@ pub struct Driver {
     /// How many rounds of cells that take a slot may go on at once, as the driver opened with them or was last given
     /// them ([`Driver::set_slots`]).
     slots: usize,
+    /// Every number the slots were set to, as the store keeps them: each as the driver opened with it or was given it.
+    /// What the rounds under way took is read against it ([`Driver::slots_history`]); it decides no step.
+    slots_set: Vec<store::SlotsRecord>,
     /// The pause of everything, while it holds, as the store keeps it.
     paused: Option<EverythingPaused>,
     /// Whether the sessions of works that wait are kept warm, as the store keeps it: the engine's own state, which the
@@ -660,6 +663,8 @@ pub struct NewItem {
     pub why: Option<String>,
     /// The items its work's pause waits for, to merge or be cancelled, where whoever adds it says.
     pub waits_for: Vec<ItemNumber>,
+    /// Whether the owner follows it from the start (decision the-items-the-architect-adds-are-followed).
+    pub follow: bool,
 }
 
 /// A block people write as an item is added.
@@ -811,6 +816,14 @@ impl Driver {
             store.keep_stop(&over).map_err(Fault::Store)?;
             stops.push(over);
         }
+        // The slots this driver opens with are kept where they are not the latest kept: the engine started with them, or
+        // the owner changed them while it was stopped.
+        let mut slots_set = store.slots_set().map_err(Fault::Store)?;
+        if slots_set.last().is_none_or(|last| last.slots != slots) {
+            let record = store::SlotsRecord { slots, at: now };
+            store.keep_slots(&record).map_err(Fault::Store)?;
+            slots_set.push(record);
+        }
         let mut driver = Driver {
             store,
             flows: by_name,
@@ -818,6 +831,7 @@ impl Driver {
             of_item: BTreeMap::new(),
             mains: Mains::new(),
             slots,
+            slots_set,
             paused,
             keep_warm,
             moving_on,
@@ -999,6 +1013,9 @@ impl Driver {
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
+    ///
+    /// An item added with `follow` set is followed from its first entry, after its pause (decision
+    /// an-item-is-followed-until-the-owner-says-not).
     pub fn add(
         &mut self,
         now: Time,
@@ -1041,6 +1058,9 @@ impl Driver {
             why: new.why,
             waits_for,
         }];
+        if new.follow {
+            first.push(Event::Followed { added: true, why: None });
+        }
         first.extend(self.block(&flow, &depends_on, &work));
         first.extend(new.writes.into_iter().map(|write| Event::Wrote {
             block: write.block,
@@ -1169,9 +1189,10 @@ impl Driver {
     /// checked against the installation's levels. They are refused too where they would leave an item with more open
     /// children than it has and than the most, and give each they leave so past the warning
     /// ([`Driver::hold_children`]). Everything the changes keep is kept in one transaction before
-    /// anything follows from it: the changes of the items, as their own records, and each cancel and reopen, as the
-    /// records of the item's work, the work cancelled ending and abandoning what it had under way, the work reopened
-    /// being paused by the owner, as a work added is. Then each work whose item came to depend on another or no longer
+    /// anything follows from it: the changes of the items, as their own records, and each cancel, each end as merged
+    /// outside the engine and each reopen, as the records of the item's work, the work cancelled or merged outside the
+    /// engine ending and abandoning what it had under way, the work reopened being paused by the owner, as a work added
+    /// is. Then each work whose item came to depend on another or no longer
     /// does, or that was reopened, and each that waits for an item that was cancelled or reopened, has its block of
     /// [`DEPENDENCIES`] written to say what it now waits for, and is looked at; a level, a title or a tag decides
     /// nothing now: the work's rounds handed out from now on run on the new level, and where it gives a line another
@@ -1206,7 +1227,8 @@ impl Driver {
             refused,
         })?;
         // How many open children the changes leave each item with, each that changes its item made as the store keeps
-        // it: a change of an item at this time, a cancel and a reopen in how the item's work has ended.
+        // it: a change of an item at this time, a cancel, an end as merged outside the engine and a reopen in how the
+        // item's work has ended.
         let crowded = self.crowding(None, |items, ended, chosen| {
             let at: BTreeMap<ItemNumber, usize> =
                 (items.iter().enumerate()).map(|(at, item)| (item.number, at)).collect();
@@ -1226,6 +1248,9 @@ impl Driver {
                     }
                     Asked::Cancel => {
                         ended.insert(*item, Some(End::Cancelled));
+                    }
+                    Asked::MergedOutside(_) => {
+                        ended.insert(*item, Some(End::MergedOutside));
                     }
                     Asked::Reopen => {
                         ended.insert(*item, None);
@@ -1249,6 +1274,10 @@ impl Driver {
                     continue;
                 }
                 Asked::Cancel => Event::Cancelled {
+                    why: why.map(str::to_string),
+                },
+                Asked::MergedOutside(pull) => Event::MergedOutside {
+                    pull,
                     why: why.map(str::to_string),
                 },
                 Asked::Reopen => Event::Reopened {
@@ -1493,14 +1522,14 @@ impl Driver {
         if numbers.is_empty() {
             return Ok(());
         }
-        let cannot_run = self.cannot_runs(&self.at_once());
+        let outside = self.outside_spans();
         let stops = self.stop_spans();
         for number in numbers {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
             let turns = self.turns_of_others(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &cannot_run, turns, now);
+            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
@@ -1510,6 +1539,7 @@ impl Driver {
                 at,
                 stretches,
                 turn: Some(turn),
+                separated: true,
             });
             held.work.moments.push(Moment { from: at, at: now });
             held.revision = next_revision();
@@ -1796,15 +1826,26 @@ impl Driver {
     /// Sets how many rounds of cells that take a slot may go on at once, at the time the caller's clock gives, and gives
     /// what is to be done: with more, the slots free now go to the works that wait for one, in the engine's order; with
     /// fewer, no round under way is stopped, and none begins until fewer are under way than there are slots. The store
-    /// keeps no slots: whoever sets them keeps them, so that the driver is opened with them again. Setting them as they
-    /// stand changes nothing.
+    /// keeps each number the slots are set to, with when, which no step reads: whoever sets them keeps them, so that
+    /// the driver is opened with them again. Setting them as they stand changes nothing.
     pub fn set_slots(&mut self, now: Time, slots: usize) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if slots == self.slots {
             return Ok(Vec::new());
         }
+        let record = store::SlotsRecord { slots, at: now };
+        if let Err(fault) = self.store.keep_slots(&record) {
+            return Err(self.stop(Fault::Store(fault), false));
+        }
+        self.slots_set.push(record);
         self.slots = slots;
         self.filled_after(now, Vec::new())
+    }
+
+    /// Every number the slots were set to, in order, with when: what the slots in use at a time were, where the engine
+    /// kept them then. None before the first, which the engine that kept them made as it started.
+    pub fn slots_history(&self) -> &[store::SlotsRecord] {
+        &self.slots_set
     }
 
     /// The accounts the agents' program may run under, as the owner added, removed and took them.
@@ -1986,7 +2027,9 @@ impl Driver {
         let (Some(policy), Some(held)) = (&self.policy, self.works.get(&work)) else {
             return history::Lines::default();
         };
-        let model = (policy.model)(&held.item, cell).unwrap_or_default();
+        let model = ((policy.model)(&held.item, cell))
+            .map(|model| (policy.model_of)(&policy.program, &model))
+            .unwrap_or_default();
         let mut lines = history::Lines::of(&self.history(&held.head.flow), &cell.id, &model, policy.samples);
         // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
         let others: Vec<(f64, f64)> = (self.works.iter())
@@ -2718,17 +2761,11 @@ impl Driver {
         &self.spans
     }
 
-    /// Each wait in which the agents' command line could not run, in order, as a bar reads them: those that are over,
-    /// worked out from the records of every work, and the one that stands now, where one does, from what every work
-    /// reads alike ([`AtOnce::cannot_run`]).
-    pub fn cannot_runs(&self, at_once: &AtOnce) -> Vec<CannotRun> {
-        let mut waits = outage::cannot_run_spans(self.rounds());
-        waits.extend(at_once.cannot_run().map(|(since, why)| CannotRun {
-            from: since,
-            until: None,
-            why: why.to_string(),
-        }));
-        waits
+    /// Each stretch in which a cause every work shares held the rounds of a service, those that are over and the one of
+    /// each service that stands now, as a bar reads them: worked out from the rounds of every work once, and from
+    /// nothing the engine keeps in memory ([`outage::outside_spans`]).
+    pub fn outside_spans(&self) -> Vec<OutsideSpan> {
+        outage::outside_spans(self.rounds())
     }
 
     /// Each stretch another work of the work's project held the turn to check and merge, which what the work waited for
@@ -3109,20 +3146,27 @@ impl Held {
     /// The work as the store keeps it, held at fault by the driver: nothing more is decided of it, so it no longer holds
     /// the turn of its project and wants none, and the works that wait for the turn go on. Its rounds are read as the
     /// store keeps them.
-    fn hold_at_fault(&mut self, kept: Work) {
+    fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
         self.work = kept;
         self.standing = Standing::AtFault;
         self.turned.clear();
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work);
         self.warm.clear();
-        self.part = self.part_of();
+        self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
     }
 
     /// What the work adds to the judgments of its flow, as it is held now ([`judged::Part::of`]).
-    fn part_of(&self) -> judged::Part {
+    fn part_of(&self, model_of: prices::ModelOf<'_>) -> judged::Part {
         let compiled = (!matches!(self.on, On::NotKept { .. })).then_some(&*self.flow);
-        judged::Part::of(self.head.number, compiled, self.on.reading(), &self.work, &self.samples)
+        judged::Part::of(
+            self.head.number,
+            compiled,
+            self.on.reading(),
+            &self.work,
+            &self.samples,
+            model_of,
+        )
     }
 
     /// Works out again how the work stands, its rounds that are history, its rounds as the waits every work shares
@@ -3133,7 +3177,7 @@ impl Held {
             Some(end) => Standing::Ended(end),
             None => standing_of(&self.flow, &self.work),
         };
-        self.samples = samples_of(&self.flow, &self.on, &self.work);
+        self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work);
         if self.on.installed() {
             self.turned
@@ -3142,7 +3186,7 @@ impl Held {
             self.turned.clear();
         }
         self.warm_again(policy);
-        self.part = self.part_of();
+        self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
     }
 
@@ -3267,7 +3311,7 @@ fn step(
         Err(engine::Refused::WithoutEnd(_)) => {
             let mut kept = store.load(held.head.number).map_err(Halt::Store)?;
             kept.read_through(&held.work.readings);
-            held.hold_at_fault(kept);
+            held.hold_at_fault(kept, policy);
             return Ok((Vec::new(), true));
         }
         Err(refused) => return Err(Halt::Refused(refused)),
@@ -3360,18 +3404,32 @@ fn wake_of(outage: &Outage, looked: Option<(Time, bool)>) -> Option<(Time, bool)
 /// The rounds of the work that are history ([`history::samples`]), as the version it is on tells each round's line, and
 /// each round's cell as it is on the flow installed: through the renumberings since, for a work on an earlier version,
 /// and none, for a work on no version kept, whose rounds are history of the flow's alone.
-fn samples_of(flow: &Compiled, on: &On, work: &Work) -> Vec<history::Sample> {
+/// The model a try ran on, by the name its program gives the model, as the policy says ([`Policy::model_of`]); without
+/// a policy, by the name the try recorded.
+fn model_of(policy: Option<&Policy>) -> prices::ModelOf<'_> {
+    match policy {
+        Some(policy) => &*policy.model_of,
+        None => &as_recorded,
+    }
+}
+
+/// The name of a model as a try recorded it, whatever its program.
+fn as_recorded(_: &str, model: &str) -> String {
+    model.to_string()
+}
+
+fn samples_of(flow: &Compiled, on: &On, work: &Work, model_of: prices::ModelOf<'_>) -> Vec<history::Sample> {
     match on {
-        On::Installed { .. } => history::samples(flow, work),
+        On::Installed { .. } => history::samples(flow, work, model_of),
         On::Earlier { outline, reading, .. } => {
             let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
             let now = |cell: &CellId| {
                 let now = reading.cell(cell);
                 flow.flow.place(&now).map(|_| now)
             };
-            history::samples_read(work, &line_of, &now)
+            history::samples_read(work, &line_of, &now, model_of)
         }
-        On::NotKept { .. } => history::samples_read(work, &|_| None, &|_| None),
+        On::NotKept { .. } => history::samples_read(work, &|_| None, &|_| None, model_of),
     }
 }
 
@@ -3456,6 +3514,7 @@ mod tests {
                 writes: Vec::new(),
                 why: None,
                 waits_for: Vec::new(),
+                follow: false,
             };
             let (_, work, _, _) = driver.add(now, new).expect("the item is added");
             (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
@@ -3492,6 +3551,7 @@ mod tests {
         let run = round_of(driver, work);
         if block == "text" {
             let on = engine::RanOn {
+                program: "claude".to_string(),
                 level: "1".to_string(),
                 model: "opus".to_string(),
                 effort: None,
@@ -3533,8 +3593,8 @@ mod tests {
         Event::Timed { reading }
     }
 
-    /// A work added and let on whose writer hands in its text, the CI's full run on it having read its one test.
-    fn written(driver: &mut Driver, now: &mut Time) -> WorkNumber {
+    /// A work added and let on, its writer's round given to be done.
+    fn added(driver: &mut Driver, now: &mut Time) -> WorkNumber {
         now.0 += 1_000;
         let new = NewItem {
             title: "Work".to_string(),
@@ -3547,9 +3607,16 @@ mod tests {
             writes: Vec::new(),
             why: None,
             waits_for: Vec::new(),
+            follow: false,
         };
         let (_, work, _, _) = driver.add(*now, new).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
+        work
+    }
+
+    /// A work added and let on whose writer hands in its text, the CI's full run on it having read its one test.
+    fn written(driver: &mut Driver, now: &mut Time) -> WorkNumber {
+        let work = added(driver, now);
         hands_in(driver, now, work, "text");
         let full = reading(work, &format!("run/{}", work.0), work::Source::Full);
         (driver.happened(*now, work, full)).expect("the reading is taken");
@@ -3576,6 +3643,8 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
             warm: None,
@@ -3625,5 +3694,44 @@ mod tests {
             (0, 1),
             "the project's checks are worked out once after a work of it merged"
         );
+    }
+
+    // The merged checks of a project are those of the works the engine merged: a work whose item was ended as merged
+    // outside the engine adds none, though the CI read its test before. Fails where such a work is counted among them.
+    #[test]
+    fn a_work_merged_outside_the_engine_adds_nothing_to_the_merged_checks_of_its_project() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let policy = Policy {
+            samples: 2,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
+            model: Box::new(|_, _| Some("opus".to_string())),
+            changed: None,
+            warm: None,
+        };
+        let (mut driver, _) =
+            Driver::open(Box::new(store), vec![flow()], 10, Some(policy), None, now).expect("the driver opens");
+        let work = added(&mut driver, &mut now);
+        let full = reading(work, &format!("run/{}", work.0), work::Source::Full);
+        (driver.happened(now, work, full)).expect("the reading is taken");
+        let run = round_of(&driver, work);
+        let item = driver.work(work).expect("the work is kept").item.number;
+        now.0 += 1_000;
+        let ended = vec![(item, Asked::MergedOutside(559))];
+        (driver.change(now, Some("Done in a session."), ended)).expect("the item is ended");
+        let returned = Event::Returned {
+            run,
+            came: engine::Came::default(),
+            spent: engine::Spent::default(),
+        };
+        (driver.happened(now, work, returned)).expect("the return is taken");
+        assert_eq!(
+            driver.works[&work].standing,
+            Standing::Ended(End::MergedOutside),
+            "the work has ended as merged outside the engine"
+        );
+        assert_eq!(driver.tested(), Vec::new(), "no merged check of the project");
     }
 }

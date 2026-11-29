@@ -1,12 +1,12 @@
-//! What a call to the model cost, from its tokens: the command line says what a round cost only in its result, which a
+//! What a call to the model cost, from its tokens: the program says what a round cost only in its result, which a
 //! round that crashed or was stopped never prints, and a round tried again must still be counted against its work's
 //! budget. The engine keeps no table of prices: a call the program reported no cost of is priced at what the program's
 //! earlier reports of the work's calls on its model tell ([`at`], crate `driver`, module `prices`), and where they tell
 //! nothing, its cost is not known, which is said and never taken as nothing (`Stream::unpriced`).
 
-use serde_json::Value;
+use program::PriceShape;
 
-/// The tokens of one call to the model, as its `usage` gives them.
+/// The tokens of one call to the model, as the engine counts them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tokens {
     /// Sent and not read from the cache: input, and what was written to the cache.
@@ -21,21 +21,20 @@ pub struct Tokens {
     pub output: u64,
 }
 
-impl Tokens {
-    /// The tokens a call's `usage` gives.
-    pub fn of(usage: &Value) -> Tokens {
-        let n = |v: &Value| v.as_u64().unwrap_or(0);
-        let written = n(&usage["cache_creation_input_tokens"]);
-        let written_1h = n(&usage["cache_creation"]["ephemeral_1h_input_tokens"]).min(written);
+impl From<program::Tokens> for Tokens {
+    /// The tokens of a call as its program's stream tells them.
+    fn from(tokens: program::Tokens) -> Tokens {
         Tokens {
-            input: n(&usage["input_tokens"]) + written,
-            read: n(&usage["cache_read_input_tokens"]),
-            written_1h,
-            written_5m: written - written_1h,
-            output: n(&usage["output_tokens"]),
+            input: tokens.input + tokens.written_short + tokens.written_long,
+            read: tokens.read,
+            written_1h: tokens.written_long,
+            written_5m: tokens.written_short,
+            output: tokens.output,
         }
     }
+}
 
+impl Tokens {
     /// The prompt the call was sent, read from the cache or not.
     pub fn prompt(&self) -> u64 {
         self.input + self.read
@@ -44,23 +43,38 @@ impl Tokens {
 
 /// What the call cost, in millionths of a dollar, at its model's prices as the program's earlier reports of the work's
 /// calls on it tell them ([`driver::prices::learned`]): a token sent fresh and one read from the cache at what they
-/// tell, and a write to the cache and a token that comes back at what every model's prices make of the first.
-pub fn at(learned: &driver::prices::Prices, tokens: &Tokens) -> u64 {
-    use driver::prices::{OUTPUT, WRITE_1H, WRITE_5M};
+/// tell, and a write to the cache and a token that comes back at what the service's prices for the program make of the
+/// first (`shape`).
+pub fn at(learned: &driver::prices::Prices, tokens: &Tokens, shape: PriceShape) -> u64 {
     let input = learned.input;
     let fresh = tokens.input - tokens.written_1h - tokens.written_5m;
     let usd = fresh as f64 * input
         + tokens.read as f64 * learned.read
-        + tokens.written_5m as f64 * input * WRITE_5M
-        + tokens.written_1h as f64 * input * WRITE_1H
-        + tokens.output as f64 * input * OUTPUT;
+        + tokens.written_5m as f64 * input * shape.written_short
+        + tokens.written_1h as f64 * input * shape.written_long
+        + tokens.output as f64 * input * shape.output;
     // A million tokens at a dollar a million is a dollar, a million millionths.
     usd.round() as u64
 }
 
 #[cfg(test)]
 mod tests {
+    use program::Program;
+    use serde_json::Value;
+
     use super::*;
+
+    impl Tokens {
+        /// The tokens a call's `usage` gives, as Claude's stream reads them.
+        fn of(usage: &Value) -> Tokens {
+            Tokens::from(claude::read::tokens(usage))
+        }
+    }
+
+    /// What the call cost at Claude's prices.
+    fn at(learned: &driver::prices::Prices, tokens: &Tokens) -> u64 {
+        super::at(learned, tokens, claude::Claude.price_shape())
+    }
 
     #[test]
     fn a_call_costs_its_tokens_at_its_models_prices() {

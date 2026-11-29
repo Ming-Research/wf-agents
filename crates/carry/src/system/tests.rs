@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flow::{CellSpec, Compiled, Has};
 
 use super::*;
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, Told as _};
 
 /// The directory that holds the repository's flows.
 fn root() -> PathBuf {
@@ -56,7 +56,9 @@ fn engineer() -> Compiled {
 
 /// The sample's settings on GitHub with a fast CI, whose checks by name the words of `run_tests` name.
 fn settings() -> Settings {
-    let mut settings = Settings::read(include_str!("../../install.sample.toml")).expect("the sample reads");
+    let programs =
+        program::Registry::new(vec![std::sync::Arc::new(claude::Claude)], claude::NAME).expect("one program");
+    let mut settings = Settings::read(include_str!("../../install.sample.toml"), &programs).expect("the sample reads");
     let github = "repository = \"owner/name\"\n";
     settings.projects.get_mut("example").unwrap().github = Some(toml::from_str(github).unwrap());
     settings
@@ -134,8 +136,8 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     );
     assert!(
         engineer.contains(
-            "`.github/workflows/` and `wf-agents.toml`: change what is there only where the work needs it. \
-             Never"
+            "`.github/workflows/`, `wf-agents.toml` and `db/schema.sql`: change what is there only where the work needs \
+             it. Never"
         ),
         "{engineer}"
     );
@@ -779,8 +781,9 @@ fn the_project_files_are_looked_for_where_works_branch_from() {
     assert_eq!(project_files(&project, &beside, &declaration), Vec::<String>::new());
 }
 
-// The place `{store}` in the words of `query` is filled by `crate::store`, which describes the store as the comments of
-// its schema do: what the filling holds reaches the prompt in that place, and no setting leaves the place unfilled.
+// The place `{store}` in the words of `query` is filled by `crate::store`, which lists the store's tables with their
+// columns as the schema does: what the filling holds reaches the prompt in that place, and no setting leaves the place
+// unfilled.
 #[test]
 fn the_store_the_words_of_query_name_is_what_the_schema_says_of_it() {
     let (beside, declaration, flow) = (beside(), declaration(), engineer());
@@ -799,41 +802,60 @@ fn the_store_the_words_of_query_name_is_what_the_schema_says_of_it() {
     assert!(told.contains("### `things`\n- `id` INTEGER"), "{told}");
 }
 
-/// The five columns of the real schema that hold what agents may not read, each with its table.
-const HIDDEN_COLUMNS: [(&str, &str); 5] = [
+/// The six columns of the real schema that hold what agents may not read, each with its table.
+const HIDDEN_COLUMNS: [(&str, &str); 6] = [
     ("ran", "directory"),
     ("backup_failures", "why"),
     ("results", "result"),
     ("back", "back"),
     ("calls", "what"),
+    ("pinged", "failed"),
 ];
 
-// With the real schema, the description of the store reaches the system prompt, with each table the schema keeps and
-// none of the columns it hides.
+// With the real schema and the real words of `query`, the system prompt holds the schema's opening and, for each table
+// the schema keeps, one line with its name and the names of the columns agents may read, none of those it hides; and it
+// holds no table's comment, which is read from the table of descriptions.
 #[test]
-fn the_real_store_opened_to_agents_is_described_in_the_system_prompt_without_the_columns_the_schema_hides() {
+fn the_real_store_opened_to_agents_is_listed_in_the_system_prompt_by_its_tables_and_columns_alone() {
     let (beside, declaration, flow) = (beside(), declaration(), engineer());
     let open = settings();
     assert_eq!(faults(&open, &beside, &declaration, &flow), Faults::default());
     let cell = cell(&flow, "engineer");
     let filling = filling(&open, &beside, &declaration);
     let told = of_line(&beside, &declaration, &filling, &flow, cell, "", project).expect("it is made");
-    let described = crate::store(&beside);
-    assert!(told.contains(&described), "{told}");
-    assert!(!told.contains("{store}"), "{told}");
+    let listed = crate::store(&beside);
+    assert!(told.contains(&listed), "{told}");
+    assert!(!told.contains("{store}") && !listed.contains('{'), "{told}");
+    // The opening says what is true of every table, and reaches the prompt.
+    assert!(
+        listed.contains("Times are milliseconds since the start of 1970"),
+        "{listed}"
+    );
+    let all = crate::tools::tables(store::SCHEMA);
+    let visible: Vec<_> = all.iter().filter(|t| !t.hidden()).collect();
+    for table in &visible {
+        let line = listed
+            .lines()
+            .find(|l| l.starts_with(&format!("`{}`: ", table.name)))
+            .unwrap_or_else(|| panic!("{}:\n{listed}", table.name));
+        let columns: Vec<&str> = line.split_once(": ").unwrap().1.split(", ").collect();
+        let open: Vec<&str> = (table.columns.iter().filter(|c| !c.hidden()))
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(columns, open, "{}", table.name);
+        // The first words of a comment are in the table of descriptions, not in the prompt.
+        let comment: String = table.comment.chars().take(40).collect();
+        assert!(!comment.is_empty() && !listed.contains(&comment), "{}", table.name);
+    }
+    assert!(!listed.contains("item_talk"), "{listed}");
     for (table, hidden) in HIDDEN_COLUMNS {
-        let section = described
-            .split("\n\n")
-            .find(|s| s.starts_with(&format!("### `{table}`")))
-            .unwrap_or_else(|| panic!("{table}:\n{described}"));
-        assert!(
-            section.lines().skip(1).any(|l| l.starts_with("- `")),
-            "the table keeps its other columns: {section}"
-        );
-        assert!(
-            !section.lines().any(|l| l.starts_with(&format!("- `{hidden}` "))),
-            "{table}.{hidden}:\n{section}"
-        );
+        let line = listed
+            .lines()
+            .find(|l| l.starts_with(&format!("`{table}`: ")))
+            .unwrap_or_else(|| panic!("{table}:\n{listed}"));
+        let columns: Vec<&str> = line.split_once(": ").unwrap().1.split(", ").collect();
+        assert!(columns.len() > 1, "the table keeps its other columns: {line}");
+        assert!(!columns.contains(&hidden), "{table}.{hidden}: {line}");
     }
 }
 

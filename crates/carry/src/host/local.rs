@@ -1,15 +1,16 @@
 //! The local repository as the host: main is its own main branch, the verdict is the project's check command run on a
 //! checkout of the commit to merge and of nothing else, taken away as the command ends, and the merge is made in the
-//! repository's checkout. An agent's `run_tests` runs the same command on the worktree as it stands, what is not
-//! committed included, and says what it said, whether it passed or not.
+//! repository's checkout. An agent's `run_tests` runs the same command on a checkout of the commit it names, or else of
+//! the last commit of the work's branch, made and taken away as the verdict's is, and says what it said, whether it passed
+//! or not.
 
 use std::path::Path;
 
-use flow::agents::{LocalWords, Tool, fill};
+use flow::agents::{CommitWords, LocalWords, Tool, fill};
 use store::Continues;
 use tokio::sync::Mutex;
 
-use super::{Asking, Branch, Failed, Host, Named, NotMerged, Verdict, continuing};
+use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git;
 use crate::held::Stop;
 use crate::process::{self, Ran};
@@ -25,6 +26,8 @@ pub struct Local {
     env: Vec<String>,
     /// What `run_tests` says here, from the tool's file beside the flows.
     words: Option<LocalWords>,
+    /// What `run_tests` says of the commit it runs, whichever the host.
+    commit: Option<CommitWords>,
 }
 
 impl Local {
@@ -34,12 +37,14 @@ impl Local {
             check,
             env: Vec::new(),
             words: None,
+            commit: None,
         }
     }
 
     /// The host that says what `run_tests` says in the words of the tool's file.
     pub fn saying(mut self, tool: Option<&Tool>) -> Local {
         self.words = tool.and_then(|tool| tool.local.clone());
+        self.commit = tool.and_then(|tool| tool.commit.clone());
         self
     }
 
@@ -53,6 +58,12 @@ impl Local {
     fn words(&self) -> Result<&LocalWords, String> {
         (self.words.as_ref())
             .ok_or_else(|| "the words of run_tests (agents/tools/run_tests.toml) have no [local]".to_string())
+    }
+
+    /// What `run_tests` says of the commit it runs, or why there are no words.
+    fn commit_words(&self) -> Result<&CommitWords, String> {
+        (self.commit.as_ref())
+            .ok_or_else(|| "the words of run_tests (agents/tools/run_tests.toml) have no [commit]".to_string())
     }
 
     /// Runs the check command in the directory for what asks, and says whether it passed with what it said; none where
@@ -114,12 +125,12 @@ impl Host for Local {
         let check = &self.check;
         let dir = {
             let _held = repository.lock().await;
-            git::check_out(&self.project, branch.place, commit).await?
+            git::check_out(&self.project, branch.place, git::checking(branch.place), commit).await?
         };
         let ran = process::run(process::shell(check, &dir, &self.env), None, None, stop).await;
         let taken = {
             let _held = repository.lock().await;
-            git::take_away_check(&self.project, branch.place).await
+            git::take_away_check(&self.project, &dir).await
         }
         .map_err(|why| format!("the checkout the check ran on could not be taken away: {why}"));
         let ran = ran?;
@@ -152,14 +163,20 @@ impl Host for Local {
         kept_main(&self.project.main)
     }
 
+    /// The command runs on a checkout of the commit alone, as the verdict's does, which a call of its own makes at a
+    /// place of its own and takes away as the command ends, so that the calls of one work that run together do not take
+    /// each other's away. A file left uncommitted is not in what the command sees, and is named; a change to a tracked
+    /// file that is not committed refuses the call, where no commit is named.
     async fn run_tests(
         &self,
         branch: &Branch<'_>,
         named: &Named,
         asking: Asking,
+        repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
         let words = self.words()?;
+        let commit_words = self.commit_words()?;
         // There is no host to leave a commit on.
         if named.publish {
             return Ok(Some(words.no_publish.clone()));
@@ -168,33 +185,48 @@ impl Host for Local {
         if !named.measure.is_empty() {
             return Ok(Some(words.no_measure.clone()));
         }
-        // The command runs on the worktree as it is, so a commit named is no commit that could be run.
-        if named.commit.is_some() {
-            return Ok(Some(words.no_commit.clone()));
-        }
+        let ToRun { commit, untracked } =
+            match commit_to_run(&self.project, branch.place, named.commit.as_deref()).await? {
+                Ok(to_run) => to_run,
+                Err(refused) => return Ok(Some(refused.said(commit_words))),
+            };
         // The command reads no JUnit: this host gives no time of any test, which the work's records say.
         stop.timed(work::Reading {
             asking: asking.name(),
             source: work::Source::Command,
-            commit: String::new(),
+            commit: commit.clone(),
             workflow: String::new(),
             jobs: Vec::new(),
             tests: Vec::new(),
         });
-        let ran = match git::worktree(branch.place) {
-            Ok(dir) => self.run(&dir, asking, stop).await,
-            Err(why) => Err(why),
+        let place = git::checking_of(branch.place, &asking.name().replace('/', "-"));
+        let dir = {
+            let _held = repository.lock().await;
+            git::check_out(&self.project, branch.place, place, &commit).await?
         };
+        let ran = self.run(&dir, asking, stop).await;
+        {
+            let _held = repository.lock().await;
+            (git::take_away_check(&self.project, &dir).await)
+                .map_err(|why| format!("the checkout the check ran on could not be taken away: {why}"))?;
+        }
         // What could not be run is said with the command, as what ran is.
         let check = &self.check;
         let said = ran.unwrap_or_else(|why| Some(fill(&words.could_not, &[("command", check), ("why", &why)])));
         // The tests and checks named are not run apart: the whole command runs.
-        Ok(said.map(|said| {
+        let said = said.map(|said| {
             if named.is_empty() {
                 said
             } else {
                 format!("{}\n\n{said}", words.not_apart)
             }
+        });
+        // What git does not track is in no commit, so it is not in the run: it is said with the result, where a test an
+        // agent forgot to commit would otherwise be missing from it unseen.
+        let untracked = (!untracked.is_empty()).then(|| fill(&commit_words.untracked, &[("files", &untracked)]));
+        Ok(said.map(|said| match untracked {
+            Some(untracked) => format!("{untracked}\n\n{said}"),
+            None => said,
         }))
     }
 
@@ -226,12 +258,222 @@ pub(crate) fn kept_main(main: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::tests::Repo;
+    use crate::git::Place;
+    use crate::git::tests::{Repo, commit};
+    use decide::CallId;
+    use store::WorkNumber;
+
+    const WORK: WorkNumber = WorkNumber(1);
 
     // A work merges in its checkout there: no pull request exists for the page to link.
     #[test]
     fn the_local_repository_has_no_pull_request_to_link() {
         let repo = Repo::new("true");
         assert_eq!(Local::new(repo.project.clone(), repo.check.clone()).pull_at(12), None);
+    }
+
+    /// The local host as the installation makes it, with the words of this repository's file of the tool.
+    fn local(repo: &Repo) -> Local {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/tools/run_tests.toml"
+        ));
+        let tool: Tool = toml::from_str(text).expect("the file of run_tests reads");
+        Local::new(repo.project.clone(), repo.check.clone()).saying(Some(&tool))
+    }
+
+    fn branch(place: &Place) -> Branch<'_> {
+        Branch {
+            work: WORK,
+            item: store::ItemNumber(36),
+            title: "Greet the user",
+            about: "",
+            place,
+            continues: None,
+        }
+    }
+
+    /// What the host says of a call of this number that names this, run in the work's repository, the acts holding
+    /// none of it.
+    async fn said(host: &Local, repo: &Repo, call: u64, named: &Named) -> String {
+        said_under(host, repo, call, named, &Mutex::new(())).await
+    }
+
+    /// What the host says of a call of this number that names this, run in the work's repository, where this lock of it
+    /// is held by the acts and by the calls that work there.
+    async fn said_under(host: &Local, repo: &Repo, call: u64, named: &Named, repository: &Mutex<()>) -> String {
+        let place = repo.place(WORK);
+        (host.run_tests(
+            &branch(&place),
+            named,
+            Asking::Call(CallId(call)),
+            repository,
+            &mut Stop::never(),
+        ))
+        .await
+        .expect("it runs")
+        .expect("nothing stopped it")
+    }
+
+    // A file git does not track is in no commit: the command does not see it, and the result names it before it begins,
+    // as the host on GitHub does. The command lists the files it is run among.
+    #[tokio::test]
+    async fn a_file_left_uncommitted_is_named_and_is_not_in_the_run() {
+        let repo = Repo::new("ls");
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        commit(&started.place.dir, "first.txt", "One.\n");
+        std::fs::write(started.place.dir.join("forgotten.txt"), "Left.\n").unwrap();
+        let said = said(&local(&repo), &repo, 1, &Named::default()).await;
+        let (untracked, result) = said.split_once("\n\n").expect(&said);
+        assert!(untracked.starts_with("These files are not tracked by git"), "{said}");
+        assert!(untracked.ends_with("forgotten.txt"), "{said}");
+        assert!(
+            result.contains("first.txt") && !result.contains("forgotten.txt"),
+            "{said}"
+        );
+    }
+
+    // What the worktree holds of a tracked file that is not committed is neither in the run nor to be told apart from it:
+    // the call is refused, as the host on GitHub refuses it, and the command is not run.
+    #[tokio::test]
+    async fn a_change_to_a_tracked_file_that_is_not_committed_refuses_the_call_and_runs_nothing() {
+        let repo = Repo::new("echo the command ran");
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        commit(&started.place.dir, "first.txt", "One.\n");
+        std::fs::write(started.place.dir.join("first.txt"), "Changed.\n").unwrap();
+        let said = said(&local(&repo), &repo, 1, &Named::default()).await;
+        assert!(
+            said.starts_with("The worktree has changes to tracked files that are not committed"),
+            "{said}"
+        );
+        assert!(
+            said.contains("first.txt") && !said.contains("the command ran"),
+            "{said}"
+        );
+        assert!(!said.contains("Nothing was pushed"), "{said}");
+        assert!(!git::checking_of(&started.place, "call-1").exists());
+    }
+
+    // The calls of one work run together, each on a checkout of its own: two that run on two commits at once, under one
+    // lock of the repository, each see their own commit, and neither takes away what the other runs on. Each command
+    // says it runs and waits until the other says it does, so that it ends well only where the two run at the same
+    // time: held by a call while its command runs, the lock would keep the other from beginning, and the first would
+    // wait to its limit and fail.
+    #[tokio::test]
+    async fn two_calls_of_one_work_run_together_on_two_commits_and_each_sees_its_own() {
+        let marks = tempfile::tempdir().unwrap();
+        let m = marks.path().display();
+        let repo = Repo::new(&format!(
+            "touch {m}/in.$$; i=0; while set -- {m}/in.*; [ $# -lt 2 ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; \
+             ls; [ $# -ge 2 ]"
+        ));
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let first = commit(&started.place.dir, "first.txt", "One.\n");
+        let second = commit(&started.place.dir, "second.txt", "Two.\n");
+        let host = local(&repo);
+        let on = |commit: &String| Named {
+            commit: Some(commit.clone()),
+            ..Named::default()
+        };
+        let (named_first, named_second) = (on(&first), on(&second));
+        let repository = Mutex::new(());
+        let (a, b) = tokio::join!(
+            said_under(&host, &repo, 1, &named_first, &repository),
+            said_under(&host, &repo, 2, &named_second, &repository)
+        );
+        for said in [&a, &b] {
+            assert!(said.contains("passed"), "{said}");
+        }
+        assert!(a.contains("first.txt") && !a.contains("second.txt"), "{a}");
+        assert!(b.contains("first.txt") && b.contains("second.txt"), "{b}");
+        for call in ["call-1", "call-2"] {
+            assert!(!git::checking_of(&started.place, call).exists(), "{call} is taken away");
+        }
+    }
+
+    // The lock of the repository, which the acts hold while they work in it, is held by a call to make its checkout and
+    // to take it away, and not while its command runs. The test holds it, as an act does: a first call, begun before,
+    // runs its command, which the test finds the lock free for; the command ends, and the call waits to take its
+    // checkout away; a second call waits to make its own. Neither goes on, and no checkout is made or taken away, until
+    // the test lets the lock go. The command says where it is by files in a directory the check names.
+    #[tokio::test]
+    async fn the_lock_of_the_repository_is_held_to_make_a_checkout_and_to_take_it_away_and_not_while_the_command_runs()
+    {
+        use std::time::{Duration, Instant};
+        let marks = tempfile::tempdir().unwrap();
+        let m = marks.path();
+        let repo = Repo::new(&format!(
+            "touch {m}/ran; i=0; while [ ! -e {m}/go ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ls; touch \
+             {m}/ended",
+            m = m.display()
+        ));
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        commit(&started.place.dir, "first.txt", "One.\n");
+        let host = local(&repo);
+        let named = Named::default();
+        let repository = Mutex::new(());
+        let mut first = Box::pin(said_under(&host, &repo, 1, &named, &repository));
+        let mut second = Box::pin(said_under(&host, &repo, 2, &named, &repository));
+        // The first call makes its checkout, and its command says it runs and waits to be told to go on.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !m.join("ran").exists() {
+                tokio::select! {
+                    said = &mut first => panic!("the first call ended before its command was told to go on: {said}"),
+                    () = tokio::time::sleep(Duration::from_millis(10)) => {}
+                }
+            }
+        })
+        .await
+        .expect("the command of the first call runs");
+        let held = tokio::time::timeout(Duration::from_secs(2), repository.lock())
+            .await
+            .expect("the lock is free while the command of a call runs");
+        std::fs::write(m.join("go"), "").unwrap();
+        // The command ends, and a half second after that, with the lock still held, the first call has not taken its
+        // checkout away and the second has made none.
+        let mut ended_at = None;
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                tokio::select! {
+                    said = &mut first => panic!("the first call went on while the lock was held: {said}"),
+                    said = &mut second => panic!("the second call went on while the lock was held: {said}"),
+                    () = tokio::time::sleep(Duration::from_millis(10)) => {}
+                }
+                if m.join("ended").exists() {
+                    let at = *ended_at.get_or_insert_with(Instant::now);
+                    if at.elapsed() > Duration::from_millis(500) {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the command of the first call ends");
+        assert!(
+            git::checking_of(&started.place, "call-1").exists(),
+            "the checkout of the first call is not taken away while the lock is held"
+        );
+        assert!(
+            !git::checking_of(&started.place, "call-2").exists(),
+            "the second call makes no checkout while the lock is held"
+        );
+        drop(held);
+        let (a, b) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(first, second) })
+            .await
+            .expect("both calls go on once the lock is free");
+        for said in [&a, &b] {
+            assert!(said.contains("passed"), "{said}");
+        }
+        for call in ["call-1", "call-2"] {
+            assert!(!git::checking_of(&started.place, call).exists(), "{call} is taken away");
+        }
     }
 }

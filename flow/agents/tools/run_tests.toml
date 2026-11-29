@@ -5,27 +5,28 @@ words = '''
   project's naming is `project.test_names`. Name checks among {named_checks}; only what you name is run, and a request
   that names neither runs nothing.
   `commit` is the commit to run on, as git names one in your worktree; with none, it is
-  the last commit of the work's branch, and anything not committed is not run. It gives each test you named,
-  passed or failed, with the time it took and what a failed one said, and each job, with how it ended and its
-  wall time.{measure}
+  the last commit of the work's branch. It gives each test you named, passed or failed.{measure}
+  Add `"lock": true` to have the engine run the project's lock commands on your last commit and commit what they change, before anything else you name runs.
   Add `"publish": true` to leave `commit` on GitHub, on a branch of this work's own until the work ends, where a
   workflow you start yourself can run it; the result names the branch. It runs nothing by itself.'''
 
 # What it says in place of `words` where the host is the local repository.
 words_local = '''
-`run_tests`: runs the project's check command on your worktree as it is, including what is not committed. Ask as
-  `{"tests": [...], "checks": [...]}`; the whole command runs, whatever you name, and no commit can be named. It gives
-  whether the command passed and what it said.'''
+`run_tests`: runs the project's check command on a checkout of `commit`, as git names one in your worktree; with none, of
+  the last commit of the work's branch, and anything not committed is not run. Ask as
+  `{"tests": [...], "checks": [...], "commit": "..."}`; the whole command runs, whatever you name. It gives whether the
+  command passed and what it said.
+  Add `"lock": true` to have the engine update the lock files on your last commit first.'''
 
 # What a request that cannot be read as that shape is told, nothing having been run: `{error}` what the reading said.
-unread = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` where the project declares measurements and `\"publish\": true` to leave the commit on GitHub; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
+unread = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` where the project declares measurements and `\"publish\": true` to leave the commit on GitHub and `\"lock\": true` for the project's lock files; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
 
 # What it is told where the check could not be run at all, whatever the host: `{why}` what stopped it.
 could_not_check = "The check could not be run: {why}"
 
 [request]
 type = "object"
-properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, publish = { type = "boolean" } }
+properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, publish = { type = "boolean" }, lock = { type = "boolean" } }
 additionalProperties = false
 
 # How much of a result is given. The engine keeps it whole in its records, and in a file in the temporary directory, and
@@ -44,6 +45,12 @@ which_full = "full workflows"
 came_tests = "{passed} of the {total} tests passed"
 came_checks = "{passed} of the {total} checks passed"
 came_join = "; "
+# What the run came to where it came to no test, no measurement and no check that was read.
+came_none = "no result was read"
+# A run not ended in the time it may take, which the engine cancelled: `{limit}` that time, `{unended}` empty, or
+# `over_limit_unended` where GitHub had not ended the run by then either.
+over_limit = "the run did not complete within {limit}, the time it may take, and the engine cancelled it{unended}"
+over_limit_unended = ", but GitHub had not ended it"
 tests_title = "The tests that did not pass:"
 passed_title = "The tests that passed:"
 jobs_title = "The jobs:"
@@ -95,14 +102,19 @@ unit = "`{metric}` in {unit}"
 units_join = ", "
 unread = "What it measured is not known, and the engine reads no log to guess it: {why}."
 
-# What it says where the host is GitHub. `merge_under_way`, `uncommitted` and `untracked` are said only where no commit
-# is named: a commit that is named is the one run, whatever the worktree holds.
-[github]
-merge_under_way = "A merge is under way in the worktree and is not committed: finish it and commit it, or take it back. Nothing was pushed.\n{changes}"
-uncommitted = "The worktree has changes to tracked files that are not committed, and only what is committed is run: commit them, or take them back, and ask again. Nothing was pushed.\n{changes}"
+# What it says of the commit it runs, whatever the host. `merge_under_way`, `uncommitted` and `untracked` are said only
+# where no commit is named: a commit that is named is the one run, whatever the worktree holds.
+[commit]
+merge_under_way = "A merge is under way in the worktree and is not committed: finish it and commit it, or take it back.\n{changes}"
+uncommitted = "The worktree has changes to tracked files that are not committed, and only what is committed is run: commit them, or take them back, and ask again.\n{changes}"
 untracked = "These files are not tracked by git, so they are not in the run, which runs only what is committed. Commit those that belong to the change:\n{files}"
-none_named = "Nothing was run: you named no test and no check, and only what is named is run. Name what to run, and ask again. Nothing was pushed."
-commit_unknown = "Nothing was run: git finds no commit in your worktree by the name you gave: {why}. Nothing was pushed."
+commit_unknown = "Nothing was run: git finds no commit in your worktree by the name you gave: {why}."
+
+# What it says where the host is GitHub. `nothing_pushed` ends a refusal of [commit]; `none_named` ends with the place
+# `{measure}`, which [places.measure] fills.
+[github]
+nothing_pushed = "Nothing was pushed."
+none_named = "Nothing was run: you named no test and no check, and only what is named is run. Name what to run, and ask again. Nothing was pushed.{measure}"
 no_fast = "Nothing was run: the project declares no workflows, so nothing can be run through run_tests."
 unknown_checks = "Nothing was run: the fast workflow runs only these checks by name: {runs}; not {unknown}."
 runner_missing = "Nothing was run: the workflow runs on {runner}, and this installation has only {have}."
@@ -133,7 +145,6 @@ passed = "passed"
 failed = "failed ({status})"
 could_not = "The check `{command}` could not be run: {why}"
 not_apart = "The tests and checks you named are not run separately: the whole command runs."
-no_commit = "Nothing was run: the check runs on your worktree as it is, so no commit can be named. Ask again with none."
 no_measure = "Nothing was run: the check runs the project's tests alone, so no measurement can be named."
 no_publish = "Nothing was run: this repository has no host to leave a commit on, so none can be published."
 
@@ -155,3 +166,19 @@ none = ""
 named = "{checks}"
 none_named = "none, since the project's fast workflow runs no check by name"
 whole = "none, since the project declares no workflows: nothing can be run through run_tests"
+
+# What it says of a request for the lock files (`"lock": true`), whatever the host. `{...}` are filled in a run. The commands
+# run on a checkout of the work's head, so what is not committed is not in what they read; every refusal is said before
+# any command is run, and nothing was changed.
+[lock]
+not_its_to_change = "Nothing was run: a cell that only reads or only changes tests does not change the work's branch, and the lock files are not tests."
+none_declared = "Nothing was run: the project declares no lock command. Ask the owner, or say in what you hand in that you cannot."
+commit_named = "Nothing was run: the lock files follow the head of your branch, so no commit can be named. Ask again with none."
+not_on_branch = "Nothing was run: {why}"
+merging = "Nothing was run: a merge is under way in the worktree and is not committed: finish it and commit it, or take it back."
+uncommitted = "Nothing was run: the worktree has changes to tracked files that are not committed, and the lock files are made from what is committed: commit them, or take them back, and ask again.\n{changes}"
+declared_changed = "Nothing was run: these lock files differ from the commit in your worktree, or git does not track them, and the update would overwrite them: take your change back, or commit it, and ask again.\n{files}"
+failed = "The lock command `{command}` failed ({status}), so no lock file was changed. The end of what it said:\n{said}"
+could_not = "The lock command `{command}` could not be run: {why}"
+standing = "The lock files are as the project's lock commands leave them, at commit {commit}."
+untracked = "These files are not tracked by git, so the commands did not see them and the lock files do not hold them. Commit those that belong to the change, and ask again:\n{files}"

@@ -15,7 +15,8 @@ The engine merges a work's pull request itself once the check before the merge p
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
 
 ### decision the-repository-is-worked-in-one-act-at-a-time
-The engine's acts and its watch on main work in a project's repository one at a time, under a lock held in the engine's process.
+The engine's acts, its watch on main and the checkouts of `run_tests` (a local host's calls, the lock step) work in a project's repository one at a time, under a lock held in the engine's process.
+- replaced: The lock held by the acts and the watch alone was on main; the owner changed it, because `run_tests` makes and takes away a checkout in the repository, in a local host's call as the check does and in its lock step, and two at once would race over its worktrees.
 - rejected: an agent proposed a file lock in the git directory; the owner rejected it, because a lock in the process is reached by every caller, and the git commands it guards are fast, so a wait for it costs little.
 - rejected: an agent proposed trying a git command again when git reports a lock; the owner rejected it, because retrying hides real failures behind expected ones.
 
@@ -44,8 +45,9 @@ The check before the merge judges only the work's commit: what the worktree hold
 - replaced: The check failing while the worktree held anything not committed, untracked files too, was on main; the owner changed it, because that state is in no datum, so once the leftover was deleted nothing ran the check again and the work stopped before the merge.
 
 ### decision the-local-check-runs-on-a-checkout-of-the-commit
-The local host runs the project's check command on a clean checkout of the commit to merge, made and taken away holding the repository, the command itself running without it.
+The local host runs the project's check command, for the check and for `run_tests`, on a clean checkout of a commit, made and taken away holding the repository; the command runs without it.
 - replaced: Running the command in the work's worktree as it stood was on main; the owner changed it, because the check no longer refuses what the worktree holds, so a file left out of every commit would pass and merge a commit that lacks it.
+- replaced: Running the tool's command in the work's worktree as it stood was on main; the owner changed it, because a file forgotten out of every commit passed there and failed in the check before the merge, which runs on the commit alone.
 - rejected: an agent proposed running it in the worktree and refusing any untracked or uncommitted file there; the owner rejected it, because on a local host a leftover would still stop the work before the merge, and it is a second way beside the rule for every host.
 - rejected: an agent proposed making and taking away the checkout without the repository lock, with an exception to decision the-repository-is-worked-in-one-act-at-a-time; the owner rejected it, because the exception rests on a marker git writes, which no test shows.
 - rejected: an agent proposed a separate checkout made by `git clone --shared` outside the repository; the owner rejected it, because a clone carries none of the repository's filters, such as LFS, so the check would see pointer files, not the commit that merges.
@@ -80,6 +82,14 @@ A measurement on a self-hosted machine takes the machine's gate and waits for th
 - rejected: an agent proposed that the engine hold back every run on the runner's label while a measurement times, and that the timings taken beside a job be taken again; the owner rejected it, because jobs the engine does not start, such as a pull request's, could not be held back.
 - rejected: an agent proposed that a measurement's workflow take every runner of its label with placeholder jobs before it times; the owner rejected it, because every project's workflow would carry them, the count of runners would be given it, and two measurements would each hold some.
 
+### decision a-run-is-given-back-only-once-its-jobs-have-ended
+A run is given back only once no job of it is pending or queued, or the time it may take has passed; a run cancelled at its limit is waited for, and its jobs are read after.
+- replaced: Reading the jobs before the cancel at the limit and giving them back was on main; the owner changed it, because a lint said not complete passed 18 seconds later, and the agent reran it or looked for a fault that was not there.
+
 ### decision a-run-is-timed-only-while-it-is-not-waiting-for-a-runner
 A workflow's `too_long` counts the time its run is not waiting for a runner, as its jobs say, or for a measurement that holds its machine, and the time it waits while none of its label is online.
 - replaced: Counting a run's time from the moment it was asked for, the queue included, was on main; the owner changed it, because a run whose jobs queued behind a busy machine was cut as too long for the time it waited, not the time it ran.
+
+### decision a-jobs-wait-for-a-runner-is-kept-with-its-time
+How long each job of a run of the project's CI waited for a runner before it started is kept with the job's time, as GitHub's stamps of its creation and its start say; none where they do not.
+- replaced: Keeping only each job's time from its start to its end was on main; the owner changed it, because how long a job waited for a runner could not be told from how long it ran, and a queue of 29 runs showed nothing.

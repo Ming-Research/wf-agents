@@ -120,7 +120,13 @@ impl Hub {
     pub(super) async fn named_failed(&self, named: &Named) -> Result<Option<String>, Failed> {
         let place = self.place();
         self.host
-            .run_tests(&branch(&place), named, self.call(), &mut Stop::never())
+            .run_tests(
+                &branch(&place),
+                named,
+                self.call(),
+                &tokio::sync::Mutex::new(()),
+                &mut Stop::never(),
+            )
             .await
     }
 
@@ -196,6 +202,7 @@ async fn the_stop_the_engine_gives_is_an_input_of_the_run_in_whole_seconds_round
             &branch(&place),
             &named(&["tools::tests::a"], &[]),
             hub.call(),
+            &tokio::sync::Mutex::new(()),
             &mut stop,
         )
         .await)
@@ -303,6 +310,7 @@ async fn a_failed_test_that_is_red_on_main_is_said_to_have_failed_there_too_and_
             &branch(&place),
             &named(&["tools::tests::a", "tools::tests::b", "tools::tests::c"], &[]),
             hub.call(),
+            &tokio::sync::Mutex::new(()),
             &mut stop,
         )
         .await
@@ -437,14 +445,16 @@ async fn a_run_that_uploads_no_junit_is_said_so_and_a_log_that_cannot_be_read_is
     assert_eq!(hub.github().logs_asked(), [5]);
 }
 
-// What did not pass comes first, then the jobs, then the tests that passed, each with its time: a result cut short loses
-// what passed first, which is what the agent least needs. Where the names are few, nothing is left out of it.
+// The jobs come first, then what did not pass, then the tests that passed, each with its time: a result cut short loses
+// what passed first, which is what the agent least needs, and never the jobs. Where the names are few, nothing is left
+// out of it.
 #[tokio::test]
-async fn what_did_not_pass_and_the_jobs_are_said_before_the_tests_that_passed_each_with_its_time() {
+async fn the_jobs_and_what_did_not_pass_are_said_before_the_tests_that_passed_each_with_its_time() {
     let hub = Hub::new();
     let head = hub.committed().await;
     let lint = Check {
         took: Some(192),
+        queued: None,
         ..passed("lint")
     };
     let jobs = vec![lint, job("test", Outcome::Failed("failure".into()), 5)];
@@ -465,7 +475,7 @@ async fn what_did_not_pass_and_the_jobs_are_said_before_the_tests_that_passed_ea
     let jobs = "The jobs:\n- lint: passed in 192 s https://github.example/checks/lint\n- test: failed (failure) in 60 \
                 s https://github.example/checks/test";
     let at = said.find(jobs).expect("the jobs");
-    assert!(b < at && at < a, "{said}");
+    assert!(at < b && b < a, "{said}");
     assert!(
         said.ends_with("The tests that passed:\n- tools::tests::a: passed in 0.12 s"),
         "{said}"
@@ -480,39 +490,80 @@ async fn what_did_not_pass_and_the_jobs_are_said_before_the_tests_that_passed_ea
     );
 }
 
+// A result longer than what a message gives is cut at its end: what is cut is tests, never the line of what the run
+// came to or the jobs, even where one failed test said more than the whole bound.
+#[tokio::test]
+async fn a_result_cut_at_its_end_keeps_its_first_line_and_its_jobs_whole() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let long = "x".repeat(30_000);
+    let xml = format!(
+        r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a" time="0.1"><failure message="no">{long}</failure></testcase></testsuite></testsuites>"#
+    );
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), job("test", Outcome::Failed("failure".into()), 5)],
+        Some(("test-results", vec![("test.xml".to_string(), xml.into_bytes())])),
+    );
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &["lint"]))
+        .await
+        .unwrap()
+        .expect("run");
+    let given = tool().given.expect("the words say how much a result gives");
+    assert!(
+        said.len() > given.bound,
+        "the result is longer than the bound: {} bytes",
+        said.len()
+    );
+    let cut = given.cut_with(&said, |_, _| "(cut)".to_string());
+    assert!(cut.len() < said.len() && cut.ends_with("(cut)"), "it was cut");
+    assert!(cut.starts_with("The fast workflow ran on the commit"), "{cut:.300}");
+    assert!(
+        cut.contains(
+            "The jobs:\n- lint: passed in 60 s https://github.example/checks/lint\n- test: failed (failure) in 60 s"
+        ),
+        "{cut:.800}"
+    );
+    assert!(
+        cut.contains("The tests that did not pass:\n- tools::tests::a: failed"),
+        "{cut:.800}"
+    );
+}
+
 // A job says how it ended and, where it ran to a conclusion, its wall time; one that did not run, did not finish or was
 // cancelled says so in place of a time, and a job that did not run is no check that came to anything.
 #[tokio::test]
 async fn each_job_is_said_with_how_it_ended_and_its_wall_time_or_why_it_has_none() {
     let hub = Hub::new().with(|config| {
         let ci = config.ci.as_mut().expect("a declaration");
-        ci.fast.checks = ["lint", "page", "docs", "deploy", "test"].map(String::from).to_vec();
+        ci.fast.checks = ["lint", "page", "docs", "test"].map(String::from).to_vec();
     });
     let head = hub.committed().await;
     let jobs = vec![
         Check {
             took: Some(192),
+            queued: None,
             ..passed("lint")
         },
         check("page", Outcome::Broken("cancelled".into())),
         check("docs", Outcome::Skipped),
-        check("deploy", Outcome::Pending),
         Check {
             took: None,
+            queued: None,
             ..passed("test")
         },
     ];
     hub.github().fast(&head, jobs, Some(("test-results", junit_green())));
-    let every = named(&["tools::tests::a"], &["lint", "page", "docs", "deploy", "test"]);
+    let every = named(&["tools::tests::a"], &["lint", "page", "docs", "test"]);
     let said = hub.named_check(&every).await.unwrap().expect("run");
-    assert!(said.contains("; 2 of the 4 checks passed."), "{said}");
+    assert!(said.contains("; 2 of the 3 checks passed."), "{said}");
     assert!(
         said.contains(
             "The jobs:\n\
              - lint: passed in 192 s https://github.example/checks/lint\n\
              - page: ended without judging the code (cancelled) https://github.example/checks/page\n\
              - docs: did not run https://github.example/checks/docs\n\
-             - deploy: not complete https://github.example/checks/deploy\n\
              - test: passed (GitHub gives no time for it) https://github.example/checks/test"
         ),
         "{said}"
@@ -527,6 +578,7 @@ async fn the_fast_workflows_run_says_every_job_of_it_and_a_check_named_that_it_h
     let jobs = vec![
         Check {
             took: Some(95),
+            queued: None,
             ..passed("test")
         },
         check("lint", Outcome::Skipped),
@@ -591,6 +643,29 @@ async fn a_request_that_names_neither_a_test_nor_a_check_runs_nothing_and_pushes
     assert!(hub.trials().is_empty());
 }
 
+// A request that names nothing is told that a measurement may be named where the project declares one, in the words
+// the tool's own words use for it, and told nothing of measurements where it declares none.
+#[tokio::test]
+async fn a_request_that_names_nothing_says_a_measurement_may_be_named_only_where_the_project_declares_one() {
+    let hub = Hub::new().with(measuring);
+    hub.committed().await;
+    let said = hub.named_check(&Named::default()).await.unwrap().expect("said");
+    assert!(
+        said.starts_with("Nothing was run: you named no test and no check, and only what is named is run."),
+        "{said}"
+    );
+    assert!(
+        said.contains("Add `\"measure\": [")
+            && said.contains("to run measurements this project declares on `commit`: `compare`,"),
+        "{said}"
+    );
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+    let hub = Hub::new();
+    hub.committed().await;
+    let said = hub.named_check(&Named::default()).await.unwrap().expect("said");
+    assert!(!said.contains("measure"), "{said}");
+}
+
 #[tokio::test]
 async fn a_workflow_that_runs_where_the_installation_has_no_runner_is_not_run() {
     let hub = Hub::new().with(|config| {
@@ -640,6 +715,61 @@ async fn the_workflow_is_run_by_mains_file_with_the_commit_given_and_nothing_sta
             .iter()
             .any(|a| matches!(a, Asked::Delete(name) if name.starts_with("wf-try/"))),
         "it was deleted by asking GitHub"
+    );
+}
+
+// A request that asks for the lock files beside tests has the engine make the lock commit first, which the work's branch
+// is then at: the host, asked for the tests and for the commit to be published, runs and publishes that commit and none
+// before it. The host here is GitHub's, its API in memory over a repository on disk; the lock step is the engine's own.
+#[tokio::test]
+async fn tests_named_after_the_lock_files_run_and_publish_the_commit_the_lock_step_made() {
+    use crate::tools::Locking;
+    use crate::tools::lock::{Update, Updated, update};
+    let hub = Hub::new();
+    let before = hub.committed().await;
+    let locking = Locking {
+        entries: vec![flow::agents::Lock {
+            command: "echo resolved > a.lock".to_string(),
+            files: vec!["a.lock".to_string()],
+        }],
+        ..Locking::none()
+    };
+    let words = tool()
+        .lock
+        .expect("the file of run_tests says what it tells of the lock files");
+    let place = hub.place();
+    let work = branch(&place);
+    let request = Update {
+        project: &hub.repo.project,
+        branch: &work,
+        words: &words,
+        may_change: true,
+        asking: hub.call(),
+    };
+    let lock = Named {
+        lock: true,
+        ..Named::default()
+    };
+    let made = update(&locking, &request, &lock, &mut Stop::never())
+        .await
+        .expect("the lock step is carried out");
+    assert!(matches!(made, Updated::Standing(_)), "{made:?}");
+    let after = run(&place.dir, &["rev-parse", "HEAD"]);
+    assert_ne!(after, before, "the lock step made a commit");
+    hub.github().fast(&after, vec![], Some(("test-results", junit())));
+    let asked = Named {
+        publish: true,
+        ..named(&["tools::tests::a"], &[])
+    };
+    let said = hub.named_check(&asked).await.unwrap().expect("run");
+    assert!(
+        said.contains(&format!("The fast workflow ran on the commit {after}")),
+        "{said}"
+    );
+    assert_eq!(
+        hub.trials(),
+        [kept(&after, &hub)],
+        "the lock commit is what is left published"
     );
 }
 
@@ -750,7 +880,10 @@ async fn results_githubs_fault_keeps_from_being_read_hold_what_asked_and_are_rea
     hub.github().refuse_artifact(Some("HTTP 502: Bad Gateway"));
     let place = hub.place();
     let (at, request, call) = (branch(&place), named(&["tools::tests::a"], &[]), hub.call());
-    let first = hub.host.run_tests(&at, &request, call, &mut Stop::never()).await;
+    let first = hub
+        .host
+        .run_tests(&at, &request, call, &tokio::sync::Mutex::new(()), &mut Stop::never())
+        .await;
     let failed = first.expect_err("held");
     assert_eq!(
         failed.hindrance,
@@ -760,7 +893,10 @@ async fn results_githubs_fault_keeps_from_being_read_hold_what_asked_and_are_rea
         })
     );
     hub.github().refuse_artifact(None);
-    let said = hub.host.run_tests(&at, &request, call, &mut Stop::never()).await;
+    let said = hub
+        .host
+        .run_tests(&at, &request, call, &tokio::sync::Mutex::new(()), &mut Stop::never())
+        .await;
     assert!(said.expect("read").expect("run").contains("tools::tests::a"));
     assert_eq!(hub.dispatched().len(), 1, "one run on {head}");
 }
@@ -777,7 +913,10 @@ async fn a_log_githubs_fault_keeps_from_being_read_holds_what_asked_and_is_read_
     hub.github().refuse_log(Some("HTTP 503: Service Unavailable"));
     let place = hub.place();
     let (at, request, call) = (branch(&place), named(&["a"], &[]), hub.call());
-    let first = hub.host.run_tests(&at, &request, call, &mut Stop::never()).await;
+    let first = hub
+        .host
+        .run_tests(&at, &request, call, &tokio::sync::Mutex::new(()), &mut Stop::never())
+        .await;
     let failed = first.expect_err("held");
     assert_eq!(
         failed.hindrance,
@@ -788,7 +927,10 @@ async fn a_log_githubs_fault_keeps_from_being_read_holds_what_asked_and_is_read_
     );
     hub.github().refuse_log(None);
     hub.github().logged(5, "the log of the job");
-    let said = hub.host.run_tests(&at, &request, call, &mut Stop::never()).await;
+    let said = hub
+        .host
+        .run_tests(&at, &request, call, &tokio::sync::Mutex::new(()), &mut Stop::never())
+        .await;
     assert!(said.expect("read").expect("run").contains("the log of the job"));
     assert_eq!(hub.dispatched().len(), 1, "one run on {head}");
 }
@@ -808,7 +950,10 @@ async fn a_log_the_network_keeps_from_being_read_holds_what_asked_and_is_read_by
     ));
     let place = hub.place();
     let (at, request, call) = (branch(&place), named(&["a"], &[]), hub.call());
-    let first = hub.host.run_tests(&at, &request, call, &mut Stop::never()).await;
+    let first = hub
+        .host
+        .run_tests(&at, &request, call, &tokio::sync::Mutex::new(()), &mut Stop::never())
+        .await;
     let failed = first.expect_err("held");
     assert_eq!(
         failed.hindrance,
@@ -819,15 +964,18 @@ async fn a_log_the_network_keeps_from_being_read_holds_what_asked_and_is_read_by
     );
     hub.github().refuse_log(None);
     hub.github().logged(5, "the log of the job");
-    let said = hub.host.run_tests(&at, &request, call, &mut Stop::never()).await;
+    let said = hub
+        .host
+        .run_tests(&at, &request, call, &tokio::sync::Mutex::new(()), &mut Stop::never())
+        .await;
     assert!(said.expect("read").expect("run").contains("the log of the job"));
     assert_eq!(hub.dispatched().len(), 1, "one run on {head}");
 }
 
-// A run not complete in the time a run may take is cancelled, and said as what it found: each job, the one not
-// complete said so, and no test's result known.
+// A run not complete in the time a run may take is cancelled, and said as what it found once GitHub has ended it: each
+// job as it ended, the one it cancelled said so, and no test's result known.
 #[tokio::test]
-async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_not_complete() {
+async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
@@ -842,11 +990,144 @@ async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_not_complete() 
         said.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
         "{said}"
     );
-    assert!(said.contains("- lint: not complete"), "{said}");
+    assert!(
+        said.contains("- test: ended without judging the code (cancelled)") && !said.contains(": not complete"),
+        "{said}"
+    );
     assert!(
         hub.github().asked().contains(&Asked::Cancel(1000)),
         "the run is cancelled"
     );
+}
+
+// A job in progress at the limit may finish before the cancel takes effect, as one did in 18 seconds: the run is waited
+// for once it is cancelled, and the job is said as it ended, passed, not as it stood when the cancel was asked. The run
+// ended by itself, so its results are read. About a second alone, the wait for the time a run may take; the one test of
+// a cancel that takes effect late.
+#[tokio::test]
+async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().hold_cancels();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
+        // The job passes once the cancel was asked, not before.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !hub.github().asked().contains(&Asked::Cancel(1000)) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the cancel was asked");
+        hub.github()
+            .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
+        hub.github().finish_runs();
+    });
+    let said = said.expect("said").expect("run");
+    assert!(said.contains("- lint: passed"), "{said}");
+    assert!(
+        !said.contains(": not complete") && !said.contains("did not complete within"),
+        "{said}"
+    );
+    assert!(said.contains("1 of the 1 tests passed"), "{said}");
+}
+
+// GitHub's list of jobs may still say a job is in progress for a moment after it says the run has completed: the jobs
+// are read again until none is, and the run is given back with them ended.
+#[tokio::test]
+async fn a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_they_end() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.github().finish_runs();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hub.github()
+            .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
+    });
+    let said = said.expect("said").expect("run");
+    assert!(
+        said.contains("- lint: passed") && !said.contains(": not complete"),
+        "{said}"
+    );
+}
+
+// Where a cancel never takes effect, a job stays in progress and GitHub does not end the run: the run is given back
+// after the time it may take, with its job as it stands, and says that GitHub had not ended it. About two seconds
+// alone, the waits themselves: the time the run may take, then the same again for the cancel; the one test of the bound
+// of the wait for a run cancelled and not ended.
+#[tokio::test]
+async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_may_take_with_its_jobs_as_they_stand() {
+    let began = tokio::time::Instant::now();
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().hold_cancels();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &["lint"]))
+        .await
+        .expect("said")
+        .expect("run");
+    assert!(
+        said.contains(
+            "the run did not complete within 1 second, the time it may take, and the engine cancelled it, but GitHub \
+             had not ended it"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("- lint: not complete"), "{said}");
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+}
+
+// A job is said not complete only where the run was given back before it ended: the word for a job in progress and one
+// that waits for a runner.
+#[test]
+fn a_job_that_has_not_ended_is_said_not_complete() {
+    let words = tool().result.expect("the words of a result");
+    for outcome in [Outcome::Pending, Outcome::Queued] {
+        assert_eq!(
+            super::super::fast::job_line(&words, &check("deploy", outcome)),
+            "- deploy: not complete https://github.example/checks/deploy"
+        );
+    }
+}
+
+// A run that came to nothing a result can count, with no job counted either, is not said by an empty ending.
+#[tokio::test]
+async fn a_run_with_no_result_that_was_read_says_so_in_its_first_line() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(&head, Vec::new(), None);
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &[]))
+        .await
+        .expect("said")
+        .expect("run");
+    assert!(
+        said.starts_with(&format!(
+            "The fast workflow ran on the commit {head} (https://github.example/actions/runs/1000): no result was read."
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("): ."), "{said}");
 }
 
 // GitHub's refusal of the run, whatever its words, "No ref found" or that the workflow takes no such request, is
@@ -1252,7 +1533,10 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
     let mut stop = held.hold(1, reply).expect("held").saying(saying);
     let place = whitefoot.place();
     let on = branch(&place);
-    let whitefoot_asks = whitefoot.host.run_tests(&on, &asked, whitefoot.call(), &mut stop);
+    let repository = tokio::sync::Mutex::new(());
+    let whitefoot_asks = whitefoot
+        .host
+        .run_tests(&on, &asked, whitefoot.call(), &repository, &mut stop);
     let (firn_said, whitefoot_said) = tokio::join!(firn.named_check(&asked), async {
         while firn.dispatched().is_empty() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1548,7 +1832,10 @@ async fn a_request_known_to_run_over_the_budget_runs_nothing_and_says_why_for_ea
     let call = hub.call();
     let (mut stop, mut said) = hosted(call, &medians);
     let asked = named(&["long", "never_timed"], &[]);
-    let result = (hub.host.run_tests(&branch(&place), &asked, call, &mut stop).await)
+    let result = (hub
+        .host
+        .run_tests(&branch(&place), &asked, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await)
         .expect("answered")
         .expect("nothing stopped it");
     assert_eq!(
@@ -1579,7 +1866,10 @@ async fn a_request_known_to_run_over_the_budget_runs_nothing_and_says_why_for_ea
     let call = hub.call();
     let (mut stop, _) = hosted(call, &medians);
     let asked = named(&["short", "shorter"], &[]);
-    let result = (hub.host.run_tests(&branch(&place), &asked, call, &mut stop).await)
+    let result = (hub
+        .host
+        .run_tests(&branch(&place), &asked, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await)
         .expect("answered")
         .expect("nothing stopped it");
     for line in [
@@ -1615,7 +1905,10 @@ async fn the_tests_a_run_stopped_or_did_not_start_for_its_budget_are_said_apart_
     let call = hub.call();
     let (mut stop, mut said) = hosted(call, &[]);
     let asked = named(&["tools::tests::a", "slow", "later"], &[]);
-    let result = (hub.host.run_tests(&branch(&place), &asked, call, &mut stop).await)
+    let result = (hub
+        .host
+        .run_tests(&branch(&place), &asked, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await)
         .expect("answered")
         .expect("nothing stopped it");
     assert!(result.contains("1 of the 3 tests passed."), "{result}");

@@ -53,7 +53,7 @@ question_twice = "`{name}` is written twice among the questions this return asks
 not_an_option = "The question `{name}` recommends none of its options: `recommends` counts them from 1."
 # A return that names the cell's words in `dealt_with` and writes no answer in them (design document
 # `data-and-context`, 35).
-not_answered = "`{name}` is named in `dealt_with`, but the return gives no `{name}`: answer what the owner said there."
+not_answered = "`{name}` is named in `dealt_with`, but the return gives no `{name}`: write the answer in `{name}` and name it in `dealt_with`, or leave it out of `dealt_with`."
 # Of a return read before a cell could ask only where it writes the work's questions, which asked from a cell no answer
 # runs.
 not_answerable = "The question `{name}` cannot be asked from this cell: no answer runs it again, so none could reach you. Decide it yourself."

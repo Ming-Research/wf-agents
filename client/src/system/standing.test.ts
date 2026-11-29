@@ -39,8 +39,8 @@ describe('where a work stands', () => {
   });
 
   it('is in one place, what needs the owner first, and nowhere once it has ended', () => {
-    expect(standingOf(work({ kind: 'merged' }))).toBeNull();
-    expect(standingOf(work({ kind: 'cancelled' }))).toBeNull();
+    expect(standingOf(work({ kind: 'merged', time: 5000 }))).toBeNull();
+    expect(standingOf(work({ kind: 'cancelled', time: 5000 }))).toBeNull();
     expect(standingOf(work({ kind: 'fault', words: 'broken' }))).toBe('halted');
     expect(standingOf(work({ kind: 'broken', words: 'the driver names no turn' }))).toBe('broken');
     // What the engine's list holds waits for the owner, the engine's pause and its pause of everything among it.
@@ -141,13 +141,14 @@ describe('the settings the page changes', () => {
     const keys = changeables(fixtureSettings());
     expect(keys.map((k) => [k.key, k.value, k.running, k.leftOut])).toEqual([
       ['owner.language', 'Chinese', null, false],
+      ['agents.program', 'claude', null, false],
       ['agents.slots', '3', '2', false],
       ['agents.highest_level', '', null, true],
-      ['agents.levels.1.model', 'claude-haiku-5-5', null, false],
-      ['agents.levels.2.model', 'claude-sonnet-5-5', null, false],
-      ['agents.levels.3.model', 'claude-opus-5-5', null, false],
+      ['agents.programs.claude.compact_at', '500000', '500000', true],
+      ['agents.programs.claude.models.1', 'claude-haiku-5-5', null, false],
+      ['agents.programs.claude.models.2', 'claude-sonnet-5-5', null, false],
+      ['agents.programs.claude.models.3', 'claude-opus-5-5', null, false],
       ['items.highest_level', '3', null, false],
-      ['sessions.compact_at', '500000', '500000', true],
     ]);
     expect(unquoted('"a \\"b\\""')).toBe('a "b"');
     expect(unquoted("'c'")).toBe('c');
@@ -157,16 +158,20 @@ describe('the settings the page changes', () => {
   it("refuse a value of another kind than the key's, and leave the rest to the engine", () => {
     const keys = changeables(fixtureSettings());
     const of = (key: string) => keys.find((k) => k.key === key)!;
-    const levels = ['1', '2', '3'];
-    expect(problem(of('agents.slots'), '4', levels)).toBeNull();
-    expect(problem(of('agents.slots'), '64', levels)).toBeNull();
+    const named = { levels: ['1', '2', '3'], programs: ['claude', 'other'] };
+    expect(problem(of('agents.slots'), '4', named)).toBeNull();
+    expect(problem(of('agents.slots'), '64', named)).toBeNull();
     // No slots at all is the engine's to refuse, as the change is saved.
-    expect(problem(of('agents.slots'), '0', levels)).toBeNull();
-    expect(problem(of('agents.slots'), '2.5', levels)).toBe('agents.slots is a whole number');
-    expect(problem(of('owner.language'), ' English', levels)).toBeNull();
-    expect(problem(of('owner.language'), 'Eng\nlish', levels)).toBe('owner.language is a name on one line');
-    expect(problem(of('items.highest_level'), '9', levels)).toBe('items.highest_level is one of the levels: 1, 2, 3');
-    expect(problem(of('agents.highest_level'), '9', levels)).toBe('agents.highest_level is one of the levels: 1, 2, 3');
-    expect(problem(of('agents.highest_level'), '3', levels)).toBeNull();
+    expect(problem(of('agents.slots'), '0', named)).toBeNull();
+    expect(problem(of('agents.slots'), '2.5', named)).toBe('agents.slots is a whole number');
+    expect(problem(of('owner.language'), ' English', named)).toBeNull();
+    expect(problem(of('owner.language'), 'Eng\nlish', named)).toBe('owner.language is a name on one line');
+    expect(problem(of('items.highest_level'), '9', named)).toBe('items.highest_level is one of the levels: 1, 2, 3');
+    expect(problem(of('agents.highest_level'), '9', named)).toBe('agents.highest_level is one of the levels: 1, 2, 3');
+    expect(problem(of('agents.highest_level'), '3', named)).toBeNull();
+    expect(problem(of('agents.program'), 'other', named)).toBeNull();
+    expect(problem(of('agents.program'), 'codex', named)).toBe(
+      "agents.program is one of the agents' programs the file gives a table of: claude, other",
+    );
   });
 });

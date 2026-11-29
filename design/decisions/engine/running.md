@@ -19,7 +19,7 @@ The engine runs the flows its program carries, built in from the source the prog
 - rejected: an agent proposed that the program carry its commit and the start script take the flow files from that commit; the owner rejected it, because program and flows would stay two things matched by a number, kept by a script outside the repository.
 
 ### decision the-programs-flows-are-named-on-the-command-line
-The program's own flows are named by `--program-flow`, given once for each, in the order given; the first is the one the flow page shows, and `--flow` is refused beside it.
+The program's own flows are named by `--program-flow`, given once for each, in the order given, which is the order the flow page lists them; `--flow` is refused beside it.
 - rejected: an agent proposed an ordered list of flow names in the installation's settings; the owner rejected it, because an argument used as `--flow` is used changes least, where a setting adds a key and a change to the settings page, its example and the checks.
 
 ### decision the-program-says-the-commit-it-was-given
@@ -37,8 +37,13 @@ A work whose item continues a branch or pull request is made on a new branch of 
 - rejected: an agent proposed that the work commit on the old branch itself, the old pull request staying its own; the owner rejected it, because the branch name would no longer come from the work's number alone, the old branch would not stay as it was, and two works could not continue one branch.
 
 ### decision agents-run-by-their-programs-print-mode
-An agent's round is one run of its program's print mode, `claude -p` unless the installation names another program.
+An agent's round is one run of the print mode of the agents' program the installation names, `claude -p` for Claude Code's command line.
 - rejected: an agent proposed running the agents through the Claude Agent SDK; the owner rejected it, because with a print mode he can switch accounts in the terminal or move to another program, since many programs have one, and the SDK showed no advantage that a print mode lacks.
+
+### decision the-agents-program-is-reached-through-one-interface
+The carrier reaches the agents' program only through the interface of `crates/program`; each program is a crate of its own, the binary registers them, and the installation names the one in use.
+- rejected: an agent proposed the interface and Claude's implementation as two modules of the carrier's crate, with no crate of their own; the owner rejected it, because the compiler would then no longer keep the carrier from calling Claude's details directly.
+- rejected: an agent proposed each level naming its own program and model; the owner rejected it, because no concrete problem it solves could be named.
 
 ### decision the-programs-own-system-prompt-stays
 The agents' program keeps its own system prompt, with the line's system prompt appended after it, and keeps its tool for sub-agents.

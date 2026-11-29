@@ -16,11 +16,12 @@ export type Plain = (typeof PLAIN)[number];
 export const PERIODS = ['week', '4w', 'all'] as const;
 export type Period = (typeof PERIODS)[number];
 
-/// A plain view; the console with an item selected; the system's over the span its address names; or one
-/// work, with one of its runs chosen where the address names it, and one round of that run, which a round is only
-/// named with its run.
+/// A plain view; the console with an item selected; the system's over the span its address names; one flow, opened from
+/// the list of the flows that the plain flow view is; or one work, with one of its runs chosen where the address names
+/// it, and one round of that run, which a round is only named with its run.
 export type Route =
   | { view: Plain }
+  | { view: 'flow'; name: string }
   | { view: 'console'; item: number; wait?: string }
   | { view: 'system'; period: Period }
   | { view: 'work'; work: number; run?: number; round?: number };
@@ -55,6 +56,12 @@ function named(hash: string): Route | null {
     const wait = decoded(item[2]);
     return wait === null ? null : { view: 'console', item: Number(item[1]), wait };
   }
+  // The name of a flow may hold any character: the address carries it encoded.
+  const flow = /^\/flow\/([^/]+)$/.exec(path);
+  if (flow) {
+    const name = decoded(flow[1]);
+    return name === null ? null : { view: 'flow', name };
+  }
   const period = PERIODS.find((p) => path === `/system/${p}`);
   return period ? { view: 'system', period } : null;
 }
@@ -83,6 +90,7 @@ export function hashOf(route: Route): string {
       : `#/console/items/${route.item}/waits/${encodeURIComponent(route.wait)}`;
   }
   if ('period' in route) return `#/system/${route.period}`;
+  if ('name' in route) return `#/flow/${encodeURIComponent(route.name)}`;
   return `#/${route.view}`;
 }
 

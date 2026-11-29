@@ -1,6 +1,6 @@
 # The item's window
 
-The window that the console, and a work's page for the work's item, open for an item: its tabs, its lines and stops, the questions in its body, the owner's words to each line, and what its Work, Step and Usage tabs show.
+The window that the console, and a work's page for the work's item, open for an item: its tabs, its lines and stops, the questions in its body, the owner's talk with the architect, the owner's words to each line, and what its Work, Step and Usage tabs show.
 
 ### decision one-window-on-the-console-and-a-works-page
 The window has four tabs, Item, Work, Step and Usage, the same on the console and on a work's page; Step shows the chosen row of the history, or else the run under way, or else the work's latest run.
@@ -23,11 +23,12 @@ Starting and pausing a work is one switch, named as the owner's own pause and sh
 - rejected: an agent proposed that the switch lift the engine's pause too, besides the Resume on that pause's card; the owner rejected it, because it was a second way to end one stop.
 
 ### decision every-stop-is-one-card
-Every stop of a work is one card under its state line, framed in red on the red tint, with the engine's one sentence of why and the red buttons that end it; a pause of all works has no card on a work.
+Every stop of a work is one card under its state line, framed in red on the red tint, with the engine's one sentence of why and the buttons that end it; a pause of all works has no card on a work.
 - rejected: an agent proposed a separate card for each kind of stop, with a purple frame and red words, each kind named in its own words; the owner rejected it, because the purple card with red words was ugly and one thing was called by many names.
 - replaced: A stop's reason given under the state line and again in its card, where the engine's sentence was followed by the program's message saying the same, was on main; the owner changed it, because one thing was written over and over, outside the card and in it.
 - replaced: A red card with Resume all on each work held by the engine's pause of all works was on main; the owner changed it, because the top of the page already shows that pause with Start all, which does the same, and five held works showed five cards.
 - replaced: A blue button in every card was on main; the owner changed it, because the button of a red card should be in the card's red.
+- replaced: The card's buttons filled with the card's red was on main; the owner changed it, because what can be pressed had two looks.
 
 ### decision a-question-that-holds-the-work-is-red
 A question that holds the work is framed in red on its tint, as a stop is; one that does not, in orange on its tint; one answered, in the accent on its tint.
@@ -55,8 +56,10 @@ Each option of a waiting question is a grey box under the one before, with a rad
 - replaced: A row of short labels under the options, each to be matched to its option, was on main; the owner changed it, because it was easy to press the wrong one.
 - replaced: Options told apart from the code above them only by a shade of grey was on main; the owner changed it, because what is to be pressed must differ in shape from what an agent wrote.
 
-### decision one-confirm-sends-every-answer
-One Confirm as wide as the body, at the end of its last section, counts the questions picked, can be pressed only once every waiting question has its answer, and then sends them all.
+### decision each-question-ends-with-next-send-and-discuss
+A question to answer ends with Next, which goes to the work's next question and round, Send, which sends from any card every answer picked and leaves the rest, and Discuss.
+- replaced: One Confirm at the end of the body's last section, pressed only once every question had its answer, was on main; the owner changed it, because a question could stand in Agents while Confirm stood in the body above it.
+- rejected: the owner proposed a Confirm on each card beside Send, sending only the questions confirmed; the owner rejected it, because picking an option is already the choice, and a pick with no Confirm would stand beside the questions not picked.
 - rejected: an agent proposed holding each gate until the questions due there were answered, then judging them once; the owner rejected it, because answering one at a time is wasteful: Confirm stays off until every question is answered, whether it holds the work or not.
 - rejected: an agent proposed keeping Confirm off while the plan's reviews are still running; the owner rejected it, because he can see how far along they are, and a choice they make void is simply void.
 
@@ -71,32 +74,47 @@ A question's card names, on its frame at the top left, the id of the cell that a
 - rejected: an agent proposed also marking a question the engine asked, as `I1 · engine`; the owner rejected it, because engine and engineer look too alike side by side.
 
 ### decision an-answered-question-folds
-A question the owner has answered opens folded to its first three lines, with a bar to show it all and one to fold it; it folds with an animation and stays in view, and a waiting question opens whole.
+A question answered opens folded to its first three lines, and a waiting one whole; a line with a double chevron at the card's foot folds and unfolds it, with an animation, and it stays in view.
 - replaced: Every question drawn whole was on main; the owner changed it, because the window had grown far too long.
 - rejected: an agent proposed folding and unfolding a question instantly; the owner rejected it, because a question folded that way ended up out of view.
+- replaced: The words Fold it and Show it all in grey at the card's foot was on main; the owner changed it, because they looked bad, and a fold should be one line with a double arrow.
+- rejected: an agent proposed the words Fold it and Show it all as a link in the accent; the owner rejected it, because they looked bad, and a fold should be one line with a double arrow.
+
+### decision the-options-of-an-answered-question-keep-their-boxes
+Each option of a question answered keeps its box, edged in grey as it cannot be pressed; the one taken is filled and edged as the choice taken of a switch, with a tick at its left.
+- replaced: The options of a question answered as words alone, with a tick at the one taken, was on main; the owner changed it, because the options all ran together.
+
+### decision the-talk-with-the-architect-stands-before-agents
+Under the Item tab's body stands Architect, the owner's talk with the architect, and under it Agents, the owner's words to the work's cells and their answers.
+- replaced: The owner's words to the cells and their answers named Discussion was on main; the owner changed it, because beside the talk with the architect each section is named for the one the owner speaks with there.
 
 ### decision the-discussion-is-no-chat
-Each message of the discussion is a block across the window, with its writer, who it is to and when on its first line; the owner's own messages stand on the accent's tint, as a question's card does.
+Each message of Agents and Architect is a block across the window, its writer, when and in Agents whom it is to on its first line; the owner's own on the accent's tint, as a question's card is.
 - rejected: an agent proposed a chat layout, with the owner at the right and the agents at the left with pictures of them, in bubbles coloured by line; the owner rejected it, because it wastes room in a window that is already narrow.
 - rejected: an agent proposed tying each reply to the message it answers, by the runs' records or by numbered messages; the owner rejected it, because the background of his own messages sets them apart well enough for now.
 
 ### decision the-discussion-holds-the-owners-talk-alone
-The discussion holds only the owner's words to the work's cells and the cells' answers; what the reviews and the cells they review say to each other is not drawn there.
+Agents holds only the owner's words to the work's cells and the cells' answers; what the reviews and the cells they review say to each other is not drawn there.
 - replaced: The reviewers' messages drawn in the item's discussion was on main; the owner changed it, because there, without their context, they only waste the screen.
 - rejected: an agent proposed writing the review of the tree's changes and its back and forth into the item's discussion; the owner rejected it, because he does not want to read them.
 
 ### decision a-message-shows-a-clock-or-a-tick
-Each message carries a mark: the owner's to a cell a clock until a run of the cell has begun with it, then a tick; a cell's reply to the owner a clock until the owner has read it, then a tick.
+Each message carries a clock until the one it is for has taken it in, then a tick: a cell once a run of it began with it, the architect once it answered it, the owner once he cleared the item.
 - replaced: A line at the bottom of the window saying who the words were sent to was on main; the owner changed it, because whether they were taken belongs on the sent message, not at the bottom.
 - replaced: A cell's reply with no mark of whether the owner had read it was on main; the owner changed it, because the owner wanted each reply marked read beside it, and the two marks already say that the one a message is for has taken it in.
 
-### decision a-reply-counts-as-read-once-it-has-stood-in-view
-A cell's reply counts as read once it has been fully in view of the open window for about a second while the page is seen, or once its end has if it is taller; m and M bring the next one into view.
-- rejected: an agent proposed that only a press counts as read, on a mark by each reply, with R and Mark as read clearing an item; the owner rejected it, because every reply would have to be pressed, and m would come back to the same reply until it was.
+### decision a-reply-counts-as-read-only-when-the-owner-clears-its-item
+A cell's reply, or a message of the architect, counts as read only when the owner clears its item, with r, never by being seen; m and M bring the next area not cleared into view.
+- replaced: A reply counted as read once it had stood fully in view of the window for about a second while the page was seen was on main; the owner changed it, because the owner sometimes has not finished or is still thinking, and wants to leave what is new to look elsewhere first.
 - rejected: an agent proposed that opening the Item tab read everything new in the item and all its replies at once; the owner rejected it, because a reply far down the window would count as read unseen, and the owner could not find it again.
 
+### decision what-is-new-stands-on-a-ground-of-its-own
+What a new section holds, a new reply and the architect's new message stand, as wide as every message, on a ground of the accent stronger than its tint, a bold New by the name; the card counts them.
+- replaced: A thin bar in the accent at the left of each passage the page found changed since the owner last read the item was on main; the owner changed it, because the bar was far too faint.
+- replaced: A strip over the window's body that counted them, with a link Mark as read, was on main; the owner changed it, because r marks the item read and the legend lists r, as it lists every key.
+
 ### decision the-owners-words-go-to-a-line
-The owner's words go to a line of the work's flow, picked from a row of buttons above the box: one for each line with a cell that takes words, each named by the line and that cell's id.
+The owner's words in Agents go to a line of the work's flow, picked from a row of buttons above the box: one for each line with a cell that takes words, each named by the line and that cell's id.
 - replaced: Three cells written into the page's code, the research, the deep research and the implementation, was on main; the owner changed it, because a page that names cells breaks the rule that it names none and takes its words from the flow's files.
 - rejected: the owner proposed attaching every message to the research, whose session would answer when the work came back to it; the owner rejected it, because after the deep research the plan comes from another session, and a remark on the implementation would take a detour through the research.
 - rejected: an agent proposed a button for every line, including the reviews'; the owner rejected it, because a cell that may ask the owner takes his words, and one that takes none asks nothing (principle who-asks-can-be-spoken-to).
@@ -156,9 +174,13 @@ A diff in a text of the window is folded under a row, as each file under the Wor
 - rejected: an agent proposed folding each diff under the fold of a section of the window, named by its path; the owner rejected it, because that made a heading in the body and named the file twice.
 
 ### decision every-section-of-the-window-folds
-Each section of the window, in every tab, is one fold: a row in a heading's colour with an arrow, its name and a line to the edge; it stays folded or open from one item to the next.
+Each section of the window, in every tab, is one fold: a row in a heading's colour with an arrow, its name and a line to the edge; what the owner folds stays folded from one item to the next.
 - replaced: Sections not set apart was on main; the owner changed it, because the plan was lost among the text.
 - replaced: Small headings with no line for the Work, Step and Usage tabs, in the console's own style, was on main; the owner changed it, because he asked for them to be made like the Item tab's, giving no reason.
+
+### decision what-holds-nothing-new-starts-folded
+As the window opens an item with something new and nothing waiting on the owner, each section of the Item tab that holds nothing new starts folded, until the owner opens it.
+- replaced: Each section opening as the owner last left it, in every item, was on main; the owner changed it, because the window was already too long before the talk with the architect was put in it.
 
 ### decision the-card-is-the-flows
 The outline of the version a work runs on names, from its flow's `card`, the data the item's card shows, in order; the page draws a section for each by its name and names no datum or flow of its own.

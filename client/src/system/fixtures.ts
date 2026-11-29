@@ -16,6 +16,7 @@ import type {
   ProjectSettings,
   SettingsKey,
   SettingsPage,
+  Occupancy,
   System,
   Week,
 } from './api';
@@ -100,6 +101,14 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
   const cancelled = items.filter((i) => i.work.now.kind === 'cancelled');
   const halted = items.find((i) => i.work.now.kind === 'paused' && i.work.now.by === 'engine');
   const weeks = starts.length;
+  const occupancy = (taking: number, running: number): Occupancy => ({
+    takingAvg: taking,
+    takingPeak: 3,
+    runningAvg: running,
+    runningPeak: 4,
+    slots: 3,
+    recorded: true,
+  });
   const week = (n: number): Week => ({
     start: starts[n],
     spent: n === weeks - 1 ? spent : nothing(),
@@ -108,6 +117,11 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
     added: n === weeks - 1 ? items.length : 0,
     sentBack: 0,
     failed: n === weeks - 1 && halted ? 1 : 0,
+    waited: {
+      totalMs: n === weeks - 1 ? [7_200_000, 1_800_000, 900_000, 600_000, 3_600_000] : [0, 0, 0, 0, 0],
+      ciMs: n === weeks - 1 ? 1_500_000 : 0,
+      occupancy: n === weeks - 1 ? occupancy(2400, 2900) : occupancy(0, 0),
+    },
   });
   return {
     now,
@@ -161,6 +175,27 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
       : [],
     past: [],
     underWay: [],
+    waited: {
+      by: [
+        { reason: 'owner', stops: 6, totalMs: 7_200_000, medianMs: 1_200_000, longestMs: 3_000_000 },
+        { reason: 'items', stops: 2, totalMs: 1_800_000, medianMs: 900_000, longestMs: 1_200_000 },
+        { reason: 'slot', stops: 9, totalMs: 900_000, medianMs: 60_000, longestMs: 300_000 },
+        { reason: 'turn', stops: 1, totalMs: 600_000, medianMs: 600_000, longestMs: 600_000 },
+        { reason: 'paused', stops: 3, totalMs: 3_600_000, medianMs: 1_200_000, longestMs: 2_400_000 },
+      ],
+      unseparated: { stops: 4, totalMs: 1_200_000, medianMs: 300_000, longestMs: 600_000 },
+      ci: {
+        stops: 5,
+        totalMs: 1_500_000,
+        medianMs: 240_000,
+        longestMs: 540_000,
+        jobs: 12,
+        queuedMedianMs: 20_000,
+        queuedLongestMs: 180_000,
+      },
+      occupancy: occupancy(2400, 2900),
+      uncounted: 1,
+    },
   };
 }
 
@@ -194,6 +229,7 @@ export function fixtureSettings(): SettingsPage {
     base: 'fixture',
     unreadable: null,
     levels: ['1', '2', '3'],
+    programs: ['claude'],
     git: { committed: true },
     declarationFile: 'wf-agents.toml',
     projects: fixtureProjects(),
@@ -203,25 +239,44 @@ export function fixtureSettings(): SettingsPage {
         name: 'agents',
         leftOut: false,
         keys: [
-          key('command', '"claude"'),
+          key('program', '"claude"', null, { kind: 'program' }),
           key('slots', '3', '2', { kind: 'count' }),
           { key: 'highest_level', written: null, running: null, change: { kind: 'level' } },
           key('env', '["HTTPS_PROXY"]'),
           key('work_budget_usd', '5.0'),
         ],
       },
-      { name: 'agents.levels.1', leftOut: false, keys: levelKeys('Easy work', 'claude-haiku-5-5') },
-      { name: 'agents.levels.2', leftOut: false, keys: levelKeys('Work of ordinary difficulty', 'claude-sonnet-5-5') },
-      { name: 'agents.levels.3', leftOut: false, keys: levelKeys('Hard work', 'claude-opus-5-5') },
+      { name: 'agents.levels.1', leftOut: false, keys: [key('desc', '"Easy work"')] },
+      { name: 'agents.levels.2', leftOut: false, keys: [key('desc', '"Work of ordinary difficulty"')] },
+      { name: 'agents.levels.3', leftOut: false, keys: [key('desc', '"Hard work"')] },
+      {
+        name: 'agents.programs.claude',
+        leftOut: false,
+        keys: [
+          key('command', '"claude"'),
+          { key: 'compact_at', written: null, running: '500000', change: { kind: 'count' } },
+          key('warm_minutes', '55'),
+        ],
+      },
+      {
+        name: 'agents.programs.claude.models',
+        leftOut: false,
+        keys: [
+          key('1', '"claude-haiku-5-5"', null, { kind: 'name' }),
+          key('2', '"claude-sonnet-5-5"', null, { kind: 'name' }),
+          key('3', '"claude-opus-5-5"', null, { kind: 'name' }),
+        ],
+      },
       {
         name: 'items',
         leftOut: false,
-        keys: [key('default_level', '"2"'), key('highest_level', '"3"', null, { kind: 'level' }), key('title_max', '20')],
-      },
-      {
-        name: 'sessions',
-        leftOut: true,
-        keys: [{ key: 'compact_at', written: null, running: '500000', change: { kind: 'count' } }],
+        keys: [
+          key('default_level', '"2"'),
+          key('highest_level', '"3"', null, { kind: 'level' }),
+          key('title_max', '20'),
+          key('children_warn', '10'),
+          key('children_max', '15'),
+        ],
       },
     ],
   };
@@ -353,10 +408,6 @@ function key(
   change: SettingsKey['change'] = null,
 ): SettingsKey {
   return { key: name, written, running, change };
-}
-
-function levelKeys(desc: string, model: string) {
-  return [key('desc', JSON.stringify(desc)), key('model', JSON.stringify(model), null, { kind: 'name' })];
 }
 
 /// The accounts: `work`, in use, whose week and five hours the service named three minutes ago; `home`, which the

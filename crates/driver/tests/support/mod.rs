@@ -612,6 +612,14 @@ impl Storage for Failing {
         self.store.keep_stop(record)
     }
 
+    fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
+        self.store.slots_set()
+    }
+
+    fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
+        self.store.keep_slots(record)
+    }
+
     fn keep_flow(&mut self, kept: &store::KeptFlow) -> Result<(), store::Fault> {
         self.store.keep_flow(kept)
     }
@@ -711,6 +719,7 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
         writes: Vec::new(),
         why: None,
         waits_for: Vec::new(),
+        follow: false,
     }
 }
 
@@ -971,10 +980,16 @@ impl H {
                 let works_after: Vec<Work> = (self.reader.works().expect("the works are read").iter())
                     .map(|head| self.reader.load(head.number).expect("the work loads"))
                     .collect();
-                let ends = |works: &[Work]| -> Vec<(usize, usize)> {
+                let ends = |works: &[Work]| -> Vec<(usize, usize, usize)> {
                     works
                         .iter()
-                        .map(|w| (w.records.cancels.len(), w.records.reopens.len()))
+                        .map(|w| {
+                            (
+                                w.records.cancels.len(),
+                                w.records.reopens.len(),
+                                w.records.outside_merges.len(),
+                            )
+                        })
                         .collect()
                 };
                 let changed = after != items || ends(&works_after) != ends(&works);
@@ -1882,6 +1897,7 @@ impl H {
     pub fn ran_under(&mut self, work: WorkNumber, account: &str) -> Vec<Todo> {
         let (run, ..) = self.round(work);
         let on = engine::RanOn {
+            program: "claude".to_string(),
             level: "1".to_string(),
             model: "the model".to_string(),
             effort: None,
@@ -2097,7 +2113,8 @@ pub fn named(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Where the work ended in the order of its records: as it was cancelled, or as its last cell finished.
+/// Where the work ended in the order of its records: as it was cancelled or merged outside the engine, or as its last
+/// cell finished.
 pub fn end_at(flow: &Compiled, work: &Work) -> Option<Seq> {
     let r = &work.records;
     let last = flow.flow.cells().last().map(|c| c.id.clone());
@@ -2109,7 +2126,10 @@ pub fn end_at(flow: &Compiled, work: &Work) -> Option<Seq> {
         })
         .map(|f| f.at)
         .min();
-    [merged, r.cancelled()].into_iter().flatten().min()
+    [merged, r.cancelled(), r.merged_outside().map(|merge| merge.at)]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// Whether the cell is the engine's own.

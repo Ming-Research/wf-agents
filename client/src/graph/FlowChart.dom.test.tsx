@@ -89,11 +89,14 @@ describe('the switch between the matrix and the flowchart', () => {
       [...page.querySelectorAll('.view-lines > .view-row')].map((r) =>
         [...r.children].map((c) => c.className.split(' ')[0]),
       );
-    expect(rows()).toEqual([['view-name', 'view-facts', 'view-end'], ['legend']]);
-    expect(texts(page, '.view-row .view-end > *')).toEqual(['MatrixFlowchart', 'Data arrows']);
+    // The flow's name stands in the title, which holds the way back too where the flow is opened from the list.
+    expect(rows()).toEqual([['view-title', 'view-facts', 'view-end'], ['legend']]);
+    expect(page.querySelector('.view-row > .view-title > .view-name')).not.toBeNull();
+    // The same two, in the same order, on both charts, the switch last at the right end.
+    expect(texts(page, '.view-row .view-end > *')).toEqual(['Data arrows', 'MatrixFlowchart']);
     click(button(page, 'Matrix'));
-    expect(rows()).toEqual([['view-name', 'view-facts', 'view-end'], ['legend']]);
-    expect(texts(page, '.view-row .view-end > *')).toEqual(['MatrixFlowchart']);
+    expect(rows()).toEqual([['view-title', 'view-facts', 'view-end'], ['legend']]);
+    expect(texts(page, '.view-row .view-end > *')).toEqual(['Data arrows', 'MatrixFlowchart']);
   });
 });
 
@@ -207,9 +210,12 @@ describe('the lines of the flowchart', () => {
     expect(lines(page, 'data')).toBe(0);
   });
 
-  it('keeps the toggle out of the view line while the matrix is shown', () => {
+  it('keeps the toggle in the view line while the matrix is shown, off, with its reason', () => {
     const page = draw();
+    expect(toggle(page).disabled).toBe(false);
     click(button(page, 'Matrix'));
-    expect(page.querySelector('.view-toggle')).toBeNull();
+    expect(page.querySelector('.view-toggle')).not.toBeNull();
+    expect(toggle(page).disabled).toBe(true);
+    expect(page.querySelector('.view-toggle')?.getAttribute('title')).toContain('flowchart only');
   });
 });

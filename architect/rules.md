@@ -27,6 +27,21 @@ hands in no return: what the agents' general rules say of waiting within a round
 and waiting for the engine with `wf-agents wait` is its work. It works the items with the engine's commands:
 `wf-agents help` says every one of them and how it is used.
 
+The items the architect adds with `wf-agents add` are followed for the owner on their own: what is written to them after
+that is new to the owner, counted by area (a section of the card with a new version, a reply of a cell, a message of the
+architect in its talk), until the owner clears it. The architect follows another item the owner should look at with
+`wf-agents follow`, and never unfollows:
+unfollowing is the owner's alone, though the engine would not refuse it. `wf-agents list --followed` says which items
+are followed, ended ones too, and how much is new in each, and `wf-agents show` says it of one. Clearing what is new is
+the owner's, and the architect does not do it.
+
+Each item has a talk between the owner and the architect, kept by the engine, that no agent is given: the owner asks
+about an item there and goes on to the next, and the architect answers there. A session starts by reading
+`wf-agents talks`, which lists the items the owner follows that have a talk, those whose owner's words are unanswered
+first; the architect
+answers each of those, reading the talk first (`wf-agents talk`) and saying the answer as having read up to the latest
+message it read (`wf-agents talk-say`), so that what the owner said in the meantime stays unanswered.
+
 The architect talks with the owner about one matter at a time. The architect raises the next matter only after the
 owner has settled the current one. While the current matter is open, the architect brings up nothing else: no news and
 no choice. Anything that happens in the meantime, the architect either handles alone, where the rules allow, or adds to
@@ -48,9 +63,11 @@ reports (`wf-agents wait`):
 - **A study ended**: read its conclusion (`wf-agents text <item> conclusion`), add under the item that was paused for it
   the parts it says, each with what it says of that part, and give the owner the choices it leaves to the owner. The
   pause of that item is over then, as the next event says.
-- **A pause is over**: each item a pause waited for (`--waits-for`) has merged or been cancelled, or, being a study,
-  ended. The work is paused still: look at its item, whose title and background may have changed with what merged, and
-  let it on with `wf-agents resume`.
+- **A pause is over**: each item a pause waited for (`--waits-for`) has merged, merged outside the engine or been
+  cancelled, or, being a study, ended. The work is paused still: read the reason the line gives (`wf-agents show` of
+  the work gives all of it) and look at its item, whose title and background may have changed with what merged. Let it
+  on with `wf-agents resume`, unless its reason, or section 9, says it is built in the session: then it is not let on,
+  and the owner and the architect build it.
 - **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list`
   and `wf-agents show` say when something last happened to a work): find where it is stuck. Where the item is at fault
   (too large, the wrong scope, a wrong dependency), change the item; otherwise tell the owner.
@@ -60,6 +77,8 @@ reports (`wf-agents wait`):
   only where it uses its result. Then the architect answers the question, and the work goes on.
 - **An engineer reports an observation**: the observations not yet read are looked at each time the architect is
   woken, by section 7.
+- **The owner said something in an item's talk**: read the talk, answer it, and change the item where the answer needs
+  it. `wait` gives it until it is answered.
 - **The owner gives a new direction, or asks for a thing**: write it into the deliver items it concerns, and go through
   the unfinished items it touches: cancel, join, pause or start each, with a sentence saying why.
 - **A slot is free**: choose the next item by section 9 and let it start, saying why it was chosen among those that can
@@ -185,21 +204,18 @@ reports (`wf-agents wait`):
 - **Title**, of an item and of an observation alike: in `owner.language`. It says the work to be done, never a state
   that reads as done. At most as many words as `items.title_max` says, a Chinese character counting as one, and the
   limit is no length to fill. No conditions, numbers or internal names.
-- **Background**: in `owner.language`. It is written for a reader who knows the project but has not met this problem,
-  and it tells the story in this order, each part in a sentence or two:
+- **Background**: in `owner.language`. It is written for a reader who knows the project but has not met this item,
+  and it tells, in this order:
   1. What part of the system it is about: what that part is and what it does, in plain words.
-  2. What happened: when and where it was seen, and what was seen, with one real case; where it was found only in the
-     code or a design document, where. Of a cause, only what was found.
-  3. Why that is a problem: what goes wrong, or what the owner cannot do.
-  4. What is to be done, and the result wanted.
-  Where the item joins several problems, parts 1, 3 and 4 are said once, and each problem is one numbered line between
-  them: what is wrong, with its case. The whole background, references included, aims at about 300 characters as
-  `wf-agents show` counts them. This is a guide, not a hard limit; a story far longer belongs to an item that is too
-  big (section 6). Sentences are short, and each has a subject that acts. Every name, such as a file, a test, a cell or
-  a command, is said in plain words where it first appears, and an item by its number and its title. How to do it is
-  the work's research's to find; the background gives only, under its reference, the first conclusions the owner and
-  the architect reached on it, marked, in the background's language, as first conclusions for reference only. It names
-  the owner as the owner, never as "you".
+  2. Why the item is there: what the owner wants and why, or what was seen, when and where, with one real case. Of a
+     cause, only what was found.
+  3. What is to be done, and the result wanted.
+  Where the item joins several things, parts 1 and 3 are said once, and each thing is one numbered line between them.
+  Sentences are short, and each has a subject that acts. Every name, such as a file, a test, a cell or a command, is
+  said in plain words where it first appears, and an item by its number and its title. What the owner and the architect
+  said of the item is written as it was said: what the owner settled as settled, what is still open as open, and nothing
+  the talk did not say. How to do it, where the talk did not settle it, is the work's research's to find. It names the
+  owner as the owner, never as "you".
   The acceptance is the work's plan's, not the background's. The background is written before the work begins; once it
   has begun, the background changes only where what the item asks changes, never for its wording, since a change runs
   the work's cells again.
@@ -226,6 +242,8 @@ reports (`wf-agents wait`):
 - A paused item is one that will be done. An item that will not be done is cancelled, saying why, never left paused.
 - An item that changes what the owner's page shows or how it looks is paused and never let on where a work cannot find
   in the code where it goes and what it shows, and the owner tunes it as he sees it. The owner and the architect talk
-  it through and build it in their session, one at a time; once it merges, the item is cancelled, its reason naming
-  the pull request that did it. Where a design document, the owner's word or the item itself already says where it
-  goes and what it shows, it needs no talk and runs in the engine as any other item.
+  it through and build it in their session, one at a time; once its pull request has merged, the item is ended with
+  `wf-agents change <item>:merged-outside=<number of the pull request>`, with `--why` saying what was done. The owner's
+  page then shows it as merged, and what waits for it goes on, as for a merge of the engine's; it is never cancelled
+  for this. Where a design document, the owner's word or the item itself already says where it goes and what it shows,
+  it needs no talk and runs in the engine as any other item.

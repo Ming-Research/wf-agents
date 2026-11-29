@@ -70,17 +70,23 @@ async fn get(port: u16, path: &str, host: &str, more: &[(&str, &str)]) -> u16 {
 async fn the_engines_own_address_is_served_by_either_name_and_from_its_own_page() {
     let port = flow_page().await;
     let own = format!("http://{}", here(port));
-    assert_eq!(get(port, "/api/v1/flow", &here(port), &[]).await, 200);
-    assert_eq!(get(port, "/api/v1/flow", &format!("localhost:{port}"), &[]).await, 200);
-    assert_eq!(get(port, "/api/v1/flow", &here(port), &[("Origin", &own)]).await, 200);
+    assert_eq!(get(port, "/api/v1/flows/shown", &here(port), &[]).await, 200);
+    assert_eq!(
+        get(port, "/api/v1/flows/shown", &format!("localhost:{port}"), &[]).await,
+        200
+    );
+    assert_eq!(
+        get(port, "/api/v1/flows/shown", &here(port), &[("Origin", &own)]).await,
+        200
+    );
     let localhost = format!("http://localhost:{port}");
     assert_eq!(
-        get(port, "/api/v1/flow", &here(port), &[("Origin", &localhost)]).await,
+        get(port, "/api/v1/flows/shown", &here(port), &[("Origin", &localhost)]).await,
         200
     );
     for site in ["same-origin", "none"] {
         assert_eq!(
-            get(port, "/api/v1/flow", &here(port), &[("Sec-Fetch-Site", site)]).await,
+            get(port, "/api/v1/flows/shown", &here(port), &[("Sec-Fetch-Site", site)]).await,
             200,
             "{site}"
         );
@@ -96,7 +102,7 @@ async fn the_engines_own_address_is_served_by_either_name_and_from_its_own_page(
 async fn a_host_that_is_not_the_engines_own_address_is_refused_on_the_interface_and_the_page() {
     let port = flow_page().await;
     let other = port.wrapping_add(1);
-    for path in ["/api/v1/flow", "/"] {
+    for path in ["/api/v1/flows/shown", "/"] {
         for host in [
             format!("evil.example:{port}"),
             "evil.example".to_string(),
@@ -124,7 +130,7 @@ async fn an_origin_that_is_not_the_engines_own_is_refused() {
         "null".to_string(),
     ] {
         assert_eq!(
-            get(port, "/api/v1/flow", &here(port), &[("Origin", &origin)]).await,
+            get(port, "/api/v1/flows/shown", &here(port), &[("Origin", &origin)]).await,
             403,
             "{origin}"
         );
@@ -136,7 +142,7 @@ async fn a_request_to_the_interface_the_browser_says_another_site_made_is_refuse
     let port = flow_page().await;
     for site in ["cross-site", "same-site"] {
         assert_eq!(
-            get(port, "/api/v1/flow", &here(port), &[("Sec-Fetch-Site", site)]).await,
+            get(port, "/api/v1/flows/shown", &here(port), &[("Sec-Fetch-Site", site)]).await,
             403,
             "{site}"
         );

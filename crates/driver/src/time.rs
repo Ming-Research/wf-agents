@@ -6,18 +6,25 @@
 //! ([`crate::owner`]): so it is worked out for a work on the installed version, and kept as such a work ends; a work
 //! that ended without keeping it has what ran read from its records alone, and what it waited for is not known.
 //!
-//! What holds every work at once then is read with it: the pause of everything, the stop of the engine, a wait of the
-//! agents' service in which their command line could not run, and, for the turn of the work's project to check and
-//! merge, each stretch another work of the project held it. The walk is asked in the room of that moment, so that a
-//! wait for the turn is the walk's own, as it was when the work waited.
+//! What holds every work at once then is read with it: the pause of everything, the stop of the engine, every stretch
+//! in which a cause every work shares held the rounds of a service ([`OutsideSpan`]), and, for the turn of the work's
+//! project to check and merge, each stretch another work of the project held it. The walk is asked in the room of that
+//! moment, so that a wait for the turn is the walk's own, as it was when the work waited. A wait for a slot is read from
+//! the walk too: the scheduler gives a slot to every work that waits for one while any is free (module `driver`), so a
+//! work the walk would run, where nothing holds every work and no round of it began, waited for the slots. What the
+//! engine held a call or an act's round for, until the host could carry it out, is read from the records of the hold
+//! ([`held_waits`]). All of it is read from the records alone, so that a restart of the engine changes none of it
+//! (principle `state-from-records`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{Decision, Holder, Pauser, Records, Room, RunId, Seq, Waited};
-use work::{Ask, Call, Stretch, Time, TurnSpan, Went, Work};
+use decide::records::Obstacle;
+use decide::run::Failure;
+use decide::{CallId, Decision, Holder, Pauser, Records, Room, RunId, Seq, Waited};
+use work::{Ask, Back, Call, Stretch, Time, TurnSpan, Went, Work};
 
 use crate::attention::on_items;
-use crate::outage::CannotRun;
+use crate::outage::{OutsideSpan, Service};
 use crate::{Kept, Span, StopSpan, owner};
 
 /// Each stretch of the work's time that ran, from its begin to its end, one under way to `now`: each round, a model's
@@ -31,12 +38,13 @@ pub fn ran(work: &Work, model: &dyn Fn(RunId) -> bool, now: Time) -> Vec<Stretch
         None => Some(now),
     };
     let mut out = Vec::new();
+    let returns = returns_of(r);
     let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
     for round in &r.rounds {
         let number = counted.entry(round.run).or_default();
         *number += 1;
-        let ended = (r.returned.iter()).filter(|e| e.run == round.run).nth(*number - 1);
-        let (Some(from), Some(until)) = (work.time_of(round.at), end_of(ended.map(|e| e.at))) else {
+        let ended = returns.get(&round.run).and_then(|returned| returned.get(*number - 1));
+        let (Some(from), Some(until)) = (work.time_of(round.at), end_of(ended.copied())) else {
             continue;
         };
         let went = if model(round.run) { Went::Model } else { Went::Tools };
@@ -47,50 +55,193 @@ pub fn ran(work: &Work, model: &dyn Fn(RunId) -> bool, now: Time) -> Vec<Stretch
         });
     }
     for called in &r.called {
-        if !matches!(work.calls.get(&called.call), Some(Call::Asked(Ask::Tool { .. }))) {
-            continue;
+        if matches!(work.calls.get(&called.call), Some(Call::Asked(Ask::Tool { .. }))) {
+            out.extend(call_stretches(work, called.call, called.at, now));
         }
-        let done = r.done.iter().find(|done| done.call == called.call);
-        let (Some(from), Some(until)) = (work.time_of(called.at), end_of(done.map(|d| d.at))) else {
+    }
+    out
+}
+
+/// The places where each run's rounds returned, in order: the nth round of a run ended at the nth.
+fn returns_of(r: &Records) -> BTreeMap<RunId, Vec<Seq>> {
+    let mut returns: BTreeMap<RunId, Vec<Seq>> = BTreeMap::new();
+    for returned in &r.returned {
+        returns.entry(returned.run).or_default().push(returned.at);
+    }
+    returns
+}
+
+/// The stretches of the tools' time of a call of a tool, made at this place: from when it was made to when it was done,
+/// one under way to `now`, less each wait the engine made for the host. A call whose times the records do not tell has
+/// none.
+fn call_stretches(work: &Work, call: CallId, made: Seq, now: Time) -> Vec<Stretch> {
+    let r = &work.records;
+    let end_of = |at: Option<Seq>| match at {
+        Some(at) => work.time_of(at),
+        None => Some(now),
+    };
+    let done = r.done.iter().find(|done| done.call == call);
+    let (Some(from), Some(until)) = (work.time_of(made), end_of(done.map(|d| d.at))) else {
+        return Vec::new();
+    };
+    let until = until.max(from);
+    // The engine's wait for a call the host could not carry out for now is no time of the tools: nothing runs in
+    // it, so it is cut out of the call's stretch and read as a wait like any other ([`held_waits`]).
+    let mut cuts: Vec<(Time, Time)> = held_of(work, call, now)
+        .into_iter()
+        .map(|(from, until, _)| (from, until))
+        .collect();
+    let tools = |from, until| Stretch {
+        from,
+        until,
+        went: Went::Tools,
+    };
+    if cuts.is_empty() {
+        return vec![tools(from, until)];
+    }
+    cuts.sort();
+    let mut out = Vec::new();
+    let mut at = from;
+    for (cut_from, cut_until) in cuts {
+        if cut_from > at {
+            out.push(tools(at, cut_from.min(until)));
+        }
+        at = at.max(cut_until);
+    }
+    if at < until {
+        out.push(tools(at, until));
+    }
+    out
+}
+
+/// Each wait the engine made for a call of a tool the host could not carry out for now: from when its wait was made to
+/// when it had its result, one under way to `now`, with what kept the host from carrying the call out.
+fn held_of(work: &Work, call: CallId, now: Time) -> Vec<(Time, Time, Obstacle)> {
+    let r = &work.records;
+    let end_of = |at: Option<Seq>| match at {
+        Some(at) => work.time_of(at),
+        None => Some(now),
+    };
+    (r.held.iter())
+        .filter(|held| held.call == call)
+        .filter_map(|held| {
+            let wait = r.called.iter().find(|c| c.call == held.wait)?;
+            let ended = r.done.iter().find(|d| d.call == held.wait);
+            Some((work.time_of(wait.at)?, end_of(ended.map(|d| d.at))?, held.obstacle))
+        })
+        .collect()
+}
+
+/// Each time the engine held something back for the host, which nothing of the work ran in: from when it made its wait
+/// to when the wait had its result, for a call of a tool, and, for a round of an act that the host only kept from
+/// running for now, from when the round ended to when the run's next round began, one not yet begun counted to `now`.
+/// Each says what kept the host from carrying it out, as the wait's cause ([`went_of_obstacle`]), read from the records
+/// of the hold.
+pub fn held_waits(work: &Work, now: Time) -> Vec<(Time, Time, Went)> {
+    let r = &work.records;
+    let mut out: Vec<(Time, Time, Went)> = Vec::new();
+    let calls: BTreeSet<CallId> = r.held.iter().map(|held| held.call).collect();
+    for call in calls {
+        out.extend(
+            held_of(work, call, now)
+                .into_iter()
+                .map(|(from, until, obstacle)| (from, until, went_of_obstacle(obstacle))),
+        );
+    }
+    let returns = returns_of(r);
+    let mut begun: BTreeMap<RunId, Vec<Seq>> = BTreeMap::new();
+    for round in &r.rounds {
+        begun.entry(round.run).or_default().push(round.at);
+    }
+    for ((run, number), back) in &work.back {
+        let Back::Failed {
+            failure: Failure::Held,
+            hindrance: Some(hindrance),
+            ..
+        } = back
+        else {
             continue;
         };
-        let until = until.max(from);
-        // The engine's wait for a call the host could not carry out for now is no time of the tools: nothing runs in
-        // it, so it is cut out of the call's stretch and read as a wait like any other ([`Waits::at`]).
-        let mut cuts: Vec<(Time, Time)> = (r.held.iter())
-            .filter(|held| held.call == called.call)
-            .filter_map(|held| {
-                let wait = r.called.iter().find(|c| c.call == held.wait)?;
-                let ended = r.done.iter().find(|d| d.call == held.wait);
-                Some((work.time_of(wait.at)?, end_of(ended.map(|d| d.at))?))
-            })
-            .collect();
-        if cuts.is_empty() {
-            out.push(Stretch {
-                from,
-                until,
-                went: Went::Tools,
-            });
+        let ended = returns.get(run).and_then(|returned| returned.get(*number - 1));
+        let next = begun.get(run).and_then(|begun| begun.get(*number));
+        let (Some(from), until) = (
+            ended.and_then(|at| work.time_of(*at)),
+            next.map_or(Some(now), |at| work.time_of(*at)),
+        ) else {
+            continue;
+        };
+        if let Some(until) = until.filter(|until| *until > from) {
+            out.push((from, until, went_of_obstacle(hindrance.obstacle)));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What a wait on the host kept from running by this obstacle is.
+fn went_of_obstacle(obstacle: Obstacle) -> Went {
+    match obstacle {
+        Obstacle::Limit => Went::HostLimit,
+        Obstacle::Fault => Went::HostFault,
+        Obstacle::NoRunner => Went::NoRunner,
+        Obstacle::Network => Went::Offline,
+    }
+}
+
+/// What a wait on the outside is, by the kind of the failure that began it. A command line that could not run is the
+/// owner's to mend, as the one definition of what waits on the owner says ([`owner::waits`]).
+fn went_of_failure(failure: Failure) -> Went {
+    match failure {
+        Failure::UsageLimit => Went::UsageLimit,
+        Failure::CannotRun => Went::Owner,
+        Failure::Offline => Went::Offline,
+        Failure::Unavailable => Went::Unavailable,
+        _ => Went::Other,
+    }
+}
+
+/// The stretches of the work's time in which a call of a tool or a round of an engine's cell waited for a run of the
+/// project's CI: each call or round that a run of the CI was read for, by what asked for the run ([`work::Timed`]:
+/// `call/<call>`, `run/<run>/round/<round>`), as the tools' time of it is ([`ran`]), less the engine's wait for the host.
+/// Nothing names a tool or a cell: a run the CI was read for says what asked for it. Each stretch says whether the call
+/// or round it is of has ended; one under way is counted to `now`.
+pub fn ci_waits(work: &Work, now: Time) -> Vec<(Stretch, bool)> {
+    let askings: BTreeSet<&str> = work.timed.iter().map(|t| t.reading.asking.as_str()).collect();
+    if askings.is_empty() {
+        return Vec::new();
+    }
+    let r = &work.records;
+    let mut out = Vec::new();
+    for called in &r.called {
+        if askings.contains(format!("call/{}", called.call.0).as_str()) {
+            let done = r.done.iter().any(|done| done.call == called.call);
+            out.extend(
+                call_stretches(work, called.call, called.at, now)
+                    .into_iter()
+                    .map(|s| (s, done)),
+            );
+        }
+    }
+    let returns = returns_of(r);
+    let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
+    for round in &r.rounds {
+        let number = counted.entry(round.run).or_default();
+        *number += 1;
+        if !askings.contains(format!("run/{}/round/{number}", round.run.0).as_str()) {
             continue;
         }
-        cuts.sort();
-        let mut at = from;
-        for (cut_from, cut_until) in cuts {
-            if cut_from > at {
-                out.push(Stretch {
-                    from: at,
-                    until: cut_from.min(until),
-                    went: Went::Tools,
-                });
-            }
-            at = at.max(cut_until);
-        }
-        if at < until {
-            out.push(Stretch {
-                from: at,
-                until,
+        let ended = returns.get(&round.run).and_then(|returned| returned.get(*number - 1));
+        let until = match ended {
+            Some(at) => work.time_of(*at),
+            None => Some(now),
+        };
+        if let (Some(from), Some(until)) = (work.time_of(round.at), until) {
+            let stretch = Stretch {
+                from,
+                until: until.max(from),
                 went: Went::Tools,
-            });
+            };
+            out.push((stretch, ended.is_some()));
         }
     }
     out
@@ -103,13 +254,36 @@ pub fn stretches(
     kept: &Kept<'_>,
     spans: &[Span],
     stops: &[StopSpan],
-    cannot_run: &[CannotRun],
+    outside: &[OutsideSpan],
     turns: Vec<TurnSpan>,
     now: Time,
 ) -> Vec<Stretch> {
-    let mut waits = Waits::new(*kept, spans, stops, cannot_run, turns, now);
+    stretches_to(kept, spans, stops, outside, turns, now, None, &mut Decided::default())
+}
+
+/// What the work's time went to ([`stretches`]), its waits carried on after the last of what ran up to `to`, where one
+/// is given and is later: what a work that has not ended waits for now, which `stretches` leaves out because it reads
+/// only the time from the first round's begin to the last of what ran. What an earlier reading of the same work decided
+/// is in `decided`, and what this one decides is left in it ([`Decided`]).
+#[allow(clippy::too_many_arguments)]
+pub fn stretches_to(
+    kept: &Kept<'_>,
+    spans: &[Span],
+    stops: &[StopSpan],
+    outside: &[OutsideSpan],
+    turns: Vec<TurnSpan>,
+    now: Time,
+    to: Option<Time>,
+    decided: &mut Decided,
+) -> Vec<Stretch> {
+    let mut waits = Waits::new(*kept, spans, stops, outside, turns, now);
+    waits.recall(decided);
+    if let Some(to) = to {
+        waits.until = waits.until.map(|until| until.max(to));
+    }
     let mut out = waits.ran.clone();
     let (Some(from), Some(until)) = (waits.from, waits.until) else {
+        waits.remember(decided);
         return out;
     };
     // Where what holds the work may change: as something happened to it, and as what holds every work changed.
@@ -117,12 +291,13 @@ pub fn stretches(
     points.extend(kept.work.moments.iter().map(|m| m.at));
     points.extend(spans.iter().flat_map(|span| [Some(span.from), span.until]).flatten());
     points.extend(stops.iter().flat_map(|stop| [Some(stop.from), stop.until]).flatten());
-    points.extend(
-        cannot_run
-            .iter()
-            .flat_map(|wait| [Some(wait.from), wait.until])
-            .flatten(),
-    );
+    for span in outside {
+        points.extend([Some(span.from), span.until].into_iter().flatten());
+        points.extend(span.failures.iter().map(|(at, _, _)| *at));
+    }
+    for (a, b, _) in &waits.held {
+        points.extend([*a, *b]);
+    }
     points.extend(
         waits
             .turns
@@ -151,29 +326,37 @@ pub fn stretches(
         }
     }
     out.extend(stretches);
+    waits.remember(decided);
     out
 }
 
 /// What a work waited for at each time of its span that nothing of it ran, as the flow installed decides on its records
 /// as they stood then, with the pause of everything as `spans` say it held, the stop of the engine as `stops` say it
-/// stood, the agents' wait where their command line could not run, in each stretch of `cannot_run` with what it said,
-/// and the turn of the work's project as `turns` say another work of the project held it ([`waited`]). The times of
-/// one wait share the place of the first entry after them, who set the pause of everything then, whether a stop stood,
-/// whether the agents could run and whether another work held the turn, and each such wait is decided once: the bar of
+/// stood, the rounds of each service held by a cause every work shares, in each stretch of `outside` with what it said,
+/// what the engine held back for the host, as the records of the hold say ([`held_waits`]), and the turn of the work's
+/// project as `turns` say another work of the project held it ([`waited`]). The span runs from the first of what ran
+/// or the first time the work was let on, whichever was earlier, to the last of what ran. The times of one wait share the
+/// place of the first entry after them, who set the pause of everything then, whether a stop stood, which cause held the
+/// rounds of each service and whether another work held the turn, and each such wait is decided once: the bar of
 /// a work going on asks it at the middle of each of its cells, as many as it has, and what it kept as it ended at the
 /// start of each stretch, so that the two read alike.
 pub struct Waits<'a> {
     kept: Kept<'a>,
     spans: &'a [Span],
     stops: &'a [StopSpan],
-    cannot_run: &'a [CannotRun],
+    /// Each stretch a cause every work shares held the rounds of a service.
+    outside: &'a [OutsideSpan],
+    /// Each time the engine held a call or an act's round back for the host, which nothing of the work ran in.
+    pub held: Vec<(Time, Time, Went)>,
     /// Each stretch another work of the work's project held the turn to check and merge, as the work's own is none.
     turns: Vec<TurnSpan>,
     /// What ran ([`ran`]), as of the time given.
     pub ran: Vec<Stretch>,
-    /// What ran, as stretches that do not overlap, in order.
+    /// What ran, as stretches that do not overlap or touch, in order.
     busy: Vec<(Time, Time)>,
-    /// When the work's first round began.
+    /// Whether the times of the work's moments do not go back, so that the first moment after a time is found by halving.
+    ordered: bool,
+    /// When the work was first let on, or its first round began, whichever was first; none while no round has.
     pub from: Option<Time>,
     /// When the last of what ran ended.
     pub until: Option<Time>,
@@ -181,24 +364,62 @@ pub struct Waits<'a> {
 }
 
 /// What a wait is decided by: the place of the first entry after the time, who set the pause of everything then (whether
-/// the engine), whether a stop stood, whether the agents' command line could not run, and whether another work of the
-/// project held the turn.
+/// the engine), whether a stop stood, what held the rounds of the agents' service and of the acts' host, and whether
+/// another work of the project held the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Then {
     place: Option<Seq>,
     everything: Option<bool>,
     stopping: bool,
-    could_not_run: bool,
+    agents: Option<Went>,
+    host: Option<Went>,
     held: bool,
 }
 
+/// What held the rounds of each service at a time, where a cause every work shares did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Outside {
+    agents: Option<Went>,
+    host: Option<Went>,
+}
+
+/// What a work waited for at the places of its records, kept from one reading of its stretches to the next. A wait is
+/// decided by the flow installed, the records before the place it is decided at, and the rest of what [`Then`] says;
+/// records are only added, so what was decided at a place that records follow is what a later reading would decide there
+/// again, and is not decided again. What was decided after the latest record is not kept: the records that follow it
+/// will change what it was decided on. Kept for the version of the flow it was decided on, and dropped for another.
+#[derive(Clone, Debug, Default)]
+pub struct Decided {
+    version: Option<String>,
+    by: BTreeMap<Then, Went>,
+}
+
 impl<'a> Waits<'a> {
+    /// Takes what an earlier reading of the work decided on this version of the flow, leaving none in `decided`.
+    fn recall(&mut self, decided: &mut Decided) {
+        let version = self.kept.on.version();
+        if version.is_some() && decided.version.as_deref() == version {
+            self.decided = std::mem::take(&mut decided.by);
+        } else {
+            *decided = Decided::default();
+        }
+    }
+
+    /// Leaves in `decided` what was decided at a place that records follow, for the next reading.
+    fn remember(&mut self, decided: &mut Decided) {
+        decided.version = self.kept.on.version().map(str::to_string);
+        decided.by = std::mem::take(&mut self.decided)
+            .into_iter()
+            .filter(|(then, _)| then.place.is_some())
+            .collect();
+    }
+
     /// The waits of the work `kept` holds, as of `now`.
     pub fn new(
         kept: Kept<'a>,
         spans: &'a [Span],
         stops: &'a [StopSpan],
-        cannot_run: &'a [CannotRun],
+        outside: &'a [OutsideSpan],
         turns: Vec<TurnSpan>,
         now: Time,
     ) -> Waits<'a> {
@@ -217,16 +438,24 @@ impl<'a> Waits<'a> {
                 _ => merged.push((a, b)),
             }
         }
+        // The work's time begins where the owner first let it go on, which can be long before its first round: what it
+        // waited for in between is its time, and the time it stood paused before is not.
+        let let_on = (work.records.pauses.iter())
+            .find(|pause| !pause.paused)
+            .and_then(|pause| work.time_of(pause.at));
+        let first = ran.iter().map(|s| s.from).min();
         Waits {
             kept,
             spans,
             stops,
-            cannot_run,
+            outside,
+            held: held_waits(work, now),
             turns,
-            from: ran.iter().map(|s| s.from).min(),
+            from: first.map(|first| let_on.map_or(first, |let_on| let_on.min(first))),
             until: ran.iter().map(|s| s.until).max(),
             ran,
             busy: merged,
+            ordered: work.moments.is_sorted_by_key(|moment| moment.at),
             decided: BTreeMap::new(),
         }
     }
@@ -236,28 +465,51 @@ impl<'a> Waits<'a> {
         let (Some(from), Some(until)) = (self.from, self.until) else {
             return None;
         };
-        if at < from || at >= until || self.busy.iter().any(|(x, y)| *x <= at && at < *y) {
+        // The stretches of `busy` are in order and do not touch, so only the last that began by `at` can hold it.
+        let began = self.busy.partition_point(|(x, _)| *x <= at);
+        if at < from || at >= until || began.checked_sub(1).is_some_and(|last| at < self.busy[last].1) {
             return None;
         }
+        // What the engine held back for the host is what the work waited for, whatever else stood.
+        if let Some((_, _, went)) = self.held.iter().find(|(a, b, _)| *a <= at && at < *b) {
+            return Some(*went);
+        }
         let work = self.kept.work;
-        let place = (work.moments.iter()).find(|m| m.at > at).map(|m| m.from);
+        let place = if self.ordered {
+            let after = work.moments.partition_point(|m| m.at <= at);
+            work.moments.get(after).map(|m| m.from)
+        } else {
+            (work.moments.iter()).find(|m| m.at > at).map(|m| m.from)
+        };
         let everything = (self.spans.iter())
             .find(|span| span.from <= at && span.until.is_none_or(|until| at < until))
             .map(|span| span.by);
-        let could_not_run = (self.cannot_run.iter())
-            .find(|wait| wait.from <= at && wait.until.is_none_or(|until| at < until))
-            .map(|wait| wait.why.as_str());
+        let cause_of = |service: Service| {
+            (self.outside.iter())
+                .filter(|span| span.service == service)
+                .find_map(|span| span.cause_at(at))
+        };
+        let (agents, host) = (cause_of(Service::Agents), cause_of(Service::Host));
         let stopping = (self.stops.iter()).any(|stop| stop.from <= at && stop.until.is_none_or(|until| at < until));
         let held = (self.turns.iter()).any(|span| span.from <= at && span.until.is_none_or(|until| at < until));
+        let outside = Outside {
+            agents: agents.map(|(failure, _)| went_of_failure(failure)),
+            host: host.map(|(failure, _)| went_of_failure(failure)),
+        };
         let key = Then {
             place,
             everything: everything.map(|by| by == Pauser::Engine),
             stopping,
-            could_not_run: could_not_run.is_some(),
+            agents: outside.agents,
+            host: outside.host,
             held,
         };
         let kept = self.kept;
         Some(*self.decided.entry(key).or_insert_with(|| {
+            // What the command line said, where it could not run: the owner's to mend.
+            let could_not_run = agents
+                .filter(|(failure, _)| *failure == Failure::CannotRun)
+                .map(|(_, why)| why);
             let then = owner::Shared {
                 everything,
                 cannot_run: could_not_run,
@@ -268,8 +520,8 @@ impl<'a> Waits<'a> {
                 ..Room::FREE
             };
             match place {
-                Some(place) => waited(&kept, &work.records.before(place), then, stopping, room),
-                None => waited(&kept, &work.records, then, stopping, room),
+                Some(place) => waited(&kept, &work.records.before(place), then, stopping, outside, room),
+                None => waited(&kept, &work.records, then, stopping, outside, room),
             }
         }))
     }
@@ -278,9 +530,19 @@ impl<'a> Waits<'a> {
 /// What a work on these records waited for, with what held every work at once then: the owner, where the one
 /// definition of that says it waited on them ([`owner::waits`]); a pause, its own or the pause of everything; the stop
 /// of the engine, where `stopping`, which holds a work that would begin a round or waits for a slot or for the turn;
-/// the turn of its project, which another work holds; the items its item depends on; anything else, a stalled work
-/// among it; as the flow installed decides on them, in the room the engine left the work.
-fn waited(kept: &Kept<'_>, records: &Records, then: owner::Shared<'_>, stopping: bool, room: Room) -> Went {
+/// the turn of its project, which another work holds; what held the rounds of the service the round it would begin is
+/// of (`outside`), where it would begin one ([`owner::would_begin`]); the items its item depends on; the slots, where the
+/// walk would run a cell that takes one in a room with every slot free and nothing held back the rounds of its service,
+/// so that only the slots can have kept the round from beginning; anything else, a stalled work among it; as the flow
+/// installed decides on them, in the room the engine left the work.
+fn waited(
+    kept: &Kept<'_>,
+    records: &Records,
+    then: owner::Shared<'_>,
+    stopping: bool,
+    outside: Outside,
+    room: Room,
+) -> Went {
     let decision = decide::decide_in(&kept.flow.flow, records, room);
     let paused = decide::paused(records);
     let begins = matches!(&decision, Decision::Run { .. } | Decision::GoOn { .. })
@@ -290,6 +552,11 @@ fn waited(kept: &Kept<'_>, records: &Records, then: owner::Shared<'_>, stopping:
     if !owner::waits(kept, records, &decision, held, then).is_empty() {
         return Went::Owner;
     }
+    // What held the rounds of the service of the round the work would begin.
+    let outside_of = owner::would_begin(&decision, held).and_then(|cell| match is_agent(kept, cell) {
+        true => outside.agents,
+        false => outside.host,
+    });
     match decision {
         Decision::Paused { .. } => Went::Paused,
         Decision::Stalled { .. } | Decision::Run { .. } | Decision::GoOn { .. } if paused => Went::Paused,
@@ -298,9 +565,22 @@ fn waited(kept: &Kept<'_>, records: &Records, then: owner::Shared<'_>, stopping:
         Decision::Wait { on, .. } if stopping && (on == [Waited::Slot] || on == [Waited::Turn]) => Went::Stopping,
         Decision::Wait { on, .. } if on == [Waited::Turn] => Went::Turn,
         Decision::GoOn { cell, .. } if !room.turn && takes_turn(kept, &cell) => Went::Turn,
+        Decision::Run { .. } | Decision::GoOn { .. } if outside_of.is_some() => outside_of.unwrap_or(Went::Other),
         Decision::Wait { on, .. } if on.iter().any(on_items) => Went::Items,
+        Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if takes_slot(kept, &cell) => Went::Slot,
         _ => Went::Other,
     }
+}
+
+/// Whether the cell is one an agent carries out, as the flow that decides the work has it.
+fn is_agent(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
+    (kept.flow.cells.iter()).any(|spec| spec.id == *cell && spec.act.is_none())
+}
+
+/// Whether a round of the cell takes a slot, as the flow that decides the work has it.
+fn takes_slot(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
+    let flow = &kept.flow.flow;
+    flow.place(cell).is_some_and(|i| flow.cells()[i].slot)
 }
 
 /// Whether the cell takes the turn of its work's project, as the flow that decides the work has it.
@@ -402,13 +682,52 @@ mod tests {
 
     /// What a work on these records waited for, with what held every work at once then.
     fn waited_on(work: &Work, everything: Option<Pauser>) -> Went {
+        waited_in(&flow(), work, everything)
+    }
+
+    /// The same, as this flow decides the work.
+    fn waited_in(flow: &Compiled, work: &Work, everything: Option<Pauser>) -> Went {
         let then = owner::Shared {
             everything,
             cannot_run: None,
         };
-        with_kept(&flow(), work, |kept| {
-            waited(kept, &work.records, then, false, Room::FREE)
+        with_kept(flow, work, |kept| {
+            waited(kept, &work.records, then, false, Outside::default(), Room::FREE)
         })
+    }
+
+    /// A flow of the merge alone, which the owner's request runs: a cell of the engine's own act, which takes no slot.
+    fn act_flow() -> Compiled {
+        let text = r#"
+            name = "small"
+            order = ["merge"]
+            [limits]
+            runs = 3
+            returns = 2
+            calls = 3
+            [lines.main]
+            [blocks.request]
+            people = true
+            [blocks.merged]
+            shown = true
+        "#;
+        let merge =
+            "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"request\"]\noutputs = [\"merged\"]\n";
+        let source = Source {
+            flow: text.to_string(),
+            cells: [("merge".to_string(), merge.to_string())].into(),
+            files: [(
+                flow::waits_file(),
+                include_str!("../../../flow/agents/waits.toml").to_string(),
+            )]
+            .into(),
+            ..Source::default()
+        };
+        let has = Has {
+            acts: ["merge".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the definition compiles")
     }
 
     /// A work the owner's request runs the writer of, paused by this pauser where one is given.
@@ -443,6 +762,27 @@ mod tests {
         assert_eq!(waited_on(&Work::default(), None), Went::Other);
     }
 
+    // A work whose request the writer, a cell of an agent, runs, with nothing holding it, would begin its round: that no
+    // round began is the slots', where every slot is free for it in the room the walk is asked in. A cell of the engine's
+    // own act takes no slot, so a wait before one is nobody's. Fails where the wait for a slot is read as any other, or a
+    // cell that takes none is read as waiting for one.
+    #[test]
+    fn a_work_that_would_begin_a_round_of_an_agent_s_cell_that_did_not_begin_waited_for_a_slot() {
+        assert_eq!(waited_on(&requested(None), None), Went::Slot);
+        let flow = flow();
+        with_kept(&flow, &requested(None), |kept| {
+            assert!(takes_slot(kept, &decide::CellId::from("write")));
+            assert!(!takes_slot(kept, &decide::CellId::from("merge")));
+        });
+        // The same request run by a cell that takes no slot: the walk says it would begin that, and no slot kept it.
+        let act = act_flow();
+        with_kept(&act, &requested(None), |kept| {
+            let decision = decide::decide_in(&kept.flow.flow, &requested(None).records, Room::FREE);
+            assert!(matches!(decision, Decision::Run { .. }), "{decision:?}");
+        });
+        assert_eq!(waited_in(&act, &requested(None), None), Went::Other);
+    }
+
     #[test]
     fn the_pause_of_every_work_is_a_pause_whoever_set_it() {
         // A pause held the work, which is what it is, whether the owner set it over every work or the engine did as it
@@ -450,7 +790,7 @@ mod tests {
         for by in [Pauser::Engine, Pauser::Owner] {
             assert_eq!(waited_on(&requested(None), Some(by)), Went::Paused, "{by:?}");
         }
-        assert_eq!(waited_on(&requested(None), None), Went::Other);
+        assert_eq!(waited_on(&requested(None), None), Went::Slot);
     }
 
     // A round that fails pauses its work for the owner: from its end to the round that begins as the owner lets the
@@ -559,6 +899,113 @@ mod tests {
             ]
         );
     }
+    // What was decided at a place that records follow is kept for the next reading of the work's stretches and is not
+    // decided again, and what was decided after the latest record is not kept, as the records that follow it change what
+    // it waited for: a work paused after a reading waits for no one after it. Fails where nothing is kept (a decision put
+    // wrong in `decided` is not read back), and where what was decided after the latest record is kept (it then reads as
+    // the wrong decision put in, or as the owner's wait after the pause).
+    #[test]
+    fn what_was_decided_at_a_place_records_follow_is_kept_for_the_next_reading_and_the_rest_is_not() {
+        let flow = flow();
+        let mut work = Work::default();
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: Outsider::Person,
+            content: "Greet.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let run = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let failed = || Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: Spent::default(),
+        };
+        engine::handle(&flow, &mut work, Time(1000), failed()).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(3000), Event::Resumed).expect("the owner lets it on");
+        engine::handle(&flow, &mut work, Time(4000), failed()).expect("the round fails again");
+        let read = |work: &Work, decided: &mut Decided| {
+            with_kept(&flow, work, |kept| {
+                stretches_to(kept, &[], &[], &[], Vec::new(), Time(9000), Some(Time(9000)), decided)
+            })
+        };
+        let model = |from, until| stretch(from, until, Went::Model);
+        let mut decided = Decided::default();
+        assert_eq!(
+            read(&work, &mut decided),
+            [
+                model(0, 1000),
+                model(3000, 4000),
+                stretch(1000, 3000, Went::Owner),
+                stretch(4000, 9000, Went::Owner)
+            ]
+        );
+        // Whatever was decided at a place a record follows is read back, and nothing decided after the last record is: a
+        // decision put wrong everywhere in what was kept reads back before the last record only.
+        let mut put_wrong = decided.clone();
+        put_wrong.by.values_mut().for_each(|went| *went = Went::Items);
+        assert_eq!(
+            read(&work, &mut put_wrong),
+            [
+                model(0, 1000),
+                model(3000, 4000),
+                stretch(1000, 3000, Went::Items),
+                stretch(4000, 9000, Went::Owner)
+            ]
+        );
+        // The owner pauses the work after the reading: what the stretch from the pause on waited for is read anew, and what
+        // came before it is as it was.
+        let paused = Event::Paused {
+            by: Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+        };
+        engine::handle(&flow, &mut work, Time(5000), paused).expect("the owner pauses it");
+        let again = read(&work, &mut decided);
+        assert_eq!(again, read(&work, &mut Decided::default()));
+        assert_eq!(again.last(), Some(&stretch(5000, 9000, Went::Paused)));
+        // Another version of the flow decided nothing that is kept.
+        let mut of_another = decided.clone();
+        of_another.version = Some("another".to_string());
+        of_another.by.values_mut().for_each(|went| *went = Went::Items);
+        assert_eq!(read(&work, &mut of_another), again);
+    }
+
+    // What a work waited for at a time is the same where the moment after the time and the round it falls in are found
+    // by halving the moments and the stretches that ran, and where the moments are looked through one by one, as they must
+    // be where their times go back; and no time a round ran in is a wait. Fails where a time is put in the wrong moment,
+    // or in a stretch of what ran that it is outside of.
+    #[test]
+    fn a_wait_is_the_same_found_by_halving_the_moments_and_found_one_by_one() {
+        let flow = flow();
+        let work = held_back(&flow);
+        with_kept(&flow, &work, |kept| {
+            let mut halved = Waits::new(*kept, &[], &[], &[], Vec::new(), Time(9000));
+            let mut by_one = Waits::new(*kept, &[], &[], &[], Vec::new(), Time(9000));
+            assert!(halved.ordered, "the times of these moments do not go back");
+            by_one.ordered = false;
+            let mut waited = 0;
+            for at in (0u64..9500).step_by(25).map(Time) {
+                let ran_in = halved.ran.iter().any(|s| s.from <= at && at < s.until);
+                let found = halved.at(at);
+                assert_eq!(found, by_one.at(at), "{at:?}");
+                assert_eq!(found.is_none(), ran_in || at >= halved.until.unwrap(), "{at:?}");
+                waited += usize::from(found.is_some());
+            }
+            assert!(waited > 0, "the work waited at some time that was looked at");
+        });
+    }
+
     // The pause of everything holds a work that would begin a round from the time it was set, and no longer from the
     // time it was lifted, a pause not lifted holding it to the end, whoever set it: between, the work waited for nothing
     // that holds it. The work here, let on as the agents' wait held its round back, would begin the round all along.
@@ -583,9 +1030,9 @@ mod tests {
                 stretch(0, 1000, Went::Model),
                 stretch(6000, 7000, Went::Model),
                 stretch(1000, 3000, Went::Owner),
-                stretch(3000, 4000, Went::Other),
+                stretch(3000, 4000, Went::Slot),
                 stretch(4000, 5000, Went::Paused),
-                stretch(5000, 5500, Went::Other),
+                stretch(5000, 5500, Went::Slot),
                 stretch(5500, 6000, Went::Paused),
             ]
         );
@@ -612,9 +1059,9 @@ mod tests {
                 stretch(0, 1000, Went::Model),
                 stretch(6000, 7000, Went::Model),
                 stretch(1000, 3000, Went::Owner),
-                stretch(3000, 3500, Went::Other),
+                stretch(3000, 3500, Went::Slot),
                 stretch(3500, 4500, Went::Stopping),
-                stretch(4500, 6000, Went::Other),
+                stretch(4500, 6000, Went::Slot),
             ]
         );
     }
@@ -643,17 +1090,17 @@ mod tests {
             at(vec![held(2000, Some(6000))]),
             with(&[stretch(3000, 6000, Went::Turn)])
         );
-        // Nothing holds it: nothing says what the work waited for.
-        assert_eq!(at(Vec::new()), with(&[stretch(3000, 6000, Went::Other)]));
+        // Nothing holds it: the turn is free, and no round began, which is the slots'.
+        assert_eq!(at(Vec::new()), with(&[stretch(3000, 6000, Went::Slot)]));
         // Held until the holder let go before the work began, and so for no longer.
         assert_eq!(
             at(vec![held(2000, Some(4000))]),
-            with(&[stretch(3000, 4000, Went::Turn), stretch(4000, 6000, Went::Other)])
+            with(&[stretch(3000, 4000, Went::Turn), stretch(4000, 6000, Went::Slot)])
         );
         // Held from after the work was let on.
         assert_eq!(
             at(vec![held(4000, None)]),
-            with(&[stretch(3000, 4000, Went::Other), stretch(4000, 6000, Went::Turn)])
+            with(&[stretch(3000, 4000, Went::Slot), stretch(4000, 6000, Went::Turn)])
         );
     }
 
@@ -697,6 +1144,27 @@ mod tests {
         );
     }
 
+    /// A stretch in which a cause every work shares held the rounds of a service, each failure given with when its round
+    /// ended.
+    fn outside(service: Service, from: u64, until: Option<u64>, failures: &[(u64, Failure)]) -> OutsideSpan {
+        OutsideSpan {
+            service,
+            from: Time(from),
+            until: until.map(Time),
+            failures: (failures.iter())
+                .map(|(at, failure)| (Time(*at), *failure, "why it said".to_string()))
+                .collect(),
+        }
+    }
+
+    /// The stretches of the work `held_back` makes, with these stretches of waits on the outside, as the flow decides.
+    fn held_back_with(flow: &Compiled, outside: &[OutsideSpan]) -> Vec<Stretch> {
+        let work = held_back(flow);
+        with_kept(flow, &work, |kept| {
+            stretches(kept, &[], &[], outside, Vec::new(), Time(9000))
+        })
+    }
+
     // A wait in which the agents' command line could not run is a wait on the owner from the time its first round failed
     // so up to the time the next round of an agent began, whether it stands or is over: the work here would begin its
     // round from 3000 to 6000, and the wait is said to have held from 2000 to 4500, after which nothing says what the
@@ -704,37 +1172,574 @@ mod tests {
     #[test]
     fn a_wait_in_which_the_command_line_could_not_run_is_a_wait_on_the_owner_while_it_lasted_and_nothing_after() {
         let flow = flow();
-        let work = held_back(&flow);
-        let at = |waits: &[CannotRun]| {
-            with_kept(&flow, &work, |kept| {
-                stretches(kept, &[], &[], waits, Vec::new(), Time(9000))
-            })
-        };
-        let wait = |from: u64, until: Option<u64>| CannotRun {
-            from: Time(from),
-            until: until.map(Time),
-            why: "the agents' program could not run".to_string(),
-        };
+        let wait = |from: u64, until: Option<u64>| outside(Service::Agents, from, until, &[(from, Failure::CannotRun)]);
         let ran = [stretch(0, 1000, Went::Model), stretch(6000, 7000, Went::Model)];
         let with = |waited: &[Stretch]| [&ran[..], waited].concat();
         assert_eq!(
-            at(&[wait(2000, Some(4500))]),
-            with(&[stretch(1000, 4500, Went::Owner), stretch(4500, 6000, Went::Other)])
+            held_back_with(&flow, &[wait(2000, Some(4500))]),
+            with(&[stretch(1000, 4500, Went::Owner), stretch(4500, 6000, Went::Slot)])
         );
-        // Nothing says it held: the pause the engine made, then nothing.
+        // Nothing says it held: the pause the engine made, then the slots'.
         assert_eq!(
-            at(&[]),
-            with(&[stretch(1000, 3000, Went::Owner), stretch(3000, 6000, Went::Other)])
+            held_back_with(&flow, &[]),
+            with(&[stretch(1000, 3000, Went::Owner), stretch(3000, 6000, Went::Slot)])
         );
         // The wait that stands has no end.
         assert_eq!(
-            at(&[wait(4000, None)]),
+            held_back_with(&flow, &[wait(4000, None)]),
             with(&[
                 stretch(1000, 3000, Went::Owner),
-                stretch(3000, 4000, Went::Other),
+                stretch(3000, 4000, Went::Slot),
                 stretch(4000, 6000, Went::Owner)
             ])
         );
+    }
+
+    // While a cause every work shares held the rounds of agents, each cause is what the work waited for, and no wait for a
+    // slot whatever the slots were: the work here would begin its round from 3000 to 6000, and the stretch said to have
+    // held is from 2000 to 4500, or from 4000 with no end. Fails where such a wait is read as a wait for a slot or as
+    // nobody's, or one cause as another, or one still standing as over.
+    #[test]
+    fn a_wait_in_which_a_shared_cause_held_every_round_is_that_cause_while_it_lasted_and_no_wait_for_a_slot() {
+        let flow = flow();
+        let ran = [stretch(0, 1000, Went::Model), stretch(6000, 7000, Went::Model)];
+        let with = |waited: &[Stretch]| [&ran[..], waited].concat();
+        for (failure, went) in [
+            (Failure::UsageLimit, Went::UsageLimit),
+            (Failure::Offline, Went::Offline),
+            (Failure::Unavailable, Went::Unavailable),
+        ] {
+            let wait = |from: u64, until: Option<u64>| outside(Service::Agents, from, until, &[(from, failure)]);
+            assert_eq!(
+                held_back_with(&flow, &[wait(2000, Some(4500))]),
+                with(&[
+                    stretch(1000, 3000, Went::Owner),
+                    stretch(3000, 4500, went),
+                    stretch(4500, 6000, Went::Slot)
+                ]),
+                "{failure:?}"
+            );
+            // The wait that stands has no end.
+            assert_eq!(
+                held_back_with(&flow, &[wait(4000, None)]),
+                with(&[
+                    stretch(1000, 3000, Went::Owner),
+                    stretch(3000, 4000, Went::Slot),
+                    stretch(4000, 6000, went)
+                ]),
+                "{failure:?}"
+            );
+        }
+        // Nothing held every round: the whole of it is the slots'.
+        assert_eq!(
+            held_back_with(&flow, &[]),
+            with(&[stretch(1000, 3000, Went::Owner), stretch(3000, 6000, Went::Slot)])
+        );
+    }
+
+    // One stretch holds the rounds for the cause of its latest failure by the time asked: here a wait for want of the
+    // network, which a command line that could not run followed at 3500 and so held until 4500.
+    #[test]
+    fn a_stretch_of_several_failures_is_the_cause_of_the_latest_one_that_ended_by_the_time() {
+        let flow = flow();
+        let span = outside(
+            Service::Agents,
+            2000,
+            Some(4500),
+            &[(2000, Failure::Offline), (3500, Failure::CannotRun)],
+        );
+        assert_eq!(
+            held_back_with(&flow, &[span]),
+            [
+                stretch(0, 1000, Went::Model),
+                stretch(6000, 7000, Went::Model),
+                stretch(1000, 3000, Went::Owner),
+                stretch(3000, 3500, Went::Offline),
+                stretch(3500, 4500, Went::Owner),
+                stretch(4500, 6000, Went::Slot),
+            ]
+        );
+    }
+
+    // A pause, a stop of the engine and the turn of the project are what a work waited for first where a cause every work
+    // shares held its rounds too: the pause of everything from 4000 to 5000 and a stop from 3500 to 4500 inside a wait
+    // for the usage limit from 2000 to 6000, and the turn held by another work from 2000 to 6000 in the same wait.
+    // Fails where the outside is read before one of them.
+    #[test]
+    fn what_holds_a_work_first_is_said_before_a_wait_on_the_outside() {
+        let flow = flow();
+        let work = held_back(&flow);
+        let limit = [outside(
+            Service::Agents,
+            2000,
+            Some(6000),
+            &[(2000, Failure::UsageLimit)],
+        )];
+        let ran = [stretch(0, 1000, Went::Model), stretch(6000, 7000, Went::Model)];
+        let with = |waited: &[Stretch]| [&ran[..], waited].concat();
+        let spans = [Span {
+            from: Time(4000),
+            until: Some(Time(5000)),
+            by: Pauser::Owner,
+        }];
+        let paused = with_kept(&flow, &work, |kept| {
+            stretches(kept, &spans, &[], &limit, Vec::new(), Time(9000))
+        });
+        assert_eq!(
+            paused,
+            with(&[
+                stretch(1000, 3000, Went::Owner),
+                stretch(3000, 4000, Went::UsageLimit),
+                stretch(4000, 5000, Went::Paused),
+                stretch(5000, 6000, Went::UsageLimit),
+            ])
+        );
+        let stops = [StopSpan {
+            from: Time(3500),
+            until: Some(Time(4500)),
+        }];
+        let stopped = with_kept(&flow, &work, |kept| {
+            stretches(kept, &[], &stops, &limit, Vec::new(), Time(9000))
+        });
+        assert_eq!(
+            stopped,
+            with(&[
+                stretch(1000, 3000, Went::Owner),
+                stretch(3000, 3500, Went::UsageLimit),
+                stretch(3500, 4500, Went::Stopping),
+                stretch(4500, 6000, Went::UsageLimit),
+            ])
+        );
+        let takes_turn = flow_with("takes_turn = true\n");
+        let work = held_back(&takes_turn);
+        let turns = vec![TurnSpan {
+            from: Time(2000),
+            until: Some(Time(6000)),
+        }];
+        let turned = with_kept(&takes_turn, &work, |kept| {
+            stretches(kept, &[], &[], &limit, turns, Time(9000))
+        });
+        assert_eq!(
+            turned,
+            with(&[stretch(1000, 3000, Went::Owner), stretch(3000, 6000, Went::Turn)])
+        );
+    }
+
+    // The rounds of the agents' service and of the acts' host are held by each their own stretches: a work that would
+    // begin a round of an agent is held by the agents' cause alone, one that would begin an act by the host's alone, and
+    // where both stood at once each reads its own. Fails where one service's stretch holds a round of the other.
+    #[test]
+    fn a_cell_waits_on_the_outside_of_its_own_service_alone() {
+        let flow = flow();
+        let agents = [outside(
+            Service::Agents,
+            3500,
+            Some(4500),
+            &[(3500, Failure::UsageLimit)],
+        )];
+        let host = outside(Service::Host, 2000, Some(6000), &[(2000, Failure::Offline)]);
+        let both = [agents[0].clone(), host];
+        assert_eq!(
+            held_back_with(&flow, &both),
+            [
+                stretch(0, 1000, Went::Model),
+                stretch(6000, 7000, Went::Model),
+                stretch(1000, 3000, Went::Owner),
+                stretch(3000, 3500, Went::Slot),
+                stretch(3500, 4500, Went::UsageLimit),
+                stretch(4500, 6000, Went::Slot),
+            ]
+        );
+        // An act is held by the host's alone, and an agent's round by the agents'.
+        let held_by = |flow: &Compiled, outside: Outside| {
+            let work = requested(None);
+            with_kept(flow, &work, |kept| {
+                waited(
+                    kept,
+                    &work.records,
+                    owner::Shared::default(),
+                    false,
+                    outside,
+                    Room::FREE,
+                )
+            })
+        };
+        let act = act_flow();
+        let (agents, host) = (Some(Went::UsageLimit), Some(Went::Offline));
+        assert_eq!(held_by(&act, Outside { agents, host }), Went::Offline);
+        assert_eq!(held_by(&act, Outside { agents, host: None }), Went::Other);
+        assert_eq!(held_by(&flow, Outside { agents, host }), Went::UsageLimit);
+        assert_eq!(held_by(&flow, Outside { agents: None, host }), Went::Slot);
+    }
+
+    // Where the owner lets a work on before its first round begins, its time begins there, and what it waited for in
+    // between is drawn as the rest is; the time it stood paused before is no part of it, and a work let on that began no
+    // round has no time at all. Here the owner paused the work at 500, a request was written at 1000, and the owner let
+    // it on at 3000, as the agents' wait held its round back until 6000. Fails where the work's time begins at its first
+    // round, or at the time it was paused, or where a work with no round has stretches.
+    #[test]
+    fn a_works_time_begins_where_it_was_first_let_on_and_a_work_that_began_no_round_has_none() {
+        let flow = flow();
+        let mut work = Work::default();
+        let held = |work: &mut Work, at: u64, event: Event, gate: engine::Gate| {
+            engine::handle_held(&flow, work, Time(at), event, decide::Room::FREE, gate).expect("it is taken")
+        };
+        let paused = Event::Paused {
+            by: Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+        };
+        held(&mut work, 500, paused, engine::Gate::Open);
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: Outsider::Person,
+            content: "Greet.".to_string(),
+            matters: true,
+            value: None,
+        };
+        held(&mut work, 1000, wrote, engine::Gate::Open);
+        held(&mut work, 3000, Event::Resumed, engine::Gate::Agents);
+        let none = with_kept(&flow, &work, |kept| {
+            stretches(kept, &[], &[], &[], Vec::new(), Time(9000))
+        });
+        assert!(none.is_empty(), "no round began: {none:?}");
+        let effects = held(&mut work, 6000, Event::Look, engine::Gate::Open);
+        let run = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let failed = Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: Spent::default(),
+        };
+        engine::handle(&flow, &mut work, Time(7000), failed).expect("the round fails");
+        let got = with_kept(&flow, &work, |kept| {
+            stretches(kept, &[], &[], &[], Vec::new(), Time(9000))
+        });
+        assert_eq!(got, [stretch(6000, 7000, Went::Model), stretch(3000, 6000, Went::Slot)]);
+    }
+
+    // What the engine held back for the host is read from the records of the hold: a call of a tool from the wait the
+    // engine made to its result, by what kept the host from carrying it out, and a round of an act that the host only
+    // kept from running for now from the end of that round to the beginning of the run's next, or to now where none
+    // began. Fails where a call or a round held is left out, or its cause is another, or its end is not the next round's.
+    #[test]
+    fn the_waits_the_engine_made_for_the_host_are_read_from_the_records_of_the_hold_by_what_kept_it() {
+        use decide::{Called, Done, Held, Hindrance, Returned, Round};
+        let mut work = Work::default();
+        let called = |call, at| Called {
+            call: CallId(call),
+            run: RunId(1),
+            on: None,
+            at: Seq(at),
+        };
+        work.records.called = vec![called(2, 1), called(3, 3)];
+        work.records.held = vec![Held {
+            call: CallId(2),
+            wait: CallId(3),
+            at: Seq(2),
+            obstacle: Obstacle::Fault,
+        }];
+        work.records.done = vec![Done {
+            call: CallId(3),
+            at: Seq(4),
+        }];
+        // A round of an act that the host kept from running for now, whose run's next round began later, and one that no
+        // round of its run follows.
+        work.records.rounds = vec![
+            Round {
+                run: RunId(2),
+                at: Seq(5),
+            },
+            Round {
+                run: RunId(2),
+                at: Seq(8),
+            },
+            Round {
+                run: RunId(3),
+                at: Seq(9),
+            },
+        ];
+        work.records.returned = vec![
+            Returned {
+                run: RunId(2),
+                at: Seq(6),
+            },
+            Returned {
+                run: RunId(3),
+                at: Seq(10),
+            },
+        ];
+        let held_back = |obstacle| Back::Failed {
+            why: "held".to_string(),
+            failure: Failure::Held,
+            resets: None,
+            hindrance: Some(Hindrance { obstacle, retry: None }),
+        };
+        work.back = BTreeMap::from([
+            ((RunId(2), 1), held_back(Obstacle::NoRunner)),
+            ((RunId(3), 1), held_back(Obstacle::Network)),
+        ]);
+        work.moments = [
+            (1, 1000),
+            (3, 5000),
+            (4, 65_000),
+            (5, 70_000),
+            (6, 71_000),
+            (8, 90_000),
+            (9, 91_000),
+            (10, 92_000),
+        ]
+        .iter()
+        .map(|(from, at)| work::Moment {
+            from: Seq(*from),
+            at: Time(*at),
+        })
+        .collect();
+        assert_eq!(
+            held_waits(&work, Time(100_000)),
+            [
+                (Time(5000), Time(65_000), Went::HostFault),
+                (Time(71_000), Time(90_000), Went::NoRunner),
+                (Time(92_000), Time(100_000), Went::Offline),
+            ]
+        );
+        // The engine's wait for a call under way is counted to now.
+        work.records.done.clear();
+        assert_eq!(
+            held_waits(&work, Time(20_000)).first(),
+            Some(&(Time(5000), Time(20_000), Went::HostFault))
+        );
+    }
+
+    // What the engine held back for the host is what the work waited for in it: here a call of a tool held from 5000 to
+    // 65_000, and the tools' time on either side of it. Fails where the held time is the tools', or another wait.
+    #[test]
+    fn a_call_the_engine_held_for_the_host_is_a_wait_on_the_host_between_the_tools_time() {
+        use decide::{Called, Done, Held};
+        let mut work = Work::default();
+        let called = |call, at| Called {
+            call: CallId(call),
+            run: RunId(1),
+            on: None,
+            at: Seq(at),
+        };
+        work.records.called = vec![called(2, 1), called(3, 3)];
+        work.records.held = vec![Held {
+            call: CallId(2),
+            wait: CallId(3),
+            at: Seq(2),
+            obstacle: Obstacle::Limit,
+        }];
+        work.records.done = vec![
+            Done {
+                call: CallId(3),
+                at: Seq(4),
+            },
+            Done {
+                call: CallId(2),
+                at: Seq(5),
+            },
+        ];
+        work.calls.insert(
+            CallId(2),
+            Call::Asked(Ask::Tool {
+                name: "run_tests".to_string(),
+                input: String::new(),
+            }),
+        );
+        work.moments = [(1, 1000), (3, 5000), (4, 65_000), (5, 70_000)]
+            .iter()
+            .map(|(from, at)| work::Moment {
+                from: Seq(*from),
+                at: Time(*at),
+            })
+            .collect();
+        let got = with_kept(&flow(), &work, |kept| {
+            stretches(kept, &[], &[], &[], Vec::new(), Time(80_000))
+        });
+        assert_eq!(
+            got,
+            [
+                stretch(1000, 5000, Went::Tools),
+                stretch(65_000, 70_000, Went::Tools),
+                stretch(5000, 65_000, Went::HostLimit),
+            ]
+        );
+    }
+
+    // What the engine held back for the host is what the work waited for in it before anything else that stood then. The
+    // work of `held_back` would begin its round from 3000 to 6000 and waits there for a slot; a call the engine held from
+    // 3500 to 5500 is a wait on the host in all of that time, though the owner paused everything from 4000 to 5000, the
+    // engine was stopped from 4500 to 5200 and a usage limit held the agents' rounds from 3600 to 4000. The call's records
+    // follow the work's own, with moments of their own, so that the walk decides the work as `held_back` has it. Fails
+    // where the hold is read after the pause of everything, a stop of the engine or a wait on the outside.
+    #[test]
+    fn a_call_the_engine_held_is_a_wait_on_the_host_whatever_else_stood_in_it() {
+        use decide::{Called, Done, Held};
+        let flow = flow();
+        let mut work = held_back(&flow);
+        let base = work.tick().0;
+        work.records.called.push(Called {
+            call: CallId(900),
+            run: RunId(1),
+            on: None,
+            at: Seq(base),
+        });
+        work.records.held.push(Held {
+            call: CallId(899),
+            wait: CallId(900),
+            at: Seq(base + 1),
+            obstacle: Obstacle::Limit,
+        });
+        work.records.done.push(Done {
+            call: CallId(900),
+            at: Seq(base + 2),
+        });
+        work.moments.push(work::Moment {
+            from: Seq(base),
+            at: Time(3500),
+        });
+        work.moments.push(work::Moment {
+            from: Seq(base + 2),
+            at: Time(5500),
+        });
+        let everything = [Span {
+            from: Time(4000),
+            until: Some(Time(5000)),
+            by: Pauser::Owner,
+        }];
+        let stops = [StopSpan {
+            from: Time(4500),
+            until: Some(Time(5200)),
+        }];
+        let limit = [outside(
+            Service::Agents,
+            3600,
+            Some(4000),
+            &[(3600, Failure::UsageLimit)],
+        )];
+        let got = with_kept(&flow, &work, |kept| {
+            stretches(kept, &everything, &stops, &limit, Vec::new(), Time(9000))
+        });
+        let mut waits: Vec<Stretch> = got.into_iter().filter(|s| s.went != Went::Model).collect();
+        waits.sort_by_key(|s| s.from);
+        let mut joined: Vec<Stretch> = Vec::new();
+        for s in waits {
+            match joined.last_mut() {
+                Some(last) if last.until == s.from && last.went == s.went => last.until = s.until,
+                _ => joined.push(s),
+            }
+        }
+        assert_eq!(
+            joined,
+            [
+                stretch(1000, 3000, Went::Owner),
+                stretch(3000, 3500, Went::Slot),
+                stretch(3500, 5500, Went::HostLimit),
+                stretch(5500, 6000, Went::Slot),
+            ]
+        );
+    }
+
+    // What waited for a run of the project's CI: a call of a tool, and a round, that a run was read for, by what asked for
+    // it, as the tools' time of each less the engine's wait for the host, and nothing named: a call no run was read for is
+    // not one, and a call or round under way is told so. Fails where a call is counted that no run was read for, or the
+    // wait the engine made for the host is counted, or the round of an engine's cell is left out.
+    #[test]
+    fn what_a_call_or_a_round_waited_for_a_run_of_the_ci_is_told_by_what_asked_for_the_run() {
+        use decide::{Called, Done, Held, Obstacle, Returned, Round};
+        use work::{Reading, Timed};
+        let mut work = Work::default();
+        let called = |call, at| Called {
+            call: CallId(call),
+            run: RunId(1),
+            on: None,
+            at: Seq(at),
+        };
+        work.records.called = vec![called(2, 1), called(3, 3), called(4, 6)];
+        work.records.held = vec![Held {
+            call: CallId(2),
+            wait: CallId(3),
+            at: Seq(2),
+            obstacle: Obstacle::Limit,
+        }];
+        let done = |call, at| Done {
+            call: CallId(call),
+            at: Seq(at),
+        };
+        work.records.done = vec![done(3, 4), done(2, 5), done(4, 7)];
+        for call in [2, 4] {
+            work.calls.insert(
+                CallId(call),
+                Call::Asked(Ask::Tool {
+                    name: "a_tool".to_string(),
+                    input: String::new(),
+                }),
+            );
+        }
+        work.records.rounds = vec![Round {
+            run: RunId(2),
+            at: Seq(8),
+        }];
+        work.records.returned = vec![Returned {
+            run: RunId(2),
+            at: Seq(9),
+        }];
+        work.moments = [
+            (1, 1000),
+            (3, 5000),
+            (4, 65_000),
+            (5, 70_000),
+            (6, 71_000),
+            (7, 72_000),
+            (8, 73_000),
+            (9, 80_000),
+        ]
+        .iter()
+        .map(|(from, at)| work::Moment {
+            from: Seq(*from),
+            at: Time(*at),
+        })
+        .collect();
+        let reading = |asking: &str| Timed {
+            at: Seq(10),
+            reading: Reading {
+                asking: asking.to_string(),
+                source: work::Source::Fast,
+                commit: "c".to_string(),
+                workflow: "w.yml".to_string(),
+                jobs: Vec::new(),
+                tests: Vec::new(),
+            },
+        };
+        // A run was read for call 2 and for the first round of run 2; none for call 4.
+        work.timed = vec![reading("call/2"), reading("run/2/round/1")];
+        let tools = |from: u64, until: u64| Stretch {
+            from: Time(from),
+            until: Time(until),
+            went: Went::Tools,
+        };
+        let waits: Vec<(Stretch, bool)> = ci_waits(&work, Time(90_000));
+        assert_eq!(
+            waits,
+            [
+                // Call 2: the engine's wait for the host, from 5000 to 65_000, is no time of the tools.
+                (tools(1000, 5000), true),
+                (tools(65_000, 70_000), true),
+                (tools(73_000, 80_000), true),
+            ]
+        );
+        // No run was read for any: nothing waited for CI.
+        work.timed.clear();
+        assert!(ci_waits(&work, Time(90_000)).is_empty());
     }
 
     /// A stretch of the work's time, in milliseconds.

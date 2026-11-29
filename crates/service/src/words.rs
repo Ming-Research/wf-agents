@@ -78,6 +78,10 @@ impl fmt::Display for Refusal {
             }
             Refusal::NotKept(why) => f.write_str(&sentence(&format!("no account was added: {why}"))),
             Refusal::Closed(why) => f.write_str(&sentence(&format!("no account can be added or taken: {why}"))),
+            Refusal::AtFault(work) => write!(
+                f,
+                "{work} is held at fault: nothing more is decided of it, and what was asked was not kept."
+            ),
             Refusal::Gone => f.write_str("The engine is not running."),
         }
     }
@@ -203,6 +207,7 @@ fn why_not_made(refused: &NotMade) -> String {
              continues: leave it out",
             item = refused.item
         ),
+        driver::changes::Refused::BadPull => "a pull request that ended an item has a number above 0".to_string(),
         driver::changes::Refused::Unchangeable(why) => unchangeable_words(refused.item, why),
     }
 }
@@ -215,6 +220,13 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
         }
         Unchangeable::Ended(End::Cancelled) => format!(
             "{item} is cancelled: an item that has ended takes no change, and is what it ended as; reopen it first"
+        ),
+        Unchangeable::Ended(End::MergedOutside) => format!(
+            "{item} was ended as merged outside the engine: an item that has ended takes no change, and is what it \
+             ended as"
+        ),
+        Unchangeable::MergingItself => format!(
+            "the work of {item} is merging, and a merge outside the engine would end it twice: wait until it has merged"
         ),
         Unchangeable::Merging(on) => format!(
             "the work of {item} is merging, and a merged item depends on nothing that has not ended: {item} cannot \
@@ -295,10 +307,17 @@ pub fn refused_words(refused: &Refused) -> String {
         Refused::WithoutEnd(decision) => {
             format!("what is decided on the work's records leads to deciding again without end, last {decision:?}")
         }
-        Refused::NoSuchBlockVersion { block, version } => {
-            format!("the work has no version {version} of the block {block}")
+        Refused::NoSuchPlace { upto } => {
+            format!("the work has not reached place {upto}, so nothing can be cleared up to it")
+        }
+        Refused::SaysNothing => "a message of the talk says something: give it words".to_string(),
+        Refused::ReadTooFar { after, latest } => {
+            format!("the message says it read the talk up to message {after}, and the talk holds {latest}")
         }
         Refused::NotCancelled => "the work's item is not cancelled: there is no cancel to reopen".to_string(),
+        Refused::AlreadyStopped => {
+            "the work is stopped already, by a cancel or by a merge outside the engine, or has ended".to_string()
+        }
         Refused::NoOneSpokenTo(why) => no_one_words(why),
         Refused::NotInstalled => {
             "the work ended on a version of its flow that is not installed, which decides nothing more of it"
@@ -473,7 +492,7 @@ mod tests {
 
     use std::collections::BTreeSet;
 
-    use decide::{BlockId, CellId};
+    use decide::CellId;
     use store::WorkNumber;
 
     use super::*;
@@ -512,7 +531,7 @@ mod tests {
     fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
      {
         let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 10] = [
+        let cases: [(Refused, &[&str]); 13] = [
             (Refused::NoSuchQuestion(question()), &["no question check"]),
             (
                 Refused::NoSuchVersion {
@@ -535,14 +554,17 @@ mod tests {
                 &["cell R9 is not at its limit", "waits at it for the owner"],
             ),
             (Refused::NotCancelled, &["not cancelled", "no cancel to reopen"]),
+            (
+                Refused::AlreadyStopped,
+                &["stopped already", "merge outside the engine"],
+            ),
             (Refused::NotInstalled, &["not installed"]),
             (Refused::NotToRelease, &["has not ended"]),
+            (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared up to it"]),
+            (Refused::SaysNothing, &["says something", "give it words"]),
             (
-                Refused::NoSuchBlockVersion {
-                    block: BlockId::from("t2_words"),
-                    version: 5,
-                },
-                &["no version 5", "block t2_words"],
+                Refused::ReadTooFar { after: 4, latest: 2 },
+                &["up to message 4", "holds 2"],
             ),
         ];
         let mut all = BTreeSet::new();
@@ -551,7 +573,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 10, "two refusals are said alike: {all:?}");
+        assert_eq!(all.len(), 13, "two refusals are said alike: {all:?}");
     }
 
     #[test]
@@ -559,8 +581,16 @@ mod tests {
         let item = ItemNumber(7);
         let on = ItemNumber(3);
         let n = |numbers: &[u64]| numbers.iter().map(|n| ItemNumber(*n)).collect::<Vec<_>>();
-        let cases: [(Unchangeable, &[&str]); 13] = [
+        let cases: [(Unchangeable, &[&str]); 15] = [
             (Unchangeable::Ended(End::Merged), &["#7 has merged", "takes no change"]),
+            (
+                Unchangeable::Ended(End::MergedOutside),
+                &["#7 was ended as merged outside the engine", "takes no change"],
+            ),
+            (
+                Unchangeable::MergingItself,
+                &["work of #7 is merging", "merge outside the engine would end it twice"],
+            ),
             (
                 Unchangeable::Ended(End::Cancelled),
                 &["#7 is cancelled", "reopen it first"],
@@ -610,7 +640,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 13, "two reasons are said alike: {all:?}");
+        assert_eq!(all.len(), 15, "two reasons are said alike: {all:?}");
     }
 
     #[test]

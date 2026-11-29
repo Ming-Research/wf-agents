@@ -28,7 +28,13 @@ impl Hub {
     async fn agents_named(&self, named: &Named) -> Result<Option<String>, String> {
         let place = self.place();
         (self.host)
-            .run_tests(&branch(&place), named, self.call(), &mut Stop::never())
+            .run_tests(
+                &branch(&place),
+                named,
+                self.call(),
+                &tokio::sync::Mutex::new(()),
+                &mut Stop::never(),
+            )
             .await
             .map_err(|failed| failed.why)
     }
@@ -103,6 +109,7 @@ async fn the_agents_run_says_no_pull_request_for_the_work_to_keep() {
             &branch(&place),
             &named(&["tools::tests::a"], &[]),
             hub.call(),
+            &tokio::sync::Mutex::new(()),
             &mut stop,
         )
         .await)
@@ -132,7 +139,15 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
     let asked = named(&["tools::tests::a", "tools::tests::b", "tools::tests::c"], &[]);
-    (hub.host.run_tests(&branch(&place), &asked, hub.call(), &mut stop).await)
+    (hub.host
+        .run_tests(
+            &branch(&place),
+            &asked,
+            hub.call(),
+            &tokio::sync::Mutex::new(()),
+            &mut stop,
+        )
+        .await)
         .expect("run")
         .expect("nothing stopped it");
     let test = |name: &str, passed, millis| work::timed::Test {
@@ -150,7 +165,8 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
             workflow: "fast.yml".to_string(),
             jobs: vec![work::timed::Job {
                 name: "test".to_string(),
-                millis: 60_000
+                millis: 60_000,
+                queued_millis: Some(5_000),
             }],
             tests: vec![test("tools::tests::a", true, 120), test("tools::tests::b", false, 2500)],
         }]

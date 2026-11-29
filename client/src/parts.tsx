@@ -10,12 +10,13 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 
 import { hashOf } from './route';
-import { NO_PROJECT, workName } from './works/words';
+import { NEW_WORD, NO_PROJECT, workName } from './works/words';
 
 /// The bar: the page's name, the views as text tabs (the one shown marked), and at its right what belongs to the page
 /// as a whole.
@@ -67,22 +68,24 @@ export function Bar({ name, views, current, end }: {
   );
 }
 
-/// A button: words in a hairline box; `primary` for the one action a view exists for. `submit` sends the form it is
-/// in; `disabled` while it cannot be pressed yet, or while what it sent is on its way.
-export function Button({ primary, submit, disabled, title, onClick, children }: {
-  primary?: boolean;
+/// A button: words in a box edged in the accent, the one look of what can be pressed. `submit` sends the form it is in;
+/// `disabled` while it cannot be pressed yet, or while what it sent is on its way.
+export function Button({ submit, disabled, title, keys, onClick, children }: {
   submit?: boolean;
   disabled?: boolean;
   title?: string;
+  /// The keys that press it, drawn in brackets after its words.
+  keys?: string;
   onClick?: () => void;
   children: ReactNode;
 }) {
   return (
     <button
       type={submit ? 'submit' : 'button'}
-      className={primary ? 'button button-primary' : 'button'}
+      className="button"
       disabled={disabled}
       title={title}
+      data-keys={keys}
       onClick={onClick}
     >
       {children}
@@ -126,12 +129,47 @@ export function Confirm({ title, children, verb, ready, onAnswer }: {
         <div className="confirm-body">{children}</div>
         <div className="confirm-buttons">
           <Button onClick={() => onAnswer(false)}>Cancel</Button>
-          <Button primary disabled={ready === false} onClick={() => onAnswer(true)}>
+          <Button disabled={ready === false} onClick={() => onAnswer(true)}>
             {verb}
           </Button>
         </div>
       </div>
     </dialog>
+  );
+}
+
+/// The fill of the choice taken of a switch, which slides to it as it is taken: it stands under the choices, whose edges
+/// and words stay where they are (`.switch`), and is drawn by whatever draws them, beside them.
+export function SwitchTaken({ value }: { value: string | undefined }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [at, setAt] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const group = ref.current?.parentElement;
+    if (group == null) return;
+    const place = () => {
+      const taken = group.querySelector(".switch-choice[aria-pressed='true']")?.getBoundingClientRect();
+      setAt(taken === undefined ? null : { left: taken.left - group.getBoundingClientRect().left, width: taken.width });
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const seen = new ResizeObserver(place);
+    seen.observe(group);
+    return () => seen.disconnect();
+  }, [value]);
+  return <span ref={ref} className="switch-taken" aria-hidden="true" hidden={at === null} style={at ?? undefined} />;
+}
+
+/// A fold's own turn, where a fold stands under what it folds: a line with a double chevron on it, up where it folds what
+/// is shown away and down where it shows the rest; what it does is said on pointing at it.
+export function FoldLine({ open, says, onTurn }: { open: boolean; says: string; onTurn: () => void }) {
+  return (
+    <button type="button" className="fold-line" title={says} aria-label={says} onClick={onTurn}>
+      <span className="fold-rule" />
+      <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+        {open ? <path d="M3 7l4-4 4 4M3 11l4-4 4 4" /> : <path d="M3 3l4 4 4-4M3 7l4 4 4-4" />}
+      </svg>
+      <span className="fold-rule" />
+    </button>
   );
 }
 
@@ -145,6 +183,7 @@ export function Switch<T extends string>({ label, choices, value, onChange }: {
 }) {
   return (
     <span className="switch" role="group" aria-label={label}>
+      <SwitchTaken value={value} />
       {choices.map((c) => (
         <button
           key={c.value}
@@ -497,15 +536,23 @@ export function RoundLink({ work, run, round }: { work: number; run: number; rou
 /// A section `chosen` is one the owner was brought to, as by a link: it is open whatever was kept, stands in the accent's
 /// soft light and says in these words, on pointing at it, what the light is; it keeps nothing of its being opened.
 /// `section` is the section's element, for the one that scrolls to it.
-export function Fold({ title, count, note, children, chosen, section }: {
+export function Fold({ title, count, note, children, chosen, section, isNew = false, shut = false, onTurn }: {
   title: string;
   count?: number;
   note?: ReactNode;
   children: ReactNode;
   chosen?: string;
   section?: RefObject<HTMLElement | null>;
+  /// Whether what it holds is new to the owner, as the engine says: on the ground of what is new, the word New after
+  /// its name (`NewMark`).
+  isNew?: boolean;
+  /// Whether it is drawn folded at first though the owner has not folded it, as the item's window folds what holds
+  /// nothing new; a press opens it as any other, and keeps nothing more of it.
+  shut?: boolean;
+  /// Told of each press of its head, with whether the section is now open.
+  onTurn?: (open: boolean) => void;
 }) {
-  const [folded, setFolded] = useState(() => chosen === undefined && foldedNow().includes(title));
+  const [folded, setFolded] = useState(() => chosen === undefined && (shut || foldedNow().includes(title)));
   // A section that becomes the one chosen opens as it is drawn, not in an effect after it: the one that scrolls to it
   // measures the section open.
   const [wasChosen, setWasChosen] = useState(chosen);
@@ -522,18 +569,30 @@ export function Fold({ title, count, note, children, chosen, section }: {
     } catch {
       // Kept only where the browser lets it be.
     }
+    onTurn?.(!now);
   };
   return (
     <section
       ref={section}
-      className={chosen === undefined ? 'cw-fold' : 'cw-fold cw-fold-chosen'}
+      className={[
+        'cw-fold',
+        ...(chosen === undefined ? [] : ['cw-fold-chosen']),
+        ...(isNew ? ['cw-fold-new'] : []),
+      ].join(' ')}
       title={chosen}
+      data-new={isNew ? '' : undefined}
     >
       <button type="button" className="cw-fold-head" aria-expanded={!folded} onClick={turn}>
         <span className="cw-fold-sign" aria-hidden="true">
           <FoldMark open={!folded} />
         </span>
         <span>{title}</span>
+        {isNew && (
+          <>
+            {' '}
+            <NewMark />
+          </>
+        )}
         {count !== undefined && (
           <>
             {' '}
@@ -550,6 +609,12 @@ export function Fold({ title, count, note, children, chosen, section }: {
       {!folded && <div className="cw-fold-body">{children}</div>}
     </section>
   );
+}
+
+/// The mark of what is new to the owner in an item's window, after the name of a section or the writer of a reply: the
+/// word New, bold, in the accent's text.
+export function NewMark() {
+  return <span className="new-mark">{NEW_WORD}</span>;
 }
 
 /// The head of a project's group in a list grouped by project (the works, the observations), outside the group's rows:

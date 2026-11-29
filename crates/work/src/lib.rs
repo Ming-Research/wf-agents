@@ -15,6 +15,7 @@ pub mod flows;
 pub mod measured;
 pub mod observations;
 pub mod sessions;
+pub mod talk;
 pub mod time;
 pub mod timed;
 
@@ -22,7 +23,8 @@ pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use measured::{BesideKind, Forked, Measured, Measures, Pinged, SpentBeside};
 pub use observations::Observed;
-pub use sessions::{Left, LeftBehind, Ran, RanOn, Session, Why};
+pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
+pub use talk::Talked;
 pub use time::{KeptTime, Stretch, TurnSpan, Went};
 pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
 
@@ -60,6 +62,8 @@ pub struct Work {
     pub measured: Vec<Measured>,
     /// Each try of an agent's round whose program left processes running as it ended, which were stopped, in order.
     pub left_behind: Vec<LeftBehind>,
+    /// Each try of an agent's round whose program said the session it ran in by its own id, in order.
+    pub said_sessions: Vec<SaidSession>,
     /// Each keep-warm ping of a line's session, in order.
     pub pinged: Vec<Pinged>,
     /// Each fork of a round's session asked a question, in order.
@@ -84,6 +88,8 @@ pub struct Work {
     pub readings: Vec<Read>,
     /// What its time went to, kept each time it ended, in order (module [`time`]).
     pub kept_time: Vec<KeptTime>,
+    /// Each message said in its item's talk between the owner and the architect, in order (module [`talk`]).
+    pub talked: Vec<Talked>,
 }
 
 impl Work {
@@ -108,20 +114,24 @@ impl Work {
             .chain(r.pauses.iter().map(|e| e.at))
             .chain(r.cancels.iter().copied())
             .chain(r.reopens.iter().copied())
+            .chain(r.outside_merges.iter().map(|e| e.at))
             .chain(r.releases.iter().copied())
-            .chain(r.owner_reads.iter().map(|e| e.at))
+            .chain(r.follows.iter().map(|e| e.at))
+            .chain(r.clears.iter().map(|e| e.at))
             .chain(self.sessions.iter().map(|s| s.at))
             .chain(self.filled.iter().map(|f| f.at))
             .chain(self.ran.iter().map(|r| r.at))
             .chain(self.measured.iter().map(|m| m.at))
             .chain(self.left_behind.iter().map(|l| l.at))
+            .chain(self.said_sessions.iter().map(|s| s.at))
             .chain(self.pinged.iter().map(|p| p.at))
             .chain(self.forked.iter().map(|f| f.at))
             .chain(self.timed.iter().map(|t| t.at))
             .chain(self.short_of_time.iter().map(|s| s.at))
             .chain(self.pulls.iter().map(|p| p.at))
             .chain(self.flows.iter().map(|f| f.at))
-            .chain(self.kept_time.iter().map(|k| k.at));
+            .chain(self.kept_time.iter().map(|k| k.at))
+            .chain(self.talked.iter().map(|t| t.at));
         Seq(places.map(|at| at.0).max().unwrap_or(0) + 1)
     }
 
@@ -520,6 +530,44 @@ mod tests {
             }
         );
         assert_eq!(work.tick(), Seq(9), "a fork's place is one the next entry follows");
+    }
+
+    // A follow and a clear are places in the order of what happened as any other entry is: the next entry follows each.
+    #[test]
+    fn a_follow_and_a_clear_are_places_the_next_entry_follows() {
+        use decide::{Cleared, Follow, FollowCause};
+        let mut work = Work::default();
+        assert_eq!(work.tick(), Seq(1), "a work with no entry");
+        work.records.follows.push(Follow {
+            at: Seq(4),
+            followed: true,
+            cause: FollowCause::Added,
+            baseline: None,
+        });
+        assert_eq!(work.tick(), Seq(5), "a follow's place");
+        work.records.clears.push(Cleared {
+            at: Seq(9),
+            upto: Seq(8),
+        });
+        assert_eq!(work.tick(), Seq(10), "a clear's place");
+    }
+
+    // A message of the item's talk is a place in the order of what happened as any other entry is, so that a clear up to
+    // the latest place covers it, and its number is the talk's own, counting from one.
+    #[test]
+    fn a_message_of_the_talk_is_a_place_the_next_entry_follows() {
+        let mut work = Work::default();
+        assert_eq!(talk::latest(&work), 0, "a talk with no message");
+        work.talked.push(Talked {
+            at: Seq(6),
+            n: 1,
+            who: talk::Who::Architect,
+            after: 0,
+            text: "Which goes first?".into(),
+        });
+        assert_eq!(work.tick(), Seq(7), "a message's place");
+        assert_eq!(talk::latest(&work), 1);
+        assert_eq!(talk::Who::Architect.other(), talk::Who::Owner);
     }
 
     // A round under way, of an open run or one abandoned, and a tool's call with no result may each change what the

@@ -105,6 +105,18 @@ pub struct Shared<'a> {
     pub cannot_run: Option<&'a str>,
 }
 
+/// The cell whose round the work would begin on this decision, were nothing outside the work to hold it: the one that
+/// would run, or go on, its own pause and the pause of everything (`held`) not holding it. What the wait every work
+/// shares holds is read by this in the owner's count ([`waits`]) and in the time bar (module `time`), so that the two
+/// cannot read it differently.
+pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId> {
+    match decision {
+        Decision::Run { cell, .. } => Some(cell),
+        Decision::GoOn { cell, .. } if !matches!(held, Some(Holder::Pause | Holder::Everything)) => Some(cell),
+        _ => None,
+    }
+}
+
 /// Everything the work, on these records and so decided, waits on the owner for, in the order it waits for them: the
 /// engine's pause, then what it waits for at its cell, then the agents' command line. `held` is what holds back the
 /// round it would begin next, where anything does: the pause of everything is none of the work's own waits, and is
@@ -143,14 +155,13 @@ pub fn waits(
         return waits;
     }
     let agent = |cell: &CellId| (kept.flow.cells.iter()).any(|spec| spec.id == *cell && spec.kind == Kind::Agent);
-    // The cell whose agent's next round the wait every work shares holds, where it holds one: one that would run or go
-    // on, its own pause and the pause of everything not holding it, or that waits for a slot alone.
-    let shared_holds = match decision {
-        Decision::Run { cell, .. } => Some(cell),
-        Decision::GoOn { cell, .. } if !matches!(held, Some(Holder::Pause | Holder::Everything)) => Some(cell),
+    // The cell whose agent's next round the wait every work shares holds, where it holds one: one that would begin a
+    // round ([`would_begin`]), or that waits for a slot or for the turn alone, which the owner's mend of the wait ends
+    // for it as for every other.
+    let shared_holds = would_begin(decision, held).or(match decision {
         Decision::Wait { at, on } if on.as_slice() == [Waited::Slot] || on.as_slice() == [Waited::Turn] => Some(at),
         _ => None,
-    };
+    });
     if let Decision::Wait { at, on } = decision {
         for waited in on {
             at_cell(kept, records, words, at, waited, &mut waits);
@@ -172,11 +183,13 @@ pub fn waits(
     waits
 }
 
-/// The place at which the work ended: its merge's finish, or its cancel; none where the records do not say.
+/// The place at which the work ended: its merge's finish, its cancel or its merge outside the engine; none where the
+/// records do not say.
 pub(crate) fn ended_at(records: &Records, end: End) -> Option<Seq> {
     match end {
         End::Merged => records.finished.iter().map(|finished| finished.at).max(),
         End::Cancelled => records.cancelled(),
+        End::MergedOutside => records.merged_outside().map(|outside| outside.at),
     }
 }
 

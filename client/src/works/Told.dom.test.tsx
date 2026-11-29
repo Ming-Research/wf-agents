@@ -15,6 +15,7 @@ import {
   fixtureTold,
   fixtureDoing,
   fixtureSystem,
+  fixtureTalk,
   fixtureVersion,
   fixtureWork,
 } from './fixtures';
@@ -50,6 +51,8 @@ function sourceOf(told?: () => ToldPage): Source & { reads: number } {
     loadDiff: () => Promise.reject(new Error('not read here')),
     loadSystem: async (n: number, line: string, session: number) => fixtureSystem(n, line, session),
     loadCall: async (n: number, call: number) => fixtureCall(n, call),
+    loadTalk: async (item: number) => fixtureTalk(item),
+    sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async () => null,
     changes: () => () => undefined,
   };

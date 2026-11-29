@@ -33,10 +33,11 @@ impl CaughtUp {
         let name = self.name.clone();
         Some(match &self.outcome {
             Outcome::Holds { .. } => return None,
-            Outcome::TookIn { main, merge } => context::Main::TookIn {
+            Outcome::TookIn { main, merge, set_aside } => context::Main::TookIn {
                 name,
                 main: main.clone(),
                 merge: merge.clone(),
+                set_aside: set_aside.clone(),
             },
             Outcome::Conflict { main, files } => context::Main::Conflict {
                 name,
@@ -65,8 +66,15 @@ impl CaughtUp {
 pub enum Outcome {
     /// The branch held main's head at this commit already: nothing was to be taken in.
     Holds { main: String },
-    /// Main's head at `main` was merged into the branch as the commit `merge`.
-    TookIn { main: String, merge: String },
+    /// Main's head at `main` was merged into the branch as the commit `merge`, after the engine moved the files of the
+    /// worktree no commit holds that stood where the merge writes a file out of it: `set_aside` is where each now
+    /// stands, none where it moved none. A record that has none of it reads as none.
+    TookIn {
+        main: String,
+        merge: String,
+        #[serde(default)]
+        set_aside: Vec<String>,
+    },
     /// Main's head at `main` does not merge into the branch without a conflict in these files: nothing was taken in.
     Conflict { main: String, files: Vec<String> },
     /// The worktree holds these changes to its files not committed, or a merge under way where `merging` says so,
@@ -127,7 +135,8 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
     {
         // This run's merge, made before the engine stopped and before what came of it was kept.
         if let Some((merge, _)) = git::merged_as(&dir, &main, &message, &project.commits).await? {
-            return Ok(Outcome::TookIn { main, merge });
+            let set_aside = git::set_aside_for(&dir, &main);
+            return Ok(Outcome::TookIn { main, merge, set_aside });
         }
         return Ok(Outcome::Holds { main });
     }
@@ -136,7 +145,8 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
         return Ok(Outcome::Conflict { main, files });
     }
     let merge = git::merge_as(&dir, &main, &message, &project.commits).await?;
-    Ok(Outcome::TookIn { main, merge })
+    let set_aside = git::set_aside_for(&dir, &main);
+    Ok(Outcome::TookIn { main, merge, set_aside })
 }
 
 #[cfg(test)]
@@ -202,7 +212,7 @@ mod tests {
         let (repo, place, main) = moved("other.txt").await;
         let caught = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
         assert_eq!(caught.name, "main");
-        let Outcome::TookIn { main: took, merge } = caught.outcome else {
+        let Outcome::TookIn { main: took, merge, .. } = caught.outcome else {
             panic!("{caught:?}");
         };
         assert_eq!(took, main);
@@ -238,6 +248,104 @@ mod tests {
         assert_ne!(merge, main, "not main's own commit");
     }
 
+    // A file git does not track at a path main adds is no commit's: it is moved out of the worktree as it is, main is
+    // merged, and the run is told where the file now stands, again where it is given again after the engine stopped.
+    #[tokio::test]
+    async fn an_untracked_file_at_a_path_main_adds_is_set_aside_and_the_run_is_told_where_it_stands() {
+        let (repo, place, main) = moved("weather.txt").await;
+        std::fs::write(place.dir.join("weather.txt"), "Mine.\n").unwrap();
+        let caught = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
+        let Outcome::TookIn { merge, set_aside, .. } = caught.outcome.clone() else {
+            panic!("{caught:?}");
+        };
+        let [kept] = set_aside.as_slice() else {
+            panic!("{set_aside:?}");
+        };
+        assert!(kept.ends_with("weather.txt"), "{kept}");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "Mine.\n", "kept as it was");
+        let said = std::fs::read_to_string(place.dir.join("weather.txt"));
+        assert_eq!(
+            said.as_deref().ok(),
+            Some("Good day.\n"),
+            "the worktree holds main's file"
+        );
+        let told = context::Main::TookIn {
+            name: "main".to_string(),
+            main: main.clone(),
+            merge,
+            set_aside: set_aside.clone(),
+        };
+        assert_eq!(caught.told(), Some(told));
+        let again = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
+        assert_eq!(again.outcome, caught.outcome, "said again as the run starts again");
+        let later = take_in(&repo.project, &place, "refs/heads/main", RunId(8), WHOSE).await;
+        assert_eq!(
+            later.outcome,
+            Outcome::Holds { main },
+            "another run is told of no merge of its own"
+        );
+    }
+
+    // The engine stopped after it moved a file out of the worktree and before it merged: the run start, made again, finds
+    // the path free, merges, and still tells where the file stands, in the directory it was first moved to.
+    #[tokio::test]
+    async fn a_file_moved_before_the_engine_stopped_is_told_where_it_stands_as_the_run_starts_again() {
+        let (repo, place, main) = moved("weather.txt").await;
+        std::fs::write(place.dir.join("weather.txt"), "Mine.\n").unwrap();
+        git::set_aside(&place.dir, &main).await.unwrap();
+        assert!(!place.dir.join("weather.txt").exists(), "the file was moved");
+        let caught = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
+        let Outcome::TookIn { set_aside, .. } = caught.outcome else {
+            panic!("{caught:?}");
+        };
+        let [kept] = set_aside.as_slice() else {
+            panic!("{set_aside:?}");
+        };
+        assert!(kept.ends_with(&format!("{main}/weather.txt")), "{kept}");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "Mine.\n", "kept as it was");
+        let said = std::fs::read_to_string(place.dir.join("weather.txt"));
+        assert_eq!(
+            said.as_deref().ok(),
+            Some("Good day.\n"),
+            "main's file is in the worktree"
+        );
+    }
+
+    // A change not committed stops the merge before anything is moved: the file at the path main adds stays where it
+    // is, and the run is told the change.
+    #[tokio::test]
+    async fn a_file_at_a_path_main_adds_beside_a_change_not_committed_is_not_moved() {
+        let (repo, place, main) = moved("weather.txt").await;
+        std::fs::write(place.dir.join("weather.txt"), "Mine.\n").unwrap();
+        std::fs::write(place.dir.join("greeting.txt"), "Hello, all.\n").unwrap();
+        let caught = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
+        let Outcome::Uncommitted {
+            main: at,
+            changes,
+            merging: false,
+        } = caught.outcome
+        else {
+            panic!("{caught:?}");
+        };
+        assert_eq!(at, main);
+        assert!(changes.contains("greeting.txt"), "{changes}");
+        let kept = std::fs::read_to_string(place.dir.join("weather.txt"));
+        assert_eq!(kept.as_deref().ok(), Some("Mine.\n"), "the file is where it was");
+        assert!(git::set_aside_for(&place.dir, &main).is_empty(), "nothing was moved");
+    }
+
+    #[test]
+    fn a_record_of_main_taken_in_that_says_nothing_of_files_set_aside_reads_as_none() {
+        let kept = r#"{"name":"main","outcome":{"outcome":"took_in","main":"beef","merge":"c0ffee"}}"#;
+        let read: CaughtUp = serde_json::from_str(kept).unwrap();
+        let took = Outcome::TookIn {
+            main: "beef".to_string(),
+            merge: "c0ffee".to_string(),
+            set_aside: Vec::new(),
+        };
+        assert_eq!(read.outcome, took);
+    }
+
     #[tokio::test]
     async fn a_merge_this_run_made_before_the_engine_stopped_is_what_it_took_in() {
         let (repo, place, main) = moved("other.txt").await;
@@ -254,6 +362,7 @@ mod tests {
         let took = Outcome::TookIn {
             main: main.clone(),
             merge,
+            set_aside: Vec::new(),
         };
         assert_eq!(caught.outcome, took);
         // Another run finds main held: the merge is not its own.
@@ -388,7 +497,7 @@ mod tests {
         let (repo, place, head, main) = each_added_a_line(false).await;
         assert_eq!(git::conflicts(&repo.project, &main, &head).await, Ok(None));
         let caught = take_in(&repo.project, &place, "refs/heads/main", RUN, WHOSE).await;
-        let Outcome::TookIn { main: took, merge } = caught.outcome else {
+        let Outcome::TookIn { main: took, merge, .. } = caught.outcome else {
             panic!("{caught:?}");
         };
         assert_eq!(took, main);

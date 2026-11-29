@@ -81,7 +81,9 @@ of each part.
 
 6. **The edge with the outside.** The carriers are run against what the engine does not control: git, in a
    repository made for each test; a stand-in for the agents' command line that keeps what it was given and prints a
-   return in its form; what that command line really printed, kept as it printed it; and the project's workflow
+   return in its form; a second agents' program of the tests' own, unlike Claude Code's in every way the interface of
+   `crates/program` lets a program be, so that a path that goes around the interface fails; what that command line
+   really printed, kept as it printed it; and the project's workflow
    files, as the engine relies on them. This layer is the one to catch a wrong belief about an outside program: the
    form of its output, what git does, a workflow's jobs and results. Such a fault gets a test with the program itself
    where CI can run it, and otherwise with what the program really printed, never with an imitation written from the
@@ -157,9 +159,9 @@ of each part.
 18. The states are taken from the flow's definition and the engine's own kinds, never from what was seen: under way at
     each cell; waiting, at each cell that can, for each thing it can wait for (an answer, a call's result, the engine's
     own question, an item it depends on); at each limit; paused by the owner, by the engine for each kind of failure,
-    and by the pause of everything; stalled; merged by each way through the flow, and cancelled at each point; never
-    let on; and the installation's own states, such as the wait for a service and every slot taken. A change that adds
-    a state the page can show adds it to the build in the same work.
+    and by the pause of everything; stalled; merged by each way through the flow, merged outside the engine, and
+    cancelled at each point; never let on; and the installation's own states, such as the wait for a service and every
+    slot taken. A change that adds a state the page can show adds it to the build in the same work.
 
 19. The build checks that each work reached its state, and writes the list of the states, each with the item that
     shows it, and each it could not bring about with why (principle nothing-passes-for-normal). The owner goes down the
