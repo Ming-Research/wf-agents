@@ -762,6 +762,14 @@ fn a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over() {
     entries(&root().join("Cargo.toml"));
 }
 
+// A file the guard cannot read stops it, naming the file: its text is not taken as empty. Here the path is a directory,
+// which no program reads as a file.
+#[test]
+#[should_panic(expected = "crates: ")]
+fn a_file_that_cannot_be_read_stops_the_guard_and_is_not_taken_as_empty() {
+    text_of(&root().join("crates"));
+}
+
 #[test]
 fn a_directory_that_is_not_there_holds_nothing() {
     assert!(entries(&root().join("crates").join("no-such-crate").join("src")).is_empty());

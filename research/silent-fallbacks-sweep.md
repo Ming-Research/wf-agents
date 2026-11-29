@@ -910,7 +910,7 @@ share a line. A line says the function, a class, and why.
 - crates/wf-agents/src/talk.rs:system_said — not a fallback: `.flatten()` over the options of the figures keeps those that were told and the line is empty only where none was.
 - crates/wf-agents/src/talk.rs:tests_said — default is right: a project with no name is said as "a project with no name" in words.
 - crates/wf-agents/src/names.rs:entries — fixed here: a directory or an entry of one that cannot be read stops the guard naming the directory, where it was skipped as if it held nothing wrong; a directory not there holds nothing; tests: names::a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over, a_directory_that_is_not_there_holds_nothing.
-- crates/wf-agents/src/names.rs:text_of — fixed here: a file the guard cannot read stops it naming the file, where it was read as empty or skipped; covered by the test of `entries`, which reads through the same panic.
+- crates/wf-agents/src/names.rs:text_of — fixed here: a file the guard cannot read stops it naming the file, where it was read as empty or skipped; test: names::a_file_that_cannot_be_read_stops_the_guard_and_is_not_taken_as_empty.
 - crates/wf-agents/src/names.rs:files — default is right: only a file with the extension asked for is a source; the directory walk is `entries`.
 - crates/wf-agents/src/names.rs:filled — default is right: only a file of the flows' words in toml is read for its places.
 - crates/wf-agents/src/names.rs:walk — default is right: a piece of a text with no closing brace names no place.
