@@ -157,6 +157,8 @@ struct Place<'a> {
     sizes: String,
     /// The lines that enclose the line that differs, the outermost first.
     enclosing: Vec<&'a str>,
+    /// The columns of indentation that every line said has, and that are left out of them.
+    strip: usize,
     /// The lines of each side around the one that differs, and the number of the first.
     left: (usize, Vec<&'a str>),
     right: (usize, Vec<&'a str>),
@@ -172,11 +174,19 @@ impl Place<'_> {
             self.ends,
             self.sizes
         );
+        if self.strip > 0 {
+            text.push_str(&format!(
+                "\nthe lines are shown without their first {} columns",
+                self.strip
+            ));
+        }
+        // Lines of white space shorter than the columns left out say nothing.
+        let shown = |line: &str| line.get(self.strip..).unwrap_or("").to_string();
         if !self.enclosing.is_empty() {
             text.push_str("\ninside:");
             for line in &self.enclosing {
                 text.push_str("\n  ");
-                text.push_str(&fit(line, 0, width));
+                text.push_str(&fit(&shown(line), 0, width));
             }
         }
         for (side, (first, lines)) in [("left", &self.left), ("right", &self.right)] {
@@ -193,7 +203,12 @@ impl Place<'_> {
                 } else {
                     (' ', 0)
                 };
-                text.push_str(&format!("\n{mark}{:>7} | {}", number + 1, fit(line, column, width)));
+                let column = column.saturating_sub(self.strip);
+                text.push_str(&format!(
+                    "\n{mark}{:>7} | {}",
+                    number + 1,
+                    fit(&shown(line), column, width)
+                ));
             }
         }
         text
@@ -233,7 +248,14 @@ fn first_difference(left: &str, right: &str, budget: usize) -> String {
     let right_lines: Vec<&str> = right.split('\n').collect();
     let first = line.saturating_sub(CONTEXT_LINES);
     let mut enclosing = Vec::new();
-    let mut wanted = left_lines.get(line).map_or(0, |l| indent(l));
+    // The lines above are the same on both sides; the line that differs is as deep as the deeper of its two, so that a
+    // collection that has one more item on one side is said by its field, not only by the one that has fewer.
+    let mut wanted = [left_lines.get(line), right_lines.get(line)]
+        .into_iter()
+        .flatten()
+        .map(|l| indent(l))
+        .max()
+        .unwrap_or(0);
     for above in left_lines[..line.min(left_lines.len())].iter().rev() {
         if enclosing.len() == ENCLOSING_LINES || wanted == 0 {
             break;
@@ -244,14 +266,24 @@ fn first_difference(left: &str, right: &str, budget: usize) -> String {
         }
     }
     enclosing.reverse();
+    let (left_around, right_around) = (around(&left_lines, first, line), around(&right_lines, first, line));
+    let strip = enclosing
+        .iter()
+        .chain(&left_around)
+        .chain(&right_around)
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| indent(l))
+        .min()
+        .unwrap_or(0);
     let place = Place {
         line,
         column,
         ends,
         sizes,
         enclosing,
-        left: (first, around(&left_lines, first, line)),
-        right: (first, around(&right_lines, first, line)),
+        strip,
+        left: (first, left_around),
+        right: (first, right_around),
     };
     for width in WIDTHS {
         let text = place.render(width);
@@ -327,6 +359,23 @@ mod tests {
         );
         let said = first_difference("a\nb\nc\nd", "a\nb", MESSAGE_LIMIT);
         assert!(said.contains("; right ends here and left goes on"), "{said}");
+    }
+
+    #[test]
+    fn columns_that_every_line_said_is_indented_by_are_left_out_and_said() {
+        let deep = |name: &str| {
+            let pad = " ".repeat(300);
+            format!("{pad}Node {{\n{pad}    tag: \"{name}\",\n{pad}}}")
+        };
+        let said = first_difference(&deep("a"), &deep("b"), MESSAGE_LIMIT);
+        assert!(
+            said.contains("the lines are shown without their first 300 columns"),
+            "{said}"
+        );
+        assert!(said.contains(">      2 |     tag: \"a\","), "{said}");
+        assert!(said.contains("first difference at line 2, column 311"), "{said}");
+        let said = first_difference(&rows(3, None), &rows(3, Some(1)), MESSAGE_LIMIT);
+        assert!(!said.contains("without their first"), "{said}");
     }
 
     #[test]
