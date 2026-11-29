@@ -351,6 +351,9 @@ pub struct Driver {
     /// The merged checks of each project as they were last worked out from the works' records, by the project's name
     /// ([`Driver::checks`]): worked out again only once a work merged, or a merged work changed, since.
     checks: RefCell<BTreeMap<Option<String>, Checks>>,
+    /// How each work stands for whoever plans the work, and since when, as the reads of it worked it out
+    /// ([`Driver::attention`]): worked out again only of a work whose revision changed since.
+    stood: RefCell<BTreeMap<WorkNumber, attention::Stood>>,
     /// How many open children an act may leave an item with, as it was given ([`Driver::hold_children`]); none where
     /// it was given none, when no act is held to a number of them.
     children: Option<Children>,
@@ -864,6 +867,7 @@ impl Driver {
             queued: BTreeMap::new(),
             usage: Usages::default(),
             checks: RefCell::default(),
+            stood: RefCell::default(),
             children: None,
         };
         let items = driver.store.items().map_err(Fault::Store)?;
@@ -3723,6 +3727,150 @@ mod tests {
             (0, 1),
             "the project's checks are worked out once after a work of it merged"
         );
+    }
+
+    /// A writer that waits for the items its item depends on, and a merge.
+    fn waiting() -> Compiled {
+        let text = r#"
+            name = "waiting"
+            order = ["write", "merge"]
+            [limits]
+            runs = 2
+            returns = 2
+            calls = 3
+            [lines.main]
+            [blocks.request]
+            people = true
+            [blocks.deps]
+            values = ["waiting", "merged"]
+            outside = "dependencies"
+            writes = { merged = "They merged.", waiting = "Waits for {items}.", between = ", " }
+            [blocks.text]
+            [blocks.merged]
+            shown = true
+        "#;
+        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                     requires = { deps = \"merged\" }\nwatches = [\"request\"]\noutputs = [\"text\"]\n\
+                     [kinds]\nrequest = \"last_and_latest\"\n";
+        let merge =
+            "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+        let source = Source {
+            flow: text.to_string(),
+            cells: [("write", write), ("merge", merge)]
+                .iter()
+                .map(|(id, text)| (id.to_string(), text.to_string()))
+                .collect(),
+            files: [(
+                flow::waits_file(),
+                include_str!("../../../flow/agents/waits.toml").to_string(),
+            )]
+            .into(),
+            ..Source::default()
+        };
+        let has = Has {
+            sources: [DEPENDENCIES.to_string()].into(),
+            acts: ["merge".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the definition compiles")
+    }
+
+    // A read of what needs the planner decides how a work stands only where the work changed since the read before it,
+    // and at a moment only once, and works out since when each work has stood so once, however many ways lead to it from
+    // the works that wait for it. Here works wait for one the owner has not let on and that has stood paused through
+    // many moments: two on each rung of a ladder, each for both of the rung below, so that every rung doubles the ways
+    // down from the top. Fails where a read decides again a work nothing happened to, or all the moments of one
+    // something did, or reads a work once for each way to it.
+    #[test]
+    fn a_read_of_what_needs_the_planner_decides_only_what_changed_and_each_work_once() {
+        const RUNGS: usize = 8;
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, _) =
+            Driver::open(Box::new(store), vec![waiting()], 10, None, None, now).expect("the driver opens");
+        let add = |driver: &mut Driver, now: &mut Time, depends_on: Vec<ItemNumber>| -> (ItemNumber, WorkNumber) {
+            now.0 += 1_000;
+            let new = NewItem {
+                title: "Work".to_string(),
+                level: "1".to_string(),
+                project: "small".to_string(),
+                depends_on,
+                tags: Vec::new(),
+                continues: None,
+                flow: "waiting".to_string(),
+                writes: Vec::new(),
+                why: None,
+                waits_for: Vec::new(),
+                follow: false,
+            };
+            let (item, work, _, _) = driver.add(*now, new).expect("the item is added");
+            (item, work)
+        };
+        let asks = |driver: &mut Driver, now: &mut Time, work: WorkNumber| {
+            now.0 += 1_000;
+            let wrote = Event::Wrote {
+                block: "request".into(),
+                by: Outsider::Person,
+                content: format!("Asked at {}.", now.0),
+                matters: true,
+                value: None,
+            };
+            driver.happened(*now, work, wrote).expect("the write is taken");
+        };
+        let (foot, paused) = add(&mut driver, &mut now, Vec::new());
+        for _ in 0..20 {
+            asks(&mut driver, &mut now, paused);
+        }
+        let mut below = vec![foot];
+        let mut rungs = Vec::new();
+        for _ in 0..RUNGS {
+            let pair: Vec<(ItemNumber, WorkNumber)> =
+                (0..2).map(|_| add(&mut driver, &mut now, below.clone())).collect();
+            below = pair.iter().map(|(item, _)| *item).collect();
+            rungs.extend(pair.into_iter().map(|(_, work)| work));
+        }
+        for work in &rungs {
+            now.0 += 1_000;
+            driver.happened(now, *work, Event::Resumed).expect("it is let on");
+        }
+        let decided = || attention::DECIDED.with(|decided| decided.replace(0));
+        let since = || attention::SINCE.with(|since| since.replace(0));
+        // A read, with how many standings it decided and for how many works it worked out since when they stood so.
+        let read = |driver: &Driver| {
+            decided();
+            since();
+            let lines = driver.attention().expect("the driver answers");
+            let cost = (decided(), since());
+            assert_eq!(lines, driver.attention_afresh().expect("the driver answers"));
+            (lines, cost)
+        };
+        let works = 2 * RUNGS + 1;
+        let moments: usize = driver.works().map(|kept| kept.work.moments.len()).sum();
+        let (first, (decisions, read_since)) = read(&driver);
+        assert_eq!(first.len(), 2 * RUNGS, "every work of the ladder is idle: {first:?}");
+        assert!(
+            decisions <= works + moments,
+            "{decisions} standings decided for {works} works of {moments} moments"
+        );
+        assert_eq!(read_since, works, "each work was read once");
+        let (again, (decisions, _)) = read(&driver);
+        assert_eq!(again, first);
+        assert_eq!(decisions, 0, "nothing happened since the first read");
+        // The work at the foot is written to three times and stands as it did: it is decided as it stands, and at the
+        // two moments that came between the reads, and no other work is.
+        for _ in 0..3 {
+            asks(&mut driver, &mut now, paused);
+        }
+        let (written, (decisions, _)) = read(&driver);
+        assert_eq!(written, first);
+        assert_eq!(decisions, 3, "the one work that changed, and only what came since");
+        // The owner lets it on, and it goes on: no work is idle.
+        now.0 += 1_000;
+        driver.happened(now, paused, Event::Resumed).expect("it is let on");
+        let (let_on, (decisions, _)) = read(&driver);
+        assert_eq!(let_on, Vec::new());
+        assert_eq!(decisions, 1, "the one work that changed");
     }
 
     // The merged checks of a project are those of the works the engine merged: a work whose item was ended as merged

@@ -78,7 +78,7 @@ import {
   stoppedAt,
   waitsItsTurn,
 } from '../works/words';
-import { type Fold, STANDINGS, type Shown, age, somethingNew } from './items';
+import { type Fold, STANDINGS, type Shown, type Went, age, somethingNew } from './items';
 import { indexTree, type Tree } from './tree';
 
 // A font the canvas builds as it meets each new character measures, unless told not to, the kerning of that character
@@ -642,13 +642,13 @@ type CardMade = {
   tags: DrawnTag[] | undefined;
 };
 
-/// A time a card counts from, kept up as time passes ([`age`]): how long its work has gone on, in its age's colour, or
-/// how long ago its work ended, muted; its label, what it shows now, the middle of the row it stands on, and where its
-/// right edge stands from the card's left.
-type Age = { from: number; label: BitmapText; shown: string; row: number; end: number; muted: boolean };
+/// How long a card's work has gone on ([`Went`]), kept up as time passes while a round is under way ([`age`]): in its
+/// age's colour, or muted where the work ended; its label, what it shows now, the middle of the row it stands on, and
+/// where its right edge stands from the card's left.
+type Age = { went: Went; label: BitmapText; shown: string; row: number; end: number; muted: boolean };
 
-/// The widest label of how long ago a work ended, which its room on a card is made for, so that what stands before it
-/// stays where it is as the label grows.
+/// The widest label of how long a work that ended went on, which its room on a card is made for, so that what stands
+/// before it stands alike on every card.
 const AGE_WIDEST = '000.0d';
 
 /// The number a card wrote and where its title begins from the card's left, for the tests ([`drawnNumbers`]).
@@ -1444,7 +1444,7 @@ export class SnapScene {
   /// The beat the marks of cells running pulse at ([`beatOf`]).
   private beat = { ms: PULSE_MS, faint: DARK };
   private ages = new Map<number, Age>();
-  /// How wide the room of a label of how long ago a work ended is ([`AGE_WIDEST`]), measured once.
+  /// How wide the room of a label of how long a work that ended went on is ([`AGE_WIDEST`]), measured once.
   private ageRoom: number | null = null;
   private styles: Styles | null = null;
   /// The cells' marks in the theme's tokens, read each time the tree is drawn; and each card's strip as drawn, by its
@@ -2260,7 +2260,7 @@ export class SnapScene {
   /// first row its number, its title, and at the right how many things its work waits for from the owner, white on red; on
   /// the second row, for an item whose work goes on, under the number the level its cell runs at, the strip of the
   /// work's cells as the works page draws it, the lines the work added and removed where it changed any, and how long
-  /// it has gone on. An item whose work has ended has its one row, with how long ago it ended and the lines its work
+  /// it has gone on. An item whose work has ended has its one row, with how long it went on and the lines its work
   /// changed at its right; an item whose work has not run a round has its one row too, in the colours of how its work
   /// stands. A node is drawn at its whole size, and made smaller as a whole while a fold over it turns.
   private node(item: Shown, k: number): Container {
@@ -2330,12 +2330,12 @@ export class SnapScene {
     if (item.ahead > 0) tag(String(item.ahead), PALETTE.orange);
     if (item.areasNew > 0) tag(String(item.areasNew), PALETTE.unseen);
     this.tagsDrawn.set(item.id, tags);
-    // Of an item whose work has ended, how long ago it merged or was cancelled, muted, at the right where a running
-    // card's age stands, before the tags; the label is kept up as time passes, in a room as wide as it grows.
-    if (item.work === null && item.endedTime != null) {
+    // Of an item whose work has ended, how long it went on, muted, at the right where a running card's age stands,
+    // before the tags, in a room as wide on every card.
+    if (item.work === null && item.went != null) {
       const label = new BitmapText({ text: '', style: s.mono(PALETTE.muted) });
       view.addChild(label);
-      this.ages.set(k, { from: item.endedTime, label, shown: '', row: row1, end: right, muted: true });
+      this.ages.set(k, { went: item.went, label, shown: '', row: row1, end: right, muted: true });
       this.age(k);
       if (this.ageRoom === null) {
         const probe = new BitmapText({ text: AGE_WIDEST, style: s.mono(PALETTE.muted) });
@@ -2428,10 +2428,12 @@ export class SnapScene {
       view.addChild(added, removed);
     }
     // How long it has gone on, at the right, its colour by its age; the label is kept up as time passes.
-    const label = new BitmapText({ text: '', style: s.mono(PALETTE.muted) });
-    view.addChild(label);
-    this.ages.set(k, { from: w.from, label, shown: '', row: row2, end: NODE_W - 8, muted: false });
-    this.age(k);
+    if (item.went != null) {
+      const label = new BitmapText({ text: '', style: s.mono(PALETTE.muted) });
+      view.addChild(label);
+      this.ages.set(k, { went: item.went, label, shown: '', row: row2, end: NODE_W - 8, muted: false });
+      this.age(k);
+    }
     return view;
   }
 
@@ -2508,8 +2510,8 @@ export class SnapScene {
     return this.tagsDrawn.get(id) ?? null;
   }
 
-  /// What the card of item `id` writes of a time it counts from, for the tests: how long its work has gone on, or how long
-  /// ago its work ended, and whether it is muted. None where it writes none, or the tree does not draw it.
+  /// What the card of item `id` writes of how long its work has gone on, for the tests, and whether it is muted. None
+  /// where it writes none, or the tree does not draw it.
   drawnAge(id: number): { text: string; muted: boolean } | null {
     const k = this.real.get(id);
     const a = k === undefined ? undefined : this.ages.get(k);
@@ -2619,12 +2621,12 @@ export class SnapScene {
     return view;
   }
 
-  /// Writes on a card how long its work has gone on, or how long ago it ended, where the label stands ([`Age`]), when
-  /// the label has changed.
+  /// Writes on a card how long its work has gone on, where the label stands ([`Age`]), when the label has changed.
   private age(k: number) {
     const a = this.ages.get(k);
     if (a === undefined || this.styles === null) return;
-    const { label, tone } = age(Date.now() - a.from);
+    const { ms, since } = a.went;
+    const { label, tone } = age(since === null ? ms : ms + Date.now() - since);
     if (label === a.shown) return;
     a.shown = label;
     a.label.text = label;
@@ -4357,17 +4359,15 @@ export class SnapScene {
     // The light along the edges of the card under the pointer and of the card selected, the selected one's as strong
     // again at the height of its flash: it reaches in from both the card's ends along its top and bottom edges, the
     // card's own sides lit, and meets in the middle; let go, it goes back out to the ends. Each half is brightest at
-    // its head, as the light down a way is. It is white light, as the light's head is, and in the accent where the
-    // page is light.
+    // its head, as the light down a way is. It is white light, as the light's head is, and in the text's colour where
+    // the page is light, as the star is.
     const drawnWhole = (i: number) => i >= 0 && this.scaleOf[i] === 1;
     const wanted = new Map<number, number>();
     if (drawnWhole(picked)) wanted.set(this.ids[picked], 1 + flare);
     if (drawnWhole(this.under) && this.under !== picked) wanted.set(this.ids[this.under], EDGE_HOVER);
     for (const id of wanted.keys()) if (!this.edgesLit.has(id)) this.edgesLit.set(id, { reach: 0, strength: 0 });
     for (const g of stroked(this.edgeLight)) g.clear();
-    const white = Number.parseInt(PALETTE.glowTo.slice(1), 16);
-    const accent = Number.parseInt(PALETTE.accent.slice(1), 16);
-    const [glow, core] = this.adds ? [white, white] : [accent, accent];
+    const light = Number.parseInt((this.adds ? PALETTE.glowTo : PALETTE.ink).slice(1), 16);
     for (const [id, e] of this.edgesLit) {
       const strength = wanted.get(id);
       const i = this.real.get(id);
@@ -4387,7 +4387,7 @@ export class SnapScene {
         pieces.push({ from: near, to: far, bright }, { from: NODE_W - far, to: NODE_W - near, bright });
       }
       const b = cardBox(i);
-      this.across(b.x, b.y, b.h, pieces, () => glow, core, white, e.strength, cardSize(i), this.edgeLight);
+      this.across(b.x, b.y, b.h, pieces, () => light, light, light, e.strength, cardSize(i), this.edgeLight);
     }
     this.edgeLight.far.renderable = drawsAny(this.edgeLight.far);
     this.edgeLight.near.renderable = drawsAny(this.edgeLight.near);

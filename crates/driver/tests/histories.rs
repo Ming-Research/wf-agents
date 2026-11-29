@@ -10,7 +10,9 @@
 //! began a run while its block said it waited; no work that waits for its dependencies merged while one of them had
 //! not ended; and a work never let on has started none. When the driver stops, what it says was kept is what the
 //! store holds. A round or a call of a tool that ended is judged against the lines of its history as it was when first
-//! seen, however the history grew since.
+//! seen, however the history grew since. What needs the planner, read from what the reads before kept of each work, is
+//! what working it out afresh gives; where the lines' sessions are kept warm it is read after one step in four alone, so
+//! that several things happen between two reads.
 //!
 //! Once people stop, the works left paused are let on as their last act, and the rounds, the tools' calls, the
 //! withdrawals and the stops are answered until nothing more is given: within a bound each work then waits, saying for
@@ -57,6 +59,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
 
 use decide::{CallId, Decision, End, Outsider, Pauser, RunId, Waited};
+use driver::attention::Heed;
 use driver::{Asked, FirstWrite, NewItem, Todo};
 use engine::{Ask, Call, Came, Effect, Event, Handed, Spent, Time, Work};
 use store::{ItemChange, ItemNumber, WorkHead, WorkNumber};
@@ -153,6 +156,10 @@ struct Seen {
     pinged: usize,
     /// Judgments of a round or a call of a tool that ended, seen again unchanged after a later step.
     judged: usize,
+    /// Lines for the planner, read from what was kept and worked out afresh alike, after the steps it was read after: of
+    /// works waiting for items none of which is going on, and of works waiting on the owner.
+    idle: usize,
+    for_a_person: usize,
 }
 
 /// The model every agent's round of the histories runs on.
@@ -212,6 +219,9 @@ struct History {
     seen: Seen,
     /// What each round and call of a tool that ended was judged as when first seen, by its name.
     judged: BTreeMap<String, String>,
+    /// Draws when what needs the planner is read, where it is not read after every step, alone, so that the other draws
+    /// keep the order they had before.
+    reads: Rng,
 }
 
 /// How a history ended: every work with its head and all that is kept of it, what each does next, and every round and
@@ -300,6 +310,7 @@ impl History {
     fn new(seed: u64, faults: bool, warming: bool) -> Self {
         let mut h = H::with_policy(every_flow(), 2, warming.then_some(warm as fn() -> driver::Policy));
         if warming {
+            h.reads_attention = false;
             h.add_account(ACCOUNT);
             h.take_account(ACCOUNT);
         }
@@ -318,6 +329,7 @@ impl History {
             log: Vec::new(),
             seen: Seen::default(),
             judged: BTreeMap::new(),
+            reads: Rng::new(seed ^ 0x0000_A77E_4710_0000),
         }
     }
 
@@ -640,6 +652,16 @@ impl History {
                 }
                 None => {
                     self.judged.insert(name, judged);
+                }
+            }
+        }
+        if !self.warming || self.reads.chance(25) {
+            self.h.attention_is_as_afresh();
+            for line in d.attention().expect("the driver answers") {
+                match line.heed {
+                    Heed::Idle { .. } => self.seen.idle += 1,
+                    Heed::ForAPerson { .. } => self.seen.for_a_person += 1,
+                    _ => {}
                 }
             }
         }
@@ -1104,6 +1126,8 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
             let (_, warm) = one_history(seed, false, true, &mut log);
             s.pinged += warm.pinged;
             s.judged += warm.judged;
+            s.idle += warm.idle;
+            s.for_a_person += warm.for_a_person;
             s
         });
         match outcome {
@@ -1137,6 +1161,8 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
                 seen.held_at_start += s.held_at_start;
                 seen.pinged += s.pinged;
                 seen.judged += s.judged;
+                seen.idle += s.idle;
+                seen.for_a_person += s.for_a_person;
             }
             Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
@@ -1154,6 +1180,11 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
         ("openings that paused everything for works going on", seen.held_at_start),
         ("keep-warm pings given", seen.pinged),
         ("judgments of what ended seen again unchanged", seen.judged),
+        (
+            "works waiting for items none of which goes on, for the planner",
+            seen.idle,
+        ),
+        ("works waiting on the owner, for the planner", seen.for_a_person),
         ("refused", seen.refused),
         ("added while people acted", seen.added),
         ("cancelled", seen.cancels),

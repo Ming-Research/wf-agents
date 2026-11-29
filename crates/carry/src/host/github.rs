@@ -328,10 +328,12 @@ impl<A: Api> GitHub<A> {
         } else {
             format!("the push of {commit} to the branch {name}")
         };
-        Err(Failed::from(format!(
-            "{what} on GitHub was refused: {}",
-            if pushed.err.is_empty() { pushed.out } else { pushed.err }
-        )))
+        let words = if pushed.err.is_empty() { pushed.out } else { pushed.err };
+        let why = format!("{what} on GitHub was refused: {words}");
+        Err(match push_fault(&words) {
+            Some(obstacle) => Failed::held(why, obstacle, None),
+            None => Failed::from(why),
+        })
     }
 
     /// The work's open pull request into main, opened where the branch has none; or why the work cannot be checked
@@ -757,6 +759,23 @@ fn trial_pattern(branch: &Branch<'_>) -> String {
 /// each call, so that calls asked together do not take each other's branch.
 fn trial_branch(branch: &Branch<'_>, asking: Asking) -> String {
     format!("wf-try/{}/{}", branch.place.branch, asking.name())
+}
+
+/// Whether what git said of a push GitHub refused is GitHub failing on its own, which passes: the push is asked again
+/// after a wait, as a request GitHub answers with a 5xx is. It is, as the engine's records of 86 refused pushes show
+/// (`research/transient-github-failures.md`), where a line that says `[remote rejected]` gives as its reason exactly
+/// `failed` (what GitHub says where it gives none) or `Internal Server Error`, or a line GitHub's own server prints
+/// (`remote:`) says it could not write a file. A reason GitHub names (a permission, a protected branch, a missing
+/// scope, a hook that declined, a branch that is not a fast forward), one no push was seen to pass after, and words not
+/// known, are a refusal as it was, since a wait would hide what is wrong behind what is expected.
+fn push_fault(words: &str) -> Option<decide::Obstacle> {
+    let fails = words.lines().any(|line| {
+        let line = line.trim();
+        (line.contains("[remote rejected]")
+            && (line.ends_with("(failed)") || line.ends_with("(Internal Server Error)")))
+            || (line.starts_with("remote:") && line.contains("unable to write file"))
+    });
+    fails.then_some(decide::Obstacle::Fault)
 }
 
 /// The branch on GitHub that a commit the agent asked to publish is pushed to: one for each commit, which no push moves,
