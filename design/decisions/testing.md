@@ -43,3 +43,8 @@ wf-agents' CI runs its Rust tests in three jobs, each running a third of every b
 - replaced: One machine running the groups of tests one after another was on main; the owner changed it, because CI took about 23 minutes, and slow CI makes the iterations endless.
 - rejected: an agent proposed four jobs, each first running its share of a hand-kept list of the long tests; the owner rejected it, because it was about ten seconds faster on two runs, and the list goes stale as the tests change.
 - rejected: an agent proposed dividing the Rust jobs by the time of their tests; the owner rejected it, because the longest test alone took 101 s in a run, and a job that holds it cannot take less (data: `research/ci-job-split-measured.md`).
+
+### decision the-pages-browser-tests-run-one-file-at-a-time
+The page's browser tests run one file at a time in the browser project, not every file together in one Chromium.
+- replaced: Running every browser file together was on main; the owner changed it, because the files drew in software WebGL at once, so a page started slowly and timed out on a busy machine, and one file's `localStorage` was read by another (data: `research/browser-files-in-turn-measured.md`).
+- rejected: an agent proposed running the files together and only lengthening each failed wait, each test using `localStorage` keeping its own key; the owner rejected it, because the files would still compete for the processor and each wait be tuned by hand.
