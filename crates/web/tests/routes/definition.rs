@@ -728,7 +728,7 @@ fn names_of(list: &Value) -> Vec<String> {
 // what every agent cell reads first and none of it a block the cell's own file names.
 #[tokio::test]
 async fn the_engineer_flow_s_cells_are_given_as_their_files_write_what_they_watch_and_read() {
-    let answer = get_json(&the_engineer_s_flow(), "/api/v1/flows/shown").await;
+    let answer = get_json(&the_engineer_s_flow(), "/api/v1/flows/engineer").await;
     let flow = &answer["flow"];
     let file = engineer_file("flow.toml");
     let groups: BTreeMap<String, Vec<String>> = (file["groups"].as_table().unwrap().iter())
