@@ -179,7 +179,7 @@ fn a_head_of_main_that_cannot_be_read_is_kept_since_its_first_look_and_ended_by_
 #[test]
 fn a_head_of_main_that_cannot_be_read_holds_back_no_work_and_is_in_no_line_for_the_planner() {
     let mut h = H::with(vec![watched()]);
-    let (_, work) = h.add(new_item("a", &[], "watched"));
+    let (_, work) = h.add_let_on(new_item("a", &[], "watched"));
     h.outside("main", "Main is at 1.");
     let standing = |h: &H| {
         (
