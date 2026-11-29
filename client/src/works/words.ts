@@ -517,8 +517,17 @@ export const REPLY_READ = {
 /// speaks with there.
 export const WINDOW_SECTIONS = { talk: 'Architect', agents: 'Agents' } as const;
 
-/// The box the owner writes a message in, in either of those sections: what it says while empty, and its button.
-export const MESSAGE_BOX = { empty: 'Write a message', send: 'Send' } as const;
+/// Whether the page runs on a Mac, whose keyboard has the Command key that others lack.
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+/// The box the owner writes a message in, in either of those sections: what it says while empty, its button, and the
+/// keys that press the button from the box, named as the keyboard names them, with what they do.
+export const MESSAGE_BOX = {
+  empty: 'Write a message',
+  send: 'Send',
+  key: MAC ? '⌘ Enter' : 'Ctrl + Enter',
+  keyDoes: 'send the message typed in a box of the item window',
+} as const;
 
 /// What the item's talk with the architect says: while it is read, where it could not be, what its box is for and
 /// whom what is typed goes to, and on pointing at the mark of the owner's own message, whether the architect has

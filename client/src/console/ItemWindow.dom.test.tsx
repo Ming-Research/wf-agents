@@ -11,6 +11,7 @@ import { outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
+  MESSAGE_BOX,
   NEW_WORD,
   NO_LEVEL,
   REPLY_READ,
@@ -1567,6 +1568,29 @@ describe('the talk with the architect in the window', () => {
     type(architect(followed.el).querySelector('textarea') as HTMLTextAreaElement, 'And the tests?');
     await act(async () => button(architect(followed.el), 'Send').click());
     expect(followed.follows).toEqual([]);
+  });
+
+  it('sends from the box on Command and Enter, or Control and Enter, as Send does, names those keys after Send, and sends nothing on Enter alone, with a word still composed, or with nothing typed', async () => {
+    const t = talking(TALK);
+    const { el } = await talkPanel({ talk: t });
+    const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
+    const press = (keys: KeyboardEventInit) =>
+      act(() => {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...keys }));
+      });
+    expect(text(architect(el), '.write-line .key')).toEqual([MESSAGE_BOX.key]);
+    press({ metaKey: true });
+    type(box, 'Merge it after the review.');
+    press({});
+    press({ metaKey: true, isComposing: true });
+    expect(t.said).toEqual([]);
+    press({ metaKey: true });
+    await act(async () => {});
+    expect(t.said).toEqual([[2, { from: 'owner', after: 3, text: 'Merge it after the review.' }]]);
+    type(box, 'And the tests?');
+    press({ ctrlKey: true });
+    await act(async () => {});
+    expect(t.said.map(([, m]) => m.text)).toEqual(['Merge it after the review.', 'And the tests?']);
   });
 
   it("keeps what is typed in the talk's box by the item, and gives it up only once the engine has taken it, saying why where it did not", async () => {
