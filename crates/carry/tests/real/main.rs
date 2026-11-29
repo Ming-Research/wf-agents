@@ -350,6 +350,9 @@ pub enum On {
     /// The trial flow with the engineer's line changing only the project's tests, and the work's head, which what a
     /// run of the line changed is read from.
     Testing,
+    /// The trial flow with the work's head as a datum, which a run of a line that may change the work hands in what it
+    /// committed through, the line changing more than the project's tests.
+    Head,
     /// The trial flow with the design tree as a datum, a block whose lines name entries of it (`entries`), and a block
     /// that holds what the CI found of tests (`found`), which the plan may write and the review reads.
     Entries,
@@ -454,7 +457,7 @@ pub fn beside() -> flow::agents::Agents {
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     let dir = match on {
-        On::Trial | On::Testing | On::Entries => {
+        On::Trial | On::Testing | On::Entries | On::Head => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
@@ -466,6 +469,8 @@ fn compiled(on: On) -> Compiled {
         let line = "[lines.engineer]\n";
         assert!(source.flow.contains(line), "the trial flow has the engineer's line");
         source.flow = source.flow.replacen(line, "[lines.engineer]\ntests_only = true\n", 1);
+    }
+    if let On::Testing | On::Head = on {
         source.flow.push_str(&format!(
             "\n[blocks.head]\noutside = \"{}\"\nshown = true\n",
             carry::head::HEAD

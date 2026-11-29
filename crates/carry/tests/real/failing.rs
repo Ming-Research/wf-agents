@@ -326,7 +326,7 @@ async fn a_failed_round_that_takes_the_work_over_its_budget_says_both() {
 }
 
 // A round of a line that may change the work, whose branch cannot be read as it ends (its worktree is gone, which no git
-// command run in it can read), fails and pauses its work, saying why, as a round of a line of tests does: its change is
+// command run in it can read, the flow having the work's head as a datum), fails and pauses its work, saying why, as a round of a line of tests does: its change is
 // not taken for nothing committed, which the work would go on from as if the round had changed nothing. Well under a
 // second alone, on the fake agent; it catches a branch read that fails being taken as an empty list of changes.
 #[tokio::test]
@@ -335,7 +335,7 @@ async fn a_round_of_a_line_that_may_change_the_work_whose_branch_cannot_be_read_
         build_loses_its_worktree: true,
         ..Fake::default()
     };
-    let mut real = Real::trial(fake);
+    let mut real = Real::open(crate::On::Head, fake, None, "true");
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.until(|real| real.failures == 1).await;
