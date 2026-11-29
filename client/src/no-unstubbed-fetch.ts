@@ -2,7 +2,8 @@
 // a test sends that the test did not stub goes to a server that is not there. It is refused here, and the test fails
 // naming the address, so that a page drawn in a test never reads from the network by chance: the read fails later, as
 // a refused connection, where nothing says which test sent it. A test that needs a response stubs `fetch` itself
-// (`vi.stubGlobal('fetch', ...)`), which replaces this one for the test.
+// (`vi.stubGlobal('fetch', ...)`), which replaces this one for the test. A request sent while no test is running is
+// refused all the same, and is not said.
 
 import { afterEach, beforeEach } from 'vitest';
 
