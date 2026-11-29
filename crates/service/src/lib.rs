@@ -1284,7 +1284,7 @@ impl Service {
         }
     }
 
-    /// Tells whoever listens that the accounts or their usage changed, and nothing else.
+    /// Tells whoever listens that what the engine read of the nightly workflows changed, and nothing else.
     fn tell_nightly(&self) {
         // Nobody may be listening.
         let _ = self.changed.send(Changed {
@@ -1298,6 +1298,7 @@ impl Service {
         });
     }
 
+    /// Tells whoever listens that the accounts or their usage changed, and nothing else.
     fn tell_accounts(&self) {
         // Nobody may be listening.
         let _ = self.changed.send(Changed {
