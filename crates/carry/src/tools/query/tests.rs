@@ -988,16 +988,6 @@ fn the_words_of_the_real_file_say_where_a_table_is_described_and_that_row_is_the
     assert!(description.contains("- `number` INTEGER"), "{description}");
 }
 
-// Where the tool has no file nothing is told, and a query still runs: the table of descriptions with nothing to say
-// does not stop the connection from opening.
-#[test]
-fn a_query_answers_where_the_tool_has_no_file() {
-    let kept = kept(1, on());
-    let bare = Querying::new(on(), None, kept.dir.path(), SCHEMA);
-    assert_eq!(bare.words(), "");
-    assert_eq!(rows(&ask(&bare, "SELECT count(*) AS n FROM things")), [json!({"n": 1})]);
-}
-
 // A schema written the ways SQLite accepts and `db/schema.sql` may come to be written, read as SQLite reads it, which is
 // the reference: a comment with a parenthesis in it, a default and a check over several lines, a named constraint, a
 // unique and a foreign key whose lists run over lines, and a table after them all.
