@@ -7,6 +7,7 @@ import { useState } from 'react';
 
 import { Label } from '../parts';
 import { Legend, type MarkKey, TRACK_MARKS } from '../marks';
+import { MESSAGE_BOX } from '../works/words';
 import { TRACK_KINDS } from './track';
 
 /// The marks the console draws, in the order its legend lists them: a card by how its work stands, then a card's tags
@@ -52,6 +53,7 @@ export const CONSOLE_KEYS: [string, string][] = [
   ['m / M', 'next / previous area new to you'],
   ['f', 'follow the item open in the window, or stop following it'],
   ['r', 'mark what is new in the item open in the window as read'],
+  [MESSAGE_BOX.key, MESSAGE_BOX.keyDoes],
   ['1 – 9', 'the tree of the project of that place in the list'],
   ['Space', 'the whole tree on the screen, and back'],
   ['Shift + scroll', 'larger or smaller, as a pinch does'],
