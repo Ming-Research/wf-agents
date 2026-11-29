@@ -267,25 +267,32 @@ mod tests {
         );
     }
 
-    // A reading that is no verdict, the workflow late or GitHub unread, neither ends the red nor hides it: the red
-    // stands until a run says it passed, and the reading is said beside it.
+    // A reading that is no verdict, the workflow late, its pace not known or GitHub unread, neither ends the red nor hides
+    // it: the red stands until a run says it passed, and the reading is said beside it.
     #[test]
     fn a_reading_that_is_no_verdict_neither_mends_nor_hides_the_red_and_is_said_beside_it() {
-        let mut unread = read("p", "nightly.yml", 2000, NightlyState::Unreadable);
-        unread.why = Some("HTTP 404".to_string());
-        let nightly = declared(vec![
-            with_run(read("p", "nightly.yml", 500, NightlyState::Failed), 7, 400),
-            unread,
-        ]);
-        assert_eq!(nightly.failed().len(), 1);
-        assert_eq!(nightly.failed()[0].1.since, Time(400));
-        let unknown = nightly.unknown();
-        assert_eq!(unknown.len(), 1);
-        assert_eq!(unknown[0].since, Time(2000));
-        assert!(
-            unknown[0].is_for_the_planner(),
-            "a refusal no wait mends is for whoever plans"
-        );
+        for state in [
+            NightlyState::NotRun,
+            NightlyState::CadenceUnknown,
+            NightlyState::Unreadable,
+        ] {
+            let mut says = read("p", "nightly.yml", 2000, state);
+            says.why = Some("HTTP 404".to_string());
+            let nightly = declared(vec![
+                with_run(read("p", "nightly.yml", 500, NightlyState::Failed), 7, 400),
+                says,
+            ]);
+            assert_eq!(nightly.failed().len(), 1, "{state:?} neither ends nor hides the red");
+            assert_eq!(nightly.failed()[0].1.since, Time(400), "{state:?}");
+            let unknown = nightly.unknown();
+            assert_eq!(unknown.len(), 1, "{state:?} is said beside it");
+            assert_eq!(unknown[0].since, Time(2000), "{state:?}");
+            assert_eq!(
+                unknown[0].is_for_the_planner(),
+                state != NightlyState::CadenceUnknown,
+                "{state:?}: a workflow late and a refusal no wait mends are for whoever plans, one that ran once is not"
+            );
+        }
     }
 
     // Each of the readings that are no verdict is read as it was kept, and only a workflow that has not run and a
