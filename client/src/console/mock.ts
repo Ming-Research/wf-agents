@@ -24,6 +24,52 @@ export const MOCK_SECTIONS = ['Background', 'Problem', 'Plan'] as const;
 /// new: its block and the place of the entry that wrote it.
 export const MOCK_REPLY = { block: 'builder_words', version: 2, at: 7 } as const;
 
+/// The plan of a made-up item the owner follows, which the engine counts an earlier version of as read, and that earlier version:
+/// the new one changes a paragraph, a list item, a table row and a block of code, adds a list item and a table row, and
+/// leaves out a paragraph, so that the window lights some of its blocks and not others.
+export const PLAN_NOW = `The work reads the follow's records for each item and counts what is new in it.
+
+The plan has four steps.
+
+1. Read the follow's records for each item.
+2. Count the areas that are new, by section and by reply.
+3. Show the count on the card and beside the console tab.
+4. Light only what changed in a section that is new.
+
+| Where | What it shows |
+| --- | --- |
+| Card | The count of areas new |
+| Window | The sections that are new, and what changed in them |
+| Console tab | The same count as the card |
+
+\`\`\`text
+areas = sections + replies + messages
+\`\`\`
+
+Nothing else in the item is counted.`;
+
+/// The version of that plan that is read.
+export const PLAN_BEFORE = `The work reads the follow's records for each item.
+
+The plan has three steps.
+
+1. Read the follow's records for each item.
+2. Count the areas that are new, by section.
+3. Show the count on the card.
+
+| Where | What it shows |
+| --- | --- |
+| Card | The count of areas |
+| Window | The sections that are new |
+
+\`\`\`text
+areas = sections + replies
+\`\`\`
+
+Nothing else in the item is counted.
+
+What was counted before is kept.`;
+
 /// A made-up body, in the parts the console draws: where the item came from, the problem it solves and the plan for
 /// it, and the messages under them.
 type Made = { background: Part[]; problem: Part[]; plan: Part[]; messages: Message[] };
@@ -427,11 +473,16 @@ export function bodyMock(item: Item): Body {
     ...rich,
   };
   const [background, problem, plan] = MOCK_SECTIONS;
+  // The plan of a work whose Plan the engine says is new with a version read is the made-up plan, with that
+  // version, so that the window lights what changed in it.
+  const read = (item.work.news ?? []).some((r) => r.kind === 'section' && r.block === plan && r.read !== null);
   return {
     sections: [
       { title: background, parts: made.background },
       { title: problem, parts: made.problem },
-      { title: plan, parts: made.plan },
+      read
+        ? { title: plan, parts: [{ kind: 'text', text: PLAN_NOW }], before: PLAN_BEFORE }
+        : { title: plan, parts: made.plan },
     ],
     messages: made.messages,
   };
