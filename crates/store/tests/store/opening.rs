@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 71);
+    assert_eq!(tables.len(), 69);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -248,7 +248,8 @@ pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptF
         for table in dump(&old.path).into_keys().filter(|t| t != "schema_version") {
             // A table a new file no longer has holds no row of it: `owner_read` of versions 37 to 40 is replaced by what
             // version 41 keeps, and a file made with it keeps no reads; `observations_read` is dropped by version 45,
-            // which nothing ever wrote a row to.
+            // which nothing ever wrote a row to; the tables of the three switches of versions before 46 are replaced
+            // by `switches`, which a new file holds no row of either.
             let kept_in_new: bool = file
                 .query_row(
                     "SELECT count(*) > 0 FROM new.sqlite_master WHERE type = 'table' AND name = ?1",
@@ -258,7 +259,14 @@ pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptF
                 .expect("the new file's tables are listed");
             if !kept_in_new {
                 assert!(
-                    ["owner_read", "observations_read"].contains(&table.as_str()),
+                    [
+                        "owner_read",
+                        "observations_read",
+                        "keep_warm",
+                        "moving_on",
+                        "everything_paused"
+                    ]
+                    .contains(&table.as_str()),
                     "a new file lacks the table {table}"
                 );
                 continue;
@@ -773,6 +781,13 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         if table == "observations_read" {
             assert!(rows.is_empty(), "the file made before holds a reading");
             assert_eq!(after.get(table), None, "the table of the readings is still there");
+            continue;
+        }
+        // The tables of the three switches are taken out at version 46 and their rows carried into `switches`, which
+        // the test of a file of version 45 in `everything.rs` holds; this file holds no row of them.
+        if ["keep_warm", "moving_on", "everything_paused"].contains(&table.as_str()) {
+            assert!(rows.is_empty(), "the file holds rows of {table}");
+            assert!(!after.contains_key(table), "the migrated file still has {table}");
             continue;
         }
         assert_eq!(after.get(table), Some(rows), "the rows of {table}");
