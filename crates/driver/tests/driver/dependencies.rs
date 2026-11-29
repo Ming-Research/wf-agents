@@ -533,11 +533,11 @@ fn a_person_may_not_write_the_dependencies_block_and_the_outside_may_as_things_s
             .map(drop)
     });
     assert_eq!(
-        why,
-        Failed::Refused(engine::Refused::NotTheirs {
+        refusal(why),
+        engine::Refused::NotTheirs {
             block: block("deps"),
             by: Outsider::Person,
-        })
+        }
     );
     // A hole, stated as it is: a write by the outside does not say which source it is from, so the engine's loop
     // takes the outside's write of the block the driver alone is to write, and the work starts though the item it

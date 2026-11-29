@@ -1,10 +1,14 @@
 //! What the driver needs of a flow: each text it fills, given in the `writes` of the block it writes, so that nothing
 //! it writes is empty. A flow that lacks one is not run, and the fault names the file that holds the block's words.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use decide::{BlockId, CallId, CellId, Decision, End, Outsider, RunId};
 use driver::DEPENDENCIES;
+use engine::Refused;
+use engine::spoken::NoOne;
 use flow::{Compiled, Has};
 use tempfile::TempDir;
 
@@ -326,4 +330,136 @@ fn a_flow_written_before_flows_were_laid_out_takes_the_words_beside_it_and_witho
     let words = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/agents/waits.toml")).unwrap();
     let beside = flow::compile(&source(&[(flow::waits_file(), words)]), &has).expect("the flow compiles");
     assert_eq!(driver::faults(&beside), Vec::<String>::new());
+}
+
+// A refusal is told by one clause, the flow's: what a person is told whose request the work refused, on the owner's page
+// and in the command line, and the reason of the pause of a work that refused what a carrier gave, are filled from the
+// same words. Every refusal, and each reason no cell takes the owner's words, has a clause of the repository's own
+// words that says what it is about, that has no place left unfilled, and that no other has the words of. The two reasons
+// that name a line or a cell the flow lacks are said as the refusals of the same cause are.
+#[test]
+fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_is_about_and_no_two_are_alike() {
+    let read = copied();
+    let flow = engineer(read.path());
+    let (code, cell, line, question) = (
+        BlockId::from("code"),
+        CellId::from("R9"),
+        "planner".to_string(),
+        "check".to_string(),
+    );
+    let no_one = |why| Refused::NoOneSpokenTo(why);
+    let cases: Vec<(Refused, &[&str])> = vec![
+        (Refused::NoSuchBlock(code.clone()), &["no block `code`"]),
+        (
+            Refused::NotTheirs {
+                block: code.clone(),
+                by: Outsider::Person,
+            },
+            &["people do not write", "`code`"],
+        ),
+        (
+            Refused::NotTheirs {
+                block: code.clone(),
+                by: Outsider::Outside,
+            },
+            &["nothing outside the work writes", "`code`"],
+        ),
+        (
+            Refused::NoValue { block: code.clone() },
+            &["`code` is a choice", "no value"],
+        ),
+        (
+            Refused::NotAValue {
+                block: code.clone(),
+                value: "maybe".to_string(),
+            },
+            &["`maybe`", "`code`"],
+        ),
+        (Refused::NotAChoice { block: code.clone() }, &["`code` is no choice"]),
+        (Refused::NoSuchCell(cell.clone()), &["no cell `R9`"]),
+        (
+            Refused::NotAtItsLimit(cell.clone()),
+            &["`R9` is not at its limit", "waits at it for the owner"],
+        ),
+        (Refused::NoRoundUnderWay(RunId(3)), &["run 3", "under way"]),
+        (
+            Refused::NoSuchRound {
+                run: RunId(3),
+                round: 5,
+            },
+            &["run 3 has no round 5"],
+        ),
+        (Refused::NoSuchCall(CallId(8)), &["no call 8"]),
+        (Refused::AlreadyDone(CallId(8)), &["call 8 has its result already"]),
+        (Refused::NoSuchLine(line.clone()), &["line `planner`"]),
+        (Refused::NotToRelease, &["has not ended"]),
+        (Refused::NoSuchQuestion(question.clone()), &["no question `check`"]),
+        (
+            Refused::NoSuchVersion {
+                question: question.clone(),
+                version: 3,
+            },
+            &["`check`", "no version 3"],
+        ),
+        (
+            Refused::NotAnOption {
+                question: question.clone(),
+                option: 4,
+            },
+            &["`check`", "no option 4"],
+        ),
+        (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared"]),
+        (Refused::SaysNothing, &["says nothing"]),
+        (
+            Refused::ReadTooFar { after: 4, latest: 2 },
+            &["up to message 4", "holds 2"],
+        ),
+        (Refused::NotCancelled, &["not cancelled", "no cancel to reopen"]),
+        (
+            Refused::AlreadyStopped,
+            &["stopped already", "merge outside the engine"],
+        ),
+        (Refused::NotInstalled, &["not installed"]),
+        (
+            Refused::WithoutEnd(Decision::Ended(End::Merged)),
+            &["without end", "Ended(Merged)"],
+        ),
+        (no_one(NoOne::Ended), &["has ended"]),
+        (
+            no_one(NoOne::NoneOfTheLine(line.clone())),
+            &["`planner`", "words of its own"],
+        ),
+        (no_one(NoOne::NotReached(line.clone())), &["`planner`", "has run"]),
+        (
+            no_one(NoOne::NotSpokenTo(cell.clone())),
+            &["`R9`", "no words of its own"],
+        ),
+        (no_one(NoOne::Skipped(cell.clone())), &["`R9`", "does not apply"]),
+    ];
+    let mut all = BTreeSet::new();
+    for (refused, parts) in &cases {
+        let words = driver::refused_clause(&flow.waits, refused);
+        for part in *parts {
+            assert!(
+                words.contains(part),
+                "{refused:?} is said {words:?}, which lacks {part:?}"
+            );
+        }
+        assert!(
+            !words.contains(['{', '}']),
+            "{refused:?} is said {words:?}, which has a place left unfilled"
+        );
+        all.insert(words);
+    }
+    assert_eq!(all.len(), cases.len(), "two refusals are said alike: {all:?}");
+    // A line or a cell the flow lacks is refused as the flow lacks it, whether it was named to a work or to its words.
+    for (named, refused) in [
+        (no_one(NoOne::NoSuchLine(line.clone())), Refused::NoSuchLine(line)),
+        (no_one(NoOne::NoSuchCell(cell.clone())), Refused::NoSuchCell(cell)),
+    ] {
+        assert_eq!(
+            driver::refused_clause(&flow.waits, &named),
+            driver::refused_clause(&flow.waits, &refused)
+        );
+    }
 }

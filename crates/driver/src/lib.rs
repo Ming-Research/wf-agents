@@ -148,7 +148,7 @@ use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held,
 use flow::Compiled;
 use flow::agents::{ResultGiven, fill};
 pub use outage::{Candidate, CannotRun, Checked, Down, Found, Limit, Move, Outage, Service, Until};
-pub use refused::{Lacks, Source};
+pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
     AccountAct, AccountRecord, AccountTaker, Change, Continues, EverythingPaused, First, Item, ItemChange, ItemNumber,
     Mains, NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
@@ -284,8 +284,19 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.read_too_far", &waits.refused_why.read_too_far),
         ("refused_why.not_cancelled", &waits.refused_why.not_cancelled),
         ("refused_why.already_stopped", &waits.refused_why.already_stopped),
-        ("refused_why.no_one_spoken_to", &waits.refused_why.no_one_spoken_to),
+        ("refused_why.no_one_ended", &waits.refused_why.no_one_ended),
+        (
+            "refused_why.no_one_none_of_the_line",
+            &waits.refused_why.no_one_none_of_the_line,
+        ),
+        ("refused_why.no_one_not_reached", &waits.refused_why.no_one_not_reached),
+        (
+            "refused_why.no_one_not_spoken_to",
+            &waits.refused_why.no_one_not_spoken_to,
+        ),
+        ("refused_why.no_one_skipped", &waits.refused_why.no_one_skipped),
         ("refused_why.not_installed", &waits.refused_why.not_installed),
+        ("refused_why.without_end", &waits.refused_why.without_end),
         ("stray_todo.a_round", &waits.stray_todo.a_round),
         ("stray_todo.a_call", &waits.stray_todo.a_call),
         ("stray_todo.a_withdrawing", &waits.stray_todo.a_withdrawing),
@@ -826,9 +837,10 @@ pub enum Failed {
     NoSuchWork(WorkNumber),
     /// The driver was given no flow of this name. Nothing was changed.
     NoSuchFlow(String),
-    /// What happened cannot have happened to the work, or what was to be written for a new item cannot be written.
-    /// Nothing was changed.
-    Refused(Refused),
+    /// What happened cannot have happened to the work, or what was to be written for a new item cannot be written,
+    /// for this reason, which `said` tells as the words beside the flow do ([`refused_clause`]): the same words as the
+    /// pause of a work that refused what a carrier gave. Nothing was changed.
+    Refused { refused: Refused, said: String },
     /// The store did not take the work as the engine held it, for this reason, and nothing of what was asked was kept:
     /// the work is as the store keeps it.
     Unsaved(store::Fault),
@@ -844,6 +856,14 @@ pub enum Failed {
     NoSuchAccount(String),
     /// The account in use was to be removed: another is taken first. Nothing was changed.
     RemovingInUse(String),
+}
+
+impl Failed {
+    /// What happened cannot have happened to a work of this flow, for this reason, said in the flow's words.
+    fn refused(flow: &Compiled, refused: Refused) -> Failed {
+        let said = refused::clause(&flow.waits, &refused);
+        Failed::Refused { refused, said }
+    }
 }
 
 impl Driver {
@@ -1176,10 +1196,16 @@ impl Driver {
         };
         let gate = self.holding();
         for event in first {
-            effects.extend(handle_held(&flow, &mut work, now, event, taking, gate).map_err(Failed::Refused)?);
+            effects.extend(
+                handle_held(&flow, &mut work, now, event, taking, gate)
+                    .map_err(|refused| Failed::refused(&flow, refused))?,
+            );
         }
         let room = self.room(None, true);
-        effects.extend(handle_held(&flow, &mut work, now, Event::Look, room, gate).map_err(Failed::Refused)?);
+        effects.extend(
+            handle_held(&flow, &mut work, now, Event::Look, room, gate)
+                .map_err(|refused| Failed::refused(&flow, refused))?,
+        );
         let first = First {
             title: new.title,
             level: Some(new.level),
@@ -1303,8 +1329,8 @@ impl Driver {
                 events.extend(start(flow, work));
                 events
             };
-            let done =
-                handle_then(&held.flow, &mut held.work, now, event, room, gate, &then).map_err(Failed::Refused)?;
+            let done = handle_then(&held.flow, &mut held.work, now, event, room, gate, &then)
+                .map_err(|refused| Failed::refused(&held.flow, refused))?;
             held.update(policy);
             effects.extend(done.into_iter().map(|effect| held.todo(effect)));
         }
@@ -1610,7 +1636,7 @@ impl Driver {
         let mut todos = Vec::new();
         match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-            Err(Halt::Refused(refused)) => return Err(Failed::Refused(refused)),
+            Err(Halt::Refused(refused)) => return Err(Failed::refused(&held.flow, refused)),
             // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
             // is as the store keeps it, and what was asked is refused. Whoever asked pauses the work
             // ([`Driver::pause_unsaved`]), as it does for a refusal.

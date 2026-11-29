@@ -9,6 +9,15 @@ use tokio::sync::oneshot;
 
 use crate::{Trial, trial_flow, trial_script};
 
+/// A refusal of what happened to a work, as the words beside the trial flow say why: what the owner's page and the
+/// command line tell a person whose request the work refused.
+fn refusal(refused: Refused, said: &str) -> Refusal {
+    Refusal::Failed(Failed::Refused {
+        refused,
+        said: said.to_string(),
+    })
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_answer_to_a_tools_call_is_refused() {
     let mut trial = Trial::open();
@@ -45,7 +54,10 @@ async fn a_write_of_a_block_people_do_not_write_is_refused() {
         block: "plan".into(),
         by: Outsider::Person,
     };
-    assert_eq!(trial.act(work, write), Err(Refusal::Failed(Failed::Refused(refused))));
+    assert_eq!(
+        trial.act(work, write),
+        Err(refusal(refused, "people do not write the block `plan`"))
+    );
     assert_eq!(
         trial.act(
             WorkNumber(9),
@@ -153,7 +165,10 @@ async fn a_run_let_go_on_is_not_let_go_on_a_second_time_and_a_call_there_is_none
     let done = trial.work(work).records.done.len();
     assert_eq!(
         trial.act(work, Act::GoOn { call }),
-        Err(Refusal::Failed(Failed::Refused(Refused::AlreadyDone(call))))
+        Err(refusal(
+            Refused::AlreadyDone(call),
+            &format!("call {} has its result already", call.0)
+        ))
     );
     let nowhere = CallId(9999);
     assert_eq!(
@@ -195,7 +210,15 @@ fn objecting() -> Script {
 async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
     let mut trial = Trial::with(objecting());
     let (_, work) = trial.add("Greet the user", &[]);
-    let not_at_its_limit = |cell: &str| Refusal::Failed(Failed::Refused(Refused::NotAtItsLimit(cell.into())));
+    let not_at_its_limit = |cell: &str| {
+        refusal(
+            Refused::NotAtItsLimit(cell.into()),
+            &format!(
+                "the cell `{cell}` is not at its limit: a cell is let go on only where the work waits at it for the \
+                 owner past its limit"
+            ),
+        )
+    };
     assert_eq!(
         trial.act(work, Act::LetGo { cell: "build".into() }).unwrap_err(),
         not_at_its_limit("build")

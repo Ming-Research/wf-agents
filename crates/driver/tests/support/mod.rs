@@ -788,6 +788,14 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
 }
 
 /// A first write by people.
+/// What the engine refused, as a refusal of what happened to a work, which `failed` must be.
+pub fn refusal(failed: Failed) -> engine::Refused {
+    match failed {
+        Failed::Refused { refused, .. } => refused,
+        other => panic!("the driver did not refuse what happened to the work: {other:?}"),
+    }
+}
+
 pub fn first_write(block: &str, value: Option<&str>) -> FirstWrite {
     FirstWrite {
         block: block.into(),

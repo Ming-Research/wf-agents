@@ -79,7 +79,7 @@ pub use projects::Projects;
 pub use script::Script;
 pub use scripted::Scripted;
 pub use titles::{title_fits, title_words};
-pub use words::{no_one_words, record_fault_words, refused_words, store_fault_words};
+pub use words::{record_fault_words, store_fault_words};
 
 /// How many changes are kept for a listener that has not read them yet. One that falls further behind is told that
 /// everything may have changed.
@@ -1101,7 +1101,7 @@ impl Service {
     ) -> Result<Vec<Todo>, Fault> {
         match given {
             Ok(todos) => Ok(todos),
-            Err(Failed::Refused(refused)) => {
+            Err(Failed::Refused { refused, .. }) => {
                 let engine = &self.carriers.engine_project;
                 let paused = (self.driver.pause_refused(now, work, from, &refused, engine)).map_err(Fault::Driver)?;
                 self.observed |= paused.observed;

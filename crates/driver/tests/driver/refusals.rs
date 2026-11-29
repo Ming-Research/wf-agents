@@ -74,6 +74,36 @@ fn a_work_that_refused_what_a_carrier_gave_is_paused_by_the_engine_saying_from_w
     assert_eq!(pause_of(&h, a), kept);
 }
 
+// What a person is told whose request a work refuses is the clause the pause of a work says it by where a carrier gave
+// what the work refuses in the same way: one copy of the words, the flow's. Fails where the driver says a refusal in
+// words of its own, or the pause says it in others.
+#[test]
+fn a_person_whose_request_a_work_refuses_is_told_by_the_clause_a_pause_for_the_same_refusal_gives() {
+    let (mut h, w) = started();
+    let call = CallId(99);
+    let got = h.refused(|d, now| {
+        d.happened(
+            now,
+            w,
+            Event::Done {
+                call,
+                result: "late".into(),
+            },
+        )
+        .map(drop)
+    });
+    let Failed::Refused { refused, said } = got else {
+        panic!("the driver did not refuse what happened to the work: {got:?}");
+    };
+    assert_eq!(refused, Refused::NoSuchCall(call));
+    assert_eq!(said, "the work has no call 99");
+    // The same refusal, given by a carrier, pauses the work, and the pause says why in the same clause.
+    refused_round(&mut h, w, RunId(7), &refused);
+    let (by, why) = pause_of(&h, w).expect("the work is paused");
+    assert_eq!(by, Pauser::Engine);
+    assert!(why.ends_with(&format!("The cause: {said}.")), "{why}");
+}
+
 #[test]
 fn the_owner_lets_a_work_the_engine_paused_for_a_refusal_go_on_and_it_is_paused_again_if_it_refuses_again() {
     let (mut h, w) = started();
@@ -247,7 +277,7 @@ fn a_refusal_after_the_first_event_of_a_step_leaves_the_work_as_the_store_keeps_
     let mut h = H::with(vec![choosing]);
     let (_, w) = h.add(new_item("a", &[], "choosing"));
     let got = h.refused(|d, now| d.happened(now, w, Event::Resumed).map(drop));
-    assert_eq!(got, Failed::Refused(Refused::NoValue { block: block("start") }));
+    assert_eq!(refusal(got), Refused::NoValue { block: block("start") });
     // The work is the one the store kept: paused as it was added, and not started.
     assert!(decide::paused(&h.d().work(w).expect("the work").work.records));
 }

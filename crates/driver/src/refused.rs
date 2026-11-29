@@ -1,10 +1,12 @@
 //! What the engine says of a work that refused what happened to it, in the words beside the flows
 //! (`flow/agents/waits.toml`): the reason of the pause it gives a work that is going on, and the title and text of the
 //! observation it adds, of its own project, for a work that had ended, which has no pause to say it. What was refused
-//! is said by where it came from ([`Source`]) and why it was refused, the clause of the refusal; what the engine handed
-//! out for the work that the work lacks is said by what it was and what the work lacks ([`Lacks`]).
+//! is said by where it came from ([`Source`]) and why it was refused, the clause of the refusal ([`clause`]), which is
+//! also what a person is told whose request the work refuses; what the engine handed out for the work that the work
+//! lacks is said by what it was and what the work lacks ([`Lacks`]).
 
 use decide::{BlockId, CallId, CellId, Outsider, RunId};
+use engine::spoken::NoOne;
 use engine::{Effect, Event, Refused};
 use flow::agents::{Waits, fill, sentence};
 use store::WorkNumber;
@@ -80,13 +82,13 @@ impl Source {
     }
 }
 
-/// Why what happened cannot have happened to the work, as the flow's words say it; none for a decision that goes round
-/// without end, which holds the work at fault and is no refusal of what happened.
-fn why(waits: &Waits, refused: &Refused) -> Option<String> {
+/// Why what happened cannot have happened to the work, as the flow's words say it, as a clause: the pause's reason, the
+/// observation's text, and the answer to a person whose request the work refused say each refusal alike.
+pub fn clause(waits: &Waits, refused: &Refused) -> String {
     let w = &waits.refused_why;
     let block = |block: &BlockId| block.to_string();
-    Some(match refused {
-        Refused::WithoutEnd(_) => return None,
+    match refused {
+        Refused::WithoutEnd(decision) => fill(&w.without_end, &[("decision", &format!("{decision:?}"))]),
         Refused::NoSuchBlock(b) => fill(&w.no_such_block, &[("block", &block(b))]),
         Refused::NotTheirs {
             block: b,
@@ -127,15 +129,32 @@ fn why(waits: &Waits, refused: &Refused) -> Option<String> {
         ),
         Refused::NotCancelled => w.not_cancelled.clone(),
         Refused::AlreadyStopped => w.already_stopped.clone(),
-        Refused::NoOneSpokenTo(_) => w.no_one_spoken_to.clone(),
+        Refused::NoOneSpokenTo(why) => no_one_clause(waits, why),
         Refused::NotInstalled => w.not_installed.clone(),
-    })
+    }
+}
+
+/// Why no cell can take the owner's words, as a clause: the words go to no other cell.
+pub fn no_one_clause(waits: &Waits, why: &NoOne) -> String {
+    let w = &waits.refused_why;
+    match why {
+        NoOne::Ended => w.no_one_ended.clone(),
+        NoOne::NoSuchLine(line) => fill(&w.no_such_line, &[("line", line)]),
+        NoOne::NoSuchCell(cell) => fill(&w.no_such_cell, &[("cell", &cell.to_string())]),
+        NoOne::NoneOfTheLine(line) => fill(&w.no_one_none_of_the_line, &[("line", line)]),
+        NoOne::NotReached(line) => fill(&w.no_one_not_reached, &[("line", line)]),
+        NoOne::NotSpokenTo(cell) => fill(&w.no_one_not_spoken_to, &[("cell", &cell.to_string())]),
+        NoOne::Skipped(cell) => fill(&w.no_one_skipped, &[("cell", &cell.to_string())]),
+    }
 }
 
 /// The reason of the pause the engine gives a work that is going on and refused what happened to it, from where it
 /// came and why it was refused; none for a refusal that is none, a decision that goes round without end.
 pub(crate) fn refused_reason(waits: &Waits, from: &Source, refused: &Refused) -> Option<String> {
-    let cause = sentence(&why(waits, refused)?);
+    if matches!(refused, Refused::WithoutEnd(_)) {
+        return None;
+    }
+    let cause = sentence(&clause(waits, refused));
     Some(fill(
         &waits.paused.refused,
         &[("what", &from.said(waits)), ("why", &cause)],
@@ -151,7 +170,10 @@ pub(crate) fn unsaved_reason(waits: &Waits, cause: &str) -> String {
 /// The title and the text of the observation the engine adds for a work that had ended and refused what happened to
 /// it, which has no pause to say it. None for a refusal that is none.
 pub(crate) fn observed(waits: &Waits, work: WorkNumber, from: &Source, refused: &Refused) -> Option<(String, String)> {
-    let cause = sentence(&why(waits, refused)?);
+    if matches!(refused, Refused::WithoutEnd(_)) {
+        return None;
+    }
+    let cause = sentence(&clause(waits, refused));
     let work = work.to_string();
     let text = fill(
         &waits.observed.text,

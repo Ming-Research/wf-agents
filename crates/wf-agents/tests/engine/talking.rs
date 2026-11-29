@@ -137,10 +137,10 @@ fn the_commands_refuse_a_message_that_cannot_be_kept_and_say_why() {
     let words = engine.refuses(&["talk-say", "9", "--after", "0", "--text", "Hello."]);
     assert!(words.contains("There is no item #9."), "{words}");
     let words = engine.refuses(&["talk-say", "1", "--after", "0", "--text", "   "]);
-    assert!(words.contains("A message says something: give it words."), "{words}");
+    assert!(words.contains("A message of the item's talk says nothing."), "{words}");
     let words = engine.refuses(&["talk-say", "1", "--after", "3", "--text", "Hello."]);
     assert!(
-        words.contains("read up to message 3, and the talk of item #1 holds 0."),
+        words.contains("the talk was read up to message 3, and the talk holds 0."),
         "{words}"
     );
     let words = engine.refuses(&["talk-say", "1", "--text", "Hello."]);

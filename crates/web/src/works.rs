@@ -1065,7 +1065,7 @@ impl Speaking {
                 Speaking {
                     to,
                     cell: chosen.as_ref().ok().map(|cell| cell.to_string()),
-                    refused: chosen.err().map(|why| service::no_one_words(&why)),
+                    refused: chosen.err().map(|why| driver::no_one_clause(&kept.flow.waits, &why)),
                 }
             })
             .collect()

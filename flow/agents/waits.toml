@@ -49,8 +49,9 @@ carrier = "What a carrier gave"
 # each thing the work refuses, in the places each says: `{block}` a block, `{value}` a value, `{cell}` a cell, `{line}`
 # a line of cells, `{run}` a run, `{round}` a round of it, `{call}` a call, `{question}` a question, `{version}` its
 # version, `{option}` its option, `{place}` a place in the work's records, `{after}` the message of an item's talk that
-# a message says it read up to, `{latest}` the latest message the talk holds. Said beside a person's request, the
-# interface says them in its own words.
+# a message says it read up to, `{latest}` the latest message the talk holds, `{decision}` the last decision of a walk
+# that goes round without end. A person whose request the work refuses is told by the same clause, on the owner's page
+# and in the command line, so that a refusal has these words and no others.
 [refused_why]
 no_such_block = "the flow has no block `{block}`"
 not_theirs_person = "people do not write the block `{block}`"
@@ -71,11 +72,16 @@ no_such_version = "the question `{question}` has no version {version} that asks 
 not_an_option = "the version of the question `{question}` answered has no option {option}"
 no_such_place = "the work has not reached place {place}, so nothing can be cleared up to it"
 says_nothing = "a message of the item's talk says nothing"
-read_too_far = "the message says it was said as having read the talk up to message {after}, and the talk holds {latest}"
+read_too_far = "the message says the talk was read up to message {after}, and the talk holds {latest}"
 not_cancelled = "the work's item is not cancelled: there is no cancel to reopen"
 already_stopped = "the work is stopped already, by a cancel or by a merge outside the engine, or has ended"
-no_one_spoken_to = "no cell takes what was said to the work"
+no_one_ended = "the work has ended: no cell of it takes words now"
+no_one_none_of_the_line = "no cell of the line `{line}` has words of its own"
+no_one_not_reached = "no cell of the line `{line}` that has words of its own has run, and the work stands at none of them"
+no_one_not_spoken_to = "the words would reach `{cell}`, which has no words of its own"
+no_one_skipped = "the words would reach `{cell}`, which does not apply now"
 not_installed = "the work ended on a version of its flow that is not installed, which decides nothing more of it"
+without_end = "what is decided on the work's records leads to deciding again without end, last {decision}"
 
 # What the engine handed out for the work that the work lacks, each said in `{todo}` of `[paused] stray`, in the places
 # each says (`{run}`, `{call}`, `{line}`).

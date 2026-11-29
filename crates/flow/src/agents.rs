@@ -130,7 +130,8 @@ pub struct RefusedFrom {
 }
 
 /// Why what happened cannot have happened to a work, one clause for each thing the work refuses: `{why}` of
-/// [`PausedWords::refused`].
+/// [`PausedWords::refused`], and what the owner's page and the command line tell a person whose request the work
+/// refuses.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RefusedWhy {
@@ -156,8 +157,13 @@ pub struct RefusedWhy {
     pub read_too_far: String,
     pub not_cancelled: String,
     pub already_stopped: String,
-    pub no_one_spoken_to: String,
+    pub no_one_ended: String,
+    pub no_one_none_of_the_line: String,
+    pub no_one_not_reached: String,
+    pub no_one_not_spoken_to: String,
+    pub no_one_skipped: String,
     pub not_installed: String,
+    pub without_end: String,
 }
 
 /// What the engine handed out for a work that the work lacks: `{todo}` of [`PausedWords::stray`].
