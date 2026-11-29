@@ -1,6 +1,6 @@
 //! The real carriers of what the engine gives to be done: the engine's own acts with plain `git` in the project's
-//! repository and its host, the agents' rounds with the `claude` command line in each work's worktree, and the
-//! tools agents ask for. They are what `wf-agents run` carries the works out with where no script is given, as the
+//! repository and its host, the agents' rounds with the agents' program the installation names in each work's
+//! worktree, reached through its interface (crate `program`), and the tools agents ask for. They are what `wf-agents run` carries the works out with where no script is given, as the
 //! installation's settings say.
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
@@ -15,13 +15,14 @@
 //! - `acts`: the engine's acts, as the rounds of the cells they carry out on the host.
 //! - `changed`: what a work changed, worked out with git for its page.
 //! - [`returns`]: what came back, read in the form of return of its flow against the cell it was entered for.
-//! - [`cli`]: the command line of a round, and what it printed read into what came back and what it took.
+//! - [`cli`]: the command line of a round, the same for every program: its environment, its session, the files its
+//!   hooks read and write, and its stream, read by the program's reader, made into what came back and what it took.
 //! - [`permissions`]: what the agents of a line may run, and what they are told of it.
-//! - [`failure`]: the kind of cause of a round that failed, told apart by the fields the command line names the
+//! - [`failure`]: the kind of cause of a round that failed, told apart by the fields the program's stream names the
 //!   service's errors in and by the words of what it reported, and the looks at the network.
 //! - [`outside`]: the check of the outside the agents' rounds need, which the engine takes by itself while they wait
 //!   for it, and as the owner looks at the accounts' usage: an account in use, the network and a short request.
-//! - `agents`: the agents' rounds, run with the command line, a few at a time.
+//! - `agents`: the agents' rounds, run with the program, a few at a time.
 //! - [`catch_up`]: the work's branch taking main in as a run of a cell that changes the code starts.
 //! - `kept`: what each round of an agent was told and returned, where it is kept and how it is read back.
 //! - `tools`: the tools, `query` and `run_tests`.
@@ -71,6 +72,7 @@ use std::sync::Arc;
 
 use acts::Acts;
 use host::Host;
+pub use program::Registry;
 use projects::ByProject;
 use service::{Carriers, Rounds, Tools as ToolsTrait};
 use settings::Project;
@@ -81,7 +83,7 @@ pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, UPLOAD_RATE};
 pub use process::{STOP_WAIT, TAIL};
-pub use settings::{Settings, Wait};
+pub use settings::{Programs, Settings, Wait};
 pub use tools::{QUERY, Querying, RUN_TESTS};
 
 /// The carriers of these settings, keeping what they keep in the data directory: the installation's id, the works'
@@ -92,26 +94,29 @@ pub use tools::{QUERY, Querying, RUN_TESTS};
 ///
 /// Each project's acts and tools are carried out on the host its settings say: GitHub where they have a table for it,
 /// as the engine's GitHub App the settings name, and its local repository where they have none. The tokens of the
-/// accounts the agents run under are kept in the login keychain ([`keychain`]).
+/// accounts the agents run under are kept in the login keychain ([`keychain`]). The agents run with the program the
+/// settings name, of those the engine's binary registers, `programs`.
 pub fn carriers(
     settings: Settings,
+    programs: Registry,
     data: &Path,
     beside: flow::agents::Agents,
     flows: &[flow::Compiled],
 ) -> Result<Carriers, String> {
-    carry(settings, data, beside, flows).map(|(carriers, _, _)| carriers)
+    carry(settings, programs, data, beside, flows).map(|(carriers, _, _)| carriers)
 }
 
 /// The carriers [`carriers`] gives, the tokens of the accounts kept by what is given here in place of the login
 /// keychain, as a test keeps them.
 pub fn carriers_keeping(
     settings: Settings,
+    programs: Registry,
     data: &Path,
     beside: flow::agents::Agents,
     flows: &[flow::Compiled],
     tokens: Arc<dyn service::Tokens>,
 ) -> Result<Carriers, String> {
-    carry_keeping(settings, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
+    carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
 }
 
 /// The watch of main of a project's acts, with the project's name and the name of its main branch.
@@ -127,44 +132,49 @@ pub struct ProjectWatch {
 /// acts and the commits the engine makes say what is written beside the flows says, as the agents' rounds do.
 pub fn carry(
     settings: Settings,
+    programs: Registry,
     data: &Path,
     beside: flow::agents::Agents,
     flows: &[flow::Compiled],
 ) -> Result<(Carriers, Vec<ProjectWatch>, projects::Declarations), String> {
-    carry_keeping(settings, data, beside, flows, None)
+    carry_keeping(settings, programs, data, beside, flows, None)
 }
 
 /// The carriers, the watches and the declarations [`carry`] gives, the tokens of the accounts kept by what is given,
 /// or, with none, in the login keychain under the installation's id; the agents' program's directory, `profile` in the
-/// data directory, made where it is missing, whose settings file may name no credential and no permission mode.
+/// data directory, made where it is missing, whose settings files there the program in use finds no fault with.
 fn carry_keeping(
     settings: Settings,
+    programs: Registry,
     data: &Path,
     beside: flow::agents::Agents,
     flows: &[flow::Compiled],
     tokens: Option<Arc<dyn service::Tokens>>,
 ) -> Result<(Carriers, Vec<ProjectWatch>, projects::Declarations), String> {
+    let programs = settings.in_use(programs)?;
+    let program = programs.in_use().clone();
     let words = beside.acts.clone();
     // The worktrees are given to git by their path, which git would read against the repository's directory were it
     // relative.
     let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
     let installation = session::installation(&data)?;
     let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
-        let making = format!("{} {}", settings.agents.command, account::MAKE_TOKEN);
+        let making = program.making_token(&settings.program().command);
         Arc::new(keychain::Keychain::new(
             Path::new(keychain::SECURITY),
             &installation,
             making,
+            program.token_life_ms(),
         ))
     });
     let profile = account::profile(&data);
     std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
     // The hook that ends the agents' commits with the item and the work, which each round's git is given.
     commit_lines::install(&data)?;
-    // The program reads its own settings file there with every command: one that gives it a credential of no
-    // account's, or names a permission mode it would ignore, keeps the engine from starting (decisions
+    // The program reads its own settings there with every command: one that gives it a credential of no account's, or
+    // names a permission mode it would ignore, keeps the engine from starting (decisions
     // the-programs-directory-is-the-engines and permissions-are-rules-not-a-mode).
-    let faults = account::settings_file_faults(&profile);
+    let faults = program.directory_faults(&profile);
     if !faults.is_empty() {
         return Err(faults.join("; "));
     }
@@ -178,7 +188,7 @@ fn carry_keeping(
     let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
     // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
     let machines = Arc::new(host::github::Machines::new(clock.clone()));
-    let (declared, faults) = projects::declared(&settings, &beside, flows);
+    let (declared, faults) = projects::declared(&settings, programs.registered(), &beside, flows);
     if !faults.is_empty() {
         return Err(faults.join("; "));
     }
@@ -260,10 +270,17 @@ fn carry_keeping(
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
     }
     let slots = settings.agents.slots;
-    let outside = outside::Check::of(&settings, &beside, tokens.clone(), &profile)?;
+    let outside = outside::Check::of(&settings, &beside, tokens.clone(), &profile, program)?;
     let carriers = Carriers {
         slots,
-        agents: Arc::new(Agents::new(settings, data.clone(), installation, of, tokens.clone())),
+        agents: Arc::new(Agents::new(
+            settings,
+            programs,
+            data.clone(),
+            installation,
+            of,
+            tokens.clone(),
+        )),
         acts: Arc::new(ByProject {
             of: acts,
             said: beside.installation.no_project.clone(),
@@ -388,7 +405,9 @@ mod tests {
             command: "printenv RUSTUP_AUTO_INSTALL GIT_ALLOW_PROTOCOL > a.lock".to_string(),
             files: vec!["a.lock".to_string()],
         }];
-        let mut settings = crate::Settings::read(include_str!("../install.sample.toml")).expect("the sample reads");
+        let programs = crate::Registry::new(vec![std::sync::Arc::new(claude::Claude)], "claude").expect("one program");
+        let mut settings =
+            crate::Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
         settings.agents.env = vec!["WF_LOCK_TEST_KEPT".to_string()];
         let lock = crate::tools::Locking::of(&declaration, &beside, &settings);
         assert_eq!(lock.named, ["WF_LOCK_TEST_KEPT"]);

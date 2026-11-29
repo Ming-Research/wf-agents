@@ -16,8 +16,8 @@ use crate::event::{Effect, Event, Gate, Hold, Refused};
 use crate::handed_in;
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, Session,
-    ShortOfTime, Talked, Time, Timed, Work,
+    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, SaidSession,
+    Session, ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -326,6 +326,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Filled { .. }
         | Event::Measured { .. }
         | Event::LeftBehind { .. }
+        | Event::SaidSession { .. }
         | Event::Forked { .. }
         | Event::Pulled { .. }
         | Event::Timed { .. }
@@ -819,6 +820,20 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             let at = work.tick();
             work.left_behind.push(LeftBehind { at, of, processes });
+        }
+        Event::SaidSession { run, attempt, id } => {
+            let number = began(work, run);
+            if number == ended(work, run) {
+                return Err(Refused::NoRoundUnderWay(run));
+            }
+            let at = work.tick();
+            work.said_sessions.push(SaidSession {
+                at,
+                run,
+                round: number,
+                attempt,
+                id,
+            });
         }
         Event::Forked { run, round, spent } => {
             // A round that began, at the place its run's entry says; a work that has ended has its fork's cost too.

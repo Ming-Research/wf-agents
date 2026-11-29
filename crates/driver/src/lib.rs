@@ -1916,7 +1916,9 @@ impl Driver {
         let (Some(policy), Some(held)) = (&self.policy, self.works.get(&work)) else {
             return history::Lines::default();
         };
-        let model = (policy.model)(&held.item, cell).unwrap_or_default();
+        let model = ((policy.model)(&held.item, cell))
+            .map(|model| (policy.model_of)(&policy.program, &model))
+            .unwrap_or_default();
         let mut lines = history::Lines::of(&self.history(&held.head.flow), &cell.id, &model, policy.samples);
         // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
         let others: Vec<(f64, f64)> = (self.works.iter())
@@ -3033,20 +3035,27 @@ impl Held {
     /// The work as the store keeps it, held at fault by the driver: nothing more is decided of it, so it no longer holds
     /// the turn of its project and wants none, and the works that wait for the turn go on. Its rounds are read as the
     /// store keeps them.
-    fn hold_at_fault(&mut self, kept: Work) {
+    fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
         self.work = kept;
         self.standing = Standing::AtFault;
         self.turned.clear();
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work);
         self.warm.clear();
-        self.part = self.part_of();
+        self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
     }
 
     /// What the work adds to the judgments of its flow, as it is held now ([`judged::Part::of`]).
-    fn part_of(&self) -> judged::Part {
+    fn part_of(&self, model_of: prices::ModelOf<'_>) -> judged::Part {
         let compiled = (!matches!(self.on, On::NotKept { .. })).then_some(&*self.flow);
-        judged::Part::of(self.head.number, compiled, self.on.reading(), &self.work, &self.samples)
+        judged::Part::of(
+            self.head.number,
+            compiled,
+            self.on.reading(),
+            &self.work,
+            &self.samples,
+            model_of,
+        )
     }
 
     /// Works out again how the work stands, its rounds that are history, its rounds as the waits every work shares
@@ -3057,7 +3066,7 @@ impl Held {
             Some(end) => Standing::Ended(end),
             None => standing_of(&self.flow, &self.work),
         };
-        self.samples = samples_of(&self.flow, &self.on, &self.work);
+        self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work);
         if self.on.installed() {
             self.turned
@@ -3066,7 +3075,7 @@ impl Held {
             self.turned.clear();
         }
         self.warm_again(policy);
-        self.part = self.part_of();
+        self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
     }
 
@@ -3191,7 +3200,7 @@ fn step(
         Err(engine::Refused::WithoutEnd(_)) => {
             let mut kept = store.load(held.head.number).map_err(Halt::Store)?;
             kept.read_through(&held.work.readings);
-            held.hold_at_fault(kept);
+            held.hold_at_fault(kept, policy);
             return Ok((Vec::new(), true));
         }
         Err(refused) => return Err(Halt::Refused(refused)),
@@ -3284,18 +3293,32 @@ fn wake_of(outage: &Outage, looked: Option<(Time, bool)>) -> Option<(Time, bool)
 /// The rounds of the work that are history ([`history::samples`]), as the version it is on tells each round's line, and
 /// each round's cell as it is on the flow installed: through the renumberings since, for a work on an earlier version,
 /// and none, for a work on no version kept, whose rounds are history of the flow's alone.
-fn samples_of(flow: &Compiled, on: &On, work: &Work) -> Vec<history::Sample> {
+/// The model a try ran on, by the name its program gives the model, as the policy says ([`Policy::model_of`]); without
+/// a policy, by the name the try recorded.
+fn model_of(policy: Option<&Policy>) -> prices::ModelOf<'_> {
+    match policy {
+        Some(policy) => &*policy.model_of,
+        None => &as_recorded,
+    }
+}
+
+/// The name of a model as a try recorded it, whatever its program.
+fn as_recorded(_: &str, model: &str) -> String {
+    model.to_string()
+}
+
+fn samples_of(flow: &Compiled, on: &On, work: &Work, model_of: prices::ModelOf<'_>) -> Vec<history::Sample> {
     match on {
-        On::Installed { .. } => history::samples(flow, work),
+        On::Installed { .. } => history::samples(flow, work, model_of),
         On::Earlier { outline, reading, .. } => {
             let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
             let now = |cell: &CellId| {
                 let now = reading.cell(cell);
                 flow.flow.place(&now).map(|_| now)
             };
-            history::samples_read(work, &line_of, &now)
+            history::samples_read(work, &line_of, &now, model_of)
         }
-        On::NotKept { .. } => history::samples_read(work, &|_| None, &|_| None),
+        On::NotKept { .. } => history::samples_read(work, &|_| None, &|_| None, model_of),
     }
 }
 
@@ -3417,6 +3440,7 @@ mod tests {
         let run = round_of(driver, work);
         if block == "text" {
             let on = engine::RanOn {
+                program: "claude".to_string(),
                 level: "1".to_string(),
                 model: "opus".to_string(),
                 effort: None,
@@ -3508,6 +3532,8 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
             warm: None,
@@ -3568,6 +3594,8 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
             warm: None,

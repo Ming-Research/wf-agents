@@ -243,6 +243,7 @@ impl Sim {
     /// A try of the round begins and its message fills these into its session, as the carrier says them.
     pub fn tries(&mut self, round: &Given, attempt: usize, fills: Vec<Fill>) {
         let on = RanOn {
+            program: "a program".to_string(),
             level: "2".to_string(),
             model: "a model".to_string(),
             effort: None,

@@ -44,6 +44,7 @@ fn kept_of(real: &Real, work: WorkNumber, run: decide::RunId, round: usize, try_
 /// program, under the account the tests take.
 fn on(real: &Real, level: &str, model: &str) -> RanOn {
     RanOn {
+        program: "claude".to_string(),
         level: level.to_string(),
         model: model.to_string(),
         effort: Some("high".to_string()),
@@ -168,8 +169,14 @@ async fn a_try_keeps_what_it_ran_on_after_the_settings_give_its_level_another_mo
     real.act(work, Act::Resume);
     real.until(|real| real.waited_question(work).is_some()).await;
     // The settings change while the build waits for the owner's answer: level 1 runs on another model from now on.
-    let level = real.settings.agents.levels.get_mut("1").expect("level 1");
-    level.model = "claude-opus-5-5".to_string();
+    let models = &mut real
+        .settings
+        .agents
+        .programs
+        .get_mut(claude::NAME)
+        .expect("claude")
+        .models;
+    models.insert("1".to_string(), "claude-opus-5-5".to_string());
     real.restart();
     let waits = |real: &Real| {
         let decision = real.decision(work);

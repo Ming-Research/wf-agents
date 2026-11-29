@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 71);
+    assert_eq!(tables.len(), 72);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -308,6 +308,48 @@ fn a_file_made_with_the_first_version_of_the_schema_is_migrated_and_its_pauses_r
     let before = dump(&old.path);
     old.open();
     assert_eq!(dump(&old.path), before, "opening the migrated file again changed it");
+}
+
+// A file of version 43 is migrated: each try it kept ran with `claude`, the one agents' program there was, whatever a
+// store of this version would say of it, and it keeps no session id a program said, whose table version 44 adds,
+// empty. Fails where the migration names no program, names another, or leaves the table out. Milliseconds.
+#[test]
+fn a_file_of_version_43_is_migrated_and_each_of_its_tries_reads_as_run_with_claude() {
+    let mut work = of_the_new_form();
+    for ran in &mut work.ran {
+        ran.on.program = "another program".to_string();
+    }
+    let at = work.tick();
+    let ran = work.ran.last().expect("a try").clone();
+    work.said_sessions.push(work::SaidSession {
+        at,
+        run: ran.run,
+        round: ran.round,
+        attempt: ran.attempt,
+        id: "the program's own id".to_string(),
+    });
+    let (old, new) = kept_in(43, &work);
+    let store = old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert!(!loaded.ran.is_empty(), "the work's tries are kept");
+    assert!(
+        loaded.ran.iter().all(|ran| ran.on.program == "claude"),
+        "{:?}",
+        loaded.ran
+    );
+    assert_eq!(loaded.said_sessions, []);
+    let mut before = work;
+    for ran in &mut before.ran {
+        ran.on.program = "claude".to_string();
+    }
+    before.said_sessions.clear();
+    assert_eq!(loaded, before, "the rest is read as it was kept");
 }
 
 #[test]
@@ -760,11 +802,13 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         .collect();
     continuing_nothing.sort();
     assert_eq!(after["items"], continuing_nothing);
-    // Each try's row is carried whole, what it held as its account its directory, and its account none.
+    // Each try's row is carried whole, what it held as its account its directory, its account none, and its program
+    // the one every try ran on before tries recorded their program.
     let mut moved: Vec<Vec<String>> = (before["ran"].iter())
         .map(|row| {
             let mut row = row.clone();
             row.push("Null".to_string());
+            row.push("Text(\"claude\")".to_string());
             row
         })
         .collect();
