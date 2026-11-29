@@ -564,6 +564,13 @@ describe('why a line began a new session, in words', () => {
     );
     expect(sessionWords({ kind: 'changed', context: null })).toBe(changed);
   });
+
+  // The words of a session begun for another agents' program name the program the session left.
+  it('names the program the session it left was begun with', () => {
+    expect(sessionWords({ kind: 'program', was: 'claude' })).toBe(
+      "a new one, its rounds running with another agents' program than claude",
+    );
+  });
 });
 
 describe('reasons said one after another', () => {

@@ -43,12 +43,11 @@ Each tool is a field of `tools` under its name, holding a list of requests. The 
 and the cell is entered again once their results are in.'''
 
 # What a cell is told it writes, with its task, where the session lacks it: its blocks, each on a line, after the
-# heading; after the list, `owner_reads`, once, where a block of the list is one the owner reads, and `every_time`,
-# once, where a block of the list is one the cell hands in every time; then the words of each block it writes that has
-# words of its own (`words` in the block's file), each a paragraph, in the order of the list, each followed by its
-# `words_if_marked` where a block of the list is one the cell hands in every time; `none` where it writes none. A line
-# says after the block's name each mark that holds: that it is a choice, `{values}` its values; that the owner reads
-# it; that the cell hands it in every time.
+# heading; after the list, `owner_reads`, once, where a block of the list is one the owner reads; then the words of
+# each block it writes that has words of its own (`words` in the block's file), each a paragraph, in the order of the
+# list, each followed by its `words_if_marked` where a block of the list is one the cell hands in every time; `none`
+# where it writes none. A line says after the block's name each mark that holds: that it is a choice, `{values}` its
+# values; that the owner reads it; that the cell hands it in every time.
 [outputs]
 heading = "## What this cell returns"
 block = "- `{block}`{choice}{shown}{must_write}: {what}"
@@ -59,6 +58,23 @@ must_write = " (hand it in every time)"
 owner_reads = '''
 Write what the owner reads in `owner.language`, with technical terms in their English original. If a diagram says
 it more plainly than words, draw it in a small ```mermaid or ```dot fence, and do not say it again in words.'''
-every_time = '''
-Write each block marked "hand it in every time" in every return, changed or not: handed in again with its value
-unchanged, it runs no cell.'''
+
+# What each round of a cell is told of the rules the engine holds its return to, from the same list the engine checks
+# a return by: after the heading, an `item` for each rule the check holds that round to, in the order of the blocks
+# the cell writes. `every_time`, a block the cell hands in every time, `{block}` its name, and once after the list,
+# where a line of it is one of these, `every_time_after`; `nothing_but`, a value of a choice that stands with nothing
+# but some blocks, `{block}` the choice, `{value}` the value and `{only}` the blocks, each as `only` says, joined by
+# `between`, or `alone` where it stands with nothing beside it; `verdict`, a verdict, `{fails}` its value that does
+# not pass and `{dialogue}` the dialogue its points go in. A round whose cell still waits for the results of calls or
+# for an answer is held to no block it hands in every time and to no verdict, and is told neither; a round that
+# completes a return sent back, and a cell held to no rule, are told nothing of it.
+[hands_in]
+heading = "## What this return holds"
+item = "- {text}"
+every_time = "`{block}` (hand it in every time): in this return, changed or not."
+every_time_after = "Handed in again with its value unchanged, such a block runs no cell."
+nothing_but = "With `{block}` `{value}`, the return holds nothing but {only}."
+only = "`{block}`"
+between = ", "
+alone = "With `{block}` `{value}`, the return holds nothing else."
+verdict = "With `{block}` `{fails}`, your points go in `{dialogue}`."

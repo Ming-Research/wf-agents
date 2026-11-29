@@ -24,7 +24,7 @@ fn judge() -> Spec {
         fails: "no".to_string(),
         dialogue: "opinions".into(),
     };
-    s.verdicts = BTreeMap::from([("verdict".into(), verdict)]);
+    s.rules.verdicts = BTreeMap::from([("verdict".into(), verdict)]);
     s
 }
 

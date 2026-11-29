@@ -140,6 +140,9 @@ pub enum Event {
     /// which its carrier stopped before it gave the program's end: a try of the round under way, the check of an act's
     /// round under way or of a call with no result yet, or a keep-warm ping.
     LeftBehind { of: Left, processes: usize },
+    /// The program of the try of this number of the round of the run that is under way said the session it runs in by
+    /// this id, its own.
+    SaidSession { run: RunId, attempt: usize, id: String },
     /// A keep-warm ping of the session of this number of the line ended, having taken this, or failed for this
     /// reason, as [`Effect::Ping`] asked.
     Pinged {

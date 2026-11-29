@@ -27,7 +27,7 @@ The flow's files are laid out by concept, one thing to a file: what every agent 
 - replaced: The project's declaration among the flow's files was on main; the owner changed it, because the declaration is the project's, and the flow's files hold what is the same for every project.
 
 ### decision only-how-the-system-works-is-written-by-hand
-Of what agents are told, only how the system works is written by hand, once for all flows; what each cell may return is built from the definitions of its line and of the cell.
+Of what agents are told, only how the system works is written by hand, once for all flows; what each cell may return, and the rules its return is held to, are built from the definitions.
 - replaced: One hand-written file that mixed how to work, how to read a message and how to return, and gave each cell all its line could return, was on main; the owner changed it, because it held three things in one and copied what the definitions say.
 
 ### decision why-a-cell-exists-is-a-comment

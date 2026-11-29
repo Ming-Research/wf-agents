@@ -21,7 +21,7 @@ A return asking for no call, from a line that may change the work, is sent back 
 - rejected: an agent proposed that the engine delete every untracked file as a round ends; the owner rejected it, because it would delete a new file the agent forgot to commit, losing work already paid for, and cannot tell a cache from a new file.
 
 ### decision heavy-commands-are-the-projects
-Every agent is refused pushing and the agents' program the installation names, as the file beside the flows says, and the heavy commands its project's declaration names, each whole.
+Every agent is refused pushing and the command of each agents' program the installation names, as the file beside the flows says, and the heavy commands its project's declaration names, each whole.
 - replaced: A list of heavy commands written in the engine, other projects' commands among them, with pushing refused in the code, was on main; the owner changed it, because what belongs to a project goes in its own declaration, and only the engine pushes.
 - replaced: The agents' program written by name in the file beside the flows was on main; the owner changed it, because wf-agents is not to assume one agent program, and an installation may name another.
 - replaced: Letting a line that writes run the lock-updating commands its project's declaration named, though a heavy command covers them, was on main; the owner changed it, because the allowed rules give `Bash` whole and a refusal beats an allow, so it could never take effect.
@@ -46,7 +46,7 @@ The engine refuses `permissions.defaultMode` in the program's settings file; per
 - replaced: Accepting --permission-mode in the arguments, and reading bypassPermissions and auto as allowing every command, was on main; the owner changed it, because the program starts in default mode under CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which the engine always sets.
 
 ### decision the-flow-says-what-agents-may-do
-What agents may do is said in one file beside the flows, in words that name no program, which the carrier turns into the agents' program's own arguments each round; the installation gives none.
+What agents may do is said in one file beside the flows, in words naming no program, which the agents' program in use turns into its own arguments each round; the installation gives none.
 - replaced: Giving the program arguments in the installation (`agents.args`) was on main; the owner changed it, because the set is the same on every machine, so each installation copied it, the copies drifted, and one held a machine's path.
 - rejected: an agent proposed a file beside the flows that writes the program's own tool names and rules; the owner rejected it, because the flow would carry one program's way of writing, and an installation that names another program would be wrong (Article 1).
 - rejected: an agent proposed the rules as constants in the carrier's code; the owner rejected it, because it breaks principle agents-get-only-what-the-flow-gives, and the rules could be seen only in code, outside the protected files.

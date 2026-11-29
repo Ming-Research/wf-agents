@@ -48,9 +48,10 @@ pub const REFUSED_FILE: &str = "refused.toml";
 /// tree's rules, the same for every project.
 pub const TREE_FILE: &str = "tree.toml";
 
-/// The slot in an entry of [`REFUSED_FILE`] that stands for the agents' program the installation names
-/// (`agents.command`): the only slot the file may hold, filled where the refusals are made.
-pub const PROGRAM_SLOT: &str = "{agents.command}";
+/// The slot in an entry of [`REFUSED_FILE`] that stands for the command of each agents' program the installation names
+/// (`agents.programs.<name>.command`), the entry refused once for each: the only slot the file may hold, filled where
+/// the refusals are made.
+pub const PROGRAM_SLOT: &str = "{agents.commands}";
 
 /// The file, in `agents/`, of what every agent may do, in words that name no program.
 pub const ALLOWED_FILE: &str = "allowed.toml";
@@ -303,6 +304,9 @@ pub struct ProgramWords {
     pub not_a_result: String,
     /// The program said it failed and gave no reason.
     pub no_reason: String,
+    /// A try ran with an agents' program this build of the engine does not register, so that none of those it
+    /// registers reads what the try printed: `{program}` the program's name.
+    pub unregistered: String,
 }
 
 /// What the engine's check of the outside of the agents' rounds found down, where it says it itself.
@@ -775,8 +779,8 @@ pub struct Protected {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Refused {
-    /// Each a command with the start of its arguments. An entry may be [`PROGRAM_SLOT`], the agents' program the
-    /// installation names.
+    /// Each a command with the start of its arguments. An entry may hold [`PROGRAM_SLOT`], the command of each agents'
+    /// program the installation names.
     pub commands: Vec<String>,
     /// The variables every start of the agents' program has in its environment, whatever its project, each by its
     /// name, for what a command's spelling cannot refuse: they are the engine's own and no declaration or setting may
@@ -1248,6 +1252,7 @@ pub struct Return {
     pub form: Form,
     pub how_you_return: Told,
     pub outputs: Outputs,
+    pub hands_in: HandsIn,
 }
 
 /// `agents/asks.toml`: the questions the engine itself asks the owner, by what it found of a work.
@@ -1333,8 +1338,29 @@ pub struct Outputs {
     pub none: String,
     /// What follows the list, once, where a block of it is one the owner reads.
     pub owner_reads: String,
-    /// What follows the list, once, where a block of it is one the cell must hand in every time.
+}
+
+/// What each round of a cell is told of the rules its return is held to, as `[hands_in]` of `return.toml` words them:
+/// after the heading, a line for each, in `item`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandsIn {
+    pub heading: String,
+    pub item: String,
+    /// A block the cell must hand in every time, `{block}` its name.
     pub every_time: String,
+    /// What follows the list, once, where a line of it is one of `every_time`.
+    pub every_time_after: String,
+    /// A value of a choice that stands with nothing but some blocks: `{block}` the choice, `{value}` the value, and
+    /// `{only}` the blocks, each in `only`, joined by `between`.
+    pub nothing_but: String,
+    pub only: String,
+    pub between: String,
+    /// A value of a choice that stands with nothing beside it, `{block}` and `{value}` as in `nothing_but`.
+    pub alone: String,
+    /// A verdict: `{block}` the choice, `{fails}` its value that does not pass, `{dialogue}` the dialogue its points go
+    /// in.
+    pub verdict: String,
 }
 
 /// A field of a return that is the engine's, which every agent cell has: `agents/return/fields/<name>.toml`. It is a
@@ -1851,6 +1877,8 @@ pub enum Part {
     Results,
     /// Why what a round of the run returned was sent back, where its session lacks it.
     SentBack,
+    /// The rules of which blocks the round's return holds, as `[hands_in]` of `return.toml` says.
+    HandsIn,
     /// Each datum or group the cell watches that is new to it.
     New,
 }
@@ -1868,6 +1896,7 @@ impl Part {
             Part::Task => "task",
             Part::Results => "results",
             Part::SentBack => "sent_back",
+            Part::HandsIn => "hands_in",
             Part::New => "new",
         }
     }
@@ -2373,6 +2402,7 @@ fn cost(path: &Path) -> Result<Cost, String> {
             ("program.lines_too_long", &program.lines_too_long),
             ("program.not_a_result", &program.not_a_result),
             ("program.no_reason", &program.no_reason),
+            ("program.unregistered", &program.unregistered),
             ("check.request", &check.request),
             ("work.failed", &work.failed),
         ],

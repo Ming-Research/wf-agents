@@ -73,7 +73,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 43;
+pub const SCHEMA_VERSION: u32 = 44;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -227,6 +227,9 @@ const MIGRATIONS: &[Migration] = &[
         ),
         then: Some(tables::place_the_talks_messages),
     },
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611281952-keep-the-program-of-each-try-and-the-session-it-said.sql"
+    )),
 ];
 
 // The migrations bring a database of every earlier version to this one.

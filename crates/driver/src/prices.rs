@@ -2,21 +2,21 @@
 //! pings a wait of a session on the model is worth. No model is named here, and the engine keeps no table of prices: a
 //! model released tomorrow is priced and kept warm from what the program reports of it, as one released before is.
 //!
-//! The service prices every model in one shape, from what a token sent fresh costs: a write to the prompt cache kept
-//! five minutes costs 1.25 times that, one kept an hour twice, and a token that comes back five times; a read from the
-//! cache costs a share of it that differs from model to model. So two prices make a model's: a token sent fresh, and a
-//! token read from the cache. What the program reports a round or a keep-warm ping cost is its tokens at those two
+//! The service a program calls prices every model in one shape, which the program says ([`Shape`]), from what a token
+//! sent fresh costs: a write to the prompt cache and a token that comes back each cost a number of those; a read from
+//! the cache costs a share of it that differs from model to model. So two prices make a model's: a token sent fresh,
+//! and a token read from the cache. What the program reports a round or a keep-warm ping cost is its tokens at those two
 //! prices, and the reports of the work's rounds and pings on a model, which mix reading, writing and answering in
 //! different measure, tell the two prices that fit them best ([`learned`]). A cost the engine worked out itself, its
-//! program having printed no result to say it, is no report and is left out. The program keeps its sessions an hour,
-//! so what it writes to the cache is taken as kept an hour.
+//! program having printed no result to say it, is no report and is left out. A model is known by the name its program
+//! gives it without what it writes beside it for how it runs it, as the program says ([`crate::Policy::model_of`]).
 //!
 //! A ping is worth sending while what it costs, reading the session once, is less than what it saves: the session
-//! written to the cache again for an hour at the next round, beyond reading it then. Both are the session's tokens at
-//! the model's prices, so the number of pings a wait is worth is the ratio of the two prices less one, whatever the
-//! session's size ([`Prices::pings_worth`]). Where the work's reports do not tell a model's prices, as before its
-//! second report, a wait is worth [`UNMEASURED_PINGS`]: a read costs no more than a tenth of a token sent fresh on any
-//! model, so that many pings are worth sending whatever the model.
+//! written to the cache again at the next round, beyond reading it then. Both are the session's tokens at the model's
+//! prices, so the number of pings a wait is worth is the ratio of the two prices less one, whatever the session's size
+//! ([`Prices::pings_worth`]). Where the work's reports do not tell a model's prices, as before its second report, a wait
+//! is worth what it is at the dearest a read is on any of the service's models ([`Shape::unmeasured_pings`]), so that
+//! many pings are worth sending whatever the model.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,22 +24,31 @@ use decide::RunId;
 use flow::Compiled;
 use work::{Spent, Work};
 
-/// What a write to the cache kept five minutes costs, as a number of tokens sent fresh.
-pub const WRITE_5M: f64 = 1.25;
+/// How the service the agents' program calls prices a model's tokens, each as a number of tokens sent fresh: a write
+/// to the prompt cache, kept as long as the program keeps its sessions there, and a token that comes back; and the
+/// most a token read from the cache costs on any of its models. The program says it; none is written here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    pub written: f64,
+    pub output: f64,
+    pub read_most: f64,
+}
 
-/// What a write to the cache kept an hour costs, as a number of tokens sent fresh.
-pub const WRITE_1H: f64 = 2.0;
-
-/// What a token that comes back costs, as a number of tokens sent fresh.
-pub const OUTPUT: f64 = 5.0;
-
-/// How many pings one wait of a session is worth where nothing tells its model's prices: what an hour's write costs
-/// over what a read costs, at the dearest a read is on any model, a tenth of a token sent fresh, less one.
-pub const UNMEASURED_PINGS: u32 = 19;
+impl Shape {
+    /// How many pings one wait of a session is worth where nothing tells its model's prices: as many as at the dearest
+    /// a read is on any of the service's models, so that none is sent that is not worth it whatever the model.
+    pub fn unmeasured_pings(&self) -> u32 {
+        Prices {
+            input: 1.0,
+            read: self.read_most,
+        }
+        .pings_worth(self)
+    }
+}
 
 /// What a model's tokens cost, in millionths of a dollar a token, which is dollars a million tokens: one sent fresh,
 /// neither read from the cache nor written to it, and one read from the cache. What a write and a token that comes
-/// back cost follows from the first ([`WRITE_5M`], [`WRITE_1H`], [`OUTPUT`]).
+/// back cost follows from the first, in the service's shape ([`Shape`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prices {
     pub input: f64,
@@ -47,59 +56,59 @@ pub struct Prices {
 }
 
 impl Prices {
-    /// How many keep-warm pings one wait of a session on the model is worth: as many as cost, each reading the session,
-    /// no more than writing it to the cache for an hour would beyond reading it, which a ping saves where the session's
-    /// next round comes before the cache lets it go.
-    pub fn pings_worth(&self) -> u32 {
+    /// How many keep-warm pings one wait of a session on the model is worth, in the service's shape: as many as cost,
+    /// each reading the session, no more than writing it to the cache again would beyond reading it, which a ping saves
+    /// where the session's next round comes before the cache lets it go.
+    pub fn pings_worth(&self, shape: &Shape) -> u32 {
         // The small margin keeps a ratio such as 16.0 / 0.2, which floating point may make 79.99..., at 80.
-        let pings = WRITE_1H * self.input / self.read - 1.0 + 1e-9;
+        let pings = shape.written * self.input / self.read - 1.0 + 1e-9;
         // A float past what a u32 holds is cast to the most it holds, and one that is no number to none.
         pings.max(0.0).floor() as u32
     }
 }
 
-/// The name of a model without the context window it runs with: `claude-opus-5-5[1m]` is `claude-opus-5-5`.
-pub fn id(model: &str) -> &str {
-    model.split('[').next().unwrap_or(model)
-}
+/// The model a try ran on, by the name of the model it names whatever its program writes beside it ([`model_of`]).
+pub type ModelOf<'a> = &'a dyn Fn(&str, &str) -> String;
 
-/// What the tokens of the model of this name, with or without its context window, cost as the work's own reports
-/// show them: the rounds of the work on the model whose cost the program reported, and the pings that read the
-/// sessions of its lines on the model. None where they do not tell both prices: where fewer than two of them report a
-/// cost, where they all mix their tokens in one measure, or where a price comes out at nothing or below.
-pub fn learned(flow: &Compiled, work: &Work, model: &str) -> Option<Prices> {
-    let model = id(model);
+/// What the tokens of the model `model` cost, in the service's shape, as the work's own reports show them: the rounds
+/// of the work on the model whose cost the program reported, and the pings that read the sessions of its lines on the
+/// model, each try's model known by the name `model_of` gives it of its program's. None where they do not tell both
+/// prices: where fewer than two of them report a cost, where they all mix their tokens in one measure, or where a price
+/// comes out at nothing or below.
+pub fn learned(flow: &Compiled, work: &Work, model: &str, model_of: ModelOf<'_>, shape: &Shape) -> Option<Prices> {
     let mut reports = Reports::default();
     for (&(run, round), spent) in &work.spent {
         let told = work::measured::of_round(&work.measured, run, round).is_some_and(|m| !m.priced);
-        if told && model_of(work, run, round).is_some_and(|on| id(on) == model) {
-            reports.add(spent);
+        if told && on_of(work, run, round).is_some_and(|on| model_of(&on.program, &on.model) == model) {
+            reports.add(spent, shape);
         }
     }
     for ping in work.pinged.iter().filter(|p| p.failed.is_none()) {
         let on_line = |run: RunId| crate::warm::line_of_run(flow, work, run) == Some(ping.line.as_str());
         let began = work::sessions::began_on(work, &ping.line, on_line, ping.session);
-        if began.is_some_and(|on| id(&on.model) == model) {
-            reports.add(&ping.spent);
+        if began.is_some_and(|on| model_of(&on.program, &on.model) == model) {
+            reports.add(&ping.spent, shape);
         }
     }
     reports.prices()
 }
 
 /// What the tokens of each model the work's rounds ran on cost, as the work's own reports show them ([`learned`]), by
-/// the model's name without its context window; a model they do not tell is not there.
-pub fn learned_all(flow: &Compiled, work: &Work) -> BTreeMap<String, Prices> {
-    let models: BTreeSet<&str> = work.ran.iter().map(|ran| id(&ran.on.model)).collect();
+/// the name of the model `model_of` gives; a model they do not tell is not there.
+pub fn learned_all(flow: &Compiled, work: &Work, model_of: ModelOf<'_>, shape: &Shape) -> BTreeMap<String, Prices> {
+    let models: BTreeSet<String> = (work.ran.iter())
+        .map(|ran| model_of(&ran.on.program, &ran.on.model))
+        .collect();
     (models.into_iter())
-        .filter_map(|model| Some((model.to_string(), learned(flow, work, model)?)))
+        .filter_map(|model| Some((model.clone(), learned(flow, work, &model, model_of, shape)?)))
         .collect()
 }
 
-/// The model the round of this number of the run ran on: its last try's.
-fn model_of(work: &Work, run: RunId, round: usize) -> Option<&str> {
+/// What the round of this number of the run ran on: its last try's.
+fn on_of(work: &Work, run: RunId, round: usize) -> Option<&work::RanOn> {
     (work.ran.iter().rev())
         .find(|ran| ran.run == run && ran.round == round)
-        .map(|ran| ran.on.model.as_str())
+        .map(|ran| &ran.on)
 }
 
 /// Reports of what calls cost, by which the prices that fit them best are worked out: each report is its tokens sent
@@ -116,10 +125,10 @@ struct Reports {
 }
 
 impl Reports {
-    /// Adds what a round or a ping took. One that cost nothing reports no price, one whose cost was not all known
-    /// reports a part of it, and one kept before what was written to the cache was kept apart cannot be split: each of
-    /// them is left out.
-    fn add(&mut self, spent: &Spent) {
+    /// Adds what a round or a ping took, in the service's shape. One that cost nothing reports no price, one whose cost
+    /// was not all known reports a part of it, and one kept before what was written to the cache was kept apart cannot
+    /// be split: each of them is left out.
+    fn add(&mut self, spent: &Spent, shape: &Shape) {
         let Some(written) = spent.cache_written_tokens else {
             return;
         };
@@ -128,7 +137,7 @@ impl Reports {
         }
         let cost = spent.usd_micros as f64;
         let sent = spent.uncached_tokens.saturating_sub(written) as f64;
-        let a = (sent + WRITE_1H * written as f64 + OUTPUT * spent.output_tokens as f64) / cost;
+        let a = (sent + shape.written * written as f64 + shape.output * spent.output_tokens as f64) / cost;
         let b = spent.cached_tokens as f64 / cost;
         self.aa += a * a;
         self.ab += a * b;
@@ -154,10 +163,19 @@ impl Reports {
 mod tests {
     use super::*;
 
+    /// A service's shape: a write to the cache at twice a token sent fresh, a token that comes back at five times, and
+    /// a read at a tenth at the dearest.
+    const SHAPE: Shape = Shape {
+        written: 2.0,
+        output: 5.0,
+        read_most: 0.1,
+    };
+
     /// What a call of these tokens took at these prices: its cost in millionths of a dollar, and its tokens sent fresh,
-    /// written to the cache for an hour, read from it and come back.
+    /// written to the cache, read from it and come back.
     fn spent(p: Prices, fresh: u64, written: u64, read: u64, output: u64) -> Spent {
-        let usd = p.input * (fresh as f64 + WRITE_1H * written as f64 + OUTPUT * output as f64) + p.read * read as f64;
+        let usd = p.input * (fresh as f64 + SHAPE.written * written as f64 + SHAPE.output * output as f64)
+            + p.read * read as f64;
         Spent {
             usd_micros: usd.round() as u64,
             uncached_tokens: fresh + written,
@@ -168,12 +186,19 @@ mod tests {
         }
     }
 
+    impl Reports {
+        /// Adds what a call took in the tests' shape.
+        fn add_in(&mut self, spent: &Spent) {
+            self.add(spent, &SHAPE);
+        }
+    }
+
     /// Two pings, almost all reading, and a round that also wrote and answered.
     fn reports(p: Prices) -> Reports {
         let mut reports = Reports::default();
-        reports.add(&spent(p, 10, 60, 400_000, 20));
-        reports.add(&spent(p, 0, 40, 420_000, 12));
-        reports.add(&spent(p, 5_000, 50_000, 3_000_000, 20_000));
+        reports.add_in(&spent(p, 10, 60, 400_000, 20));
+        reports.add_in(&spent(p, 0, 40, 420_000, 12));
+        reports.add_in(&spent(p, 5_000, 50_000, 3_000_000, 20_000));
         reports
     }
 
@@ -194,14 +219,14 @@ mod tests {
                 "{learned:?}"
             );
             assert!((learned.read - prices.read).abs() < prices.read * 1e-9, "{learned:?}");
-            assert_eq!(learned.pings_worth(), worth, "{prices:?}");
+            assert_eq!(learned.pings_worth(&SHAPE), worth, "{prices:?}");
         }
         // Two rounds alone tell them too, where they mix their tokens in different measure.
         let p = Prices { input: 8.0, read: 0.2 };
         let mut rounds = Reports::default();
-        rounds.add(&spent(p, 5_000, 50_000, 3_000_000, 20_000));
-        rounds.add(&spent(p, 20_000, 300_000, 100_000, 5_000));
-        assert_eq!(rounds.prices().map(|p| p.pings_worth()), Some(79));
+        rounds.add_in(&spent(p, 5_000, 50_000, 3_000_000, 20_000));
+        rounds.add_in(&spent(p, 20_000, 300_000, 100_000, 5_000));
+        assert_eq!(rounds.prices().map(|p| p.pings_worth(&SHAPE)), Some(79));
     }
 
     // Nothing to tell the prices by gives none, never a price of nothing: no report, one report, one report twice, a
@@ -214,7 +239,7 @@ mod tests {
         let of = |spents: &[Spent]| {
             let mut reports = Reports::default();
             for spent in spents {
-                reports.add(spent);
+                reports.add_in(spent);
             }
             reports.prices()
         };
@@ -242,16 +267,16 @@ mod tests {
         );
     }
 
-    // Where nothing tells the prices, a wait is worth as many pings as at the dearest read any model has, a tenth of a
-    // token sent fresh, so that no ping is sent that is not worth it whatever the model; never none.
+    // Where nothing tells the prices, a wait is worth as many pings as at the dearest read any model of the service
+    // has, here a tenth of a token sent fresh, so that no ping is sent that is not worth it whatever the model; never
+    // none.
     #[test]
     fn a_wait_whose_prices_are_not_known_is_worth_the_pings_of_the_dearest_read() {
-        assert_eq!(Prices { input: 1.0, read: 0.1 }.pings_worth(), UNMEASURED_PINGS);
-    }
-
-    #[test]
-    fn a_models_name_is_read_without_its_context_window() {
-        assert_eq!(id("claude-opus-5-5[1m]"), "claude-opus-5-5");
-        assert_eq!(id("claude-next-9"), "claude-next-9");
+        assert_eq!(SHAPE.unmeasured_pings(), 19);
+        let dearer = Shape {
+            read_most: 0.25,
+            ..SHAPE
+        };
+        assert_eq!(dearer.unmeasured_pings(), 7);
     }
 }

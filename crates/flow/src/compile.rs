@@ -7,6 +7,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
+use decide::run::ReturnRules;
 use decide::{BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
 
 use serde::de::DeserializeOwned;
@@ -64,6 +65,28 @@ pub struct Compiled {
     /// The files it was compiled from, each by its path from the flow's directory with its text ([`Source::files`]):
     /// what the version the engine starts with is kept as (decision `a-version-is-kept-as-its-files-and-its-outline`).
     pub files: Vec<(String, String)>,
+}
+
+impl Compiled {
+    /// The rules of which blocks a return of the cell at this place of the walk holds: the blocks it must hand in every
+    /// time, the values of the choices it may write that stand with nothing but some blocks, and its verdicts. Both the
+    /// check of a return and the message of each round read them from here; none for a place the walk has not.
+    pub fn return_rules(&self, place: usize) -> ReturnRules {
+        let (Some(spec), Some(cell)) = (self.cells.get(place), self.flow.cells().get(place)) else {
+            return ReturnRules::default();
+        };
+        let nothing_but = (cell.outputs.iter())
+            .filter_map(|block| {
+                let only = &self.blocks.get(block)?.with_nothing_but;
+                (!only.is_empty()).then(|| (block.clone(), only.clone()))
+            })
+            .collect();
+        ReturnRules {
+            must_write: spec.must_write.clone(),
+            nothing_but,
+            verdicts: cell.verdicts.clone(),
+        }
+    }
 }
 
 /// What every agent cell of a flow reads, as its `flow.toml` writes it (`[every_agent]`): each name as written, with
