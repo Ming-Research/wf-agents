@@ -124,7 +124,7 @@ async fn two_declared_workflows_are_each_read_once_in_a_reading_and_each_as_its_
     let running = tokio::spawn(nightly.run(move |read| {
         let _ = said.send(read);
     }));
-    let first = vec![readings.recv().await.unwrap(), readings.recv().await.unwrap()];
+    let first = [readings.recv().await.unwrap(), readings.recv().await.unwrap()];
     assert_eq!(first[0].workflow, "nightly.yml");
     assert_eq!(first[0].state, NightlyState::Passed);
     assert_eq!(first[0].run.as_ref().map(|run| run.id), Some(2));
@@ -138,7 +138,7 @@ async fn two_declared_workflows_are_each_read_once_in_a_reading_and_each_as_its_
     };
     assert_eq!(asked(&hub), 2, "one request for each workflow");
     tokio::time::advance(std::time::Duration::from_secs(3600)).await;
-    let second = vec![readings.recv().await.unwrap(), readings.recv().await.unwrap()];
+    let second = [readings.recv().await.unwrap(), readings.recv().await.unwrap()];
     assert_eq!(asked(&hub), 4, "one request for each workflow in each reading");
     assert_eq!(
         hub.github()
