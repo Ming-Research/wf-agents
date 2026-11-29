@@ -31,7 +31,7 @@ share a line. A line says the function, a class, and why.
 
 ## What it came to
 
-1236 lines: 616 default is right, 510 not a fallback, 85 fixed here, 14 changed here with no test yet, 11 found and not fixed here.
+1236 lines: 616 default is right, 510 not a fallback, 89 fixed here, 10 changed here with no test yet, 11 found and not fixed here.
 
 The last two classes are open work: the sweep found more than one round can fix and prove, and this record keeps what
 it did not. Nothing in the `found, not fixed here` class is said to be right.
@@ -598,7 +598,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - client/src/works/History.tsx:StepRow — default is right: a row with no mark from another cell has no words for it, and then no title (`fromHere?.words ?? ''`, `words || undefined`).
 - client/src/works/Round.tsx:DoneList — not a fallback: `done` is null only while the read is under way, which is said as "Reading", and a failed read is said as "It could not be read", so `done ?? []` only draws a list that was given.
 - client/src/works/StepPanel.tsx:CallLine — fixed here: a call that has ended and is read with no result now throws "The work shows no result of call ..." instead of showing empty text, test: says the work shows no result where a call that has ended is read with none, and shows no empty result.
-- client/src/works/StepPanel.tsx:RoundPart — changed here, no test yet: a handed-in block missing from the round's page throws where it was read as empty content, but no test gives it a missing row.
+- client/src/works/StepPanel.tsx:RoundPart — fixed here: a handed-in block missing from the round's page throws where it was read as empty content; test: the Step of the work's item window says the work shows no content of what a sent-back return handed in where the round holds none of it, and shows no empty content.
 - client/src/works/StepPanel.tsx:RunStep — default is right: `ran.effort ?? ''` leaves out the effort of a model with none, `cell?.given ?? []` and `cell?.watches ?? []` are of a cell the outline always holds for a run (it says "not in this version" where the version has none), and `rounds[i + 1]?.began ?? Infinity` leaves the last round's calls unbounded.
 - client/src/works/StepPanel.tsx:RunStep — not a fallback: `b.version as number` is safe because `inputs` keeps only blocks whose version is not null.
 - client/src/works/StepPanel.tsx:WriteStep — default is right: `version?.number ?? null` makes `VersionName` say "none" for a write whose version the page does not show.
@@ -783,7 +783,7 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/wf-agents/src/main.rs:check — not a fallback: an unreadable flow is printed with `eprintln!` and returns `ExitCode::FAILURE`, faults are printed one per line, and `println!` only reports a flow that compiled.
 - crates/wf-agents/src/main.rs:listed_as — default is right: the name is only a list label (documented as the directory's name where the flow does not compile), and the page shows the unreadable or faulty definition itself when it is opened.
 - crates/wf-agents/src/main.rs:page — not a fallback: each `eprintln!` (flows offered twice, runtime, bind and server failures) is followed by `ExitCode::FAILURE`, and `println!` prints the address of the page.
-- crates/wf-agents/src/main.rs:page — changed here, no test yet: a failed `local_addr()` of a bound listener now fails the command with why, where it printed the address asked for; no test: the system call cannot be made to fail in a test.
+- crates/wf-agents/src/main.rs:page — fixed here: a failed read of the address a bound listener is at fails the command with why, where it printed the address asked for; test: an_address_a_listener_cannot_say_is_why_and_not_the_one_asked_for.
 - crates/wf-agents/src/repair.rs:run — not a fallback: each failure is printed on standard error and the command exits with failure, and what is said on success is printed.
 - crates/wf-agents/src/running.rs:run — not a fallback: every `eprintln!` (directory, flows, store, levels, carriers, talks, engine and server ended) is followed by `ExitCode::FAILURE` or states why the engine stopped, and the `let Some(..) else` arms say why or follow a `read` that has said what is wrong.
 - crates/wf-agents/src/running.rs:run — default is right: a script has no settings so `Wait::default()` is what the settings take where the table is left out (as its comment says), and where no flow has a block of main there is no block to take the head, so `None => head` says it as it is.
@@ -1239,9 +1239,9 @@ it did not. Nothing in the `found, not fixed here` class is said to be right.
 - crates/flow/src/outline.rs:Outline::of — not a fallback: a cell with no words block of its own is a legal none, `is_some_and` tests a declared block, and a block with no outside writer and no people has no source to list.
 - crates/flow/src/source.rs:files — not a fallback: files of another extension are left out by design, and a name that is not UTF-8 is refused as an error.
 - crates/flow/src/source.rs:Texts::must — not a fallback: the added `unwrap_or_else` stops with a message naming the missing text instead of writing it empty.
-- crates/flow/src/system.rs:made — changed here, no test yet: a session text that is not among those read from an empty text is a fault, where it was an empty part, but no test gives it such a text.
+- crates/flow/src/system.rs:made — fixed here: a session text that is not among those read is a fault, where it was an empty part; test: a_text_the_session_names_that_was_not_read_is_a_fault_and_not_an_empty_part.
 - crates/flow/src/system.rs:rules — default is right: the directory label of the constant rules path only builds the name of a file in a message, and a set that is missing is refused.
-- crates/flow/src/system.rs:returning — changed here, no test yet: a field the form or lists name that nothing defines is said, where it was left out, but no test gives it one.
+- crates/flow/src/system.rs:returning — fixed here: a field the form or lists name that nothing defines is said, where it was left out; test: a_field_the_form_names_that_no_file_defines_is_a_fault_and_not_left_out_of_how_you_return.
 - crates/flow/src/system.rs:check — not a fallback: `named_in(..).err().unwrap_or_default()` takes the names with no value from the `Err`, and none where all have values.
 - crates/flow/src/system.rs:reserved — not a fallback: a project part always has a file name, and the line parts are left out because they take no reserved name.
 - crates/flow/src/system.rs:fenced — default is right: a text with no run of backquotes has the longest run 0, and the fence is then the shortest allowed.

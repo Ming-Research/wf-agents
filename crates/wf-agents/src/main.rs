@@ -1402,6 +1402,28 @@ fn flow_page(address: SocketAddr) -> String {
     format!("http://{address}/#/flow")
 }
 
+/// The address a listener bound at `asked` is at, which is not `asked` where the port asked for is 0; why where the
+/// address it is bound to cannot be read, and the one asked for is not printed in its place.
+fn bound(asked: SocketAddr, read: std::io::Result<SocketAddr>) -> Result<SocketAddr, String> {
+    read.map_err(|e| format!("{asked} is bound, and the address it is bound to cannot be read: {e}"))
+}
+
+#[test]
+fn an_address_a_listener_cannot_say_is_why_and_not_the_one_asked_for() {
+    let asked = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 7490));
+    assert_eq!(
+        bound(asked, Ok(at)),
+        Ok(at),
+        "the address it is bound to is the one printed"
+    );
+    let why = bound(asked, Err(std::io::Error::other("no such socket"))).unwrap_err();
+    assert_eq!(
+        why,
+        "127.0.0.1:0 is bound, and the address it is bound to cannot be read: no such socket"
+    );
+}
+
 #[test]
 fn a_name_given_twice_says_where_it_was_given_twice() {
     let twice = |name: &str, field: &str| words(&FaultKind::Twice { name: name.to_string() }, field);
@@ -1511,10 +1533,10 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
             }
         };
         // The address bound, which is not the one asked for where the port asked for is 0.
-        let address = match listener.local_addr() {
+        let address = match bound(address, listener.local_addr()) {
             Ok(bound) => bound,
-            Err(e) => {
-                eprintln!("{address} is bound, and the address it is bound to cannot be read: {e}");
+            Err(why) => {
+                eprintln!("{why}");
                 return ExitCode::FAILURE;
             }
         };

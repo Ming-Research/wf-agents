@@ -738,6 +738,17 @@ describe("the Step of the work's item window", () => {
     expect(calls.textContent).toContain('The work shows no result of call');
   });
 
+  it('says the work shows no content of what a sent-back return handed in where the round holds none of it, and shows no empty content', async () => {
+    const source = fixtureSource({ loadRound: async (n, run, round) => ({ ...fixtureRound(n, run, round), handed: [] }) });
+    const { page } = await drawWork(41, source);
+    await chooseRun(page, 1);
+    // The openers under Back are those of what the round handed in, which was sent back.
+    const openers = [...step(page).querySelectorAll('dd ul button')].filter((b) => b.textContent?.trim() === 'Show content');
+    expect(openers.length).toBeGreaterThan(0);
+    for (const opener of openers) await click(opener as HTMLButtonElement);
+    expect(step(page).textContent).toContain('The work shows no content of what the round handed in');
+  });
+
   it('shows the run the address names, chosen as the work is first shown, and with nothing chosen the run the work stands at', async () => {
     const named = draw(<WorkScreen page={fixtureWork(41)} onActed={() => undefined} run={3} />, fixtureSource());
     await settle();
