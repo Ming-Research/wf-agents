@@ -114,7 +114,9 @@ of each part.
    kept as an observation that becomes an item (decision a-red-the-change-did-not-make-is-not-sent-back). The repair
    makes the test wait for what it needs, an event the code under test makes that the test can see, and never for a
    time that stands for it. Where a limit of real time is the thing under test, or a window must stay empty, the test
-   sets it short and a slow machine only lengthens it; an upper bound on elapsed time is never below 30 s.
+   sets it short and a slow machine only lengthens it. In the `host::github` tests no upper bound on elapsed time is
+   below 30 s, since such a bound measures the machine; two events that must come together are compared by the stamps
+   the fake GitHub gives each of them.
 
 ## Each cell's words
 
