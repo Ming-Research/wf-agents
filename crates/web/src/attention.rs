@@ -281,6 +281,8 @@ impl Mark {
             ))
         };
         let mut pieces = text.trim().split('-');
+        // default: `Mark::read` takes the first piece of a split, which always exists, and an empty or odd piece is
+        // refused as `Unreadable` (the `_` arm refuses too).
         let numbers = pieces.next().unwrap_or_default();
         let seen = pieces
             .map(
@@ -371,6 +373,7 @@ impl Line {
             Line::Broken { of, .. } => (4, of.work, ""),
             Line::Stalled { of, .. } => (5, of.work, ""),
             Line::ForAPerson { of, .. } => (6, of.work, ""),
+            // default: `Line::Turn` has an optional project, and a turn with none hashes with an empty name.
             Line::Turn { holder, project, .. } => (7, holder.work, project.as_deref().unwrap_or_default()),
             Line::Queued { of, runner, .. } => (8, of.work, runner.as_str()),
             Line::Ahead { of, .. } => (9, of.work, ""),
@@ -433,6 +436,8 @@ pub(crate) fn answer(things: Vec<Thing>, mark: Option<&Mark>, now: Time, again: 
     stands.sort_by_key(|thing| (thing.rank, thing.line.since(), thing.work));
     once.sort_by_key(|thing| (thing.came, thing.work));
     let whole = mark.is_none_or(|mark| mark.from > 0 || now >= mark.due);
+    // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+    // defaults are the mark's meaning.
     let from = mark.map_or(0, |mark| mark.from);
     let due: Vec<(usize, &Thing)> = (stands.iter().enumerate())
         .filter(|(at, thing)| (whole && *at >= from) || mark.is_some_and(|mark| mark.gives_new(thing)))
@@ -451,9 +456,13 @@ pub(crate) fn answer(things: Vec<Thing>, mark: Option<&Mark>, now: Time, again: 
         (true, false) => (Time(now.0.saturating_add(again)), 0),
         // What came is more than an answer holds: what stands comes whole at once, which holds it.
         (false, true) => (now, 0),
+        // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+        // defaults are the mark's meaning.
         (false, false) => (mark.map_or(now, |mark| mark.due), 0),
     };
     let told_next = (told_left > 0).then(|| match told_given {
+        // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+        // defaults are the mark's meaning.
         0 => mark.map_or((now, 0), |mark| mark.told.unwrap_or((mark.read, 0))),
         n => (told[n - 1].came, told[n - 1].work + 1),
     });
@@ -636,6 +645,7 @@ pub(crate) fn gather(
     }
     let shared_since = outages.agents.as_ref().map(|outage| Time(outage.since));
     let mut next: Option<Time> = None;
+    // default: no wake time yet means the first time given is the earliest.
     let mut wake = |at: Time| next = Some(next.map_or(at, |next: Time| next.min(at)));
     // Who waits for each work's turn to check and merge, with since when each has wanted it.
     let mut turns: BTreeMap<u64, Vec<(Of, Time)>> = BTreeMap::new();
@@ -643,10 +653,12 @@ pub(crate) fn gather(
         let s = &item.work;
         let work = s.number;
         let going = !matches!(s.now, Now::Merged { .. } | Now::Cancelled { .. });
+        // default: a work with no activity yet was last active when it was added.
         let last = Time(s.last.unwrap_or(s.added));
         if !s.waits.is_empty() {
             let since = (owner_since.get(&work).copied())
                 .or_else(|| shared_since.filter(|_| s.waits.iter().any(|wait| wait.key == driver::owner::AGENTS)))
+                // default: a work waiting for nothing in particular has waited since its last activity.
                 .unwrap_or(last);
             let line = Line::ForAPerson {
                 of: of_item(item),
@@ -777,6 +789,7 @@ pub(crate) fn gather(
         let Some(under_way) = under_way(&held.work.now) else {
             continue;
         };
+        // default: no one waiting for the turn means it is wanted from when the work came under way.
         let wanted = waiting.iter().map(|(_, since)| *since).min().unwrap_or(under_way);
         let came = Time(under_way.0.saturating_add(times.turn)).max(wanted);
         if came > now {
@@ -923,6 +936,7 @@ fn ready_since(
     let kept = driver.work(WorkNumber(of.work.number));
     let pause = kept.as_ref().and_then(|kept| decide::pause(&kept.work.records));
     let paused = (kept.as_ref()).and_then(|kept| paused_since(&kept.work.records).and_then(|at| kept.work.time_of(at)));
+    // default: a work that is not paused waits for none.
     let waits_for = pause.map(|pause| pause.waits_for.clone()).unwrap_or_default();
     Ok((of.depends_on.iter().chain(waits_for.iter()))
         .filter_map(|on| by_item.get(on))
@@ -1078,6 +1092,7 @@ enum Woken {
 async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Woken {
     loop {
         match tokio::time::timeout_at(until, changes.recv()).await {
+            // default: the `Err(_)` of `timeout_at` is exactly the time having run out, which is `Woken::TimedOut`.
             Err(_) => return Woken::TimedOut,
             Ok(Ok(changed)) if changed.only_going() => {}
             Ok(Ok(_) | Err(RecvError::Lagged(_))) => return Woken::Changed,
