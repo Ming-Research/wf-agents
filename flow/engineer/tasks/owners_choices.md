@@ -1,6 +1,6 @@
 Of the choices the plan makes, only these are the owner's:
 
-1. one that goes against a principle of the design tree;
+1. one that goes against a principle or a decision of the design tree;
 2. one that is costly to take back: months later, other code, kept data or other choices would have to be done again;
 3. one that shows the owner something the page has no look for yet, or gives the owner something new to do;
 4. one that cannot be undone, bears on credentials or security, or makes works cost or take markedly more.
