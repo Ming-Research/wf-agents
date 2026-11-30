@@ -48,6 +48,25 @@ const PANICS: [&str; 4] = ["panic", "unreachable", "todo", "unimplemented"];
 /// The methods that turn a failure or an absence into a value, whatever their arguments.
 const DEFAULTING: [&str; 4] = ["unwrap_or", "unwrap_or_default", "map_or", "map_or_else"];
 
+/// The method that takes a value for a failure unless the closure it is given refuses.
+const OR_ELSE: &str = "unwrap_or_else";
+
+/// The method that drops the reason of a failure, where it is given no arguments.
+const OK: &str = "ok";
+
+/// The method of that name among all those that take a value for a failure or an absence.
+fn defaulting_method(name: &syn::Ident) -> Option<&'static str> {
+    DEFAULTING
+        .into_iter()
+        .chain([OR_ELSE, OK])
+        .find(|method| name == method)
+}
+
+/// Whether a name is that of the type whose methods those are.
+fn is_owner(name: &syn::Ident) -> bool {
+    name == "Option" || name == "Result"
+}
+
 /// Whether the text after a `//` is a reason: the marker, then something.
 fn reason_after(text: &str) -> bool {
     text.trim_start()
@@ -271,21 +290,10 @@ fn discards(pat: &Pat) -> bool {
 /// `std::result::Result::ok`, called or handed on as a function).
 fn defaulting_path(path: &syn::Path) -> Option<&'static str> {
     let at = path.segments.len().checked_sub(2)?;
-    let owner = &path.segments[at].ident;
-    if owner != "Option" && owner != "Result" {
+    if !is_owner(&path.segments[at].ident) {
         return None;
     }
-    let name = &path.segments[at + 1].ident;
-    [
-        "unwrap_or",
-        "unwrap_or_default",
-        "unwrap_or_else",
-        "map_or",
-        "map_or_else",
-        "ok",
-    ]
-    .into_iter()
-    .find(|method| name == method)
+    defaulting_method(&path.segments[at + 1].ident)
 }
 
 /// The same for the path of an expression, which may also name the type as `<Option<u8>>::unwrap_or`.
@@ -296,20 +304,10 @@ fn defaulting_expr(path: &ExprPath) -> Option<&'static str> {
     let Type::Path(owner) = &*qself.ty else {
         return None;
     };
-    if qself.position != 0 || !(last_is(&owner.path, "Option") || last_is(&owner.path, "Result")) {
+    if qself.position != 0 || !owner.path.segments.last().is_some_and(|s| is_owner(&s.ident)) {
         return None;
     }
-    let name = &path.path.segments.last()?.ident;
-    [
-        "unwrap_or",
-        "unwrap_or_default",
-        "unwrap_or_else",
-        "map_or",
-        "map_or_else",
-        "ok",
-    ]
-    .into_iter()
-    .find(|method| name == method)
+    defaulting_method(&path.path.segments.last()?.ident)
 }
 
 fn refusing_macro(mac: &Macro) -> bool {
@@ -390,8 +388,8 @@ impl Finder {
                     {
                         let name_is = |wanted: &str| name == wanted;
                         if DEFAULTING.iter().any(|m| name_is(m))
-                            || (name_is("ok") && args.stream().is_empty())
-                            || (name_is("unwrap_or_else") && !closure_refuses(args.stream()))
+                            || (name_is(OK) && args.stream().is_empty())
+                            || (name_is(OR_ELSE) && !closure_refuses(args.stream()))
                         {
                             self.at(name, &format!("`{name}` in a macro"));
                         }
@@ -541,10 +539,7 @@ impl<'ast> Visit<'ast> for Finder {
     fn visit_expr_method_call(&mut self, i: &'ast ExprMethodCall) {
         let name = i.method.to_string();
         let refuses = matches!(i.args.first(), Some(Expr::Closure(c)) if refusal(&c.body));
-        if DEFAULTING.contains(&name.as_str())
-            || (name == "ok" && i.args.is_empty())
-            || (name == "unwrap_or_else" && !refuses)
-        {
+        if DEFAULTING.contains(&name.as_str()) || (name == OK && i.args.is_empty()) || (name == OR_ELSE && !refuses) {
             self.at(
                 &i.method,
                 &format!("`{name}` takes a value for a failure or an absence"),
@@ -562,7 +557,7 @@ impl<'ast> Visit<'ast> for Finder {
 
     fn visit_expr_call(&mut self, i: &'ast ExprCall) {
         if let Expr::Path(p) = &*i.func
-            && defaulting_expr(p) == Some("unwrap_or_else")
+            && defaulting_expr(p) == Some(OR_ELSE)
         {
             let refuses = matches!(i.args.iter().nth(1), Some(Expr::Closure(c)) if refusal(&c.body));
             if !refuses {
