@@ -347,4 +347,26 @@ mod tests {
         )]);
         assert!(passed.unknown().is_empty() && passed.failed().is_empty());
     }
+
+    // A reading of a state that is always kept with its reason, kept with none, says that none was kept; it is not read
+    // as an empty reason that the owner would take for no cause.
+    #[test]
+    fn a_reading_kept_with_no_reason_where_it_has_one_says_so_and_not_an_empty_reason() {
+        let unreadable = declared(vec![read("p", "nightly.yml", 100, NightlyState::Unreadable)]).unknown();
+        assert_eq!(
+            unreadable[0].reason,
+            Reason::Unreadable {
+                why: "the engine kept no reason".to_string(),
+                held: false
+            }
+        );
+        let not_run = declared(vec![read("p", "nightly.yml", 100, NightlyState::NotRun)]).unknown();
+        assert_eq!(
+            not_run[0].reason,
+            Reason::NotRun {
+                why: "the engine kept no reason".to_string(),
+                last: None
+            }
+        );
+    }
 }
