@@ -513,6 +513,42 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
             &["stopped already", "merge outside the engine"],
         ),
         (Refused::NotInstalled, &["not installed"]),
+        (Refused::NotPaused, &["not paused", "changes nothing"]),
+        (
+            Refused::HasEnded(End::Cancelled),
+            &["cancelled", "reopening it pauses it again"],
+        ),
+        (Refused::HasEnded(End::Merged), &["has merged", "no cell reads"]),
+        (
+            Refused::NotTheLatest {
+                question: question.clone(),
+                version: 1,
+                latest: Some(2),
+            },
+            &["version 1 of the question `check`", "latest, which is version 2"],
+        ),
+        (
+            Refused::NotTheLatest {
+                question: question.clone(),
+                version: 1,
+                latest: None,
+            },
+            &["version 1 of the question `check`", "withdrawn"],
+        ),
+        (
+            Refused::AlreadyAnswered {
+                question: question.clone(),
+                option: 2,
+            },
+            &["question `check`", "option 2 already"],
+        ),
+        (
+            Refused::RunLacks {
+                run: RunId(2),
+                what: "its start",
+            },
+            &["run 2", "lack its start", "cannot be carried on"],
+        ),
         (
             Refused::WithoutEnd(Decision::Ended(End::Merged)),
             &["without end", "Ended(Merged)"],
