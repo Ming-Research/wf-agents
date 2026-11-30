@@ -764,6 +764,7 @@ mod tests {
         crate::PausedTogether {
             by_owner,
             by_engine,
+            owner_since: None,
             engine_since: since.map(Time),
         }
     }

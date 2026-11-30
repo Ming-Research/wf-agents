@@ -1680,10 +1680,11 @@ impl Driver {
                 Err(fault) => return Err(self.stop(Fault::Store(fault), true)),
             }
         }
-        if first_to_go_on && !self.no_work_goes_on() {
-            if let Err(fault) = self.move_if_due(now) {
-                return Err(self.stop(fault, true));
-            }
+        if first_to_go_on
+            && !self.no_work_goes_on()
+            && let Err(fault) = self.move_if_due(now)
+        {
+            return Err(self.stop(fault, true));
         }
         // A wait every work shares began, ended or moved with it: every work is looked at again. What happened is
         // kept by now, whatever becomes of what follows from it.

@@ -1385,6 +1385,7 @@ mod tests {
                     &work.records,
                     owner::Shared::default(),
                     false,
+                    false,
                     outside,
                     Room::FREE,
                 )
