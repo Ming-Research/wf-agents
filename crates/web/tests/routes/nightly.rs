@@ -200,8 +200,8 @@ async fn a_workflow_that_has_not_run_is_a_line_for_a_held_wait_and_one_that_ran_
 // A request held open for `wf-agents wait` is answered as soon as the engine reads that a nightly run failed, as it is
 // for any other thing that comes to need the planner, though the run that failed ended some time before the engine read it
 // (the nightly runs at night, the engine reads it within the hour): what the planner learns is that main is red, when the
-// engine learns it. Reference: decision `nothing-is-pushed-to-the-planner` ("a call that returns as soon as something
-// does") and acceptance 13 and 16 of work 577: the planner of an attentive engine is to know the day the run failed.
+// engine learns it. `wf-agents wait` is a call that returns as soon as something needs whoever plans the work, so that
+// the planner knows the day the run failed.
 #[tokio::test(start_paused = true)]
 async fn a_held_wait_is_answered_as_the_engine_reads_a_nightly_run_that_ended_before_it_was_read() {
     let (running, handle) = running_with_the_handle();
