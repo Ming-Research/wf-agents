@@ -1187,7 +1187,7 @@ impl History {
     fn draw_return(&mut self, spec: &Cell, told: &run::Told, meets: bool) -> Back {
         let choice = |b: &BlockId| [CHOICE, VERDICT, CHECKED].contains(&b.as_str());
         // A write may be named as having its meaning unchanged only where it can be true: of a block that is no
-        // dialogue of the cell's and has a version before (decision `unchanged-is-refused-where-it-cannot-hold`).
+        // dialogue of the cell's and has a version before.
         let may_stand = |b: &BlockId| {
             let before = told.outputs.get(b).is_some_and(|s| s.latest.is_some());
             before && !spec.dialogues.contains_key(b) && !spec.judges.contains_key(b)

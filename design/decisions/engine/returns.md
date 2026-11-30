@@ -28,9 +28,3 @@ Every block a cell writes, including its questions and its words to the owner, i
 The engine makes the form of return and the words about returning from the flow's files, which define each field, tool and block once, with its shape and its words together.
 - replaced: Defining what a cell may return in three places kept alike by hand (the cell's file, the words of its system prompt and the form) was on main; the owner changed it, because a thing is defined in one place.
 - replaced: A form written by hand, with `hands_in` and `asks`, was on main; the owner changed it, because a form made from the definitions cannot drift from them.
-
-### decision unchanged-is-refused-where-it-cannot-hold
-A return that names a block of a dialogue, or a block with no earlier version, in `meaning_unchanged` is sent back; the walk reads the mark as before, so recorded histories replay.
-- replaced: A version of a dialogue handed in as changing nothing, which woke nobody, was on main; the owner changed it, because a doubt marked unchanged never reached the maker and the question stood until the owner said so.
-- replaced: A first version handed in as changing nothing, taken as having no meaning, was on main; the owner changed it, because it has no version before it to leave unchanged, so the mark is a false claim, like a choice marked unchanged with another value, which is sent back already.
-- rejected: an agent proposed ignoring the mark on a first version and taking it as having meaning; the owner rejected it, because it would wake cells the writer did not mean to wake, while a send-back makes the writer say what it means.

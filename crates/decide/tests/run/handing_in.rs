@@ -332,7 +332,7 @@ fn a_choice_handed_in_as_changing_nothing_in_meaning_with_another_value_is_sent_
 }
 
 // A block named as having its meaning unchanged has a version before, which it leaves so: a block with none is sent
-// back, once, whether it is prose or a choice (decision `unchanged-is-refused-where-it-cannot-hold`).
+// back, once, whether it is prose or a choice: a first version has nothing before it to leave unchanged.
 #[test]
 fn a_block_with_no_version_before_handed_in_as_changing_nothing_is_sent_back_once() {
     let unchanged = |write: Write| Write {

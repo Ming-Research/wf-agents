@@ -1627,8 +1627,7 @@ pub(crate) fn says_nothing(empty: bool, over_empty: Option<bool>, adds_entries: 
 /// it. A run that did not, because the block's meaning was changed after it started, has a meaning of its own for what
 /// it wrote. A first version handed in as not mattering has none: it says nothing, and is new to no cell (design
 /// document `data-and-context`, 9). The check of a return sends such a return back, and one that names a dialogue's
-/// block as not mattering too (decision `unchanged-is-refused-where-it-cannot-hold`); a version already recorded so is
-/// read as it ran, so that the records replay. So has a write that holds nothing where it says nothing
+/// block as not mattering too; a version already recorded so is read as it ran, so that the records replay. So has a write that holds nothing where it says nothing
 /// ([`says_nothing`]); read without the flow, which says what blocks are records of entries, an empty entry over
 /// content is taken to say something.
 pub(crate) fn read_versions<'a>(

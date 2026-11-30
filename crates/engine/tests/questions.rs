@@ -228,8 +228,7 @@ impl Part for Asking {
             "review" => "verdict",
             _ => "merged",
         };
-        // A block with no version before is never handed in as changing nothing: the return would be sent back
-        // (decision `unchanged-is-refused-where-it-cannot-hold`).
+        // A block with no version before is never handed in as changing nothing: the return would be sent back.
         let first = d.work.records.next_number([&BlockId::from(block)]) == 1;
         let mut came = Came::hands_in(vec![Handed {
             block: block.into(),

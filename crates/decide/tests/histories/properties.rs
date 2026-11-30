@@ -330,8 +330,7 @@ pub fn next_word(v: &mut Verdict, flow: &Flow, reading: &Reading, s: &Started, c
     // A block the return writes so that what it says changes, by the reading's own rule: one handed in as changing
     // nothing is new to no cell, and answers nothing, changes nothing the other side watches and brings no point (9).
     // Where such a mark is not allowed, on a dialogue the cell writes or on a block with no version before, the return
-    // is sent back for the mark, and the write is read as one that matters (decision
-    // `unchanged-is-refused-where-it-cannot-hold`).
+    // is sent back for the mark, and the write is read as one that matters.
     let refused = |w: &Write| {
         w.meaning_unchanged
             && (cell.dialogues.contains_key(&w.block)

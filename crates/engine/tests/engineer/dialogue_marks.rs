@@ -1,7 +1,7 @@
 //! Which blocks of the engineer's flow its cells hold as written in a dialogue: the check of a return sends back a
-//! return that hands such a block in as changing nothing in meaning (decision `unchanged-is-refused-where-it-cannot-hold`)
-//! by the compiled flow's `dialogues` and `judges` alone, so that a block the flow's files make a dialogue and the
-//! compiled cell does not hold as one is handed in unchecked.
+//! return that hands such a block in as changing nothing in meaning by the compiled flow's `dialogues` and `judges`
+//! alone, so that a block the flow's files make a dialogue and the compiled cell does not hold as one is handed in
+//! unchecked.
 //!
 //! The reference is the definition in the design document `data-and-context`, 36, read from the flow's files and not
 //! from the compiler: a dialogue is a datum two cells write and both watch by its name, not as one of a group.

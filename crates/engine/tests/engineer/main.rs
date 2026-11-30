@@ -624,8 +624,7 @@ fn says_something(flow: &Flow, records: &Records, block: &BlockId) -> bool {
 }
 
 /// Whether the cell at this place may hand the block in as changing nothing in meaning: the block is none it writes in
-/// a dialogue and has a version before (decision `unchanged-is-refused-where-it-cannot-hold`), which the check of a
-/// return holds to.
+/// a dialogue and has a version before, which the check of a return holds to.
 fn may_stand(d: &Driver, i: usize, block: &BlockId) -> bool {
     let cell = &d.flow.flow.cells()[i];
     let in_dialogue = cell.dialogues.contains_key(block) || cell.judges.contains_key(block);

@@ -468,10 +468,10 @@ pub enum Unmet {
     ChoiceChanged { block: BlockId },
     /// The block is one the cell writes in a dialogue, as the maker or as the one that judges or doubts, and the return
     /// names it as written with its meaning unchanged: what is written in a dialogue is meant for the other side, and
-    /// is always new to it (decision `unchanged-is-refused-where-it-cannot-hold`).
+    /// is always new to it.
     UnchangedDialogue { block: BlockId },
     /// The block has no version before the one the return writes, and the return names it as written with its meaning
-    /// unchanged: there is nothing for it to leave unchanged (decision `unchanged-is-refused-where-it-cannot-hold`).
+    /// unchanged: there is nothing for it to leave unchanged.
     UnchangedFirst { block: BlockId },
     /// The return asks for calls and also does the cell's work, dealing with something or writing a block, or is of
     /// both kinds whatever each holds: a return that asks for calls asks for nothing else, and deals with nothing

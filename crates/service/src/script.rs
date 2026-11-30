@@ -516,8 +516,7 @@ impl Script {
                         |reader| matches!((flow.flow.place(reader), place), (Some(r), Some(p)) if r < p && !apart(r)),
                     )
                 };
-                // What is written in a dialogue is never handed in as changing nothing (decision
-                // `unchanged-is-refused-where-it-cannot-hold`).
+                // What is written in a dialogue is never handed in as changing nothing.
                 let in_dialogue = |block: &BlockId| {
                     place.is_some_and(|p| {
                         let cell = &flow.flow.cells()[p];

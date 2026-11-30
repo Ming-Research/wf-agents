@@ -1201,8 +1201,7 @@ impl History {
             .get(block)
             .is_some_and(|versions| !versions.is_empty());
         let unmatters = written && self.rng.chance(self.unmatters);
-        // What a cell writes in a dialogue is never handed in as changing nothing: the return would be sent back
-        // (decision `unchanged-is-refused-where-it-cannot-hold`).
+        // What a cell writes in a dialogue is never handed in as changing nothing: the return would be sent back.
         let cell = &self.sim.flow.flow.cells()[place];
         let in_dialogue = cell.dialogues.contains_key(block) || cell.judges.contains_key(block);
         !unmatters || in_dialogue

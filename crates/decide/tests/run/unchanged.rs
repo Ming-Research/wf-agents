@@ -1,9 +1,8 @@
-//! Where a write named as changing nothing in meaning is sent back for the mark (decision
-//! `unchanged-is-refused-where-it-cannot-hold`), beside the cases of `handing_in` and `owed`: what the mark is sent back
-//! for does not depend on whether a version stands before a dialogue's block, the sendbacks come in the order of the
-//! writes and each alone, and a mark that is sent back for is not also said to leave a word owed. What each test expects
-//! is taken from the decision's text: a dialogue's block and a block with no version before are the two places a version
-//! cannot be left unchanged.
+//! Where a write named as changing nothing in meaning is sent back for the mark, beside the cases of `handing_in` and
+//! `owed`: what the mark is sent back for does not depend on whether a version stands before a dialogue's block, the
+//! sendbacks come in the order of the writes and each alone, and a mark that is sent back for is not also said to leave
+//! a word owed. What each test expects is taken from the rule: what is written in a dialogue is meant for the other side
+//! and is always new to it, and a block with no version before it has nothing to leave unchanged.
 
 use super::*;
 

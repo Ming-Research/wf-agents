@@ -132,9 +132,9 @@ fn a_version_handed_in_as_changing_nothing_answers_nothing() {
     );
 }
 
-// What is written in a dialogue is never handed in as changing nothing (decision
-// `unchanged-is-refused-where-it-cannot-hold`): the return is sent back for the mark alone, and the version is read as
-// one that matters, so that it is not said besides to answer no point or to bring none.
+// What is written in a dialogue is never handed in as changing nothing, for it is meant for the other side and is always
+// new to it: the return is sent back for the mark alone, and the version is read as one that matters, so that it is not
+// said besides to answer no point or to bring none.
 #[test]
 fn what_is_written_in_a_dialogue_handed_in_as_changing_nothing_is_sent_back_for_that_alone() {
     let marked = vec![Unmet::UnchangedDialogue {

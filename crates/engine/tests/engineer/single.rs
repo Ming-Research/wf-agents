@@ -237,9 +237,9 @@ impl W {
     }
 }
 
-// What an agent writes in a dialogue is never handed in as changing nothing in meaning (decision
-// `unchanged-is-refused-where-it-cannot-hold`): the implementation's doubt of the plan, so marked, is sent back, and so
-// it does not stay unseen by the research it is meant for; the doubt handed in as it is runs the research.
+// What an agent writes in a dialogue is never handed in as changing nothing in meaning: the implementation's doubt of
+// the plan, so marked, is sent back, and so it does not stay unseen by the research it is meant for; the doubt handed in
+// as it is runs the research.
 #[test]
 fn the_implementations_doubt_handed_in_as_changing_nothing_is_sent_back_and_so_handed_in_runs_the_research() {
     let mut w = W::planned();
