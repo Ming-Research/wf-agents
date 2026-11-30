@@ -368,7 +368,6 @@ fn driver_fault(fault: &driver::Fault) -> String {
             "more than one block of the flow {flow} is written by the source {}",
             driver::DEPENDENCIES
         ),
-        F::Unreadable { work, said } => format!("{work} cannot be held: {said}"),
         F::NoSuchFlow { work, flow } => format!("{work} runs on the flow {flow}, which was not given"),
         F::NotOneWork(item) => format!("the store holds {item} without exactly one work"),
         F::Outline { version, why } => format!("the outline kept of version {version} of a flow does not read: {why}"),

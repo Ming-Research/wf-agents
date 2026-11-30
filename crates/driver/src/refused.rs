@@ -23,6 +23,8 @@ pub enum Source {
     Slot,
     /// The engine's pause or letting on of every work going on, together.
     Together,
+    /// The engine's reading of the work's records as it started.
+    Start,
     /// The write of what a source outside the works says, to this block.
     OutsideWrite { block: BlockId },
     /// What a carrier gave of a round of this run.
@@ -72,6 +74,7 @@ impl Source {
             Source::Dependencies => from.dependencies.clone(),
             Source::Slot => from.slot.clone(),
             Source::Together => from.together.clone(),
+            Source::Start => from.start.clone(),
             Source::OutsideWrite { block } => fill(&from.outside_write, &[("block", &block.to_string())]),
             Source::Round { run } => fill(&from.round, &[("run", &run.0.to_string())]),
             Source::Call { call } => fill(&from.call, &[("call", &call.0.to_string())]),
@@ -212,6 +215,21 @@ pub(crate) fn observed(waits: &Waits, work: WorkNumber, from: &Source, refused: 
         &[("work", &work), ("what", &from.said(waits)), ("why", &cause)],
     );
     Some((waits.observed.title.clone(), text))
+}
+
+/// The title and the text of the observation the engine adds for a work whose records were refused as the engine
+/// started, and which it holds at fault, so that there is no pause to say it.
+pub(crate) fn held_observed(waits: &Waits, work: WorkNumber, from: &Source, refused: &Refused) -> (String, String) {
+    let work = work.to_string();
+    let text = fill(
+        &waits.observed.held_text,
+        &[
+            ("work", &work),
+            ("what", &from.said(waits)),
+            ("why", &sentence(&clause(waits, refused))),
+        ],
+    );
+    (waits.observed.held_title.clone(), text)
 }
 
 /// The title and the text of the observation the engine adds for a work that had ended and lacks what the engine handed

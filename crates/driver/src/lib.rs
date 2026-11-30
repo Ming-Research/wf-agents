@@ -270,6 +270,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_from.dependencies", &waits.refused_from.dependencies),
         ("refused_from.slot", &waits.refused_from.slot),
         ("refused_from.together", &waits.refused_from.together),
+        ("refused_from.start", &waits.refused_from.start),
         ("refused_from.outside_write", &waits.refused_from.outside_write),
         ("refused_from.round", &waits.refused_from.round),
         ("refused_from.call", &waits.refused_from.call),
@@ -343,6 +344,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.stray_text", &waits.observed.stray_text),
         ("observed.unsaved_title", &waits.observed.unsaved_title),
         ("observed.unsaved_text", &waits.observed.unsaved_text),
+        ("observed.held_title", &waits.observed.held_title),
+        ("observed.held_text", &waits.observed.held_text),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -468,6 +471,9 @@ pub struct Driver {
     /// How many open children an act may leave an item with, as it was given ([`Driver::hold_children`]); none where
     /// it was given none, when no act is held to a number of them.
     children: Option<Children>,
+    /// The works whose records the engine refused as it started, which it holds at fault, with what it refused: the
+    /// observations that say it are added once the engine's own project is known ([`Driver::note_unreadable`]).
+    unreadable: Vec<(WorkNumber, Refused)>,
 }
 
 /// A project whose main's head could not be read: since when, and why ([`Driver::main_unread`]).
@@ -858,9 +864,6 @@ pub enum Fault {
     NotDependencies { flow: String, block: BlockId },
     /// More than one block of the flow names [`DEPENDENCIES`] as its source: the driver writes one.
     DependenciesTwice { flow: String },
-    /// A work of the store cannot be held, for this reason said in the words of its flow: its records do not give what
-    /// the driver needs of them, so there is no work held to pause.
-    Unreadable { work: WorkNumber, said: String },
     /// A work of the store runs on a flow the driver was not given.
     NoSuchFlow { work: WorkNumber, flow: String },
     /// The store holds an item that has not exactly one work, or a work whose item it does not hold.
@@ -1051,6 +1054,7 @@ impl Driver {
             checks: RefCell::default(),
             stood: RefCell::default(),
             children: None,
+            unreadable: Vec::new(),
         };
         let items = driver.store.items().map_err(Fault::Store)?;
         driver.mains = driver.store.mains().map_err(Fault::Store)?;
@@ -1146,7 +1150,8 @@ impl Driver {
             }
             let passed = versions::passed(&work, &outlines);
             let number = head.number;
-            let held = Held::new(
+            // A work whose records the engine cannot hold is held at fault, and the others go on.
+            let (held, refused) = Held::opened(
                 head,
                 item,
                 installed.flow.clone(),
@@ -1154,11 +1159,8 @@ impl Driver {
                 passed,
                 work,
                 driver.policy.as_ref(),
-            )
-            .map_err(|refused| Fault::Unreadable {
-                work: number,
-                said: refused::clause(&installed.flow.waits, &refused),
-            })?;
+            );
+            driver.unreadable.extend(refused.map(|refused| (number, refused)));
             driver.works.insert(held.head.number, held);
         }
         driver.keep_times(now)?;
@@ -3120,33 +3122,64 @@ impl Driver {
                 let Some((title, text)) = said else {
                     return Ok(Paused::default());
                 };
-                // An item kept before items had projects names none: the engine's own project is then the only one it
-                // can name.
-                // default: no other project is known to have reported it, and the engine's own, which it is of, says no more
-                // than is known.
-                let reported_by = (held.item.project.clone()).unwrap_or_else(|| engine_project.to_string());
-                let new = NewObservation {
-                    text,
-                    title: Some(title),
-                    tags: Vec::new(),
-                    project: engine_project.to_string(),
-                    reported_by,
-                    engine_work: Some(work),
-                };
-                match self.store.add_observation(&new, now) {
-                    Ok(_) => Ok(Paused {
-                        todos: Vec::new(),
-                        observed: true,
-                    }),
-                    Err(fault) => {
-                        let fault = Fault::Store(fault);
-                        self.stop(fault.clone(), true);
-                        Err(fault)
-                    }
-                }
+                let project = held.item.project.clone();
+                self.add_observed(now, work, project, (title, text), engine_project)?;
+                Ok(Paused {
+                    todos: Vec::new(),
+                    observed: true,
+                })
             }
             Standing::AtFault => Ok(Paused::default()),
         }
+    }
+
+    /// Adds the observation of the engine's own project for this work, with this title and text, reported by the
+    /// project of the work's item. Where the store fails, the driver stops.
+    fn add_observed(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        item_project: Option<String>,
+        (title, text): (String, String),
+        engine_project: &str,
+    ) -> Result<(), Fault> {
+        // An item kept before items had projects names none.
+        // default: no other project is known to have reported it, and the engine's own, which it is of, says no more
+        // than is known.
+        let reported_by = item_project.unwrap_or_else(|| engine_project.to_string());
+        let new = NewObservation {
+            text,
+            title: Some(title),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by,
+            engine_work: Some(work),
+        };
+        match self.store.add_observation(&new, now) {
+            Ok(_) => Ok(()),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
+    /// Adds, for each work whose records the engine refused as it started and holds at fault, the observation of the
+    /// engine's own project that says what was refused, which the owner's page cannot say of a work that was not
+    /// paused. Gives whether it added any. Each is added once: the engine reads the records again only as it starts.
+    pub fn note_unreadable(&mut self, now: Time, engine_project: &str) -> Result<bool, Fault> {
+        let unreadable = std::mem::take(&mut self.unreadable);
+        let noted = !unreadable.is_empty();
+        for (work, refused) in unreadable {
+            let Some(held) = self.works.get(&work) else {
+                continue;
+            };
+            let said = refused::held_observed(&held.flow.waits, work, &Source::Start, &refused);
+            let project = held.item.project.clone();
+            self.add_observed(now, work, project, said, engine_project)?;
+        }
+        Ok(noted)
     }
 
     /// What was to be done for the works and is not yet known as done, in the order of the works.
@@ -3690,7 +3723,43 @@ impl Held {
         work: Work,
         policy: Option<&Policy>,
     ) -> Result<Held, Refused> {
-        let mut held = Held {
+        let mut held = Held::bare(head, item, flow, on, passed, work);
+        held.update(policy)?;
+        Ok(held)
+    }
+
+    /// The work held as the engine starts: where its records are refused as it is held, it is held at fault, none of its
+    /// rounds being given, and what was refused is given beside it.
+    fn opened(
+        head: WorkHead,
+        item: Item,
+        flow: Arc<Compiled>,
+        on: On,
+        passed: Vec<Arc<flow::Outline>>,
+        work: Work,
+        policy: Option<&Policy>,
+    ) -> (Held, Option<Refused>) {
+        let mut held = Held::bare(head, item, flow, on, passed, work);
+        match held.update(policy) {
+            Ok(()) => (held, None),
+            Err(refused) => {
+                let kept = held.work.clone();
+                held.hold_at_fault(kept, policy);
+                (held, Some(refused))
+            }
+        }
+    }
+
+    /// The work as it is kept, with nothing worked out of it yet.
+    fn bare(
+        head: WorkHead,
+        item: Item,
+        flow: Arc<Compiled>,
+        on: On,
+        passed: Vec<Arc<flow::Outline>>,
+        work: Work,
+    ) -> Held {
+        Held {
             head,
             item,
             flow,
@@ -3704,9 +3773,7 @@ impl Held {
             warm: Vec::new(),
             part: judged::Part::default(),
             revision: 0,
-        };
-        held.update(policy)?;
-        Ok(held)
+        }
     }
 
     /// The work as the store keeps it, held at fault by the driver: nothing more is decided of it, so it no longer holds

@@ -385,6 +385,53 @@ fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and_the_d
     h.check();
 }
 
+// A work whose records the engine cannot hold as it starts (here, a round the records give no time) does not stop the
+// engine: the driver opens, holds that work at fault, and the others go on; the engine adds an observation of its own
+// project that says which work and why, once, since it reads the records again only as it starts.
+#[test]
+fn a_work_whose_records_the_engine_cannot_read_as_it_starts_is_held_at_fault_and_the_driver_opens() {
+    let mut h = H::new();
+    let (_, a) = h.add(new_item("a", &[], "judged"));
+    let (_, b) = h.add(new_item("b", &[], "judged"));
+    h.let_on(a);
+    h.let_on(b);
+    let (opened, _) = open_with_plan(&h.db, Plan::Untimed { work: a }, Time(h.clock));
+    let (mut driver, todos) = opened.expect("the driver opens, though the records of one work cannot be read");
+    assert!(driver.fault().is_none());
+    // The work whose records cannot be read is held at fault: not paused, as there is nothing to decide of it; the work
+    // that can be read is paused by the engine as the engine starts, and still has what it was to do.
+    assert!(matches!(
+        driver.view(a).expect("the work is there").decision,
+        Decision::Fault(_)
+    ));
+    assert_eq!(driver.paused_together().by_engine, 1);
+    assert!(decide::pause(&driver.work(a).expect("the work").work.records).is_none());
+    assert!(decide::pause(&driver.work(b).expect("the work").work.records).is_some());
+    assert!(todos.iter().any(|todo| todo.work == b), "{todos:?}");
+    // The observation says which work and why, in the project of the engine, reported by the project of the work.
+    assert_eq!(h.reader.engine_observations().expect("read").len(), 0);
+    let now = h.now();
+    assert_eq!(driver.note_unreadable(now, ENGINE), Ok(true));
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(kept.len(), 1);
+    let o = &kept[0];
+    assert_eq!(o.engine_work, Some(a));
+    assert_eq!(o.project.as_deref(), Some(ENGINE));
+    assert_eq!(o.reported_by.as_deref(), Some(PROJECT));
+    assert_eq!(o.title.as_deref(), Some("A work the engine could not hold"));
+    assert_eq!(
+        o.text,
+        format!(
+            "The engine's reading of the work's records as it started was refused by the work {a}, so that the engine \
+             holds it at fault and decides nothing more of it until the engine starts again. The cause: the work's \
+             records of run 1 lack the time of one of its rounds, so the run cannot be carried on."
+        )
+    );
+    // Added once.
+    assert_eq!(driver.note_unreadable(now, ENGINE), Ok(false));
+    assert_eq!(h.reader.engine_observations().expect("read").len(), 1);
+}
+
 // A store that fails otherwise has not shown it is sound: the driver stops, as it did.
 #[test]
 fn a_save_the_store_failed_to_make_still_stops_the_driver() {

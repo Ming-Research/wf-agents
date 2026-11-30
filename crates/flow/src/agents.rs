@@ -124,6 +124,7 @@ pub struct RefusedFrom {
     pub dependencies: String,
     pub slot: String,
     pub together: String,
+    pub start: String,
     pub outside_write: String,
     pub round: String,
     pub call: String,
@@ -217,6 +218,11 @@ pub struct ObservedWords {
     pub unsaved_title: String,
     /// Its text, with `{work}` and `{why}` as [`PausedWords::unsaved`] says them.
     pub unsaved_text: String,
+    /// The title of the one the engine adds where a work's records cannot be held as the engine started, so that the
+    /// work is held at fault and nothing was paused.
+    pub held_title: String,
+    /// Its text, with `{work}`, `{what}` and `{why}` as [`PausedWords::refused`] says them.
+    pub held_text: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then

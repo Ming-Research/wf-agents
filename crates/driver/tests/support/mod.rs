@@ -516,6 +516,9 @@ pub enum Plan {
     /// The `n`th save of a work, counting from one, is refused as the store refuses a work that differs from the rows it
     /// keeps ([`divergence`]): nothing is saved and the store stays sound. Every other call is done.
     Diverge { n: usize },
+    /// Every call is done, and the work of this number is read from the store without the times of what happened to it,
+    /// as no store that checks what it keeps gives it: the engine cannot place its rounds.
+    Untimed { work: WorkNumber },
 }
 
 /// What the store of the tests was asked, and what it is to do.
@@ -600,6 +603,7 @@ impl Failing {
                 }
                 Ok(())
             }
+            Plan::Untimed { .. } => Ok(()),
         }
     }
 }
@@ -643,7 +647,11 @@ impl Storage for Failing {
 
     fn load(&self, work: WorkNumber) -> Result<Work, store::Fault> {
         self.call(Op::Load)?;
-        self.store.load(work)
+        let mut loaded = self.store.load(work)?;
+        if self.calls.lock().expect("the calls are noted").plan == (Plan::Untimed { work }) {
+            loaded.moments.clear();
+        }
+        Ok(loaded)
     }
 
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {

@@ -438,6 +438,10 @@ impl Service {
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
+        // What the engine could not hold of a work's records as it started is told the architect beside the others.
+        let observed = driver
+            .note_unreadable(now, &carriers.engine_project)
+            .map_err(Fault::Driver)?;
         // The tokens of the accounts removed are let go of until they are, a removal before a stop among them.
         if let Some(failed) = let_go_of(&*carriers.tokens, &driver.accounts().removed()) {
             eprintln!("The tokens of accounts removed could not be let go of, and are tried again: {failed}");
@@ -456,7 +460,7 @@ impl Service {
             pinging: BTreeMap::new(),
             held_back: BTreeMap::new(),
             held_events: BTreeMap::new(),
-            observed: false,
+            observed,
             adding: Arc::default(),
             limits,
         };
