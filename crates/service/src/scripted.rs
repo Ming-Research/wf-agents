@@ -62,6 +62,7 @@ impl Scripted {
             agents: Arc::new(self.clone()),
             acts: Arc::new(self.clone()),
             tools: Arc::new(self.clone()),
+            // default: a script with no `slots` has the test carriers' default count, `SLOTS`.
             slots: self.inner.script.slots.unwrap_or(crate::script::SLOTS),
             engine_project: Scripted::ENGINE_PROJECT.to_string(),
             children: None,
@@ -91,6 +92,8 @@ impl Scripted {
             .filter(|s| s.cell == round.cell.id && s.run <= round.run)
             .count();
         let basis = (started.clone().find(|s| s.run == round.run)).map(|s| s.basis.clone());
+        // default: the test carrier takes the basis of a run with no start record as empty, and a run without a start
+        // is refused by the engine (`Refused::RunLacks`) before it gets a round.
         let basis = basis.unwrap_or_default();
         self.inner
             .script
@@ -101,6 +104,8 @@ impl Scripted {
 impl Inner {
     fn held(&self) -> MutexGuard<'_, Held> {
         // What is held stays whole whatever panicked while it was held: each change is one insert or take.
+        // default: a poisoned lock is taken as it is, since each change to what it holds is one insert or take and it
+        // stays whole.
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

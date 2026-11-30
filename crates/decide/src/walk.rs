@@ -499,6 +499,8 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
             Cause::Results { calls } => Some(calls.as_slice()),
             _ => None,
         })
+        // default: a run with no cell in the flow has no runs-on, a run with no results cause has no calls given, and a
+        // run that never started gives none (the doc).
         .unwrap_or(&[]);
     // And one entered while a question of its cell waited for its answer (36): as the work stood when the run began,
     // which is what its round was entered for, whatever is answered while it runs.
@@ -636,6 +638,7 @@ pub fn skipped(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<Condition
 /// them can make it hold. None where it holds, or where the flow has no such cell.
 pub fn keeping(flow: &Flow, records: &Records, cell: &CellId, key: &Condition) -> Vec<BlockId> {
     let walk = Walk::new(flow, records);
+    // default: a cell the flow does not have keeps nothing, as the doc says.
     (flow.place(cell)).map_or_else(Vec::new, |i| walk.keeping(key, i).into_iter().cloned().collect())
 }
 
@@ -751,6 +754,7 @@ fn paused_by_its_failure(records: &Records, run: RunId) -> bool {
     let Some(began) = began.filter(|_| ended == begun) else {
         return false;
     };
+    // default: where the last round has not ended or none began, the engine did not pause the work for it.
     let after = let_on.map_or(began, |at| at.max(began));
     (records.pauses.iter()).any(|p| p.paused && p.by == Pauser::Engine && p.batch.is_none() && p.at > after)
 }
@@ -1112,6 +1116,7 @@ impl<'a> Walk<'a> {
     }
 
     fn versions(&self, block: &BlockId) -> &[Version<'a>] {
+        // default: a block never written has no versions.
         self.versions.get(block).map_or(&[], Vec::as_slice)
     }
 

@@ -333,6 +333,7 @@ async fn add(State(inner): State<Inner>, body: Bytes) -> Response {
         Ok(project) => project,
         Err(why) => return refused(format!("The project that reported the observation: {why}")),
     };
+    // default: a stopped engine is answered 503 and not taken as one that did the work.
     let Ok(now) = inner.handle.now().await else {
         return fail(StatusCode::SERVICE_UNAVAILABLE, "The engine has stopped.".to_string());
     };
@@ -389,6 +390,7 @@ async fn change(State(inner): State<Inner>, body: Bytes) -> Response {
     let changes: Vec<(u64, ObservationChange)> = (asked.changes.iter())
         .map(|change| (change.observation(), change.taken()))
         .collect();
+    // default: a stopped engine is answered 503 and not taken as one that did the work.
     let Ok(now) = inner.handle.now().await else {
         return fail(StatusCode::SERVICE_UNAVAILABLE, "The engine has stopped.".to_string());
     };

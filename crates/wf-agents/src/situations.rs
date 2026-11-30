@@ -76,6 +76,7 @@ pub fn write(asked: &Asked, has: &flow::Has) -> Result<Vec<String>, String> {
     for cell in cells {
         let at = asked.out.join(cell.id.as_str());
         std::fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+        // default: a cell of the agent kind always has a line, as a flow with none does not compile.
         let form = flow::form::form(&compiled, &beside, cell.line.as_deref().unwrap_or_default())?;
         let system = system(&beside, declaration.as_ref(), &compiled, cell, asked.project, &named)?;
         let all = situations::situations(&found, cell);
@@ -136,21 +137,32 @@ fn file(named: &Named, system: &str, message: &str, form: &str) -> String {
         format!("[{}]", quoted.join(", "))
     };
     let mut text = String::new();
+    // default: `writeln!` into a `String` cannot fail.
     let _ = writeln!(text, "situation = {:?}", named.name);
+    // default: `writeln!` into a `String` cannot fail.
     let _ = writeln!(text, "holds = {}", list(&s.holds));
+    // default: `writeln!` into a `String` cannot fail.
     let _ = writeln!(text, "after_hand_in = {}", s.after_hand_in);
+    // default: `writeln!` into a `String` cannot fail.
     let _ = writeln!(text, "new = {}", list(&s.new));
     if let Some(main) = &s.main {
+        // default: `writeln!` into a `String` cannot fail.
         let _ = writeln!(text, "main = {main:?}");
     }
+    // default: `writeln!` into a `String` cannot fail.
     let _ = writeln!(text, "results = {}", list(&s.results));
+    // default: `writeln!` into a `String` cannot fail.
     let _ = writeln!(text, "sent_back = {}", s.sent_back);
+    // default: `writeln!` into a `String` cannot fail.
     let _ = writeln!(text, "whole = {}", s.whole);
+    // default: `writeln!` into a `String` cannot fail.
     let _ = writeln!(text, "\n[data]");
     for (block, stands) in &s.data {
+        // default: `writeln!` into a `String` cannot fail.
         let _ = writeln!(text, "{block} = {:?}", stands.name());
     }
     for (what, body) in [("system prompt", system), ("message", message), ("return form", form)] {
+        // default: `writeln!` into a `String` cannot fail.
         let _ = write!(text, "\n===== {what} =====\n\n{}\n", body.trim_end());
     }
     text

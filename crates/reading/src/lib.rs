@@ -192,6 +192,7 @@ impl<'a> Reading<'a> {
     }
 
     pub fn of(&self, block: &BlockId) -> &[Version] {
+        // default: a block never written has no versions, so an empty list is the true answer.
         self.versions.get(block).map_or(&[], Vec::as_slice)
     }
 
@@ -681,6 +682,8 @@ impl Reading<'_> {
                 let open = (records.called.iter())
                     .filter(|c| c.run == run.run && !self.done(c.call, now))
                     .collect();
+                // default: a run at rest, or a gated cell, with no open call goes on (moving), as the stated rule says;
+                // an unknown cell reads as moving, not normal.
                 return stands(with_gate(calls(open), gate).unwrap_or(Rest::Moving { at: cell.id.clone() }));
             }
             let reasons = self.entering(flow, cell, now);
@@ -694,6 +697,8 @@ impl Reading<'_> {
                 continue;
             }
             if let Some(gate) = gate {
+                // default: a run at rest, or a gated cell, with no open call goes on (moving), as the stated rule says;
+                // an unknown cell reads as moving, not normal.
                 return stands(with_gate(owed_open, Some(gate)).unwrap_or(Rest::Moving { at: cell.id.clone() }));
             }
             return if self.at_limit(flow, i, &reasons) || held {

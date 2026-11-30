@@ -780,6 +780,7 @@ impl Storage for Store {
     fn keeping_warm(&self) -> Result<bool, Fault> {
         Ok(self
             .latest(Switch::KeepWarm)?
+            // default: a switch that was never switched stands at its documented default.
             .map_or(Switch::KeepWarm.default(), |(on, ..)| on))
     }
 
@@ -790,6 +791,7 @@ impl Storage for Store {
     fn moving_on(&self) -> Result<bool, Fault> {
         Ok(self
             .latest(Switch::MovingOn)?
+            // default: a switch that was never switched stands at its documented default.
             .map_or(Switch::MovingOn.default(), |(on, ..)| on))
     }
 

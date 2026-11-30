@@ -168,6 +168,7 @@ pub fn held_waits(work: &Work, now: Time) -> Vec<(Time, Time, Went)> {
         let next = begun.get(run).and_then(|begun| begun.get(*number));
         let (Some(from), until) = (
             ended.and_then(|at| work.time_of(*at)),
+            // default: a wait with no later entry is still on, so it is counted to now.
             next.map_or(Some(now), |at| work.time_of(*at)),
         ) else {
             continue;
@@ -453,6 +454,7 @@ impl<'a> Waits<'a> {
             outside,
             held: held_waits(work, now),
             turns,
+            // default: with no let-go pause the span begins at the first round, as documented.
             from: first.map(|first| let_on.map_or(first, |let_on| let_on.min(first))),
             until: ran.iter().map(|s| s.until).max(),
             ran,
@@ -575,6 +577,8 @@ fn waited(
         Decision::Wait { on, .. } if stopping && (on == [Waited::Slot] || on == [Waited::Turn]) => Went::Stopping,
         Decision::Wait { on, .. } if on == [Waited::Turn] => Went::Turn,
         Decision::GoOn { cell, .. } if !room.turn && takes_turn(kept, &cell) => Went::Turn,
+        // default: the last `_ => Went::Other` is the named "anything else, a stalled work among it" bucket, and
+        // `unwrap_or(Went::Other)` is guarded by `is_some()`.
         Decision::Run { .. } | Decision::GoOn { .. } if outside_of.is_some() => outside_of.unwrap_or(Went::Other),
         Decision::Wait { on, .. } if on.iter().any(on_items) => Went::Items,
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if takes_slot(kept, &cell) => Went::Slot,

@@ -61,6 +61,8 @@ impl Turned {
         for k in self.seen..moments.len() {
             let after = moments.get(k + 1).map(|next| next.from);
             let then = after.map(|after| r.before(after));
+            // default: the last moment has no next, so the records as they are decide it; a work no flow decides holds
+            // and wants nothing (documented).
             let then = then.as_ref().unwrap_or(r);
             // A hold begins with a round of a cell that takes the turn that began in this moment, and goes on from the
             // moment before while the walk keeps it.

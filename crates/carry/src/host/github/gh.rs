@@ -124,6 +124,8 @@ impl Gh {
         if let (Some(body), Some(mut pipe)) = (body, child.stdin.take()) {
             let bytes = body.to_string().into_bytes();
             tokio::spawn(async move {
+                // default: a failed write of the body to `gh` leaves `gh` with a cut or empty body, which it refuses
+                // and the answer or the missing answer is returned as the error.
                 let _ = pipe.write_all(&bytes).await;
             });
         }
@@ -289,6 +291,7 @@ impl Api for Gh {
     }
 
     async fn pulls(&self, branch: &str) -> Result<Vec<Pull>, Failed> {
+        // default: the first part of a split of the repository name always exists, so the default is never taken.
         let owner = self.repository.split('/').next().unwrap_or_default();
         let path = format!(
             "repos/{}/pulls?head={owner}:{branch}&state=all&per_page=100",
@@ -404,6 +407,8 @@ impl Api for Gh {
 
     async fn runners(&self) -> Runners {
         let repository = self.layer(&format!("repos/{}/actions/runners", self.repository)).await;
+        // default: the first part of a split of the repository name always exists, and a layer that cannot be read is
+        // carried as its error.
         let owner = self.repository.split('/').next().unwrap_or_default();
         // Only an organisation has runners of its own beside the repository's; a person's repository has the one layer.
         let organisation = match self.owner_is_an_organisation().await {
@@ -439,6 +444,8 @@ impl Api for Gh {
             Err(why) if why.kind.is_some() => Err(why),
             Err(why) => Err(told_by_the_command(why.why)),
         };
+        // default: the removal of the temporary download directory is a best-effort clean-up with nothing to say about
+        // the run, and the download's own failure is returned.
         let _ = tokio::fs::remove_dir_all(&dir).await;
         let files = files?;
         Ok((!files.is_empty()).then_some(files))
@@ -581,6 +588,8 @@ pub(crate) fn environment(
 pub(super) fn included(out: &str) -> Option<Answer> {
     let (head, body) = (out.split_once("\r\n\r\n")).or_else(|| out.split_once("\n\n"))?;
     let mut lines = head.lines();
+    // default: an answer whose status line cannot be read is none and the caller says it gave no answer, while a Retry-
+    // After or reset time that is not a number is no wait named and `refused` then holds for the stated minute.
     let status: u16 = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
     let headers: Vec<(String, &str)> = (lines.filter_map(|line| line.split_once(':')))
         .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim()))
@@ -590,9 +599,14 @@ pub(super) fn included(out: &str) -> Option<Answer> {
     let exhausted = header("x-ratelimit-remaining") == Some("0");
     // A secondary limit answers 403 or 429 and says so in its words, with neither header.
     let named = (status == 403 || status == 429) && body.to_ascii_lowercase().contains("rate limit");
+    // default: an answer whose status line cannot be read is none and the caller says it gave no answer, while a Retry-
+    // After or reset time that is not a number is no wait named and `refused` then holds for the stated minute.
     let retry = match (after.and_then(|seconds| seconds.parse().ok()), exhausted) {
         (Some(seconds), _) => Some(Retry::In(seconds)),
         (None, true) => header("x-ratelimit-reset")
+            // default: an answer whose status line cannot be read is none and the caller says it gave no answer, while
+            // a Retry-After or reset time that is not a number is no wait named and `refused` then holds for the stated
+            // minute.
             .and_then(|epoch| epoch.parse().ok())
             .map(Retry::At),
         (None, false) => None,
@@ -638,6 +652,8 @@ pub(super) fn refused(answer: &Answer) -> Failed {
         Failed::held(
             why,
             Obstacle::Limit,
+            // default: a limit that names no time to wait is held for the minute `LIMIT_WAIT` names, which the doc
+            // says.
             Some(answer.retry.unwrap_or(Retry::In(LIMIT_WAIT))),
         )
     } else {
@@ -650,6 +666,8 @@ pub(super) fn refused(answer: &Answer) -> Failed {
 /// rate limit) are held as `refused` holds them, a limit for a minute as nothing of when is given; any other failure is
 /// the network's where its words say so ([`told_by_its_words`]), and is otherwise as it is.
 fn told_by_the_command(why: String) -> Failed {
+    // default: a failure whose status is not one it knows keeps its own words as a refusal or the network's, and is not
+    // made normal.
     let status = (why.find("HTTP ")).and_then(|at| why[at + "HTTP ".len()..].get(..3)?.parse::<u16>().ok());
     match status {
         Some(500..=599) => Failed::held(why, Obstacle::Fault, None),
@@ -663,6 +681,7 @@ fn told_by_the_command(why: String) -> Failed {
 
 /// GitHub's words for why it did not do what it was asked, with the status.
 fn refusal(answer: &Answer) -> String {
+    // default: a body that is not JSON gives no GitHub message and the trimmed body text is said in its place.
     let said: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
     let mut words: Vec<String> = said["message"].as_str().map(str::to_string).into_iter().collect();
     for error in said["errors"].as_array().into_iter().flatten() {
@@ -704,12 +723,16 @@ fn pull(value: &Value) -> Result<Pull, String> {
         },
         title: text(&value["title"], "title")?,
         // A pull request that says nothing has a body of null.
+        // default: a null body is an empty body, as GitHub gives it.
         body: value["body"].as_str().unwrap_or_default().to_string(),
+        // default: a pull request with no `draft` is taken as ready, which GitHub's own refusal of a draft at the merge
+        // says if it is wrong.
         draft: value["draft"].as_bool().unwrap_or(false),
         node: text(&value["node_id"], "id")?,
         updated: value["updated_at"]
             .as_str()
             .and_then(epoch)
+            // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
             .and_then(|seconds| u64::try_from(seconds).ok())
             .map(|seconds| seconds * 1000)
             .ok_or("a pull request has no time it was updated")?,
@@ -809,6 +832,7 @@ fn job(job: &Value) -> Option<Check> {
 /// The whole seconds from one timestamp to a later one, each in the form GitHub gives, `YYYY-MM-DDTHH:MM:SSZ` in UTC;
 /// none where either is in another form or the second is before the first.
 fn seconds_between(from: &str, to: &str) -> Option<u64> {
+    // default: a time that cannot be read or runs backward is none, an unknown time, and not zero.
     u64::try_from(epoch(to)? - epoch(from)?).ok()
 }
 
@@ -828,6 +852,8 @@ pub(super) fn epoch(stamp: &str) -> Option<i64> {
         digits
             .bytes()
             .all(|b| b.is_ascii_digit())
+            // default: a stamp in another form or of a day that is not is none, an unknown time, and not a default
+            // time.
             .then(|| digits.parse().ok())
             .flatten()
     };

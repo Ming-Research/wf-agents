@@ -158,6 +158,7 @@ impl Plan {
             Way::Up => self.on.get(&from),
             Way::Down => self.by.get(&from),
         };
+        // default: an item nothing depends on, or that depends on nothing, has an empty list of neighbours.
         next.map(Vec::as_slice).unwrap_or_default()
     }
 
@@ -219,6 +220,7 @@ impl Candidates {
             .into_iter()
             .map(|row| Candidate {
                 row: row.clone(),
+                // default: a candidate is in the map of every work the driver holds, so false means it has not started.
                 started: started.get(&row.item).copied().unwrap_or(false),
                 waited_by: (plan.reach(row.item, Way::Down).into_iter())
                     .filter(|n| !plan.rows[n].standing.ended())
@@ -613,6 +615,7 @@ impl PlanMark {
             part.parse().map_err(|_| unreadable())
         };
         let mut parts = text.trim().split(',');
+        // default: the first piece of a split always exists, and an empty piece is refused as unreadable.
         let highest = number(parts.next().unwrap_or_default())?;
         let mut read = BTreeMap::new();
         for part in parts {
@@ -667,6 +670,7 @@ impl PlanChanges {
     /// their own orders, each from where the mark left it: a clock that went back changes which come first, and never
     /// which were given.
     pub fn of(driver: &Driver, since: Option<&PlanMark>) -> Result<PlanChanges, Unreadable> {
+        // default: no mark reads from the start of the plan.
         let since = since.cloned().unwrap_or_default();
         let held: BTreeSet<u64> = driver.works().map(|kept| kept.item.number.0).collect();
         let named = std::iter::once(since.highest).chain(since.read.keys().copied());
@@ -680,6 +684,7 @@ impl PlanChanges {
         for kept in driver.works() {
             let number = kept.item.number.0;
             let r = &kept.work.records;
+            // default: an item the mark does not name has had nothing read of it.
             let read = since.read.get(&number).copied().unwrap_or((0, 0));
             if read.0 > kept.item.changes.len() || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len() {
                 return Err(Unreadable(format!(

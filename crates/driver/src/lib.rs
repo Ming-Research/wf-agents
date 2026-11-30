@@ -971,6 +971,8 @@ impl Driver {
                         flow: flow.name.clone(),
                     });
                 }
+                // default: a missing dependencies value list is refused as NotDependencies, and a work with no version
+                // kept has no table to check, so it is skipped.
                 let values = declared.values.as_deref().unwrap_or_default();
                 let both = values.iter().any(|v| v == WAITING) && values.iter().any(|v| v == MERGED);
                 if !both || declared.writers.people || !declared.writers.cells.is_empty() {
@@ -1310,6 +1312,7 @@ impl Driver {
             continues: new.continues,
         };
         // The item to be added has no number yet: one past every item's stands for it, as the store gives the next.
+        // default: the first item is numbered 1 when none exists, and an unknown flow is refused as NoSuchFlow.
         let adding = ItemNumber(self.of_item.keys().next_back().map_or(1, |last| last.0 + 1));
         let crowded = self.held_to_what_it_leaves(Some(adding), |items, ended, _| {
             items.push(Item::new(adding, now, first.clone(), Vec::new()));
@@ -1513,6 +1516,8 @@ impl Driver {
                     why: why.map(str::to_string),
                 },
                 Asked::Reopen => Event::Reopened {
+                    // default: a reopen with no reason is kept with an empty reason text, and the skips are of works
+                    // already judged or with nothing to write.
                     why: why.unwrap_or_default().to_string(),
                 },
             };
@@ -1657,6 +1662,8 @@ impl Driver {
 
     /// How many values a history is judged from at least, as the installation says; none where it says nothing.
     fn samples(&self) -> usize {
+        // default: with no policy no number of values is asked for, which the docs give as none where the installation
+        // says nothing.
         self.policy.as_ref().map_or(0, |policy| policy.samples)
     }
 
@@ -1726,6 +1733,7 @@ impl Driver {
             return Ok(());
         };
         let block = block.clone();
+        // default: a work with no versions of the block has had none written, so zero is the true count.
         let had = decide::versions(&held.work.records).get(&block).map_or(0, Vec::len);
         let missing: Vec<String> = timed::runs(&held.work, &declared.writes, self.tests_tool.as_ref())
             .into_iter()
@@ -2077,6 +2085,8 @@ impl Driver {
     /// The stop of the engine, while one stands: since it was first asked for, and whether at once.
     pub fn stopping(&self) -> Option<Stopping> {
         let latest = self.stops.last().filter(|latest| latest.what != StopAct::Over)?;
+        // default: the stop's own time stands in only if no span was found, which cannot happen while a stop that is
+        // not over is kept.
         let since = stop_spans(&self.stops).last().map_or(latest.at, |span| span.from);
         Some(Stopping {
             since,
@@ -2416,6 +2426,7 @@ impl Driver {
                 &self.accounts,
                 || self.limits(),
                 &self.checked,
+                // default: before any time is told, the wait's own met time stands in for now, never the start of 1970.
                 self.ticked.unwrap_or(outage.met),
             );
         Some(outage)
@@ -2491,6 +2502,9 @@ impl Driver {
                     } => {
                         let since = (self.queued.get(&key))
                             .filter(|(was, _)| was == runner)
+                            // default: what carries a round out says nothing about a work the driver does not hold, a
+                            // queue's since is its first said time, and a not-under-way report is dropped as
+                            // documented.
                             .map_or(at, |(_, since)| *since);
                         self.queued.insert(key, (runner.clone(), since));
                     }
@@ -2617,6 +2631,7 @@ impl Driver {
             return None;
         }
         let outage = agents?;
+        // default: before any time is told, the wait's met time stands in for now, never the start of 1970.
         let now = self.ticked.unwrap_or(outage.met);
         match outage::move_on(outage, &self.accounts, || self.limits(), &self.checked, now) {
             Move::Check { name, at } => Some((at, name)),
@@ -2663,6 +2678,7 @@ impl Driver {
             && let Some(outage) = outage::outage(Service::Agents, self.rounds(), &self.answered, under.as_deref())
         {
             let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.since);
+            // default: the first check under an account counts as one.
             let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
             self.checked
                 .insert(under, (outage.since, Checked { taken, at: now, found }));
@@ -2670,6 +2686,7 @@ impl Driver {
         if let Some(reached) = host_reached {
             self.looked_at_host = Some((now, reached));
         }
+        // default: the driver's clock only moves forward, and before any time is told it is the time just told.
         self.ticked = Some(self.ticked.map_or(now, |at| at.max(now)));
         match self.look(now) {
             Ok(mut todos) => {
@@ -2695,6 +2712,7 @@ impl Driver {
         if let Some(since) = self.agents_wait().map(|outage| outage.since) {
             let key = Some(account.to_string());
             let before = (self.checked.get(&key)).filter(|(of, _)| *of == since);
+            // default: the first check counts as one.
             let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
             self.checked.insert(key, (since, Checked { taken, at: now, found }));
         }
@@ -2755,6 +2773,8 @@ impl Driver {
     /// through no work's sessions again.
     fn next_ping(&self) -> Option<Time> {
         self.policy.as_ref()?;
+        // default: with no time told yet, Time(0) only makes the wake ask for a time already past, so the driver is
+        // told the real time at once.
         let now = self.ticked.unwrap_or(Time(0));
         let soonest = Time(now.0.saturating_add(1));
         (self.works.iter())
@@ -2898,6 +2918,7 @@ impl Driver {
     /// last head that was read. The time it has not been read since is that of the first look of the run of looks that
     /// could not, and the reason is the latest's.
     pub fn main_unread(&mut self, now: Time, project: &str, why: &str) {
+        // default: an unread head of main keeps the time of its first look, and the first look is now.
         let since = self.unread_main.get(project).map_or(now, |(since, _)| *since);
         self.unread_main.insert(project.to_string(), (since, why.to_string()));
     }
@@ -2943,6 +2964,8 @@ impl Driver {
             let Some(held) = self.works.get_mut(number) else {
                 continue;
             };
+            // default: works of other projects or sources are skipped as documented, every work has a gate, and a head
+            // said now ends the unread record.
             let gate = gates.get(number).cloned().unwrap_or_default();
             if held.standing != Standing::Going || held.item.project.as_deref() != Some(project) {
                 continue;
@@ -3098,6 +3121,8 @@ impl Driver {
                 };
                 // An item kept before items had projects names none: the engine's own project is then the only one it
                 // can name.
+                // default: no other project is known to have reported it, and the engine's own, which it is of, says no more
+                // than is known.
                 let reported_by = (held.item.project.clone()).unwrap_or_else(|| engine_project.to_string());
                 let new = NewObservation {
                     text,
@@ -3691,6 +3716,8 @@ impl Held {
         self.work = kept;
         self.standing = Standing::AtFault;
         self.turned.clear();
+        // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
+        // it has none to wait on, and holding the work must not fail.
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work).unwrap_or_default();
         self.warm.clear();
         self.part = self.part_of(model_of(policy));
@@ -3777,6 +3804,8 @@ impl Held {
         let work = &self.work;
         let kept = (work.kept_time.last()).filter(|kept| !work.records.reopens.iter().any(|reopen| *reopen > kept.at));
         match kept {
+            // default: a work whose kept time holds no turn stretches is read as never having held the turn, documented
+            // for records kept before they were kept.
             Some(kept) => kept.turn.clone().unwrap_or_default(),
             None => self.turned.spans.clone(),
         }

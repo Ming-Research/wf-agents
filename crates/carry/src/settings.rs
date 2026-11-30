@@ -666,6 +666,8 @@ impl Settings {
     pub fn read(text: &str, programs: &Registry) -> Result<Settings, String> {
         // Settings written when every round ran on one model would be refused for that key, then for each table they
         // lack: what replaces it is said at once.
+        // default: the `.ok()` of the first parse only feeds the checks for keys of older settings, and the full parse
+        // that follows returns its error; the empty variable name only words a message.
         let table: Option<toml::Table> = toml::from_str(text).ok();
         let agents = table.as_ref().and_then(|t| t.get("agents")).and_then(|a| a.as_table());
         if agents.is_some_and(|agents| agents.contains_key("model")) {
@@ -676,6 +678,8 @@ impl Settings {
         }
         if agents.is_some_and(|agents| agents.contains_key("config_dir")) {
             // The directory was the program's that ran every round then, as no other program was.
+            // default: the `.ok()` of the first parse only feeds the checks for keys of older settings, and the full
+            // parse that follows returns its error; the empty variable name only words a message.
             let variable = programs.earlier().directory().unwrap_or_default();
             return Err(CONFIG_DIR_MOVED.replace("{variable}", variable));
         }
@@ -711,6 +715,7 @@ impl Settings {
                 modelled.is_some(),
                 format!(
                     "agents.levels.{}.model",
+                    // default: the name only words the message of a level with no model, which is refused.
                     modelled.map(|(name, _)| name.as_str()).unwrap_or_default()
                 ),
                 "models.<level>",
@@ -984,6 +989,8 @@ impl Settings {
             model: Box::new(move |item, cell| {
                 settings
                     .model_of(item.level.as_deref(), cell)
+                    // default: the model of a cell that cannot run is none, as the field's doc says, and the driver
+                    // handles none by not running it.
                     .ok()
                     .map(|(_, model)| model)
             }),
@@ -996,6 +1003,8 @@ impl Settings {
     /// text as it is, any other value as JSON writes it; none where these settings have none, as a key they do not
     /// have, a value left out or a table left out. `owner.language` gives `Chinese`; `github.checks`, `["check"]`.
     pub fn value(&self, key: &str) -> Option<String> {
+        // default: none is the answer for a key the settings do not have, and serializing the plain settings cannot
+        // fail.
         let all = serde_json::to_value(self).ok()?;
         let mut value = &all;
         for part in key.split('.') {

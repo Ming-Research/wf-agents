@@ -9,6 +9,7 @@ pub const UNKNOWN: &str = "unknown";
 /// The commit the installation gave: the first line of what it gave, trimmed; `unknown` where it gave none, or only
 /// white space.
 pub fn commit(given: Option<&str>) -> String {
+    // default: no commit given is an empty line, which the next lines say as `unknown`.
     let first = given.and_then(|text| text.lines().next()).unwrap_or_default().trim();
     if first.is_empty() {
         UNKNOWN.to_string()

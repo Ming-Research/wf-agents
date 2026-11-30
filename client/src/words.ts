@@ -421,6 +421,8 @@ export function everyIs(row: EveryRow, what: string | null): string {
 
 /// Who runs a cell: its line, or the engine.
 export function runBy(cell: Cell): string {
+  // default: only a cell of the engine has no line, and an agent cell run by nothing is said by the fault
+  // `runByNothing`.
   return cell.kind === 'agent' ? (cell.line ?? '') : 'engine';
 }
 

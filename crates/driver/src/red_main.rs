@@ -102,6 +102,8 @@ fn on_main(work: &Work) -> Vec<OnMain<'_>> {
         for timed in readings {
             let reading = &timed.reading;
             if reading.source == Source::Fast && !checked.contains(reading.commit.as_str()) {
+                // default: the store refuses a work with an entry no moment covers, so the time of a reading's place is
+                // always known.
                 found.push((work.time_of(timed.at).unwrap_or_default(), timed.at, reading));
             }
         }
@@ -137,6 +139,8 @@ fn began(mut spans: Vec<(Time, Option<Time>)>) -> Time {
             _ => (from, until),
         });
     }
+    // default: an empty chain gives Time default, but its only caller returns before when no test is red, so spans are
+    // never empty; the `_` arms are open spans and a new start.
     chain.map(|(start, _)| start).unwrap_or_default()
 }
 

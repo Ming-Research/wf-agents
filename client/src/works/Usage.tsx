@@ -147,8 +147,10 @@ function ContextChart({ sessions, rounds, lines }: { sessions: SessionRow[]; rou
   useEffect(() => {
     const el = box.current;
     if (el === null) return;
+    // default: a chart not yet laid out, `clientWidth` 0, is drawn 320 wide until the observer gives its width.
     setW(el.clientWidth || 320);
     if (typeof ResizeObserver === 'undefined') return;
+    // default: a chart not yet laid out, `clientWidth` 0, is drawn 320 wide until the observer gives its width.
     const watch = new ResizeObserver(() => setW(el.clientWidth || 320));
     watch.observe(el);
     return () => watch.disconnect();
@@ -248,6 +250,7 @@ export function UsageTab({ page }: { page: WorkPage }) {
       <Fold title="Models" count={u.models.length}>
         <ul>
           {u.models.map((m) => (
+            // default: a model with no effort has none in the key of its row.
             <ListRow key={m.ran === null ? '' : `${m.ran.model} ${m.ran.level} ${m.ran.effort ?? ''}`}>
               {m.ran === null ? (
                 <span className="muted">not recorded</span>
@@ -274,6 +277,7 @@ export function UsageTab({ page }: { page: WorkPage }) {
       <Fold title="Where the cost went" count={u.cells.length}>
         <Bars
           rows={u.cells.map((c) => {
+            // default: a cell the outline lacks has no title.
             const title = page.outline.cells.find((x) => x.id === c.cell)?.title ?? null;
             return {
               key: c.cell,

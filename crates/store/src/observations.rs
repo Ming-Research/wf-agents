@@ -316,10 +316,12 @@ impl Observations {
         for row in rows {
             let mut standing = Standing {
                 title: row.title.clone(),
+                // default: an observation with no rows of tags has none, which is a legal list.
                 tags: tags.remove(&row.number).unwrap_or_default(),
                 taken_in_by: None,
                 deleted: false,
             };
+            // default: an observation with no rows of changes has none, which is a legal list.
             for change in changes.remove(&row.number).unwrap_or_default() {
                 standing.made(&change);
             }

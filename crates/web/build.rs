@@ -53,6 +53,7 @@ fn main() {
         Ok(code) => format!("/// The page's files, by their path under the page's root.\n{code}"),
         Err(why) => panic!("{why}"),
     };
+    // default: cargo sets `OUT_DIR` for every build script, so the empty path is never taken.
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("page.rs");
     if let Err(e) = std::fs::write(&out, code) {
         panic!("{}: {e}", out.display());

@@ -9,6 +9,7 @@
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
+//! - `silent`, a test: no source takes a failed or missing value for a default without saying why beside the code.
 
 #[cfg(test)]
 #[macro_use]
@@ -20,6 +21,8 @@ mod names;
 mod reference;
 mod repair;
 mod running;
+#[cfg(test)]
+mod silent;
 mod situations;
 mod talk;
 
@@ -808,6 +811,8 @@ fn main() -> ExitCode {
         } => {
             let carriers = match script {
                 Some(script) => running::With::Script(script),
+                // default: an omitted `--settings` is the `install.toml` of the data directory, as the option
+                // documents.
                 None => running::With::Settings(settings.unwrap_or_else(|| data.join(carry::settings::FILE))),
             };
             let flows = if program_flows.is_empty() {
@@ -1139,6 +1144,8 @@ fn programs() -> carry::Registry {
 fn has(dir: &Path) -> Has {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let beside = dir.parent().map(flow::agents::read);
+    // default: where the files beside the flows cannot be read there are no reserved names, as the comment above says,
+    // and what would read them says why.
     let system = (beside.and_then(Result::ok)).map(|beside| flow::system::reserved(&beside));
     Has {
         sources: names(&SOURCES),
@@ -1477,13 +1484,19 @@ fn the_flow_page_is_printed_at_the_flow_view() {
 /// name of its directory.
 fn listed_as(dir: &Path) -> String {
     let compiled = flow::read(dir)
+        // default: the name is only a list label (documented as the directory's name where the flow does not compile),
+        // and the page shows the unreadable or faulty definition itself when it is opened.
         .ok()
+        // default: the name is only a list label (documented as the directory's name where the flow does not compile),
+        // and the page shows the unreadable or faulty definition itself when it is opened.
         .and_then(|source| flow::compile(&source, &has(dir)).ok());
     match compiled {
         Some(compiled) => compiled.name,
         None => dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
+            // default: the name is only a list label (documented as the directory's name where the flow does not
+            // compile), and the page shows the unreadable or faulty definition itself when it is opened.
             .unwrap_or_default(),
     }
 }

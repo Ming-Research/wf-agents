@@ -46,6 +46,7 @@ pub struct Claude;
 /// latest model (`opus`) or a model's full name (`claude-opus-5-5`, `claude-3-5-sonnet-20241022`), each with `[1m]`
 /// after it or not; a family it does not know, or a name in no such form, it does not take.
 pub fn knows_model(model: &str) -> bool {
+    // default: a name without the `[1m]` suffix is the usual case and is checked as it stands.
     let name = model.strip_suffix(WINDOW).unwrap_or(model);
     if FAMILIES.contains(&name) {
         return true;
@@ -65,9 +66,12 @@ pub fn knows_model(model: &str) -> bool {
 /// `ANTHROPIC_BASE_URL`, or else Anthropic's API.
 pub fn host(base: Option<&str>) -> String {
     let named = base.and_then(|url| {
+        // default: an address with no `://` is taken as the host part as it is written.
         let rest = url.split_once("://").map_or(url, |(_, r)| r);
         rest.split('/').next().filter(|h| !h.is_empty()).map(str::to_string)
     });
+    // default: with no `ANTHROPIC_BASE_URL` (or an address with no host) the look at the network goes to Anthropic's
+    // own API, the program's default that the doc of `Program::service` names.
     let host = named.unwrap_or_else(|| "api.anthropic.com".to_string());
     if host.contains(':') {
         host
@@ -203,6 +207,7 @@ impl program::Program for Claude {
     }
 
     fn model_of<'a>(&self, name: &'a str) -> &'a str {
+        // default: `split` always gives a first piece, so the `unwrap_or` is never taken.
         name.split('[').next().unwrap_or(name)
     }
 

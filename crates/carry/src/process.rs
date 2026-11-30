@@ -39,6 +39,8 @@ pub(crate) fn ended(words: &flow::agents::ProgramWords, command: &str, status: E
             )
         }
         (None, signal) => {
+            // default: a status with no exit code always carries a signal on Unix, so the empty signal text is never
+            // reached.
             let signal = signal.map_or_else(String::new, |signal| signal.to_string());
             flow::agents::fill(
                 &words.signal,
@@ -117,10 +119,13 @@ async fn run_with(
         Err(why) => {
             // The program is killed by the system's call itself, and its group by `kill`: where no shell can start,
             // as where the process table is full, `kill` most likely cannot either.
+            // default: where no shell can start, `kill` most likely cannot either, and the run fails just below saying
+            // why.
             let _ = child.start_kill();
             if let Some(group) = group {
                 signal(group, "KILL").await;
             }
+            // default: the child was stopped as it began, and its wait only reaps it; the run fails saying why.
             let _ = child.wait().await;
             return Err(format!("{program} was stopped as it began: {why}"));
         }
@@ -131,7 +136,11 @@ async fn run_with(
         // A group not written down is not stopped after a stop of the engine (see [`stop_left`]), and nothing counts or
         // stops what the program starts: so it is not run on.
         signal(group, "KILL").await;
+        // default: the child is killed after the stop took too long, and the wait only reaps it; the run is told as
+        // stopped.
         let _ = child.start_kill();
+        // default: the child is killed after the stop took too long, and the wait only reaps it; the run is told as
+        // stopped.
         let _ = child.wait().await;
         if let Some(overseer) = overseer {
             overseer.let_go().await;
@@ -142,6 +151,7 @@ async fn run_with(
     }
     let ran = wait(child, stdin, group, overseer, &program, stop, halt, lines).await;
     if let Some(file) = group_file {
+        // default: the group file is taken away after the run, and one that is not there is what is wanted.
         let _ = tokio::fs::remove_file(file).await;
     }
     ran
@@ -196,6 +206,7 @@ async fn wait(
         // wait on a pipe nobody empties. A child that ends without reading all of it closes the pipe: that is no
         // fault of the writing. Dropped once written, the pipe closes, which tells the child it has all of it.
         tokio::spawn(async move {
+            // default: a program that ends before it reads all of its input closes the pipe, which is its own to do.
             let _ = pipe.write_all(&bytes).await;
         });
     }
@@ -215,6 +226,7 @@ async fn wait(
                     break;
                 }
                 match &mut lines {
+                    // default: the last line may end without a newline, and is kept whole.
                     Some(lines) => lines(line.strip_suffix(b"\n").unwrap_or(&line)),
                     None => kept.extend_from_slice(&line),
                 }
@@ -265,6 +277,8 @@ async fn wait(
                     if !left_stopped.load(Ordering::Relaxed) {
                         signal(group, "KILL").await;
                     }
+                    // default: the output is waited for after the kill so that nothing is left running, and the round
+                    // ends by the stop.
                     let _ = output.await;
                 }
             }
@@ -285,6 +299,7 @@ async fn read_stderr(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
 
 /// What the reader of the standard error gave, or why it gave none.
 fn stderr_joined(joined: Result<Vec<u8>, tokio::task::JoinError>) -> Vec<u8> {
+    // default: a standard error whose reading ended in a failure is kept with why in its place.
     joined.unwrap_or_else(|why| format!("(the standard error could not be read: {why})").into_bytes())
 }
 
@@ -320,6 +335,7 @@ impl Overseer {
     /// Lets the overseer go: the shell is killed while its pipe is still open, since only the pipe closing makes it
     /// stop the group, and waited for.
     async fn let_go(mut self) {
+        // default: killing a shell that has already ended is no fault and nothing more is to be done with it.
         let _ = self.0.kill().await;
     }
 }
@@ -344,9 +360,12 @@ pub(crate) async fn stop_left(file: &Path, dir: &Path) -> Result<(), String> {
         }
     };
     let mut lines = text.lines();
+    // default: a file that names no group is refused just below.
     let group = lines.next().and_then(|line| line.trim().parse::<u32>().ok());
+    // default: a file with no second line wrote no start of the group, which is then compared as empty.
     let written = lines.next().unwrap_or_default().trim().to_string();
     let Some(group) = group else {
+        // default: the file is taken away after the failure is said, and one that is not there is what is wanted.
         let _ = tokio::fs::remove_file(file).await;
         return Err(format!(
             "{} named no process group, so it stopped nothing, and it is taken away",
@@ -367,9 +386,11 @@ pub(crate) async fn stop_left(file: &Path, dir: &Path) -> Result<(), String> {
                 signal(group, "KILL").await;
                 return Err(why);
             }
+            // default: the `Err` is the time running out, which is the case the KILL is for.
             Err(_) => signal(group, "KILL").await,
         }
     }
+    // default: the group is stopped, so its file is taken away, and one that is not there is what is wanted.
     let _ = tokio::fs::remove_file(file).await;
     Ok(())
 }
@@ -398,6 +419,7 @@ async fn stop_what_is_left(group: u32) -> Result<usize, String> {
             signal(group, "KILL").await;
             return Err(why);
         }
+        // default: the `Err` is the time running out, which is the case the KILL is for.
         Err(_) => signal(group, "KILL").await,
     }
     counted
@@ -426,6 +448,8 @@ async fn ours(group: u32, written: &str, dir: &Path) -> Result<bool, String> {
     })?;
     for member in members {
         if let (Some(cwd), Some(dir)) = (cwd(member).await?, &dir)
+            // default: a working directory that cannot be made canonical is not the directory asked for, so the member
+            // is not ours.
             && std::fs::canonicalize(&cwd).ok().as_ref() == Some(dir)
         {
             return Ok(true);
@@ -568,6 +592,8 @@ async fn alive(group: u32) -> Result<bool, String> {
 
 /// Sends the signal to the process group, with the system's `kill`. A group that has ended already is no fault.
 async fn signal(group: u32, name: &str) {
+    // default: a signal to a group that has ended is documented as no fault, and the callers' `alive` checks and the
+    // KILL that follows show whether it ended.
     let _ = Command::new("kill")
         .args(["-s", name, "--", &format!("-{group}")])
         .stdin(Stdio::null())
@@ -656,6 +682,8 @@ pub(crate) async fn output_given(
         let mut child = command.spawn().map_err(cannot)?;
         if let Some(mut given) = child.stdin.take() {
             // A program that ends before it reads all of it closes the pipe, which is its own to do.
+            // default: a program that ends before reading its input closes the pipe, which is its own to do, and the
+            // elapsed timeout is turned into the Timeout error that says so.
             let _ = given.write_all(stdin).await;
         }
         child.wait_with_output().await.map_err(cannot)

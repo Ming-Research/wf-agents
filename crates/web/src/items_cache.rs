@@ -175,6 +175,7 @@ impl ItemsCache {
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         // Each entry is whole once it is in.
+        // default: each entry is whole once it is in, so a poisoned lock is taken over.
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -310,6 +311,8 @@ impl ItemsCache {
                     inner.entries.insert(item, entry);
                     changed
                 }
+                // default: an item that cannot be written out is not kept: the pages are told it changed, and the read
+                // they make says the failure.
                 Err(_) => true,
             };
             (changed, moved)
@@ -360,6 +363,7 @@ impl ItemsCache {
         let inner = self.lock();
         let after = since.and_then(|cursor| {
             let (boot, rev) = cursor.split_once('.')?;
+            // default: a cursor that is not this engine's gives everything, and the answer says so with `full`.
             let rev: u64 = rev.parse().ok()?;
             (boot == inner.boot && rev <= inner.rev).then_some(rev)
         });
@@ -425,5 +429,6 @@ fn written(entry: &Entry) -> Result<String, Broken> {
 
 /// A text as a JSON string.
 fn quoted(text: &str) -> String {
+    // default: a string cannot fail to be written as JSON, so the default text is never taken.
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
 }

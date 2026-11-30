@@ -344,6 +344,7 @@ fn named_under(doc: &DocumentMut, table: &str) -> Vec<String> {
     (doc.get("agents").and_then(|agents| agents.get(table)))
         .and_then(Item::as_table_like)
         .map(|tables| tables.iter().map(|(name, _)| name.to_string()).collect())
+        // default: a file with no `[agents.<table>]` names no levels or programs, which is an empty list.
         .unwrap_or_default()
 }
 
@@ -483,6 +484,8 @@ async fn accounts(State(at): State<Accounted>) -> Response {
 
 /// What the service last said of an account's usage, as the page is given it; nothing where nothing is known.
 fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
+    // default: an account the service has said nothing of is given with no `seen`, no windows and no limit, which the
+    // page reads as nothing known.
     let usage = usage.cloned().unwrap_or_default();
     let (seen, said) = usage.seen.unzip();
     let (windows, at_limit) = match said {
@@ -523,6 +526,7 @@ async fn look(State(at): State<Accounted>) -> Response {
 /// Adds, takes or removes an account through the engine's loop. A body that cannot be read is refused in words of
 /// the route's own, which hold nothing of the body: it may hold a token.
 async fn account(State(at): State<Accounted>, body: Bytes) -> Response {
+    // default: a body that cannot be read is answered 400 and not taken as one that asks for nothing.
     let Ok(asked) = serde_json::from_slice::<AccountAsked>(&body) else {
         return fail(
             StatusCode::BAD_REQUEST,
@@ -647,9 +651,12 @@ fn shown(install: &Install, slots: usize) -> Result<SettingsPage, Refused> {
             let running = at(&running, &path);
             let written = match &read {
                 Ok(read) => at(read, &path).cloned(),
+                // default: where the engine cannot read the file the values written are taken as TOML writes them, and
+                // the page says the file is unreadable.
                 Err(_) => key.written.as_deref().and_then(json_of),
             };
             if running != written.as_ref() {
+                // default: a value the engine runs with none of is shown as `none`.
                 key.running = Some(running.and_then(toml_text).unwrap_or_else(|| "none".to_string()));
             }
             key.change = change_of(&path);
@@ -773,6 +780,7 @@ fn gather(table: &TomlTable, path: &mut Vec<String>, found: &mut Vec<(isize, Set
         found.push((
             table
                 .position()
+                // default: a table with no position in the file is placed last, which only orders the page.
                 .unwrap_or(if path.is_empty() { -1 } else { isize::MAX }),
             SettingsTable {
                 name: path.iter().map(|part| key_text(part)).collect::<Vec<_>>().join("."),
@@ -819,7 +827,11 @@ fn values(table: &TomlTable, prefix: &mut Vec<String>, keys: &mut Vec<SettingsKe
 
 /// The value of a key, its text as TOML writes it, as JSON writes it.
 fn json_of(text: &str) -> Option<JsonValue> {
+    // default: none is "the text is no value", which `shown` only meets where the file is already said unreadable and
+    // `write` meets never, as it parses what it wrote.
     let table: toml::Table = toml::from_str(&format!("v = {text}")).ok()?;
+    // default: none is "the text is no value", which `shown` only meets where the file is already said unreadable and
+    // `write` meets never, as it parses what it wrote.
     serde_json::to_value(table.get("v")?).ok()
 }
 
@@ -974,6 +986,7 @@ fn kept(install: &Install) -> Result<Option<Kept>, String> {
 /// once: where the change sets them and the file was written, as the file then gives them. Or says why it is refused.
 fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Option<usize>), Refused> {
     let refused = |why: String| Refused(StatusCode::UNPROCESSABLE_ENTITY, why);
+    // default: a poisoned lock over `()` only orders the writers, so it is taken over.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let text = text_of(&install.file)?;
     let mut doc: DocumentMut = text
@@ -999,6 +1012,7 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Option<
     )?;
     let slots = (read.filter(|_| sets.iter().any(|(path, _)| *path == SLOTS)))
         .and_then(|read| at(&read, &SLOTS.map(String::from)).and_then(JsonValue::as_u64))
+        // default: slots that do not fit in `usize` are no change that takes effect at once.
         .and_then(|slots| usize::try_from(slots).ok());
     Ok((saved, slots))
 }
@@ -1017,6 +1031,8 @@ fn valued(
         }
         (Change::Name, _) => Err(format!("{key} is a name on one line")),
         (Change::Count, JsonValue::Number(n)) if n.as_i64().is_some_and(|n| n >= 0) => {
+            // default: the value is known to be a count that is not negative from the arm's own test, so the default is
+            // never taken.
             Ok(Value::from(n.as_i64().unwrap_or_default()))
         }
         (Change::Count, _) => Err(format!("{key} is a whole number")),

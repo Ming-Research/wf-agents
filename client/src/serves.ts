@@ -22,7 +22,7 @@ export async function askServes(search: string, ask: Ask = askInterface): Promis
   if (sourceOf(search) !== INTERFACE) return 'all';
   try {
     return (await ask('/api/v1/levels')).status === 404 ? 'flow' : 'all';
-  } catch {
+  } catch { // default: a server that cannot be asked is taken to have the items, and the views then say what failed
     return 'all';
   }
 }

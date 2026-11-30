@@ -261,12 +261,16 @@ impl<H: Host> Rounds for Acts<H> {
                         match looked_at(host).await {
                             Ok(reached) => Some(reached),
                             Err(e) => {
+                                // default: a lock poisoned by a panic still holds the whole `Option` it held, which is
+                                // all that is read from it.
                                 *broke.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
                                 Some(false)
                             }
                         }
                     };
                     let kind = failing::kind(&failed, look).await;
+                    // default: a lock poisoned by a panic still holds the whole `Option` it held, which is all that is
+                    // read from it.
                     let broke = broke.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let failed = match broke {
                         Some(e) => Failed {
@@ -350,6 +354,8 @@ impl<H: Host> Inner<H> {
     /// Does the cell's act, and gives what it hands in; or why it could not, with the kind of its cause where the act
     /// knows it.
     async fn act(&self, round: &Round, teller: &Teller, stop: &mut Stop) -> Result<Done, Failed> {
+        // default: a cell with no act gives an empty name, which the `other` arm refuses as "the engine has no act
+        // named".
         let act = round.cell.act.as_deref().unwrap_or_default();
         let outputs = outputs(&round.flow, round);
         let project = &self.project;
@@ -874,6 +880,9 @@ pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
         let outputs = flow
             .flow
             .place(&cell.id)
+            // default: every cell of a compiled flow has a place and its outputs name blocks the compiler checked, a
+            // block with no values is legally not a choice, and the `_` arms report a fault or mean no choice and no
+            // fault.
             .map_or(&[][..], |p| &flow.flow.cells()[p].outputs);
         let choices: Vec<(&BlockId, &Vec<String>)> = (outputs.iter())
             .filter_map(|block| Some((block, flow.blocks.get(block)?.values.as_ref()?)))
@@ -916,6 +925,7 @@ fn delivered(made_of: &[ItemNumber], words: &Deliver) -> String {
 /// The cell's outputs, each with its values where it is a choice.
 fn outputs(flow: &Compiled, round: &Round) -> Vec<(BlockId, Option<Vec<String>>)> {
     let place = flow.flow.place(&round.cell.id);
+    // default: a cell of a compiled flow always has a place, and a block with no values is legally not a choice.
     let outputs = place.map_or(&[][..], |place| &flow.flow.cells()[place].outputs);
     (outputs.iter())
         .map(|block| {
@@ -956,6 +966,7 @@ fn checked_in(
         ("main", main),
         ("head", checked.main.as_str()),
     ];
+    // default: a check run by no one names no `by`, so the words for it are legally empty.
     let by = (checked.by.as_ref()).map_or(String::new(), |by| fill(&words.by, &[("by", by)]));
     let said = fill(&words.checked, &[slots.as_slice(), &[("by", by.as_str())]].concat());
     let first = fill(&words.first, &slots);
@@ -1076,6 +1087,7 @@ pub(crate) fn name(flow: &Compiled, work: &Work, number: WorkNumber, commits: &f
         .collect();
     let written = described(&named, work);
     let line = written.lines().map(str::trim).find(|line| !line.is_empty());
+    // default: a work that wrote no name takes the engine's words for an unnamed work, as the doc says.
     line.map_or_else(
         || fill(&commits.unnamed, &[("work", &number.to_string())]),
         str::to_string,
