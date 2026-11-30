@@ -29,6 +29,9 @@ struct Failing {
     /// The contents a save of a work that holds one of them is refused for, as the store refuses a work that differs
     /// from the rows it keeps, every time.
     refuse: Arc<Mutex<Vec<String>>>,
+    /// The work that is read from the store without the times of what happened to it, as no store that checks what it
+    /// keeps gives it: the engine cannot place its rounds.
+    untimed: Arc<Mutex<Option<WorkNumber>>>,
 }
 
 /// What sets how the store of these tests fails.
@@ -37,6 +40,7 @@ struct Rigs {
     diverge: Arc<AtomicBool>,
     observations: Arc<AtomicBool>,
     refuse: Arc<Mutex<Vec<String>>>,
+    untimed: Arc<Mutex<Option<WorkNumber>>>,
 }
 
 fn divergence() -> store::Fault {
@@ -85,7 +89,11 @@ impl Storage for Failing {
     }
 
     fn load(&self, work: WorkNumber) -> Result<Work, store::Fault> {
-        self.store.load(work)
+        let mut loaded = self.store.load(work)?;
+        if *self.untimed.lock().unwrap() == Some(work) {
+            loaded.moments.clear();
+        }
+        Ok(loaded)
     }
 
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
@@ -196,18 +204,25 @@ fn rigged_with_inbox() -> (Service, Inbox, Rigs, tempfile::TempDir) {
         diverge: Arc::new(AtomicBool::new(false)),
         observations: Arc::new(AtomicBool::new(false)),
         refuse: Arc::default(),
+        untimed: Arc::default(),
     };
+    let (service, inbox) = opened_on(&dir, &rigs).expect("the loop opens");
+    (service, inbox, rigs, dir)
+}
+
+/// The loop opened on the file of the directory, through a store that fails as the rigs say.
+fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), service::Fault> {
     let store = Failing {
         store: Store::open(dir.path().join("store.sqlite")).expect("the store opens"),
         saves: rigs.saves.clone(),
         diverge: rigs.diverge.clone(),
         observations: rigs.observations.clone(),
         refuse: rigs.refuse.clone(),
+        untimed: rigs.untimed.clone(),
     };
     let carriers = Scripted::new(crate::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
-    let (service, inbox) = Service::open(Box::new(store), vec![trial_flow()], carriers, clock).expect("the loop opens");
-    (service, inbox, rigs, dir)
+    Service::open(Box::new(store), vec![trial_flow()], carriers, clock)
 }
 
 /// The loop on a store whose saves fail once `saves` holds a number, and the way to set it.
@@ -474,6 +489,33 @@ async fn what_the_store_did_not_take_of_a_work_that_had_ended_is_an_observation_
         Some("A save the store did not take for a work that had ended")
     );
     assert!(kept[0].text.contains("holds something else"), "{}", kept[0].text);
+}
+
+// A work whose records the engine cannot hold as it starts (here, a round the records give no time) does not stop the
+// engine from starting: the loop opens, and the engine adds an observation of its own project that says which work and
+// why.
+#[tokio::test(start_paused = true)]
+async fn a_work_whose_records_the_engine_cannot_read_as_it_starts_is_an_observation_of_the_engine_and_the_loop_opens() {
+    let (mut service, rigs, dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    drop(service);
+    *rigs.untimed.lock().unwrap() = Some(work);
+    let (service, _inbox) =
+        opened_on(&dir, &rigs).expect("the loop opens, though the records of one work cannot be read");
+    assert!(service.driver().fault().is_none());
+    let kept = Observations::open(dir.path().join("store.sqlite"))
+        .expect("the observations open")
+        .all()
+        .expect("the observations are read");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].engine_work, Some(work));
+    assert_eq!(kept[0].title.as_deref(), Some("A work the engine could not hold"));
+    assert!(
+        kept[0].text.contains("lack the time of one of its rounds"),
+        "{}",
+        kept[0].text
+    );
 }
 
 // A store that fails otherwise has not shown it is sound, and the engine stops, as it did: the same save, failing as the
