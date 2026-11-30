@@ -319,7 +319,7 @@ impl Of {
             system::Begun::System => {
                 let read = |path: &str| system::read_within(dir, path);
                 let tests = cell.tests_only.then(|| tests_only::paths(&self.declaration));
-                let your_line = permissions.told(&self.beside.your_line, &self.declaration.protected.paths, tests);
+                let your_line = permissions.told(&self.beside.your_line, &self.declaration.protected, tests);
                 system::of_line(
                     &self.beside,
                     &self.declaration,

@@ -176,6 +176,18 @@ pub(crate) async fn git_with(dir: &Path, with: &With, args: &[&str]) -> Result<S
     }
 }
 
+/// Runs git in the directory as [`git`] does, and gives its standard output byte for byte, where a text made of it
+/// could be the same of two outputs.
+pub(crate) async fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = crate::process::output(command(dir, &With::default(), args), LIMIT).await?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    let words = String::from_utf8_lossy(&output.stderr);
+    let (args, dir) = (args.join(" "), dir.display());
+    Err(format!("git {args} failed in {dir}: {}", words.trim_end()))
+}
+
 /// The content of each of these files of the commit, in their order, as one run of `git cat-file --batch` in the
 /// directory reads them; none of one the commit does not hold. The paths are given on git's input, never as its
 /// arguments, so that no path is read as an option; one that holds a line break, which that input cannot carry, is

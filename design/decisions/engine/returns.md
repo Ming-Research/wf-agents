@@ -43,8 +43,9 @@ Agents are told to write what the owner reads in `owner.language` where they are
 - replaced: The system prompt naming each field the owner reads, including his answers and questions, was on main; the owner changed it, because once those were blocks nothing asked for them in his language, and one sentence covers every block he reads.
 - rejected: an agent proposed that the engine check the language of what the owner reads and send back what is not written in it; the owner rejected it, because it does not matter if a small model does not keep to it.
 
-### decision protected-changes-say-what-agents-are-sent
-Agents are told to say, under the path of each protected file they change, why, which of its words an agent is sent and in which cells, and that none could go or be shorter.
+### decision protected-changes-say-what-the-project-asks
+Agents are told to say, under the path of each protected file they change, why the change is needed and what the project's declaration asks a work to say of a change there.
+- replaced: The field asking every project's agents which of a file's words an agent is sent, in which cells, and that none could go or be shorter, was on main; the owner changed it, because the flow is bound to no project, and what is to be explained differs with what the file holds.
 - replaced: The field asking only why the change is needed was on main; the owner changed it, because he could not judge from the agent's reason and an English diff whether the words sent to agents were worth it, and a toml holds words no agent is sent.
 - rejected: an agent proposed a stepwise review mechanism of the words; the owner rejected it, because it was too complex, and the changing agent can say it itself.
 

@@ -94,7 +94,7 @@ fn cell<'a>(flow: &'a Compiled, line: &str) -> &'a CellSpec {
 fn of(line: &str) -> String {
     let (settings, beside, declaration, flow) = (settings(), beside(), declaration(), engineer());
     let cell = cell(&flow, line);
-    let protected = &declaration.protected.paths;
+    let protected = &declaration.protected;
     let tests = cell.tests_only.then(|| crate::tests_only::paths(&declaration));
     let permissions = Permissions::of(
         cell.reads_only,
@@ -141,9 +141,20 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     assert!(
         engineer.contains(
             "`.github/workflows/`, `wf-agents.toml` and `db/schema.sql`: change what is there only where the work needs \
-             it. Never"
+             it. Of a change to `AGENTS.md`, say also which of its words an agent is sent and in which cells, "
         ),
         "{engineer}"
+    );
+    assert!(
+        engineer.contains(
+            " Of a change to `design/principles/`, say also what shows that the rule must change. Of a change to \
+             `flow/`, say also "
+        ),
+        "{engineer}"
+    );
+    assert!(
+        engineer.contains("and how the new words were tried. Never"),
+        "what the project has a work say stands last: {engineer}"
     );
     assert!(
         engineer.contains("\n- `protected_changes`: for each file the project protects"),
