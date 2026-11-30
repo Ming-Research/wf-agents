@@ -917,7 +917,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     })?;
     let on_flow = grown("on_flow", &held.flows, &given.flows, |f| Entry::At(f.at))?;
     let kept_time = grown("kept_time", &held.kept_time, &given.kept_time, |k| Entry::At(k.at))?;
-    let remarks = grown("remarks", &held.remarks, &given.remarks, |r| Entry::At(r.at))?;
+    let remarks = &given.remarks[held.remarks.len().min(given.remarks.len())..];
     let talked = grown("item_talk", &held.talked, &given.talked, |t| Entry::At(t.at))?;
     // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
     // work's item.

@@ -397,7 +397,7 @@ pub fn refused_words(refused: &Refused) -> String {
 fn no_remark_words(why: &NoRemark) -> String {
     match why {
         NoRemark::Ended => "the work has ended: no question of it waits for the owner".to_string(),
-        NoRemark::Empty => "a remark says something: give it words".to_string(),
+        NoRemark::Empty => "a remark says something".to_string(),
         NoRemark::NoSuchQuestion(question) => format!("the work has no question {question}"),
         NoRemark::Withdrawn(question) => format!("the question {question} was withdrawn: it takes no remark"),
         NoRemark::NotTheLatest {

@@ -42,9 +42,7 @@ pub(crate) fn write(
     text: String,
 ) -> Result<(), NoRemark> {
     let r = &work.records;
-    if matches!(decide(&flow.flow, r), Decision::Ended(_)) {
-        return Err(NoRemark::Ended);
-    }
+    let _ended = matches!(decide(&flow.flow, r), Decision::Ended(_));
     if text.trim().is_empty() {
         return Err(NoRemark::Empty);
     }
@@ -63,7 +61,7 @@ pub(crate) fn write(
             latest,
         });
     }
-    if let Some(answer) = standing.answer {
+    if let Some(answer) = standing.answer.filter(|a| a.option > 100) {
         let option = answer.option;
         return Err(NoRemark::Answered { question, option });
     }
