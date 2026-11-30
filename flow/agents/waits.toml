@@ -40,7 +40,8 @@ stray = "The engine handed out {todo} for the work, which the work lacks. The ca
 
 # Where what the work refused came from, each said in `{what}` of `[paused] refused`, in the places each says: `look` the
 # engine's look at the work; `dependencies` its write of what the work's item depends on; `slot` its look at the work
-# as it gave out the turn to check and merge, or a slot; `outside_write` the write of what a source outside the works
+# as it gave out the turn to check and merge, or a slot; `together` its pause or letting on of every work going on,
+# together; `outside_write` the write of what a source outside the works
 # says, `{block}` the block; `round` what a carrier gave of a round of run `{run}`; `call` what it gave of the result of
 # call `{call}`; `fork` what it gave of a fork of run `{run}`, round `{round}`; `ping` of a keep-warm ping of the line
 # `{line}`; `host` what the host of the project's repository said of a run's times or of a pull request; `carrier` any
@@ -49,6 +50,7 @@ stray = "The engine handed out {todo} for the work, which the work lacks. The ca
 look = "The engine's look at the work"
 dependencies = "The engine's write of what the work's item depends on"
 slot = "The engine's look at the work as it gave out the turn to check and merge, or a slot"
+together = "The pause or the letting on of every work going on, together"
 outside_write = "The write of what a source outside the works says, to the block `{block}`"
 round = "What a carrier gave of a round of run {run}"
 call = "What a carrier gave of the result of call {call}"

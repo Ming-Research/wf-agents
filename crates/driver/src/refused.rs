@@ -21,6 +21,8 @@ pub enum Source {
     Dependencies,
     /// The engine's look at the work as it gave out the turn to check and merge, or a slot.
     Slot,
+    /// The engine's pause or letting on of every work going on, together.
+    Together,
     /// The write of what a source outside the works says, to this block.
     OutsideWrite { block: BlockId },
     /// What a carrier gave of a round of this run.
@@ -69,6 +71,7 @@ impl Source {
             Source::Look => from.look.clone(),
             Source::Dependencies => from.dependencies.clone(),
             Source::Slot => from.slot.clone(),
+            Source::Together => from.together.clone(),
             Source::OutsideWrite { block } => fill(&from.outside_write, &[("block", &block.to_string())]),
             Source::Round { run } => fill(&from.round, &[("run", &run.0.to_string())]),
             Source::Call { call } => fill(&from.call, &[("call", &call.0.to_string())]),

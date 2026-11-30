@@ -27,7 +27,6 @@ const ENGINE: Observation = {
   round: null,
   engineWork: 9,
   kept: AT,
-  read: null,
   takenInBy: null,
   handled: false,
 };

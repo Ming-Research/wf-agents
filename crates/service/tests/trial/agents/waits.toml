@@ -38,6 +38,7 @@ stray = "The engine handed out {todo} for the work, which the work lacks. The ca
 look = "The engine's look at the work"
 dependencies = "The engine's write of what the work's item depends on"
 slot = "The engine's look at the work as it gave out the turn to check and merge, or a slot"
+together = "The pause or the letting on of every work going on, together"
 outside_write = "The write of what a source outside the works says, to the block `{block}`"
 round = "What a carrier gave of a round of run {run}"
 call = "What a carrier gave of the result of call {call}"

@@ -269,6 +269,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_from.look", &waits.refused_from.look),
         ("refused_from.dependencies", &waits.refused_from.dependencies),
         ("refused_from.slot", &waits.refused_from.slot),
+        ("refused_from.together", &waits.refused_from.together),
         ("refused_from.outside_write", &waits.refused_from.outside_write),
         ("refused_from.round", &waits.refused_from.round),
         ("refused_from.call", &waits.refused_from.call),
@@ -1977,7 +1978,7 @@ impl Driver {
         }
         let mut todos = Vec::new();
         for (done, number) in numbers.into_iter().enumerate() {
-            if let Err(fault) = self.step_one(now, number, Event::Resumed, false, &mut todos) {
+            if let Err(fault) = self.step_one(now, number, (Source::Together, Event::Resumed), false, &mut todos) {
                 return Err(self.stop(fault, done > 0));
             }
         }
@@ -2021,7 +2022,7 @@ impl Driver {
                 waits_for: Vec::new(),
                 batch: Some(batch),
             };
-            self.step_one(now, number, paused, false, todos)?;
+            self.step_one(now, number, (Source::Together, paused), false, todos)?;
         }
         Ok(())
     }

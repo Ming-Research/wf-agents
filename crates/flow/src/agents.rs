@@ -123,6 +123,7 @@ pub struct RefusedFrom {
     pub look: String,
     pub dependencies: String,
     pub slot: String,
+    pub together: String,
     pub outside_write: String,
     pub round: String,
     pub call: String,
