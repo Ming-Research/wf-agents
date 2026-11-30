@@ -58,8 +58,7 @@ function afterItsRun(cell: Cell): Cell {
 
 /// Whether a write of `writer`'s can run `reader`: not where their conditions exclude each other as they stand after
 /// the writer's run. It is the one rule the page decides it by, wherever it does: the flowchart's arrows and main path,
-/// the matrix's ways back and the panels' (decision one-rule-for-what-a-write-runs). No way back is drawn, counted or
-/// listed where it does not hold.
+/// the matrix's ways back and the panels'. No way back is drawn, counted or listed where it does not hold.
 export function canRun(writer: Cell, reader: Cell): boolean {
   return !exclusive(afterItsRun(writer), reader);
 }
@@ -77,6 +76,7 @@ export function namesItself(n: { name: string; blocks: string[] }): boolean {
 
 /// The kind a cell is given a block in; none where it is not given it.
 export function kindOf(cell: Cell, block: string): InputKind | null {
+  // default: a cell that is not given the block has no kind of it.
   return cell.given.find((g) => g.block === block)?.kind ?? null;
 }
 
@@ -118,7 +118,9 @@ export function blockOrder(flow: Flow): string[] {
   const key = (block: Block): [number, number, number] => {
     const writer = block.writtenBy.cells[0];
     if (writer !== undefined) {
+      // default: a writer is a cell of the flow, which `place` holds all of; the 0 is for the type only.
       const cell = flow.cells[place.get(writer) ?? 0];
+      // default: a writer is a cell of the flow, which `place` holds all of; the 0 is for the type only.
       return [place.get(writer) ?? 0, 1, cell.outputs.indexOf(block.name)];
     }
     const first = flow.cells.findIndex((cell) => hasMark(markOf(cell, block.name)));
@@ -366,6 +368,7 @@ export function matrix(flow: Flow): Matrix {
       const watched = of.filter((b) => watchesItself(cell, b));
       const read = of.filter((b) => !watched.includes(b) && cell.reads.some((n) => n.blocks.includes(b)));
       // The kind drawn is the one of what it reads; else of what it watches, for its words.
+      // default: a cell that reads nothing is drawn in the kind of what it watches, as the comment above says.
       const first = read[0] ?? watched[0];
       return {
         mark: {
@@ -386,7 +389,10 @@ export function matrix(flow: Flow): Matrix {
       (c, block) => watchesItself(cells[c], block),
       (w, block) => cells[w].outputs.includes(block),
     );
+    // default: a name the flow does not declare as a block leaves out its data, as the data are those the flow
+    // declares.
     const data = of.flatMap((b) => blockIn(b) ?? []);
+    // default: a name with no kind has none.
     return { name, kind: every.kinds[name] ?? null, blocks: of, data, spots: row };
   });
 
@@ -432,6 +438,7 @@ export function matrix(flow: Flow): Matrix {
   };
   const conditions: ConditionRow[] = conditionsNamed.map((row) => ({
     ...row,
+    // default: a row's test is the one the flow names, else the row's own.
     test: row.test && (flow.tests.find((t) => t.name === row.name) ?? row.test),
     data: row.block !== undefined ? dataOf(row.block) : undefined,
     spots: cells.map((c) => {

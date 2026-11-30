@@ -913,3 +913,21 @@ fn a_failure_like_a_mended_one_in_time_copy_and_step_is_shown_again() {
         "{state:?}"
     );
 }
+
+// A directory of copies that cannot be read is an error, not an empty one: where it is no directory, the partial copies
+// are not cleared and the copies are not counted, whatever it holds. Fails where the clearing passes over it.
+#[test]
+fn a_directory_of_copies_that_cannot_be_read_is_an_error_and_not_an_empty_directory() {
+    let env = env(2, false);
+    std::fs::write(&env.plan.dir, "not a directory").expect("a file where the directory goes");
+    assert!(env.disk.clear_partial().is_err());
+    assert!(env.disk.files().is_err());
+}
+
+// Before the first copy there is no directory, which is no fault.
+#[test]
+fn before_the_first_copy_there_is_no_directory_and_that_is_no_fault() {
+    let env = env(2, false);
+    assert_eq!(env.disk.clear_partial(), Ok(()));
+    assert_eq!(env.disk.files(), Ok(Vec::new()));
+}

@@ -48,6 +48,8 @@ static FOUND: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
 /// name on the engine's `PATH` that may be run, found once; else the name, which the system looks up as it starts the
 /// child, as where `PATH` names a directory by a relative path.
 pub(crate) fn path(name: &str) -> PathBuf {
+    // default: a poisoned lock of the table of found paths is recovered, as the table is only ever whole inserted
+    // entries.
     let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(path) = found.get(name) {
         return path.clone();
@@ -65,6 +67,7 @@ pub(crate) fn path(name: &str) -> PathBuf {
 /// The name a child's program was asked for by, to say in words: the name a path was found for ([`path`]), or the
 /// program as it is.
 pub(crate) fn named(program: &OsStr) -> String {
+    // default: a poisoned lock is recovered and a program not found in the table is shown as it is.
     let found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     match found.iter().find(|(_, path)| path.as_os_str() == program) {
         Some((name, _)) => name.clone(),

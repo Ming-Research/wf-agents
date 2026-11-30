@@ -1,8 +1,8 @@
 # What running the page's browser files one at a time costs
 
-Whom it serves: the decision `the-pages-browser-tests-run-one-file-at-a-time` of `design/decisions/testing.md`, which
-cites it, and whoever next changes how the browser project runs its files. It is kept until the browser project's files
-or the machine they run on change enough to measure again.
+Whom it serves: item 8 of `docs/testing.md`, which cites it for the cost of running the files in turn, and whoever
+next changes how the browser project runs its files. It is kept until the browser project's files or the machine they
+run on change enough to measure again.
 
 Each claim says how it is known: (read) from the code or the logs, (measured) by the runs below.
 

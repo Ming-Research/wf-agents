@@ -34,7 +34,7 @@ wf-agents runs coding agents through a defined flow.
   pull request its item continues (`wf-agents add ... --continue-branch <name>` or `--continue-pull <number>`, changed
   until the work's branch is made with the kinds `continue-branch=<name>`, `continue-pull=<number>` and
   `no-longer-continues`);
-  `wf-agents pause --all` and `wf-agents resume --all` pause everything and lift it; `wf-agents pause <work>` and `add`
+  `wf-agents pause --all` pauses each work that is going on, together as one batch, and `wf-agents resume --all` lets on the works that stand paused in a batch; `wf-agents pause <work>` and `add`
   take `--why <sentence>` and `--waits-for <item>`, which say why the work is paused and which items it waits for to
   merge or be cancelled, and `wf-agents wait` says when each has. Whoever plans the work waits
   with `wf-agents wait` for what needs them, each answer ending with the mark to give the next: what came since the
@@ -47,9 +47,12 @@ wf-agents runs coding agents through a defined flow.
   one, the items whose owner's words are unanswered first (`--project`, `--from`, `--limit`), `wf-agents talk <item>`
   reads one and `wf-agents talk-say <item> --after <message> --text <words>` says something in it as having read up to
   that message, which is new to the owner in an item they follow; the owner's words follow the item, and
-  `wf-agents wait` gives them until they are answered. They read the plan
-  with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on and
-  down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
+  `wf-agents wait` gives them until they are answered. On a question put to the owner, the architect writes a remark
+  that the owner reads on the question's card and no agent is given, with
+  `wf-agents remark <work> <question> <version> --text <words>` (or `--file <file>`); `wf-agents show <work> questions`
+  says each question's remark, and `wf-agents wait` names the questions whose latest version has none. They read the
+  plan with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on
+  and down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
   requests open on each project's host, each with the work that keeps it) and `list`, which leaves out what merged or
   was cancelled unless given `--all`; they change items with
   `wf-agents change --why <sentence> <item>:<kind>[=<value>]...`, all or none, or one at a time with `set-title`,

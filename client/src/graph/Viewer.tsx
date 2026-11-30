@@ -150,6 +150,7 @@ export function Viewer(props: {
       for (const f of watchers.current) f(v, dims.current);
     };
     // The part of the viewer one can see, in the viewer's own pixels.
+    // default: the 800 by 600 stand-in is for the time the element is not mounted.
     const seen = () => seenOf(box.current?.getBoundingClientRect() ?? new DOMRect(0, 0, 800, 600));
     // What those who listen are told can be seen, read again when the viewer changes size.
     const measure = () => {
@@ -222,6 +223,7 @@ export function Viewer(props: {
         const v = view.current;
         const w = seen();
         if (keep && inSight(r, v, w)) return;
+        // default: no zoom saved leaves the 0.85 floor.
         const s = keep ? v.s : v.s < 0.5 ? Math.max(0.85, saved.current ?? 0) : v.s;
         moveTo(centredOn(r, s, w));
       },
@@ -247,6 +249,7 @@ export function Viewer(props: {
           return;
         }
         const s = saved.current && saved.current > t.s * 1.05 ? saved.current : 1;
+        // default: no pointer over the chart means the centre.
         const m = pointed() ?? centre();
         const [cx, cy] = centre();
         const px = (m[0] - v.x) / v.s;

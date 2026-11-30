@@ -2,6 +2,9 @@
 //! work, as the walk's own tests do, and asks the reading about a write the return hands in. What each expects is
 //! taken from the design tree (`data-and-context`, 9), never from the deciding code, which the histories hold to agree.
 
+#[macro_use]
+extern crate test_support;
+
 // The tests use only part of the helper the tests of the deciding code share.
 #[allow(dead_code)]
 #[path = "../../decide/tests/support/mod.rs"]

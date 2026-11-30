@@ -202,7 +202,7 @@ impl History {
             cache_written_tokens: (self.clock / 1000).is_multiple_of(2).then_some(self.clock % 13),
             cached_tokens: self.clock % 991,
             output_tokens: 1,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     }
 
@@ -272,6 +272,7 @@ impl History {
                         by: Pauser::Owner,
                         why: None,
                         waits_for: Vec::new(),
+                        batch: None,
                     }
                 }
             }
@@ -371,11 +372,12 @@ fn one_history(seed: u64, kept: bool, log: &mut Vec<String>) -> (Work, usize) {
 
 #[test]
 fn a_work_saved_at_every_step_and_loaded_back_at_random_ends_as_the_one_kept_in_memory() {
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut reloads = 0;
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (kept, n) = one_history(seed, true, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, &mut quiet);
@@ -384,25 +386,15 @@ fn a_work_saved_at_every_step_and_loaded_back_at_random_ends_as_the_one_kept_in_
                 "the history loaded back ended otherwise than the one in memory"
             );
             n
-        }));
+        });
         match outcome {
             Ok(n) => reloads += n,
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     assert!(reloads > SEEDS as usize, "works were too seldom loaded back: {reloads}");
 }

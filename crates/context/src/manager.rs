@@ -144,6 +144,7 @@ fn entered(
         .find(|c| c.id == started.cell)
         .ok_or_else(|| format!("the flow has no cell {}", started.cell))?;
     let line = (cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", cell.id))?;
+    // default: a round not yet recorded begins at the next place, as the doc of `start` says.
     let began = began_at(work, run, number).unwrap_or_else(|| work.tick());
     let records = work.records.before(began);
     let held = match anew {
@@ -182,6 +183,7 @@ fn entered(
     let written = decide::versions(&records);
     for given in &data {
         let block = &given.block;
+        // default: a datum with no versions is told as unwritten just below.
         let all = versions.get(block).map_or(&[][..], Vec::as_slice);
         let Some(latest) = all.last() else {
             situation.data.insert(block.to_string(), Stands::Unwritten);
@@ -192,8 +194,8 @@ fn entered(
                 number: number_of(block, v.at)?,
                 place: v.at.0,
                 value: v.value.clone(),
-                content: given_as(work, carried, block, v.at).to_string(),
-                standing: standing(work, carried, block, v.at),
+                content: given_as(work, carried, block, v.at)?.to_string(),
+                standing: standing(work, carried, block, v.at)?,
                 by: by(flow, &records, block, v),
             })
         };
@@ -252,7 +254,7 @@ fn entered(
                     changes.get(&(block.clone(), since)).map(|c| (since, c.clone()))
                 }
                 (InputKind::LastAndLatest, Some(since)) => {
-                    diff::diff(given_as(work, carried, block, since), &datum.latest.content)
+                    diff::diff(given_as(work, carried, block, since)?, &datum.latest.content)
                         .filter(|d| d.len() <= datum.latest.content.len())
                         .map(|d| (since, d))
                 }
@@ -289,9 +291,11 @@ fn entered(
     // decides what it is told of the rules of its return.
     let told = decide::told(&flow.flow, &records, run);
     situation.waits = told.as_ref().is_some_and(|t| t.waits);
+    // default: a run with no `told` was refused as not started before this.
     let ran_by = told.map(|t| t.ran_by).unwrap_or_default();
     let inputs: Vec<&InputView> = (seen.cells.iter())
         .find(|c| c.cell == cell.id)
+        // default: a cell of the situation with no entry of what it runs on runs on none.
         .map_or_else(Vec::new, |c| c.runs_on.iter().collect());
     for watched in cell.ran(&ran_by) {
         let of = (inputs.iter()).filter(|i| watched.blocks.contains(&i.block));
@@ -368,8 +372,8 @@ fn entered(
                             number: number_of(block, v.at)?,
                             place: v.at.0,
                             value: v.value.clone(),
-                            content: given_as(work, carried, block, v.at).to_string(),
-                            standing: standing(work, carried, block, v.at),
+                            content: given_as(work, carried, block, v.at)?.to_string(),
+                            standing: standing(work, carried, block, v.at)?,
                             by: by(flow, &records, block, v),
                         };
                         values.written_over.push((block.clone(), written));
@@ -461,30 +465,31 @@ fn kept_part(words: &Agents, name: &str) -> bool {
 
 /// The content a version of a block is given as: what the carrier gives in its place, where it gives something
 /// ([`Carried::given_as`]), or else its own.
-fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: Seq) -> &'a str {
+fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: Seq) -> Result<&'a str, String> {
     match carried.given_as.get(&(block.clone(), at)) {
-        Some(text) => text,
+        Some(text) => Ok(text),
         None => content(work, block, at),
     }
 }
 
 /// What the content a version of a block is given as is, against what the records hold of it: its own; the records'
 /// content cut, where the carrier says where each cut put what it added; or what the carrier gives in place of it.
-fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Standing {
+fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Result<Standing, String> {
     let key = (block.clone(), at);
-    match (carried.given_as.contains_key(&key), carried.added.get(&key)) {
+    Ok(match (carried.given_as.contains_key(&key), carried.added.get(&key)) {
         (false, _) => Standing::Own,
         (true, Some(added)) => Standing::Shortened {
-            stored: content(work, block, at).trim_end_matches('\n').len(),
+            stored: content(work, block, at)?.trim_end_matches('\n').len(),
             added: added.clone(),
         },
         (true, None) => Standing::InPlace,
-    }
+    })
 }
 
-/// The content of a version of a block; nothing where the work keeps none.
-fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> &'a str {
-    work.contents.get(&(block.clone(), at)).map_or("", String::as_str)
+/// The content of a version of a block; why not, where the work keeps none: a round is not given a version as empty.
+fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> Result<&'a str, String> {
+    (work.contents.get(&(block.clone(), at)).map(String::as_str))
+        .ok_or_else(|| format!("the work keeps no content of {} at place {}", block.as_str(), at.0))
 }
 
 /// Whether the run is one of the cell's.
@@ -556,6 +561,8 @@ fn by(flow: &Compiled, records: &Records, block: &BlockId, version: &VersionView
         Author::Run(run) => {
             let cell = (records.started.iter()).find(|s| s.run == run).map(|s| &s.cell);
             let line = cell.and_then(|cell| flow.cells.iter().find(|c| &c.id == cell)?.line.clone());
+            // default: a writer whose cell is on no line, or not in the flow, is told as written by nobody, as the doc
+            // says.
             line.map_or(By::Nobody, By::Line)
         }
         Author::Owner => By::Owner,
@@ -597,6 +604,8 @@ fn last_worked_from(
         .max();
     let last = finished.max_by_key(|f| f.at);
     let round = last.and_then(|f| (records.rounds.iter()).filter(|r| r.run == f.run).map(|r| r.at).max());
+    // default: a datum with no versions written or a cell that never worked from it gives none, which the caller treats
+    // as never worked from.
     let all = written.get(block).map_or(&[][..], Vec::as_slice);
     let given = round.and_then(|round| all.iter().map(|v| v.at).filter(|at| *at < round).max());
     let ruled = (versions.iter()).filter(|v| v.ruled).map(|v| v.at).max();
@@ -679,6 +688,8 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
     let own: Vec<Seq> = (of_line(work, line)).filter(|s| s.why.own_id()).map(|s| s.at).collect();
     let mut top = match session {
         0 => Seq(0),
+        // default: counters and sets start empty, the session start is always among the own-id sessions counted by
+        // `number_at`, and no return handed in means an empty `taken`.
         n => own.get(n as usize - 1).copied().unwrap_or(Seq(0)),
     };
     for s in of_line(work, line) {
@@ -693,9 +704,8 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
         held.versions.entry(block.clone()).or_default().insert(at);
     };
     // What the session took in at a place before a move it holds only where each move since left the datum's name as it
-    // was: a datum a move renamed, or whose name it gave another's, is given again whole (decision
-    // a-datum-a-move-renamed-is-given-again-whole). What was filled keeps the name it was filled under; what was put in
-    // and handed in is read through the moves, by the name it has now.
+    // was: a datum a move renamed, or whose name it gave another's, is given again whole. What was filled keeps the
+    // name it was filled under; what was put in and handed in is read through the moves, by the name it has now.
     let since = |at: Seq| {
         (work.readings.iter())
             .filter(move |read| at < read.at)
@@ -735,6 +745,7 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
                 hold(&mut held, &p.block, p.version);
             }
         }
+        // default: a run with no round counted yet begins at zero.
         let begun = counted.get(r).copied().unwrap_or(0);
         let finished = (records.finished.iter()).find(|f| f.run == *r && *k == begun && f.at > *ended);
         let mut taken = Vec::new();
@@ -749,6 +760,7 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
             last = Some((*ended, taken));
         }
     }
+    // default: no return handed in means an empty `taken`.
     held.taken = last.map(|(_, taken)| taken).unwrap_or_default();
     held
 }

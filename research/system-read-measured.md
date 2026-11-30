@@ -16,7 +16,7 @@ whether the cost stays (principle `measure-speed-and-cost`). It stays as the rec
   first read of (b) was not named in the criterion; it is given below as measured.
 - If (b) was above it, the parts of the works going on were to be kept by what they are made from and measured again; if
   still above, the owner was to be asked whether those parts may be decided only at the middle of each cell, as the bar
-  of a work going on is (decision `a-live-bar-asks-at-its-cells-middles`), which makes their numbers less exact.
+  of a work going on is, which makes their numbers less exact.
 
 ## How it was measured
 

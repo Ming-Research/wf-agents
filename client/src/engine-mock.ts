@@ -1,4 +1,4 @@
-// MOCK. What the bar shows of the engine that the engine does not give or do yet: the pause of every work, keeping
+// MOCK. What the bar shows of the engine that the engine does not give or do yet: every work paused together, keeping
 // waiting sessions warm, and how many slots the installation has. Each is kept in this browser only and changes
 // nothing in the engine. When the engine has them, this file is replaced by what it gives, and the bar's part
 // (Engine.tsx) reads that instead.
@@ -8,7 +8,7 @@ import { useCallback, useState } from 'react';
 const KEY = 'wf-agents.mock.engine';
 
 export interface MockEngine {
-  /// Every work is paused.
+  /// Every work is paused together, by the owner.
   paused: boolean;
   /// Waiting sessions are kept warm.
   keepWarm: boolean;
@@ -20,9 +20,10 @@ const FIRST: MockEngine = { paused: false, keepWarm: true, slots: 2 };
 
 function stored(): MockEngine {
   try {
+    // default: a mock, made-up state kept in this browser only, that is not kept starts at its first state.
     const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<MockEngine> | null;
     return { ...FIRST, ...kept };
-  } catch {
+  } catch { // default: a mock that cannot be read starts at its first state
     return FIRST;
   }
 }
@@ -35,7 +36,7 @@ export function useMockEngine(): [MockEngine, (change: Partial<MockEngine>) => v
       const now = { ...was, ...part };
       try {
         localStorage.setItem(KEY, JSON.stringify(now));
-      } catch {
+      } catch { // default: a browser that refuses the setting keeps it only where it lets it be
         // Kept only where the browser lets it be.
       }
       return now;

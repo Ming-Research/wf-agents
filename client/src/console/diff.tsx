@@ -1,15 +1,13 @@
-// A change of files as the item window draws a passage's ```diff block (decision
-// a-diff-is-drawn-as-the-text-it-changes): the block read as a unified diff, as git and the engine write one, and each
-// part of a file it changes drawn as the text reads after the change, in the look of code, with each change in its
-// place: the words removed struck through on a red tint, then the words added on a green tint; each line it draws with
-// its number in the file after the change at its left, where the diff gives the numbers and the line is in that file.
-// The words of the two sides are compared, and blanks are not: a passage wrapped again changes nothing. Two changes
-// fewer than `CLOSE` words apart are one change, so that no change is read word by word. The lines of the diff that say
-// what git keeps of a file (its modes, its blobs, the numbers of its lines) are not drawn, and a file's path is drawn
-// only where the block changes several files; a block that is no unified diff is drawn as the code it is. Where the
-// page knows a file's language, the words of its code are coloured by their kind (decision
-// code-is-coloured-from-prisms-words), each side of a part of it read whole, so that a comment or a string over
-// several of its lines is read as one.
+// A change of files as the item window draws a passage's ```diff block: the block read as a unified diff, as git and
+// the engine write one, and each part of a file it changes drawn as the text reads after the change, in the look of
+// code, with each change in its place: the words removed struck through on a red tint, then the words added on a green
+// tint; each line it draws with its number in the file after the change at its left, where the diff gives the numbers
+// and the line is in that file. The words of the two sides are compared, and blanks are not: a passage wrapped again
+// changes nothing. Two changes fewer than `CLOSE` words apart are one change, so that no change is read word by word.
+// The lines of the diff that say what git keeps of a file (its modes, its blobs, the numbers of its lines) are not
+// drawn, and a file's path is drawn only where the block changes several files; a block that is no unified diff is
+// drawn as the code it is. Where the page knows a file's language, the words of its code are coloured by their kind,
+// each side of a part of it read whole, so that a comment or a string over several of its lines is read as one.
 
 import { type ReactNode, useMemo, useState } from 'react';
 import { CodeWords, codeKinds, codeParts, grammarOf, type CodeKind, type Grammar } from '../code';
@@ -71,6 +69,7 @@ function readDiff(text: string): FileChange[] | null {
     files.push(file);
     return file;
   };
+  // default: a part of a file that no line began is read as a file of its own, as the comment below says.
   const current = (): FileChange => file ?? fresh();
   // A diff with no line that begins a part of a file is read as one part, every line of it a line of that part.
   const whole = !lines.some((l) => HUNK.test(l));
@@ -83,8 +82,10 @@ function readDiff(text: string): FileChange[] | null {
       i += 1;
       continue;
     }
+    // default: past the last line there is no line.
     if (line.startsWith('--- ') && (lines[i + 1] ?? '').startsWith('+++ ')) {
       const on = current().hunks.length > 0 ? fresh() : current();
+      // default: a file that is new or deleted has `/dev/null` on one side, and the other side names it.
       on.path = pathOf(lines[i + 1].slice(4)) ?? pathOf(line.slice(4));
       i += 2;
       continue;
@@ -97,7 +98,9 @@ function readDiff(text: string): FileChange[] | null {
     if (hunk !== null || whole) {
       // As many lines as the part's numbers say, or every line where the diff has no numbers; a line no sign begins
       // ends it, and a note that a file has no line break at its end belongs to no line.
+      // default: a `@@` line omits a count of 1, by the unified diff format.
       let removed = hunk === null ? Infinity : Number(hunk[1] ?? 1);
+      // default: a `@@` line omits a count of 1, by the unified diff format.
       let added = hunk === null ? Infinity : Number(hunk[3] ?? 1);
       const body: Line[] = [];
       for (i += hunk === null ? 0 : 1; i < lines.length && (removed > 0 || added > 0); i++) {
@@ -219,7 +222,9 @@ function compare(before: string, after: string): Piece[] {
   let bAt = 0;
   for (let k = 0; k <= apart.length; k++) {
     const next: Run | undefined = apart[k];
+    // default: no run after this one ends it at the end of the lines.
     const aNext = next?.a ?? a.length;
+    // default: no run after this one ends it at the end of the lines.
     const bNext = next?.b ?? b.length;
     const nextStart = next === undefined ? after.length : b[next.b].start;
     if (aNext > aAt || bNext > bAt) {
@@ -317,6 +322,7 @@ function Folded({ path, children }: { path: string | null; children: ReactNode }
         title={open ? 'Hide its diff' : 'Show its diff'}
         onClick={() => setOpen(!open)}
       >
+        {/* default: a file with no path of its own is named `The diff`, because the words above it name the file. */}
         {path ?? 'The diff'}
       </button>
       {open && <div className="opener">{children}</div>}
@@ -337,9 +343,10 @@ export function Diff({ text, path = null, folded = false }: {
   const files = useMemo(
     () =>
       readDiff(text)?.map((f) => {
+        // default: a file with no path of its own uses the path given.
         const grammar = grammarOf(f.path ?? path);
         return { path: f.path, notes: f.notes, hunks: f.hunks.map((h) => compareHunk(h, grammar)) };
-      }) ?? null,
+      }) ?? null, // default: a text that is no diff gives none, and is drawn as the raw text
     [text, path],
   );
   if (files === null) {
@@ -378,6 +385,7 @@ export function Diff({ text, path = null, folded = false }: {
                   {lines.map((line, n) => (
                     <div key={n} className="cw-diff-line">
                       <span className="cw-diff-number" aria-hidden="true">
+                        {/* default: a line with no number draws a blank number column. */}
                         {line.number ?? ''}
                       </span>
                       <span className="cw-diff-text">

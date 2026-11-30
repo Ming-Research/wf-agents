@@ -13,6 +13,10 @@
 //! - `offsite`: the place off the machine, the real one on GitHub being in the crate `carry`.
 //! - `state`: how the copies stand.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 mod ground;
 mod offsite;
 mod snapshot;
@@ -49,6 +53,8 @@ pub fn time_in(name: &str) -> Option<Time> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    // default: the digits are all ASCII digits, so `.parse().ok()` fails only on a number too big for a time, and the
+    // doc says none for a name that is not one the engine made.
     digits.parse().ok().map(Time)
 }
 

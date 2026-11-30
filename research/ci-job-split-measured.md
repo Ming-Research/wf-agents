@@ -1,7 +1,6 @@
 # What a run of the full CI costs with `scope`, `tree` and the page's tests in a job of their own
 
-Whom it serves: the decisions of `design/decisions/testing.md` and `design/decisions/design-tree.md` on the jobs of
-`ci.yml`, which cite it, and whoever next changes how the full CI is split. It is kept until the numbers are measured
+Whom it serves: whoever next changes how the full CI is split. It is kept until the numbers are measured
 again after the next change to the workflow's jobs.
 
 Each claim says how it is known: (counted) from the repository, (read) from the code or the workflow files, (measured)

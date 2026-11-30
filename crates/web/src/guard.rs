@@ -70,5 +70,7 @@ pub(crate) async fn guard(State(own): State<Arc<Own>>, request: Request, next: N
 }
 
 fn value(headers: &HeaderMap, name: impl header::AsHeaderName) -> Option<&str> {
+    // default: a header that is not text is taken as absent, which the Host, Origin and Content-Type checks refuse, and
+    // for Sec-Fetch-Site means a caller that is no browser.
     headers.get(name).and_then(|v| v.to_str().ok())
 }

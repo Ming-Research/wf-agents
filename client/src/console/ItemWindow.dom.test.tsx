@@ -14,6 +14,7 @@ import {
   MESSAGE_BOX,
   NEW_WORD,
   NO_LEVEL,
+  REMARK_WORDS,
   REPLY_READ,
   TALK_WORDS,
   WINDOW_SECTIONS,
@@ -239,8 +240,8 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.drawer-belongs')).toEqual(['wf-agents']);
     const [itemLine, workLine] = lines(el);
     // The item's line says where it stands, then the level its work's cell runs at, a dash where the engine gives none,
-    // then when it was added, and at its right the cell the work stands at, by its id, before the strip (decision
-    // a-level-looks-as-the-level-it-runs-at); what it waits for is its work's line's to say.
+    // then when it was added, and at its right the cell the work stands at, by its id, before the strip; what it waits
+    // for is its work's line's to say.
     expect(itemLine).toBe('Open – Added 1.1d ago review_plan');
     expect(workLine).toContain('Waiting for you review_plan Review the plan');
     expect(noKeys(el)).toBe(true);
@@ -348,8 +349,7 @@ describe('the panel of the item selected', () => {
     // A button for each line that can ask the owner a question, and none for the review's line, which cannot: its line
     // and the cell the engine would give the words to, by its id, or the line alone where it has none.
     expect(text(el, '.cw-to .switch-choice')).toEqual(['builder · I1', 'D1']);
-    // A line no cell of which can take the words cannot be picked, and says why on pointing at it (decision
-    // only-a-line-that-takes-words-is-picked).
+    // A line no cell of which can take the words cannot be picked, and says why on pointing at it.
     expect(button(el, 'D1').title).toBe(`No cell takes the words: ${SPEAKING[1].refused}`);
     expect(button(el, 'D1').disabled).toBe(true);
     expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · I1']);
@@ -524,6 +524,25 @@ describe('the panel of the item selected', () => {
     ]);
   });
 
+  // A pause written in a batch has no card of its own to let the work on by: whoever pressed the batch, the work's
+  // switch shows it paused and starts it, as the owner's own pause of the work is. A pause the engine wrote for a failure
+  // is let on by its card, and the switch does not show it. Fails where the switch ignores the batch.
+  it('shows a work paused in a batch as paused, whoever pressed it, and starts it with its own switch', async () => {
+    const sent: Sent = [];
+    const i = itemOf(2);
+    const batched: Item = { ...i, work: { ...i.work, paused: 'engine', batch: 1, waits: [] } };
+    const el = draw(batched, answered(sent));
+    await act(async () => button(el, 'Pause').click());
+    expect(sent).toEqual([]);
+    await act(async () => button(el, 'Start').click());
+    expect(sent).toEqual([[2, { kind: 'resume' }]]);
+
+    const alone: Item = { ...i, work: { ...i.work, paused: 'engine', batch: null, waits: [] } };
+    const el2 = draw(alone, answered(sent));
+    await act(async () => button(el2, 'Start').click());
+    expect(sent).toEqual([[2, { kind: 'resume' }]]);
+  });
+
   it('sends what the owner does once: its buttons wait while it is under way', async () => {
     const { sent, answers, send } = held();
     const el = draw(2, send);
@@ -579,6 +598,20 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.pairs dt')).toEqual(['Rounds', 'Cost', 'Started', 'Sent back', 'Flow']);
     // Started at its first round.
     expect(text(el, '.pairs dd')).toEqual(['61', '$7.31', '1.1d ago', '0', 'building']);
+  });
+
+  // Fails where a look at git that failed leaves the window with no word of it, as a work git has nothing to say of.
+  it("says why git's account of the work cannot be read, in the look of a refusal, where the engine's look failed, and nothing where it did not", () => {
+    const i = itemOf(2);
+    const looked = (lookFailed: string | null): Item => ({ ...i, work: { ...i.work, changed: null, lookFailed } });
+    const failed = draw(looked('git is not there'), answered([]));
+    act(() => button(failed, 'Work').click());
+    expect(text(failed, '.failed.small')).toEqual(["git's account of this work cannot be read: git is not there"]);
+    act(() => root?.unmount());
+    root = undefined;
+    const well = draw(looked(null), answered([]));
+    act(() => button(well, 'Work').click());
+    expect(text(well, '.failed.small')).toEqual([]);
   });
 
   it("says a work's facts as worked out where only its state could not be, and as a dash where its records could not be read", () => {
@@ -641,7 +674,6 @@ const question = (name: string, o: Partial<Question> = {}): Question => ({
   version: 30,
   engine: false,
   waits: false,
-  tree: false,
   withdrawn: null,
   ask: `What of ${name}?`,
   options: [
@@ -748,8 +780,8 @@ describe("the work's state line, one part for every state", () => {
       },
       cellsAt('implement', 'calling'),
     );
-    // It waits for the tool, neither running nor done, in the yellow of a call (decision a-call-waited-for-is-no-run),
-    // linked to the run of CI it runs as, with how long it has waited, then the cell.
+    // It waits for the tool, neither running nor done, in the yellow of a call, linked to the run of CI it runs as,
+    // with how long it has waited, then the cell.
     expect(el.querySelector('.cw-item > .status-line:nth-of-type(2) .dot')?.className).toBe('dot dot-calling');
     expect(lines(el)[1]).toMatch(/^Waiting for run_tests in CI 13m \d+s implement Implement /);
     expect(el.querySelector('.cw-item > .status-line:nth-of-type(2) .status-word a')?.getAttribute('href')).toBe(link);
@@ -780,7 +812,6 @@ describe("the work's state line, one part for every state", () => {
     const states: [Now, CellNow[], string | null][] = [
       [{ kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null }, cellsAt('implement', 'resting'), 'implement'],
       [{ kind: 'paused', ran: true, at: 'check', by: 'engine', why: 'It failed.' }, cellsAt('check', 'failed'), 'check'],
-      [{ kind: 'everything', ran: true, at: 'implement', by: 'engine' }, cellsAt('implement', 'resting'), 'implement'],
       [{ kind: 'fault', words: 'Two entries at 3' }, cellsAt('implement', 'resting'), null],
     ];
     for (const [now, cells, cell] of states) {
@@ -1089,13 +1120,13 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
 
   it("shows the engine's question of a protected change with each file, the reason given for it and its change", async () => {
     const sent: Sent = [];
-    // As the engine fills its words of the question (`flow/agents/asks.toml`): each file by its path and why, and its
-    // diff.
+    // As the engine fills its words of the question (`flow/agents/asks.toml`): each file by its path, how many words
+    // its change adds and removes, and why, and its diff.
     const ask = [
       'This work changes files the project protects.',
-      '`flow/agents/tools/run_tests.toml`: The tool needs a longer timeout.',
+      '`flow/agents/tools/run_tests.toml` (+2 −2 words): The tool needs a longer timeout.',
       '```diff\n-ms = 1000\n+ms = 2000\n```',
-      '`wf-agents.toml`: it gives none.',
+      '`wf-agents.toml` (+2 −0 words): it gives none.',
       '```diff\n+name = "x"\n```',
     ].join('\n\n');
     const protectedFiles = question('protected_files', {
@@ -1126,8 +1157,8 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(card.className).toBe('cw-choice cw-choice-holds');
     expect(text(card, '.cw-choice-q p code')).toEqual(['flow/agents/tools/run_tests.toml', 'wf-agents.toml']);
     expect(text(card, '.cw-choice-q p').slice(1)).toEqual([
-      'flow/agents/tools/run_tests.toml: The tool needs a longer timeout.',
-      'wf-agents.toml: it gives none.',
+      'flow/agents/tools/run_tests.toml (+2 −2 words): The tool needs a longer timeout.',
+      'wf-agents.toml (+2 −0 words): it gives none.',
     ]);
     openDiffs(card);
     expect(diffLines(card)).toEqual(['ms = -[1000] +[2000]', '+[name = "x"]']);
@@ -1135,6 +1166,83 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     pick(el, 0, 0);
     await act(async () => button(el, 'Send (1/1)').click());
     expect(sent).toEqual([[12, { kind: 'answer', question: 'protected_files', version: 44, option: 1 }]]);
+  });
+
+  /// Each question's card: the classes of its remark, and the words of each part of it; null where the card has none.
+  const remarks = (el: HTMLElement) =>
+    [...el.querySelectorAll('.cw-choice')].map((card) => {
+      const remark = card.querySelector('.cw-remark');
+      if (remark === null) return null;
+      const line = [...(remark.querySelector('.status-line')?.children ?? [])].map((part) => part.textContent);
+      return [remark.className, line, remark.querySelector('.cw-md')?.innerHTML];
+    });
+
+  it("shows the architect's remark under a question's options, and nothing at all where there is none", async () => {
+    const at = Date.now() - 12 * 60_000;
+    const el = drawQuestions(
+      { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'scope' }] },
+      [
+        question('scope', { waits: true, remark: { version: 30, at, text: 'Take **1**.\n\nIt is short.' } }),
+        question('none', { remark: null }),
+        // As an engine before remarks gives it.
+        question('unsaid'),
+      ],
+      answered([]),
+      [answering('scope')],
+    );
+    // A question is drawn once the texts that may point to it are read.
+    await act(async () => undefined);
+    // It is Markdown, as a message in the item's talk is, under who wrote it and how long ago.
+    expect(remarks(el)).toEqual([
+      ['cw-remark', ['Architect', '12m ago'], '<p>Take <strong>1</strong>.</p><p>It is short.</p>'],
+      null,
+      null,
+    ]);
+    // Between the options and the buttons.
+    const remark = el.querySelector('.cw-remark') as HTMLElement;
+    expect(remark.previousElementSibling?.className).toBe('cw-options');
+    expect(remark.nextElementSibling?.className).toBe('cw-choice-foot');
+    // The card folded, down to what it asks, says nothing of it.
+    act(() => (el.querySelector('.cw-choice .fold-line') as HTMLButtonElement).click());
+    expect(el.querySelector('.cw-remark')).toBeNull();
+  });
+
+  it('mutes a remark on a version before the latest, and says what it is on', async () => {
+    const at = Date.now() - 3 * 3_600_000;
+    const el = drawQuestions(
+      { kind: 'next', cell: 'implement' },
+      [
+        question('earlier', { remark: { version: 29, at, text: 'Take 1.' } }),
+        // On a version of another cell's questions, which has no number among this cell's.
+        question('elsewhere', { remark: { version: null, at, text: 'Take 2.' } }),
+        question('latest', { remark: { version: 30, at, text: 'Take 1.' } }),
+      ],
+      answered([]),
+    );
+    // A question is drawn once the texts that may point to it are read.
+    await act(async () => undefined);
+    const before = ['cw-remark muted', ['Architect', REMARK_WORDS.before, '3h ago']];
+    expect(remarks(el).map((remark) => remark?.slice(0, 2))).toEqual([
+      before,
+      before,
+      ['cw-remark', ['Architect', '3h ago']],
+    ]);
+  });
+
+  it('shows the remark of a question answered once its card is unfolded, under the options it was answered by', async () => {
+    const remark = { version: 30, at: Date.now() - 60_000, text: 'Take 2.' };
+    const el = drawQuestions(
+      { kind: 'next', cell: 'implement' },
+      [question('old', { answer: { option: 2, at: 40, why: null }, remark })],
+      answered([]),
+    );
+    // A question is drawn once the texts that may point to it are read.
+    await act(async () => undefined);
+    // Answered, it opens folded.
+    expect(remarks(el)).toEqual([null]);
+    act(() => (el.querySelector('.fold-line') as HTMLButtonElement).click());
+    expect(remarks(el).map((r) => r?.slice(0, 2))).toEqual([['cw-remark', ['Architect', '1m ago']]]);
+    expect(el.querySelector('.cw-remark')?.previousElementSibling?.className).toBe('cw-options');
   });
 
   it('shows a question answered with its answer and asks nothing of it, and a question withdrawn not at all', async () => {
@@ -1208,13 +1316,22 @@ describe('what is new to the owner, in the window', () => {
   });
   /// The latest place the made-up work has, which the page clears up to.
   const SEEN = 41;
+  /// The solution as the engine counts it read, and as it stands now: a paragraph, a list item, a table row and a block
+  /// of code changed, a list item added; a paragraph at each end and the first row of the table unchanged.
+  const BEFORE =
+    'Intro stays.\n\nThe old way.\n\n1. one\n2. two\n\n| a | b |\n| - | - |\n| x | 1 |\n| y | 2 |\n\n```text\ncode\n```\n\nEnd stays.';
+  const NOW =
+    'Intro stays.\n\nThe new way.\n\n1. one\n2. two changed\n3. three added\n\n| a | b |\n| - | - |\n| x | 1 |\n| y | 9 |\n\n```text\ncode2\n```\n\nEnd stays.';
   const CONTENTS: Record<string, string> = {
     'research_words/1': 'Please check.',
     'research_words/2': 'First reply.',
     'research_words/3': 'Second reply.',
     'research_words/4': 'Third reply.',
     'request/1': 'What the owner asked for.',
-    'solution/1': 'How it is done.',
+    'solution/1': 'Intro stays.\n\nHow it is done.\n\nEnd stays.',
+    'solution/2': BEFORE,
+    'solution/3': NOW,
+    'solution/4': 'Nothing here is as it was.\n\n| c |\n| - |\n| z |',
   };
   const load = (_: number, block: string, number: number): Promise<VersionPage> =>
     Promise.resolve({ block, number, content: CONTENTS[`${block}/${number}`] ?? '' });
@@ -1222,13 +1339,13 @@ describe('what is new to the owner, in the window', () => {
   const VERSIONS = [said(5, 1, { kind: 'owner' }), said(9, 2, run), said(12, 3, run), said(15, 4, run)];
   /// The areas the engine says are new: the card's solution, and the last two replies.
   const NEWS: Region[] = [
-    { kind: 'section', block: 'solution' },
+    { kind: 'section', block: 'solution', read: null },
     { kind: 'reply', block: 'research_words', at: 12 },
     { kind: 'reply', block: 'research_words', at: 15 },
   ];
   /// Item 12, followed as `followed` says, its card the request and the solution, its research's words these versions,
   /// and what the engine says is new in it these areas.
-  const spoken = (news: Region[], followed = true): { item: Item; page: PageState } => {
+  const spoken = (news: Region[], followed = true, solution?: Version[]): { item: Item; page: PageState } => {
     const i = itemOf(12);
     const item = { ...i, work: { ...i.work, followed, seen: SEEN, news } };
     const base = pageOf(item);
@@ -1243,7 +1360,7 @@ describe('what is new to the owner, in the window', () => {
           blocks: [
             { name: 'research_words', versions: VERSIONS },
             { name: 'request', versions: [said(2, 1, by, { reply: false })] },
-            { name: 'solution', versions: [said(7, 1, by, { reply: false })] },
+            { name: 'solution', versions: solution ?? [said(7, 1, by, { reply: false })] },
           ],
         },
       },
@@ -1252,8 +1369,15 @@ describe('what is new to the owner, in the window', () => {
   type Ask = { way: 1 | -1; begin: boolean; seq: number };
 
   /// Draws the panel of item 12 with these areas new, and gives how to draw it again as another area is asked for.
-  async function panel(sent: Sent, news = NEWS, told: boolean[] = [], followed = true, follows: boolean[] = []) {
-    const { item, page } = spoken(news, followed);
+  async function panel(
+    sent: Sent,
+    news = NEWS,
+    told: boolean[] = [],
+    followed = true,
+    follows: boolean[] = [],
+    solution?: Version[],
+  ) {
+    const { item, page } = spoken(news, followed, solution);
     if (root !== undefined) act(() => root?.unmount());
     document.body.innerHTML = '';
     container = document.createElement('div');
@@ -1307,6 +1431,49 @@ describe('what is new to the owner, in the window', () => {
       ['request', false, false],
       ['solution', false, false],
     ]);
+  });
+
+  // Reference: #589 as the owner settled it: a new section holds on the ground only the blocks that changed since what the
+  // engine counts as read. Fails where the whole section stands on the ground, where an unchanged block does, where a
+  // changed one is left out, or where a lit block counts as an area of its own.
+  it('lights only the blocks of a new section that changed since what the engine counts as read, and counts the section once', async () => {
+    const by = { kind: 'run', run: 1, cell: 'research' } as const;
+    const solution = [
+      said(7, 1, by, { reply: false }),
+      said(10, 2, by, { reply: false }),
+      said(30, 3, by, { reply: false }),
+    ];
+    const news: Region[] = [{ kind: 'section', block: 'solution', read: 10 }];
+    const { el } = await panel([], news, [], true, [], solution);
+    const fold = el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
+    expect([fold.classList.contains('cw-fold-edits'), fold.hasAttribute('data-new')]).toEqual([true, true]);
+    expect(el.querySelectorAll('[data-new]')).toHaveLength(1);
+    const lit = [...fold.querySelectorAll('.cw-md-edit')];
+    expect(lit.map((e) => [e.tagName, e.textContent, e.hasAttribute('data-edit')])).toEqual([
+      ['P', 'The new way.', true],
+      ['LI', 'two changed', true],
+      ['LI', 'three added', true],
+      ['TR', 'y9', true],
+      ['DIV', 'code2', true],
+    ]);
+    // What did not change stands as it did: the paragraphs at each end, the first item and the table's head and first row.
+    const unlit = (selector: string) => [...fold.querySelectorAll(selector)].map((e) => e.textContent);
+    expect(unlit('.cw-md > p:not(.cw-md-edit)')).toEqual(['Intro stays.', 'End stays.']);
+    expect(unlit('.cw-md li:not(.cw-md-edit)')).toEqual(['one']);
+    expect(unlit('.cw-md tr:not(.cw-md-edit)')).toEqual(['ab', 'x1']);
+    // The section the owner has no earlier version of stands whole on the ground, with no block lit by itself. The first
+    // version of the solution has the paragraphs at each end of the latest, so that a section compared with the first
+    // version, in place of standing whole, would have some blocks lit and not all.
+    const whole = await panel([], [{ kind: 'section', block: 'solution', read: null }], [], true, [], solution);
+    const wholeFold = whole.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
+    expect(wholeFold.classList.contains('cw-fold-edits')).toBe(false);
+    expect(wholeFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
+    // So does one that changed in every block.
+    const every = [said(7, 1, by, { reply: false }), said(10, 2, by, { reply: false }), said(40, 4, by, { reply: false })];
+    const all = await panel([], news, [], true, [], every);
+    const allFold = all.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
+    expect(allFold.classList.contains('cw-fold-edits')).toBe(false);
+    expect(allFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
   });
 
   it('draws each reply the engine says is new across the window with the word New and a clock, the others with a tick, and the owner\'s words with neither', async () => {
@@ -1458,8 +1625,7 @@ describe('what is new to the owner, in the window', () => {
   });
 });
 
-// Reference: #556 as the owner settled it, and decision the-talk-with-the-architect-stands-before-agents
-// (design/decisions/frontend/item-window.md): the item's talk with the architect is a section of its own, Architect,
+// Reference: #556 as the owner settled it: the item's talk with the architect is a section of its own, Architect,
 // before Agents, its messages drawn with the parts of Agents' messages, a new message of the architect as a new reply is
 // and counted among the areas new; the owner's words go at once, follow the item, and the box keeps what was not taken.
 describe('the talk with the architect in the window', () => {
@@ -1681,7 +1847,6 @@ describe('the talk with the architect in the window', () => {
   });
 });
 
-// Reference: decision what-holds-nothing-new-starts-folded (design/decisions/frontend/item-window.md).
 describe('what the window folds as it opens an item', () => {
   /// Each section of the Item tab by its head's words, with whether it is open.
   const heads = (el: HTMLElement) =>
@@ -1701,7 +1866,7 @@ describe('what the window folds as it opens an item', () => {
 
   it('folds each section that holds nothing new where something is new and nothing waits on the owner, and keeps open what the owner opens from tab to tab', async () => {
     const el = opened(2, [
-      { kind: 'section', block: 'solution' },
+      { kind: 'section', block: 'solution', read: null },
       { kind: 'reply', block: 'implement_words', at: 9 },
     ]);
     await act(async () => undefined);

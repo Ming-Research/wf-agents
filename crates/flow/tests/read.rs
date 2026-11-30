@@ -1,6 +1,9 @@
 //! Reading a flow's directory into the text of its files: laid out one thing to a file, with what it may use beside
 //! the flows, or as it was written before.
 
+#[macro_use]
+extern crate test_support;
+
 use std::fs;
 use std::path::Path;
 

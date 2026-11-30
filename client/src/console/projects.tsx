@@ -72,6 +72,8 @@ export function ProjectList({
               <span className="key-none" />
             )}
             <span className="console-project-title">{name}</span>
+            {/* default: `counts` has a key for every project listed, so the zero counts stand for a project with
+               nothing waiting, which draws no count. */}
             <Counts {...(counts.get(name) ?? { waiting: 0, ahead: 0, unread: 0 })} />
           </button>
         </li>

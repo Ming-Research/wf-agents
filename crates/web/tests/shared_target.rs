@@ -4,6 +4,9 @@
 //! as the workspace (`crates/<name>`, `client/` beside it) with the real `build.rs` of this crate, with the build
 //! directory of its own, and reads the page the program it made prints.
 
+#[macro_use]
+extern crate test_support;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

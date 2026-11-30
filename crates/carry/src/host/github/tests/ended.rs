@@ -101,8 +101,8 @@ async fn a_full_run_with_no_result_that_was_read_says_so_in_its_first_line() {
 // the other two never end, with a limit of one second; the check cancels the two at their limit and not the one that
 // ended, and cancels the two together, not a limit apart as a wait that began once the first run had ended would.
 // The same run with all three never ending would not tell a check that cancels every run at the limit from one that
-// cancels each that is over it. Reference: the time the project's declaration gives (`ci.full.too_long`) and decision
-// `a-run-is-given-back-only-once-its-jobs-have-ended`. Real time: about one second.
+// cancels each that is over it. Reference: the time the project's declaration gives (`ci.full.too_long`). Real time:
+// about one second.
 #[tokio::test]
 async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_not_two() {
     let hub = Hub::new().with(|config| {

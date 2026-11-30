@@ -23,6 +23,7 @@ export function bytesWords(n: number): string {
 /// How many turns a try took, how long, by which models and how many tokens it wrote to the prompt cache, each by the
 /// key the program printed it under, with its value: `num_turns 3`; what the result does not give is left out.
 export function returnedKeys(r: TryBack & { kind: 'returned' }): [string, string][] {
+  // default: `cacheCreationInputTokens` is optional on the wire: a result that does not give it has the key left out.
   const cacheWrites = r.cacheCreationInputTokens ?? null;
   return [
     ...(r.turns !== null ? [['num_turns', count(r.turns)] as [string, string]] : []),

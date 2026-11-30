@@ -17,6 +17,8 @@ import react from '@vitejs/plugin-react';
 import { configDefaults, defineConfig } from 'vitest/config';
 import { sourceStampPlugin } from './build/stamp';
 
+// default: the development server reaches the engine at its own address where none is given; this is the tool's setting
+// and not data.
 const target = process.env.WF_AGENTS_URL ?? 'http://127.0.0.1:7490';
 
 const BROWSER_TESTS = 'src/**/*.browser.test.tsx';

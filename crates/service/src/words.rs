@@ -6,6 +6,7 @@ use std::fmt;
 use decide::{End, Outsider, RecordFault};
 use driver::{Crowded, Failed, NotMade, Unchangeable};
 use engine::Refused;
+use engine::remark::NoRemark;
 use engine::spoken::NoOne;
 use store::{Continues, ItemNumber};
 
@@ -116,6 +117,38 @@ fn failed_words(failed: &Failed) -> String {
                 .collect();
             format!("{}; so nothing was changed", said.join("; "))
         }
+        Failed::Detour(detours) => {
+            let said: Vec<String> = (detours.iter())
+                .map(|detour| {
+                    format!(
+                        "{of} would stand under {main} by its main dependency, but {main} reaches {of} through \
+                         {through}, which depends on {of} too: make the dependency of {through} on {of} the main one",
+                        of = detour.of,
+                        main = detour.main,
+                        through = detour.through
+                    )
+                })
+                .collect();
+            format!("{}; so nothing was changed", said.join("; "))
+        }
+        Failed::NotMain(not_main) => {
+            let said: Vec<String> = (not_main.iter())
+                .map(|not| {
+                    let instead = match not.instead {
+                        Some(instead) => format!("the dependency of {instead} on it"),
+                        None => "none, as no item would depend on it".to_string(),
+                    };
+                    format!(
+                        "the dependency of {asked} on {of} would not be its main one: {asked} would be cancelled \
+                         beside an item that depends on {of} and is not, or would no longer depend on {of}, and the \
+                         main one would be {instead}",
+                        of = not.of,
+                        asked = not.asked,
+                    )
+                })
+                .collect();
+            format!("{}; so nothing was changed", said.join("; "))
+        }
         Failed::BlankTitle => blank_title().to_string(),
         Failed::WaitsForItself(item) => {
             format!("a pause cannot wait for item {item} of its own work, which would wait for ever")
@@ -146,6 +179,8 @@ const CHILDREN_WARN: &str = "items.children_warn";
 pub fn crowded_words(crowded: &Crowded) -> String {
     let item = crowded
         .item
+        // default: `Crowded::item` is `None` only for the item an act adds, which has no number yet, so "The new item"
+        // is true.
         .map_or_else(|| "The new item".to_string(), |item| item.to_string());
     format!(
         "{item} has {} open children now, more than {} ({CHILDREN_WARN}): group some of them under a deliver item.",
@@ -297,7 +332,32 @@ pub fn refused_words(refused: &Refused) -> String {
         Refused::NotToRelease => {
             "the work has not ended, or something of it is under way: it has nothing to let go".to_string()
         }
+        Refused::NotPaused => "the work is not paused, so letting it on changes nothing".to_string(),
+        Refused::HasEnded(End::Cancelled) => {
+            "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again"
+                .to_string()
+        }
+        Refused::HasEnded(End::Merged | End::MergedOutside) => {
+            "the work has merged, so what is asked of it changes nothing: no pause holds it back, and no cell reads \
+             a block written to it"
+                .to_string()
+        }
         Refused::NoSuchQuestion(question) => format!("the work has no question {question}"),
+        Refused::NotTheLatest {
+            question,
+            version,
+            latest: Some(latest),
+        } => format!(
+            "version {version} of the question {question} is not its latest, which is version {latest}: answer that"
+        ),
+        Refused::NotTheLatest {
+            question,
+            version,
+            latest: None,
+        } => format!("version {version} of the question {question} is not its latest: it was withdrawn since"),
+        Refused::AlreadyAnswered { question, option } => {
+            format!("the question {question} is answered with option {option} already, which changes nothing")
+        }
         Refused::NoSuchVersion { question, version } => {
             format!("the question {question} has no version {version} that asks it")
         }
@@ -319,9 +379,44 @@ pub fn refused_words(refused: &Refused) -> String {
             "the work is stopped already, by a cancel or by a merge outside the engine, or has ended".to_string()
         }
         Refused::NoOneSpokenTo(why) => no_one_words(why),
+        Refused::NoRemark(why) => no_remark_words(why),
+        Refused::RunLacks { run, what } => {
+            format!(
+                "the work's records of run {} lack {what}, so the run cannot be carried on",
+                run.0
+            )
+        }
         Refused::NotInstalled => {
             "the work ended on a version of its flow that is not installed, which decides nothing more of it"
                 .to_string()
+        }
+    }
+}
+
+/// Why the architect's remark on a question is not taken, as a clause.
+fn no_remark_words(why: &NoRemark) -> String {
+    match why {
+        NoRemark::Ended => "the work has ended: no question of it waits for the owner".to_string(),
+        NoRemark::Empty => "a remark says something: give it words".to_string(),
+        NoRemark::NoSuchQuestion(question) => format!("the work has no question {question}"),
+        NoRemark::Withdrawn(question) => format!("the question {question} was withdrawn: it takes no remark"),
+        NoRemark::NotTheLatest {
+            question,
+            version,
+            latest: Some(latest),
+        } => format!(
+            "version {version} of the question {question} is not its latest, which is version {latest}: remark on that"
+        ),
+        NoRemark::NotTheLatest {
+            question,
+            version,
+            latest: None,
+        } => format!(
+            "version {version} of the question {question} is not its latest, which is no version of its cell's \
+             questions and takes no remark"
+        ),
+        NoRemark::Answered { question, option } => {
+            format!("the question {question} is answered already, with option {option}: it takes no remark")
         }
     }
 }
@@ -527,11 +622,56 @@ mod tests {
         assert_eq!(all.len(), 7, "two reasons are said alike: {all:?}");
     }
 
+    // Each reason a remark is not taken is said with what it is about, the question and the version to remark on among
+    // it, and the loop's refusal says it as its own reason says it. Fails where one is said in other words.
+    #[test]
+    fn each_reason_a_remark_is_not_taken_is_said_with_what_it_is_about() {
+        let question = || "scope".to_string();
+        let not_the_latest = |latest| NoRemark::NotTheLatest {
+            question: question(),
+            version: 2,
+            latest,
+        };
+        let answered = NoRemark::Answered {
+            question: question(),
+            option: 3,
+        };
+        let cases: [(NoRemark, &str); 7] = [
+            (
+                NoRemark::Ended,
+                "the work has ended: no question of it waits for the owner",
+            ),
+            (NoRemark::Empty, "a remark says something: give it words"),
+            (NoRemark::NoSuchQuestion(question()), "the work has no question scope"),
+            (
+                NoRemark::Withdrawn(question()),
+                "the question scope was withdrawn: it takes no remark",
+            ),
+            (
+                not_the_latest(Some(5)),
+                "version 2 of the question scope is not its latest, which is version 5: remark on that",
+            ),
+            (
+                not_the_latest(None),
+                "version 2 of the question scope is not its latest, which is no version of its cell's questions and \
+                 takes no remark",
+            ),
+            (
+                answered,
+                "the question scope is answered already, with option 3: it takes no remark",
+            ),
+        ];
+        for (why, words) in cases {
+            assert_eq!(no_remark_words(&why), words);
+            assert_eq!(refused_words(&Refused::NoRemark(why)), words);
+        }
+    }
+
     #[test]
     fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
      {
         let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 13] = [
+        let cases: [(Refused, &[&str]); 20] = [
             (Refused::NoSuchQuestion(question()), &["no question check"]),
             (
                 Refused::NoSuchVersion {
@@ -559,12 +699,48 @@ mod tests {
                 &["stopped already", "merge outside the engine"],
             ),
             (Refused::NotInstalled, &["not installed"]),
+            (
+                Refused::RunLacks {
+                    run: decide::RunId(2),
+                    what: "its start",
+                },
+                &["lack its start", "cannot be carried on"],
+            ),
             (Refused::NotToRelease, &["has not ended"]),
             (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared up to it"]),
             (Refused::SaysNothing, &["says something", "give it words"]),
             (
                 Refused::ReadTooFar { after: 4, latest: 2 },
                 &["up to message 4", "holds 2"],
+            ),
+            (Refused::NotPaused, &["not paused", "changes nothing"]),
+            (
+                Refused::HasEnded(End::Cancelled),
+                &["cancelled", "reopening it pauses it again"],
+            ),
+            (Refused::HasEnded(End::Merged), &["has merged", "no cell reads"]),
+            (
+                Refused::NotTheLatest {
+                    question: question(),
+                    version: 1,
+                    latest: Some(2),
+                },
+                &["version 1 of the question check", "latest, which is version 2"],
+            ),
+            (
+                Refused::NotTheLatest {
+                    question: question(),
+                    version: 1,
+                    latest: None,
+                },
+                &["version 1 of the question check", "withdrawn"],
+            ),
+            (
+                Refused::AlreadyAnswered {
+                    question: question(),
+                    option: 2,
+                },
+                &["question check", "option 2 already"],
             ),
         ];
         let mut all = BTreeSet::new();
@@ -573,7 +749,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 13, "two refusals are said alike: {all:?}");
+        assert_eq!(all.len(), 20, "two refusals are said alike: {all:?}");
     }
 
     #[test]
@@ -732,6 +908,45 @@ mod tests {
             failed_words(&failed),
             "the work of #3 has made its branch, and what an item continues changes only until its work's branch is \
              made: the branch was made from it"
+        );
+    }
+
+    #[test]
+    fn an_act_that_leaves_a_main_dependency_going_round_names_the_item_to_stand_under() {
+        let detour = |of: u64, main: u64, through: u64| driver::Detour {
+            of: ItemNumber(of),
+            main: ItemNumber(main),
+            through: ItemNumber(through),
+        };
+        assert_eq!(
+            failed_words(&Failed::Detour(vec![detour(7, 9, 8)])),
+            "#7 would stand under #9 by its main dependency, but #9 reaches #7 through #8, which depends on #7 too: \
+             make the dependency of #8 on #7 the main one; so nothing was changed"
+        );
+        let two = failed_words(&Failed::Detour(vec![detour(7, 9, 8), detour(5, 6, 4)]));
+        assert!(
+            two.contains("#7 would stand under #9") && two.contains("; #5 would stand under #6"),
+            "{two}"
+        );
+    }
+
+    #[test]
+    fn an_act_that_asks_for_a_main_dependency_it_does_not_leave_names_the_one_it_leaves() {
+        let not = |of: u64, asked: u64, instead: Option<u64>| driver::NotMain {
+            of: ItemNumber(of),
+            asked: ItemNumber(asked),
+            instead: instead.map(ItemNumber),
+        };
+        assert_eq!(
+            failed_words(&Failed::NotMain(vec![not(7, 9, Some(4))])),
+            "the dependency of #9 on #7 would not be its main one: #9 would be cancelled beside an item that depends \
+             on #7 and is not, or would no longer depend on #7, and the main one would be the dependency of #4 on it; \
+             so nothing was changed"
+        );
+        let none = failed_words(&Failed::NotMain(vec![not(7, 9, None)]));
+        assert!(
+            none.contains("the main one would be none, as no item would depend on it"),
+            "{none}"
         );
     }
 

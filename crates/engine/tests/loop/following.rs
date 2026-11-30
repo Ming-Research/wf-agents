@@ -1,6 +1,5 @@
-//! Whether the owner follows the work's item, and what they have cleared of it, are kept in the records (decisions
-//! an-item-is-followed-until-the-owner-says-not and the-engine-keeps-what-the-owner-cleared): each is an entry of its own,
-//! once, and changes nothing the work is to do.
+//! Whether the owner follows the work's item, and what they have cleared of it, are kept in the records (decision
+//! the-engine-keeps-what-the-owner-cleared): each is an entry of its own, once, and changes nothing the work is to do.
 
 use decide::FollowCause;
 
