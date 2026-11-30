@@ -327,6 +327,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
                 Ok(match part {
                     None => show(&page, clock()),
+                    // default: `from` is optional on the command line and the first row is where none is given.
                     Some(part) => show_part(&page, part, from.unwrap_or(1)),
                 })
             }
@@ -357,6 +358,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             Asked::Clear { work, upto } => {
                 let page = format!("/api/v1/works/{work}");
                 let before: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
+                // default: `upto` is optional on the command line and defaults to what the work has seen.
                 let upto = upto.unwrap_or(before.summary.seen);
                 let path = format!("/api/v1/works/{work}/acts");
                 send::<(), _>(address, Method::POST, &path, Some(&Act::Clear { upto })).await?;
@@ -376,6 +378,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     // A cancel answers with nothing, or with what it says of each item it left with more open
                     // children than the warning.
                     let answer: Option<Warned> = send(address, Method::POST, &path, Some(&act)).await?;
+                    // default: an answer with no warnings is no warnings.
                     warnings = answer.map(|warned| warned.warnings).unwrap_or_default();
                 }
                 let after: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
@@ -395,6 +398,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let mut since = (since.as_deref().map(Mark::read).transpose())
                     .map_err(|unreadable| format!("{}.", unreadable.0))?;
                 loop {
+                    // default: `longest` is optional on the command line and defaults to the time the engine holds a
+                    // look.
                     let mut path = format!("/api/v1/attention?wait={}", longest.unwrap_or(HOLD));
                     if let Some(mark) = &since {
                         path.push_str(&format!("&since={mark}"));
@@ -673,6 +678,8 @@ async fn send<T: DeserializeOwned, B: Serialize>(
     if !status.is_success() {
         return Err(match serde_json::from_slice::<Refusal>(&body) {
             Ok(refusal) => refusal.error,
+            // default: where the refusal's body cannot be read, `Err(_)` still returns an error that says the status
+            // the engine answered, and an answer of 204 read as null is what `()` reads from.
             Err(_) => format!("The engine answered {status}."),
         });
     }
@@ -690,6 +697,9 @@ async fn send<T: DeserializeOwned, B: Serialize>(
 fn question(q: &QuestionPage) -> Vec<String> {
     let by = if q.engine { ", asked by the engine" } else { "" };
     let waits = if q.waits { ", waits" } else { "" };
+    // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
+    // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
+    // for a withdrawn question, which returns earlier.
     let version = q.version.map_or_else(|| "none".to_string(), |n| n.to_string());
     let head = format!("  {} (of {}, version {version}{by}{waits})", q.name, q.cell);
     if let Some(why) = &q.withdrawn {
@@ -699,6 +709,9 @@ fn question(q: &QuestionPage) -> Vec<String> {
         .ask
         .as_deref()
         .and_then(|ask| ask.lines().find(|l| !l.trim().is_empty()));
+    // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
+    // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
+    // for a withdrawn question, which returns earlier.
     let mut lines = vec![format!("{head}: {}", first.unwrap_or_default())];
     for (i, way) in q.options.iter().enumerate() {
         let n = i as u64 + 1;
@@ -707,6 +720,9 @@ fn question(q: &QuestionPage) -> Vec<String> {
     }
     lines.push(match &q.answer {
         Some(a) => {
+            // default: a question with no version is said as "none" and, unanswered, as having no version to answer by,
+            // an answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is
+            // none only for a withdrawn question, which returns earlier.
             let why = a.why.as_deref().map_or_else(String::new, |why| format!(": \"{why}\""));
             format!("    answered {}{why}", a.option)
         }
@@ -758,6 +774,8 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         Act::Unfollow { .. } => format!("The item of work {work} is not followed any more."),
         Act::Clear { upto } => format!("What was new in work {work} is cleared up to place {upto}."),
         Act::Say { to, .. } => {
+            // default: `said.map_or("the cell the engine chose", ..)` names no cell instead of a wrong one where the
+            // engine's answer to the words said lacks the cell.
             let cell = said.map_or("the cell the engine chose", |s| s.reached.as_str());
             match to {
                 SpokenTo::Line { line } => format!("Said to {cell} of work {work}, where the line {line} stands."),
@@ -798,6 +816,7 @@ fn stop_said(system: &System, stopped: Stopped) -> String {
         else {
             continue;
         };
+        // default: a round with no estimate is taken as longer than any of its history, as `rest_of_rounds` documents.
         let rest = rest.unwrap_or(Rest::Longer {});
         let to_come = match rest {
             Rest::Expected { ms } => format!("about {} more", duration(ms)),
@@ -972,6 +991,7 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
             None => "No item that the owner follows has a talk.".to_string(),
         };
     }
+    // default: `from` is optional on the command line and the first row is where none is given.
     let first = from.unwrap_or(1).max(1);
     let rows: Vec<&web::talks::TalkRow> = page.talks.iter().skip(first - 1).take(limit).collect();
     if rows.is_empty() {
@@ -982,6 +1002,7 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
         let project = row
             .project
             .as_deref()
+            // default: an item with no project is left out of the line.
             .map_or(String::new(), |project| format!(" of {project}"));
         let mut state = Vec::new();
         if let Some(owner) = &row.owner {
@@ -1035,6 +1056,7 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
     let project = page
         .project
         .as_deref()
+        // default: an item with no project is left out of the line.
         .map_or(String::new(), |project| format!(" of {project}"));
     let head = format!("Item {item} \"{}\"{project}:", cut_title(&page.title));
     let Some(latest) = page.messages.last().map(|m| m.n) else {
@@ -1045,6 +1067,7 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
             .messages
             .iter()
             .position(|m| m.n >= from)
+            // default: a `from` past the last message gives an empty list, which is said.
             .unwrap_or(page.messages.len()),
         None => page.messages.len().saturating_sub(limit),
     };
@@ -1064,6 +1087,7 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
     } else if shown.is_empty() {
         lines.push(format!(
             "No message is numbered {} or more; the latest is {latest}.",
+            // default: this is said only where a `from` was given, as with none every message is kept.
             from.unwrap_or(0)
         ));
     }
@@ -1284,6 +1308,8 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
             last_said(work.last, now)
         ));
     }
+    // default: `tag.map_or_else(String::new, ..)` and `from.map_or_else(String::new, ..)` write the `--tag` and
+    // `--from` of the follow-up command only where the filters were given.
     let tag = tag.map_or_else(String::new, |tag| format!(" --tag {tag}"));
     let all = if listing.all { " --all" } else { "" };
     let all = if listing.followed {
@@ -1304,6 +1330,8 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
         } else {
             "items that ended, merged or cancelled"
         };
+        // default: `tag.map_or_else(String::new, ..)` and `from.map_or_else(String::new, ..)` write the `--tag` and
+        // `--from` of the follow-up command only where the filters were given.
         let from = from.map_or_else(String::new, |from| format!(" --from {from}"));
         lines.push(format!("And {hidden} {items}: wf-agents list{tag} --all{from}"));
     }
@@ -1332,10 +1360,12 @@ fn pulls_said(pulls: &Pulls, from: Option<u64>, now: u64) -> String {
     if chosen.is_empty() && lines.is_empty() {
         return format!(
             "No pull request is open{}.",
+            // default: no `from` words the filter as none given.
             from.map_or_else(String::new, |from| format!(" numbered {from} or more"))
         );
     }
     lines.extend(chosen.iter().take(LISTED).map(|pull| pull_line(pull, now)));
+    // default: the tail of a list that is not longer than the limit is empty.
     let rest = chosen.get(LISTED..).unwrap_or_default();
     let mut said: Vec<&str> = Vec::new();
     for pull in rest {
@@ -1422,6 +1452,7 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
 
 /// From where a list begins, as the end of a sentence.
 fn from_words(from: Option<u64>) -> String {
+    // default: no `from` gives no clause because the filter is optional.
     from.map_or_else(String::new, |from| format!(" from {} on", item_number(from)))
 }
 
@@ -1522,9 +1553,11 @@ fn show(page: &WorkPage, now: u64) -> String {
     latest(&mut lines, &happened, work, Part::History);
     lines.push("Cells:".to_string());
     for cell in &summary.cells {
+        // default: a cell with no open run leaves out `in run N`.
         let run = |run: Option<u64>| run.map_or_else(String::new, |run| format!(" in run {run}"));
         let failure = |open: Option<u64>| {
             let run = open.and_then(|open| runs(page).find(|run| run.run == open));
+            // default: a last round that gave no failure leaves out the reason, and the cell is still said as failed.
             run.and_then(failure).map_or_else(String::new, |why| format!(": {why}"))
         };
         let state = match cell.state {
@@ -1662,6 +1695,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
             // What was changed of the item, and each cancel and reopen of it, each at its time.
             let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
                 .map(|change| {
+                    // default: a change with no reason leaves it out.
                     let why = (change.why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
                     let line = format!("  {}: {}{why}", utc(change.time), item_changed(&change.what));
                     (change.time, line)
@@ -1670,6 +1704,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
             for step in &page.steps {
                 match step {
                     Step::Cancelled { time, why, .. } => {
+                        // default: a cancel with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
                             |why| format!(", because \"{why}\""),
@@ -1677,6 +1712,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         happened.push((*time, format!("  {}: cancelled{why}", utc(*time))));
                     }
                     Step::MergedOutside { time, why, .. } => {
+                        // default: a merge outside with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
                             |why| format!(", because \"{why}\""),
@@ -1744,6 +1780,7 @@ fn run_said(run: &Run) -> Vec<String> {
     let last = run.rounds.iter().rev().find(|round| round.ended.is_some());
     let context = last
         .and_then(|round| round.context)
+        // default: a last ended round with no context leaves it out of the line.
         .map_or_else(String::new, |context| {
             format!(", its last round ending with a context of {context} tokens")
         });
@@ -2042,6 +2079,7 @@ fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
         }
     }
     for (time, why, said) in groups {
+        // default: a group with no reason leaves it out.
         let why = why.map_or_else(String::new, |why| format!(", because \"{why}\""));
         lines.push(format!("{}: {}{why}.", utc(time), said.join("; ")));
     }
@@ -2439,6 +2477,8 @@ fn heed(line: &Line, now: u64) -> String {
         } => {
             let project = project
                 .as_deref()
+                // default: an optional project is left out of the turn line, the `_ => String::new()` arms leave out "
+                // at CELL" for states that have no cell, and `_ => "none of which is going on"` is the plural wording.
                 .map_or_else(String::new, |project| format!(" of {project}"));
             let waiting: Vec<String> = waiting.iter().map(|of| work_number(of.work)).collect();
             return format!(
@@ -2699,6 +2739,7 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
         .filter(|o| from.is_none_or(|from| o.number <= from))
         .collect();
     if down.is_empty() {
+        // default: this is said only where a `from` was given, as with none every observation is kept.
         return format!("No observation is numbered O{} or lower.", from.unwrap_or_default());
     }
     let mut lines = Vec::new();
@@ -2713,11 +2754,13 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
                 r.round,
                 item = item_number(r.item),
             ),
+            // default: an observation reported by no project is said as `no project`, in words.
             None => format!("reported by {}", o.reported_by.as_deref().unwrap_or("no project")),
         };
         lines.push(format!("O{}, kept {}: {came}", o.number, utc(o.kept)));
         let mut facts = Vec::new();
         if o.round.is_none() {
+            // default: an observation of no project is said as `no project`, in words.
             facts.push(format!("of {}", o.project.as_deref().unwrap_or("no project")));
         }
         if let Some(title) = &o.title {
@@ -2753,6 +2796,7 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
 
 /// The first line of a text, cut to a paragraph's length.
 fn first_line(text: &str) -> String {
+    // default: an empty text has no first line, and the empty line is what it says.
     let line = text.trim().lines().next().unwrap_or_default();
     if line.chars().count() > PARAGRAPH {
         format!("{}…", line.chars().take(PARAGRAPH).collect::<String>())
@@ -2810,6 +2854,7 @@ fn failure(run: &Run) -> Option<&str> {
 }
 
 fn run_or_none(run: Option<u64>) -> String {
+    // default: a missing run is said as "none" in words.
     run.map_or_else(|| "none".to_string(), |run| run.to_string())
 }
 
@@ -3027,6 +3072,7 @@ fn cause(outage: &Outage) -> &'static str {
         }) if outage.holds => Some(*failure),
         _ => None,
     };
+    // default: a failure the check did not find leaves the round's own failure to be said.
     match failure.unwrap_or(outage.failure) {
         Failure::UsageLimit => "the account's usage limit was reached",
         Failure::CannotRun => "the agents' command line cannot run",
@@ -3106,7 +3152,9 @@ fn shared_wait(o: &Outage, held: Option<&str>, mend: Option<&str>) -> String {
     if !o.holds {
         return outage_over(o);
     }
+    // default: a wait not held for a time leaves the clause out.
     let held = held.map_or_else(String::new, |held| format!(", for {held}"));
+    // default: a wait with nothing said to mend it leaves the clause out.
     let mend = mend.map_or_else(String::new, |mend| format!(" {}", sentence(mend)));
     format!("No agent's round of any work begins{held}. {}{mend}", outage(o))
 }
@@ -3140,6 +3188,7 @@ fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()
+        // default: an empty text has no first letter, so the empty text is what it gives.
         .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
@@ -3558,6 +3607,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
                 let calls = going
                     .iter()
                     .find(|g| g.work == *work && g.run == *run && g.round == *round)
+                    // default: a round that no entry of `going` matches says nothing of its calls.
                     .map_or_else(String::new, |g| {
                         let said = [
                             g.context.map(|context| format!("its context is {context} tokens")),
@@ -3642,6 +3692,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
     for day in system.short_of_time.iter().take(limit) {
         lines.push(format!(
             "  {} on the day from {}: {} {}; tests stopped {}, not started {}, refused {}",
+            // default: a day of no project is said as `no project`, in words.
             day.project.as_deref().unwrap_or("no project"),
             utc(day.day),
             day.calls,
@@ -3672,6 +3723,7 @@ fn millis_said(ms: u64) -> String {
 /// What a project's merged checks say of how long its tests and jobs took, each list at most `limit` long, with how
 /// many more there are and how to see them.
 fn tests_said(tests: &web::system::TestTimes, days: u64, limit: usize) -> Vec<String> {
+    // default: a project with no name is said as "a project with no name" in words.
     let project = tests.project.as_deref().unwrap_or("a project with no name");
     let mut lines = vec![format!(
         "Times of the tests and jobs of {project}, from its {} merged checks:",
@@ -6553,6 +6605,7 @@ pub fn forked_said(page: &ForkPage) -> String {
             false => text.to_string(),
         }
     };
+    // default: an answer that is no JSON gives no fields, and the fork's own text is said instead.
     let answer: Option<serde_json::Value> = page.answer.as_deref().and_then(|a| serde_json::from_str(a).ok());
     let mut fields = Vec::new();
     if let Some(answer) = &answer {

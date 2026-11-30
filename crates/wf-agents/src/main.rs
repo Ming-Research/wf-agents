@@ -811,6 +811,8 @@ fn main() -> ExitCode {
         } => {
             let carriers = match script {
                 Some(script) => running::With::Script(script),
+                // default: an omitted `--settings` is the `install.toml` of the data directory, as the option
+                // documents.
                 None => running::With::Settings(settings.unwrap_or_else(|| data.join(carry::settings::FILE))),
             };
             let flows = if program_flows.is_empty() {
@@ -1480,13 +1482,19 @@ fn the_flow_page_is_printed_at_the_flow_view() {
 /// name of its directory.
 fn listed_as(dir: &Path) -> String {
     let compiled = flow::read(dir)
+        // default: the name is only a list label (documented as the directory's name where the flow does not compile),
+        // and the page shows the unreadable or faulty definition itself when it is opened.
         .ok()
+        // default: the name is only a list label (documented as the directory's name where the flow does not compile),
+        // and the page shows the unreadable or faulty definition itself when it is opened.
         .and_then(|source| flow::compile(&source, &has(dir)).ok());
     match compiled {
         Some(compiled) => compiled.name,
         None => dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
+            // default: the name is only a list label (documented as the directory's name where the flow does not
+            // compile), and the page shows the unreadable or faulty definition itself when it is opened.
             .unwrap_or_default(),
     }
 }
