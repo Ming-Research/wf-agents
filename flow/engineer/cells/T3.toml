@@ -11,8 +11,9 @@ Review the change in `code` against the design tree, in a session of your own. R
 main to `head`, and read in full each file of decisions whose topic the change touches. Judge the code and the tests
 only for these questions.
 
-1. Does the change go against a principle or a decision of the tree, where `plan_owner` does not say that it does?
-2. Is each choice asked about in `q1_questions` or `q2_questions` that the tree's rules record written into the tree,
+1. Does the change go against a principle or a decision of the tree, where no question asked the owner about that
+   change?
+2. Is each choice that a question of the work asks about and that the tree's rules record written into the tree,
    faithfully, by the option the owner took, or else the one its question recommends; and does every other change of the
    tree mend an entry the change made untrue?
 3. Does the change leave an entry of the tree untrue, or a comment that goes against the tree?
