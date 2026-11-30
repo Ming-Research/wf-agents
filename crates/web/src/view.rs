@@ -897,10 +897,16 @@ impl Flow {
                         name: name.clone(),
                         cells: vec![spec.id.to_string()],
                         levels_above: spec.levels_above,
+                        // default: a cell with no line is in no line, and each line an agent cell names exists in a
+                        // compiled flow, so the empty file is never taken.
                         file: written.map(|l| l.file.clone()).unwrap_or_default(),
                         reads_only: written.is_some_and(|l| l.reads_only),
                         tests_only: written.is_some_and(|l| l.tests_only),
+                        // default: a cell with no line is in no line, and each line an agent cell names exists in a
+                        // compiled flow, so the empty system is never taken.
                         system: written.map(|l| l.system.clone()).unwrap_or_default(),
+                        // default: a cell with no line is in no line, and each line an agent cell names exists in a
+                        // compiled flow, so the empty rules are never taken.
                         rules: written.map(|l| l.rules.clone()).unwrap_or_default(),
                     });
                 }
@@ -1018,6 +1024,7 @@ impl Test {
         Test {
             name: name.to_string(),
             words: compiled.tests[name].clone(),
+            // default: each test a cell uses is declared with its file.
             file: compiled.test_files.get(name).cloned().unwrap_or_default(),
             kind: match test.kind {
                 KindOfTest::All => TestKind::All,

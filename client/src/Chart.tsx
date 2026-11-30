@@ -269,7 +269,9 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
   const [names, setNames] = useKeptWidth(WIDTH_KEYS.names, WIDTHS.namesMin, WIDTHS.namesMax);
   const [widths, setWidth] = useKeptWidths(WIDTH_KEYS.flowCells, FLOW_WIDTHS.cell, WIDTHS.cellMax);
   useWheel(frame);
+  // default: `names` is an optional prop: the names' column has the page's own width where none is given.
   const namesWidth = names ?? WIDTHS.names;
+  // default: a cell with no width kept has the first width, a choice of this browser only.
   const widthOf = (id: string) => widths[id] ?? FLOW_WIDTHS.cell;
   // The table takes the frame's whole width: the names' column and the cells' at theirs, the words the rest.
   const taken = cells.reduce((sum, cell) => sum + widthOf(cell.id), namesWidth);
@@ -285,6 +287,7 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
     const key = chosen && keyOf(chosen);
     if (!key) return;
     const target =
+      // default: a key that no element holds is looked for as the block chosen, the next place it is drawn.
       frame.current?.querySelector(`[data-key="${CSS.escape(key)}"]`) ??
       (chosen && 'block' in chosen ? frame.current?.querySelector(`[data-blocks~="${CSS.escape(chosen.block)}"]`) : null);
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -299,7 +302,9 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
   const chosenEvery = chosen !== null && 'everyAgent' in chosen;
   // The cell whose words the rows show, and the cell the head of the words is about: the one under the pointer, or
   // else the one chosen.
+  // default: no cell chosen is none.
   const saying = cells.find((c) => c.id === chosenCell) ?? null;
+  // default: no cell pointed at is the cell chosen, as the comment above says.
   const about = (pointed !== null ? cells[pointed] : undefined) ?? saying;
   const unpoint = () => setPointed(null);
   const band = { cells, chosenCell, saying, pointed, onPoint: setPointed };
@@ -402,6 +407,7 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
         <Band kind="data" cells={cells}>
           {blocks.map((row, r) => {
             const isChosen = row.group ? chosenGroup === row.name : chosenBlock === row.name;
+            // default: a block's `what` is an optional text of the definition: a row with none says nothing of it.
             const what = row.group ? listed(row.group) : (row.block?.what ?? '');
             // What the chosen cell says of the row's thing, by its keys; of a datum it may write, with what the datum
             // is, which is what the cell is to hand in.
@@ -409,6 +415,7 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
               ? ''
               : row.group
                 ? groupSays(saying, row.name, row.group)
+                // default: a block's `what` is an optional text of the definition: a row with none says nothing of it.
                 : cellSays(saying, row.name, row.block?.what ?? null);
             return (
               <tr key={`${row.group ? 'group' : 'block'}:${row.name}`} className={`row ${isChosen ? 'chosen' : ''}`}>
@@ -430,6 +437,7 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
                 ))}
                 <td
                   className={`words ${said ? 'said' : saying ? 'beside' : ''}`}
+                  // default: no words are no hint: the title is left off.
                   title={said || what || undefined}
                   onMouseEnter={unpoint}
                 >
@@ -465,6 +473,7 @@ export function CellHead(props: {
   effort?: boolean;
 }) {
   const { cell, chosen, pointed, onChoose, onPoint, onUnpoint, width, onWidth } = props;
+  // default: a cell whose flow declares no effort shows a blank, so the head keeps its height.
   const effort = props.effort === true ? <span className="cell-effort">{cell.effort ?? '\u00a0'}</span> : null;
   const facts = headFacts(cell);
   const name = [`${cell.id} ${cell.title}`, facts.by, facts.when, facts.waits].filter((f) => f !== null);
@@ -516,6 +525,7 @@ export function WordsHead(props: { about: Cell | null; saying: Cell | null; onPo
     cell && facts ? [`${cell.id} ${cell.title}`, facts.by, facts.when, facts.waits].filter((f) => f !== null) : [];
   return (
     <th scope="col" className="words-head" onMouseEnter={onPoint}>
+      {/* default: no words are no hint: the title is left off. */}
       <span className="words-about" title={whole.join(' · ') || undefined}>
         {cell && facts && (
           <>
@@ -540,6 +550,7 @@ export function WordsHead(props: { about: Cell | null; saying: Cell | null; onPo
         )}
       </span>
       <span className="label words-label">
+        {/* default: `label` is an optional prop: the heading says what the row is, or of what the cell chosen says. */}
         {label ?? (saying ? `What ${saying.id} says of each row` : 'What each row is')}
       </span>
     </th>
@@ -631,6 +642,7 @@ function BandHead(props: {
   return (
     <th scope="row" className="lead block-head" data-key={dataKey} onMouseEnter={() => onPoint(null)}>
       <button type="button" className="head-button" aria-pressed={chosen} aria-label={aria} onClick={onChoose}>
+        {/* default: `nameClass` is an optional style prop, not data. */}
         <span className={`block-name ${nameClass ?? ''}`} title={name}>
           {name}
         </span>
@@ -671,6 +683,7 @@ function BandWords(props: { says: string; what: string; saying: Cell | null; onP
   return (
     <td
       className={`words ${says ? 'said' : saying ? 'beside' : ''}`}
+      // default: no words are no hint: the title is left off.
       title={says || what || undefined}
       onMouseEnter={() => onPoint(null)}
     >
@@ -704,6 +717,7 @@ export function LineLine(props: BandProps & { row: LineRow; chosen: boolean; onC
           <td
             key={cell.id}
             className={bandSpot(cell, chosenCell, pointed === c)}
+            // default: no words are no hint: the title is left off.
             title={words || undefined}
             onMouseEnter={() => onPoint(c)}
           >
@@ -748,12 +762,15 @@ function ConditionLine(props: BandProps & { row: ConditionRow; chosen: boolean; 
   const says = [
     ...(own?.when ? [`when ${keyText(own.value)}`] : []),
     ...(own?.requires ? [`requires ${keyText(own.requiresValue)}`] : []),
+    // default: a block's `what` is an optional text of the definition, passed on as none.
     ...(saying && data ? [cellSays(saying, row.name, declared?.what ?? null)] : []),
   ]
     .filter((w) => w !== '')
     .join('; ');
   const what = row.test
     ? row.test.words
+    // default: a block's `what` and `default` are optional texts of the definition, and an unset one is left out of the
+    // words.
     : [declared?.what ?? '', declared?.default ? `default ${declared.default}` : ''].filter((w) => w !== '').join('; ');
   return (
     <tr className={`row condition-row ${chosen ? 'chosen' : ''}`}>
@@ -817,6 +834,7 @@ function ToolLine(props: BandProps & { row: ToolRow; chosen: boolean; onChoose: 
           <td
             key={cell.id}
             className={bandSpot(cell, chosenCell, pointed === c)}
+            // default: no words are no hint: the title is left off.
             title={words || undefined}
             onMouseEnter={() => onPoint(c)}
           >
@@ -859,6 +877,7 @@ function EveryLine(props: BandProps & { row: EveryRow; chosen: boolean; onChoose
       ))}
       <BandWords
         says={saying ? everySays(saying, row) : ''}
+        // default: the first datum's `what` is an optional text of the definition, passed on as none.
         what={everyIs(row, row.data[0]?.what ?? null)}
         saying={saying}
         onPoint={onPoint}
@@ -899,6 +918,7 @@ function Crossing(props: {
       className={`${className} ${parts.length > 0 ? 'has-mark' : ''}`}
       style={parts.length > 1 ? ({ '--marks': parts.length } as CSSProperties) : undefined}
       onMouseEnter={onPoint}
+      // default: no words are no hint: the title is left off.
       title={words || undefined}
     >
       {runs('left') && <span className="seg seg-left back" aria-hidden="true" />}

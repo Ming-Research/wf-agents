@@ -595,12 +595,14 @@ impl Service {
                     let (to, outside, account) = (self.to.clone(), self.carriers.outside.clone(), account.clone());
                     tokio::spawn(async move {
                         let heard = outside.check(Some(account.clone())).await;
+                        // default: the send fails only where the loop has ended, and no one is left to hear the look.
                         let _ = to.send(Message::Looked { account, heard });
                     });
                 }
                 if !looks.is_empty() {
                     self.tell_accounts();
                 }
+                // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                 let _ = reply.send(Ok(looks));
                 return Ok(());
             }
@@ -618,6 +620,7 @@ impl Service {
                 // What a work does now may have changed, though no record of it grew.
                 let now = self.now()?;
                 if self.driver.along(now, work, under, along) {
+                    // default: nobody may be listening to the notice.
                     let _ = self.changed.send(Changed {
                         works: if going { Vec::new() } else { vec![work] },
                         items: false,
@@ -633,11 +636,13 @@ impl Service {
                 let now = self.now()?;
                 match self.act(now, work, act) {
                     Ok((todos, acted)) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(acted));
                         self.hand(now, todos)?;
                     }
                     Err(refusal) => {
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -654,10 +659,12 @@ impl Service {
                 };
                 match done {
                     Ok(todos) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
                         // What every work does now may have changed, though no record of one grew.
                         let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
+                        // default: nobody may be listening to the notice.
                         let _ = self.changed.send(Changed {
                             works,
                             items: false,
@@ -671,6 +678,7 @@ impl Service {
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -682,9 +690,11 @@ impl Service {
                 let now = self.now()?;
                 match self.driver.ask_to_stop(now, at_once) {
                     Ok(()) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
                         // What every work does now may have changed, though no record of one grew.
                         let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
+                        // default: nobody may be listening to the notice.
                         let _ = self.changed.send(Changed {
                             works,
                             items: false,
@@ -698,6 +708,7 @@ impl Service {
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -709,9 +720,11 @@ impl Service {
                 let now = self.now()?;
                 match self.driver.keep_warm(now, warm) {
                     Ok(()) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
                         // No record of a work grew: the notice says only that something happened, on which the pages
                         // read the engine again. A ping that has come due is given at the wake the driver asks for.
+                        // default: nobody may be listening to the notice.
                         let _ = self.changed.send(Changed {
                             works: Vec::new(),
                             items: false,
@@ -725,6 +738,7 @@ impl Service {
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -736,11 +750,13 @@ impl Service {
                 let now = self.now()?;
                 match self.driver.set_moving_on(now, moving) {
                     Ok(todos) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
                         // What every work does now may have changed, though no record of one grew; and what the
                         // accounts say did.
                         let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
+                        // default: nobody may be listening to the notice.
                         let _ = self.changed.send(Changed {
                             works,
                             items: false,
@@ -753,6 +769,7 @@ impl Service {
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -764,6 +781,7 @@ impl Service {
                 let now = self.now()?;
                 match self.driver.set_slots(now, slots) {
                     Ok(todos) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
                         engine = true;
@@ -771,6 +789,7 @@ impl Service {
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -787,11 +806,13 @@ impl Service {
                 };
                 match done {
                     Ok(todos) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
                         // What every work does now may have changed, though no record of one grew; and the accounts
                         // did.
                         let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
+                        // default: nobody may be listening to the notice.
                         let _ = self.changed.send(Changed {
                             works,
                             items: false,
@@ -804,6 +825,7 @@ impl Service {
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -816,12 +838,14 @@ impl Service {
                 match self.driver.add(now, item) {
                     Ok((item, work, todos, crowded)) => {
                         items = true;
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok((item, work, crowded)));
                         self.hand(now, todos)?;
                     }
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -834,12 +858,14 @@ impl Service {
                 match self.driver.change(now, Some(&why), changes) {
                     Ok((changed, todos, crowded)) => {
                         items = changed.iter().any(|changed| *changed);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok((changed, crowded)));
                         self.hand(now, todos)?;
                     }
                     Err(failed) => {
                         let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
@@ -862,6 +888,8 @@ impl Service {
         if self.wake.as_ref().map(|(w, _)| w) == wake.as_ref() {
             return;
         }
+        // default: a clock that cannot be read leaves the wake as it stands, and the next thing the loop takes reads
+        // the clock with `?` and stops on its fault.
         let now = self.clock.now().ok();
         if let Some((set, timer)) = self.wake.take()
             && now.is_some_and(|now| set.at > now)
@@ -893,6 +921,7 @@ impl Service {
                 (true, None) => Some(true),
                 (false, _) => None,
             };
+            // default: the send fails only where the loop has ended, so no one is left to wake.
             let _ = to.send(Message::Tick {
                 wake,
                 heard,
@@ -906,6 +935,8 @@ impl Service {
     /// How long from now until this time; nothing where it has come, or the clock cannot be read, when the time is
     /// taken to have come.
     fn until(&self, at: Time) -> std::time::Duration {
+        // default: a clock that cannot be read takes the time to have come, as the doc says, and the next thing the
+        // loop takes reads the clock with `?` and stops on its fault.
         let now = self.clock.now().unwrap_or(at);
         std::time::Duration::from_millis(at.0.saturating_sub(now.0))
     }
@@ -961,6 +992,8 @@ impl Service {
             }
             Act::Say { to, words } => {
                 let kept = (self.driver.work(work)).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                // default: `receiver(..).ok()` only fills `reached`, and where it is an error the `Said` event that
+                // follows is refused by the engine with the `NoOneSpokenTo` reason.
                 acted.reached = engine::spoken::receiver(kept.flow, kept.work, &to).ok();
                 Event::Said { to, words }
             }
@@ -1173,6 +1206,8 @@ impl Service {
                 let (after, to, call) = (self.until(*until), self.to.clone(), *call);
                 tokio::spawn(async move {
                     tokio::time::sleep(after).await;
+                    // default: the send fails only where the loop has ended, and the call is handed out again when the
+                    // process starts again.
                     let _ = to.send(Message::Due { work, call });
                 });
             }
@@ -1260,7 +1295,7 @@ impl Service {
             self.limits = limits;
         }
         if !works.is_empty() || items || accounts || engine {
-            // Nobody may be listening.
+            // default: nobody may be listening.
             let _ = self.changed.send(Changed {
                 works,
                 items,
@@ -1274,7 +1309,7 @@ impl Service {
 
     /// Tells whoever listens that the accounts or their usage changed, and nothing else.
     fn tell_accounts(&self) {
-        // Nobody may be listening.
+        // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
             items: false,
@@ -1303,6 +1338,7 @@ impl Handle {
     ) -> Result<T, Refusal> {
         let (reply, answer) = oneshot::channel();
         let read = Box::new(move |driver: &Driver, now: Time| {
+            // default: the reply fails only where the asker stopped waiting, so there is no one to give the read to.
             let _ = reply.send(read(driver, now));
         });
         self.to.send(Message::Read(read)).map_err(|_| Refusal::Gone)?;
@@ -1318,7 +1354,7 @@ impl Handle {
     /// record; whoever listens reads the state again. The copies are written beside the loop, so it is not the loop
     /// that says so.
     pub fn copies_changed(&self) {
-        // Nobody may be listening.
+        // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
             items: false,
@@ -1332,7 +1368,7 @@ impl Handle {
     /// Tells whoever listens that an item changed beside the loop: what git says of a work's changes was looked at
     /// again and was not what it was. The notice holds no record; whoever listens reads the items again.
     pub fn items_changed(&self) {
-        // Nobody may be listening.
+        // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
             items: true,
@@ -1346,7 +1382,7 @@ impl Handle {
     /// Tells whoever listens that the observations changed: one was added, or changed. The notice holds no record;
     /// whoever listens reads them again. They are written beside the loop, so it is not the loop that says so.
     pub fn observations_changed(&self) {
-        // Nobody may be listening.
+        // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
             items: false,
@@ -1365,6 +1401,7 @@ impl Handle {
             source: source.to_string(),
             content: content.to_string(),
         };
+        // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
         let _ = self.to.send(message);
     }
 
@@ -1375,6 +1412,9 @@ impl Handle {
             project: project.to_string(),
             why: why.to_string(),
         };
+        // default: new in this work, and the send fails only where the loop has ended, as its doc says; the unread head
+        // itself is kept by the loop (test:
+        // a_head_the_watch_could_not_read_is_kept_since_its_first_look_and_a_head_said_ends_it).
         let _ = self.to.send(message);
     }
 
@@ -1501,6 +1541,8 @@ impl Handle {
         }
         self.account(name.clone(), AccountAct::Added).await?;
         if let Some(said) = heard.usage {
+            // default: the usage said by the check is sent to the loop, which fails only where the loop has ended; the
+            // account is already kept.
             let _ = (self.to).send(Message::Usage { account: name, said });
         }
         Ok(added)
@@ -1532,6 +1574,8 @@ impl Handle {
         let removed = self.read(|driver| driver.accounts().removed()).await?;
         let tokens = self.carriers.tokens.clone();
         let let_go = tokio::task::spawn_blocking(move || let_go_of(&*tokens, &removed)).await;
+        // default: a failed join of the letting go is turned into `Some(why)`, so the failure is given to the caller
+        // and not taken as none failed.
         Ok(let_go.unwrap_or_else(|e| Some(e.to_string())))
     }
 
@@ -1690,9 +1734,12 @@ impl Handle {
         };
         let (run, round) = (fork.run, fork.round);
         let forked = self.carriers.agents.fork(fork).await;
+        // default: `if let Ok` only sends the usage of a fork that answered, while a failed fork is returned to the
+        // caller and still gives its events through `fork_events`; the lost sends mean the loop has ended.
         if let Ok(forked) = &forked
             && let Some(said) = forked.usage.clone()
         {
+            // default: the send fails only where the loop has ended, so no one is left to tell.
             let _ = (self.to).send(Message::Usage {
                 account: forked.account.clone(),
                 said,
@@ -1701,6 +1748,7 @@ impl Handle {
         // A fork that ran took what it cost, whether or not it answered, and may have left processes running, which
         // were stopped; the work keeps both. One refused before its program ran took nothing and left nothing.
         for event in fork_events(run, round, &forked) {
+            // default: the send fails only where the loop has ended, so no one is left to tell.
             let _ = (self.to).send(Message::Happened { work, event });
         }
         Ok(Some(forked.map_err(|failed| failed.to_string())))

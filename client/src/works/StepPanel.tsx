@@ -333,6 +333,7 @@ function RunStep({ run, mark, began, page, reader, shown }: {
     ...new Map(
       run.rounds.flatMap((r) => {
         const ran = r.tries[r.tries.length - 1]?.ran;
+        // default: a model that ran with no effort has none to leave in its name.
         return ran ? [[`${ran.model} ${ran.level} ${ran.effort ?? ''}`, ran] as const] : [];
       }),
     ).values(),
@@ -341,7 +342,11 @@ function RunStep({ run, mark, began, page, reader, shown }: {
   // of first; none that had no version yet, nor what it may only write, which Handed in shows.
   const changed = new Set(run.because.flatMap((c) => (c.kind === 'changed' ? [c.block] : [])));
   const taken = new Set([
+    // default: a run's cell is always in the outline, which says `not in this version` where the version has none; none
+    // given is none.
     ...(cell?.given ?? []).map((g) => g.block),
+    // default: a run's cell is always in the outline, which says `not in this version` where the version has none; none
+    // watched is none.
     ...[...(cell?.watches ?? []), ...(cell?.reads ?? [])].flatMap((w) => w.blocks),
   ]);
   const inputs = run.basis
@@ -458,6 +463,7 @@ function RunStep({ run, mark, began, page, reader, shown }: {
           key={round.number}
           run={run}
           round={round}
+          // default: the last round has no round after it, so its calls run to the end.
           calls={run.calls.filter((c) => c.made >= round.began && c.made < (run.rounds[i + 1]?.began ?? Infinity))}
           first={i === 0}
           timed={run.rounds.length > 1}
@@ -493,6 +499,7 @@ function WriteStep({ step, row, page, reader }: {
         <span className="muted">by {who}</span>
       </div>
       <StatusLine word="Version" dot={false}>
+        {/* default: a write whose version the page does not show has none, and `VersionName` says `none`. */}
         <VersionName block={step.block} number={version?.number ?? null} />
         {step.value !== null && <span className="mono"> = {step.value}</span>}
       </StatusLine>
@@ -536,6 +543,7 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
     letGo: step.kind === 'letGo' ? `The owner let ${step.cell} go on past its limit of ways round, and its count started anew` : '',
     paused:
       step.kind === 'paused' && step.by === 'engine'
+        // default: an engine that pauses with no reason says it gave none.
         ? `The engine paused the work. Only a note to a cell is answered until the owner lets it on. ${plain(sentence(step.why ?? 'It gave no reason'))}`
         : 'The owner paused the work. Only a note to a cell is answered, and a round under way goes on.',
     resumed: 'The work was let on: its rounds begin again',
@@ -582,6 +590,7 @@ export function StepTab({ page, row, sessions, reader, shown }: {
           key={step.run}
           run={step}
           mark={runState(step, page.summary)}
+          // default: a run that began no new session has none in the list.
           began={sessions.get(step.run) ?? []}
           page={page}
           reader={reader}

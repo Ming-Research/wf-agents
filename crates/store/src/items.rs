@@ -50,6 +50,7 @@ impl WorkNumber {
         if !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
+        // default: it returns none for text that is not a work number, and its callers decide what to do with none.
         digits.parse().ok().map(WorkNumber)
     }
 }
@@ -78,6 +79,7 @@ impl Continues {
         if let Some(name) = text.strip_prefix("branch:") {
             return Some(Continues::Branch(name.to_string()));
         }
+        // default: it returns none for words it did not make, and `items_of` turns that into a Fault.
         text.strip_prefix("pull:")?.parse().ok().map(Continues::Pull)
     }
 
@@ -400,10 +402,13 @@ pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item
             title,
             level,
             project,
+            // default: an item with no rows of dependencies depends on none.
             depends_on: depends.remove(&number).unwrap_or_default(),
+            // default: an item with no rows of tags has none.
             tags: tagged.remove(&number).unwrap_or_default(),
             continues,
         };
+        // default: an item with no rows of changes has none.
         let changes = changes.remove(&number).unwrap_or_default();
         items.push(Item::new(ItemNumber(number), Time(added), first, changes));
     }

@@ -208,6 +208,8 @@ fn told_within(
     words: &ProgramWords,
     programs: &Registry,
 ) -> Result<Told, String> {
+    // default: the strip of the data directory only shortens the name of a file in a message, and a file that cannot be
+    // read is returned as an error naming it.
     let named = |path: &Path| path.strip_prefix(data).unwrap_or(path).display().to_string();
     let mut told = Told::default();
     let mut read_so_far = 0;
@@ -326,6 +328,7 @@ fn text_of(bytes: &[u8], cut: bool) -> String {
 
 /// How much of a round's bound what came back takes: what was read of it.
 fn size(back: &Back) -> u64 {
+    // default: a text that is not there takes no room, which is zero bytes, and is counted so.
     let len = |text: &Option<String>| text.as_ref().map_or(0, |t| t.len() as u64);
     match back {
         Back::Nothing | Back::Unreadable(_) => 0,
@@ -339,6 +342,8 @@ fn size(back: &Back) -> u64 {
 fn back(program: &dyn Program, printed: &[u8], words: &ProgramWords) -> Back {
     match program.shown(printed) {
         Err(why) => Back::Unreadable(fill(&words.not_a_result, &[("why", &why)])),
+        // default: a program that failed and gave no reason is said with the words for no reason given, not shown as a
+        // pass.
         Ok(Shown::Failed(why)) => Back::Failed(why.unwrap_or_else(|| words.no_reason.clone())),
         Ok(Shown::Returned {
             text,
@@ -381,6 +386,7 @@ pub(crate) fn doing(
     programs: &Registry,
 ) -> Result<Doings, String> {
     let base = base(data, work, run, number);
+    // default: the strip of the data directory only shortens the name of a file in a message.
     let named = |path: &Path| path.strip_prefix(data).unwrap_or(path).display().to_string();
     let kept = |path: &Path| length(path).map_err(|e| format!("{}: {e}", named(path)));
     let mut doings = Doings {

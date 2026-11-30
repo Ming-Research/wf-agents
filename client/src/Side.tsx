@@ -337,6 +337,7 @@ export function CellPanel(props: {
 }) {
   const { cell, flow, sent, act, unknown, unchecked, onChoose } = props;
   const blocks = new Map(flow.blocks.map((b) => [b.name, b]));
+  // default: a line the flow does not hold has no cells with this one.
   const onLine = cell.line ? (flow.lines.find((l) => l.name === cell.line)?.cells ?? []) : [];
   const sharing = onLine.filter((c) => c !== cell.id);
   const cellOf = (id: string) => flow.cells.find((c) => c.id === id);
@@ -401,9 +402,12 @@ export function CellPanel(props: {
           </PanelPart>
           <AgentSent
             parts={sent}
+            // default: a cell of an engine has no line.
             line={cell.line ?? ''}
             cells={onLine}
+            // default: `unknown` is an optional prop: none given is none shown.
             unknown={unknown ?? []}
+            // default: `unchecked` is an optional prop: none given is none said.
             unchecked={unchecked ?? null}
             taskFile={cell.taskFile}
             onChoose={onChoose}
@@ -417,6 +421,7 @@ export function CellPanel(props: {
                 // Of a group, there is no one block: its group is chosen by its name.
                 const block = namesItself(w) ? blocks.get(w.name) : undefined;
                 // The later cells that write it, or one of its group's, send the work back to this one.
+                // default: a block the flow does not hold has no writers.
                 const writers = w.blocks.flatMap((b) => blocks.get(b)?.writtenBy.cells ?? []);
                 const back = later([...new Set(writers)].filter((id) => id !== cell.id));
                 return (
@@ -870,6 +875,7 @@ export function ToolPanel(props: {
 /// chosen by its name, the cells whose file watches it and those whose file reads it, and the ways back through it.
 export function GroupPanel(props: { name: string; flow: Flow; onChoose: (c: Chosen) => void }) {
   const { name, flow, onChoose } = props;
+  // default: a name that is no group of the flow holds no blocks.
   const blocks = flow.groups.find((g) => g.name === name)?.blocks ?? [];
   const named = (list: { name: string }[]) => list.some((n) => n.name === name);
   const runs = flow.cells.filter((c) => named(c.watches));
