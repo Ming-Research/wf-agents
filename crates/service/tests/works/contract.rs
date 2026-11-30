@@ -78,7 +78,7 @@ async fn the_record_of_a_fork_a_work_refuses_pauses_that_work_only() {
     let forked = Event::Forked {
         run: RunId(1),
         round: 9,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     };
     t.take(Message::Happened { work: a, event: forked });
     let (by, why) = pause_of(&t, a).expect("the work is paused");

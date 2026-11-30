@@ -191,7 +191,7 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
     assert_eq!(engine.refuses(&["show", "9"]), "There is no work W9.\n");
     assert_eq!(
         engine.refuses(&["write", "2", "plan", "--text", "Mine."]),
-        "People do not write the block plan.\n"
+        "People do not write the block `plan`.\n"
     );
     assert_eq!(
         engine.refuses(&[
