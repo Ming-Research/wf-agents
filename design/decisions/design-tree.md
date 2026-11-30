@@ -48,7 +48,8 @@ A principle is its rule, in one or two sentences of at most 300 characters, and 
 - rejected: an agent proposed a Rests on line naming what a principle rests on; the owner rejected it, because 26 of 28 principles had one without telling agents anything more.
 
 ### decision a-decision-comes-from-a-choice-put-to-the-owner
-A decision comes only from a choice put to the owner; which choices are put to him is not the tree's rules' to say.
+A decision comes only from a choice put to the owner that is costly to take back; which choices are put to him is not the tree's rules' to say.
+- replaced: Every choice put to the owner making a decision was on main; the owner changed it, because the tree is for major choices, and one that takes little work to overturn need not be recorded.
 - replaced: The tree's rules listing which choices are the owner's was on main; the owner changed it, because what to ask him, what the tree records and which files a project protects are three things, and the list made agents ask him trifles.
 - replaced: Every change no decision covers to what the owner sees or does being the owner's choice was on main; the owner changed it, because agents then asked him about a look the page already had for the same meaning, against an option that did not do what the item asked.
 - replaced: A decision entering when an agent that had read the code and the principles would still change it wrongly was on main; the owner changed it, because that bar, asked of agents in their prompt, failed: agents copied the entries beside them and invented.

@@ -7,7 +7,7 @@ Where the plan does not hold, I1 does not work around it: it says where and why 
 - replaced: A list in which the implementation declared where it departed from the design was on main; the owner changed it, because an implementation that knows it departs from the design should fix that, not leave it for the review to challenge.
 
 ### decision the-implementation-writes-the-tree-from-the-owners-choices
-I1 writes each choice asked about in Q1's or Q2's questions into the design tree, as the tree's rules say; an entry may follow main's tree in wording and place, but never in meaning.
+I1 writes into the tree each choice asked about in Q1's or Q2's questions that the tree's rules record; an entry may follow main's tree in wording and place, but never in meaning.
 - replaced: I1 writing only the option taken in each answered question marked `tree` was on main; the owner changed it, because the tree is to hold the design's choices faithfully, with no gate, and the review of the change judges it.
 - replaced: I1 writing into `design/` what `tree_edits` held was on main; the owner changed it, because a change to the tree is only the result of the owner's answer.
 - rejected: an agent proposed that the engine write the approved entries mechanically, sending the work back when main's text no longer matched; the owner rejected it, because a mechanical rule is too strict, and the review of the change catches any drift.
