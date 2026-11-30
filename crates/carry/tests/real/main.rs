@@ -148,6 +148,9 @@ pub struct Fake {
     /// Whether the build, as it hands in, deletes the reference of the work's branch after it commits, so that the
     /// branch cannot be read as its round ends.
     pub build_loses_its_branch: bool,
+    /// Whether the build, as it hands in, takes its whole worktree away after it commits, so that no git command can be
+    /// run in the worktree as its round ends.
+    pub build_loses_its_worktree: bool,
     /// Whether every call says, before its result, how much of the account's week is used: [`USED`].
     pub says_usage: bool,
     /// Whether the plan names entries of the design tree in `entries` ([`On::Entries`]): with them a line that names
@@ -262,6 +265,7 @@ impl Default for Fake {
             build_leaves_a_merge: false,
             review_leaves_an_edit: false,
             build_loses_its_branch: false,
+            build_loses_its_worktree: false,
             says_usage: false,
             names_entries: false,
             says_tests: false,
@@ -340,6 +344,9 @@ pub enum On {
     /// The trial flow with the engineer's line changing only the project's tests, and the work's head, which what a
     /// run of the line changed is read from.
     Testing,
+    /// The trial flow with the work's head as a datum, which a run of a line that may change the work hands in what it
+    /// committed through, the line changing more than the project's tests.
+    Head,
     /// The trial flow with the design tree as a datum, a block whose lines name entries of it (`entries`), and a block
     /// that holds what the CI found of tests (`found`), which the plan may write and the review reads.
     Entries,
@@ -444,7 +451,7 @@ pub fn beside() -> flow::agents::Agents {
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     let dir = match on {
-        On::Trial | On::Testing | On::Entries => {
+        On::Trial | On::Testing | On::Entries | On::Head => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
@@ -456,6 +463,8 @@ fn compiled(on: On) -> Compiled {
         let line = "[lines.engineer]\n";
         assert!(source.flow.contains(line), "the trial flow has the engineer's line");
         source.flow = source.flow.replacen(line, "[lines.engineer]\ntests_only = true\n", 1);
+    }
+    if let On::Testing | On::Head = on {
         source.flow.push_str(&format!(
             "\n[blocks.head]\noutside = \"{}\"\nshown = true\n",
             carry::head::HEAD
@@ -808,6 +817,11 @@ case "$first" in
             if [ '{loses_branch}' = yes ]; then
                 git update-ref -d "$(git symbolic-ref HEAD)"
             fi
+            if [ '{loses_worktree}' = yes ]; then
+                top=$(pwd)
+                cd /
+                rm -rf "$top"
+            fi
             out="\"code\":\"A greeting, in commit $head.\""
             # Where the cell writes the name of the work's merge, it names it.
             if printf '%s\n' "$text" | grep -q '^- `title`'; then
@@ -890,6 +904,7 @@ fi
         leaves_merge = yes(fake.build_leaves_a_merge),
         review_leaves = yes(fake.review_leaves_an_edit),
         loses_branch = yes(fake.build_loses_its_branch),
+        loses_worktree = yes(fake.build_loses_its_worktree),
         says_usage = yes(fake.says_usage),
         names_entries = yes(fake.names_entries),
         says_tests = yes(fake.says_tests),
@@ -1163,8 +1178,8 @@ impl Real {
         self.lift_the_starts_pause();
     }
 
-    /// Starts the loop again on the same store with agents that drop every stop they are given, the owner lifting at
-    /// once the pause of everything it makes as it starts on works going on.
+    /// Starts the loop again on the same store with agents that drop every stop they are given, the owner letting on at
+    /// once the works it pauses as it starts on works going on.
     pub fn deafen(&mut self) {
         let (service, inbox) = open(
             &self.settings,
@@ -1179,17 +1194,16 @@ impl Real {
         self.lift_the_starts_pause();
     }
 
-    /// The owner lifts the pause of everything the loop made as it started on works going on, where it made one.
+    /// The owner presses Start all where the loop paused the works going on as it started.
     fn lift_the_starts_pause(&mut self) {
-        let paused = self.service.driver().everything_paused();
-        if !paused.is_some_and(|paused| paused.by == Pauser::Engine) {
+        if self.service.driver().paused_together().by_engine == 0 {
             return;
         }
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Everything { paused: false, reply })
+            .take(Message::Together { pause: false, reply })
             .expect("the loop takes it");
-        answer.try_recv().expect("answered").expect("the pause is lifted");
+        answer.try_recv().expect("answered").expect("the works are let on");
     }
 
     /// The question the work waits for the owner's answer to, by its name, with the version to answer by its number

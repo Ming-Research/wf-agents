@@ -175,21 +175,17 @@ impl Looking {
 
     /// Reads the branch, and says each new version to the loop as written from outside while the round is under way:
     /// put into the round where `for_round`, as what the round's own act read, as it took main in. A read that fails is
-    /// said on the standard error and makes no version. While a cell that may change the work waits for the results of
-    /// its calls, the branch is left as it is: what it holds beyond the records is that cell's, not the outside's.
-    pub(crate) async fn tell(&mut self, place: &Place, teller: &Teller, for_round: bool) {
-        match self.read_of(place, self.held).await {
-            Ok(new) => {
-                for (block, content) in new {
-                    if for_round {
-                        teller.outside_wrote_for_round(block, content);
-                    } else {
-                        teller.outside_wrote(block, content);
-                    }
-                }
+    /// the error and makes no version. While a cell that may change the work waits for the results of its calls, the
+    /// branch is left as it is: what it holds beyond the records is that cell's, not the outside's.
+    pub(crate) async fn tell(&mut self, place: &Place, teller: &Teller, for_round: bool) -> Result<(), String> {
+        for (block, content) in self.read_of(place, self.held).await? {
+            if for_round {
+                teller.outside_wrote_for_round(block, content);
+            } else {
+                teller.outside_wrote(block, content);
             }
-            Err(why) => eprintln!("the work's branch could not be read: {why}"),
         }
+        Ok(())
     }
 
     /// The work's head among these new versions, where one of them is of the head.

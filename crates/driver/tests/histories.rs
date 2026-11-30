@@ -17,8 +17,8 @@
 //! Once people stop, the works left paused are let on as their last act, and the rounds, the tools' calls, the
 //! withdrawals and the stops are answered until nothing more is given: within a bound each work then waits, saying for
 //! what and for whom, or has ended, and what is pending is only what people are to answer (property
-//! a-work-comes-to-rest). A history with stops and failures, the owner lifting at once the pause of everything the
-//! driver makes as it opens on works going on, ends as the same history with none, each entry added at the same time.
+//! a-work-comes-to-rest). A history with stops and failures, the owner letting on at once the works the driver pauses
+//! as it opens on works going on, ends as the same history with none, each entry added at the same time.
 //!
 //! What a step is, roughly. In the first 0 to 79 steps people act at a step with a chance of one in four; otherwise,
 //! and always once they stop, one of the things given to be done is answered, each with an equal chance:
@@ -43,8 +43,8 @@
 //!
 //! The driver has two slots. Every item is added paused; one in three is let on by the owner at once as it is added,
 //! drawn by a generator of its own, and the others are let on later, as before; and, drawn by another, the owner sets
-//! or lifts the pause of everything before a step with a chance of one in twenty while people act, and lifts it as
-//! people stop.
+//! presses Pause all or Start all before a step with a chance of one in twenty while people act, and presses Start all
+//! as people stop.
 //!
 //! A failing case prints its seed and the steps it took; `one_history(seed, ..)` replays it.
 
@@ -61,7 +61,7 @@ use std::panic::{self, AssertUnwindSafe};
 use decide::{CallId, Decision, End, Outsider, Pauser, RunId, Waited};
 use driver::attention::Heed;
 use driver::{Asked, FirstWrite, NewItem, Todo};
-use engine::{Ask, Call, Came, Effect, Event, Handed, Spent, Time, Work};
+use engine::{Ask, Call, Came, Effect, Event, Handed, Spent, Time};
 use store::{ItemChange, ItemNumber, WorkHead, WorkNumber};
 use support::*;
 
@@ -129,10 +129,10 @@ struct Seen {
     /// Steps after which a work had never been let on.
     never_let_on: usize,
     /// Items let on as they were added, steps after which a work waited for a slot, and steps after which one was held
-    /// back by the pause of everything.
+    /// back by a pause written in a batch.
     let_on_as_added: usize,
     waited_for_a_slot: usize,
-    held_by_everything: usize,
+    held_by_a_batch: usize,
     /// Steps after which a work waited for the turn of its project to check and merge, and steps after which a work held
     /// it.
     waited_for_the_turn: usize,
@@ -150,7 +150,7 @@ struct Seen {
     not_main_refused: usize,
     /// Works reopened, their items cancelled before.
     reopened: usize,
-    /// Openings on works going on, at which the driver paused everything until the owner lifted it.
+    /// Openings on works going on, at which the driver paused them until the owner let them on.
     held_at_start: usize,
     /// Keep-warm pings given.
     pinged: usize,
@@ -200,8 +200,8 @@ struct History {
     /// Draws which items are deliverables alone, so that the other draws keep the order they had before the deliver
     /// flow was among the flows.
     delivers: Rng,
-    /// Draws which items are added going on, and when the owner sets or lifts the pause of everything, alone, so
-    /// that the other draws keep the order they had before.
+    /// Draws which items are added going on, and when the owner presses Pause all or Start all, alone, so that the
+    /// other draws keep the order they had before.
     room: Rng,
     /// Draws when an item is changed, and how, alone, so that the other draws keep the order they had before.
     changes: Rng,
@@ -228,7 +228,7 @@ struct History {
 /// call given and answered.
 #[derive(Debug, PartialEq)]
 struct Ending {
-    works: Vec<(WorkHead, Work, Decision)>,
+    works: Vec<(WorkHead, String, Decision)>,
     ever: BTreeSet<String>,
     undone: BTreeSet<String>,
     answered: BTreeSet<String>,
@@ -565,9 +565,9 @@ impl History {
             self.h.check();
             self.seen.reopens += 1;
             self.seen.given_again += todos.len();
-            if self.h.d().everything_paused().is_some_and(|p| p.by == Pauser::Engine) {
+            if self.h.d().paused_together().by_engine > 0 {
                 self.log
-                    .push("the owner lifts the pause of everything the driver made as it opened".into());
+                    .push("the owner lets on the works the driver paused as it opened".into());
                 self.seen.held_at_start += 1;
                 self.h.lift_the_starts_pause();
             }
@@ -590,8 +590,8 @@ impl History {
     fn step(&mut self, people: bool) -> bool {
         self.maybe_fault();
         if people && self.room.chance(5) {
-            let paused = self.h.d().everything_paused().is_none();
-            self.act(Act::Everything(paused));
+            let pause = self.h.d().paused_together().all() == 0;
+            self.act(Act::All(pause));
         }
         if people && self.changes.chance(8) {
             self.change();
@@ -687,7 +687,9 @@ impl History {
             }
             match d.held(number) {
                 Some(decide::Holder::Slot) => self.seen.waited_for_a_slot += 1,
-                Some(decide::Holder::Everything) => self.seen.held_by_everything += 1,
+                Some(decide::Holder::Pause) if decide::pause(&kept.work.records).is_some_and(|p| p.batch.is_some()) => {
+                    self.seen.held_by_a_batch += 1
+                }
                 _ => {}
             }
             // A work that waits for the turn is told whose it is and since when it has wanted it, as the page shows it.
@@ -835,7 +837,7 @@ impl History {
             uncached_tokens: self.step as u64,
             cached_tokens: 0,
             output_tokens: 1,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     }
 
@@ -881,6 +883,7 @@ impl History {
                         by: Pauser::Owner,
                         why: None,
                         waits_for: Vec::new(),
+                        batch: None,
                     }
                 }
             }
@@ -1001,7 +1004,7 @@ impl History {
                 let returned = Event::Returned {
                     run: RunId(10_000),
                     came: Came::asks(vec![]),
-                    spent: Spent::default(),
+                    spent: Spent::NOTHING,
                 };
                 d.happened(now, work, returned).map(drop)
             }
@@ -1039,7 +1042,7 @@ impl History {
 
     fn ending(&self) -> Ending {
         let works = (self.h.d().works())
-            .map(|k| (k.head.clone(), by_time(k.work), self.h.decision(k.head.number)))
+            .map(|k| (k.head.clone(), as_kept_by_time(k.work), self.h.decision(k.head.number)))
             .collect();
         Ending {
             works,
@@ -1068,10 +1071,10 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
         for _ in 0..people {
             x.step(true);
         }
-        // The last acts of people: the pause of everything is lifted, and every work left paused is let on.
+        // The last acts of people: Start all is pressed, and every work left paused is let on.
         x.log.push("people stop".into());
-        if x.h.d().everything_paused().is_some() {
-            x.act(Act::Everything(false));
+        if x.h.d().paused_together().all() > 0 {
+            x.act(Act::All(false));
         }
         for work in x.going() {
             let kept = x.h.d().work(work).expect("the work is there");
@@ -1163,7 +1166,7 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
                 seen.never_let_on += s.never_let_on;
                 seen.let_on_as_added += s.let_on_as_added;
                 seen.waited_for_a_slot += s.waited_for_a_slot;
-                seen.held_by_everything += s.held_by_everything;
+                seen.held_by_a_batch += s.held_by_a_batch;
                 seen.waited_for_the_turn += s.waited_for_the_turn;
                 seen.held_the_turn += s.held_the_turn;
                 seen.rested_waiting += s.rested_waiting;
@@ -1193,7 +1196,7 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
         ("the process stopped after a call", seen.stops.deaths),
         ("opened anew between steps", seen.reopens),
         ("given again by an opening", seen.given_again),
-        ("openings that paused everything for works going on", seen.held_at_start),
+        ("openings that paused works going on", seen.held_at_start),
         ("keep-warm pings given", seen.pinged),
         ("judgments of what ended seen again unchanged", seen.judged),
         (
@@ -1213,7 +1216,7 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
         ("works never let on", seen.never_let_on),
         ("items let on as they were added", seen.let_on_as_added),
         ("works waiting for a slot", seen.waited_for_a_slot),
-        ("works held back by the pause of everything", seen.held_by_everything),
+        ("works held back by a pause written in a batch", seen.held_by_a_batch),
         (
             "works waiting for the turn to check and merge",
             seen.waited_for_the_turn,

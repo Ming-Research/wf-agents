@@ -135,8 +135,8 @@ async fn engine_act(State(handle): State<Handle>, body: Bytes) -> Response {
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The act cannot be read: {e}.")),
     };
     let done = match act {
-        EngineAct::Pause {} => handle.pause_everything(true).await,
-        EngineAct::Resume {} => handle.pause_everything(false).await,
+        EngineAct::Pause {} => handle.pause_all().await,
+        EngineAct::Resume {} => handle.start_all().await,
         EngineAct::KeepWarm { on } => handle.keep_warm(on).await,
         EngineAct::Stop { now } => handle.stop(now).await,
     };
@@ -341,7 +341,11 @@ async fn search(State(handle): State<Handle>, query: Result<Query<Searched>, Que
     }
     let limit = query.limit.unwrap_or(HITS).max(1);
     match handle.read(move |driver| Hits::of(driver, &query.text, limit)).await {
-        Ok(hits) => Json(hits).into_response(),
+        Ok(Ok(hits)) => Json(hits).into_response(),
+        Ok(Err(why)) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The search cannot be answered: {why}."),
+        ),
         Err(refusal) => refused(&refusal),
     }
 }

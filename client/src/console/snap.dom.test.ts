@@ -307,9 +307,8 @@ describe('who moves an item next, as its card says', () => {
       ],
     };
     expect(tone(queued, atM2)).toBe('yellow');
-    // A pause, the owner's or of everything, does not move by itself.
+    // A pause, the owner's or the engine's, does not move by itself.
     expect(tone({ kind: 'paused', ran: true, at: 'M1', by: 'owner', why: null })).toBe('grey');
-    expect(tone({ kind: 'everything', ran: true, at: 'M1', by: 'owner' })).toBe('grey');
   });
 
   it('is the owner where its work waits for the owner or was stopped, the system where a round or a call runs, its turn where it waits for one, and no one where it does not move by itself', () => {

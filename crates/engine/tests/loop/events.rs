@@ -120,6 +120,7 @@ fn the_owner_pausing_resuming_and_cancelling_are_each_recorded() {
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     w.on(Event::Resumed);
     w.on(Event::Cancelled { why: None });
@@ -136,6 +137,7 @@ fn a_paused_work_is_given_nothing_and_when_let_on_is_given_its_next_round() {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         }),
         vec![]
     );

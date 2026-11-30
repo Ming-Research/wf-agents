@@ -20,6 +20,7 @@ import { waitingCount } from '../works/waiting';
 import {
   allTokens,
   clock,
+  costWords,
   dollars,
   duration,
   failureWords,
@@ -33,7 +34,7 @@ import {
 import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
 import { copiesTone, copiesWords } from './copies';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
-import { redMainWords } from './redMain';
+import { mainEntries } from './unreadMain';
 import {
   crowdWords,
   endedWords,
@@ -226,19 +227,20 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
             ? 'not given'
             : stopping !== null
               ? `Stopping since ${clock(stopping.since)}${stopping.atOnce ? ', at once' : ''}: no round begins, and the engine ends once the rounds under way have ended${ends}`
-              : engine.paused === null
-                ? 'Every work goes on'
-                : `Every work paused since ${clock(engine.paused.since)}, by the ${engine.paused.by}: no work begins a round but to answer a note`}
+              : engine.pausedTogether.byOwner + engine.pausedTogether.byEngine === 0
+                ? `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on`
+                : `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on, ${engine.pausedTogether.byOwner + engine.pausedTogether.byEngine} paused together${engine.pausedTogether.byEngine > 0 ? `, ${engine.pausedTogether.byEngine} of them by the engine as it started again` : ''}${engine.pausedTogether.since === null ? '' : `, the earliest batch since ${clock(engine.pausedTogether.since)}`}: none of those begins a round but to answer a note`}
         </dd>
         <dt title="Rounds of agents under way, of how many may be at once: agents.slots">Slots</dt>
         <dd>{engine === null ? 'not given' : `${engine.taken} taken of ${engine.slots}`}</dd>
         <dt>The wait every work shares</dt>
         <dd className={shared === null ? undefined : 'failed'}>{shared === null ? 'none' : <Coded text={shared} />}</dd>
-        {/* A project whose main fails a test on its head: its works wait on what no change of theirs mends. */}
-        {(system?.redMain ?? []).map((red) => (
-          <Fragment key={red.project}>
-            <dt>Main of {red.project}</dt>
-            <dd className="failed">{redMainWords(red)}</dd>
+        {/* A project whose main fails a test on its head, which its works wait on, and no change of theirs mends; and
+            one whose head could not be read at the latest look: each project once, with what is true of it. */}
+        {mainEntries(system?.redMain ?? [], system?.unreadMain ?? []).map((main) => (
+          <Fragment key={main.project}>
+            <dt>Main of {main.project}</dt>
+            <dd className="failed">{main.said}</dd>
           </Fragment>
         ))}
         {/* An engine that keeps no copies, one that runs a script, has none to show. */}
@@ -658,7 +660,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
   return (
     <PanelPart label="Spent">
       <Tiles>
-        <Tile value={dollars(s.spent.usdMicros)} label="Cost" />
+        <Tile value={costWords(s.spent)} label="Cost" />
         <Tile value={s.spent.rounds} label="Rounds" />
         <Tile value={duration(s.spent.workingMs)} label="Under way" title="How long the rounds were under way" />
         <Tile value={tokens(allTokens(s.spent))} label="Tokens" more={tokensWords(s.spent)} />
@@ -669,7 +671,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
         />
         {s.pinged && s.pinged.rounds > 0 && (
           <Tile
-            value={dollars(s.pinged.usdMicros)}
+            value={costWords(s.pinged)}
             label="Keep-warm pings"
             title={`${s.pinged.rounds} pings, which keep the sessions of lines that wait in the prompt cache`}
           />
@@ -812,7 +814,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         <Tile
           value={s.sentBack.length}
           label="Rounds sent back"
-          more={s.sentBack.length > 0 ? dollars(sentBack.usdMicros) : undefined}
+          more={s.sentBack.length > 0 ? costWords(sentBack) : undefined}
           title="Rounds given back what the round before handed in, which did not meet what the flow requires; pressed, they are listed by item"
           open={openSent}
           onOpen={s.sentBack.length > 0 ? () => setOpenSent(!openSent) : undefined}
@@ -820,7 +822,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         <Tile
           value={s.failed.length}
           label="Rounds failed"
-          more={s.failed.length > 0 ? dollars(failed.usdMicros) : undefined}
+          more={s.failed.length > 0 ? costWords(failed) : undefined}
         />
       </Tiles>
       {openSent && (

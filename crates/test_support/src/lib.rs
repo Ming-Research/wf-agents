@@ -8,14 +8,18 @@
 //!
 //! [`short`] cuts a value printed into the message of another kind of failure, and [`Panics`] and [`Cases`] are the
 //! one way the tests of random histories catch a failing history and say which properties failed and where.
+//! [`by_rank`] tells a printed value without the numbers of the places of its entries, to compare two histories of one
+//! work that differ in entries one has more of.
 
 mod cases;
 mod difference;
+mod places;
 
 pub use cases::{Cases, Panicked, Panics};
 pub use difference::{Short, cut, short};
 #[doc(hidden)]
 pub use difference::{failed_eq, failed_ne};
+pub use places::by_rank;
 
 /// Asserts that two values are equal, as the standard library's `assert_eq!` does, and says where they first differ.
 #[macro_export]

@@ -17,8 +17,8 @@ export const waitsOnOwner = (s: Pick<Summary, 'waits'>): boolean => waitsOf(s).l
 export const waitingCount = (summaries: Pick<Summary, 'waits'>[]): number =>
   summaries.reduce((n, s) => n + waitsOf(s).length, 0);
 
-/// What the whole installation waits on the owner for, as the engine gives it with the items: the engine's pause of every
-/// work, which no work waits on the owner for. The bar's count and the notifications read it beside each work's own, and
+/// What the whole installation waits on the owner for, as the engine gives it with the items: the works the engine paused
+/// together as it started, which no work waits on the owner for. The bar's count and the notifications read it beside each work's own, and
 /// work out no rule of what waits.
 export const installationWaits = (items: Pick<Items, 'waits'> | null): InstallationWait[] => items?.waits ?? [];
 

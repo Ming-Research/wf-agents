@@ -59,6 +59,12 @@ pub fn tokens(usage: &Value) -> Tokens {
     }
 }
 
+/// Whether a `usage` says the tokens sent and the tokens that came back, as every call and every result the command
+/// line gives does; one that does not says nothing of what was taken, and is not read as nothing taken.
+fn counted(usage: &Value) -> bool {
+    usage["input_tokens"].is_u64() && usage["output_tokens"].is_u64()
+}
+
 /// The command line's result, as much of it as is read.
 #[derive(Debug, Deserialize)]
 struct Result {
@@ -152,6 +158,7 @@ fn reported(result: &Value) -> Reported {
             context,
         },
         unreadable: Result::deserialize(result).err().map(|e| e.to_string()),
+        uncounted: !counted(usage),
     }
 }
 
@@ -179,6 +186,8 @@ fn names(list: &Value) -> Option<Vec<String>> {
 pub struct Read {
     /// How many lines it gave.
     lines: usize,
+    /// How many of them were no text or no JSON.
+    unreadable: usize,
     /// Its result: the last it gave, of the message being answered.
     result: Option<Value>,
     /// The results of the messages answered before it, where the program was given more than one message: each ended
@@ -216,6 +225,7 @@ impl program::Reader for Read {
         self.lines += 1;
         let kept = |said| Line { kept: true, said };
         let Ok(text) = std::str::from_utf8(line) else {
+            self.unreadable += 1;
             return kept(Vec::new());
         };
         // The first partial message of each call tells its prompt, whether or not it rebuilds an attempt at a return.
@@ -228,6 +238,7 @@ impl program::Reader for Read {
             return Line::default();
         }
         let Ok(v) = serde_json::from_str::<Value>(text) else {
+            self.unreadable += 1;
             return kept(Vec::new());
         };
         let own_message = matches!(v["type"].as_str(), Some("assistant" | "user")) && v["parent_tool_use_id"].is_null();
@@ -289,6 +300,10 @@ impl program::Reader for Read {
 
     fn is_empty(&self) -> bool {
         self.lines == 0
+    }
+
+    fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     fn calls(&self) -> &[Call] {
@@ -427,12 +442,15 @@ impl Read {
             return;
         };
         let model = message["model"].as_str().unwrap_or_default().to_string();
-        let tokens = tokens(usage);
+        let (unread, tokens) = (!counted(usage), tokens(usage));
         match self.place(id) {
             // The end of a call has its final tokens, which nothing after it changes; the model it does not say.
             Some(n) if self.called[n].ended => self.calls[n].model = Self::model_of(&self.calls[n].model, model),
-            Some(n) => (self.calls[n].model, self.calls[n].tokens) = (model, tokens),
-            None => self.call(id, model, tokens, false),
+            Some(n) => {
+                (self.calls[n].model, self.calls[n].tokens) = (model, tokens);
+                self.calls[n].unread = unread;
+            }
+            None => self.call(id, model, tokens, false, unread),
         }
     }
 
@@ -446,7 +464,8 @@ impl Read {
             self.calls[n].model = Self::model_of(&self.calls[n].model, model);
             return;
         }
-        self.call(id, model, tokens(&message["usage"]), false);
+        let usage = &message["usage"];
+        self.call(id, model, tokens(usage), false, !counted(usage));
     }
 
     /// The model of a call: the one it has, or, where its end came before any line that names it, the one a later line
@@ -467,7 +486,7 @@ impl Read {
         };
         match self.place(id) {
             Some(n) => (self.calls[n].tokens.output, self.called[n].ended) = (output, true),
-            None => self.call(id, String::new(), tokens(usage), true),
+            None => self.call(id, String::new(), tokens(usage), true, !counted(usage)),
         }
     }
 
@@ -476,9 +495,14 @@ impl Read {
         self.called.iter().position(|call| call.id == id)
     }
 
-    fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool) {
+    fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool, unread: bool) {
         let span = self.earlier.len() + usize::from(self.result.is_some());
-        self.calls.push(Call { model, tokens, span });
+        self.calls.push(Call {
+            model,
+            tokens,
+            span,
+            unread,
+        });
         self.called.push(Called {
             id: id.to_string(),
             ended,
@@ -629,13 +653,29 @@ fn without_quote(said: &str) -> String {
 
 /// The last message of a round in its session, as the round's stream names it: the id of the last message the program
 /// said it wrote to the session, of the session's own agent or given to it; a subagent's, which is not of the session's
-/// own thread, is passed over, as [`Read`] passes it over. None where the stream names none.
-pub fn last_message(stream: &[u8]) -> Option<String> {
-    (String::from_utf8_lossy(stream).lines())
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| (v["type"] == "assistant" || v["type"] == "user") && v["parent_tool_use_id"].is_null())
-        .filter_map(|v| v["uuid"].as_str().map(str::to_string))
-        .next_back()
+/// own thread, is passed over, as [`Read`] passes it over. None where the stream names none; why, where a line after
+/// the last that names one cannot be read, which may have named a later message, so that a fork begun at the one before
+/// it would hold less of the session than it is taken to.
+pub fn last_message(stream: &[u8]) -> std::result::Result<Option<String>, String> {
+    let mut last = None;
+    let mut unreadable = 0;
+    for line in String::from_utf8_lossy(stream).lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            unreadable += 1;
+            continue;
+        };
+        let own = (value["type"] == "assistant" || value["type"] == "user") && value["parent_tool_use_id"].is_null();
+        if let (true, Some(uuid)) = (own, value["uuid"].as_str()) {
+            last = Some(uuid.to_string());
+            unreadable = 0;
+        }
+    }
+    match unreadable {
+        0 => Ok(last),
+        n => Err(format!(
+            "{n} lines after its last message cannot be read, so its last message is not known"
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -696,15 +736,61 @@ mod tests {
         assert!(stream.attempts.last().is_none());
     }
 
+    // A usage that does not say the tokens sent and the tokens that came back is not a count of nothing: the result and
+    // the call it belongs to are said not to be counted, which the carrier prices as not known.
+    #[test]
+    fn a_usage_that_gives_no_count_of_tokens_is_said_not_to_be_counted() {
+        let whole = json!({ "type": "result", "usage": { "input_tokens": 3, "output_tokens": 4 } });
+        assert!(!reported(&whole).uncounted);
+        let no_output = json!({ "type": "result", "usage": { "input_tokens": 3 } });
+        assert!(reported(&no_output).uncounted);
+        let no_usage = json!({ "type": "result" });
+        assert!(reported(&no_usage).uncounted);
+        let mut read = Read::default();
+        let call = |usage: Value| json!({ "type": "assistant", "message": { "id": "m1", "model": "claude-x", "usage": usage } });
+        read.line(call(json!({ "input_tokens": 5 })).to_string().as_bytes());
+        assert!(read.calls()[0].unread);
+        let mut read = Read::default();
+        read.line(
+            call(json!({ "input_tokens": 5, "output_tokens": 1 }))
+                .to_string()
+                .as_bytes(),
+        );
+        assert!(!read.calls()[0].unread);
+    }
+
+    // The real stream gives every count, so none of its calls or results is said not to be counted, and each line of it
+    // is read.
+    #[test]
+    fn the_real_stream_is_read_whole_and_counted_whole() {
+        let mut read = Read::default();
+        for line in STREAM.lines() {
+            read.line(line.as_bytes());
+        }
+        assert_eq!(read.unreadable(), 0);
+        assert!(!read.calls().is_empty() && read.calls().iter().all(|call| !call.unread));
+        assert!(!read.results().is_empty() && read.results().iter().all(|result| !result.uncounted));
+    }
+
+    // A line that is no text or no JSON is counted, where the carrier prices the round as not known.
+    #[test]
+    fn a_line_that_is_no_text_or_no_json_is_counted_as_unreadable() {
+        let mut read = Read::default();
+        read.line(b"not json at all");
+        read.line(&[0xff, 0xfe, 0xfd]);
+        read.line(br#"{"type":"system","subtype":"init"}"#);
+        assert_eq!(read.unreadable(), 2);
+    }
+
     #[test]
     fn a_rounds_last_message_is_the_last_of_its_own_thread_the_program_wrote_to_its_session() {
         // The real stream's last message of its own is the result of the tool that took the return; a subagent's message
         // after it is not the session's own.
         let taken = Some("ebcbcfba-6b99-4d90-b5d8-667683894910");
-        assert_eq!(last_message(STREAM.as_bytes()).as_deref(), taken);
+        assert_eq!(last_message(STREAM.as_bytes()).unwrap().as_deref(), taken);
         let sub = json!({ "type": "assistant", "uuid": "sub-1", "parent_tool_use_id": "toolu_9", "message": {} });
         let with_sub = format!("{}\n{sub}\n", STREAM.trim_end());
-        assert_eq!(last_message(with_sub.as_bytes()).as_deref(), taken);
+        assert_eq!(last_message(with_sub.as_bytes()).unwrap().as_deref(), taken);
         let stream = [
             r#"{"type":"system","subtype":"init","uuid":"s-1"}"#,
             r#"{"type":"assistant","uuid":"a-1"}"#,
@@ -714,8 +800,24 @@ mod tests {
             r#"{"type":"result","subtype":"success","uuid":"r-1"}"#,
         ]
         .join("\n");
-        assert_eq!(last_message(stream.as_bytes()).as_deref(), Some("u-1"));
-        assert_eq!(last_message(br#"{"type":"result","uuid":"r-1"}"#), None);
+        assert_eq!(last_message(stream.as_bytes()).unwrap().as_deref(), Some("u-1"));
+        assert_eq!(last_message(br#"{"type":"result","uuid":"r-1"}"#), Ok(None));
+    }
+
+    // A line after the last message that cannot be read may name a later one: the last message is then not known, and a
+    // fork is not begun at the one before. A line before the last message that cannot be read hides nothing after it.
+    // Fails where the torn line is passed over.
+    #[test]
+    fn a_line_after_the_last_message_that_cannot_be_read_is_why_and_not_the_message_before_it() {
+        let torn_after = [
+            r#"{"type":"user","uuid":"u-1"}"#,
+            r#"{"type":"assistant","uuid":"a-2","mess"#,
+        ]
+        .join("\n");
+        let why = last_message(torn_after.as_bytes()).expect_err("the last line may name a later message");
+        assert!(why.contains("1 lines after its last message cannot be read"), "{why}");
+        let torn_before = [r#"{"type":"user","uu"#, r#"{"type":"assistant","uuid":"a-2"}"#].join("\n");
+        assert_eq!(last_message(torn_before.as_bytes()), Ok(Some("a-2".to_string())));
     }
 
     #[test]

@@ -71,7 +71,7 @@ export interface Source {
   /// it was given there.
   loadTalk(item: number): Promise<TalkPage>;
   sayInTalk(item: number, said: NewTalkMessage): Promise<TalkAdded | null>;
-  /// How the engine stands as a whole, and the owner's pause of everything; a source that has no engine has neither.
+  /// How the engine stands as a whole, and the works paused together; a source that has no engine has neither.
   loadEngine?(): Promise<Engine>;
   actOnEngine?(what: EngineAct): Promise<null>;
   /// Tells `onChanged` each time something happened, and `onOpened` each time the stream of changes opens again after
@@ -376,13 +376,13 @@ const NO_NAMES: string[] = [];
 
 /// The projects the installation names, in order of their names, for a list grouped by project: read at once and again
 /// whenever the stream of changes opens again; none while they are not read, or where they cannot be, when the list
-/// has only the projects its rows name.
-export function useProjects(): string[] {
+/// has only the projects its rows name, and `failed` says why they could not be, for the list to say so.
+export function useProjects(): { names: string[]; failed: string | null } {
   const source = useSource();
   const load = useCallback(() => source.loadProjects(), [source]);
   const names = useReading(load);
   useChanges(noChange, names.read);
-  return names.value?.names ?? NO_NAMES;
+  return { names: names.value?.names ?? NO_NAMES, failed: names.failed };
 }
 
 /// Where the items are read from, and what says when to read them again. A source of the works page is one; the

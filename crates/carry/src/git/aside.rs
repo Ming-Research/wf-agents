@@ -42,55 +42,74 @@ fn is_of(found: &str, name: &str) -> bool {
     }
 }
 
-/// The directories under [`aside_of`] that are of main's head, in the order of their names.
-fn directories(dir: &Path, main: &str) -> Vec<PathBuf> {
-    let name = named(main);
-    let Ok(entries) = std::fs::read_dir(aside_of(dir)) else {
-        return Vec::new();
+/// The entries of a directory: none where it is not there, as before anything was set aside; why where it is there and
+/// cannot be read, which is not that it holds nothing.
+fn entries_of(at: &Path) -> Result<Vec<std::fs::DirEntry>, String> {
+    let read = match std::fs::read_dir(at) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{} cannot be read: {e}", at.display())),
     };
-    let mut found: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| is_of(&entry.file_name().to_string_lossy(), &name))
-        .map(|entry| entry.path())
-        .collect();
+    read.map(|entry| entry.map_err(|e| format!("{} cannot be read: {e}", at.display())))
+        .collect()
+}
+
+/// Whether the entry is a directory; why where its kind cannot be read.
+fn is_dir(entry: &std::fs::DirEntry) -> Result<bool, String> {
+    (entry.file_type())
+        .map(|kind| kind.is_dir())
+        .map_err(|e| format!("{} cannot be looked at: {e}", entry.path().display()))
+}
+
+/// The directories under [`aside_of`] that are of main's head, in the order of their names; why, where the directory
+/// cannot be read.
+fn directories(dir: &Path, main: &str) -> Result<Vec<PathBuf>, String> {
+    let name = named(main);
+    let mut found = Vec::new();
+    for entry in entries_of(&aside_of(dir))? {
+        if is_dir(&entry)? && is_of(&entry.file_name().to_string_lossy(), &name) {
+            found.push(entry.path());
+        }
+    }
     found.sort();
-    found
+    Ok(found)
 }
 
 /// Every file under the directory, as the path from it with `/` between its parts, in the order of the paths; a
-/// symbolic link is a file, and is not followed.
-fn files_under(root: &Path) -> Vec<String> {
-    fn walk(root: &Path, at: &Path, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(at) else {
-            return;
-        };
-        for entry in entries.flatten() {
+/// symbolic link is a file, and is not followed. Why, where a directory under it cannot be read.
+fn files_under(root: &Path) -> Result<Vec<String>, String> {
+    fn walk(root: &Path, at: &Path, out: &mut Vec<String>) -> Result<(), String> {
+        for entry in entries_of(at)? {
             let path = entry.path();
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                walk(root, &path, out);
-            } else if let Ok(rest) = path.strip_prefix(root) {
+            if is_dir(&entry)? {
+                walk(root, &path, out)?;
+            } else {
+                let rest = path
+                    .strip_prefix(root)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                 let parts: Vec<String> = rest.iter().map(|part| part.to_string_lossy().into_owned()).collect();
                 out.push(parts.join("/"));
             }
         }
+        Ok(())
     }
     let mut out = Vec::new();
-    walk(root, root, &mut out);
+    walk(root, root, &mut out)?;
     out.sort();
-    out
+    Ok(out)
 }
 
 /// Where the files the engine set aside for main's head now stand, one to a file, each the whole path of the file,
-/// which ends with the path it had in the worktree; none where it set none aside.
-pub(crate) fn set_aside_for(dir: &Path, main: &str) -> Vec<String> {
+/// which ends with the path it had in the worktree; none where it set none aside; why, where what it set aside cannot
+/// be read, which is not that it set none aside.
+pub(crate) fn set_aside_for(dir: &Path, main: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    for root in directories(dir, main) {
-        for file in files_under(&root) {
+    for root in directories(dir, main)? {
+        for file in files_under(&root)? {
             out.push(text(&root.join(file)));
         }
     }
-    out
+    Ok(out)
 }
 
 /// The paths of the worktree that stand in the way of merging main's head at `main` into it: each file git does not
@@ -295,12 +314,10 @@ fn restore(from: &Path, to: &Path) {
 /// and takes away the directories that are empty after; gives where the files that could not go back still stand.
 /// What goes back is as it was, a directory with the directories in it that hold no file too, so the worktree is as it
 /// was.
-pub(crate) fn put_back(dir: &Path, main: &str) -> Vec<String> {
-    for root in directories(dir, main) {
-        if let Ok(entries) = std::fs::read_dir(&root) {
-            for entry in entries.flatten() {
-                restore(&entry.path(), &dir.join(entry.file_name()));
-            }
+pub(crate) fn put_back(dir: &Path, main: &str) -> Result<Vec<String>, String> {
+    for root in directories(dir, main)? {
+        for entry in entries_of(&root)? {
+            restore(&entry.path(), &dir.join(entry.file_name()));
         }
         prune(&root);
     }
@@ -355,6 +372,25 @@ mod tests {
         text(&aside_of(dir).join(main).join(file))
     }
 
+    // What was set aside is read from the directory beside the worktree: one that is not there set nothing aside, and one
+    // that is there and cannot be read is why, as is a directory under it, and the files set aside are not said to be
+    // none. Fails where a directory that cannot be read lists no files.
+    #[test]
+    fn an_aside_directory_that_cannot_be_read_is_why_and_not_nothing_set_aside() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        assert_eq!(set_aside_for(&dir, "abc"), Ok(Vec::new()), "nothing was set aside");
+        assert_eq!(put_back(&dir, "abc"), Ok(Vec::new()));
+        // A file where the directory should be: it is there, and is no directory to read.
+        std::fs::write(aside_of(&dir), b"a file").unwrap();
+        let why = set_aside_for(&dir, "abc").expect_err("it cannot be read");
+        assert!(why.contains("cannot be read"), "{why}");
+        assert!(put_back(&dir, "abc").is_err());
+        let not_a_directory = files_under(&aside_of(&dir)).expect_err("a file holds no files");
+        assert!(not_a_directory.contains("cannot be read"), "{not_a_directory}");
+    }
+
     // What a merge of main must not be stopped by: a file git does not track, at a path main adds. It is kept as it was
     // outside the worktree, the merge is made, and the worktree holds main's file.
     #[tokio::test]
@@ -368,7 +404,10 @@ mod tests {
         assert_eq!(run(&dir, &["rev-parse", "HEAD"]), made);
         assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Sunny.\n");
         let kept = stands(&dir, &main, "weather.txt");
-        assert_eq!(set_aside_for(&dir, &main), std::slice::from_ref(&kept));
+        assert_eq!(
+            set_aside_for(&dir, &main).expect("the aside directory is read"),
+            std::slice::from_ref(&kept)
+        );
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "Mine.\n");
         let left = std::fs::read_to_string(dir.join("scratch.txt"));
         assert_eq!(
@@ -386,7 +425,11 @@ mod tests {
         let main = on_main(&repo, "weather.txt", "Sunny.\n");
         leave(&dir, "scratch.txt", "Not in the way.\n");
         take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
-        assert!(set_aside_for(&dir, &main).is_empty());
+        assert!(
+            set_aside_for(&dir, &main)
+                .expect("the aside directory is read")
+                .is_empty()
+        );
         assert!(!aside_of(&dir).exists());
     }
 
@@ -404,7 +447,11 @@ mod tests {
         let main = run(&repo.project.repo, &["rev-parse", "HEAD"]);
         leave(&dir, "weather.txt", "Mine.\n");
         take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
-        assert!(set_aside_for(&dir, &main).is_empty());
+        assert!(
+            set_aside_for(&dir, &main)
+                .expect("the aside directory is read")
+                .is_empty()
+        );
         assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Sunny.\n");
     }
 
@@ -426,7 +473,7 @@ mod tests {
             .iter()
             .map(|file| stands(&dir, &main, file))
             .collect();
-        assert_eq!(set_aside_for(&dir, &main), moved);
+        assert_eq!(set_aside_for(&dir, &main).expect("the aside directory is read"), moved);
         assert_eq!(std::fs::read_to_string(dir.join("docs/guide.txt")).unwrap(), "Guide.\n");
         assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "A file.\n");
         assert_eq!(std::fs::read_to_string(dir.join("hello.txt")).unwrap(), "Hello.\n");
@@ -463,7 +510,7 @@ mod tests {
             "what was there is as it was"
         );
         assert_eq!(
-            set_aside_for(&dir, &main),
+            set_aside_for(&dir, &main).expect("the aside directory is read"),
             [text(&before.join("older.txt")), second],
             "both are said, in the order of their directories"
         );
@@ -485,7 +532,11 @@ mod tests {
         assert!(failed.contains("would be overwritten by merge"), "{failed}");
         assert!(failed.contains("put 1 back where they were"), "{failed}");
         assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Mine.\n");
-        assert!(set_aside_for(&dir, &main).is_empty());
+        assert!(
+            set_aside_for(&dir, &main)
+                .expect("the aside directory is read")
+                .is_empty()
+        );
         assert!(!aside_of(&dir).exists(), "no empty directory is left");
         assert_eq!(run(&dir, &["rev-parse", "HEAD"]), head);
         assert_eq!(run(&dir, &["status", "--porcelain"]), status);
@@ -513,7 +564,7 @@ mod tests {
             failed.contains("set 2 file(s) aside") && failed.contains("put 1 back"),
             "{failed}"
         );
-        let left = set_aside_for(&dir, &main);
+        let left = set_aside_for(&dir, &main).expect("the aside directory is read");
         let [beside] = left.as_slice() else {
             panic!("{left:?}");
         };
@@ -634,7 +685,7 @@ mod tests {
         take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         let mut moved: Vec<String> = names.iter().map(|name| stands(&dir, &main, name)).collect();
         moved.sort();
-        assert_eq!(set_aside_for(&dir, &main), moved);
+        assert_eq!(set_aside_for(&dir, &main).expect("the aside directory is read"), moved);
         for name in names {
             let kept = std::fs::read_to_string(stands(&dir, &main, name)).unwrap();
             assert_eq!(kept, format!("Mine {name}.\n"), "kept as it was");
@@ -657,14 +708,14 @@ mod tests {
         take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         let kept = stands(&dir, &main, "weather.txt");
         assert_eq!(
-            set_aside_for(&dir, &main),
+            set_aside_for(&dir, &main).expect("the aside directory is read"),
             std::slice::from_ref(&kept),
             "after the merge made over what was moved"
         );
         // Stopped after the merge, before its result was kept.
         let again = take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
         assert!(again.1, "the merge is the engine's");
-        assert_eq!(set_aside_for(&dir, &main), [kept]);
+        assert_eq!(set_aside_for(&dir, &main).expect("the aside directory is read"), [kept]);
         assert!(!aside_of(&dir).join(format!("{main}-2")).exists());
     }
 

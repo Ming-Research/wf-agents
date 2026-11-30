@@ -1101,18 +1101,34 @@ fn write(
             let commit = git(install, &dir, &["add", "--", &name])
                 .and_then(|_| git(install, &dir, &["commit", "-q", "-m", &message, "--", &name]));
             if let Err(why) = commit {
-                // Nothing half done is left: the file goes back to what it was, in the index too.
-                let _ = replace(&install.file, text);
-                let _ = git(install, &dir, &["reset", "-q", "--", &name]);
+                // Nothing half done is left: the file goes back to what it was, in the index too; what could not be
+                // put back is said, and the file is not said to be as it was.
+                let put_back = [
+                    replace(&install.file, text).err().map(|e| format!("the file: {e}")),
+                    (git(install, &dir, &["reset", "-q", "--", &name]).err()).map(|e| format!("the index: {e}")),
+                ];
+                let put_back: Vec<String> = put_back.into_iter().flatten().collect();
                 return Err(Refused(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("the change could not be committed, and the file is as it was: {why}"),
+                    not_committed(&why, &put_back),
                 ));
             }
             true
         }
     };
     Ok((Saved { said, committed }, Some(read)))
+}
+
+/// What the owner is told of a change that could not be committed: that the file is as it was only where it could be put
+/// back, in the file and in the index; else what could not be, and that it may not be.
+fn not_committed(why: &str, put_back: &[String]) -> String {
+    match put_back {
+        [] => format!("the change could not be committed, and the file is as it was: {why}"),
+        failed => format!(
+            "the change could not be committed: {why}; and it could not be taken back, so the file may not be as it was: {}",
+            failed.join("; ")
+        ),
+    }
 }
 
 /// The value written at a path, as TOML writes it; none where nothing is.

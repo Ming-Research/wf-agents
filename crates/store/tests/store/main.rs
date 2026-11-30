@@ -35,7 +35,7 @@ use rusqlite::Connection;
 use rusqlite::types::Value;
 use store::{Storage, Store, WorkNumber};
 use tempfile::TempDir;
-use work::{Fill, Filled};
+use work::{Fill, Filled, Moment};
 
 /// A writer that reads a request, the outside's main and the opinions on what it wrote, and asks the owner in questions
 /// of its own, beside words of its own; a judge that reads what the writer wrote and the outside's checks, a choice,
@@ -77,8 +77,22 @@ fn judged() -> Compiled {
         shown = true
         [blocks.write_questions]
         outside = "answer"
+        [blocks.write_questions.writes]
+        text = "{question}, {version}: {option}, {does}."
+        asked = "{question}, {version}: {ask}{options}{recommends}{waits}"
+        asked_anew = "{question}, {version} for {was}: {ask}{options}{recommends}{waits}"
+        option = " [{option}. {does}]"
+        recommends = " Recommends {option}."
+        waits = " Waits."
+        goes_on = " Goes on."
+        tree = " Goes into the design tree."
+        withdrawn = "{question}, {version}: {was} withdrawn.{reason}"
+        why = " Why: {why}"
         [blocks.write_words]
         outside = "words"
+        [blocks.write_words.writes]
+        owner = "The owner: {words}"
+        reply = "{reply}"
     "#;
     let write = r#"
         title = "Write"
@@ -128,6 +142,20 @@ fn judged() -> Compiled {
     let has = Has {
         sources: ["main", "answer", "words"].map(str::to_string).into(),
         acts: ["merge".to_string()].into(),
+        cell_texts: BTreeMap::from([
+            (
+                flow::WORDS.to_string(),
+                [engine::spoken::OWNER, engine::spoken::REPLY]
+                    .map(str::to_string)
+                    .into(),
+            ),
+            (
+                flow::ANSWER.to_string(),
+                (engine::asked::Entry::ALL.iter())
+                    .map(|entry| entry.key().to_string())
+                    .collect(),
+            ),
+        ]),
         ..Default::default()
     };
     compile(&source, &has).expect("the definition compiles")
@@ -543,6 +571,7 @@ fn history(d: &mut Driver) {
         by: Pauser::Owner,
         why: Some("After the base.".to_string()),
         waits_for: vec![12, 14],
+        batch: None,
     });
     d.end(Came::asks(vec![tool("f")]));
     // The host could not carry the call out for now: it is held until a wait of the engine's, and asked for again.
@@ -780,6 +809,11 @@ fn of_the_new_form() -> Work {
     b.filled(writer, 1, fills);
     b.returns(writer);
     b.finishes(writer, &[("text", true, None)], &["request", "opinions"]);
+    // Every entry has the time of the thing that happened it, as the engine keeps them.
+    b.w.moments.push(Moment {
+        from: Seq(1),
+        at: Time(START),
+    });
     b.w
 }
 

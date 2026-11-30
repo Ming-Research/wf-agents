@@ -145,10 +145,7 @@ pub trait Rounds: Send + Sync {
     /// a ping fails, saying so.
     fn ping(&self, ping: Ping, reply: PingReply) {
         let _ = ping;
-        reply.failed(
-            "these rounds are carried out in no session".to_string(),
-            Spent::default(),
-        );
+        reply.failed("these rounds are carried out in no session".to_string(), Spent::NOTHING);
     }
 
     /// Lets go of what the rounds of this kind made for the work outside the engine, the work having ended and nothing
@@ -971,6 +968,7 @@ impl RoundReply {
             by: Pauser::Engine,
             why: Some(why),
             waits_for: Vec::new(),
+            batch: None,
         };
         // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
         let _ = self.to.send(Message::Happened {
@@ -994,6 +992,7 @@ impl RoundReply {
             by: Pauser::Engine,
             why: Some(pause),
             waits_for: Vec::new(),
+            batch: None,
         };
         // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
         let _ = self.to.send(Message::Happened {

@@ -61,7 +61,17 @@ fn asking() -> Compiled {
         format!(
             "[blocks.{cell}_questions]\noutside = \"answer\"\n[blocks.{cell}_questions.writes]\n\
              text = \"The owner answered {{question}}, version {{version}}, with option {{option}}.\"\n\
-             [blocks.{cell}_words]\noutside = \"words\"\n"
+             asked = \"{{question}}, {{version}}: {{ask}}{{options}}{{recommends}}{{waits}}\"\n\
+             asked_anew = \"{{question}}, {{version}} for {{was}}: {{ask}}{{options}}{{recommends}}{{waits}}\"\n\
+             option = \" [{{option}}. {{does}}]\"\n\
+             recommends = \" Recommends {{option}}.\"\n\
+             waits = \" Waits.\"\n\
+             goes_on = \" Goes on.\"\n\
+             tree = \" Goes into the design tree.\"\n\
+             withdrawn = \"{{question}}, {{version}}: {{was}} withdrawn.{{reason}}\"\n\
+             why = \" Why: {{why}}\"\n\
+             [blocks.{cell}_words]\noutside = \"words\"\n\
+             [blocks.{cell}_words.writes]\nowner = \"The owner: {{words}}\"\nreply = \"{{reply}}\"\n"
         )
     };
     let flow = format!(
@@ -131,6 +141,20 @@ fn asking() -> Compiled {
     let has = Has {
         sources: ["answer", "asked", "words"].map(str::to_string).into(),
         acts: ["merge".to_string()].into(),
+        cell_texts: std::collections::BTreeMap::from([
+            (
+                flow::WORDS.to_string(),
+                [engine::spoken::OWNER, engine::spoken::REPLY]
+                    .map(str::to_string)
+                    .into(),
+            ),
+            (
+                flow::ANSWER.to_string(),
+                (engine::asked::Entry::ALL.iter())
+                    .map(|entry| entry.key().to_string())
+                    .collect(),
+            ),
+        ]),
         ..Default::default()
     };
     compile(&source, &has)
@@ -297,6 +321,7 @@ impl Part for Asking {
                 by: decide::Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             },
             75 => Event::Cancelled { why: None },
             _ => Event::Look,

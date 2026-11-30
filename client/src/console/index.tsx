@@ -34,6 +34,7 @@ import { replaceHash } from '../route';
 import { WIDTH_KEYS } from '../sizes';
 import type { Items, WorkPage } from '../works-api';
 import { useItemsOf } from '../works/source';
+import { projectsUnread } from '../works/words';
 import { fakeShown } from './fake';
 import { Find } from './find';
 import { ConsoleHelp } from './help';
@@ -209,6 +210,9 @@ export function ConsolePage({
   const orderNow = useRef(order);
   // The projects the installation names, read once: a project with no item yet has a tree in the list too.
   const [installed, setInstalled] = useState<string[]>([]);
+  // Why the installation's projects could not be read, where they could not: the list then has only the projects of the
+  // items, and says so.
+  const [projectsFailed, setProjectsFailed] = useState<string | null>(null);
   const installedNow = useRef(installed);
   useEffect(() => {
     let alive = true;
@@ -217,9 +221,11 @@ export function ConsolePage({
         if (!alive) return;
         installedNow.current = names;
         setInstalled(names);
+        setProjectsFailed(null);
       },
-      // Where they cannot be read, the list has the projects of the items.
-      () => undefined,
+      (e: unknown) => {
+        if (alive) setProjectsFailed(e instanceof Error ? e.message : String(e));
+      },
     );
     return () => {
       alive = false;
@@ -988,6 +994,9 @@ export function ConsolePage({
             </div>
             {empty !== null && <p className="console-empty">{emptyWords(empty)}</p>}
             {failed !== null && <p className="console-message">The page could not read the items: {failed}</p>}
+            {projectsFailed !== null && (
+              <p className="console-message">{projectsUnread(projectsFailed)}</p>
+            )}
             {undrawn !== null && <p className="console-message">The browser could not draw the tree: {undrawn}</p>}
           </div>
         </div>

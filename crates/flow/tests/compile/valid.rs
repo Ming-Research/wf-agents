@@ -217,7 +217,16 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         ("design", block(None, &["design"], none, &["check"], &[])),
         ("comments", block(None, &[], people, &["answer"], &[])),
         ("reply", reply),
-        ("main", block(None, &[], (false, Some("main")), &["check"], &[])),
+        (
+            "main",
+            Block {
+                writes: Texts(vec![(
+                    "text".to_string(),
+                    "The main branch {main} is at {head}.".to_string(),
+                )]),
+                ..block(None, &[], (false, Some("main")), &["check"], &[])
+            },
+        ),
         (
             "ci",
             tested(

@@ -119,6 +119,18 @@ fn a_first_round_is_sent_its_heading_each_datum_written_whole_what_it_returns_it
     assert_eq!(sim.enter(&round, true), entered);
 }
 
+// A version the work keeps no content of is not told to the agent as an empty text: the round is not entered, and the
+// refusal names the version the work lacks. Fails where the missing content reads as the empty text.
+#[test]
+#[should_panic(expected = "the work keeps no content of request")]
+fn a_version_the_work_keeps_no_content_of_is_not_told_as_an_empty_text() {
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    let round = sim.round().expect("the plan is entered");
+    sim.work.contents.clear();
+    sim.enter(&round, false);
+}
+
 // What an agent wrote is set apart from the message's own words in a fence longer than any run of backquotes in it, so
 // that a heading in it is no heading of the message (principle agent-writing-is-data): the message's own headings are
 // the same whatever the datum's content holds.
@@ -1481,6 +1493,7 @@ fn a_judge_s_point_the_owner_ruled_on_is_held_as_no_change_to_its_maker() {
         by: decide::Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     sim.hands_in(&round, &[("ok", "", Some("no")), ("talk", "Greet warmly.", None)]);
     sim.wrote("ok", "", Some("yes"), Outsider::Person);

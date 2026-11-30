@@ -53,8 +53,10 @@ pub enum Asked {
         round: Option<usize>,
         question: String,
     },
-    /// The owner's pause of everything set, or lifted.
-    Everything(EngineAct),
+    /// Pause all: each work going on is paused, together, in one batch.
+    PauseAll,
+    /// Start all: each work that stands paused in a batch is let on.
+    StartAll,
     /// The engine stopped: once what is under way has ended, or, where `now`, at once, which cuts that off and is done
     /// only where `yes` confirms it, having said without it what it would cut off.
     Stop {
@@ -189,8 +191,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let done: ItemsChanged = send(address, Method::POST, "/api/v1/items/changes", Some(&asked)).await?;
                 // A reopen says how to let the work on, and a dependency whether the item depended on is cancelled:
                 // each needs the items as they now are.
-                let looked = (changes.iter())
-                    .any(|c| matches!(c, ChangeAsked::Reopen { .. } | ChangeAsked::DependsOn { .. }));
+                let looked =
+                    (changes.iter()).any(|c| matches!(c, ChangeAsked::Reopen { .. } | ChangeAsked::DependsOn { .. }));
                 let works = match looked {
                     true => Some(send::<Items, ()>(address, Method::GET, "/api/v1/items", None).await?),
                     false => None,
@@ -272,8 +274,13 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     after,
                     text,
                 };
-                let added: TalkAdded =
-                    send(address, Method::POST, &format!("/api/v1/items/{item}/talk"), Some(&asked)).await?;
+                let added: TalkAdded = send(
+                    address,
+                    Method::POST,
+                    &format!("/api/v1/items/{item}/talk"),
+                    Some(&asked),
+                )
+                .await?;
                 Ok(format!(
                     "Said as message {} in the talk of item {item}.",
                     added.n,
@@ -294,11 +301,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     send(address, Method::POST, "/api/v1/observations/changes", Some(&asked)).await?;
                 Ok(observations_changed(&changes, &done.changed))
             }
-            Asked::Everything(act) => {
-                send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
-                let engine: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
-                Ok(standing(&engine))
-            }
+            Asked::PauseAll => together(address, true).await,
+            Asked::StartAll => together(address, false).await,
             Asked::Stop { now, yes } => {
                 // What is under way is read first: what a stop at once would cut off, and what one waits for.
                 let path = format!("/api/v1/system?weeks={}", clock());
@@ -310,7 +314,10 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 if let Err(why) = send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await {
                     // An engine that ends on the stop may end before its answer is sent: one that no longer answers
                     // has stopped.
-                    if send::<Engine, ()>(address, Method::GET, "/api/v1/engine", None).await.is_ok() {
+                    if send::<Engine, ()>(address, Method::GET, "/api/v1/engine", None)
+                        .await
+                        .is_ok()
+                    {
                         return Err(why);
                     }
                 }
@@ -342,23 +349,10 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 Ok(forked_said(&page))
             }
             Asked::Act(work, act) => {
-                let resumed = act == Act::Resume {};
                 let path = format!("/api/v1/works/{work}/acts");
                 // Words said answer with the cell the engine gave them to; every other act with nothing.
                 let said: Option<Said> = send(address, Method::POST, &path, Some(&act)).await?;
-                let done = done(work, &act, said.as_ref());
-                if !resumed {
-                    return Ok(done);
-                }
-                // A work let on that the pause of everything holds back is said to be held, not to go on.
-                let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
-                Ok(match page.summary.now {
-                    Now::Everything { .. } => {
-                        let work = work_number(work);
-                        format!("Work {work} is let on, and held back by the pause of everything until `wf-agents resume --all`.")
-                    }
-                    _ => done,
-                })
+                Ok(done(work, &act, said.as_ref()))
             }
             Asked::Clear { work, upto } => {
                 let page = format!("/api/v1/works/{work}");
@@ -368,7 +362,9 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 send::<(), _>(address, Method::POST, &path, Some(&Act::Clear { upto })).await?;
                 let (areas, work) = (before.summary.news.len(), work_number(work));
                 let (word, verb) = if areas == 1 { ("area", "was") } else { ("areas", "were") };
-                Ok(format!("Cleared what was new in work {work} up to place {upto}: {areas} {word} {verb} new."))
+                Ok(format!(
+                    "Cleared what was new in work {work} up to place {upto}: {areas} {word} {verb} new."
+                ))
             }
             Asked::Cancel(work, why) => {
                 let page = format!("/api/v1/works/{work}");
@@ -849,7 +845,46 @@ fn stop_said(system: &System, stopped: Stopped) -> String {
     std::iter::once(head).chain(listed).collect::<Vec<_>>().join("\n")
 }
 
-/// The engine as a whole, in a line: whether it is stopping, whether everything is paused and by whom, and its slots.
+/// Presses Pause all, or Start all, and says what it did.
+async fn together(address: SocketAddr, pausing: bool) -> Result<String, String> {
+    let before: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
+    let act = if pausing {
+        EngineAct::Pause {}
+    } else {
+        EngineAct::Resume {}
+    };
+    send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
+    let after: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
+    Ok(pressed(pausing, &before, &after))
+}
+
+/// What Pause all or Start all did, from the engine before and after it: how many works it paused or let on, and where it
+/// moved none, that none was going on or none stood paused together, said alone; else the engine as it stands.
+fn pressed(pausing: bool, before: &Engine, after: &Engine) -> String {
+    let together = |engine: &Engine| engine.paused_together.by_owner + engine.paused_together.by_engine;
+    let (moved, none) = match pausing {
+        true => (
+            together(after).saturating_sub(together(before)),
+            "No work was going on, so none was paused.",
+        ),
+        false => (
+            together(before).saturating_sub(together(after)),
+            "No work stood paused together, so none was started.",
+        ),
+    };
+    if moved == 0 {
+        return none.to_string();
+    }
+    let works = if moved == 1 { "work" } else { "works" };
+    let said = match pausing {
+        true => format!("Paused {moved} {works} together."),
+        false => format!("Started {moved} {works}."),
+    };
+    format!("{said}\n{}", standing(after))
+}
+
+/// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and its
+/// slots.
 fn standing(engine: &Engine) -> String {
     if let Some(stop) = engine.stopping {
         let how = if stop.at_once {
@@ -862,19 +897,32 @@ fn standing(engine: &Engine) -> String {
             engine.taken, engine.slots
         );
     }
-    let paused = match engine.paused.map(|paused| paused.by) {
-        Some(Pauser::Owner) => {
-            "Every work is paused: none begins a round but to answer a note, until `wf-agents resume --all`"
+    let held = &engine.paused_together;
+    let paused = match (held.by_owner, held.by_engine) {
+        (0, 0) => "Works go on".to_string(),
+        (owner, 0) => {
+            format!("{owner} paused together by you; each is let on by `wf-agents resume --all` or by itself")
         }
-        Some(Pauser::Engine) => STARTED_HELD,
-        None => "Works go on",
+        (owner, engine) => format!(
+            "{engine} paused together by the engine as it started with works going on{}; none begins a round but to \
+             answer a note, until `wf-agents resume --all` or each is let on",
+            if owner > 0 {
+                format!(", and {owner} by you")
+            } else {
+                String::new()
+            }
+        ),
     };
     format!("{paused}; {} of {} slots taken.", engine.taken, engine.slots)
 }
 
-/// What the engine's own pause of everything, as it started with works going on, is, in words.
-const STARTED_HELD: &str = "The engine started with works going on and holds every work until the owner has looked: \
-                            none begins a round but to answer a note, until `wf-agents resume --all`";
+/// What the engine's own pause of the works going on, as it started, is, in words, with how many it still holds.
+fn started_held(works: u64) -> String {
+    format!(
+        "The engine started with works going on and paused them together until the owner has looked: {works} still wait, \
+         and none begins a round but to answer a note, until `wf-agents resume --all` or each is let on"
+    )
+}
 
 /// The most items `list` gives in one answer, the most pull requests `pulls` gives in one, and the most entries of a part
 /// of a work `show` gives alone.
@@ -2342,20 +2390,21 @@ fn attention(answer: &Attention, now: u64) -> String {
 /// One thing for the planner: the item and its work, what it does, and since when.
 fn heed(line: &Line, now: u64) -> String {
     let (of, said) = match line {
-        Line::Everything {
+        Line::Together {
             since,
-            by: Pauser::Owner,
+            by_owner,
+            by_engine,
         } => {
-            return format!(
-                "The owner paused everything: no work begins a round but to answer a person's words to its cell, for {}.",
-                duration(now.saturating_sub(*since))
-            );
-        }
-        Line::Everything {
-            since,
-            by: Pauser::Engine,
-        } => {
-            return format!("{STARTED_HELD}, for {}.", duration(now.saturating_sub(*since)));
+            let mut said = Vec::new();
+            if *by_engine > 0 {
+                said.push(format!("{}.", started_held(*by_engine)));
+            }
+            if *by_owner > 0 {
+                said.push(format!(
+                    "The owner paused {by_owner} works together: none begins a round but to answer a person's words to its cell."
+                ));
+            }
+            return format!("{} For {}.", said.join(" "), duration(now.saturating_sub(*since)));
         }
         Line::MainRed {
             since,
@@ -2496,10 +2545,7 @@ fn heed(line: &Line, now: u64) -> String {
             now: is,
         } => {
             let at = match is {
-                Now::Waits { at, .. }
-                | Now::Stalled { at, .. }
-                | Now::Paused { at, .. }
-                | Now::Everything { at, .. } => format!(" at {at}"),
+                Now::Waits { at, .. } | Now::Stalled { at, .. } | Now::Paused { at, .. } => format!(" at {at}"),
                 Now::Round { cell, .. } | Now::Next { cell } => format!(" at {cell}"),
                 _ => String::new(),
             };
@@ -2741,10 +2787,18 @@ fn duration(ms: u64) -> String {
     }
 }
 
-/// The time now, in milliseconds since the start of 1970, to say how long ago what is given happened.
+/// The time now, in milliseconds since the start of 1970, to say how long ago what is given happened. A clock set before
+/// 1970, or past what a count of milliseconds holds, stops the command saying so: every "ago" of a report is worked out
+/// from it, and one worked out from time 0 would be wrong without a word.
 fn clock() -> u64 {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+    millis(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+}
+
+/// The milliseconds of a time since the start of 1970, as [`clock`] reads them; the command stops where there is no such
+/// time.
+fn millis(since: Result<std::time::Duration, std::time::SystemTimeError>) -> u64 {
+    let since = since.expect("the system clock is set before 1970, so no report of how long ago is made");
+    u64::try_from(since.as_millis()).expect("the system clock is past what a count of milliseconds holds")
 }
 
 /// Why the run's last round failed, where it did: nothing came back of it.
@@ -2794,7 +2848,6 @@ fn now(now: &Now, work: u64) -> String {
             why: None,
             ..
         } => format!("paused at {at} by the engine, which gave no reason"),
-        Now::Everything { at, .. } => format!("held back at {at} by the pause of everything"),
         Now::Waits { at, on } => {
             let on: Vec<String> = on.iter().map(waited).collect();
             format!("waits at {at} for {}", on.join("; and for "))
@@ -3456,6 +3509,15 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
             utc(stop.since)
         ));
     }
+    // A head of main the engine could not read is not a main it found well: it is said, as the page says it.
+    for unread in &system.unread_main {
+        lines.push(format!(
+            "The head of the main branch of {} could not be read since {}: {}",
+            unread.project,
+            utc(unread.since),
+            unread.why
+        ));
+    }
     if system.under_way.is_empty() {
         lines.push("Nothing is under way.".to_string());
     } else {
@@ -3704,6 +3766,20 @@ mod tests {
 
     use super::*;
 
+    // The clock is read as the milliseconds since 1970, and a clock set before 1970 stops the command saying so, where it
+    // was read as time 0. Fails where the failed reading is taken as 0.
+    #[test]
+    fn the_clock_is_read_as_milliseconds_since_1970_and_one_set_before_it_stops_the_command() {
+        assert_eq!(millis(Ok(std::time::Duration::from_millis(1_234))), 1_234);
+        let before = std::time::UNIX_EPOCH
+            .duration_since(std::time::UNIX_EPOCH + std::time::Duration::from_secs(5))
+            .expect_err("a time before 1970");
+        let stopped = std::panic::catch_unwind(|| millis(Err(before)));
+        let said = stopped.expect_err("the command stops");
+        let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(said.contains("set before 1970"), "{said}");
+    }
+
     // What rounds took is said with the part of it that is not known, never as if what is known were all of it.
     #[test]
     fn a_spend_some_of_whose_cost_is_not_known_says_so() {
@@ -3751,6 +3827,7 @@ mod tests {
                 delivers: false,
                 added: 0,
                 paused: None,
+                batch: None,
                 now: if merged {
                     Now::Merged { time: None }
                 } else {
@@ -3777,6 +3854,7 @@ mod tests {
                 held: None,
                 pull: None,
                 changed: None,
+                look_failed: None,
                 unread: false,
                 followed: false,
                 news: Vec::new(),
@@ -4377,6 +4455,7 @@ mod tests {
             short_of_time: vec![day(2 * 86_400_000, 1), day(86_400_000, 4), day(0, 2)],
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 2);
@@ -4425,6 +4504,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor {
                 by: vec![
                     by(
@@ -4563,6 +4643,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -5833,6 +5914,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -5846,6 +5928,51 @@ mod tests {
         );
         assert_eq!(lines[12], "  And 2 more: wf-agents system --days 7 --limit 12");
         assert_eq!(lines[13], "Nothing is under way.");
+    }
+
+    // A project whose main's head the engine could not read is said with since when and why, in the report as on the
+    // page; one whose head is read is said nothing of.
+    #[test]
+    fn a_head_of_main_the_engine_could_not_read_is_said_with_since_when_and_why() {
+        let system = |unread_main: Vec<web::system::UnreadMain>| System {
+            now: 0,
+            from: Some(0),
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            weeks: Vec::new(),
+            by_project: Vec::new(),
+            by_cell: Vec::new(),
+            by_model: Vec::new(),
+            by_work: Vec::new(),
+            merged: Vec::new(),
+            cancelled: Vec::new(),
+            added: Vec::new(),
+            sent_back: Vec::new(),
+            failed: Vec::new(),
+            past: Vec::new(),
+            under_way: Vec::new(),
+            tests: Vec::new(),
+            left_behind: Vec::new(),
+            short_of_time: Vec::new(),
+            stopping: None,
+            red_main: Vec::new(),
+            unread_main,
+            waited: WaitedFor::default(),
+        };
+        let unread = web::system::UnreadMain {
+            project: "Firn-wf".to_string(),
+            since: 3_600_000,
+            why: "GitHub answered 502".to_string(),
+        };
+        let said = system_said(&system(vec![unread]), &[], 7, 10);
+        assert!(
+            said.contains(
+                "The head of the main branch of Firn-wf could not be read since 1970-01-01 01:00 UTC: GitHub answered 502\n"
+            ),
+            "{said}"
+        );
+        let said = system_said(&system(Vec::new()), &[], 7, 10);
+        assert!(!said.contains("could not be read"), "{said}");
     }
 
     // What a project's merged checks say of time is bounded as every list of the report is: the slowed tests and the
@@ -5973,6 +6100,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let going = [Going {
@@ -6044,6 +6172,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let listed =
@@ -6147,6 +6276,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);

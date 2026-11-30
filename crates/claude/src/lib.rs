@@ -122,7 +122,7 @@ impl program::Program for Claude {
         Box::new(read::Read::default())
     }
 
-    fn last_message(&self, stream: &[u8]) -> Option<String> {
+    fn last_message(&self, stream: &[u8]) -> Result<Option<String>, String> {
         read::last_message(stream)
     }
 
