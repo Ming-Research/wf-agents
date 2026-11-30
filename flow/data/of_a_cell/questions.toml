@@ -41,9 +41,8 @@ additionalProperties = false
 # question asked: `{question}` its name, `{version}` its version, `{ask}` what it asks, `{options}` each option as
 # `option` says it, with `{option}` its number, `{recommends}` the option it recommends as `recommends` says it, where
 # it recommends one, and `{waits}` whether its cell waits for the answer, as `waits` or `goes_on` says it; asked anew,
-# `{was}` the version it replaces. A
-# question withdrawn: `{version}` the version that withdraws it, `{was}` the version withdrawn, `{reason}` why, as `why`
-# says it.
+# `{was}` the version it replaces. A question withdrawn: `{version}` the version that withdraws it, `{was}` the version
+# withdrawn, `{reason}` why, as `why` says it.
 [writes]
 text = "`{question}`, version {version}, answered:\n- option {option}, {does}: {follows}"
 why = "\nWhy: {why}"
