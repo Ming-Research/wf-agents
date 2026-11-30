@@ -37,7 +37,7 @@ A question is an entry in its cell's questions, not in a text: a text the cell w
 - rejected: an agent proposed that a question name the block and the section it belongs to; the owner rejected it, because only a text embeds a question, and the text refers to the question anyway, so no reference both ways is needed.
 
 ### decision the-check-holds-a-protected-change-until-the-owner-lets-it-merge
-The engine asks the owner whether a work's change to protected paths may merge, recommending that it may: asked as a round ends it holds nothing, and the check before the merge passes only on his yes.
+The engine asks the owner to let each file a work changes under protected paths merge, recommending it: asked as a round ends it holds nothing; the check before the merge needs his yes to each.
 - replaced: Nothing stopping a change to the protected paths was on main; the owner changed it, because such a change should wait for his yes before the merge, as one more question waited for like the others.
 - rejected: the owner proposed a cell of its own that checks a change to the protected paths; the owner rejected it, because the engine asking a question about it needs no cell of its own.
 - replaced: The question asked when a round changed protected files, holding the work until the owner answered, was on main; the owner changed it, because the check holds to the change he let merge and a later change is asked about again, so a stop midway only made the work wait.
