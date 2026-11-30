@@ -94,7 +94,7 @@ impl W {
         self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     }
 

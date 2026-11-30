@@ -69,7 +69,7 @@ fn hands_in_what_it_has(w: &mut W, run: RunId, effects: &[Effect]) {
     w.on(Event::Returned {
         run,
         came: Came::works(Vec::new(), Vec::new()),
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
 }
 
