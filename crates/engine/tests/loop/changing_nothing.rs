@@ -3,8 +3,7 @@
 //! a person's block written to a work that merged. What changes something stays taken: the letting on that tries again
 //! to let go of what an ended work holds, and a block written to a cancelled work, which is read once it is reopened.
 
-use decide::{End, Pause, Room};
-use engine::handle_in;
+use decide::{End, Pause};
 
 use super::*;
 
