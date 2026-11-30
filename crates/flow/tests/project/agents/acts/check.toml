@@ -45,8 +45,8 @@ passed = "yes"
 failed = "no"
 
 # What was found before the host was asked. Filled in a run: `{files}` the files in conflict, `{kinds}` the kinds of their conflicts; in `protected`, the files the work's own
-# change touches under the paths the project protects, one to a line, and `{question}` the name of the question the
-# engine asks the owner of them; `{why}` why that change could not be looked at.
+# change touches under the paths the project protects and the owner has not let merge, one to a line, and `{question}`
+# the name of the question the engine asks the owner of them; `{why}` why that change could not be looked at.
 [found]
 conflict = "The branch does not merge into {main} at {head} without a conflict:\n{files}\n{kinds}"
 tree_form = "Not in form with {main} taken in:\n{faults}"
