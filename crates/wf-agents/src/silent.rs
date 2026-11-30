@@ -4,18 +4,21 @@
 //! It reads each Rust source the project tracks that its declaration does not name as tests and is not a
 //! `#[cfg(test)]` module, with a Rust parser, and finds:
 //! - the calls `unwrap_or`, `unwrap_or_default`, `map_or`, `map_or_else`, any `ok()`, and `unwrap_or_else` unless its
-//!   closure refuses;
-//! - `let _ =`;
+//!   closure refuses, also written as a path to the method of `Option` or `Result` (`Option::unwrap_or(o, 0)`,
+//!   `Result::ok`), called or handed on as a function;
+//! - `let _ =` and `_ =`;
 //! - the side of an error that carries on: an arm `Err(_)`, `Err(..)` or `Err(_name)`, the `_` arm of a `match` that has
 //!   an `Ok(..)` arm, the body of `if let Err(_)`, the `else` of `if let Ok(..)` (none is one that carries on),
-//!   `while let Ok(..)`, and the `else` of `let Ok(..) = .. else`, unless it refuses.
+//!   `while let Ok(..)`, and the `else` of `let Ok(..) = .. else`, unless it refuses; an `Ok(..)` inside a tuple, a
+//!   `Some(..)` or another pattern is the `Ok` case as one alone is.
 //!
 //! To refuse is to end in `panic!`, `unreachable!`, `todo!`, `unimplemented!`, `std::process::exit` or a new
 //! `Err(..)`, including `return Err(..)`: any other `return`, and `continue` and `break`, give a value or go on, and
 //! need the reason. The reason is a comment `// default: <why this value is right>` on the same line or in the
-//! unbroken run of `//` comment lines directly above it; a doc comment, an empty reason and a blank line between do
-//! not count. Arguments of a macro are not parsed by the parser, so their tokens are searched for the calls and
-//! `let _ =`.
+//! unbroken run of `//` comment lines directly above it; a doc comment, an empty reason, a blank line between and the
+//! text of a literal or of a block comment that looks like one do not count (`comment_lines` blanks them before the
+//! reason is looked for). The arguments of a macro are read as a list of expressions where they are one, and so are
+//! found as any code is; the tokens of any other macro are searched for the calls, `let _ =` and `_ =`.
 //!
 //! Which sources are tests is the project's declaration (`[tests].paths` of `wf-agents.toml`, as the engine reads
 //! it), never a list here: the files `git ls-files` gives under `crates/` less those paths, less each file a
