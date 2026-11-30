@@ -352,14 +352,25 @@ CREATE TABLE clears (
     PRIMARY KEY (work, at)
 );
 
+-- A press of Pause all, or the engine's pause of the works going on as it started, at `time`, `n` counting from one.
+-- The pauses it wrote are the rows of `pauses` that name it in `batch`, one for each work it paused, by the pauser
+-- each row says; a batch has no pauser of its own. Start all lets on the works whose latest pause is one of a batch.
+CREATE TABLE pause_batches (
+    n INTEGER PRIMARY KEY,
+    time INTEGER NOT NULL
+);
+
 -- The work was paused (1) or let on again (0), by `pauser` (`Owner` or `Engine`), and why where it was paused with a
--- reason: the engine always gives one, the owner where they will.
+-- reason: the engine always gives one, the owner where they will. `batch` is the batch the pause was written in, where
+-- it was one of the pauses of a press of Pause all or of the engine's pause as it started; none for a pause of the work
+-- alone and for a letting on.
 CREATE TABLE pauses (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     paused INTEGER NOT NULL CHECK (paused IN (0, 1)),
     pauser TEXT NOT NULL,
     why TEXT,
+    batch INTEGER REFERENCES pause_batches (n),
     PRIMARY KEY (work, at)
 );
 
@@ -404,10 +415,11 @@ CREATE TABLE merged_outside (
 -- A switch of the installation was turned on (1) or off (0) at `time`, by `by` (`Owner`, or `Engine` as it started with
 -- works going on), `n` counting from one over every switch: the latest row of a switch says how it stands, and none
 -- says its default. `keep_warm`: the sessions of works that wait are kept warm; on by default. `moving_on`: the engine
--- may move to another account at the usage limit of the one in use; off by default. `everything_paused`: every work is
--- paused, and no work begins a round but those of a run that answers a note, as a work's own pause holds them back;
--- off by default. Only the owner turns the first two on or off. The switches are the installation's, not a work's,
--- and the engine's own state and no setting, so that a change takes effect at once.
+-- may move to another account at the usage limit of the one in use; off by default. Only the owner turns them on or
+-- off. `everything_paused` is retired: every work was paused, and no work began a round but those of a run that
+-- answers a note, as a work's own pause holds them back. Its rows are kept as what was, and the one row written now is
+-- an off row, as the engine turns the pause that stood into a batch of pauses of the works. The switches are the
+-- installation's, not a work's, and the engine's own state and no setting, so that a change takes effect at once.
 CREATE TABLE switches (
     n INTEGER PRIMARY KEY,
     switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'everything_paused')),

@@ -253,6 +253,7 @@ impl Part for Deliverable {
                         by: Pauser::Owner,
                         why: None,
                         waits_for: Vec::new(),
+                        batch: None,
                     }
                 }
             }
@@ -343,6 +344,7 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Seen) {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         let value = if merged_at_first {

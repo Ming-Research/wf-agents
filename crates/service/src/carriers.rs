@@ -971,6 +971,7 @@ impl RoundReply {
             by: Pauser::Engine,
             why: Some(why),
             waits_for: Vec::new(),
+            batch: None,
         };
         // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
         let _ = self.to.send(Message::Happened {
@@ -994,6 +995,7 @@ impl RoundReply {
             by: Pauser::Engine,
             why: Some(pause),
             waits_for: Vec::new(),
+            batch: None,
         };
         // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
         let _ = self.to.send(Message::Happened {

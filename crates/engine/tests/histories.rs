@@ -294,6 +294,7 @@ impl Part for Shape {
                         by: Pauser::Owner,
                         why: None,
                         waits_for: Vec::new(),
+                        batch: None,
                     }
                 }
             }

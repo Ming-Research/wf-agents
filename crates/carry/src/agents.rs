@@ -2385,7 +2385,7 @@ fn stretch(work: &Work) -> decide::Seq {
                     .iter()
                     .rev()
                     .find(|q| q.paused)
-                    .is_some_and(|q| q.by == Pauser::Engine)
+                    .is_some_and(|q| q.by == Pauser::Engine && q.batch.is_none())
         })
         .map(|(_, p)| p.at)
         .max()
@@ -2434,7 +2434,7 @@ fn let_run(work: &Work, run: RunId, number: usize, kind: Failure) -> bool {
         return false;
     };
     let ended = (work.records.returned.iter()).filter(|e| e.run == run).nth(k - 1);
-    let let_on = |at: decide::Seq| work.records.pauses.iter().any(|p| !p.paused && p.at > at);
+    let let_on = |at: decide::Seq| decide::lettings_on(&work.records).iter().any(|p| p.at > at);
     *failure == kind && ended.is_some_and(|ended| let_on(ended.at))
 }
 
@@ -2879,6 +2879,15 @@ mod tests {
             by,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
+        }
+    }
+
+    /// A pause or a letting on written in the first batch of pauses of every work going on.
+    fn batched(at: u64, paused: bool, by: Pauser) -> Pause {
+        Pause {
+            batch: Some(1),
+            ..pause(at, paused, by)
         }
     }
 
@@ -2926,6 +2935,38 @@ mod tests {
             .pauses
             .extend([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Owner)]);
         assert_eq!(stretch(&work), Seq(8));
+    }
+
+    // Start all after the engine paused every work as it started is no letting-on after a pause of the engine's for what
+    // the work spent or failed: its history is counted from where it was, as it was before the restart.
+    #[test]
+    fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
+        let mut work = Work::default();
+        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Owner)];
+        assert_eq!(
+            stretch(&work),
+            Seq(0),
+            "a batch of the engine's, let on, starts nothing anew"
+        );
+        // A pause of the engine's for a failure laid over it and let on does.
+        work.records
+            .pauses
+            .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Owner)]);
+        assert_eq!(stretch(&work), Seq(12));
+    }
+
+    // The same for the run the guard stopped: Start all after a batch does not let its next round run past the guard.
+    #[test]
+    fn a_run_the_guard_stopped_is_not_let_past_it_by_a_letting_on_of_a_pause_written_in_a_batch() {
+        let (run, guard) = (RunId(1), Failure::Guarded);
+        let stopped = failed(
+            &[Some(guard), Some(guard)],
+            vec![batched(50, true, Pauser::Engine), pause(60, false, Pauser::Owner)],
+        );
+        assert!(
+            !let_run(&stopped, run, 3, guard),
+            "the guard's stop is not let past by Start all"
+        );
     }
 
     /// A work whose one run's rounds ended so, each a round of its own, the work paused and let on as the pauses say.

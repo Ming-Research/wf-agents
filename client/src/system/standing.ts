@@ -10,8 +10,8 @@ import type { Merged, SentBack } from './api';
 
 /// Where a work stands now, as the owner acts on it, each work in one place: it is halted at a fault, or stalled, no
 /// cell able to move it on; its state cannot be worked out, though the engine goes on with it; it waits for the owner, as the engine's one list of it says; a round of it runs; its next
-/// round is due, as soon as a slot is free or the owner's pause of everything is lifted; it waits for what another
-/// gives; the owner paused it; it is paused and no round of it has begun. What needs the owner comes first.
+/// round is due, as soon as a slot is free or the pause of the work is lifted; it waits for what another
+/// gives; it is paused, by the owner or together with the others, and what waits on the owner is not it; it is paused and no round of it has begun. What needs the owner comes first.
 export const STANDINGS = ['halted', 'broken', 'owner', 'running', 'due', 'others', 'paused', 'notStarted'] as const;
 export type Standing = (typeof STANDINGS)[number];
 
@@ -23,10 +23,10 @@ export const STANDING_WORDS: Record<Standing, { name: string; title: string }> =
   running: { name: STATE.running, title: 'A round of it is under way' },
   due: {
     name: 'Due',
-    title: "Its next round begins once a slot is free, or once your pause of everything is lifted",
+    title: "Its next round begins once a slot is free, or once its pause is lifted",
   },
   others: { name: waitingFor('others'), title: 'Waits for what another gives: a tool, a source outside the work, or the engine' },
-  paused: { name: STATE.paused, title: 'Paused by you: only a note to a cell is answered until it is let on' },
+  paused: { name: STATE.paused, title: 'Paused, by you or together with the others: only a note to a cell is answered until it is let on' },
   notStarted: {
     name: STATE.notStarted,
     title: 'Paused, and no round of it has begun: it begins once you let it on',
@@ -52,7 +52,6 @@ export function standingOf(work: Summary): Standing | null {
       return 'running';
     case 'waits':
       return now.on.every((w) => w.kind === 'slot') ? 'due' : 'others';
-    case 'everything':
     case 'next':
       return 'due';
     case 'stalled':

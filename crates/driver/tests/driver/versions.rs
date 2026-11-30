@@ -338,7 +338,11 @@ fn a_work_that_merged_stays_ended_on_its_version_when_a_cell_follows_its_last_an
     let todos = h.install(vec![followed()]);
     assert!(todos.is_empty(), "{todos:?}");
     assert_eq!(h.decision(work), Decision::Ended(End::Merged));
-    assert!(h.d().everything_paused().is_none(), "no work goes on");
+    assert_eq!(
+        h.d().paused_together(),
+        driver::PausedTogether::default(),
+        "no work goes on"
+    );
     let kept = h.d().work(work).expect("the work is there");
     assert!(!kept.on.installed());
     assert_eq!(version_of(&h, work), version);

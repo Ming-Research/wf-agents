@@ -561,6 +561,11 @@ pub struct Pause {
     /// for a letting on.
     #[serde(default)]
     pub waits_for: Vec<u64>,
+    /// The batch this pause was written in, where it was one of the pauses of a press of Pause all, or of the engine's
+    /// pause of the works going on as it starts: the number of the batch, one for each press. None for a pause of one
+    /// work, and for a letting on.
+    #[serde(default)]
+    pub batch: Option<u64>,
 }
 
 /// Who pauses a work: the owner, or the engine itself, as when a round failed or the work spent more than it may.

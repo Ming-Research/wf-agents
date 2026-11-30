@@ -28,7 +28,8 @@
 //! the driver asks it to ([`Outside`]), and looking at the network to the acts' host ([`Network`]). Neither is held but
 //! as a timer, which is set again from the records when the process starts again.
 //!
-//! The owner's pause of everything comes to the loop as an act of its own, which the driver keeps; so do the accounts
+//! The owner's Pause all and Start all come to the loop as acts of their own, which the driver carries out on each work's
+//! own pause; so do the accounts
 //! the agents' program may run under, added, removed and taken by the owner. An account is added once its token has
 //! been checked by the check of the outside and kept by what keeps the tokens ([`Tokens`]), and its token let go of
 //! once it is removed; a round, a ping and a check of the outside are each given the account in use as they are handed
@@ -130,9 +131,9 @@ pub enum Message {
         act: Act,
         reply: oneshot::Sender<Result<Acted, Refusal>>,
     },
-    /// The owner sets the pause of everything, or lifts it.
-    Everything {
-        paused: bool,
+    /// The owner pauses every work going on in one batch (`pause`), or lets on every work paused in a batch.
+    Together {
+        pause: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
     /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once.
@@ -637,9 +638,14 @@ impl Service {
                     }
                 }
             }
-            Message::Everything { paused, reply } => {
+            Message::Together { pause, reply } => {
                 let now = self.now()?;
-                match self.driver.pause_everything(now, paused) {
+                let done = if pause {
+                    self.driver.pause_all(now)
+                } else {
+                    self.driver.start_all(now)
+                };
+                match done {
                     Ok(todos) => {
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
@@ -933,6 +939,7 @@ impl Service {
                     by: Pauser::Owner,
                     why,
                     waits_for,
+                    batch: None,
                 }
             }
             Act::Resume => Event::Resumed,
@@ -1354,11 +1361,20 @@ impl Handle {
         let _ = self.to.send(message);
     }
 
-    /// Sets the owner's pause of everything, or lifts it.
-    pub async fn pause_everything(&self, paused: bool) -> Result<(), Refusal> {
+    /// Pauses every work going on, each by its own pause, in one batch.
+    pub async fn pause_all(&self) -> Result<(), Refusal> {
+        self.together(true).await
+    }
+
+    /// Lets on every work whose latest pause is one of a batch's.
+    pub async fn start_all(&self) -> Result<(), Refusal> {
+        self.together(false).await
+    }
+
+    async fn together(&self, pause: bool) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
-            .send(Message::Everything { paused, reply })
+            .send(Message::Together { pause, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }

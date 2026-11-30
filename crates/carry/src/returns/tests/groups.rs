@@ -49,6 +49,7 @@ impl W {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         });
         for block in blocks {
             let declared = &self.flow.blocks[&BlockId::from(*block)];

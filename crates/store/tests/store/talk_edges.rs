@@ -261,6 +261,7 @@ fn a_file_of_version_41_or_42_is_migrated_with_each_message_placed_after_its_wor
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         });
         let mut works = vec![&first.work, &second.work];
         // Of version 42, a third's message stands before the merge outside the engine that ended it, so that it is

@@ -37,7 +37,7 @@
 // - `POST /api/v1/works/{work}/acts`: what the owner does to a work (`Act`); answers with no content, words said with
 //   the cell the engine gave them to (`Said`), a cancel that left an item with more open children than the warning
 //   with what it says of each as `warnings`, or with why it was refused (`Refusal`) and a status of 4xx.
-// - `GET  /api/v1/engine`: the engine as a whole, its slots and the pause of everything (`Engine`).
+// - `GET  /api/v1/engine`: the engine as a whole, its slots and the works paused together (`Engine`).
 // - `POST /api/v1/engine/acts`: what the owner does to the engine as a whole (`EngineAct`); answers as an act on a work.
 // - `GET  /api/v1/changes`: a stream of server-sent events, one each time something happened (`Changed`), on which a
 //   page reads again what it shows.
@@ -210,9 +210,6 @@ export type Now =
   /// It is paused, and what it would do next is begin a round: by the owner, who gives no reason, or by the engine
   /// for this one. `ran` is whether a round of it has begun: a work that is paused and has not is not started.
   | { kind: 'paused'; at: string; by: Pauser; ran: boolean; why: string | null }
-  /// The pause of everything holds it back, and what it would do next is begin a round; its own pause does not. `by` is
-  /// who set it: the owner, or the engine as it started again with works going on. `ran` is as it is of a pause.
-  | { kind: 'everything'; at: string; by: Pauser; ran: boolean }
   /// It waits at this cell, for each of these.
   | { kind: 'waits'; at: string; on: Waited[] }
   /// It is about to do something at this cell; a work is never left so between two things that happen to it.
@@ -311,6 +308,10 @@ export interface Summary {
   added: number;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
+  /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's pause
+  /// as it started again with works going on; absent where it was paused by itself. Whoever pressed it, the work is let
+  /// on with its own switch.
+  batch?: number | null;
   now: Now;
   /// The engine could not read the records the rest of this summary is made from: its cells, what it spent, its time
   /// and how many of its questions may be answered ahead are not worked out and hold nothing; what it waits on the
@@ -330,7 +331,7 @@ export interface Summary {
   /// Where its time went, from the owner's first letting it on, or its first round's begin where that was first, to the
   /// end of its last round or tool's call, cut into equal cells, one character each: `m` an agent's rounds, `t` an
   /// engine cell's rounds or the tools' calls; where neither ran, what the work waited for: `o` the owner, as the
-  /// engine's one definition of what waits on the owner says, `p` a pause, its own or the owner's pause of everything,
+  /// engine's one definition of what waits on the owner says, `p` a pause, one by itself or one of a batch,
   /// `w` the items its item depends on, `q` its project's turn to check and merge, `s` a slot, `l` the account's usage
   /// limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit on its requests, `f` a fault of
   /// GitHub's, `r` no machine to run the project's CI, `.` anything else. Empty with no round; absent from an engine
@@ -1135,12 +1136,15 @@ export interface NewItem {
   writes: { block: string; content: string; value: string | null }[];
 }
 
-/// The engine as a whole: its slots, the pause of everything, while it holds, and whether it keeps waiting sessions
-/// warm.
+/// The engine as a whole: its slots, how many works go on, the works that stand paused together, and whether it keeps
+/// waiting sessions warm.
 export interface Engine {
   slots: number;
   taken: number;
-  paused: EverythingPaused | null;
+  /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
+  going: number;
+  /// The works that stand paused in a batch, which Start all lets on.
+  pausedTogether: PausedTogether;
   /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches.
   keepWarm: boolean;
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
@@ -1154,16 +1158,21 @@ export interface Stopping {
   atOnce: boolean;
 }
 
-/// The pause of everything: when it began, and who set it, the owner, or the engine as it started with works going on,
-/// which holds everything until the owner has seen how things stand and lifts it as they lift their own.
-export interface EverythingPaused {
-  since: number;
-  by: Pauser;
+/// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
+/// works going on, which holds those works until the owner has seen how things stand and lets them on, all at once or
+/// one by one. A work paused or let on by hand since is none of them.
+export interface PausedTogether {
+  /// How many works stand paused in a batch the owner pressed.
+  byOwner: number;
+  /// How many works stand paused in a batch the engine pressed.
+  byEngine: number;
+  /// When the earliest batch that still holds a work was pressed; none where none does.
+  since: number | null;
 }
 
-/// What the owner does to the engine as a whole: pauses everything, lifts the pause of everything, theirs or the
-/// engine's, or sets whether waiting sessions are kept warm. The keep-warm act says where the switch now stands, not
-/// which way it was moved.
+/// What the owner does to the engine as a whole: pauses every work that is going on, lets on the works paused together,
+/// or sets whether waiting sessions are kept warm. The keep-warm act says where the switch now stands, not which way it
+/// was moved.
 export type EngineAct = { kind: 'pause' } | { kind: 'resume' } | { kind: 'keepWarm'; on: boolean };
 
 /// The item and the work that were added, and what the add says of each item it left with more open children than the
