@@ -154,10 +154,7 @@ async fn history_of(script: Script, stops: &[usize]) -> (String, usize) {
 #[tokio::test(start_paused = true)]
 async fn a_stop_at_any_step_of_a_work_whose_round_fails_changes_nothing() {
     let (without, steps) = history(&[]).await;
-    assert!(
-        (without.back.values()).any(|b| matches!(b, Back::Failed { .. })),
-        "no round failed"
-    );
+    assert!(without.contains("Failed {"), "no round failed");
     for stop in 0..=steps {
         let (with, _) = history(&[stop]).await;
         assert_eq!(with, without, "stopped after step {stop}");
@@ -238,10 +235,7 @@ async fn the_wait_before_a_failed_round_is_tried_again_ends_with_the_result_the_
 #[tokio::test(start_paused = true)]
 async fn a_stop_at_any_step_of_a_work_whose_round_fails_in_passing_changes_nothing() {
     let (without, steps) = history_of(failing_as("passing", None), &[]).await;
-    assert!(
-        (without.calls.values()).any(|c| matches!(c, Call::Wait { .. })),
-        "no wait was made"
-    );
+    assert!(without.contains("Wait { until: Time(0)"), "no wait was made");
     for stop in 0..=steps {
         let (with, _) = history_of(failing_as("passing", None), &[stop]).await;
         assert_eq!(with, without, "stopped after step {stop}");
