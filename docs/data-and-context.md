@@ -219,7 +219,8 @@ new session lacks it.
 33. Every agent's cell reads every cell's questions, all of them, so that what was asked and how it was answered is
     known to all. Whether a question stands with no answer to it as last asked is worked out by the engine from all of
     them, as `asked`. A cell that is not to run while one stands has that as its precondition, and watches `asked` so
-    that an answer runs it again, as the check before the merge does.
+    that an answer runs it again, as the check before the merge does. The architect's remark on a question is no
+    version of any datum: the owner reads it with the question, and no cell is given it or run by it.
 
 34. A question the engine asks of a work, such as whether a change of a protected file may merge, is asked in the
     questions of the cell the flow names for it, one that can change the work as the answer asks and can be spoken to:

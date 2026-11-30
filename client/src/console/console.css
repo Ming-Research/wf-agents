@@ -584,6 +584,19 @@
   font-size: var(--size-small);
 }
 
+/* The architect's remark on a question, between its options and its buttons: a hairline above it and below it, in the
+   colour of the card's own frame, which the grey one is lost on. */
+.cw-remark {
+  margin: var(--space-12) 0;
+  padding: var(--space-12) 0;
+  border: solid var(--stop-colour);
+  border-width: var(--hairline) 0;
+}
+
+.cw-remark .status-line {
+  margin: 0;
+}
+
 /* The options of a question answered, settled: each in the box it had, edged in grey, with no radio mark and nothing under
    the pointer, since none can be pressed; the one taken filled and edged as the choice taken of a switch (`.switch`),
    marked at its left by a tick, as wide as a radio mark, in the green of what the owner did. */

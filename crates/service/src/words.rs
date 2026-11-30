@@ -6,6 +6,7 @@ use std::fmt;
 use decide::{End, Outsider, RecordFault};
 use driver::{Crowded, Failed, NotMade, Unchangeable};
 use engine::Refused;
+use engine::remark::NoRemark;
 use engine::spoken::NoOne;
 use store::{Continues, ItemNumber};
 
@@ -378,6 +379,7 @@ pub fn refused_words(refused: &Refused) -> String {
             "the work is stopped already, by a cancel or by a merge outside the engine, or has ended".to_string()
         }
         Refused::NoOneSpokenTo(why) => no_one_words(why),
+        Refused::NoRemark(why) => no_remark_words(why),
         Refused::RunLacks { run, what } => {
             format!(
                 "the work's records of run {} lack {what}, so the run cannot be carried on",
@@ -387,6 +389,34 @@ pub fn refused_words(refused: &Refused) -> String {
         Refused::NotInstalled => {
             "the work ended on a version of its flow that is not installed, which decides nothing more of it"
                 .to_string()
+        }
+    }
+}
+
+/// Why the architect's remark on a question is not taken, as a clause.
+fn no_remark_words(why: &NoRemark) -> String {
+    match why {
+        NoRemark::Ended => "the work has ended: no question of it waits for the owner".to_string(),
+        NoRemark::Empty => "a remark says something: give it words".to_string(),
+        NoRemark::NoSuchQuestion(question) => format!("the work has no question {question}"),
+        NoRemark::Withdrawn(question) => format!("the question {question} was withdrawn: it takes no remark"),
+        NoRemark::NotTheLatest {
+            question,
+            version,
+            latest: Some(latest),
+        } => format!(
+            "version {version} of the question {question} is not its latest, which is version {latest}: remark on that"
+        ),
+        NoRemark::NotTheLatest {
+            question,
+            version,
+            latest: None,
+        } => format!(
+            "version {version} of the question {question} is not its latest, which is no version of its cell's \
+             questions and takes no remark"
+        ),
+        NoRemark::Answered { question, option } => {
+            format!("the question {question} is answered already, with option {option}: it takes no remark")
         }
     }
 }
@@ -590,6 +620,51 @@ mod tests {
             all.insert(words);
         }
         assert_eq!(all.len(), 7, "two reasons are said alike: {all:?}");
+    }
+
+    // Each reason a remark is not taken is said with what it is about, the question and the version to remark on among
+    // it, and the loop's refusal says it as its own reason says it. Fails where one is said in other words.
+    #[test]
+    fn each_reason_a_remark_is_not_taken_is_said_with_what_it_is_about() {
+        let question = || "scope".to_string();
+        let not_the_latest = |latest| NoRemark::NotTheLatest {
+            question: question(),
+            version: 2,
+            latest,
+        };
+        let answered = NoRemark::Answered {
+            question: question(),
+            option: 3,
+        };
+        let cases: [(NoRemark, &str); 7] = [
+            (
+                NoRemark::Ended,
+                "the work has ended: no question of it waits for the owner",
+            ),
+            (NoRemark::Empty, "a remark says something: give it words"),
+            (NoRemark::NoSuchQuestion(question()), "the work has no question scope"),
+            (
+                NoRemark::Withdrawn(question()),
+                "the question scope was withdrawn: it takes no remark",
+            ),
+            (
+                not_the_latest(Some(5)),
+                "version 2 of the question scope is not its latest, which is version 5: remark on that",
+            ),
+            (
+                not_the_latest(None),
+                "version 2 of the question scope is not its latest, which is no version of its cell's questions and \
+                 takes no remark",
+            ),
+            (
+                answered,
+                "the question scope is answered already, with option 3: it takes no remark",
+            ),
+        ];
+        for (why, words) in cases {
+            assert_eq!(no_remark_words(&why), words);
+            assert_eq!(refused_words(&Refused::NoRemark(why)), words);
+        }
     }
 
     #[test]
