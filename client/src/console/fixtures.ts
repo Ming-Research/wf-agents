@@ -727,7 +727,7 @@ export function stateItems(start = Date.now()): {
     改了受保护文件等你批准: asking('merge', 'This work changes files the project protects.', {
       name: 'protected_files',
       engine: true,
-      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md`: it gives none.',
+      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md` (+12 −9 words): it gives none.',
       options: [
         ['Let it merge', 'the change merges with the work as it stands.'],
         [

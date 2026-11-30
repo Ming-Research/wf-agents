@@ -204,7 +204,12 @@ impl Work {
 /// The digest of a text that tells it apart from another and keeps nothing of it: its SHA-1, in hexadecimal (principle
 /// `stored-content-is-kept-small`).
 pub fn digest(text: &str) -> String {
-    sha1_smol::Sha1::from(text).digest().to_string()
+    digest_bytes(text.as_bytes())
+}
+
+/// The digest of bytes, as [`digest`] gives a text's.
+pub fn digest_bytes(bytes: &[u8]) -> String {
+    sha1_smol::Sha1::from(bytes).digest().to_string()
 }
 
 /// A pull request the host of the work's repository found the work checked through, opening it where the work had
