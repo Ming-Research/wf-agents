@@ -40,6 +40,9 @@ shown = true
 [blocks.main]
 outside = "main"
 
+[blocks.main.writes]
+text = "The main branch {main} is at {head}."
+
 [blocks.ci]
 values = ["green", "red"]
 

@@ -73,7 +73,11 @@ fn a_cells_own_datum_that_lacks_a_text_the_engine_fills_for_the_cells_that_write
             other => panic!("a fault of another kind: {other:?}"),
         })
         .collect();
-    assert_eq!(blocks, ["d1_words", "i1_words", "r1_words"], "{faults:#?}");
+    assert_eq!(
+        blocks,
+        ["d1_words", "i1_words", "q1_words", "q2_words", "r1_words"],
+        "{faults:#?}"
+    );
 }
 
 // The research and the deep research both make the plan: each watches something else the other writes, and neither

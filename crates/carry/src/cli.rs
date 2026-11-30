@@ -1335,7 +1335,12 @@ mod tests {
         let refused = read(error.as_bytes(), &program()).expect_err("an error is not taken");
         assert!(refused.why.contains("issue with the selected model"), "{}", refused.why);
         let nothing = read(b"Error: something", &program()).expect_err("what is no JSON is not taken");
-        assert_eq!(nothing.spent, None, "what the round took is not known");
+        // A line that is no JSON may hold a call, so what the round took is not known, and is said so, not nothing.
+        assert_eq!(
+            nothing.spent,
+            Some(Spent::not_known()),
+            "what the round took is not known"
+        );
         // Before its first call the round took nothing known; once a call began it took that call's prompt and what it had
         // written, priced (Haiku 5.5: 2 fresh, 27,199 read and 8,950 written for an hour, with 17 tokens out).
         let calls = |lines: usize| STREAM.lines().take(lines).collect::<Vec<_>>().join("\n");
