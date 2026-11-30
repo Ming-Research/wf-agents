@@ -8,8 +8,9 @@ takes_main = true
 task = '''
 Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond
 `tree_entries`, for what the change touches. For each question put to the owner, follow the option the owner took, or
-else the one it recommends. Write each choice asked about in `q1_questions` or `q2_questions` into the design tree, as
-its rules say. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.
+else the one it recommends. Write into the design tree each choice asked about in `q1_questions` or `q2_questions` that
+its rules record. If main's tree has changed since, an entry may follow its wording and place, but not change its
+meaning.
 
 Where a test can show what the change is for, start from one that is red on the code before the change: use the
 research's test where it left one. Run each test you add or extend both on the change and on the code before it. A test
