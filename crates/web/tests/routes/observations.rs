@@ -58,6 +58,7 @@ fn of_the_plan(number: u64, text: &str) -> Value {
             "run": 1,
             "round": 1,
         },
+        "engineWork": null,
         "kept": START + 1200,
         "takenInBy": null,
         "handled": false,
@@ -145,6 +146,7 @@ async fn adding_an_observation_checks_both_projects_and_the_title_length() {
             "project": "trial",
             "reportedBy": "other",
             "round": null,
+            "engineWork": null,
             "kept": START + 3000,
             "takenInBy": null,
             "handled": false,
@@ -477,4 +479,76 @@ async fn the_stream_says_that_the_observations_changed_after_one_is_added_or_cha
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     assert_eq!(told(&mut body).await, OBSERVATIONS_CHANGED);
+}
+
+// An observation the engine added for a work that had ended says which work it was added for, which no other says, and
+// is a line of `wf-agents wait` until an item of the project takes it in. The engine adds it in its own loop; here it is
+// kept in the file the loop reads, as the loop keeps it.
+#[tokio::test(start_paused = true)]
+async fn an_observation_the_engine_added_says_its_work_and_is_a_line_of_wait_until_an_item_takes_it_in() {
+    use store::{NewObservation, ObservationChange, Observations};
+    use work::Time;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let store = Store::open(&path).unwrap();
+    let running = running_scripted(Box::new(store), dir, service::Script::read(SCRIPT).unwrap());
+    let router = &running.router;
+    let item = |title: &str| {
+        json!({
+            "title": title,
+            "dependsOn": [],
+            "project": "trial",
+            "flow": "trial",
+            "writes": [{ "block": "request", "content": "Please.", "value": null }],
+        })
+    };
+    assert_eq!(
+        post(router, "/api/v1/items", &item("Greet the user")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(router, "/api/v1/items", &item("Mend the engine")).await.0,
+        StatusCode::OK
+    );
+    let cancelled = post(router, "/api/v1/works/1/acts", &json!({ "kind": "cancel" })).await;
+    assert_eq!(cancelled.0, StatusCode::NO_CONTENT, "{cancelled:?}");
+    let observations = Observations::open(&path).unwrap();
+    let added = NewObservation {
+        text: "The work W1 had ended, so nothing was paused.".to_string(),
+        title: Some("A refusal for a work that had ended".to_string()),
+        tags: Vec::new(),
+        project: "trial".to_string(),
+        reported_by: "trial".to_string(),
+        engine_work: Some(store::WorkNumber(1)),
+    };
+    assert_eq!(observations.add(&added, Time(START + 3000)).unwrap(), 1);
+    let listed = get_json(router, "/api/v1/observations").await;
+    assert_eq!(listed["observations"][0]["engineWork"], json!(1), "{listed}");
+    assert_eq!(listed["observations"][0]["round"], Value::Null, "{listed}");
+    let line = |answer: &Value| {
+        (answer["lines"].as_array().unwrap().iter())
+            .find(|line| line["kind"] == "observed")
+            .cloned()
+    };
+    let wait = get_json(router, "/api/v1/attention").await;
+    assert_eq!(
+        line(&wait),
+        Some(json!({
+            "kind": "observed",
+            "of": { "work": 1, "item": 1, "title": "Greet the user" },
+            "since": START + 3000,
+            "observation": 1,
+            "title": "A refusal for a work that had ended",
+        })),
+        "{wait}"
+    );
+    // The item that takes it in, whose work is going on, handles it: the line is no more.
+    let change = [(1, ObservationChange::TakenIn(store::ItemNumber(2)))];
+    observations
+        .change("Mended by the item.", &change, Time(START + 4000))
+        .unwrap()
+        .unwrap();
+    let after = get_json(router, "/api/v1/attention").await;
+    assert_eq!(line(&after), None, "{after}");
 }

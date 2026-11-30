@@ -796,15 +796,17 @@ CREATE TABLE moments (
     PRIMARY KEY (work, place)
 );
 
--- An observation: one a run kept as it finished, or one an architect added; numbered by the store as it is kept,
--- counting from one, as the installation's. One a run kept is the `n`th text, counting from one, of the
+-- An observation: one a run kept as it finished, one an architect added, or one the engine added; numbered by the store
+-- as it is kept, counting from one, as the installation's. One a run kept is the `n`th text, counting from one, of the
 -- `observations` of what came back at the end of a round of the run, of the return the run was taken on or of one
 -- sent back that no later return was made in a session holding: its text, its cell and when it was kept are in the
 -- work's records, and are not kept again here, and the project it is of and the one that reported it are its work's
 -- item's. One an architect added has no work, run, round or `n`; it has its `text`, `project` (the project it is of:
 -- whose items may take it in), `reported_by` (the project that reported it), `added_at` and, where it was given one,
--- the `title` it was added with. The tags it was added with are in `observation_tagged`, each change made to it since
--- in `observation_changes`.
+-- the `title` it was added with. One the engine added is shaped as an architect's, and has in `engine_work` the work it
+-- was added for, a work that had ended or whose records the engine could not read as it started, which had no pause to
+-- say what happened to it; it is null for every other. The tags it was added with are in `observation_tagged`, each
+-- change made to it since in `observation_changes`.
 CREATE TABLE observations (
     number INTEGER PRIMARY KEY,
     work INTEGER,
@@ -816,6 +818,7 @@ CREATE TABLE observations (
     reported_by TEXT,
     added_at INTEGER,
     title TEXT,
+    engine_work INTEGER REFERENCES works (number) CHECK (engine_work IS NULL OR work IS NULL),
     UNIQUE (work, run, round, n),
     FOREIGN KEY (work, run, round) REFERENCES back (work, run, round),
     CHECK (
