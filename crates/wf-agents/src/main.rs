@@ -627,6 +627,26 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// Writes the architect's remark on a version of a question of a work, its latest, by its number among the versions
+    /// of its cell's questions: what the architect says of it, such as which option to take and why, which the owner
+    /// reads on the question's card. It answers nothing, runs no cell and is given to no agent. Written again on the
+    /// same version, the later one stands; a question asked anew has none until one is written on its new version, as
+    /// `wf-agents wait` says. A question that is withdrawn or answered, a version that is not the latest, a remark that
+    /// says nothing and a work that has ended are refused. `wf-agents show` of the work says each question's version
+    /// and remark.
+    Remark {
+        work: u64,
+        question: String,
+        version: u64,
+        /// What it says.
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        text: Option<String>,
+        /// A file that holds what it says.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        at: At,
+    },
     /// Waits for what needs whoever plans the work and says it, a line each, with how long each has stood: everything
     /// the owner's page shows as needing someone, counted as the page counts it, each thing a work waits on the owner
     /// for, by why, and each question the owner may answer ahead; a work at fault, stalled, or whose state cannot be
@@ -636,11 +656,12 @@ enum Command {
     /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root and is
     /// no deliverable, a work the owner paused with no reason, and one whose pause waited for items (`wf-agents pause
     /// --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
-    /// the architect has not answered (`wf-agents talks`). A work that ended, and one that came to wait for items
-    /// none of which is going on, are said once, as they come. It answers as soon as something came to stand since the
-    /// mark, and gives everything that stands, whole and most pressing first, at the first call and again each time
-    /// `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is gone; it
-    /// says the mark to give next time, and nothing that happens between two calls is lost.
+    /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
+    /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
+    /// items none of which is going on, are said once, as they come. It answers as soon as something came to stand
+    /// since the mark, and gives everything that stands, whole and most pressing first, at the first call and again
+    /// each time `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is
+    /// gone; it says the mark to give next time, and nothing that happens between two calls is lost.
     Wait {
         /// The mark the last call gave.
         #[arg(long)]
@@ -1056,6 +1077,27 @@ fn main() -> ExitCode {
             };
             talk::ask(at.port, Asked::Act(work, act))
         }
+        Command::Remark {
+            work,
+            question,
+            version,
+            text,
+            file,
+            at,
+        } => match talk::words_of(text, file.as_deref(), "A remark") {
+            Ok(text) => {
+                let act = Act::Remark {
+                    question,
+                    version,
+                    text,
+                };
+                talk::ask(at.port, Asked::Act(work, act))
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Say {
             work,
             words,

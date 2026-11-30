@@ -94,6 +94,7 @@ import {
   FOLD_WORDS,
   MESSAGE_BOX,
   OWN_PAUSE,
+  REMARK_WORDS,
   REPLY_READ,
   SHOW_QUESTION,
   TAKEN,
@@ -201,6 +202,7 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
         confirmed: answered,
         asks: { cell: q.cell, question: q.name, version: q.version },
         ...(q.skipped ? { skipped: q.skipped } : {}),
+        ...(q.remark ? { remark: q.remark } : {}),
         ...held,
       },
     ];
@@ -1638,6 +1640,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
         ) : (
           <Options options={p.options} chosen={p.chosen} recommended={p.recommended} pick={pick} />
         ))}
+      {open && p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
       {foot ? (
         <div className="cw-choice-foot">
           {messages.length > 0 ? (
@@ -1669,6 +1672,22 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
         <FoldLine open says={FOLD_WORDS.fold} onTurn={turn} />
       ) : null}
     </fieldset>
+  );
+}
+
+/// The architect's remark on a question, under its options: the architect's, as a message in the item's talk is, and,
+/// where the question was asked anew since it was written, muted and said to be on what was asked before.
+function Remark({ remark, asks }: { remark: NonNullable<Choice['remark']>; asks: Choice['asks'] }) {
+  const before = asks !== undefined && remark.version !== asks.version;
+  return (
+    <div className={before ? 'cw-remark muted' : 'cw-remark'}>
+      <div className="status-line">
+        <span className="status-word">{WRITER.architect}</span>
+        {before && <span className="muted">{REMARK_WORDS.before}</span>}
+        <span className="mono muted">{ago(remark.at)} ago</span>
+      </div>
+      <Markdown text={remark.text} />
+    </div>
   );
 }
 
