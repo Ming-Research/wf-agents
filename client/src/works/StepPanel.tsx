@@ -98,14 +98,22 @@ function CallLine({ row, reader, abandoned }: { row: CallRow; reader: Reader; ab
         {callState(row, abandoned)}
         {row.chars !== null ? `, ${chars(row.chars)}` : ''}
       </span>
-      {row.done !== null && <Opener label="result" load={async () => (await reader.call(row.call)) ?? ''} />}
+      {row.done !== null && (
+        <Opener
+          label="result"
+          load={async () => {
+            const result = await reader.call(row.call);
+            if (result === null) throw new Error(`The work shows no result of call ${row.call}, which has ended`);
+            return result;
+          }}
+        />
+      )}
     </ListRow>
   );
 }
 
 /// Why a return was sent back, each reason as the key its words have in `[faults]` of `agents/return/sent_back.toml` and
-/// the values recorded of it, each under the name of its field, with no sentence of the page's own (decision
-/// a-sent-back-reason-is-shown-by-its-key).
+/// the values recorded of it, each under the name of its field, with no sentence of the page's own.
 export function Reasons({ unmet }: { unmet: Unmet[] }) {
   return (
     <ul className="reasons">
@@ -210,9 +218,11 @@ function RoundPart({ run, round, calls, first, timed, sentBack, failedBefore, re
                     <HandedRow
                       key={i}
                       handed={h}
-                      load={async () =>
-                        (await reader.round(run.run, round.number, round.ended !== null)).handed[i]?.content ?? ''
-                      }
+                      load={async () => {
+                        const handed = (await reader.round(run.run, round.number, round.ended !== null)).handed[i];
+                        if (handed === undefined) throw new Error(`The work shows no content of what the round handed in`);
+                        return handed.content;
+                      }}
                     />
                   ))}
                 </ul>

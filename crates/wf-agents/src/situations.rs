@@ -53,8 +53,7 @@ pub fn write(asked: &Asked, has: &flow::Has) -> Result<Vec<String>, String> {
     // A cell's directory that holds files already is not written over, which is told before the search, which takes time.
     for cell in &cells {
         let at = asked.out.join(cell.id.as_str());
-        let held = std::fs::read_dir(&at).map(|mut entries| entries.next().is_some());
-        if held.unwrap_or(false) {
+        if holds_files(&at)? {
             return Err(format!("{} holds files already", at.display()));
         }
     }
@@ -122,7 +121,7 @@ fn system(
     project: Option<&Path>,
     named: &flow::system::Settings,
 ) -> Result<String, String> {
-    let read = |path: &str| Ok(project.and_then(|checkout| std::fs::read_to_string(checkout.join(path)).ok()));
+    let read = |path: &str| flow::system::project_file(project, path);
     let parts = flow::system::parts(beside, declaration, flow, cell, read).map_err(|wrong| wrong.join("; "))?;
     let open = |name: &str| Some(format!("{{{name}}}"));
     flow::system::prompt(&parts, named, open).map_err(|wrong| wrong.join("; "))
@@ -155,4 +154,40 @@ fn file(named: &Named, system: &str, message: &str, form: &str) -> String {
         let _ = write!(text, "\n===== {what} =====\n\n{}\n", body.trim_end());
     }
     text
+}
+
+/// Whether the directory holds a file already; no directory there holds none, and one that cannot be read is why.
+fn holds_files(dir: &Path) -> Result<bool, String> {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => Ok(entries.next().is_some()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds_files;
+
+    // A directory that cannot be read is why, and is not one that holds nothing, which would be written over: here a file
+    // stands where it would be. A directory that is not there, and an empty one, hold nothing. Fails where a read that
+    // fails is taken as a directory with no files.
+    #[test]
+    fn a_directory_that_cannot_be_read_is_why_and_not_a_directory_that_holds_nothing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, "not a directory").expect("a file");
+        let why = holds_files(&file).expect_err("a file is no directory to read");
+        assert!(why.starts_with(&file.display().to_string()), "{why}");
+        assert_eq!(
+            holds_files(&dir.path().join("none")),
+            Ok(false),
+            "no directory holds none"
+        );
+        let empty = dir.path().join("empty");
+        std::fs::create_dir(&empty).expect("a directory");
+        assert_eq!(holds_files(&empty), Ok(false), "an empty directory holds none");
+        std::fs::write(empty.join("one"), "x").expect("a file");
+        assert_eq!(holds_files(&empty), Ok(true), "a directory with a file holds one");
+    }
 }

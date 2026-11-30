@@ -77,14 +77,19 @@ def toml_value(value) -> str:
 
 def named(text: str, names: list[str], values: dict) -> str:
     # Each setting the text names between backticks has its value beside its name, as the engine gives it.
-    for name in names:
+    for name in dict.fromkeys(names):
         if name in values:
             text = text.replace(f"`{name}`", f"`{name}` ({values[name]})")
     return text
 
 
+def architects(values: dict) -> list[str]:
+    # The settings an architect works by, by their names.
+    return [name for name in values if any(name.startswith(prefix) for prefix in SETTINGS)]
+
+
 def installation(values: dict, project: str) -> str:
-    keys = [name for name in values if any(name.startswith(prefix) for prefix in SETTINGS)]
+    keys = architects(values)
     keys += [f"projects.{project}.{key}" for key in PROJECT_SETTINGS if f"projects.{project}.{key}" in values]
     lines = [f"{name} = {toml_value(values[name])}" for name in keys]
     return "# The installation's settings\n\n```toml\n" + "\n".join(lines) + "\n```"
@@ -117,8 +122,9 @@ def main() -> None:
     kinds = tomllib.loads(on_main(root, ref, TREE_FORMAT))["format"]["kinds"]
     principles = declaration["tree"] + next(k["dir"] for k in kinds if k["kind"] == "principle")
     listed = run(["git", "-C", str(root), "ls-tree", "-r", "--name-only", ref, principles]).split()
+    own_names = names + architects(values)
     parts = [
-        *(part(str(own.relative_to(root)), named(own.read_text(), names, values)) for own in OWN),
+        *(part(str(own.relative_to(root)), named(own.read_text(), own_names, values)) for own in OWN),
         installation(values, project),
         part(constitution, on_main(root, ref, constitution)),
         *(part(path, on_main(root, ref, path)) for path in sorted(listed) if path.endswith(".md")),

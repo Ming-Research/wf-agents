@@ -1,0 +1,116 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "-s",
+  "read-only",
+  "--skip-git-repo-check",
+  "-C",
+  "<TMP>/run/call0",
+  "Reply with the single word OK."
+ ],
+ "at": "2026-11-29T06:33:45Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22602-5ed0-7cf3-8ac3-2aeded765eeb",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "OK",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 13952,
+    "input_tokens": 16264,
+    "output_tokens": 5,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t0",
+ "label": "call0",
+ "last_message": "OK",
+ "new_rollout_files": 1,
+ "seconds": 5.95,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:33:43.603Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 16264,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16269
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:33:43.603Z",
+  "last_call_at": "2026-11-29T06:33:43.603Z",
+  "model": "gpt-6.2-sol",
+  "primary_used_percent": 1.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 0.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 1,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:33:43.605Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 16264,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16269
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 16264,
+     "output_tokens": 5,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 16269
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 13952,
+   "input_tokens": 16264,
+   "output_tokens": 5,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 16269
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22602-5ed0-7cf3-8ac3-2aeded765eeb",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 13952,
+  "input_tokens": 16264,
+  "output_tokens": 5,
+  "reasoning_output_tokens": 0
+ }
+}

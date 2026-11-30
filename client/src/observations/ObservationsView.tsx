@@ -23,7 +23,7 @@ import { Attr, ProjectGroup, RoundLink } from '../parts';
 import { groupByProject } from '../projects';
 import { WorkLink } from '../system/parts';
 import { useChanges, useProjects, useReading } from '../works/source';
-import { clock, fullTime, itemName } from '../works/words';
+import { clock, fullTime, itemName, projectsUnread } from '../works/words';
 
 /// Where the view reads the observations from.
 export interface ObservationsSource {
@@ -62,7 +62,7 @@ export function ObservationsView({ source: given }: { source?: ObservationsSourc
   const { value: page, failed, read } = useReading(load);
   useChanges(read, read);
   // Where the projects cannot be read, or are not yet, the groups are those of the projects the observations are of.
-  const projects = useProjects();
+  const { names: projects, failed: projectsFailed } = useProjects();
   if (!page) {
     return failed ? (
       <p className="message">The page could not read the observations: {failed}</p>
@@ -70,13 +70,15 @@ export function ObservationsView({ source: given }: { source?: ObservationsSourc
       <p className="message muted">Reading the observations</p>
     );
   }
-  return <ObservationsList page={page} projects={projects} failed={failed} />;
+  return <ObservationsList page={page} projects={projects} projectsFailed={projectsFailed} failed={failed} />;
 }
 
-export function ObservationsList({ page, projects, failed = null }: {
+export function ObservationsList({ page, projects, projectsFailed = null, failed = null }: {
   page: ObservationsPage;
   /// The projects the installation names, in order of their names.
   projects: string[];
+  /// Why the projects could not be read, where they could not: the list then holds only the projects of the observations.
+  projectsFailed?: string | null;
   /// Why the last read of the observations failed, where it did: what is shown is from before.
   failed?: string | null;
 }) {
@@ -93,6 +95,11 @@ export function ObservationsList({ page, projects, failed = null }: {
         <span className="view-name">Observations</span>
         <span className="view-facts">{observations.length} observations</span>
       </div>
+      {projectsFailed !== null && (
+        <p className="read-failed" role="alert">
+          {projectsUnread(projectsFailed)}
+        </p>
+      )}
       {failed !== null && (
         <p className="read-failed" role="alert">
           The observations could not be read again: {failed}. What is shown is from before.

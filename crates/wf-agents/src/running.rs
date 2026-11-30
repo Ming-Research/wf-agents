@@ -185,10 +185,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // What the block of main says as a watch reads its head, in the words its definition gives: the same in every
         // flow, whose engine's data are shared. Filled with the name of the project's main branch, which the settings give.
-        let main_says = (flows.iter().flat_map(|flow| flow.blocks.values()))
+        // The compiler refuses a block of main that gives none; where no flow has a block of main, the head is said as it
+        // is, and no block takes it.
+        let main_says: Option<String> = (flows.iter().flat_map(|flow| flow.blocks.values()))
             .find(|block| block.writers.outside.as_deref() == Some(carry::MAIN))
-            .and_then(|block| block.writes.get("text").map(str::to_string))
-            .unwrap_or_default();
+            .map(|block| block.writes.must(driver::TEXT).to_string());
         // The copies of the database are kept where the real carriers are, as the settings say; a script keeps none.
         let mut copies: Option<Keeping> = None;
         // The settings as the page shows them, beside those the engine runs with; a script has none.
@@ -212,7 +213,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                         return ExitCode::FAILURE;
                     }
                 }
-                match carry::carry(*settings, data, *beside, &flows) {
+                match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
                     Ok((carriers, watches, declarations)) => {
                         // The page shows each project's declaration as the carriers read it, or why it is held.
                         if let Some(install) = install.as_mut() {
@@ -239,12 +240,21 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         // The watch of each project's main writes, through the loop, the block of main of each work of its items: the
-        // check before a merge then runs again when main has moved since it passed.
+        // check before a merge then runs again when main has moved since it passed. A head it cannot read is said to the
+        // loop as well, which keeps it for the owner's page.
         for carry::ProjectWatch { project, main, watch } in watches {
             let (handle, main_says) = (service.handle(), main_says.clone());
-            tokio::spawn(watch.run(move |head| {
-                let says = flow::agents::fill(&main_says, &[("main", &main), ("head", &head)]);
-                handle.outside(&project, carry::MAIN, &says);
+            tokio::spawn(watch.run(move |head| match head {
+                Ok(head) => {
+                    let says = match &main_says {
+                        Some(text) => flow::agents::fill(text, &[("main", &main), ("head", &head)]),
+                        None => head,
+                    };
+                    handle.outside(&project, carry::MAIN, &says);
+                }
+                // The block of main keeps the last head that was read, which holds back no work: what is not read is
+                // kept for the owner's page.
+                Err(why) => handle.main_unread(&project, &why),
             }));
         }
         // The page lays out what an agent is sent as a cell is entered, read from beside each flow, with the project's own
@@ -282,8 +292,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, talks, about);
-        // The observations are read, added to, changed and marked read through connections of their own to the store's
-        // file.
+        // The observations are read, added to and changed through connections of their own to the store's file.
         let router = router.merge(web::observations::router(
             service.handle(),
             data.join(store::FILE),
@@ -296,11 +305,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         println!("The owner's pages are at {}", works_page(address));
         println!("wf-agents {}", crate::VERSION);
-        let held = web::works::Engine::of(service.driver()).paused.map(|paused| paused.by);
-        if held == Some(web::works::Pauser::Engine) {
+        if web::works::Engine::of(service.driver()).paused_together.by_engine > 0 {
             println!(
-                "Works were going on when the engine stopped: every work is held until the owner has looked and lets \
-                 them go on with `wf-agents resume --all`."
+                "Works were going on when the engine stopped: each is paused until the owner has looked and lets them \
+                 go on with `wf-agents resume --all`."
             );
         }
         match loop_and_server(service.run(inbox), web::serve(listener, router)).await {
@@ -353,7 +361,7 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
     Ok(web::settings::Install {
         file,
         read: Box::new(|text| {
-            let settings = carry::Settings::read(text)?;
+            let settings = carry::Settings::read(text, &crate::programs())?;
             settings.levels()?;
             serde_json::to_value(&settings).map_err(|e| e.to_string())
         }),
@@ -596,7 +604,10 @@ fn read(dirs: &[PathBuf], with: &With) -> Option<(Vec<Compiled>, Read)> {
     }
     let read = match with {
         With::Script(script) => read_script(script, &flows, compiled_all, &mut wrong).map(Read::Script),
-        With::Settings(settings) => match (carry::Settings::load(settings), beside(dirs, &flows)) {
+        With::Settings(settings) => match (
+            carry::Settings::load(settings, &crate::programs()),
+            beside(dirs, &flows),
+        ) {
             (Ok(settings), Ok(beside)) => {
                 // What the real acts need of a flow and of their words, checked once the flows compiled; what the
                 // system prompts of its lines are made of, its texts' settings with their values and its places
@@ -636,8 +647,8 @@ struct Start {
 }
 
 /// What keeps the real carriers from carrying out the flows, every fault at once: what the acts need of a flow and of
-/// their words beside the flows; what every agent is refused whatever its project, beside the flows, and the program
-/// the installation names ([`carry::permissions::faults`]), and the variables the installation keeps for the agents
+/// their words beside the flows; what every agent is refused whatever its project, beside the flows, and the command of
+/// each program the installation names ([`carry::permissions::faults`]), and the variables the installation keeps for the agents
 /// where the flows give them ([`carry::cli::kept_faults`]), the same for every project and said once; what the texts
 /// sent to the agents name and hold where it is the flows', the same for every project; and two projects in one
 /// repository, each said with the projects' keys. Of each project, what is wrong with its declaration on its main, with the files it names, its heavy
@@ -649,12 +660,15 @@ fn start(settings: &carry::Settings, beside: &flow::agents::Agents, flows: &[Com
         .collect();
     let words = carry::word_faults(&beside.acts.check).into_iter();
     faults.extend(words.map(|fault| format!("{}/{fault}", beside.root.display())));
-    faults.extend(carry::permissions::faults(beside, &settings.agents.command));
+    let commands: Vec<(String, String)> = (settings.agents.programs.iter())
+        .map(|(name, program)| (name.clone(), program.command.clone()))
+        .collect();
+    faults.extend(carry::permissions::faults(beside, &commands));
     faults.extend(carry::cli::kept_faults(
         &settings.agents.env,
         &beside.refused.environment,
     ));
-    let (declared, wrong) = carry::projects::declared(settings, beside, flows);
+    let (declared, wrong) = carry::projects::declared(settings, &crate::programs(), beside, flows);
     faults.extend(wrong);
     let held = (declared.iter())
         .filter_map(|(name, declared)| {
@@ -838,7 +852,7 @@ mod tests {
     /// The sample's settings, on a repository of their own whose main holds the files its declaration names, and the
     /// declaration at its root.
     fn settings(dir: &Path) -> carry::Settings {
-        let mut settings = carry::Settings::read(SAMPLE).expect("it reads");
+        let mut settings = carry::Settings::read(SAMPLE, &crate::programs()).expect("it reads");
         let repo = dir.join("repo");
         repository(&repo, Some(&declaration()));
         settings.projects.get_mut("example").expect("the sample's project").repo = repo;
@@ -854,7 +868,7 @@ mod tests {
                  repository = \"owner/{name}\"\n\n[github_app]\napp_id = 1\ninstallation_id = 2\n\
                  private_key = \"/the/app.private-key.pem\"\n"
             );
-            carry::Settings::read(&format!("{SAMPLE}{table}"))
+            carry::Settings::read(&format!("{SAMPLE}{table}"), &crate::programs())
                 .expect("it reads")
                 .projects[name]
                 .clone()
@@ -993,7 +1007,7 @@ mod tests {
     #[test]
     fn the_engine_starts_with_its_only_project_held_and_says_why() {
         let dir = tempfile::tempdir().expect("a directory");
-        let mut settings = carry::Settings::read(SAMPLE).expect("it reads");
+        let mut settings = carry::Settings::read(SAMPLE, &crate::programs()).expect("it reads");
         let repo = dir.path().join("repo");
         repository(&repo, None);
         settings.projects.get_mut("example").expect("the sample's project").repo = repo;
@@ -1019,7 +1033,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let mut settings = settings(dir.path());
         let good = declaration();
-        let unprotected = good.replace(", \"wf-agents.toml\"]", "]");
+        let unprotected = good.replace("\"wf-agents.toml\", ", "");
         assert_ne!(unprotected, good, "the declaration lists itself as protected");
         with_project(
             &mut settings,
@@ -1117,11 +1131,11 @@ mod tests {
         // The program the installation names is refused as an entry is, so that one holding a `*` would refuse more than
         // it names: the start is kept from going on, and says the setting.
         let mut starred = settings.clone();
-        starred.agents.command = "co*dex".to_string();
+        (starred.agents.programs.get_mut("claude").expect("the sample's program")).command = "co*dex".to_string();
         let started = start(&starred, &beside, &compiled);
         assert_eq!(started.faults.len(), 1, "{:?}", started.faults);
         assert!(
-            started.faults[0].starts_with("agents.command: "),
+            started.faults[0].starts_with("agents.programs.claude.command: "),
             "{:?}",
             started.faults
         );
@@ -1159,7 +1173,7 @@ mod tests {
     #[test]
     fn the_page_reads_the_settings_as_the_engine_reads_them() {
         let sample = include_str!("../../carry/install.sample.toml");
-        let settings = carry::Settings::read(sample).expect("the sample reads");
+        let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
         let install = installed(PathBuf::from("install.toml"), &settings).expect("it is made");
         assert_eq!((install.read)(sample), Ok(install.running.clone()));
         assert_eq!(install.running["agents"]["slots"], 2);
@@ -1188,7 +1202,7 @@ mod tests {
             sample.contains("\nsubagents = {}"),
             "the sample's table of subagents is written in part"
         );
-        let settings = carry::Settings::read(&sample).expect("it reads");
+        let settings = carry::Settings::read(&sample, &crate::programs()).expect("it reads");
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, &sample).unwrap();

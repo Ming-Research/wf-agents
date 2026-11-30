@@ -145,10 +145,7 @@ pub trait Rounds: Send + Sync {
     /// a ping fails, saying so.
     fn ping(&self, ping: Ping, reply: PingReply) {
         let _ = ping;
-        reply.failed(
-            "these rounds are carried out in no session".to_string(),
-            Spent::default(),
-        );
+        reply.failed("these rounds are carried out in no session".to_string(), Spent::NOTHING);
     }
 
     /// Lets go of what the rounds of this kind made for the work outside the engine, the work having ended and nothing
@@ -754,6 +751,9 @@ pub struct Carriers {
     /// The project the observations the engine adds of its own are of, which the installation names
     /// (decision the-engines-own-project-is-a-required-setting).
     pub engine_project: String,
+    /// How many open children an act may leave an item with, as the installation's settings say
+    /// ([`driver::Driver::hold_children`]); none where no settings say, when no act is held to a number of them.
+    pub children: Option<driver::Children>,
     /// The check of the outside the agents' rounds need, while they wait for it.
     pub outside: Arc<dyn Outside>,
     /// The look at the network to the host the acts reach; none where no network reaches it, as the local repository.
@@ -763,9 +763,10 @@ pub struct Carriers {
     /// The result a call has where the engine ends it itself, in the words beside the flows: the loop gives it to a
     /// run at its limit and to the engine's wait, and the tools give it to a tool's call they stop.
     pub calls: flow::agents::Calls,
-    /// How much of a result of the tool `run_tests` a round is given, in the words beside the flows: the datum of the
-    /// calls of that tool gives a result cut there too. With none, a result is given whole.
-    pub tests_given: Option<flow::agents::ResultGiven>,
+    /// The tool `run_tests` as the words beside the flows say it, which say how a result of it is given a round: what
+    /// each test said cut, and the result cut at its bound. The datum of the calls of that tool gives a result as a
+    /// round is given it too. With none, a result is given whole.
+    pub tests_tool: Option<flow::agents::Tool>,
 }
 
 impl Carriers {
@@ -970,6 +971,7 @@ impl RoundReply {
             by: Pauser::Engine,
             why: Some(why),
             waits_for: Vec::new(),
+            batch: None,
         };
         // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
         let _ = self.to.send(Message::Happened {
@@ -993,6 +995,7 @@ impl RoundReply {
             by: Pauser::Engine,
             why: Some(pause),
             waits_for: Vec::new(),
+            batch: None,
         };
         // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
         let _ = self.to.send(Message::Happened {
@@ -1140,6 +1143,16 @@ impl Teller {
             run: self.run,
             attempt,
             measures,
+        });
+    }
+
+    /// The program of the try of this number of the round said the session it runs in by this id, its own: said before
+    /// the round's end, so that the line's next round goes on in the session under it.
+    pub fn said_session(&self, attempt: usize, id: String) {
+        self.tell(Event::SaidSession {
+            run: self.run,
+            attempt,
+            id,
         });
     }
 
@@ -1314,11 +1327,12 @@ mod tests {
             tools: Arc::new(NoTools),
             slots: 1,
             engine_project: crate::Scripted::ENGINE_PROJECT.to_string(),
+            children: None,
             outside: Arc::new(Well),
             host: None,
             tokens: Arc::new(KeptTokens::new()),
             calls: crate::Scripted::calls(),
-            tests_given: None,
+            tests_tool: None,
         }
     }
 

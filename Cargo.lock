@@ -123,6 +123,7 @@ dependencies = [
  "serde",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "work",
 ]
@@ -150,11 +151,14 @@ name = "carry"
 version = "0.1.0"
 dependencies = [
  "backup",
+ "claude",
  "context",
  "decide",
  "driver",
  "engine",
  "flow",
+ "futures-util",
+ "program",
  "roxmltree",
  "rusqlite",
  "serde",
@@ -162,6 +166,7 @@ dependencies = [
  "service",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "toml",
  "uuid",
@@ -225,6 +230,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "claude"
+version = "0.1.0"
+dependencies = [
+ "decide",
+ "flow",
+ "program",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "test_support",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -238,6 +256,7 @@ dependencies = [
  "engine",
  "flow",
  "serde",
+ "test_support",
  "work",
 ]
 
@@ -256,6 +275,7 @@ version = "0.1.0"
 dependencies = [
  "reading",
  "serde",
+ "test_support",
 ]
 
 [[package]]
@@ -268,6 +288,8 @@ dependencies = [
  "rusqlite",
  "store",
  "tempfile",
+ "test_support",
+ "toml",
  "work",
 ]
 
@@ -277,6 +299,7 @@ version = "0.1.0"
 dependencies = [
  "decide",
  "flow",
+ "test_support",
  "work",
 ]
 
@@ -339,6 +362,7 @@ dependencies = [
  "reading",
  "serde",
  "serde_json",
+ "test_support",
  "toml",
 ]
 
@@ -631,6 +655,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "program"
+version = "0.1.0"
+dependencies = [
+ "decide",
+ "flow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -650,6 +684,7 @@ name = "reading"
 version = "0.1.0"
 dependencies = [
  "decide",
+ "test_support",
 ]
 
 [[package]]
@@ -796,6 +831,7 @@ dependencies = [
  "serde",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "toml",
  "unicode-width",
@@ -873,6 +909,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "test_support",
  "work",
 ]
 
@@ -911,6 +948,10 @@ dependencies = [
  "rustix",
  "windows-sys",
 ]
+
+[[package]]
+name = "test_support"
+version = "0.1.0"
 
 [[package]]
 name = "thiserror"
@@ -1158,6 +1199,7 @@ dependencies = [
  "service",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "toml",
  "toml_edit",
@@ -1172,17 +1214,20 @@ dependencies = [
  "backup",
  "carry",
  "clap",
+ "claude",
  "context",
  "driver",
  "flow",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "program",
  "serde",
  "serde_json",
  "service",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "web",
 ]
@@ -1218,6 +1263,7 @@ dependencies = [
  "decide",
  "serde",
  "sha1_smol",
+ "test_support",
 ]
 
 [[package]]

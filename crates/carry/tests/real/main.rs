@@ -9,6 +9,9 @@
 //!
 //! The tests are kept in modules by subject, so that a new test goes into the module of what it tests.
 
+#[macro_use]
+extern crate test_support;
+
 mod accounts;
 mod budget;
 mod catching_up;
@@ -20,11 +23,13 @@ mod going;
 mod left;
 mod levels;
 mod permissions;
+mod program;
 mod projects;
 mod protected;
 mod pushing;
 mod query;
 mod reading;
+mod results;
 mod sessions;
 mod stopping;
 mod studying;
@@ -143,25 +148,37 @@ pub struct Fake {
     /// Whether the build, as it hands in, deletes the reference of the work's branch after it commits, so that the
     /// branch cannot be read as its round ends.
     pub build_loses_its_branch: bool,
+    /// Whether the build, as it hands in, takes its whole worktree away after it commits, so that no git command can be
+    /// run in the worktree as its round ends.
+    pub build_loses_its_worktree: bool,
     /// Whether every call says, before its result, how much of the account's week is used: [`USED`].
     pub says_usage: bool,
-    /// Whether the build's question, where it asks one (`question_first`), is marked `tree`, the owner's answer going
-    /// into the design tree; and whether a round of the build told that its change holds nothing of that answer in the
-    /// tree commits a file of the tree with its own.
-    pub tree_question: bool,
     /// Whether the plan names entries of the design tree in `entries` ([`On::Entries`]): with them a line that names
     /// none, [`NO_SUCH_ENTRY`], until a round of it is told its return was sent back for that line; and whether the
     /// build rewrites the entry the plan names, [`GREETING_ENTRY`], committing it with its file.
     pub names_entries: bool,
+    /// Whether the plan writes, in `found` ([`On::Entries`]), what the CI found of two tests that failed, one of which
+    /// said a great deal ([`tests_said`]).
+    pub says_tests: bool,
+    /// Whether the plan writes, in `long` ([`On::Entries`]), a version longer than a round is given of one and no
+    /// longer than `query` reads ([`long_said`]).
+    pub says_long: bool,
     /// Whether the build writes a decision of the design tree that is not in the forms of the tree's rules, until a
     /// round of it is told its return was sent back for that, when it writes it as they say.
     pub ill_formed_tree: bool,
     /// Whether the review, which only reads, commits a decision of the design tree that is not in the forms of the tree's
     /// rules.
     pub review_commits_an_ill_formed_tree: bool,
-    /// Whether the build, once told its return was sent back for a change not committed, takes the change back and
-    /// returns nothing else, whatever else it was told: what it returned before is to stand for the rest.
-    pub build_mends_the_edit_and_nothing_else: bool,
+}
+
+/// The lines of [`long_said`].
+pub const LONG_LINES: usize = 5910;
+
+/// A version of 65,010 bytes, one line of eleven bytes to each of [`LONG_LINES`] numbers: longer than the 64,000 bytes a
+/// round is given of a version, and no longer than the 65,536 bytes `query` reads, so that what a round is given of it
+/// names the place of the whole in the records.
+pub fn long_said() -> String {
+    (0..LONG_LINES).map(|n| format!("line {n:05}\n")).collect()
 }
 
 /// The file of the design tree that holds the entry the fake's plan names, where it names entries.
@@ -170,6 +187,32 @@ pub const GREETING_FILE: &str = "design/decisions/greeting.md";
 pub const GREETING_ENTRY: &str = "decision greet-by-name";
 /// A line the fake's plan writes among the entries it names, which names no entry of the design tree.
 pub const NO_SUCH_ENTRY: &str = "decision greet-with-a-song";
+
+/// The lines the test `tests::big` of [`tests_said`] says.
+pub const BIG_LINES: usize = 2700;
+
+/// What the CI found of two tests that failed, as a result of `run_tests` says it: `tests::big` said [`BIG_LINES`]
+/// lines, many more bytes than a round is given of one test, and `tests::small` said one.
+pub fn tests_said() -> String {
+    let words = beside()
+        .tools
+        .remove("run_tests")
+        .and_then(|tool| tool.result)
+        .expect("run_tests says a result");
+    let failed = |name: &str, said: &str| {
+        let line = flow::agents::fill(&words.test, &[("name", name), ("became", &words.failed), ("time", "")]);
+        format!(
+            "{line}\n{}",
+            flow::agents::fill(&words.output, &[("said", &flow::system::fenced(said))])
+        )
+    };
+    let big: String = (0..BIG_LINES).map(|n| format!("state {n:04}\n")).collect();
+    format!(
+        "{}\n{}",
+        failed("tests::big", big.trim_end()),
+        failed("tests::small", "small panicked")
+    )
+}
 /// The file of the design tree the fake's build writes, where its tree is ill-formed until it is told so.
 pub const FORMED_FILE: &str = "design/decisions/formed.md";
 
@@ -222,12 +265,13 @@ impl Default for Fake {
             build_leaves_a_merge: false,
             review_leaves_an_edit: false,
             build_loses_its_branch: false,
+            build_loses_its_worktree: false,
             says_usage: false,
-            tree_question: false,
             names_entries: false,
+            says_tests: false,
+            says_long: false,
             ill_formed_tree: false,
             review_commits_an_ill_formed_tree: false,
-            build_mends_the_edit_and_nothing_else: false,
         }
     }
 }
@@ -300,8 +344,11 @@ pub enum On {
     /// The trial flow with the engineer's line changing only the project's tests, and the work's head, which what a
     /// run of the line changed is read from.
     Testing,
-    /// The trial flow with the design tree as a datum, and a block whose lines name entries of it (`entries`), which
-    /// the plan may write and the review reads.
+    /// The trial flow with the work's head as a datum, which a run of a line that may change the work hands in what it
+    /// committed through, the line changing more than the project's tests.
+    Head,
+    /// The trial flow with the design tree as a datum, a block whose lines name entries of it (`entries`), and a block
+    /// that holds what the CI found of tests (`found`), which the plan may write and the review reads.
     Entries,
 }
 
@@ -374,6 +421,8 @@ pub struct Real {
     pub title: String,
     /// What keeps the tokens of the accounts, in place of the login keychain.
     pub tokens: Arc<service::KeptTokens>,
+    /// The agents' programs the carriers are made with, as the engine's binary registers its own.
+    pub programs: carry::Registry,
 }
 
 /// Runs git in the directory, which must pass, and gives its output.
@@ -402,7 +451,7 @@ pub fn beside() -> flow::agents::Agents {
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     let dir = match on {
-        On::Trial | On::Testing | On::Entries => {
+        On::Trial | On::Testing | On::Entries | On::Head => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
@@ -414,6 +463,8 @@ fn compiled(on: On) -> Compiled {
         let line = "[lines.engineer]\n";
         assert!(source.flow.contains(line), "the trial flow has the engineer's line");
         source.flow = source.flow.replacen(line, "[lines.engineer]\ntests_only = true\n", 1);
+    }
+    if let On::Testing | On::Head = on {
         source.flow.push_str(&format!(
             "\n[blocks.head]\noutside = \"{}\"\nshown = true\n",
             carry::head::HEAD
@@ -421,20 +472,24 @@ fn compiled(on: On) -> Compiled {
     }
     if let On::Entries = on {
         source.flow.push_str(&format!(
-            "\n[blocks.tree]\noutside = \"{}\"\nshown = true\n\n[blocks.entries]\nnames_tree_entries = true\n",
+            "\n[blocks.tree]\noutside = \"{}\"\nshown = true\n\n[blocks.entries]\nnames_tree_entries = true\n\n[blocks.found]\nholds_test_results = true\n\n[blocks.long]\n",
             carry::tree::TREE
         ));
         let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
         let outputs = "outputs = [\"plan\"]";
         assert!(plan.contains(outputs), "the plan writes the plan");
-        *plan = plan.replacen(outputs, "outputs = [\"plan\", \"entries\"]", 1);
+        *plan = plan.replacen(outputs, "outputs = [\"plan\", \"entries\", \"found\", \"long\"]", 1);
         let review = source.cells.get_mut("review").expect("the trial flow has a review");
         let kinds = "[kinds]\n";
         assert!(
             review.contains(kinds),
             "the review says the kind of each datum it is given"
         );
-        *review = format!("reads = [\"entries\"]\n{review}").replacen(kinds, "[kinds]\nentries = \"latest\"\n", 1);
+        *review = format!("reads = [\"entries\", \"found\", \"long\"]\n{review}").replacen(
+            kinds,
+            "[kinds]\nentries = \"latest\"\nfound = \"latest\"\nlong = \"latest\"\n",
+            1,
+        );
     }
     if let Some(build) = source.cells.get_mut("build") {
         *build = format!("tools = [\"query\"]\n{build}");
@@ -481,11 +536,6 @@ fn compiled(on: On) -> Compiled {
         let mut whole = toml::Table::new();
         whole.insert("blocks".to_string(), blocks.into());
         source.flow = (source.flow).replacen("\n[limits]", "\nengine_asks_in = \"build\"\n\n[limits]", 1);
-        // Its code is handed in only with the owner's answers to its questions marked `tree` in the design tree, as the
-        // implementation's is in the engineer's flow.
-        let code = "\n[blocks.code]\n";
-        assert!(source.flow.contains(code), "the trial flow has the block of the code");
-        source.flow = (source.flow).replacen(code, "\n[blocks.code]\nanswers_in_the_tree = true\n", 1);
         source.flow.push('\n');
         source
             .flow
@@ -609,10 +659,7 @@ ill_formed_tree() {{
     fi
 }}
 leaves() {{
-    # Where the build also mends the edit and nothing else, it leaves the edit only in a round that has the results of
-    # its calls: the rounds before, which ask a question or a call, are not what the test is about.
-    if [ '{leaves_edit}' = yes ] && ! grep -q 'changes to tracked files that are not committed' "$log/$n.stdin" \
-        && {{ [ '{mends_only}' = no ] || grep -q 'The results of what you asked for' "$log/$n.stdin"; }}; then
+    if [ '{leaves_edit}' = yes ] && ! grep -q 'changes to tracked files that are not committed' "$log/$n.stdin"; then
         echo "$n" >> greeting.txt
     fi
     if [ '{leaves_merge}' = yes ] && ! grep -q 'A merge is under way in the worktree and is not committed' "$log/$n.stdin"; then
@@ -668,6 +715,12 @@ case "$first" in
             out="$out"',"entries":"{entry}"'
         elif [ '{names_entries}' = yes ]; then
             out="$out"',"entries":"{entry}\n{no_such_entry}"'
+        fi
+        if [ '{says_tests}' = yes ]; then
+            out="$out"',"found":"{tests_said}"'
+        fi
+        if [ '{says_long}' = yes ]; then
+            out="$out"',"long":"{long_said}"'
         fi ;;
     Build)
         takes_back
@@ -703,24 +756,10 @@ case "$first" in
         grep -q 'not in the forms the tree' "$log/$n.stdin" && sent_back=yes
         answered=no
         awk '{{gsub(/\\n/, "\n"); print}}' "$log/$n.stdin" | sed -n '/^## Why you are run$/,$p' | grep -q '^- `build_questions`' && answered=yes
-        if [ '{mends_only}' = yes ] && [ "$sent_back" = yes ] && [ ! -f "$log/mended" ] \
-            && grep -q 'changes nothing in the design tree' "$log/$n.stdin"; then
-            # Told its return was sent back for a change not committed and for the answer not being in the tree, it takes
-            # the change back, as every round of it does first, and returns nothing: its earlier return stands for what
-            # it wrote and dealt with, and the answer is left for the round after.
-            touch "$log/mended"
-            dealt=''
-        elif [ '{tree_question}' = yes ] && grep -q 'changes nothing in the design tree' "$log/$n.stdin"; then
-            # Told that its change holds nothing of the owner's answer in the design tree, it writes the answer there.
-            mkdir -p design
-            echo 'The owner chose the first name.' > design/answered.md
-            git add design/answered.md
-            built
-            out="\"code\":\"A greeting, the answer written into the tree.\""
-        elif [ "$results" = no ] && [ "$answered" = no ] && [ '{question}' = yes ]; then
+        if [ "$results" = no ] && [ "$answered" = no ] && [ '{question}' = yes ]; then
             # It leaves all that ran it for after the answer.
             dealt=''
-            out='"build_questions":[{{"name":"which_name","waits":true,"tree":{tree_mark},"recommends":1,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
+            out='"build_questions":[{{"name":"which_name","waits":true,"recommends":1,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
         elif [ "$results" = no ] && [ "$sent_back" = no ] && [ '{then_asks}' = yes ]; then
             ill_formed_tree
             built
@@ -777,6 +816,11 @@ case "$first" in
             head=$(git rev-parse HEAD)
             if [ '{loses_branch}' = yes ]; then
                 git update-ref -d "$(git symbolic-ref HEAD)"
+            fi
+            if [ '{loses_worktree}' = yes ]; then
+                top=$(pwd)
+                cd /
+                rm -rf "$top"
             fi
             out="\"code\":\"A greeting, in commit $head.\""
             # Where the cell writes the name of the work's merge, it names it.
@@ -860,14 +904,16 @@ fi
         leaves_merge = yes(fake.build_leaves_a_merge),
         review_leaves = yes(fake.review_leaves_an_edit),
         loses_branch = yes(fake.build_loses_its_branch),
+        loses_worktree = yes(fake.build_loses_its_worktree),
         says_usage = yes(fake.says_usage),
-        tree_question = yes(fake.tree_question),
-        tree_mark = fake.tree_question,
         names_entries = yes(fake.names_entries),
+        says_tests = yes(fake.says_tests),
+        says_long = yes(fake.says_long),
+        long_said = serde_json::to_string(&long_said()).expect("a text is JSON").trim_matches('"'),
+        tests_said = serde_json::to_string(&tests_said()).expect("a text is JSON").trim_matches('"'),
         ill_formed = yes(fake.ill_formed_tree),
         review_commits_tree = yes(fake.review_commits_an_ill_formed_tree),
         formed_file = FORMED_FILE,
-        mends_only = yes(fake.build_mends_the_edit_and_nothing_else),
         entry = GREETING_ENTRY,
         no_such_entry = NO_SUCH_ENTRY,
         entry_file = GREETING_FILE,
@@ -902,11 +948,12 @@ impl Rounds for Deaf {
     }
 }
 
-/// The loop with the real carriers of the settings, on an empty store or the one in the data directory, the calls of
-/// `query` answered by the tests, the tokens of the accounts kept by `tokens`; with agents whose stops are dropped
-/// where `deaf`.
+/// The loop with the real carriers of the settings and the programs registered, on an empty store or the one in the
+/// data directory, the calls of `query` answered by the tests, the tokens of the accounts kept by `tokens`; with
+/// agents whose stops are dropped where `deaf`.
 fn open(
     settings: &Settings,
+    programs: &carry::Registry,
     data: &Path,
     flow: &Compiled,
     deaf: bool,
@@ -914,8 +961,8 @@ fn open(
 ) -> (Service, Inbox) {
     let kept: Arc<dyn service::Tokens> = tokens.clone();
     let flows = std::slice::from_ref(flow);
-    let mut carriers =
-        carry::carriers_keeping(settings.clone(), data, beside(), flows, kept).expect("the carriers are made");
+    let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), flows, kept)
+        .expect("the carriers are made");
     if deaf {
         carriers.agents = Arc::new(Deaf(carriers.agents));
     }
@@ -977,6 +1024,25 @@ pub const PROJECT_FILES: [(&str, &str); 2] = [
     ("design/constitution.md", "# Its constitution\n"),
 ];
 
+/// The table of the program `claude` that the tests run, by the fake at `command`: the model of each level, and the
+/// numbers the sample gives where it names none.
+fn program(command: &Path) -> carry::settings::Program {
+    let mut sample = (Settings::read(include_str!("../../install.sample.toml"), &programs()))
+        .expect("the sample reads")
+        .program()
+        .clone();
+    sample.command = command.display().to_string();
+    sample.models = [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
+        .map(|(level, model)| (level.to_string(), model.to_string()))
+        .into();
+    sample
+}
+
+/// The agents' programs the engine's binary registers: `claude`, the one the tests' fake stands for.
+pub fn programs() -> carry::Registry {
+    carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("one program")
+}
+
 /// A project in the repository at `repo`, hosted in its local repository.
 fn project(repo: &Path) -> Project {
     Project {
@@ -1029,12 +1095,12 @@ impl Real {
             },
             projects: [(PROJECT.to_string(), project(&repo))].into(),
             agents: Agents {
-                command: command.display().to_string(),
-                levels: [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
-                    .map(|(name, model)| {
+                program: claude::NAME.to_string(),
+                programs: [(claude::NAME.to_string(), program(&command))].into(),
+                levels: ["1", "2"]
+                    .map(|name| {
                         let level = Level {
                             desc: format!("Work of level {name}"),
-                            model: model.to_string(),
                         };
                         (name.to_string(), level)
                     })
@@ -1052,15 +1118,17 @@ impl Real {
                 default_level: "1".to_string(),
                 highest_level: None,
                 title_max: 20,
+                children_warn: 10,
+                children_max: 15,
             },
             backup: None,
             github_app: None,
-            sessions: Default::default(),
             wait: Default::default(),
         };
         let flow = compiled(on);
         let tokens = Arc::new(service::KeptTokens::new());
-        let (service, inbox) = open(&settings, &data, &flow, false, &tokens);
+        let programs = programs();
+        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens);
         Real {
             _dir: dir,
             data,
@@ -1077,6 +1145,7 @@ impl Real {
             project: PROJECT.to_string(),
             title: "Greet the user".to_string(),
             tokens,
+            programs,
         }
     }
 
@@ -1099,32 +1168,45 @@ impl Real {
     /// would, the owner lifting at once the pause of everything it makes as it starts on works going on. What the old
     /// carriers run goes on running.
     pub fn restart(&mut self) {
-        let (service, inbox) = open(&self.settings, &self.data, &self.flow, false, &self.tokens);
+        let (service, inbox) = open(
+            &self.settings,
+            &self.programs,
+            &self.data,
+            &self.flow,
+            false,
+            &self.tokens,
+        );
         self.service = service;
         self.inbox = inbox;
         self.lift_the_starts_pause();
     }
 
-    /// Starts the loop again on the same store with agents that drop every stop they are given, the owner lifting at
-    /// once the pause of everything it makes as it starts on works going on.
+    /// Starts the loop again on the same store with agents that drop every stop they are given, the owner letting on at
+    /// once the works it pauses as it starts on works going on.
     pub fn deafen(&mut self) {
-        let (service, inbox) = open(&self.settings, &self.data, &self.flow, true, &self.tokens);
+        let (service, inbox) = open(
+            &self.settings,
+            &self.programs,
+            &self.data,
+            &self.flow,
+            true,
+            &self.tokens,
+        );
         self.service = service;
         self.inbox = inbox;
         self.lift_the_starts_pause();
     }
 
-    /// The owner lifts the pause of everything the loop made as it started on works going on, where it made one.
+    /// The owner presses Start all where the loop paused the works going on as it started.
     fn lift_the_starts_pause(&mut self) {
-        let paused = self.service.driver().everything_paused();
-        if !paused.is_some_and(|paused| paused.by == Pauser::Engine) {
+        if self.service.driver().paused_together().by_engine == 0 {
             return;
         }
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Everything { paused: false, reply })
+            .take(Message::Together { pause: false, reply })
             .expect("the loop takes it");
-        answer.try_recv().expect("answered").expect("the pause is lifted");
+        answer.try_recv().expect("answered").expect("the works are let on");
     }
 
     /// The question the work waits for the owner's answer to, by its name, with the version to answer by its number
@@ -1221,7 +1303,7 @@ impl Real {
         self.service
             .take(Message::Add { item, reply })
             .expect("the loop takes it");
-        let (_, work) = answer.try_recv().expect("answered").expect("the item is added");
+        let (_, work, _) = answer.try_recv().expect("answered").expect("the item is added");
         let starts = (self.flow.cells.iter()).any(|cell| cell.act.as_deref() == Some("start"));
         let agents = (self.flow.cells.iter()).any(|cell| cell.kind == flow::Kind::Agent);
         if !starts && agents {

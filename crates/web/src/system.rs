@@ -41,7 +41,7 @@ use work::Time;
 use crate::interface::{fail, refused};
 use crate::works::HeldAll;
 use crate::works::{
-    Against, Back, Beside, Broken, Call, Failure, Given, Judged, Line, Run, Spent, runs, time, viewed_at,
+    Against, Back, Beside, Broken, Call, Failure, Given, Judged, Line, Run, Spent, Unmet, runs, time, viewed_at,
 };
 
 /// What the view asks for: when each week of the span begins, joined by commas; none for all time.
@@ -97,8 +97,8 @@ pub struct System {
     pub cancelled: Vec<Cancelled>,
     /// The items added in the span, the latest first.
     pub added: Vec<Added>,
-    /// The rounds of the span given back what the round before handed in, the latest first.
-    pub sent_back: Vec<RoundAt>,
+    /// The rounds of the span given back what the round before handed in, the latest first, each with why.
+    pub sent_back: Vec<SentBack>,
     /// The rounds of the span that failed, the latest first.
     pub failed: Vec<FailedRound>,
     /// What ended in the span past the line of its history, the latest first: a round whose cost or time went past
@@ -128,9 +128,34 @@ pub struct System {
     /// order of their names.
     #[serde(default)]
     pub red_main: Vec<RedMain>,
+    /// Each project whose main's head the engine could not read at its latest look, in the order of the projects'
+    /// names: the works of the project were told the last head that was read.
+    #[serde(default)]
+    pub unread_main: Vec<UnreadMain>,
     /// What the works waited for over the span, how long CI took them, and how many slots they held.
     #[serde(default)]
     pub waited: WaitedFor,
+}
+
+/// The head of a project's main branch could not be read: since when the looks at it have failed, and why the latest
+/// did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadMain {
+    pub project: String,
+    /// The time of the first look of the run of looks that could not read it, in milliseconds since the start of 1970.
+    pub since: u64,
+    pub why: String,
+}
+
+impl UnreadMain {
+    fn of(unread: &driver::UnreadMain) -> UnreadMain {
+        UnreadMain {
+            project: unread.project.clone(),
+            since: unread.since.0,
+            why: unread.why.clone(),
+        }
+    }
 }
 
 /// The main branch of a project is red: its tests that fail on its head, since when, and the works that wait for it.
@@ -362,7 +387,7 @@ pub enum WaitReason {
     Slot,
     /// For the turn of its project to check and merge.
     Turn,
-    /// For a pause: the work's own, the pause of everything, or a stop of the engine.
+    /// For a pause: the work's own, the retired pause of everything, or a stop of the engine.
     Paused,
 }
 
@@ -546,10 +571,12 @@ pub struct Added {
     pub at: u64,
 }
 
-/// A round of a work: of this run of this cell, which began then; what it took, none while it is under way.
+/// A round given back what the round before it handed in: of this run of this cell, which began then; what it took,
+/// none while it is under way; and why what came back was sent back, as the round was told it and the work's page gives
+/// it ([`Given::SentBack`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RoundAt {
+pub struct SentBack {
     pub work: u64,
     pub item: u64,
     pub cell: String,
@@ -557,6 +584,7 @@ pub struct RoundAt {
     pub round: usize,
     pub began: u64,
     pub spent: Option<Spent>,
+    pub unmet: Vec<Unmet>,
 }
 
 /// A round that failed: when it ended, of what kind of cause, and why, as what carried it out said.
@@ -870,8 +898,8 @@ struct PartRound {
     began: u64,
     ended: Option<u64>,
     spent: Option<Spent>,
-    /// Whether it was given back what the round before handed in.
-    sent_back: bool,
+    /// Why what the round before handed in was given back to it, where it was.
+    sent_back: Option<Vec<Unmet>>,
     /// Why it failed, and of what kind of cause, where it did.
     failed: Option<(String, Failure)>,
     /// What it ran on ([`RanOn::of`]).
@@ -894,6 +922,101 @@ enum Ended {
     },
 }
 
+/// What the work's programs left running as they ended, each with when it was kept and what left it. A record of one left
+/// by a run, a call or a round the work does not hold, by a call that is no tool's, or kept at no time, cannot be read:
+/// the work's part of the view is broken and says which, and no process is dropped from it unsaid.
+fn left_behind_of(kept: Kept<'_>, runs: &[Run]) -> Result<Vec<(u64, LeftOf, usize)>, Broken> {
+    let mut left_behind = Vec::new();
+    for left in &kept.work.left_behind {
+        let place = left.at.0;
+        let at = (kept.work.time_of(left.at))
+            .map(|at| at.0)
+            .ok_or_else(|| Broken(format!("the process left behind at place {place} was kept at no time")))?;
+        let cell_of = |of: RunId| {
+            (runs.iter().find(|run| run.run == of.0))
+                .map(|run| run.cell.clone())
+                .ok_or_else(|| {
+                    Broken(format!(
+                        "the process left behind at place {place} was left by run {}, which the work does not hold",
+                        of.0
+                    ))
+                })
+        };
+        let of = match &left.of {
+            work::Left::Try { run, round, attempt } => LeftOf::Try {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+                attempt: *attempt,
+            },
+            work::Left::Act { run, round } => LeftOf::Act {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+            },
+            work::Left::Call { call } => {
+                let (run, made) = runs
+                    .iter()
+                    .find_map(|run| run.calls.iter().find(|c| c.call == call.0).map(|made| (run, made)))
+                    .ok_or_else(|| {
+                        Broken(format!(
+                            "the process left behind at place {place} was left by call {}, which the work does not hold",
+                            call.0
+                        ))
+                    })?;
+                let Call::Tool { name, .. } = &made.what else {
+                    return Err(Broken(format!(
+                        "the process left behind at place {place} was left by call {}, which is no tool's",
+                        call.0
+                    )));
+                };
+                LeftOf::Call {
+                    cell: run.cell.clone(),
+                    run: run.run,
+                    call: call.0,
+                    tool: name.clone(),
+                }
+            }
+            work::Left::Ping { line, session } => LeftOf::Ping {
+                line: line.clone(),
+                session: *session,
+            },
+            work::Left::Fork { run, round } => LeftOf::Fork {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+            },
+        };
+        left_behind.push((at, of, left.processes));
+    }
+    Ok(left_behind)
+}
+
+/// The calls of `run_tests` whose budget kept tests from their end, each with when it was kept and how many tests it
+/// stopped, did not start and refused. One kept at no time cannot be placed: the work's part of the view is broken and
+/// says so, and the call is not left out unsaid.
+fn short_of_time_of(kept: Kept<'_>) -> Result<Vec<(u64, [usize; 3])>, Broken> {
+    (kept.work.short_of_time.iter())
+        .map(|short| {
+            let at = (kept.work.time_of(short.at)).map(|at| at.0).ok_or_else(|| {
+                Broken(format!(
+                    "the tests kept from their end at place {} were kept at no time",
+                    short.at.0
+                ))
+            })?;
+            let count = |how: work::ShortHow| short.tests.iter().filter(|t| t.how == how).count();
+            Ok((
+                at,
+                [
+                    count(work::ShortHow::Stopped),
+                    count(work::ShortHow::NotStarted),
+                    count(work::ShortHow::Refused),
+                ],
+            ))
+        })
+        .collect()
+}
+
 impl Part {
     /// What the work adds to the System view, as the driver holds it, in the room what holds every work at once leaves
     /// it.
@@ -907,63 +1030,8 @@ impl Part {
     ) -> Result<Part, Broken> {
         let runs = runs(kept)?;
         let models = models(kept);
-        let mut left_behind = Vec::new();
-        for left in &kept.work.left_behind {
-            let Some(at) = kept.work.time_of(left.at).map(|at| at.0) else {
-                continue;
-            };
-            let cell_of = |of: RunId| runs.iter().find(|run| run.run == of.0).map(|run| run.cell.clone());
-            let of = match &left.of {
-                work::Left::Try { run, round, attempt } => cell_of(*run).map(|cell| LeftOf::Try {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                    attempt: *attempt,
-                }),
-                work::Left::Act { run, round } => cell_of(*run).map(|cell| LeftOf::Act {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                }),
-                work::Left::Call { call } => (runs.iter()).find_map(|run| {
-                    let made = run.calls.iter().find(|c| c.call == call.0)?;
-                    let tool = match &made.what {
-                        Call::Tool { name, .. } => name.clone(),
-                        _ => return None,
-                    };
-                    Some(LeftOf::Call {
-                        cell: run.cell.clone(),
-                        run: run.run,
-                        call: call.0,
-                        tool,
-                    })
-                }),
-                work::Left::Ping { line, session } => Some(LeftOf::Ping {
-                    line: line.clone(),
-                    session: *session,
-                }),
-                work::Left::Fork { run, round } => cell_of(*run).map(|cell| LeftOf::Fork {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                }),
-            };
-            if let Some(of) = of {
-                left_behind.push((at, of, left.processes));
-            }
-        }
-        let short_of_time = (kept.work.short_of_time.iter())
-            .filter_map(|short| {
-                let at = kept.work.time_of(short.at)?.0;
-                let count = |how: work::ShortHow| short.tests.iter().filter(|t| t.how == how).count();
-                let counts = [
-                    count(work::ShortHow::Stopped),
-                    count(work::ShortHow::NotStarted),
-                    count(work::ShortHow::Refused),
-                ];
-                Some((at, counts))
-            })
-            .collect();
+        let left_behind = left_behind_of(kept, &runs)?;
+        let short_of_time = short_of_time_of(kept)?;
         let ending = match ended(driver, kept, at_once)? {
             Some(Ending::Merged(at)) => Some(Ended::Merged {
                 at,
@@ -1017,7 +1085,10 @@ impl Part {
                         began: round.began,
                         ended: round.ended,
                         spent: round.spent,
-                        sent_back: matches!(round.given, Given::SentBack { .. }),
+                        sent_back: match &round.given {
+                            Given::SentBack { unmet } => Some(unmet.clone()),
+                            _ => None,
+                        },
                         failed: match &round.back {
                             Some(Back::Failed { why, failure, .. }) => Some((why.clone(), *failure)),
                             _ => None,
@@ -1070,10 +1141,9 @@ fn stops_of(
         None if kept.on.installed() => {
             let stretches = driver::time::stretches_to(
                 &kept,
-                &held.everything,
+                &held.retired,
                 &held.stops,
-                &held.cannot_run,
-                &held.down,
+                &held.outside,
                 held.turns_of_others(&kept),
                 now,
                 going.then_some(now),
@@ -1092,6 +1162,13 @@ fn stops_of(
                 work::Went::Slot => Cause::Wait(WaitReason::Slot),
                 work::Went::Turn => Cause::Wait(WaitReason::Turn),
                 work::Went::Paused | work::Went::Stopping => Cause::Wait(WaitReason::Paused),
+                // A wait on the outside, which the engine lifts by itself: no cause the view counts.
+                work::Went::UsageLimit
+                | work::Went::Offline
+                | work::Went::Unavailable
+                | work::Went::HostLimit
+                | work::Went::HostFault
+                | work::Went::NoRunner => return None,
                 // What nothing says: no cause the view counts, but where it was kept before a wait for a slot was told
                 // apart, it holds such waits.
                 work::Went::Other if separated => return None,
@@ -1207,7 +1284,7 @@ impl Parts {
                 None => true,
             });
         if asks {
-            let held = HeldAll::of(driver, &driver.agents_at_once());
+            let held = HeldAll::of(driver);
             if self.held.as_ref() != Some(&held) {
                 self.held = Some(held);
                 self.generation += 1;
@@ -1280,6 +1357,7 @@ impl System {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: driver.red_main().iter().map(RedMain::of).collect(),
+            unread_main: driver.unread_main().iter().map(UnreadMain::of).collect(),
             waited: WaitedFor::default(),
         };
         let judged = driver.judged(None, now);
@@ -1415,8 +1493,10 @@ impl System {
                         }
                         Some(_) => {}
                     }
-                    if round.sent_back && within(round.began) {
-                        system.sent_back.push(RoundAt {
+                    if let Some(unmet) = &round.sent_back
+                        && within(round.began)
+                    {
+                        system.sent_back.push(SentBack {
                             work,
                             item,
                             cell: cell.clone(),
@@ -1424,6 +1504,7 @@ impl System {
                             round: round.number,
                             began: round.began,
                             spent: round.spent,
+                            unmet: unmet.clone(),
                         });
                         if let Some(week) = week_of(&mut counted, round.began) {
                             week.sent_back += 1;
@@ -1894,6 +1975,24 @@ mod tests {
         assert_eq!(back, RedMain::of(&red));
     }
 
+    // A project whose main's head could not be read is said to the page and the command line with since when and why,
+    // in the names the page reads. Milliseconds; the one test of this wire shape.
+    #[test]
+    fn a_head_of_main_that_cannot_be_read_is_said_as_the_page_and_the_command_line_read_it() {
+        let unread = driver::UnreadMain {
+            project: "Firn-wf".to_string(),
+            since: work::Time(1_700_000_000_000),
+            why: "GitHub answered 502".to_string(),
+        };
+        let said = serde_json::to_value(UnreadMain::of(&unread)).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({ "project": "Firn-wf", "since": 1_700_000_000_000u64, "why": "GitHub answered 502" })
+        );
+        let back: UnreadMain = serde_json::from_value(said).expect("it is read");
+        assert_eq!(back, UnreadMain::of(&unread));
+    }
+
     // A round with no model recorded is an act's where the version its work is on has its cell as an engine's, and is
     // not recorded otherwise. The flow installed has the merge as an act and no cell `check`; the earlier version has
     // the merge as an agent's and `check` as an act, so that a reading of the flow installed fails each case, and the
@@ -1939,7 +2038,7 @@ mod tests {
                 usd_micros: 20_000,
                 uncached_tokens: 5,
                 cache_written_tokens: Some(2),
-                ..Default::default()
+                ..work::Spent::NOTHING
             },
             failed: None,
         });
@@ -1964,6 +2063,115 @@ mod tests {
                 spent.rounds
             ),
             (320_000, 23, 102, 18_100, 0)
+        );
+    }
+
+    /// The work, with a process left behind by this, kept at the place 2 which a moment covers, and one that covers none
+    /// where `timed` says so.
+    fn left_by(of: work::Left, timed: bool) -> Work {
+        let mut work = Work::default();
+        if timed {
+            work.moments.push(work::Moment {
+                from: decide::Seq(1),
+                at: Time(1_000),
+            });
+        }
+        work.left_behind.push(work::LeftBehind {
+            at: decide::Seq(2),
+            of,
+            processes: 1,
+        });
+        work
+    }
+
+    /// What the work's part of the System view says of the process the work's records name as left behind by this.
+    fn said_of(of: work::Left, timed: bool) -> Result<Vec<(u64, LeftOf, usize)>, Broken> {
+        let installed = flow();
+        let on = driver::On::NotKept { end: End::Merged };
+        let work = left_by(of, timed);
+        let stored = Stored::new(&installed.name);
+        let kept = stored.kept(&installed, &on, &work);
+        left_behind_of(kept, &runs(kept)?)
+    }
+
+    // A process left behind by a run, a try or a call the work does not hold, or kept at no time, is a record the part
+    // of the view cannot be made from: it is Broken and says which, where it was dropped from the view with the rest
+    // shown. Fails where such a process is left out. Milliseconds.
+    #[test]
+    fn a_process_left_behind_by_what_the_work_does_not_hold_breaks_its_part_of_the_view_and_says_which() {
+        let run = RunId(9);
+        for of in [
+            work::Left::Try {
+                run,
+                round: 1,
+                attempt: 1,
+            },
+            work::Left::Act { run, round: 1 },
+            work::Left::Fork { run, round: 1 },
+        ] {
+            let broken = said_of(of, true).expect_err("the part is broken");
+            assert_eq!(
+                broken.0,
+                "the process left behind at place 2 was left by run 9, which the work does not hold"
+            );
+        }
+        let broken = said_of(work::Left::Call { call: CallId(5) }, true).expect_err("the part is broken");
+        assert_eq!(
+            broken.0,
+            "the process left behind at place 2 was left by call 5, which the work does not hold"
+        );
+        let ping = work::Left::Ping {
+            line: "engineer".to_string(),
+            session: 0,
+        };
+        let broken = said_of(ping.clone(), false).expect_err("the part is broken");
+        assert_eq!(broken.0, "the process left behind at place 2 was kept at no time");
+        // A process of a line's session needs no run, and is given as it was kept.
+        assert_eq!(
+            said_of(ping, true).expect("the part is made"),
+            vec![(
+                1_000,
+                LeftOf::Ping {
+                    line: "engineer".to_string(),
+                    session: 0
+                },
+                1
+            )]
+        );
+    }
+
+    // The tests a budget kept from their end, kept at no time, break the work's part of the view and say so, where the
+    // call was left out of it; kept at a time, they are counted by how they were kept. Fails where the call is left out.
+    // Milliseconds.
+    #[test]
+    fn tests_kept_from_their_end_at_no_time_break_the_part_of_the_view_and_say_so() {
+        let installed = flow();
+        let on = driver::On::NotKept { end: End::Merged };
+        let stored = Stored::new(&installed.name);
+        let short = |how| work::ShortOfTime {
+            at: decide::Seq(2),
+            call: CallId(1),
+            budget: 60,
+            tests: vec![work::Short {
+                name: "a".to_string(),
+                how,
+                millis: None,
+            }],
+        };
+        let mut work = Work::default();
+        work.short_of_time.push(short(work::ShortHow::Stopped));
+        let broken = short_of_time_of(stored.kept(&installed, &on, &work)).expect_err("the part is broken");
+        assert_eq!(
+            broken.0,
+            "the tests kept from their end at place 2 were kept at no time"
+        );
+        work.moments.push(work::Moment {
+            from: decide::Seq(1),
+            at: Time(1_000),
+        });
+        assert_eq!(
+            short_of_time_of(stored.kept(&installed, &on, &work)).expect("the part is made"),
+            vec![(1_000, [1, 0, 0])]
         );
     }
 
@@ -2035,10 +2243,9 @@ mod tests {
         let none = driver::On::NotKept { end: End::Merged };
         let stored = Stored::new(&installed.name);
         let held = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
-            cannot_run: Vec::new(),
-            down: Vec::new(),
+            outside: Vec::new(),
             turns: Vec::new(),
         };
         let paused = Cause::Wait(WaitReason::Paused);
@@ -2079,6 +2286,70 @@ mod tests {
             &mut Default::default(),
         );
         assert_eq!((stops, live), (None, false), "a work that kept nothing, on no version");
+    }
+
+    // A work's time begins where the owner first let it on, and the stops are counted from the same stretches: the time
+    // the work stood paused before is no stop, and what it waited for between that and its first round is one. The
+    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000, its first round began
+    // at 9000 and failed at 12_000; with nothing in the way, it waited for a slot from 3000 to 9000. Milliseconds.
+    // Fails where the stops begin at the first round, or the pause before the letting on is counted.
+    #[test]
+    fn a_wait_before_the_first_round_is_a_stop_from_the_time_the_work_was_first_let_on() {
+        use engine::{Event, Gate};
+        let flow = flow();
+        let mut work = Work::default();
+        let free = decide::Room::FREE;
+        let paused = Event::Paused {
+            by: decide::Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+        };
+        engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: decide::Outsider::Person,
+            content: "Greet.".to_string(),
+            matters: true,
+            value: None,
+        };
+        engine::handle_held(&flow, &mut work, Time(1000), wrote, free, Gate::Open).expect("the request is taken");
+        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
+        let effects =
+            engine::handle_held(&flow, &mut work, Time(9000), Event::Look, free, Gate::Open).expect("it is looked at");
+        let run = effects
+            .iter()
+            .find_map(|effect| match effect {
+                engine::Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let failed = Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: decide::run::Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: work::Spent::NOTHING,
+        };
+        engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
+        let held = HeldAll {
+            retired: Vec::new(),
+            stops: Vec::new(),
+            outside: Vec::new(),
+            turns: Vec::new(),
+        };
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let (stops, live) = stops_of(
+            stored.kept(&flow, &on, &work),
+            &held,
+            false,
+            Time(13_000),
+            &mut Default::default(),
+        );
+        assert_eq!(stops, Some(vec![stop(3_000, 9_000, SLOT, false)]));
+        assert!(live);
     }
 
     // The stops of each cause that ended in the span are counted once, each in full, however many weeks they cross; the

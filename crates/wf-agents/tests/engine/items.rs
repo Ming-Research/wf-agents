@@ -26,6 +26,12 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
         "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: paused at plan\n"
     );
     assert_eq!(engine.says(&["resume", "1"]), "Work W1 goes on.\n");
+    // Let on once, it is let on no more: the command says so and does not say that the work goes on.
+    let again = engine.refuses(&["resume", "1"]);
+    assert!(
+        again.contains("The work is not paused, so letting it on changes nothing"),
+        "{again}"
+    );
     let now = engine.until(&["show", "1"], |line| line.starts_with("Now: waits"));
     assert_eq!(
         now,

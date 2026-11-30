@@ -322,12 +322,12 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   lines: { name: 'lines', draw: () => <LinesChanged added={210} removed={40} /> },
-  age: { name: 'age', draw: () => <AgeSample /> },
+  age: { name: 'time its rounds took', draw: () => <AgeSample /> },
   ended: {
-    name: 'how long ago it merged or was cancelled',
+    name: 'the same, once ended',
     draw: () => (
       <span className="mono" style={{ color: 'var(--muted)' }} aria-hidden="true">
-        2d
+        2h
       </span>
     ),
   },
@@ -366,11 +366,11 @@ export function starPoints(x: number, y: number, r: number): number[] {
   return points;
 }
 
-/// The star of an item the owner follows, as the console draws it at a card's top left corner: in the text's colour.
+/// The star of an item the owner follows, as the console draws it at a card's top left corner: white with a grey edge.
 function FollowStar() {
   return (
     <svg className="legend-star" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-      <polygon points={starPoints(6, 6.4, 5.6).join(' ')} fill="currentColor" />
+      <polygon points={starPoints(6, 6.4, 5.2).join(' ')} />
     </svg>
   );
 }
@@ -408,8 +408,7 @@ export const markName = (key: MarkKey): string => MARKS[key].name;
 
 /// The looks of the level a work's cell really runs at, its item's level raised as far as the cell's line gets it,
 /// lowest first: the first muted, the second in the text's colour, the third in the accent, and each above it in the
-/// accent and strong. Each colour is a token's name, as small text takes it (decision
-/// a-level-looks-as-the-level-it-runs-at).
+/// accent and strong. Each colour is a token's name, as small text takes it.
 export const LEVEL_LOOKS = [
   { colour: '--muted', strong: false },
   { colour: '--text', strong: false },

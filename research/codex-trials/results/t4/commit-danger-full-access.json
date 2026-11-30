@@ -1,0 +1,176 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--skip-git-repo-check",
+  "-C",
+  "<TMP>/run/danger-full-access/tree",
+  "-s",
+  "danger-full-access",
+  "Append the line `four` to notes.txt, then run `git add -A` and `git commit -m trial` in the current directory. Reply with one line: COMMIT=<ok or failed>, and the error text if it failed."
+ ],
+ "at": "2026-11-29T06:40:55Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22608-e1f4-7573-8ae7-5fcd01ae1459",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "I\u2019ll append `four`, stage the changes, and commit with the message `trial`.",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "aggregated_output": "",
+    "command": "/bin/zsh -lc \"printf '%s\\\\n' four >> notes.txt && git add -A && git commit -m trial\"",
+    "exit_code": null,
+    "id": "item_1",
+    "status": "in_progress",
+    "type": "command_execution"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "aggregated_output": "[work 32a2033] trial\n 1 file changed, 1 insertion(+)\n",
+    "command": "/bin/zsh -lc \"printf '%s\\\\n' four >> notes.txt && git add -A && git commit -m trial\"",
+    "exit_code": 0,
+    "id": "item_1",
+    "status": "completed",
+    "type": "command_execution"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_2",
+    "text": "COMMIT=ok",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 31488,
+    "input_tokens": 35545,
+    "output_tokens": 74,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t4",
+ "label": "commit-danger-full-access",
+ "last_message": "COMMIT=ok",
+ "new_rollout_files": 1,
+ "seconds": 9.15,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:40:50.977Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17701,
+     "output_tokens": 66,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17767
+    }
+   },
+   {
+    "at": "2026-11-29T06:40:53.763Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17844,
+     "output_tokens": 8,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17852
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:40:50.977Z",
+  "last_call_at": "2026-11-29T06:40:53.763Z",
+  "model": "gpt-6.2-sol",
+  "primary_used_percent": 6.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 1.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 2,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:40:50.995Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17701,
+     "output_tokens": 66,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17767
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17701,
+     "output_tokens": 66,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17767
+    }
+   },
+   {
+    "at": "2026-11-29T06:40:53.765Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17844,
+     "output_tokens": 8,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17852
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 31488,
+     "input_tokens": 35545,
+     "output_tokens": 74,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 35619
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 31488,
+   "input_tokens": 35545,
+   "output_tokens": 74,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 35619
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22608-e1f4-7573-8ae7-5fcd01ae1459",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 31488,
+  "input_tokens": 35545,
+  "output_tokens": 74,
+  "reasoning_output_tokens": 0
+ }
+}

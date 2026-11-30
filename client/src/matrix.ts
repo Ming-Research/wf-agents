@@ -58,8 +58,7 @@ function afterItsRun(cell: Cell): Cell {
 
 /// Whether a write of `writer`'s can run `reader`: not where their conditions exclude each other as they stand after
 /// the writer's run. It is the one rule the page decides it by, wherever it does: the flowchart's arrows and main path,
-/// the matrix's ways back and the panels' (decision one-rule-for-what-a-write-runs). No way back is drawn, counted or
-/// listed where it does not hold.
+/// the matrix's ways back and the panels'. No way back is drawn, counted or listed where it does not hold.
 export function canRun(writer: Cell, reader: Cell): boolean {
   return !exclusive(afterItsRun(writer), reader);
 }

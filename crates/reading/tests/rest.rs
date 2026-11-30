@@ -2,6 +2,9 @@
 //! tests do, and says where the design tree puts it: moving, waiting for someone, stalled, or ended. What each expects
 //! is taken from the design tree, never from the deciding code, which is asked only to agree.
 
+#[macro_use]
+extern crate test_support;
+
 // The tests use only part of the helper the tests of the deciding code share.
 #[allow(dead_code)]
 #[path = "../../decide/tests/support/mod.rs"]

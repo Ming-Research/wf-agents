@@ -1,41 +1,43 @@
-//! What the store keeps of the engine as a whole: the owner's pause of everything, set and lifted, the latest saying
-//! whether it holds, whether the sessions of works that wait are kept warm, which the owner switches, and the accounts
-//! the agents may run under, each added, removed and taken, and the stops of the engine with the starts after them; each
-//! kept across an opening, and a file made before the store kept one opening as if it had never been set.
+//! What the store keeps of the engine as a whole: the batches of pauses, and the pause of everything the installation
+//! kept before them, now retired and turned off once; whether the sessions of works that wait are kept warm, which the
+//! owner switches, and the accounts the agents may run under, each added, removed and taken, and the stops of the
+//! engine with the starts after them; each kept across an opening, and a file made before the store kept one opening as
+//! if it had never been set.
 
 use store::{
-    AccountAct, AccountRecord, AccountTaker, EverythingPaused, PauseOfEverything, SCHEMA_VERSION, SlotsRecord, StopAct,
-    StopRecord,
+    AccountAct, AccountRecord, AccountTaker, PauseBatch, RetiredPause, SCHEMA_VERSION, SlotsRecord, StopAct,
+    StopRecord, Switch,
 };
 
 use super::opening::{SCHEMA_1, columns, versions};
 use super::*;
 
 #[test]
-fn the_pause_of_everything_is_kept_set_and_lifted_with_who_set_it_and_holds_across_an_opening() {
+fn each_batch_of_pauses_is_numbered_from_one_with_its_time_and_given_back_in_order_across_an_opening() {
     let db = Db::new();
     let mut store = db.open();
-    let paused = |at: u64, by: Pauser| {
-        Ok(Some(EverythingPaused {
-            since: Time(START + at),
-            by,
-        }))
-    };
-    assert_eq!(store.everything_paused(), Ok(None));
-    store
-        .pause_everything(true, Pauser::Owner, Time(START))
-        .expect("it is kept");
-    assert_eq!(store.everything_paused(), paused(0, Pauser::Owner));
-    store
-        .pause_everything(false, Pauser::Owner, Time(START + 1000))
-        .expect("it is kept");
-    assert_eq!(store.everything_paused(), Ok(None));
-    store
-        .pause_everything(true, Pauser::Engine, Time(START + 2000))
-        .expect("it is kept");
-    assert_eq!(store.everything_paused(), paused(2000, Pauser::Engine));
+    assert_eq!(store.pause_batches(), Ok(Vec::new()), "none in a new store");
+    assert_eq!(store.keep_pause_batch(Time(START)), Ok(1));
+    assert_eq!(store.keep_pause_batch(Time(START + 1000)), Ok(2));
+    let expected = vec![
+        PauseBatch {
+            n: 1,
+            time: Time(START),
+        },
+        PauseBatch {
+            n: 2,
+            time: Time(START + 1000),
+        },
+    ];
+    assert_eq!(store.pause_batches(), Ok(expected.clone()));
     drop(store);
-    assert_eq!(db.open().everything_paused(), paused(2000, Pauser::Engine));
+    let mut store = db.open();
+    assert_eq!(store.pause_batches(), Ok(expected.clone()));
+    assert_eq!(
+        store.keep_pause_batch(Time(START + 2000)),
+        Ok(3),
+        "the numbers go on from the last"
+    );
 }
 
 // A stop asked for, at once or once what is under way has ended, and the start after it are given back in the order
@@ -76,32 +78,67 @@ fn every_number_the_slots_were_set_to_is_given_back_in_order_with_when_across_an
     assert_eq!(db.open().slots_set(), Ok(kept.to_vec()));
 }
 
+// A pause written in a batch is read back naming it, and one of a work alone, and a letting on, name none.
 #[test]
-fn every_setting_and_lifting_of_the_pause_of_everything_is_given_back_in_order_with_who_and_when_across_an_opening() {
+fn a_pause_written_in_a_batch_is_read_back_with_its_batch_and_one_by_hand_with_none() {
     let db = Db::new();
     let mut store = db.open();
-    assert_eq!(store.everything_pauses(), Ok(Vec::new()));
-    let kept = [
-        (true, Pauser::Owner, 0),
-        (false, Pauser::Owner, 1000),
-        (true, Pauser::Engine, 2000),
-        (false, Pauser::Owner, 3000),
-    ];
-    for (paused, by, at) in kept {
-        store
-            .pause_everything(paused, by, Time(START + at))
-            .expect("it is kept");
-    }
-    let expected: Vec<PauseOfEverything> = (kept.iter())
-        .map(|(paused, by, at)| PauseOfEverything {
-            paused: *paused,
-            by: *by,
-            at: Time(START + at),
-        })
+    let work = first_work(&mut store);
+    let batch = store.keep_pause_batch(Time(START)).expect("the batch is kept");
+    let mut d = Driver::new();
+    let paused = |why: Option<&str>, batch: Option<u64>| Event::Paused {
+        by: Pauser::Owner,
+        why: why.map(str::to_string),
+        waits_for: Vec::new(),
+        batch,
+    };
+    d.on(paused(None, None));
+    d.on(Event::Resumed);
+    d.on(paused(Some("together"), Some(batch)));
+    store.save(work, &d.work).expect("the work is saved");
+    let loaded = db.open().load(work).expect("the work loads");
+    let batches: Vec<(bool, Option<u64>)> = (loaded.records.pauses.iter())
+        .map(|pause| (pause.paused, pause.batch))
         .collect();
-    assert_eq!(store.everything_pauses(), Ok(expected.clone()));
+    assert_eq!(batches, [(true, None), (false, None), (true, Some(batch))]);
+    assert_eq!(loaded, d.work);
+}
+
+// The pause of everything an installation kept before the batches is read from the rows of the switch it was kept in,
+// every setting and lifting in order with who and when; the store turns it off once, by the engine, and keeps no other.
+#[test]
+fn the_retired_pause_of_everything_is_given_back_in_order_with_who_and_when_and_is_turned_off_by_the_engine() {
+    let db = Db::new();
+    let mut store = db.open();
+    assert_eq!(store.retired_pauses(), Ok(Vec::new()), "none in a new store");
+    let kept = [(true, "Owner", 0), (false, "Owner", 1000), (true, "Engine", 2000)];
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        for (paused, by, at) in kept {
+            file.execute(
+                "INSERT INTO switches (switch, is_on, by, time) VALUES ('everything_paused', ?1, ?2, ?3)",
+                rusqlite::params![paused, by, START + at],
+            )
+            .expect("a row of the retired pause is kept");
+        }
+    }
+    let pause = |paused: bool, by: Pauser, at: u64| RetiredPause {
+        paused,
+        by,
+        at: Time(START + at),
+    };
+    let standing = vec![
+        pause(true, Pauser::Owner, 0),
+        pause(false, Pauser::Owner, 1000),
+        pause(true, Pauser::Engine, 2000),
+    ];
+    assert_eq!(store.retired_pauses(), Ok(standing.clone()));
+    store.end_retired_pause(Time(START + 3000)).expect("it is turned off");
+    let mut turned_off = standing;
+    turned_off.push(pause(false, Pauser::Engine, 3000));
+    assert_eq!(store.retired_pauses(), Ok(turned_off.clone()));
     drop(store);
-    assert_eq!(db.open().everything_pauses(), Ok(expected));
+    assert_eq!(db.open().retired_pauses(), Ok(turned_off));
 }
 
 #[test]
@@ -152,12 +189,14 @@ fn a_pause_of_everything_kept_before_it_said_who_set_it_is_read_as_the_owners() 
         }
     }
     let store = db.open();
+    let pause = |paused: bool, at: u64| RetiredPause {
+        paused,
+        by: Pauser::Owner,
+        at: Time(START + at),
+    };
     assert_eq!(
-        store.everything_paused(),
-        Ok(Some(EverythingPaused {
-            since: Time(START + 2000),
-            by: Pauser::Owner,
-        }))
+        store.retired_pauses(),
+        Ok(vec![pause(true, 0), pause(false, 1000), pause(true, 2000)])
     );
     assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
 }
@@ -174,7 +213,8 @@ fn a_file_made_before_the_pause_of_everything_was_kept_opens_with_none() {
             .expect("its version is written");
     }
     let store = db.open();
-    assert_eq!(store.everything_paused(), Ok(None));
+    assert_eq!(store.retired_pauses(), Ok(Vec::new()));
+    assert_eq!(store.pause_batches(), Ok(Vec::new()));
     assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
     let new = Db::new();
     new.open();
@@ -251,4 +291,149 @@ fn every_account_added_removed_and_taken_is_given_back_in_order_with_its_name_an
     assert_eq!(store.accounts(), Ok(kept.to_vec()));
     drop(store);
     assert_eq!(db.open().accounts(), Ok(kept.to_vec()));
+}
+
+/// The tables a file holds, by their names.
+fn table_names(path: &Path) -> BTreeSet<String> {
+    columns(path).into_keys().collect()
+}
+
+#[test]
+fn the_three_switches_are_one_table_and_a_new_file_has_none_of_the_tables_that_kept_them() {
+    let db = Db::new();
+    db.open();
+    let tables = table_names(&db.path);
+    assert!(tables.contains("switches"), "{tables:?}");
+    for old in ["keep_warm", "moving_on", "everything_paused"] {
+        assert!(!tables.contains(old), "a new file has the table {old}");
+    }
+}
+
+#[test]
+fn a_file_of_version_45_keeps_the_rows_of_its_three_switch_tables_in_one_table_in_the_order_of_their_time() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        store::migrate(&file, 1, 45).expect("the migrations run");
+        assert_eq!(versions(&db.path), [45]);
+        // Each table is written in its own order, the times of the three interleaved, and two rows of two tables at one
+        // time, which are carried in the order the switches are named in.
+        for (warm, at) in [(0, 1000), (1, 4000), (0, 6000)] {
+            file.execute(
+                "INSERT INTO keep_warm (warm, time) VALUES (?1, ?2)",
+                rusqlite::params![warm, START + at],
+            )
+            .expect("a row is kept");
+        }
+        for (moving, at) in [(1, 2000), (0, 6000)] {
+            file.execute(
+                "INSERT INTO moving_on (moving, time) VALUES (?1, ?2)",
+                rusqlite::params![moving, START + at],
+            )
+            .expect("a row is kept");
+        }
+        for (paused, pauser, at) in [(1, "Owner", 500), (0, "Owner", 3000), (1, "Engine", 5000)] {
+            file.execute(
+                "INSERT INTO everything_paused (paused, pauser, time) VALUES (?1, ?2, ?3)",
+                rusqlite::params![paused, pauser, START + at],
+            )
+            .expect("a row is kept");
+        }
+    }
+    let new = Db::new();
+    new.open();
+    let store = db.open();
+    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    let file = Connection::open(&db.path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT n, switch, is_on, by, time FROM switches ORDER BY n")
+        .expect("the switches are read");
+    let rows: Vec<(u64, String, bool, String, u64)> = (query.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+    }))
+    .expect("the switches are read")
+    .collect::<Result<_, _>>()
+    .expect("the switches are read");
+    let row =
+        |n: u64, switch: &str, on: bool, by: &str, at: u64| (n, switch.to_string(), on, by.to_string(), START + at);
+    assert_eq!(
+        rows,
+        [
+            row(1, "everything_paused", true, "Owner", 500),
+            row(2, "keep_warm", false, "Owner", 1000),
+            row(3, "moving_on", true, "Owner", 2000),
+            row(4, "everything_paused", false, "Owner", 3000),
+            row(5, "keep_warm", true, "Owner", 4000),
+            row(6, "everything_paused", true, "Engine", 5000),
+            row(7, "keep_warm", false, "Owner", 6000),
+            row(8, "moving_on", false, "Owner", 6000),
+        ]
+    );
+    // What each switch stood at is what its latest row said before.
+    assert_eq!(store.keeping_warm(), Ok(false));
+    assert_eq!(store.moving_on(), Ok(false));
+    let pause = |paused: bool, by: Pauser, at: u64| RetiredPause {
+        paused,
+        by,
+        at: Time(START + at),
+    };
+    assert_eq!(
+        store.retired_pauses(),
+        Ok(vec![
+            pause(true, Pauser::Owner, 500),
+            pause(false, Pauser::Owner, 3000),
+            pause(true, Pauser::Engine, 5000),
+        ])
+    );
+    let tables = table_names(&db.path);
+    for old in ["keep_warm", "moving_on", "everything_paused"] {
+        assert!(!tables.contains(old), "the migrated file still has the table {old}");
+    }
+    assert_eq!(
+        columns(&db.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+}
+
+#[test]
+fn the_table_of_the_switches_refuses_a_name_a_person_and_a_state_it_has_not_each_for_its_own_check() {
+    let db = Db::new();
+    db.open();
+    let file = Connection::open(&db.path).expect("the database opens");
+    let keep = |switch: &str, on: i64, by: &str| {
+        file.execute(
+            "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![switch, on, by, START],
+        )
+    };
+    for (refused, check) in [
+        (keep("keep_cool", 1, "Owner"), "switch IN"),
+        (keep("keep_warm", 2, "Owner"), "is_on IN"),
+        (keep("keep_warm", 1, "Architect"), "by IN"),
+    ] {
+        let message = refused.expect_err("the row is refused").to_string();
+        assert!(
+            message.contains("CHECK constraint failed") && message.contains(check),
+            "{message}"
+        );
+    }
+    // The name of every switch the code has is one the table takes, so that one added to the code without the table's
+    // check being widened fails here; and so is the retired pause's, whose rows stay as what was.
+    for switch in Switch::ALL {
+        assert_eq!(keep(switch.name(), 1, "Owner"), Ok(1), "{switch:?} is refused");
+    }
+    assert_eq!(
+        keep("everything_paused", 1, "Owner"),
+        Ok(1),
+        "the retired pause's name is refused"
+    );
+    assert_eq!(
+        Switch::ALL.map(Switch::name).iter().collect::<BTreeSet<_>>().len(),
+        Switch::ALL.len(),
+        "two switches have one name"
+    );
 }

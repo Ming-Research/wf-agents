@@ -83,9 +83,10 @@ impl<H: Host> Host for Answering<H> {
         branch: &Branch<'_>,
         named: &Named,
         asking: Asking,
+        repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
-        let ran = self.host.run_tests(branch, named, asking, stop).await;
+        let ran = self.host.run_tests(branch, named, asking, repository, stop).await;
         self.tell(matches!(ran, Ok(Some(_))));
         ran
     }

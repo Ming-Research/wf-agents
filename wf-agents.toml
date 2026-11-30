@@ -112,12 +112,22 @@ too_long = "2h"
 merge_method = "squash"
 delete_branch = true
 
-# The paths that govern the project's agents, which the owner changes: where a work's change against main touches one,
-# the work says why each such change is needed (`flow/agents/return/fields/protected_changes.toml`) or takes it back,
-# and the engine asks the owner whether the change stays (`flow/agents/asks.toml`). A path ending in `/` is a
-# directory and everything in it. The declaration is listed, since it names commands the engine runs.
+# The paths that govern the project's agents and the store's tables, which the owner changes: where a work's change
+# against main touches one, the work says why each such change is needed (`flow/agents/return/fields/protected_changes.toml`)
+# or takes it back, and the engine asks the owner whether the change stays (`flow/agents/asks.toml`). A path ending in `/`
+# is a directory and everything in it. The declaration is listed, since it names commands the engine runs. The schema
+# defines the store's tables, so a change to a table is the owner's to see before it merges.
 [protected]
-paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", "wf-agents.toml"]
+paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", "wf-agents.toml", "db/schema.sql"]
+
+# What a work says of a change under one of those paths, besides why it is needed: each path it names is one of them,
+# and the agents that may change the work are told its words where they are told the paths
+# (`flow/agents/your_line.toml`).
+[protected.say]
+"AGENTS.md" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
+"design/constitution.md" = "what shows that the rule must change"
+"design/principles/" = "what shows that the rule must change"
+"flow/" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
 
 # The project's heavy commands, which take the host's processor, such as building, testing and measuring, each a command
 # with the start of its arguments: no agent runs them, and the project's tests are had through `run_tests` (principle

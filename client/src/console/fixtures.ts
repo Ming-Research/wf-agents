@@ -272,11 +272,11 @@ const spentOf = (dollars: number, hours: number, rounds: number): Spent => ({
   rounds,
 });
 
-/// Where made-up works' time went, one for each in turn.
+/// Where made-up works' time went, one for each in turn: among them each wait the engine tells apart.
 const BARS = [
-  'mmmmmmtt..mmmmmmmmtttt....mmmmmm',
-  'mmm.....mmmmmmmmmmtttmmmmmm..mmm',
-  'mmmmtttttttt....mmmmmmmmm...mmmm',
+  'mmmmmmttllmmmmmmmmttttggmmmmmmmm',
+  'wwmmmnnuummmmmmmmmtttmmmmmmffmmm',
+  'ssmmmmttttrrrrttmmmmmmmmm...mmmm',
 ];
 
 /// Whether a made-up work has begun: a round is under way, or a cell of it has run.
@@ -705,7 +705,6 @@ export function stateItems(start = Date.now()): {
       version: 1,
       engine: q.engine,
       waits: true,
-      tree: false,
       withdrawn: null,
       ask: q.ask,
       options: q.options.map(([does, follows]) => ({ does, follows })),
@@ -728,7 +727,7 @@ export function stateItems(start = Date.now()): {
     改了受保护文件等你批准: asking('merge', 'This work changes files the project protects.', {
       name: 'protected_files',
       engine: true,
-      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md`: it gives none.',
+      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md` (+12 −9 words): it gives none.',
       options: [
         ['Let it merge', 'the change merges with the work as it stands.'],
         [
@@ -952,10 +951,10 @@ export function stateItems(start = Date.now()): {
   const [, , plan] = MOCK_SECTIONS;
   over('跟进的条目', [
     follow(s('代理这一轮在跑'), [
-      { kind: 'section', block: plan },
+      { kind: 'section', block: plan, read: FOLLOWED_READ },
       { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at },
     ]),
-    follow(s('合并了'), [{ kind: 'section', block: plan }]),
+    follow(s('合并了'), [{ kind: 'section', block: plan, read: null }]),
     follow(s('取消了')),
     answered,
     waiting,
@@ -968,6 +967,10 @@ export function stateItems(start = Date.now()): {
 /// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
 /// clears them all.
 const FOLLOWED_SEEN = 20;
+
+/// The place of the version of the made-up plan that a made-up work counts as read: the plan of the work under way is
+/// new with an earlier version to be compared with, and the plan of the work merged has none, so that it is lit whole.
+const FOLLOWED_READ = 12;
 
 /// The made-up items, each some item depends on given its main dependent, which the engine's store keeps of real
 /// items: here the first by number of the items that depend on it.
@@ -1028,7 +1031,6 @@ const QUESTIONS: Record<number, Question[]> = {
       version: 2,
       engine: false,
       waits: true,
-      tree: true,
       withdrawn: null,
       ask: 'Should a stale run be abandoned at once or kept a day?',
       options: [
@@ -1044,7 +1046,6 @@ const QUESTIONS: Record<number, Question[]> = {
       version: 1,
       engine: false,
       waits: false,
-      tree: false,
       withdrawn: null,
       ask: 'How long may a run rest before it is stale?',
       options: [

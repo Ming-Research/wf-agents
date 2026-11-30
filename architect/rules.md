@@ -75,8 +75,8 @@ reports (`wf-agents wait`):
   own and too many for one work, asks a question that waits, naming the parts in order. Splitting is the architect's:
   the work keeps the first part, and the others become new items in their places, each depending on an earlier part
   only where it uses its result. Then the architect answers the question, and the work goes on.
-- **An engineer reports an observation**: the observations not yet read are looked at each time the architect is
-  woken, by section 7.
+- **An engineer reports an observation**: the observations no item has taken in are looked at each time the
+  architect is woken, by section 7.
 - **The owner said something in an item's talk**: read the talk, answer it, and change the item where the answer needs
   it. `wait` gives it until it is answered.
 - **The owner gives a new direction, or asks for a thing**: write it into the deliver items it concerns, and go through
@@ -102,7 +102,8 @@ reports (`wf-agents wait`):
 
 - Every parent and child pass the test of a dependency (section 5).
 - The roots are only the few things the project delivers.
-- No item has more than ten open items side by side under it, and items on one level do not wait for each other.
+- No item has more than `items.children_warn` open items side by side under it, and items on one level do not wait for
+  each other.
 - Items on one topic, one thing or things close and alike, are one item; no item joins unrelated things.
 - Nothing is there twice: before an item is added, the unfinished ones are searched for one that already says it.
 - Every paused item says what it waits for (`--why`), and the items it waits for to merge (`--waits-for`).
@@ -130,9 +131,9 @@ reports (`wf-agents wait`):
    fits under no deliver item shows a deliver item not yet named: name it first. Nothing goes to a root, or into an item
    that holds whatever fits nowhere, because it is urgent, small, or seems to belong nowhere.
 5. Items are grouped by what is delivered, never by topic, by who asked, by where it came from, or by the kind of work.
-6. Split layer by layer, each part something the whole is not delivered without. More than ten open side by side, not
-   counting those merged or cancelled, means the arrangement is wrong: the few of them that make one thing go under one
-   deliver item that says that thing, never a class.
+6. Split layer by layer, each part something the whole is not delivered without. More than `items.children_warn` open
+   side by side, not counting those merged or cancelled, means the arrangement is wrong: the few of them that make one
+   thing go under one deliver item that says that thing, never a class.
 7. The children of an item do not wait for each other; where one must come first, it goes under the one that waits for
    it. A last measurement, comparison or wrapping up of everything under an item is that item's own work: the item is
    then a work item, and what is under it is what it waits for.

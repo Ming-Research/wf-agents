@@ -1,0 +1,14 @@
+{
+ "t0.stable": {
+  "evidence": "input_tokens [16264, 16264, 16264], spread 0.0 of the median",
+  "verdict": "YES"
+ },
+ "t0.usage_per_call": {
+  "evidence": "calls per session [1, 1, 1]",
+  "verdict": "YES"
+ },
+ "t0.window_resolution": {
+  "evidence": "(primary percent, secondary percent, credits used since the series began) after each call: [(1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, 0.0)]",
+  "verdict": "NO"
+ }
+}

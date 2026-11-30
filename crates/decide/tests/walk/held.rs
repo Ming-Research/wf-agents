@@ -1,9 +1,9 @@
 //! A work held back for the items it depends on, at the corners: what the hold meets besides a call, a question and a
-//! limit. The reference is the design tree: decision dependencies-hold-a-started-work-where-it-would-run (what only a
-//! source outside the work makes hold, of a cell a run of which has finished, holds back the run the walk comes to; the
-//! work waits at that cell; no round begins), decision conditions-and-preconditions (a skipped cell holds nothing),
-//! decision a-work-no-cell-can-move-is-stalled (a work that waits for a source outside the work is not stalled), and
-//! decision the-walk-goes-from-the-first-cell (what comes after a cell is held by it, what comes before is not).
+//! limit. What each expects is taken from these rules: what only a source outside the work makes hold, of a cell a run
+//! of which has finished, holds back the run the walk comes to, the work waits at that cell, and no round begins; a
+//! skipped cell holds nothing (decision conditions-and-preconditions); a work that waits for a source outside the work
+//! is not stalled; and what comes after a cell is held by it, what comes before is not (decision
+//! the-walk-goes-from-the-first-cell).
 
 use decide::{Test, TestKind, TestName};
 

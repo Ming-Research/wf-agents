@@ -3,12 +3,12 @@
 //! return is taken, the versions of the group's blocks that ran the round are consumed, and the cell does not run again
 //! for them. And of every cell of the flow, each datum or group it watches named as dealt with is taken by the run's
 //! check for any block of it that ran the round, and consumes that block. The implementation reads the plan's
-//! conditions through the group but does not write them: its return that does is sent back, while the plan's writers
-//! write them.
+//! conditions through the group but does not write them: its return that does is sent back, while the cells on the line
+//! of the plan's writer write them.
 
 use std::collections::BTreeMap;
 
-use decide::run::{Log, Requires, Return, Round, Step, Told, Unmet, next};
+use decide::run::{Log, Requires, Return, ReturnRules, Round, Step, Told, Unmet, next};
 use decide::{BlockId, Decision, End, RunId};
 use engine::{Effect, Given};
 
@@ -76,10 +76,12 @@ fn the_plan_s_second_look_run_by_the_plan_s_group_deals_with_it_by_its_name_once
     assert!(!sent_back(&effects, run), "the return is sent back: {effects:?}");
     // Each block of the plan the research wrote ran the round, and is dealt with.
     assert_eq!(dealt_with(&w, run), blocks(&["plan_owner", "plan_agent", "acceptance"]));
-    // The plan's reviews run next, then the implementation, and the second look never again.
+    // The plan's reviews run next, then the owner is asked of its choices and it is built, and the second look never
+    // runs again.
     assert_eq!(w.round().1, "P1");
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
+    w.hands_in("Q1", &[], Vec::new());
     w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
     merges(&mut w);
@@ -92,6 +94,7 @@ fn the_review_run_by_the_change_s_group_deals_with_it_by_its_name_once() {
     w.hands_in("R2", &[], Vec::new());
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
+    w.hands_in("Q1", &[], Vec::new());
     w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
     let (run, cell) = w.round();
     assert_eq!(cell, "T1");
@@ -132,10 +135,16 @@ fn each_datum_or_group_a_cell_watches_named_as_dealt_with_is_taken_for_any_block
                     spec.id,
                     watched.name
                 );
+                // This test's returns write no choice and must write nothing, which a value that stands with nothing
+                // but some blocks, or an answer to the owner alone, would bear on.
+                let rules = ReturnRules {
+                    verdicts: cell.verdicts.clone(),
+                    ..ReturnRules::default()
+                };
                 let requires = Requires {
                     outputs: &cell.outputs,
                     groups: &cell.groups,
-                    must_write: &[],
+                    rules: &rules,
                     choices: &choices,
                     returns: 3,
                     told: &told,
@@ -143,10 +152,6 @@ fn each_datum_or_group_a_cell_watches_named_as_dealt_with_is_taken_for_any_block
                     // answer.
                     answered_by: &BTreeMap::new(),
                     dialogues: &cell.dialogues,
-                    verdicts: &cell.verdicts,
-                    // This test's returns write no choice and must write nothing, which a value that stands with
-                    // nothing but some blocks, or an answer to the owner alone, would bear on.
-                    nothing_but: &BTreeMap::new(),
                     questions: None,
                     words: None,
                     stuck: None,
@@ -211,6 +216,7 @@ fn a_return_of_the_implementation_that_writes_the_acceptance_is_sent_back() {
     w.hands_in("R2", &[], Vec::new());
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
+    w.hands_in("Q1", &[], Vec::new());
     let (run, cell) = w.round();
     assert_eq!(cell, "I1");
     let told = w.told(run, "I1");

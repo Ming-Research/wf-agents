@@ -116,7 +116,8 @@ struct Inner<H> {
     data: PathBuf,
     /// The installation's part of the names of the works' branches and worktrees.
     tag: String,
-    /// Held while an act or the watch of main works in the repository.
+    /// Held while an act, the watch of main or a call of the tool `run_tests` works in the repository; the tools are
+    /// given it ([`Acts::repository`]).
     repository: Arc<Mutex<()>>,
     held: Held<(WorkNumber, RunId, usize), RoundReply>,
     /// Told after each merge, so that the watch of main looks at once.
@@ -157,7 +158,7 @@ impl<H: Host> Acts<H> {
     }
 
     /// The lock the acts hold while they work in the project's repository, which the tools take as they make and take
-    /// away a checkout there.
+    /// away a checkout there, so that only one of them works there at a time.
     pub fn repository(&self) -> Arc<Mutex<()>> {
         self.inner.repository.clone()
     }
@@ -187,18 +188,22 @@ pub const WATCH: Duration = Duration::from_secs(60);
 
 /// The watch of main: it looks at the head of main on the host, every so often and right after each merge of the
 /// acts', and says what it found, for the loop to write into the block of main of each work ([`MAIN`]). A head that
-/// could not be read is said on the standard error, once until it can be again.
+/// could not be read is said too, with why, at each look until it can be: the loop keeps it for the owner's page, and
+/// main's block keeps the last head that was read.
 pub struct Watch(Box<dyn FnOnce(Say) -> Watching + Send>);
 
+/// What one look of the watch found: main's head, or why it could not be read.
+pub type Head = Result<String, String>;
+
 /// What the watch says what it found to.
-type Say = Box<dyn Fn(String) + Send + Sync>;
+type Say = Box<dyn Fn(Head) + Send + Sync>;
 
 /// The watch under way.
 type Watching = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl Watch {
-    /// Watches until the process ends, saying each look's head to `say`.
-    pub async fn run(self, say: impl Fn(String) + Send + Sync + 'static) {
+    /// Watches until the process ends, saying what each look found to `say`.
+    pub async fn run(self, say: impl Fn(Head) + Send + Sync + 'static) {
         (self.0)(Box::new(say)).await;
     }
 }
@@ -238,35 +243,47 @@ impl<H: Host> Rounds for Acts<H> {
             match done {
                 Ok(Done::HandsIn(came)) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(*came, Spent::default());
+                        reply.ended(*came, Spent::NOTHING);
                     }
                 }
                 Ok(Done::Stopped) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(Came::hands_in(Vec::new()), Spent::default());
+                        reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
                     }
                 }
                 Err(failed) => {
                     // The network to the act's own host is looked at, off the loop.
                     let host = inner.look.clone();
+                    // A look that panicked is not taken for a host out of reach: it is said with the failure.
+                    let broke = std::sync::Mutex::new(None::<String>);
                     let look = async || {
                         let host = host?;
-                        Some(
-                            tokio::task::spawn_blocking(move || host.reached())
-                                .await
-                                .unwrap_or(false),
-                        )
+                        match looked_at(host).await {
+                            Ok(reached) => Some(reached),
+                            Err(e) => {
+                                *broke.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
+                                Some(false)
+                            }
+                        }
                     };
                     let kind = failing::kind(&failed, look).await;
+                    let broke = broke.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let failed = match broke {
+                        Some(e) => Failed {
+                            why: format!("{}\n(the look at the host failed: {e})", failed.why),
+                            ..failed
+                        },
+                        None => failed,
+                    };
                     // What kept the host from the act is told only of a round kept from running, not of one that
                     // waits with every work because the look found the host out of reach.
                     let hindrance = failed.hindrance.filter(|_| kind == Failure::Held);
                     match inner.held.fail(key) {
                         // An act of the engine's takes no cost and no tokens, failed or not.
                         Some(Failing::Fail(reply)) => {
-                            reply.failed_as(kind, None, hindrance, failed.why, Spent::default())
+                            reply.failed_as(kind, None, hindrance, failed.why, Spent::NOTHING)
                         }
-                        Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::default()),
+                        Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING),
                         None => {}
                     }
                 }
@@ -278,7 +295,7 @@ impl<H: Host> Rounds for Acts<H> {
         prune(&self.inner.held, &round);
         let key = (round.work, round.run, round.number);
         if let Some(reply) = self.inner.held.stop(key, reply) {
-            reply.ended(Came::hands_in(Vec::new()), Spent::default());
+            reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
         }
     }
 
@@ -359,7 +376,7 @@ impl<H: Host> Inner<H> {
         match act {
             "start" => {
                 let started = start(project, &host, &branch, &self.repository).await?;
-                looking().tell(&started.place, teller, false).await;
+                looking().tell(&started.place, teller, false).await?;
                 let (reference, worktree) = (started.place.reference(), started.place.dir.display().to_string());
                 let mut parts = vec![
                     ("branch", reference.as_str()),
@@ -413,7 +430,7 @@ impl<H: Host> Inner<H> {
                 match checked.await {
                     Ok(Some(checked)) => {
                         // The check may have taken main in.
-                        looking.tell(&place, teller, false).await;
+                        looking.tell(&place, teller, false).await?;
                         let handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
                         // A check that holds the work waits for main to move: the work waits for main, not the owner.
                         let waits_for = checked.held.as_ref().and_then(|_| main_block(&round.flow));
@@ -535,11 +552,11 @@ fn merged_or_failed(
 }
 
 impl<H: Host> Inner<H> {
-    /// Looks at main's head every so often and after each merge, saying each head it reads as it reads it, the
+    /// Looks at main's head every so often and after each merge, saying what each look finds as it finds it, the
     /// repository held: a check tells its round of the head it reads the same way, so that the two are said in the
-    /// order they were read, and main's block never goes back to an older head.
+    /// order they were read, and main's block never goes back to an older head. A look that cannot read the head says
+    /// why: it is not taken for a head, nor left unsaid.
     async fn watch(&self, every: Duration, say: Say) {
-        let mut failing: Option<String> = None;
         loop {
             {
                 let _held = self.repository.lock().await;
@@ -547,17 +564,7 @@ impl<H: Host> Inner<H> {
                     Ok(()) => self.host.main().await,
                     Err(why) => Err(why),
                 };
-                match head {
-                    Ok(head) => {
-                        failing = None;
-                        say(head);
-                    }
-                    Err(why) if failing.as_ref() != Some(&why) => {
-                        eprintln!("The head of {} could not be read: {why}", self.project.main);
-                        failing = Some(why);
-                    }
-                    Err(_) => {}
-                }
+                say(head);
             }
             tokio::select! {
                 () = tokio::time::sleep(every) => {}
@@ -624,9 +631,9 @@ pub(crate) type Wrote<'a> = &'a (dyn Fn(BlockId, String) + Sync);
 
 /// What the check holds a work to: the work's head, read of its branch for the check's round, each datum of the branch
 /// told to `wrote` as it now stands, against what each cell that judges the work by its head dealt with last
-/// ([`branch::reviewed`]), none where the flow has no head; for its change under the protected paths, the paths and
-/// the question's words; and the work as it is kept, which says what the owner answered, of that change and of the
-/// questions whose answers go into the design tree; and the tree's rules the check holds the design tree to.
+/// ([`branch::reviewed`]), none where the flow has no head; for its change under the protected paths, the paths, the
+/// question's words, and the work as it is kept, which says what the owner answered of that change; and the tree's rules
+/// the check holds the design tree to.
 pub(crate) struct Gate<'a> {
     pub(crate) branch: &'a mut Looking,
     pub(crate) wrote: Wrote<'a>,
@@ -650,23 +657,22 @@ fn unreviewed<'g>(gate: &'g Gate<'_>) -> Option<&'g str> {
 
 /// Checks the work before its merge: that no merge begun in its worktree is left uncommitted, which the work waits for
 /// the owner for. What the worktree holds besides the commits is no part of what is judged. Then that its branch merges
-/// into the head of main the host gives with no conflict (worked out without changing anything), and that the work's
-/// own change against that main changes the design tree where a question of the work marked `tree` has the owner's answer
-/// ([`crate::tree::unwritten`]), both said where both fail; then that the work's head, read of the branch for the
-/// round, is the one each judge that takes it dealt with last ([`Gate`]), which fails the round in passing otherwise,
-/// so that the judge runs first on the new head and the check is taken again after it; all found holding the
-/// repository. Then main's head is merged into the branch, where it does not hold it, as a commit of the engine's (a
-/// file git does not track that stands where the merge writes a file is moved out of the worktree first, and said in
-/// [`Checked::set_aside`]), so that what is judged is what a merge would land, which fails the check where it changes
-/// nothing against main, there being nothing to merge; then that, where the work's change changes the design tree,
-/// that commit holds the tree's files in their forms ([`crate::tree::unformed`]), so that a fault only main and the
-/// work together make is found; then that commit's own change under the paths the project protects is empty or one
-/// the owner let merge, which fails the check otherwise, with what the engine asks of it, and fails it too where it
-/// cannot be looked at ([`crate::protected`]); then the host's verdict on the commit, waited for without the
-/// repository, as the round of the check that asks finds it, which may hold the work where what failed fails on main as
-/// well, and may observe what it found beyond the work. The head of main it is checked against is told to `reads` as it
-/// is read, the repository held, so that what the round read is said before any look at main after it. Says why where
-/// it could not check, and gives none where it was stopped; what failed is what was found, not a reason to fail.
+/// into the head of main the host gives with no conflict (worked out without changing anything); then that the work's
+/// head, read of the branch for the round, is the one each judge that takes it dealt with last ([`Gate`]), which fails
+/// the round in passing otherwise, so that the judge runs first on the new head and the check is taken again after it;
+/// all found holding the repository. Then main's head is merged into the branch, where it does not hold it, as a commit
+/// of the engine's (a file git does not track that stands where the merge writes a file is moved out of the worktree
+/// first, and said in [`Checked::set_aside`]), so that what is judged is what a merge would land, which fails the check
+/// where it changes nothing against main, there being nothing to merge; then that, where the work's change changes the
+/// design tree, that commit holds the tree's files in their forms ([`crate::tree::unformed`]), so that a fault only
+/// main and the work together make is found; then that the owner let merge each file of that commit's own change under
+/// the paths the project protects, which fails the check otherwise, with what the engine asks of those he did not, and
+/// fails it too where the change cannot be looked at ([`crate::protected`]); then the host's verdict on the commit,
+/// waited for without the repository, as the round of the check that asks finds it, which may hold the work where what
+/// failed fails on main as well, and may observe what it found beyond the work. The head of main it is checked against
+/// is told to `reads` as it is read, the repository held, so that what the round read is said before any look at main
+/// after it. Says why where it could not check, and gives none where it was stopped; what failed is what was found, not
+/// a reason to fail.
 pub(crate) async fn check(
     project: &Project,
     host: &impl Host,
@@ -708,11 +714,8 @@ pub(crate) async fn check(
             );
             return Err(Failed::refused(refused));
         }
-        // A conflict with main and an answer missing from the design tree are both said where both are found: neither
-        // look depends on the other, and one commit mends both.
-        let mut failed = Vec::new();
         if let Some(conflict) = git::conflicts(project, &main, &commit).await? {
-            failed.push(fill(
+            let failed = fill(
                 &words.found.conflict,
                 &[
                     ("main", &project.main),
@@ -720,18 +723,8 @@ pub(crate) async fn check(
                     ("files", &conflict.files),
                     ("kinds", &conflict.kinds),
                 ],
-            ));
-        }
-        // An answer that takes the recommended option to a question that does not wait runs no cell, so one given after
-        // the change was handed in is found only here. The check has no return that says anything beside its work.
-        let unwritten = crate::tree::unwritten(project, place, &main, &project.tree, gate.work, &[]).await?;
-        if !unwritten.is_empty() {
-            let questions = unwritten.join("\n");
-            let slots = [("main", project.main.as_str()), ("questions", questions.as_str())];
-            failed.push(fill(&words.found.tree_unchanged, &slots));
-        }
-        if !failed.is_empty() {
-            return Ok(Some(found(failed.join("\n\n"))));
+            );
+            return Ok(Some(found(failed)));
         }
         // Each datum of the branch is told to the round as it now stands, a new version where none says it: the round
         // consumes the head it judged, so that a version written since its run began runs the check no more.
@@ -746,7 +739,7 @@ pub(crate) async fn check(
         // What the engine moved out of the worktree for its merge is read where it stands, so that a check made again
         // after the engine stopped says it as the first did.
         let set_aside = if took_in {
-            git::set_aside_for(&dir, &main)
+            git::set_aside_for(&dir, &main)?
         } else {
             Vec::new()
         };
@@ -810,8 +803,9 @@ pub(crate) async fn check(
         };
         // The check has no return to say why: it asks with what the question that stands says of each file as it is.
         checked.asks = protected::asking(gate.work, ask, &change, &Default::default());
-        if !change.files.is_empty() && !protected::let_merge(gate.work, ask, &change) {
-            let files: Vec<String> = change.files.iter().map(|file| file.path.clone()).collect();
+        let held = protected::held(gate.work, ask, &change);
+        if !held.is_empty() {
+            let files: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
             let failed = fill(
                 &words.found.protected,
                 &[("question", &ask.name), ("files", &files.join("\n"))],
@@ -841,32 +835,26 @@ fn main_block(flow: &Compiled) -> Option<BlockId> {
 }
 
 /// What the block of main of the flow says of main's head, as the watch writes it ([`MAIN`]): the block, and its
-/// content at each head; none where the flow has no block of main, or one that gives no words for it.
+/// content at each head; none where the flow has no block of main. The compiler refuses a block of main that gives no
+/// words for it ([`driver::texts`]).
 fn main_at<'a>(flow: &'a Compiled, main: &'a str) -> impl Fn(&str) -> Option<(BlockId, String)> + 'a {
     let block = (flow.blocks.iter()).find(|(_, block)| block.writers.outside.as_deref() == Some(MAIN));
-    let says = block.and_then(|(id, block)| Some((id, block.writes.get("text")?)));
+    let says = block.map(|(id, block)| (id, block.writes.must(driver::TEXT)));
     move |head| says.map(|(id, text)| (id.clone(), fill(text, &[("main", main), ("head", head)])))
 }
 
 /// What is wrong with the flow for the watch of main, each in words with the file that says what is written there: the
-/// block of [`MAIN`] gives in its `writes` the `text` the watch fills, so that none is written empty, and that text
-/// holds the head (`{head}`), which is how the driver tells whether a run of the tests was on the head main has now
-/// ([`driver::red_main`]). A flow with any of these is not run, whatever carries its works out.
+/// text of the block of [`MAIN`] holds the head (`{head}`), which is how the driver tells whether a run of the tests was
+/// on the head main has now ([`driver::red_main`]). That the block gives the text is checked as the flow is compiled
+/// ([`driver::texts`]). A flow with any of these is not run, whatever carries its works out.
 pub fn main_faults(flow: &Compiled) -> Vec<String> {
     let mut faults = Vec::new();
     for (name, block) in (flow.blocks.iter()).filter(|(_, block)| block.writers.outside.as_deref() == Some(MAIN)) {
-        let fault = |what: &str| {
-            format!(
-                "the flow {}, {}: the block {name} (from {MAIN}): {what}",
+        if !block.writes.must(driver::TEXT).contains("{head}") {
+            faults.push(format!(
+                "the flow {}, {}: the block {name} (from {MAIN}): its text must say the head of main, as {{head}}",
                 flow.name, block.file
-            )
-        };
-        match block.writes.get("text") {
-            None => faults.push(fault("its writes must give text")),
-            Some(text) if !text.contains("{head}") => {
-                faults.push(fault("its text must say the head of main, as {head}"));
-            }
-            Some(_) => {}
+            ));
         }
     }
     faults
@@ -1124,6 +1112,14 @@ fn passed(flow: &Compiled, work: &Work, words: &CheckWords) -> Result<Option<Str
     }
 }
 
+/// Whether the host the acts run on is reached, the look made off the loop; why, where the look itself panicked or was
+/// cancelled, which is not a host out of reach.
+async fn looked_at(host: Arc<dyn service::Network>) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || host.reached())
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1131,7 +1127,6 @@ mod tests {
     use crate::git::tests::{Repo, commit, marking, run};
     use crate::host::fake::{Asked, Fake};
     use crate::host::{Local, Named, Verdict};
-    use crate::tree::tests::{asked, asked_in, withdrawn};
 
     fn outputs() -> Vec<(BlockId, Option<Vec<String>>)> {
         vec![
@@ -1156,6 +1151,34 @@ mod tests {
         }
     }
 
+    /// A host whose look panics.
+    struct Panics;
+
+    impl service::Network for Panics {
+        fn reached(&self) -> bool {
+            panic!("the look at the host broke");
+        }
+    }
+
+    /// A host that is not reached.
+    struct Out;
+
+    impl service::Network for Out {
+        fn reached(&self) -> bool {
+            false
+        }
+    }
+
+    // A look at the acts' host that panics is why, and a host that is not reached is no why: the first is said with the
+    // act's failure, the second is a host out of reach. Fails where a panic of the look reads as `false`, a host out of
+    // reach. A few milliseconds, one thread of the blocking pool; no other test holds the look.
+    #[tokio::test]
+    async fn a_look_at_the_acts_host_that_panics_is_why_and_not_a_host_out_of_reach() {
+        let said = looked_at(Arc::new(Panics)).await.expect_err("the look panicked");
+        assert!(said.contains("panicked"), "{said}");
+        assert_eq!(looked_at(Arc::new(Out)).await, Ok(false));
+    }
+
     #[test]
     fn the_merge_reads_back_the_commit_the_check_wrote_in_the_repository_s_words() {
         assert_eq!(word_faults(&words().check), Vec::<String>::new());
@@ -1178,8 +1201,9 @@ mod tests {
         }
     }
 
-    /// A flow that watches main, its block of main given as the TOML after `[blocks.main]`'s own line.
-    fn watched(main: &str) -> Compiled {
+    /// A flow that watches main, its block of main given as the TOML after `[blocks.main]`'s own line, compiled against
+    /// what the engine has, or why it is refused.
+    fn compiling(main: &str) -> Result<Compiled, Vec<flow::Fault>> {
         let source = flow::Source {
             flow: format!(
                 "name = \"watched\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n\
@@ -1195,20 +1219,33 @@ mod tests {
         };
         let has = flow::Has {
             sources: ["main".to_string()].into(),
+            texts: driver::texts(),
             acts: ["merge".to_string()].into(),
             ..Default::default()
         };
-        flow::compile(&source, &has).expect("the flow compiles")
+        flow::compile(&source, &has)
     }
 
+    fn watched(main: &str) -> Compiled {
+        compiling(main).expect("the flow compiles")
+    }
+
+    // The block of main gives the words the watch fills as the flow is compiled, so that none is written empty; the
+    // words must say the head, which is how the driver tells which head a run of the tests was on.
     #[test]
-    fn a_block_of_main_that_gives_no_words_for_the_watch_is_a_fault_of_its_file() {
+    fn a_block_of_main_that_gives_no_words_for_the_watch_is_refused_and_words_without_the_head_are_a_fault_of_its_file()
+    {
         let given = watched("writes = { text = \"Main is at {head}.\" }\n");
         assert_eq!(main_faults(&given), Vec::<String>::new());
-        let faults = main_faults(&watched(""));
+        let refused = compiling("").expect_err("a block of main with no words is refused");
+        assert_eq!(refused.len(), 1, "{refused:?}");
         assert_eq!(
-            faults,
-            ["the flow watched, flow.toml: the block main (from main): its writes must give text"]
+            refused[0].what,
+            flow::FaultKind::MissingText {
+                block: "main".to_string(),
+                source: "main".to_string(),
+                keys: vec!["text".to_string()],
+            }
         );
         // Words that do not say the head leave the driver unable to tell which head a run of the tests was on.
         let faults = main_faults(&watched("writes = { text = \"Main moved.\" }\n"));
@@ -1671,7 +1708,7 @@ mod tests {
             .unwrap_or_default();
         assert!(
             matches!(&checked.asks, Some(Question::Asked { ask, .. })
-                if ask.contains(&format!("`AGENTS.md`: {no_reason}\n\n```diff\n"))),
+                if ask.contains(&format!("`AGENTS.md` (+1 −0 words): {no_reason}\n\n```diff\n"))),
             "{checked:?}"
         );
         assert_eq!(host.asked(), [Asked::Main], "the host is not asked for a verdict");
@@ -1705,7 +1742,7 @@ mod tests {
     async fn the_owners_yes_lets_that_very_change_pass_to_the_host_and_no_other() {
         let repo = Repo::new("true");
         let (place, main) = changing_a_protected_file(&repo).await;
-        let protecting = protecting(&["AGENTS.md"]);
+        let protecting = protecting(&["AGENTS.md", "farewell.md"]);
         let words = protecting.words.clone().unwrap();
         let first = check_held(&repo, &Fake::new(&main), &protecting, &Work::default()).await;
         let work = crate::protected::tests::asked_with(first.asks.clone().unwrap(), Some(words.merges));
@@ -1717,6 +1754,19 @@ mod tests {
             "{checked:?}"
         );
         assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
+        // Another protected file holds the check, which names it alone: the one let merge stays let merge.
+        commit(&place.dir, "farewell.md", "Bye.\n");
+        let beside = check_held(&repo, &Fake::new(&main), &protecting, &work).await;
+        let failed = beside.failed.as_deref().unwrap_or_default();
+        assert!(
+            failed.contains("farewell.md") && !failed.contains("AGENTS.md"),
+            "{beside:?}"
+        );
+        assert!(
+            matches!(&beside.asks, Some(Question::Asked { ask, .. })
+                if ask.contains("farewell.md") && !ask.contains("AGENTS.md")),
+            "{beside:?}"
+        );
         // The change changed after the yes: asked anew, and it fails.
         commit(&place.dir, "AGENTS.md", "Other rules.\n");
         let changed = check_held(&repo, &Fake::new(&main), &protecting, &work).await;
@@ -1987,57 +2037,6 @@ mod tests {
         (started.place, main)
     }
 
-    /// What the check says where these questions, marked `tree`, have the owner's answer, and the work's change against
-    /// main changes nothing in the design tree.
-    fn not_in_the_tree(questions: &[&str]) -> String {
-        let questions = questions.join("\n");
-        fill(
-            &words().check.found.tree_unchanged,
-            &[("main", "main"), ("questions", &questions)],
-        )
-    }
-
-    // The owner answers a question marked `tree` after the change was handed in, taking the option it recommended,
-    // which runs no cell: the check finds the answer missing from the tree, names the question and asks the host for
-    // no verdict; once the work commits a file of the tree, it goes on to the host. Well under a second alone: a
-    // repository on disk and the fake host; no other test holds the check to the owner's answers.
-    #[tokio::test]
-    async fn an_answer_marked_tree_that_the_works_change_leaves_out_of_the_tree_fails_the_check() {
-        let repo = Repo::new("true");
-        let (place, main) = building(&repo).await;
-        let work = asked_in(vec![(asked("placement", Some(true)), true)]);
-        let host = Fake::new(&main).judges(Ok(Some(passes())));
-        let checked = check_held(&repo, &host, &Protecting::default(), &work).await;
-        assert_eq!(checked.failed, Some(not_in_the_tree(&["placement"])), "{checked:?}");
-        assert_eq!(host.asked(), [Asked::Main], "the host is not asked for a verdict");
-        std::fs::create_dir_all(place.dir.join("design")).unwrap();
-        commit(&place.dir, "design/greeting.md", "The option taken.\n");
-        let host = Fake::new(&main).judges(Ok(Some(passes())));
-        let checked = check_held(&repo, &host, &Protecting::default(), &work).await;
-        assert_eq!(checked.failed, None, "{checked:?}");
-        assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
-    }
-
-    // The work's change leaves the tree as main has it, and the work holds an answered question marked no, one kept
-    // before questions said `tree`, and one marked `tree` and withdrawn since its answer: none holds the check, which
-    // goes on to the host. Well under a second alone: three checks in one repository on disk with the fake host; it
-    // catches a check that names a question the look at a return would not name.
-    #[tokio::test]
-    async fn an_answer_marked_no_or_not_marked_or_one_withdrawn_does_not_hold_the_check() {
-        let repo = Repo::new("true");
-        let (_, main) = building(&repo).await;
-        for work in [
-            asked_in(vec![(asked("placement", Some(false)), true)]),
-            asked_in(vec![(asked("placement", None), true)]),
-            withdrawn(asked_in(vec![(asked("placement", Some(true)), true)]), "placement"),
-        ] {
-            let host = Fake::new(&main).judges(Ok(Some(passes())));
-            let checked = check_held(&repo, &host, &Protecting::default(), &work).await;
-            assert_eq!(checked.failed, None, "{checked:?}");
-            assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
-        }
-    }
-
     /// What the check says where the commit that would merge holds files of the design tree that are not in their
     /// forms: these faults, a line each.
     fn not_in_form(faults: &[&str]) -> String {
@@ -2120,34 +2119,6 @@ mod tests {
         let checked = check_held(&repo, &host, &Protecting::default(), &Work::default()).await;
         assert_eq!(checked.failed, None, "{checked:?}");
         assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
-    }
-
-    // A conflict with main and answers missing from the tree are both said, a blank line between, so that one commit
-    // of the work mends both. Well under a second alone: a repository on disk and the fake host; no other test holds
-    // the check to say both.
-    #[tokio::test]
-    async fn a_conflict_and_answers_missing_from_the_tree_are_said_together() {
-        let repo = Repo::new("true");
-        let local = run(&repo.project.repo, &["rev-parse", "main"]);
-        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
-        commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
-        let main = aside(&repo, "greeting.txt", "Good day.\n");
-        let work = asked_in(vec![
-            (asked("wording", Some(true)), true),
-            (asked("placement", Some(true)), true),
-        ]);
-        let host = Fake::new(&main);
-        let checked = check_held(&repo, &host, &Protecting::default(), &work).await;
-        let failed = checked.failed.expect("the check fails");
-        let tree = format!("\n\n{}", not_in_the_tree(&["placement", "wording"]));
-        let conflict = failed
-            .strip_suffix(&tree)
-            .expect("the answers are said after the conflict");
-        assert!(
-            conflict.starts_with("The branch does not merge") && conflict.contains("greeting.txt"),
-            "{failed}"
-        );
-        assert_eq!(host.asked(), [Asked::Main]);
     }
 
     #[tokio::test]
@@ -2478,7 +2449,11 @@ mod tests {
         );
         let said = std::fs::read_to_string(dir.join("weather.txt"));
         assert_eq!(said.as_deref().ok(), Some("Mine.\n"));
-        assert!(git::set_aside_for(dir, &main).is_empty());
+        assert!(
+            git::set_aside_for(dir, &main)
+                .expect("the aside directory is read")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -2564,9 +2539,9 @@ mod tests {
 
     // What the project's check leaves running as it ends is stopped, and said through the way of saying what the host
     // found of what ran it, before its verdict or its result is given: for the act's round that ran it as the check
-    // before the merge, and for the call of `run_tests` that ran it on the worktree. Nobody reads what it does once the
-    // check has ended. Under a second alone, most of it the two leftovers ending on TERM; no other test holds a check of
-    // the local host that leaves something running.
+    // before the merge, and for the call of `run_tests` that ran it on a checkout of its commit. Nobody reads what it
+    // does once the check has ended. Under a second alone, most of it the two leftovers ending on TERM; no other test
+    // holds a check of the local host that leaves something running.
     #[tokio::test]
     async fn what_the_local_check_leaves_running_is_stopped_and_said_for_its_round_or_call() {
         let mut repo = Repo::new("true");
@@ -2622,16 +2597,23 @@ mod tests {
         let call = decide::CallId(4);
         let mut stop = Stop::never().hosting(reply.hosting());
         let ran = host
-            .run_tests(&branch(&work.place), &Named::default(), Asking::Call(call), &mut stop)
+            .run_tests(
+                &branch(&work.place),
+                &Named::default(),
+                Asking::Call(call),
+                &lock,
+                &mut stop,
+            )
             .await;
         assert!(ran.expect("it ran").is_some(), "nothing stopped it");
         assert!(stopped(), "what the check left runs on after its result was given");
         let of = work::Left::Call { call };
-        // The local host reads no JUnit, so it says the run of its command with no job and no test before it ends.
+        // The local host reads no JUnit, so it says the run of its command, on the commit it ran, with no job and no test
+        // before it ends.
         let reading = work::Reading {
             asking: Asking::Call(call).name(),
             source: work::Source::Command,
-            commit: String::new(),
+            commit,
             workflow: String::new(),
             jobs: Vec::new(),
             tests: Vec::new(),
@@ -2646,8 +2628,7 @@ mod tests {
     }
 
     // The checkout registers a worktree in the repository, as the acts' own worktrees are, so it is made holding the
-    // repository (decision the-repository-is-worked-in-one-act-at-a-time): nothing of it begins while another act
-    // holds the lock.
+    // repository: nothing of it begins while another act holds the lock.
     #[tokio::test]
     async fn the_local_check_makes_its_checkout_holding_the_repository() {
         let (repo, host, place, commit, [started, release, _]) = waiting_check().await;
@@ -2899,7 +2880,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_watch_reads_nothing_of_a_repository_whose_configuration_is_refused() {
+    async fn the_watch_says_why_it_reads_nothing_of_a_repository_whose_configuration_is_refused() {
         let repo = Repo::new("true");
         run(&repo.project.repo, &["config", "core.pager", "less"]);
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
@@ -2914,9 +2895,46 @@ mod tests {
         let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(move |head| {
             let _ = said.send(head);
         }));
-        let waited = tokio::time::timeout(Duration::from_millis(500), heard.recv()).await;
-        assert!(waited.is_err(), "the watch said {waited:?}");
+        let waited = tokio::time::timeout(Duration::from_secs(10), heard.recv())
+            .await
+            .expect("the look says something");
+        let why = waited.expect("the watch says").expect_err("no head is read");
+        assert!(why.contains("core.pager"), "{why}");
         assert_eq!(acts.inner.host.asked(), [], "the host was not asked");
+        watching.abort();
+    }
+
+    // A head the host cannot give is said with why, at each look, and a head it gives after is said as it is: the loop
+    // is told both, so that main's block keeps the last head read and the owner is told what is not read.
+    #[tokio::test]
+    async fn the_watch_says_why_mains_head_cannot_be_read_at_each_look_and_the_head_once_it_can() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Arc::new(Fake::new(&main));
+        host.unreadable(Some("GitHub is not reached"));
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(move |head| {
+            let _ = said.send(head);
+        }));
+        let within = Duration::from_secs(10);
+        for look in 0..2 {
+            let found = tokio::time::timeout(within, heard.recv()).await.expect("said at once");
+            assert_eq!(found, Some(Err("GitHub is not reached".to_string())), "look {look}");
+            if look == 0 {
+                acts.inner.merged.notify_one();
+            }
+        }
+        host.unreadable(None);
+        acts.inner.merged.notify_one();
+        let found = tokio::time::timeout(within, heard.recv()).await.expect("said after");
+        assert_eq!(found, Some(Ok(main)));
         watching.abort();
     }
 
@@ -2937,7 +2955,7 @@ mod tests {
         }));
         let within = Duration::from_secs(10);
         let first = tokio::time::timeout(within, heard.recv()).await.expect("said at once");
-        assert_eq!(first, Some(main.clone()));
+        assert_eq!(first, Some(Ok(main.clone())));
         acts.inner.merged.notify_one();
         let again = tokio::time::timeout(within, heard.recv())
             .await

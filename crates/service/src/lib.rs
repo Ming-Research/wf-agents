@@ -28,7 +28,8 @@
 //! the driver asks it to ([`Outside`]), and looking at the network to the acts' host ([`Network`]). Neither is held but
 //! as a timer, which is set again from the records when the process starts again.
 //!
-//! The owner's pause of everything comes to the loop as an act of its own, which the driver keeps; so do the accounts
+//! The owner's Pause all and Start all come to the loop as acts of their own, which the driver carries out on each work's
+//! own pause; so do the accounts
 //! the agents' program may run under, added, removed and taken by the owner. An account is added once its token has
 //! been checked by the check of the outside and kept by what keeps the tokens ([`Tokens`]), and its token let go of
 //! once it is removed; a round, a ping and a check of the outside are each given the account in use as they are handed
@@ -45,6 +46,10 @@
 //! - [`script`]: what the test carriers do, as a TOML file says.
 //! - `scripted`: the test carriers, which follow a script.
 //! - `words`: the faults and the refusals in words.
+
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
 
 mod carriers;
 mod clock;
@@ -73,13 +78,13 @@ pub use carriers::{
     Tools, Try, YEAR_MS,
 };
 pub use clock::{Clock, SystemClock, TokioClock};
-pub use driver::{Along, Going, Instead, Said, Under, Window};
+pub use driver::{Along, Children, Crowded, Going, Instead, Said, Under, Window};
 pub use levels::{Level, Levels, LevelsFault};
 pub use projects::Projects;
 pub use script::Script;
 pub use scripted::Scripted;
-pub use titles::{title_fits, title_words};
-pub use words::{record_fault_words, store_fault_words};
+pub use titles::{title_fits, word_count};
+pub use words::{crowded_words, record_fault_words, store_fault_words};
 
 /// How many changes are kept for a listener that has not read them yet. One that falls further behind is told that
 /// everything may have changed.
@@ -136,9 +141,9 @@ pub enum Message {
         act: Act,
         reply: oneshot::Sender<Result<Acted, Refusal>>,
     },
-    /// The owner sets the pause of everything, or lifts it.
-    Everything {
-        paused: bool,
+    /// The owner pauses every work going on in one batch (`pause`), or lets on every work paused in a batch.
+    Together {
+        pause: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
     /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once.
@@ -168,17 +173,19 @@ pub enum Message {
         what: AccountAct,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
-    /// An item is added, with its work.
+    /// An item is added, with its work; answered with their numbers, and each item it left with more open children
+    /// than the warning.
     Add {
         item: NewItem,
-        reply: oneshot::Sender<Result<(ItemNumber, WorkNumber), Refusal>>,
+        reply: oneshot::Sender<Result<AddedItem, Refusal>>,
     },
     /// Whoever plans the work changes items, for one reason, all of the changes or none: a level is one whoever asks
-    /// has checked; the reply says whether each changed its item.
+    /// has checked; the reply says whether each changed its item, and each item they left with more open children
+    /// than the warning.
     Change {
         why: String,
         changes: Vec<(ItemNumber, Asked)>,
-        reply: oneshot::Sender<Result<Vec<bool>, Refusal>>,
+        reply: oneshot::Sender<Result<ItemsChanged, Refusal>>,
     },
     /// A source outside the works says this now of the project of this name: the head of the project's main branch,
     /// for one.
@@ -187,6 +194,9 @@ pub enum Message {
         source: String,
         content: String,
     },
+    /// The watch of the main branch of the project of this name could not read its head, for this reason: the driver
+    /// keeps it, with since when, until a head is said ([`Message::Outside`]), for the owner's page to say.
+    MainUnread { project: String, why: String },
     /// The works are read, as the driver holds them now.
     Read(Reader),
     /// The time of the engine's wait, this call of this work, has come.
@@ -289,11 +299,20 @@ pub enum Act {
     },
 }
 
-/// What came of an act the loop took: of one that says the owner's words, the cell the engine gave them to; of one that
-/// says something in the item's talk, the number the message took there.
+/// An item added: its number, its work's, and each item the add left with more open children than the warning.
+pub type AddedItem = (ItemNumber, WorkNumber, Vec<Crowded>);
+
+/// Changes asked together and made: whether each changed its item, and each item they left with more open children
+/// than the warning.
+pub type ItemsChanged = (Vec<bool>, Vec<Crowded>);
+
+/// What came of an act the loop took: of one that says the owner's words, the cell the engine gave them to; of a
+/// cancel, each item it left with more open children than the warning; of one that says something in the item's talk,
+/// the number the message took there.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Acted {
     pub reached: Option<CellId>,
+    pub crowded: Vec<Crowded>,
     pub said: Option<u64>,
 }
 
@@ -414,8 +433,11 @@ impl Service {
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let policy = carriers.agents.policy();
-        let (driver, todos) = Driver::open(store, flows, carriers.slots, policy, carriers.tests_given.clone(), now)
+        let (mut driver, todos) = Driver::open(store, flows, carriers.slots, policy, carriers.tests_tool.clone(), now)
             .map_err(Fault::Driver)?;
+        if let Some(children) = carriers.children {
+            driver.hold_children(children);
+        }
         // The tokens of the accounts removed are let go of until they are, a removal before a stop among them.
         if let Some(failed) = let_go_of(&*carriers.tokens, &driver.accounts().removed()) {
             eprintln!("The tokens of accounts removed could not be let go of, and are tried again: {failed}");
@@ -512,6 +534,10 @@ impl Service {
                 let now = self.now()?;
                 let todos = (self.driver.outside(now, &project, &source, &content)).map_err(Fault::Driver)?;
                 self.hand(now, todos)?;
+            }
+            Message::MainUnread { project, why } => {
+                let now = self.now()?;
+                self.driver.main_unread(now, &project, &why);
             }
             Message::Due { work, call } => {
                 // A wait withdrawn with its run has its result already, and the timer that went on is told nothing.
@@ -646,9 +672,14 @@ impl Service {
                     }
                 }
             }
-            Message::Everything { paused, reply } => {
+            Message::Together { pause, reply } => {
                 let now = self.now()?;
-                match self.driver.pause_everything(now, paused) {
+                let done = if pause {
+                    self.driver.pause_all(now)
+                } else {
+                    self.driver.start_all(now)
+                };
+                match done {
                     Ok(todos) => {
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
@@ -810,9 +841,9 @@ impl Service {
             Message::Add { item, reply } => {
                 let now = self.now()?;
                 match self.driver.add(now, item) {
-                    Ok((item, work, todos)) => {
+                    Ok((item, work, todos, crowded)) => {
                         items = true;
-                        let _ = reply.send(Ok((item, work)));
+                        let _ = reply.send(Ok((item, work, crowded)));
                         self.hand(now, todos)?;
                     }
                     Err(failed) => {
@@ -828,9 +859,9 @@ impl Service {
             Message::Change { why, changes, reply } => {
                 let now = self.now()?;
                 match self.driver.change(now, Some(&why), changes) {
-                    Ok((changed, todos)) => {
+                    Ok((changed, todos, crowded)) => {
                         items = changed.iter().any(|changed| *changed);
-                        let _ = reply.send(Ok(changed));
+                        let _ = reply.send(Ok((changed, crowded)));
                         self.hand(now, todos)?;
                     }
                     Err(failed) => {
@@ -885,7 +916,7 @@ impl Service {
             };
             // A host no network reaches is reached.
             let host_reached = match (wake.look_at_host, host) {
-                (true, Some(host)) => tokio::task::spawn_blocking(move || host.reached()).await.ok(),
+                (true, Some(host)) => Some(looked(move || host.reached()).await),
                 (true, None) => Some(true),
                 (false, _) => None,
             };
@@ -942,6 +973,7 @@ impl Service {
                     by: Pauser::Owner,
                     why,
                     waits_for,
+                    batch: None,
                 }
             }
             Act::Resume => Event::Resumed,
@@ -950,7 +982,8 @@ impl Service {
                 let item = (self.driver.work(work).map(|kept| kept.item.number))
                     .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
                 let asked = vec![(item, Asked::Cancel)];
-                let (_, todos) = (self.driver.change(now, why.as_deref(), asked)).map_err(Refusal::Failed)?;
+                let (_, todos, crowded) = (self.driver.change(now, why.as_deref(), asked)).map_err(Refusal::Failed)?;
+                acted.crowded = crowded;
                 return Ok((todos, acted));
             }
             Act::Say { to, words } => {
@@ -1464,11 +1497,30 @@ impl Handle {
         let _ = self.to.send(message);
     }
 
-    /// Sets the owner's pause of everything, or lifts it.
-    pub async fn pause_everything(&self, paused: bool) -> Result<(), Refusal> {
+    /// Says that the watch of the main branch of the project of this name could not read its head, and why, for the
+    /// loop to keep until a head is said ([`Handle::outside`]); nothing where the loop has ended.
+    pub fn main_unread(&self, project: &str, why: &str) {
+        let message = Message::MainUnread {
+            project: project.to_string(),
+            why: why.to_string(),
+        };
+        let _ = self.to.send(message);
+    }
+
+    /// Pauses every work going on, each by its own pause, in one batch.
+    pub async fn pause_all(&self) -> Result<(), Refusal> {
+        self.together(true).await
+    }
+
+    /// Lets on every work whose latest pause is one of a batch's.
+    pub async fn start_all(&self) -> Result<(), Refusal> {
+        self.together(false).await
+    }
+
+    async fn together(&self, pause: bool) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
-            .send(Message::Everything { paused, reply })
+            .send(Message::Together { pause, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -1622,16 +1674,17 @@ impl Handle {
     }
 
     /// Adds an item with its work, which is added paused unless it is added going on, and gives their
-    /// numbers.
-    pub async fn add(&self, item: NewItem) -> Result<(ItemNumber, WorkNumber), Refusal> {
+    /// numbers, with each item it left with more open children than the warning.
+    pub async fn add(&self, item: NewItem) -> Result<AddedItem, Refusal> {
         let (reply, answer) = oneshot::channel();
         self.to.send(Message::Add { item, reply }).map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
     /// Changes items, for this reason, all of the changes or none, and says whether each changed its item: a level is
-    /// one the caller has checked against the installation's levels.
-    pub async fn change(&self, why: String, changes: Vec<(ItemNumber, Asked)>) -> Result<Vec<bool>, Refusal> {
+    /// one the caller has checked against the installation's levels; and each item they left with more open children
+    /// than the warning.
+    pub async fn change(&self, why: String, changes: Vec<(ItemNumber, Asked)>) -> Result<ItemsChanged, Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to.send(Message::Change { why, changes, reply })).map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
@@ -1995,6 +2048,19 @@ fn stopped(refusal: &Refusal) -> Option<Fault> {
     }
 }
 
+/// What a look at the acts' host found, run in a task of its own: whether it reached the host. A look that panicked
+/// found it not reached, and says so: the wait for the host goes on and the System view says it is not reached, where
+/// taking it as no look at all would leave the last look standing, which may be that it was reached.
+async fn looked(look: impl FnOnce() -> bool + Send + 'static) -> bool {
+    match tokio::task::spawn_blocking(look).await {
+        Ok(reached) => reached,
+        Err(e) => {
+            eprintln!("the look at the acts' host failed, so it is taken as not reached: {e}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Which carrier a round of a work is read from, and what a fork of it reads its session by, as the version of the
@@ -2009,6 +2075,15 @@ mod tests {
 
     use super::*;
 
+    // A look at the acts' host that panics found the host not reached, and is not no look: the driver is told it was not
+    // reached. Fails where the panic is dropped as no look, which leaves the last look standing.
+    #[tokio::test]
+    async fn a_look_at_the_acts_host_that_panics_found_it_not_reached() {
+        assert!(looked(|| true).await);
+        assert!(!looked(|| false).await);
+        assert!(!looked(|| panic!("the look at the host broke")).await);
+    }
+
     // What the work keeps of a fork is what it took where its program ran, whether it answered or not, with what its
     // program left running before it where it left any, and nothing of one refused before it ran.
     #[test]
@@ -2016,7 +2091,7 @@ mod tests {
         let spent = work::Spent {
             usd_micros: 400_000,
             uncached_tokens: 120,
-            ..Default::default()
+            ..work::Spent::NOTHING
         };
         let forked = |left| Forked {
             answer: None,

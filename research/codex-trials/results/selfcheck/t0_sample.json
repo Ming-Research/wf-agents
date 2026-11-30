@@ -1,0 +1,48 @@
+{
+ "allowed_not_no": [],
+ "ok": true,
+ "problems": [],
+ "right": [],
+ "script": "t0_sample",
+ "wrong": [
+  {
+   "because": null,
+   "evidence": {
+    "t0.stable": "input_tokens [100, 900], spread 1.6 of the median",
+    "t0.usage_per_call": "calls per session [0, 0]",
+    "t0.window_resolution": "(primary percent, secondary percent, credits used since the series began) after each call: [(None, None, None), (None, None, None)]"
+   },
+   "expect": {},
+   "given": [
+    {
+     "session": {
+      "calls": [],
+      "total": {
+       "input_tokens": 100
+      }
+     },
+     "usage": {
+      "input_tokens": 100
+     }
+    },
+    {
+     "session": {
+      "calls": [],
+      "total": {
+       "input_tokens": 900
+      }
+     },
+     "usage": {
+      "input_tokens": 900
+     }
+    }
+   ],
+   "judged": {
+    "t0.stable": "NO",
+    "t0.usage_per_call": "NO",
+    "t0.window_resolution": "NO"
+   },
+   "name": "wrong-0"
+  }
+ ]
+}

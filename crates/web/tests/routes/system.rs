@@ -57,6 +57,11 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         json!([]),
         "no check read a failed test on main: {system}"
     );
+    assert_eq!(
+        system["unreadMain"],
+        json!([]),
+        "no look at a head of main failed: {system}"
+    );
     assert_eq!(system["spent"], spent, "every round ended in all time: {system}");
     assert_eq!(system["byWork"], json!([{ "work": 1, "item": 1, "spent": spent }]));
     assert_eq!(system["byProject"], json!([{ "project": "trial", "spent": spent }]));
@@ -203,8 +208,10 @@ async fn a_span_counts_only_what_happened_in_it() {
     assert!(words.starts_with("The span cannot be read"), "{words}");
 }
 
+// The plan's returns are sent back until its run reaches its limit, and once it is let go on, its next round fails: each
+// round sent back is given with why, as the work's page gives the round, and the failed one with its cause.
 #[tokio::test(start_paused = true)]
-async fn a_round_that_failed_is_given_with_its_cause() {
+async fn a_round_sent_back_is_given_with_why_and_a_round_that_failed_with_its_cause() {
     const WHY: &str = "The agent's program could not start.";
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
@@ -231,11 +238,44 @@ async fn a_round_that_failed_is_given_with_its_cause() {
     assert_eq!(failed[0]["failure"], "other");
     assert_eq!(failed[0]["why"], WHY);
     assert_eq!(system["weeks"][0]["failed"], 1);
+    // Each round the work's page says was given a return sent back, the latest first, with the reasons it was told.
+    let page = get_json(router, "/api/v1/works/1").await;
+    let mut told: Vec<Value> = (page["steps"].as_array().unwrap().iter())
+        .filter(|step| step["kind"] == "run")
+        .flat_map(|step| {
+            (step["rounds"].as_array().unwrap().iter())
+                .filter(|round| round["given"]["kind"] == "sentBack")
+                .map(|round| {
+                    json!({
+                        "cell": step["cell"], "run": step["run"], "round": round["number"],
+                        "began": round["began"], "unmet": round["given"]["unmet"],
+                    })
+                })
+        })
+        .collect();
+    told.reverse();
+    let sent_back: Vec<Value> = (system["sentBack"].as_array().unwrap().iter())
+        .map(|r| {
+            assert_eq!((&r["work"], &r["item"]), (&json!(1), &json!(1)), "{r}");
+            json!({ "cell": r["cell"], "run": r["run"], "round": r["round"], "began": r["began"], "unmet": r["unmet"] })
+        })
+        .collect();
+    assert!(sent_back.len() >= 2, "{system}");
+    assert_eq!(sent_back, told, "{system}");
+    for round in &sent_back {
+        assert_eq!(
+            round["unmet"],
+            json!([{ "key": "dealt_with_nothing", "values": [] }]),
+            "the plan handed in nothing and asked for nothing: {round}"
+        );
+    }
+    assert_eq!(system["weeks"][0]["sentBack"], json!(sent_back.len()));
 }
 
 /// What every agent's round runs on, in the history below.
 fn opus() -> work::RanOn {
     work::RanOn {
+        program: "claude".to_string(),
         level: "2".to_string(),
         model: "opus".to_string(),
         effort: None,
@@ -285,7 +325,7 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
         waits_for: Vec::new(),
         follow: false,
     };
-    let (_, work, _) = driver.add(work::Time(at), new).unwrap();
+    let (_, work, _, _) = driver.add(work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
     let run = round_of(driver, work);
     let ran = engine::Event::Ran {
@@ -313,7 +353,7 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
     };
     let spent = engine::Spent {
         usd_micros: usd,
-        ..engine::Spent::default()
+        ..engine::Spent::NOTHING
     };
     let returned = engine::Event::Returned {
         run,
@@ -354,6 +394,8 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
     .unwrap();
     let policy = driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(opus().model)),
         changed: None,
         warm: None,
@@ -462,6 +504,8 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
     .unwrap();
     let policy = driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(opus().model)),
         changed: None,
         warm: None,
@@ -475,7 +519,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         uncached_tokens: 10,
         cached_tokens: 20,
         output_tokens: 3,
-        ..engine::Spent::default()
+        ..engine::Spent::NOTHING
     };
     happened(
         &mut driver,
@@ -539,6 +583,8 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
     .unwrap();
     let policy = driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(opus().model)),
         changed: None,
         warm: None,
@@ -554,7 +600,7 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
         uncached_tokens: 10,
         cached_tokens: 20,
         output_tokens: 3,
-        ..engine::Spent::default()
+        ..engine::Spent::NOTHING
     };
     happened(
         &mut driver,
@@ -634,7 +680,7 @@ fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::C
         waits_for: Vec::new(),
         follow: false,
     };
-    let (_, work, _) = driver.add(work::Time(at), new).unwrap();
+    let (_, work, _, _) = driver.add(work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
     let run = round_of(driver, work);
     let ran = engine::Event::Ran {
@@ -650,7 +696,7 @@ fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::C
     let returned = engine::Event::Returned {
         run,
         came: engine::Came::asks(vec![ask]),
-        spent: engine::Spent::default(),
+        spent: engine::Spent::NOTHING,
     };
     happened(driver, at, work, returned);
     let call = (driver.pending().into_iter())
@@ -677,6 +723,8 @@ fn a_call_past_its_line_by_the_size_of_its_result_alone_is_given_with_its_size_a
     .unwrap();
     let policy = driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(opus().model)),
         changed: None,
         warm: None,
@@ -749,6 +797,8 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
     .unwrap();
     let policy = driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(opus().model)),
         changed: None,
         warm: None,
@@ -794,7 +844,7 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
         waits_for: Vec::new(),
         follow: false,
     };
-    let (_, held, _) = driver.add(work::Time(START + 55 * S), new).unwrap();
+    let (_, held, _, _) = driver.add(work::Time(START + 55 * S), new).unwrap();
     let todos = driver
         .happened(work::Time(START + 55 * S), held, engine::Event::Resumed)
         .unwrap();
@@ -967,6 +1017,8 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     .unwrap();
     let policy = driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(opus().model)),
         changed: None,
         warm: None,
@@ -1009,7 +1061,7 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let run = driver.work(first).unwrap().work.records.rounds[0].run;
     let spent = engine::Spent {
         usd_micros: 7_000,
-        ..engine::Spent::default()
+        ..engine::Spent::NOTHING
     };
     happened(
         &mut driver,
@@ -1042,6 +1094,8 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     .unwrap();
     let policy = driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(opus().model)),
         changed: None,
         warm: None,
@@ -1058,7 +1112,7 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let returned = engine::Event::Returned {
         run,
         came: engine::Came::default(),
-        spent: engine::Spent::default(),
+        spent: engine::Spent::NOTHING,
     };
     happened(&mut driver, START + 110 * S, work, returned);
     let at = work::Time(START + 200 * S);

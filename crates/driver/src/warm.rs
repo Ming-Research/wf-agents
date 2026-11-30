@@ -1,7 +1,8 @@
 //! Keeping the sessions warm. The agents' program keeps a session's prompt in its cache a while after
-//! its last call (an hour for `claude`); a round after that writes the whole session to the cache again. A write kept
-//! an hour costs twenty reads or more, eighty on some models, so a session read once by a minimal message a little
-//! before the cache lets it go costs a small part of what its next round would pay otherwise.
+//! its last call, as long as the program says; a round after that writes the whole session to the cache again. A write
+//! costs many reads, so a session read once by a minimal message a little before the cache lets it go costs a small
+//! part of what its next round would pay otherwise. A session another program made is not kept warm: the line begins a
+//! new session at its next round, which holds nothing of it ([`crate::sessions::due`]).
 //!
 //! So in a work that has not ended, the session of each of its lines that can come back is sent a keep-warm ping
 //! `after_ms` after its own last call, and again as long as it goes on without a call, up to as many pings as cost,
@@ -18,13 +19,13 @@
 //! cache is kept by the calls it makes (`line_busy`).
 //!
 //! Whoever holds the work, its lines that can come back are pinged all the same: the engine as it opened, the owner's
-//! pause of everything or of the work alone, or a question the work waits on the owner for. A hold is on the work
-//! going on, and a session's cache is what the work has already paid for, which a hold is not there to let go of
-//! (principles `no-unseen-spending-loop` and `keep-what-was-paid-for`). Two exceptions, each for a reason of its own:
-//! not while the wait every work shares holds the agents' rounds, since a ping runs with the command line a round runs
-//! with and would fail as they do ([`crate::Driver::pings`]); and not for a work the engine paused because it spent
-//! more than it may, since a ping counts in the work's spend and the budget is the refusal to let that work spend
-//! more. Whether sessions are kept warm at all is the engine's own state, which the owner switches
+//! pause of the work, alone or with every work going on in a batch, or a question the work waits on the owner for. A
+//! hold is on the work going on, and a session's cache is what the work has already paid for, which a hold is not
+//! there to let go of (principles `no-unseen-spending-loop` and `keep-what-was-paid-for`). Two exceptions, each for a
+//! reason of its own: not while the wait every work shares holds the agents' rounds, since a ping runs with the command
+//! line a round runs with and would fail as they do ([`crate::Driver::pings`]); and not for a work the engine paused
+//! because it spent more than it may, since a ping counts in the work's spend and the budget is the refusal to let that
+//! work spend more. Whether sessions are kept warm at all is the engine's own state, which the owner switches
 //! ([`crate::Driver::keep_warm`]): switched off, no ping is given, whatever a work's state.
 //!
 //! A session's cache is the account's its calls ran under, and a ping runs under the account in use, as every round
@@ -184,7 +185,8 @@ fn over_budget(work: &Work, warm: &Warm) -> bool {
     let Some(budget) = warm.budget else {
         return false;
     };
-    let engine = (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine);
+    let engine =
+        (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine && pause.batch.is_none());
     engine && crate::history::totals(work).0 > budget.bar(work) as f64
 }
 
@@ -195,7 +197,8 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
     let warm = policy.warm.as_ref()?;
     let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
     let session = work::sessions::number_at(work, line, work.tick());
-    // The session's latest round that called the model, by the place it ended.
+    // The session's latest round that called the model, by the place it ended. A round whose cost is not known may
+    // have called it, and its session is kept warm.
     let r = &work.records;
     let mut counted: Vec<RunId> = Vec::new();
     let mut last_round: Option<(decide::Seq, RunId, usize)> = None;
@@ -209,7 +212,7 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
         let called = work
             .spent
             .get(&(round.run, k))
-            .is_some_and(|s| s.cached_tokens + s.uncached_tokens > 0);
+            .is_some_and(|s| s.unpriced || s.cached_tokens + s.uncached_tokens > 0);
         let began = work::sessions::start(work, round.run, k);
         if let Some(ended) = ended
             && called
@@ -222,8 +225,9 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
     let (last_round, run, k) = last_round?;
     // As many pings as the session's model makes worth it, as the work's own reports tell its prices.
     let model = (work.ran.iter().rev()).find(|t| t.run == run && t.round == k)?;
-    let most = (crate::prices::learned(flow, work, &model.on.model))
-        .map_or(warm.unmeasured_pings, |prices| prices.pings_worth());
+    let id = (policy.model_of)(&model.on.program, &model.on.model);
+    let most = (crate::prices::learned(flow, work, &id, &*policy.model_of, &warm.shape))
+        .map_or(warm.unmeasured_pings, |prices| prices.pings_worth(&warm.shape));
     let pings: Vec<&work::Pinged> = (work.pinged.iter())
         .filter(|p| p.line == line && p.session == session && p.at > last_round)
         .collect();

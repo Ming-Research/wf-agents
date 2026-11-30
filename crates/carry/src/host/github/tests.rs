@@ -8,11 +8,14 @@
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
+//! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
 
 mod again;
 mod continued;
+mod ended;
 mod ends;
 mod looks;
+mod pushed;
 mod queued;
 mod red;
 
@@ -573,8 +576,12 @@ async fn a_red_test_and_a_red_job_hold_the_work_and_are_said_with_what_the_test_
         "{failed}"
     );
     assert!(!failed.contains("tools::tests::a"), "what passed is left out: {failed}");
+    // The jobs come before the tests, so that a result cut at its end loses tests, not jobs.
+    let jobs = failed
+        .find("The jobs:\n- test: failed (failure) in 60 s https://github.example/checks/test")
+        .expect("the job that did not pass");
     assert!(
-        failed.ends_with("The jobs:\n- test: failed (failure) in 60 s https://github.example/checks/test"),
+        jobs < failed.find("- tools::tests::b: failed").expect("the test that failed"),
         "{failed}"
     );
     assert!(
@@ -610,8 +617,37 @@ async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_the_
          failed (failure) in 60 s https://github.example/checks/docs\n  Its log could not be read: HTTP 404: Not Found",
         fast::CLIPPY_STEP
     );
-    assert!(failed.ends_with(&jobs), "{failed}");
+    let at = failed.find(&jobs).expect("the jobs");
+    assert!(
+        at < failed.find("- tools::tests::b: failed").expect("the test that failed"),
+        "{failed}"
+    );
     assert_eq!(hub.github().logs_asked(), [2, 3]);
+}
+
+// A test that failed saying a million bytes is in the check before a merge whole, and the next test that failed is
+// still said after it, as in the fast workflow's result, since both are said by one place: what a round is given of it
+// is cut where it is given. The one test of what the check holds of a test's output; alone, a repository on disk and
+// GitHub in memory.
+#[tokio::test]
+async fn the_check_holds_a_failed_test_that_said_a_million_bytes_whole() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let said = fast::said_lines(40_000);
+    let jobs = vec![passed("lint"), check("test", Outcome::Failed("failure".into()))];
+    hub.github()
+        .fast(&head, jobs, Some(("test-results", fast::junit_said(&said))));
+    let failed = hub.verdict(&head).await.unwrap().unwrap().failed.expect("it failed");
+    assert_eq!(
+        fast::said_of_b(&failed),
+        said,
+        "what it said is in the check as it said it"
+    );
+    assert!(
+        failed.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"),
+        "{}",
+        failed.len()
+    );
 }
 
 #[tokio::test]
@@ -757,10 +793,11 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
     assert_eq!(failed.kind, Some(Failure::Other));
 }
 
-// A full run not complete in the time the project gives it is cancelled and is what it found: the check fails, its
-// jobs not complete said so, and no round of the check is failed for it.
+// A full run not complete in the time the project gives it is cancelled, and is what it is once it has ended: the check
+// fails, its jobs said as they ended (the job GitHub cancelled says so, not "not complete", which was only what it was
+// when the cancel was asked), and no round of the check is failed for it.
 #[tokio::test]
-async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_not_complete() {
+async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
@@ -773,7 +810,10 @@ async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs
         failed.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
         "{failed}"
     );
-    assert!(failed.contains("- test: not complete"), "{failed}");
+    assert!(
+        failed.contains("- test: ended without judging the code (cancelled)") && !failed.contains(": not complete"),
+        "{failed}"
+    );
     assert_eq!(cancelled(&hub), [1000]);
 }
 

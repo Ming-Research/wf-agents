@@ -161,6 +161,40 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     assert!(w.moments.len() > 20);
 }
 
+// Each try loads back with the agents' program it ran with, one try of another program beside one of `claude`, and the
+// session id its program said loads back with the try that said it. Fails where the program or the id is not kept, or
+// is kept of another try. Milliseconds, on a file of its own.
+#[test]
+fn a_try_loads_back_with_the_program_it_ran_with_and_the_session_id_its_program_said() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    for (attempt, program) in [(1, "claude"), (2, "another program")] {
+        let on = engine::RanOn {
+            program: program.to_string(),
+            level: "2".to_string(),
+            model: "a model".to_string(),
+            effort: None,
+            directory: None,
+            account: None,
+        };
+        d.on(Event::Ran { run, attempt, on });
+    }
+    d.on(Event::SaidSession {
+        run,
+        attempt: 2,
+        id: "the program's own id".to_string(),
+    });
+    let tries: Vec<(usize, &str)> = (d.work.ran.iter())
+        .map(|r| (r.attempt, r.on.program.as_str()))
+        .collect();
+    assert_eq!(tries, [(1, "claude"), (2, "another program")]);
+    let said: Vec<(RunId, usize, usize, &str)> = (d.work.said_sessions.iter())
+        .map(|s| (s.run, s.round, s.attempt, s.id.as_str()))
+        .collect();
+    assert_eq!(said, [(run, 1, 2, "the program's own id")]);
+}
+
 #[test]
 fn a_new_work_loads_with_nothing_kept_of_it() {
     let mut store = Store::in_memory().expect("the store opens");
@@ -188,6 +222,11 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
             said_to: said_to.map(Into::into),
             empty: false,
             at,
+        });
+        // Every entry has the time of the thing that happened it, as the engine keeps them.
+        work.moments.push(Moment {
+            from: at,
+            at: Time(START),
         });
     }
     store.save(number, &work).expect("the work is saved");
@@ -218,15 +257,14 @@ fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
     assert_eq!(loaded, new);
 }
 
-// A question marked to go into the design tree is kept with its mark and loads back marked, one marked not to is kept
-// so, and one with no mark (the engine's, or asked before questions said it) loads back with none. Well under a second
-// alone, a store on disk; no other test keeps a question with a mark through the file.
+// A question kept while questions said whether the option taken goes into the design tree holds that mark in its row,
+// marked or not: it loads back as the question alone, and the work saved again leaves the row as it was kept. Well under
+// a second alone, a store on disk; no other test reads a question that holds more than questions say now.
 #[test]
-fn a_question_marked_for_the_design_tree_loads_back_marked_and_one_not_marked_with_none() {
-    let asked = |name: &str, tree: Option<bool>| engine::Question::Asked {
+fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as_kept() {
+    let asked = |name: &str| engine::Question::Asked {
         name: name.to_string(),
         waits: true,
-        tree,
         recommends: None,
         ask: format!("Which way, {name}?"),
         options: vec![engine::Way {
@@ -245,11 +283,7 @@ fn a_question_marked_for_the_design_tree_loads_back_marked_and_one_not_marked_wi
             asks: vec![],
             found: vec![],
             said: work::Said {
-                questions: vec![
-                    asked("into_the_tree", Some(true)),
-                    asked("not_into_the_tree", Some(false)),
-                    asked("unmarked", None),
-                ],
+                questions: vec![asked("marked"), asked("marked_not"), asked("unmarked")],
                 observations: vec![],
             },
             engine: vec![],
@@ -265,25 +299,29 @@ fn a_question_marked_for_the_design_tree_loads_back_marked_and_one_not_marked_wi
         .add(&first("second", "2", &[]), "judged", Time(START), &Work::default())
         .expect("the item is added");
     store.save(work, &new).expect("the work is saved");
-    let loaded = db.open().load(work).expect("it loads");
-    let marks: Vec<(String, Option<bool>)> = match loaded.back.get(&(RunId(1), 1)) {
-        Some(Back::Returned { said, .. }) => (said.questions.iter())
-            .filter_map(|q| match q {
-                engine::Question::Asked { name, tree, .. } => Some((name.clone(), *tree)),
-                engine::Question::Withdrawn { .. } => None,
-            })
-            .collect(),
-        other => panic!("the return is not kept: {other:?}"),
+    let row = |kept: &Connection| -> String {
+        kept.query_row(
+            "SELECT back FROM back WHERE work = ?1 AND run = 1 AND round = 1",
+            [work.0],
+            |row| row.get(0),
+        )
+        .expect("the row of the return")
     };
-    assert_eq!(
-        marks,
-        [
-            ("into_the_tree".to_string(), Some(true)),
-            ("not_into_the_tree".to_string(), Some(false)),
-            ("unmarked".to_string(), None),
-        ]
-    );
-    assert_eq!(loaded, new);
+    let kept = Connection::open(&db.path).expect("the database opens");
+    let mut then = row(&kept);
+    for (name, mark) in [("marked", "true"), ("marked_not", "false")] {
+        let now = format!(r#""name":"{name}","waits":true,"#);
+        assert!(then.contains(&now), "{then}");
+        then = then.replace(&now, &format!(r#"{now}"tree":{mark},"#));
+    }
+    kept.execute(
+        "UPDATE back SET back = ?1 WHERE work = ?2 AND run = 1 AND round = 1",
+        rusqlite::params![then, work.0],
+    )
+    .expect("the row is changed");
+    assert_eq!(db.open().load(work).expect("it loads"), new);
+    db.open().save(work, &new).expect("the work is saved again");
+    assert_eq!(row(&kept), then);
 }
 
 #[test]
@@ -591,4 +629,33 @@ fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
         ]
     );
     assert_eq!(d.work.records.clears.len(), 1);
+}
+
+// An entry no moment covers has no time, which readers of the work take as the start of 1970 or as now, so the store
+// refuses to give such a work and says the place. The rows are made to disagree by hand, since the engine never writes
+// them so. Fails where the work loads with its entries and no moments.
+#[test]
+fn a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_given() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let s = d.saving.as_ref().expect("saved after each event");
+    let (work, db) = (s.work, &s.db);
+    assert!(
+        db.open().load(work).is_ok(),
+        "the work loads while its moments are held"
+    );
+    let file = Connection::open(db.path.as_path()).expect("the database opens");
+    file.execute_batch("DELETE FROM moments")
+        .expect("the moments are removed by hand");
+    match db.open().load(work) {
+        Err(store::Fault::Value { table, message }) => {
+            assert_eq!(table, "moments");
+            assert!(
+                message.starts_with("the entry at place ")
+                    && message.ends_with(&format!("of {work} has no moment that covers it")),
+                "{message}"
+            );
+        }
+        other => panic!("not a fault of a value: {other:?}"),
+    }
 }

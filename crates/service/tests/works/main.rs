@@ -7,6 +7,9 @@
 //!
 //! The tests are kept in modules by subject, so that a new test goes into the module of what it tests.
 
+#[macro_use]
+extern crate test_support;
+
 mod accounts;
 mod acts;
 mod cancelling;
@@ -17,6 +20,7 @@ mod failing;
 mod figures;
 mod forking;
 mod going;
+mod main_unread;
 mod moving_on;
 mod pausing;
 mod pinging;
@@ -79,10 +83,11 @@ pub fn act_on(
 pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
     let (reply, mut answer) = oneshot::channel();
     service.take(Message::Add { item, reply }).expect("the loop takes it");
-    answer
+    let (item, work, _) = answer
         .try_recv()
         .expect("the loop answers at once")
-        .expect("the item is added")
+        .expect("the item is added");
+    (item, work)
 }
 
 /// When the tests' clock starts: 2026-11-10, at midnight.
@@ -279,7 +284,7 @@ impl Trial {
         let (_, reply) = pings.lock().expect("the pings").remove(0);
         reply.ended(Spent {
             cached_tokens: 14_000,
-            ..Spent::default()
+            ..Spent::NOTHING
         });
     }
 
@@ -304,28 +309,29 @@ impl Trial {
         self.check();
     }
 
-    /// Stops the process and starts it again, and the owner, having looked, lifts at once the pause of everything the
-    /// engine made as it started again on works going on, where it made one.
+    /// Stops the process and starts it again, and the owner, having looked, presses Start all at once where the engine
+    /// paused the works going on as it started again.
     pub fn restart_and_lift(&mut self) {
         self.restart();
         if self.held_by_its_start() {
-            self.everything(false);
+            self.together(false);
         }
     }
 
-    /// Whether the engine holds everything since it started again with works going on, until the owner lifts it.
+    /// Whether the engine paused the works going on since it started again, and they stand paused until the owner lets
+    /// them on.
     pub fn held_by_its_start(&self) -> bool {
-        (self.service.driver().everything_paused()).is_some_and(|paused| paused.by == decide::Pauser::Engine)
+        self.service.driver().paused_together().by_engine > 0
     }
 
-    /// The owner sets the pause of everything, or lifts it, the owner's or the engine's own.
-    pub fn everything(&mut self, paused: bool) {
+    /// The owner presses Pause all (`pause`) or Start all.
+    pub fn together(&mut self, pause: bool) {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Everything { paused, reply });
+        self.take(Message::Together { pause, reply });
         self.steps += 1;
         (answer.try_recv())
             .expect("the loop answers at once")
-            .expect("the pause of everything is taken");
+            .expect("the press is taken");
     }
 
     /// Takes the next thing that comes, once it comes, and checks what must always hold; says what it was, or none
@@ -400,10 +406,11 @@ impl Trial {
             item: new_item(title, depends_on),
             reply,
         });
-        answer
+        let (item, work, _) = answer
             .try_recv()
             .expect("the loop answers at once")
-            .expect("the item is added")
+            .expect("the item is added");
+        (item, work)
     }
 
     /// Does what the owner does to the work.
@@ -606,9 +613,10 @@ fn open(
         host: Some(Arc::new(recording.scripted.clone())),
         slots: SLOTS,
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
+        children: None,
         tokens: Arc::new(service::KeptTokens::new()),
         calls: calls.clone(),
-        tests_given: None,
+        tests_tool: None,
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     Service::open(Box::new(store), vec![trial_flow()], carriers, clock).expect("the loop opens")
@@ -623,6 +631,7 @@ const ACCOUNT: &str = "work";
 /// What a round runs on where the agents' sessions are kept warm, under the account it was handed out with.
 fn ran_on(account: Option<String>) -> RanOn {
     RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: MODEL.to_string(),
         effort: None,
@@ -656,12 +665,19 @@ impl Rounds for Warm {
     fn policy(&self) -> Option<driver::Policy> {
         Some(driver::Policy {
             samples: 19,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
             model: Box::new(|_, _| Some(MODEL.to_string())),
             changed: None,
             warm: Some(driver::Warm {
                 life_ms: 3_600_000,
                 after_ms: 3_300_000,
                 unmeasured_pings: 2,
+                shape: driver::prices::Shape {
+                    written: 2.0,
+                    output: 5.0,
+                    read_most: 0.1,
+                },
                 budget: None,
             }),
         })
@@ -750,4 +766,31 @@ impl Tools for Recording {
         self.hand(call.work, Effect::Withdraw { call: call.call }, unit);
         self.scripted.withdraw(call, reply);
     }
+}
+
+/// Everything kept of the work, told as a text that says the same whether or not the process stopped and started again
+/// while the work went on and the owner let it on at once: the pause the engine wrote as it started, in a batch, and the
+/// letting on after it, are left out, and the places of the other entries are told by their order and time.
+pub fn as_kept_by_time(work: &Work) -> String {
+    let mut kept = work.clone();
+    let mut letting_on_follows = false;
+    kept.records.pauses = (work.records.pauses.iter())
+        .filter(|pause| {
+            if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
+                letting_on_follows = true;
+                false
+            } else if !pause.paused && letting_on_follows {
+                letting_on_follows = false;
+                false
+            } else {
+                true
+            }
+        })
+        .cloned()
+        .collect();
+    // Which time each place belongs to is read from the moments the work was kept with, which are left out of the text.
+    kept.moments = Vec::new();
+    test_support::by_rank(&format!("{kept:?}"), |place| {
+        format!("{:?}", work.time_of(decide::Seq(place)))
+    })
 }

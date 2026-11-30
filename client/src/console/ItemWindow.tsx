@@ -62,7 +62,7 @@ import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
 import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
 import { mocksShown } from '../mock-data';
-import { Button, Coded, Confirm, Fold, ListRow, NewMark, Switch, TICK, Tabs } from '../parts';
+import { Button, Coded, Confirm, Fold, FoldLine, ListRow, NewMark, Switch, SwitchTaken, TICK, Tabs } from '../parts';
 import {
   type Act,
   type ChangesPage,
@@ -91,6 +91,7 @@ import {
   CANCEL_DOES,
   CANCEL_WHY,
   ENDS_WORDS,
+  FOLD_WORDS,
   MESSAGE_BOX,
   OWN_PAUSE,
   REPLY_READ,
@@ -110,7 +111,7 @@ import {
 } from '../works/words';
 import { Diff } from './diff';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
-import { Markdown, type Pointers } from './markdown';
+import { changedSince, Markdown, type Pointers } from './markdown';
 import {
   firstBody,
   itemOf,
@@ -123,6 +124,7 @@ import {
 import { barOf, barSpans, TimeTrack } from './track';
 import {
   type Body,
+  type BodySection,
   type Choice,
   heldAt,
   type Message,
@@ -196,7 +198,6 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
         chosen: q.answer === null ? null : q.answer.option - 1,
         confirmed: answered,
         asks: { cell: q.cell, question: q.name, version: q.version },
-        tree: q.tree,
         ...(q.skipped ? { skipped: q.skipped } : {}),
         ...held,
       },
@@ -316,8 +317,6 @@ export type ItemPanelProps = {
   /// given there.
   loadTalk: (item: number) => Promise<TalkPage>;
   sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
-  /// Whether it is a goal (mock).
-  goal?: boolean;
   /// Whether the window is out, which lets R mark the item read and F follow it.
   open?: boolean;
   /// Tells that the owner marked the item read, up to the latest place of its work the window had seen; told again with
@@ -461,7 +460,6 @@ function ItemView({
   loadVersion = loadVersionOf,
   loadTalk,
   sayInTalk,
-  goal = false,
   open = true,
   onRead,
   onFollow,
@@ -788,7 +786,9 @@ function ItemView({
   }, [area, tab, chosenTab, setOwnTab, bodyRead, talkRead, newReplies, newTalk, redrawn, onArea]);
   // The sections the card of the version the work runs on names: as read, or, until the body is read, each with nothing
   // in it yet.
-  const sections = bodyRead ? body.sections : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
+  const sections: BodySection[] = bodyRead
+    ? body.sections
+    : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
   // What a section with nothing in it says.
   const nothingYet = bodyRead ? 'Nothing is written yet' : 'Reading';
   // The questions put to the owner that stand, once the texts that may point to them are read, or could not be; each
@@ -930,7 +930,6 @@ function ItemView({
         </header>
         <ItemLine
           item={item}
-          goal={goal}
           tier={mock.tier}
           level={
             <LevelMark
@@ -944,7 +943,7 @@ function ItemView({
           <Progress w={work} page={read} />
         </ItemLine>
         <WorkLine w={work} page={read} />
-        {!ended(work) && <Acts paused={work.paused === 'owner'} act={send} />}
+        {!ended(work) && <Acts paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />}
         <StopCards work={work} act={send} />
         <div className="drawer-body">
           <div className="cw-tabs">
@@ -976,6 +975,7 @@ function ItemView({
                     title={s.title}
                     {...folds(s.title, shut.section(s.title))}
                     isNew={sectionIsNew(news, s.title)}
+                    before={s.before}
                     parts={s.parts}
                     empty={nothingYet}
                     pointers={(i) => pointersOf(partKey(s.title, i))}
@@ -987,6 +987,7 @@ function ItemView({
                   title={last?.title}
                   {...(last === undefined ? {} : folds(last.title, shut.section(last.title)))}
                   isNew={last !== undefined && sectionIsNew(news, last.title)}
+                  before={last?.before}
                   parts={asked}
                   keep={rulings.length > 0 || toAnswer.length > 0}
                   empty={last === undefined ? undefined : nothingYet}
@@ -1094,13 +1095,11 @@ function CrossSign() {
 /// items it waits for are said once, on its work's line.
 function ItemLine({
   item,
-  goal,
   tier,
   level,
   children,
 }: {
   item: Item;
-  goal: boolean;
   tier: string | null;
   /// The level its work's cell runs at, as the card writes it under its number, after the item's standing.
   level: ReactNode;
@@ -1110,7 +1109,6 @@ function ItemLine({
   return (
     <Line tone={standing} word={STANDING_WORDS[standing]}>
       {level}
-      {goal ? <span className="muted">Goal</span> : null}
       {tier !== null ? <span className="muted">Tier {tier}</span> : null}
       <span className="muted">Added {ago(item.added)} ago</span>
       {children}
@@ -1303,7 +1301,7 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
   const words = ENDS_WORDS[ends.kind as keyof typeof ENDS_WORDS];
   return (
     <div className="cw-stop-acts">
-      <Button primary title={words.title} disabled={waiting} onClick={() => send(todo)}>
+      <Button title={words.title} disabled={waiting} onClick={() => send(todo)}>
         {words.label}
       </Button>
     </div>
@@ -1333,6 +1331,7 @@ function writeDraft(key: string, text: string) {
 function Section({
   title,
   isNew = false,
+  before,
   shut = false,
   onTurn,
   parts,
@@ -1351,6 +1350,9 @@ function Section({
   title?: string;
   /// Whether the engine says it is new to the owner: its fold then stands as new (`Fold`).
   isNew?: boolean;
+  /// The text of the version of it the engine counts as read, where it says there is one: a new section is then lit
+  /// only where its text differs from it (`changedSince`), and whole where it does not differ in every part.
+  before?: string;
   /// Whether its fold is drawn folded at first, and what is told of each press of its head (`Fold`).
   shut?: boolean;
   onTurn?: (open: boolean) => void;
@@ -1376,6 +1378,14 @@ function Section({
   /// The cell a choice belongs to, and the line it is on; none where it belongs to no cell.
   askedBy?: (c: Choice) => { cell: string; line: string | null } | undefined;
 }) {
+  const text = parts.findIndex((p) => p.kind === 'text');
+  const part = parts[text];
+  const written = part?.kind === 'text' ? part.text : undefined;
+  // What changed is worked out once for the texts, not at each draw of the window, which draws often.
+  const lit = useMemo(
+    () => (isNew && before !== undefined && written !== undefined ? changedSince(before, written) : null),
+    [isNew, before, written],
+  );
   if (parts.length === 0 && !keep && empty === undefined) return null;
   const drawn = (
     <>
@@ -1383,7 +1393,7 @@ function Section({
       {parts.map((p, i) => (
         <div key={i} className="cw-part">
           {p.kind === 'text' ? (
-            <Markdown text={p.text} pointers={pointers?.(i)} />
+            <Markdown text={p.text} pointers={pointers?.(i)} lit={i === text ? (lit ?? undefined) : undefined} />
           ) : (
             <ChoiceBox
               p={p}
@@ -1403,7 +1413,7 @@ function Section({
   return title === undefined ? (
     drawn
   ) : (
-    <Fold title={title} isNew={isNew} shut={shut} onTurn={onTurn}>
+    <Fold title={title} isNew={isNew} edits={lit !== null} shut={shut} onTurn={onTurn}>
       {drawn}
     </Fold>
   );
@@ -1567,16 +1577,12 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
       className={`cw-choice${pick === undefined ? ' cw-choice-done' : ''}${p.holds === true ? ' cw-choice-holds' : ''}${lit}`}
       data-wait={waitKeyOf(p)}
     >
-      <Asked by={by} tree={p.tree === true} />
+      <Asked by={by} />
       <div className={open ? 'cw-choice-q' : 'cw-choice-q cw-choice-few'}>
         <Markdown text={p.question} pointers={links} />
       </div>
       {p.skipped !== undefined ? <div className="muted small cw-choice-skipped">{p.skipped}</div> : null}
-      {!open ? (
-        <button type="button" className="cw-choice-turn" onClick={turn}>
-          Show it all
-        </button>
-      ) : null}
+      {!open ? <FoldLine open={false} says={FOLD_WORDS.show} onTurn={turn} /> : null}
       {open &&
         p.options.length > 0 &&
         (p.confirmed === true ? (
@@ -1612,28 +1618,20 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
       {stopKey !== undefined && p.asks !== undefined ? <SendRefused at={stopKey} /> : null}
       {!foot && <NextStop at={stopKey} />}
       {open ? (
-        <button type="button" className="cw-choice-turn" onClick={turn}>
-          Fold it
-        </button>
+        <FoldLine open says={FOLD_WORDS.fold} onTurn={turn} />
       ) : null}
     </fieldset>
   );
 }
 
 /// Whose question it is, on the frame of its card: the cell it belongs to, by its id, and the line that cell runs on
-/// after it; then, for a question marked `tree`, the key `tree`, since its answer goes into the design tree. A card
-/// that belongs to no cell draws none, and its frame is unbroken.
-function Asked({ by, tree }: { by?: { cell: string; line: string | null }; tree: boolean }) {
+/// after it. A card that belongs to no cell draws none, and its frame is unbroken.
+function Asked({ by }: { by?: { cell: string; line: string | null } }) {
   if (by === undefined) return null;
   return (
     <legend className="cw-choice-by">
       <span className="mono">{by.cell}</span>
       {by.line !== null && <span className="muted"> {by.line}</span>}
-      {tree && (
-        <span className="tag cw-choice-tree" title="Its answer goes into the design tree">
-          tree
-        </span>
-      )}
     </legend>
   );
 }
@@ -1663,7 +1661,7 @@ function RulingBox({ ruling, act, links }: {
             <p>
               <Coded text={ruling.why} />
             </p>
-            {ruling.text.trim() !== '' && <Markdown text={ruling.text} pointers={links} />}
+            {ruling.text !== '' && <Markdown text={ruling.text} pointers={links} />}
           </div>
           {options.length > 0 && (
             <Options
@@ -1676,7 +1674,6 @@ function RulingBox({ ruling, act, links }: {
           {options.length > 0 && (
             <div className="cw-stop-acts">
               <Button
-                primary
                 title={value === null ? WRITE_WORDS.none : WRITE_WORDS.writes(ruling.block, value)}
                 disabled={waiting || value === null}
                 onClick={() => {
@@ -1793,6 +1790,7 @@ function Agents({ work, page, messages, isNew, section, shut, onTurn, pointers, 
       ) : (
         <div className="write-box cw-compose">
           <div className="cw-to switch" role="radiogroup" aria-label="Whom the message goes to">
+            <SwitchTaken value={target?.line} />
             {targets.map((t) => {
               const refused = refusedOn(t);
               const chosen = t.line === target?.line;
@@ -1921,7 +1919,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
       <div className="write-line">
         {/* Only the cell the engine chooses: a name written with `@` is the owner's words, and reaches no one of itself. */}
         <span className="muted small write-readers">Goes to {title(reaches)}</span>
-        <Button primary disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
+        <Button disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
       </div>
@@ -2041,7 +2039,7 @@ function TalkBox({ item, after, say, sent }: {
         onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
       />
       <div className="write-line write-line-end">
-        <Button primary disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
+        <Button disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
       </div>
@@ -2064,7 +2062,7 @@ function sentBackOf(w: Summary, page: WorkPage | null): number {
 /// removed or that it is binary, and that it is not committed where only the work's worktree holds its change; a press
 /// on a file's path opens its diff, drawn as a diff in a passage is. Read while the tab shows it, and again each time
 /// the work's count of what it changed changes, what was read standing meanwhile; nothing where the work has nothing
-/// to tell, as before its branch is made.
+/// to tell, as before its branch is made, and, where git could not say, the reason, in the look of a refusal.
 function Changes({ w, reader }: { w: Summary; reader: Reader }) {
   const changed = w.changed ?? null;
   const of = changed === null ? null : `${changed.files} ${changed.added} ${changed.removed}`;
@@ -2080,6 +2078,9 @@ function Changes({ w, reader }: { w: Summary; reader: Reader }) {
       alive = false;
     };
   }, [reader, of]);
+  if (w.lookFailed != null) {
+    return <p className="failed small">{`git's account of this work cannot be read: ${w.lookFailed}`}</p>;
+  }
   if (changed === null) return null;
   return (
     <Fold title="Files changed" count={changed.files}>

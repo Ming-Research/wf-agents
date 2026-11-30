@@ -27,9 +27,9 @@ impl Rounds for Twice {
 
     fn stop(&self, _: Round, reply: RoundReply) {
         for given in self.given.lock().unwrap().drain(..) {
-            given.ended(Came::hands_in(Vec::new()), Spent::default());
+            given.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
         }
-        reply.ended(Came::hands_in(Vec::new()), Spent::default());
+        reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
     }
 }
 
@@ -127,9 +127,10 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
         host: None,
         slots: crate::SLOTS,
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
+        children: None,
         tokens: Arc::new(service::KeptTokens::new()),
         calls: service::Scripted::calls(),
-        tests_given: None,
+        tests_tool: None,
     };
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(Box::new(store), vec![trial_flow()], carriers, clock).unwrap();

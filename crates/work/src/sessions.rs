@@ -40,9 +40,24 @@ pub struct Ran {
     pub on: RanOn,
 }
 
+/// The program of a try of an agent's round said the session it ran in, by the program's own id: a program that names
+/// the sessions it begins says so, and the line's next round goes on in the session under that id ([`said_id`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaidSession {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    pub run: RunId,
+    /// The round's number in its run, the first being one.
+    pub round: usize,
+    /// The try's number in its round, the first being one, as [`Ran`] numbers it.
+    pub attempt: usize,
+    /// The session's id, as the program said it.
+    pub id: String,
+}
+
 /// A program the engine ran for the work ended by itself and left processes running in its process group, which its
-/// carrier stopped before it gave the program's end (decision `what-a-program-leaves-is-stopped`): which program, and
-/// how many it stopped. No one read what they would have printed, and what they took is counted nowhere else.
+/// carrier stopped before it gave the program's end: which program, and how many it stopped. No one read what they
+/// would have printed, and what they took is counted nowhere else.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftBehind {
     /// The place of the entry in the order of what happened to the work.
@@ -70,11 +85,14 @@ pub enum Left {
     Fork { run: RunId, round: usize },
 }
 
-/// What a try of an agent's round ran on, as its carrier chose it as the try began: the level, the model of that
-/// level, the reasoning effort, the directory of the program's settings and sessions it ran with, and the account it
-/// made its calls under.
+/// What a try of an agent's round ran on, as its carrier chose it as the try began: the agents' program, the level, the
+/// model of that level, the reasoning effort, the directory of the program's settings and sessions it ran with, and the
+/// account it made its calls under.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RanOn {
+    /// The agents' program, by the name the engine's binary registers it under; a try recorded before tries recorded
+    /// their program ran on the one that ran every try then, which its store records it as.
+    pub program: String,
     pub level: String,
     pub model: String,
     /// None where the cell sets none, and the program ran at its own.
@@ -96,19 +114,20 @@ pub enum Why {
     /// `a-session-is-compacted-at-the-installations-number`): the records kept before hold sessions begun for it,
     /// which are read and shown as they were.
     Limit { context: u64, limit: u64 },
+    /// The line's rounds run with another agents' program than the one its session was begun with, which keeps
+    /// nothing of it: the program it was begun with, by its name.
+    Program { was: String },
     /// The line's rounds run on another model than the one its session was begun on, whose prompt cache holds
     /// nothing of it.
     Model { was: String },
     /// What a new session of the line would begin with now, its system prompt or its form of return, is not what its
     /// session began with, or cannot be made: a flow installed since, main taken in or the work's own commits changed
-    /// what it is made of, and a session keeps what it began with (decision
-    /// `a-changed-system-prompt-or-form-begins-a-new-session`). It holds the tokens of context of the session left,
+    /// what it is made of, and a session keeps what it began with. It holds the tokens of context of the session left,
     /// as its latest round or ping that told one ended; none where none told one.
     Changed { context: Option<u64> },
     /// The line's rounds run under another account than its session's. No session is begun for another account any
-    /// longer, a line going on in its session under the account in use (decision
-    /// `a-line-goes-on-in-its-session-under-another-account`): the records kept before hold sessions begun for it,
-    /// which are read and shown as they were.
+    /// longer, a line going on in its session under the account in use: the records kept before hold sessions begun for
+    /// it, which are read and shown as they were.
     Account { was: Option<String> },
     /// The owner asked for one. No session is begun at the owner's asking any longer, the act having been taken off
     /// the work's page: the records kept before hold sessions begun so, which are read and shown as they were.
@@ -213,6 +232,14 @@ pub fn of_round(work: &Work, line: &str, on_line: impl Fn(RunId) -> bool, run: R
     (session, !went_on)
 }
 
+/// The id the program of the line's session of this number said it by, as the latest try of a round of the line in that
+/// session that said one recorded it; none where none said one. `on_line` says whether a run is of the line.
+pub fn said_id<'a>(work: &'a Work, line: &str, on_line: impl Fn(RunId) -> bool, session: u32) -> Option<&'a str> {
+    (work.said_sessions.iter().rev())
+        .find(|said| on_line(said.run) && number_at(work, line, start(work, said.run, said.round)) == session)
+        .map(|said| said.id.as_str())
+}
+
 /// What the line's session of this number was begun on: what the first try of its first round recorded ran on; none
 /// where none of its rounds recorded it.
 pub fn began_on<'a>(work: &'a Work, line: &str, on_line: impl Fn(RunId) -> bool, session: u32) -> Option<&'a RanOn> {
@@ -248,7 +275,7 @@ mod tests {
             });
             let spent = Spent {
                 uncached_tokens: *tokens,
-                ..Spent::default()
+                ..Spent::NOTHING
             };
             work.spent.insert((RunId(1), n), spent);
         }
@@ -270,6 +297,7 @@ mod tests {
             round,
             attempt: 1,
             on: RanOn {
+                program: "claude".to_string(),
                 level: "1".to_string(),
                 model: "a".to_string(),
                 effort: None,
@@ -351,7 +379,7 @@ mod tests {
         }
         let tokens = Spent {
             uncached_tokens: 10,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         for key in [(one, 1), (one, 2), (two, 1)] {
             w.spent.insert(key, tokens);
@@ -376,6 +404,7 @@ mod tests {
         let limit = Why::Limit { context: 9, limit: 5 };
         let mut w = work(&[(1, 10), (4, 10), (7, 10)], &[(3, limit)]);
         let on = |model: &str| RanOn {
+            program: "claude".to_string(),
             level: "1".to_string(),
             model: model.to_string(),
             effort: None,

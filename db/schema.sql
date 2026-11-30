@@ -352,14 +352,25 @@ CREATE TABLE clears (
     PRIMARY KEY (work, at)
 );
 
+-- A press of Pause all, or the engine's pause of the works going on as it started, at `time`, `n` counting from one.
+-- The pauses it wrote are the rows of `pauses` that name it in `batch`, one for each work it paused, by the pauser
+-- each row says; a batch has no pauser of its own. Start all lets on the works whose latest pause is one of a batch.
+CREATE TABLE pause_batches (
+    n INTEGER PRIMARY KEY,
+    time INTEGER NOT NULL
+);
+
 -- The work was paused (1) or let on again (0), by `pauser` (`Owner` or `Engine`), and why where it was paused with a
--- reason: the engine always gives one, the owner where they will.
+-- reason: the engine always gives one, the owner where they will. `batch` is the batch the pause was written in, where
+-- it was one of the pauses of a press of Pause all or of the engine's pause as it started; none for a pause of the work
+-- alone and for a letting on.
 CREATE TABLE pauses (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     paused INTEGER NOT NULL CHECK (paused IN (0, 1)),
     pauser TEXT NOT NULL,
     why TEXT,
+    batch INTEGER REFERENCES pause_batches (n),
     PRIMARY KEY (work, at)
 );
 
@@ -401,24 +412,19 @@ CREATE TABLE merged_outside (
     PRIMARY KEY (work, at)
 );
 
--- Every work was paused (1) or that pause lifted (0), by `pauser` (`Owner`, or `Engine` as it started with works going
--- on), at `time`, `n` counting from one: the latest row says whether the pause holds and whose it is, and none that it
--- does not hold. While it holds no work begins a round but those of a run that answers a note, as the work's own pause
--- holds them back. It is the installation's, not a work's.
-CREATE TABLE everything_paused (
+-- A switch of the installation was turned on (1) or off (0) at `time`, by `by` (`Owner`, or `Engine` as it started with
+-- works going on), `n` counting from one over every switch: the latest row of a switch says how it stands, and none
+-- says its default. `keep_warm`: the sessions of works that wait are kept warm; on by default. `moving_on`: the engine
+-- may move to another account at the usage limit of the one in use; off by default. Only the owner turns them on or
+-- off. `everything_paused` is retired: every work was paused, and no work began a round but those of a run that
+-- answers a note, as a work's own pause holds them back. Its rows are kept as what was, and the one row written now is
+-- an off row, as the engine turns the pause that stood into a batch of pauses of the works. The switches are the
+-- installation's, not a work's, and the engine's own state and no setting, so that a change takes effect at once.
+CREATE TABLE switches (
     n INTEGER PRIMARY KEY,
-    paused INTEGER NOT NULL CHECK (paused IN (0, 1)),
-    pauser TEXT NOT NULL,
-    time INTEGER NOT NULL
-);
-
--- The sessions of works that wait were kept warm (1) or were not (0), as the owner switched it on their page, at
--- `time`, `n` counting from one: the latest row says whether they are kept warm now, and none that they are, which is
--- how an installation whose owner never switched it stands. It is the installation's, not a work's, and it is the
--- engine's own state and no setting, so that a switch takes effect at once.
-CREATE TABLE keep_warm (
-    n INTEGER PRIMARY KEY,
-    warm INTEGER NOT NULL CHECK (warm IN (0, 1)),
+    switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'everything_paused')),
+    is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
+    by TEXT NOT NULL CHECK (by IN ('Owner', 'Engine')),
     time INTEGER NOT NULL
 );
 
@@ -455,16 +461,6 @@ CREATE TABLE accounts (
 CREATE TABLE slots_set (
     n INTEGER PRIMARY KEY,
     slots INTEGER NOT NULL,
-    time INTEGER NOT NULL
-);
-
--- The engine's moving to another account at the usage limit of the one in use was switched on (1) or off (0), as the
--- owner switched it on the page, at `time`, `n` counting from one: the latest row says whether it may now, and none
--- that it may not, which is how an installation whose owner never switched it stands. It is the installation's, not a
--- work's, and it is the engine's own state and no setting, so that a switch takes effect at once.
-CREATE TABLE moving_on (
-    n INTEGER PRIMARY KEY,
-    moving INTEGER NOT NULL CHECK (moving IN (0, 1)),
     time INTEGER NOT NULL
 );
 
@@ -573,7 +569,9 @@ CREATE TABLE sessions (
 -- A try of a round of a run began, the round's first being one and the try's first in its round being one, on this
 -- level, model, reasoning effort (NULL where the program ran at its own), directory of the program's settings and
 -- sessions (NULL where it ran with its own default directory) and account, by the name the owner gave it (NULL where
--- none was in use, and the program ran on the sign-in of its directory).
+-- none was in use, and the program ran on the sign-in of its directory), with the agents' program by the name the
+-- engine's binary registers it under (`claude` for a try kept before tries kept their program, which every try then
+-- ran with).
 CREATE TABLE ran (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -585,6 +583,7 @@ CREATE TABLE ran (
     effort TEXT,
     directory TEXT, -- Hidden from agents.
     account TEXT,
+    program TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -634,6 +633,20 @@ CREATE TABLE left_behind (
     of TEXT NOT NULL,
     processes INTEGER NOT NULL CHECK (processes > 0),
     PRIMARY KEY (work, at)
+);
+
+-- The agents' program of a try of a round of a run, the round's first being one and the try's first in its round
+-- being one, said the session it ran in by `id`, the program's own: a program that names the sessions it begins says
+-- so, and the line's next round goes on in the session under that id.
+CREATE TABLE said_sessions (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    run INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
 -- A keep-warm ping of the session of a line, its sessions counted from none, which keeps its prompt cache while the
@@ -800,12 +813,6 @@ CREATE TABLE observations (
         OR (work IS NULL AND run IS NULL AND round IS NULL AND n IS NULL
             AND text IS NOT NULL AND project IS NOT NULL AND reported_by IS NOT NULL AND added_at IS NOT NULL)
     )
-);
-
--- The owner read the observation, at `at`: one row for one that was read, and none for one still unread.
-CREATE TABLE observations_read (
-    observation INTEGER PRIMARY KEY REFERENCES observations (number),
-    at INTEGER NOT NULL
 );
 
 -- An observation carries a tag, which classifies it, as it is added.

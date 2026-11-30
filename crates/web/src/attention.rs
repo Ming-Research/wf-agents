@@ -5,7 +5,7 @@
 //! from ([`ItemsCache`]), so that the two never disagree: each thing a work waits on the owner for, as the page counts
 //! them in red, and each question of a work that has not ended the owner may answer ahead, as the page counts them in
 //! orange; a work at fault, stalled, or whose state cannot be worked out, which the page marks halted; and, from the
-//! records of every work ([`driver::attention`]), the pause of everything, the wait every work shares, a project's red
+//! records of every work ([`driver::attention`]), the works paused together, the wait every work shares, a project's red
 //! main, and a pause of the owner's whose items have all ended. Beside them, what holds work back without anyone being
 //! asked: a project's turn to check and merge, held by a work whose round or call has been under way longer than
 //! [`Times::turn`] while other works wait for it; a round or call that has waited for a runner longer than
@@ -57,7 +57,7 @@ use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::system::RedTest;
 use crate::talks::Talks;
-use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, Pauser, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -98,9 +98,10 @@ pub struct Attention {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Line {
-    /// Everything was paused, at this time, by the owner or by the engine as it started with works going on: no work
-    /// begins a round but to answer a person's words to its cell, until the owner lifts it. It is about no work.
-    Everything { since: u64, by: Pauser },
+    /// Works stand paused in a batch, the earliest pressed at this time, by the owner's Pause all or by the engine as it
+    /// started with works going on, so many of each: none begins a round but to answer a person's words to its cell,
+    /// until the owner lets it on, which Start all does for them all. It is about no work.
+    Together { since: u64, by_owner: u64, by_engine: u64 },
     /// No agent's round of any work begins: a round failed for a cause every work shares. It is about no work. Where
     /// the cause is the agents' command line, which cannot run until the owner mends it, what the owner does, in the
     /// words beside the flow of the work whose round met it (`owner.mend`), said here alone.
@@ -372,7 +373,7 @@ impl Line {
     /// it names one, as 32 bits of their FNV-1a hash. A mark names by it what it gave in the millisecond of its read.
     pub fn key(&self) -> u32 {
         let (kind, work, name): (u8, u64, &str) = match self {
-            Line::Everything { .. } => (0, 0, ""),
+            Line::Together { .. } => (0, 0, ""),
             Line::Agents { outage, .. } => (1, outage.work, ""),
             Line::MainRed { project, .. } => (2, 0, project.as_str()),
             Line::Fault { of, .. } => (3, of.work, ""),
@@ -403,7 +404,7 @@ impl Line {
     /// Since when it stands.
     pub fn since(&self) -> u64 {
         match self {
-            Line::Everything { since, .. }
+            Line::Together { since, .. }
             | Line::Agents { since, .. }
             | Line::MainRed { since, .. }
             | Line::Observed { since, .. }
@@ -539,10 +540,11 @@ pub(crate) fn gather(
     for heeded in heeds {
         let since = heeded.since;
         match heeded.heed {
-            Heed::Everything { by } => things.push(thing(
-                Line::Everything {
+            Heed::Together { by_owner, by_engine } => things.push(thing(
+                Line::Together {
                     since: since.0,
-                    by: Pauser::of(by),
+                    by_owner: by_owner as u64,
+                    by_engine: by_engine as u64,
                 },
                 0,
                 since,

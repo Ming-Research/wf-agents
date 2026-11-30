@@ -53,7 +53,7 @@ compaction number, the size of the item), not a fault of the round.
 
 ## 3. The compactions
 
-The program compacts a session by itself at the installation's `sessions.compact_at`, 500,000 in `install.toml` today
+The program compacts a session by itself at the installation's `agents.programs.claude.compact_at`, 500,000 in `install.toml` today
 (read). The seven compactions read in the streams (two in W21 run 40, one each in runs 43, 57, 78, 113 and 131) began at 461,182
 to 470,146 tokens, took 56 to 87 s (71 to 87 s in all but run 43's) and left 8,088 to 29,933 tokens (measured). The
 engine records 10 compactions in I1's rounds, 8 of them in W21, 1 in W23 and 1 in W12 (Q6). After one, the agent reads again files it had
@@ -78,8 +78,8 @@ turns on.
 
 | Lever | What it would change | What it costs |
 |---|---|---|
-| Effort of I1 from xhigh to high (decision the-research-and-the-code-reviews-think-high) | Thinking is 20 to 44% of the output tokens, so of the time and the output cost. | Not measured: whether the changes are as good. An experiment on the same items at both efforts is needed (principle measure-speed-and-cost). |
-| A lower `sessions.compact_at` | Section 3: about 34% of the cost of a long round, by the model. | Time (18% to 24%) and what the summary drops; the owner's number (decision a-session-is-compacted-at-the-installations-number). |
+| Effort of I1 from xhigh to high | Thinking is 20 to 44% of the output tokens, so of the time and the output cost. | Not measured: whether the changes are as good. An experiment on the same items at both efforts is needed (principle measure-speed-and-cost). |
+| A lower `agents.programs.claude.compact_at` | Section 3: about 34% of the cost of a long round, by the model. | Time (18% to 24%) and what the summary drops; the owner's number (decision a-session-is-compacted-at-the-installations-number). |
 | Fewer, larger calls (several edits to a call) | On Opus each call is about 6 s whatever it holds, and each reads the whole context; run 40 made 705 tool calls in 461 calls to the model. | How an agent batches its tools is its own; the engine's rules do not direct it, and a sentence that does adds to every round's input (principle lean-agent-input). |
 | A smaller item | The context a call carries is the session's, and grows with the round; two items of half the size read a smaller context at each call. | The architect's choice of how to cut the work. |
 | Sonnet for what is now Opus | Half the price per token. | The level is the architect's judgment of the item's difficulty (decision a-level-is-a-difficulty). |

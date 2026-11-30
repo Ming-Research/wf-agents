@@ -208,7 +208,9 @@ impl Gh {
                 .json("GET", &paged, None, &[200])
                 .await
                 .map_err(|failed| failed.why)?;
-            let listed = listed["runners"].as_array().cloned().unwrap_or_default();
+            let listed = listed["runners"]
+                .as_array()
+                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `runners`"))?;
             runners.extend(listed.iter().map(runner));
             if listed.len() < 100 {
                 break;
@@ -236,7 +238,37 @@ impl Gh {
         ok: &[u16],
     ) -> Result<Value, Failed> {
         let body = self.want(method, path, body, ok).await?;
-        serde_json::from_str(&body).map_err(|e| format!("GitHub's answer to {method} {path} is not JSON: {e}").into())
+        read_json(&body, |e| {
+            format!("GitHub's answer to {method} {path} is not JSON: {e}")
+        })
+    }
+
+    /// What a list GitHub answers holds under `key`, the pages after the first read as well: GitHub gives a page of at
+    /// most `per_page` and says in `total_count` how many the list holds, so that a list longer than a page is not read
+    /// as its first page. The first page's answer is `first`, to `path`, which names `per_page` as its page's size.
+    async fn listed(&self, path: &str, key: &str, first: Value, per_page: usize) -> Result<Vec<Value>, Failed> {
+        let missing = |what: &str| format!("GitHub's answer to GET {path} has no `{what}`");
+        let mut all = first[key].as_array().ok_or_else(|| missing(key))?.clone();
+        let total = first["total_count"].as_u64().ok_or_else(|| missing("total_count"))?;
+        let mut page = 1;
+        while (all.len() as u64) < total {
+            page += 1;
+            let paged = format!("{path}&page={page}");
+            let more = self.json("GET", &paged, None, &[200]).await?;
+            let more = more[key]
+                .as_array()
+                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `{key}`"))?;
+            if more.is_empty() || more.len() > per_page {
+                return Err(format!(
+                    "GitHub's answer to GET {paged} holds {} {key}, where {} of {total} are read and a page holds {per_page}",
+                    more.len(),
+                    all.len()
+                )
+                .into());
+            }
+            all.extend(more.iter().cloned());
+        }
+        Ok(all)
     }
 }
 
@@ -246,8 +278,9 @@ impl Api for Gh {
         let answer = self.ask("GET", &path, None).await?;
         match answer.status {
             200 => {
-                let value: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
+                let value = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
                 Ok(Some(pull(&value)?))
             }
             404 => Ok(None),
@@ -312,11 +345,12 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
-                let runs = listed["workflow_runs"].as_array().cloned().unwrap_or_default();
+                let listed = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
+                let runs = self.listed(&path, "workflow_runs", listed, 50).await?;
                 Ok(Listed::Runs {
-                    runs: runs.iter().filter_map(run).collect(),
+                    runs: read_all(&path, "workflow_runs", &runs, run)?,
                     tag: answer.tag,
                 })
             }
@@ -351,11 +385,12 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
-                let jobs = listed["jobs"].as_array().cloned().unwrap_or_default();
+                let listed = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
+                let jobs = self.listed(&path, "jobs", listed, 100).await?;
                 Ok(Jobs::Listed {
-                    jobs: jobs.iter().filter_map(job).collect(),
+                    jobs: read_all(&path, "jobs", &jobs, job)?,
                     tag: answer.tag,
                 })
             }
@@ -575,6 +610,22 @@ pub(super) fn included(out: &str) -> Option<Answer> {
     })
 }
 
+/// A body GitHub's answer gave, read as JSON, `say` giving the words of a failure to read it. A body that is not empty
+/// and ends where a value is still open (`EOF while parsing`) was cut off as it came: the connection was lost with a
+/// success status already given, and the same request is answered whole when it is asked again, so it is held as the
+/// network's ([`Failed::held`]). An empty body, and a body that is not JSON for any other reason, is no answer of the
+/// kind that passes by itself, and is said as it is.
+pub(super) fn read_json(body: &str, say: impl FnOnce(&serde_json::Error) -> String) -> Result<Value, Failed> {
+    serde_json::from_str(body).map_err(|e| {
+        let why = say(&e);
+        if e.is_eof() && !body.trim().is_empty() {
+            Failed::held(why, Obstacle::Network, None)
+        } else {
+            Failed::from(why)
+        }
+    })
+}
+
 /// GitHub's refusal, of the kind its status tells: a fault of GitHub's own (5xx) or its limit on the requests it takes
 /// (429, or another refusal that says it limits them) passes by itself, and only keeps what asked from being done for
 /// now, with when it may be asked again where GitHub says; a limit that says nothing of when is not asked again for at
@@ -668,9 +719,22 @@ fn pull(value: &Value) -> Result<Pull, String> {
     })
 }
 
-/// A run of a workflow, as GitHub's REST API lists it; none for one with no number.
+/// Reads each entry of a list GitHub gave under `key`: all of them, or why not, so that an entry that cannot be read is
+/// not left out of what is read.
+fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Option<T>) -> Result<Vec<T>, String> {
+    let read: Vec<T> = entries.iter().filter_map(read).collect();
+    match entries.len() - read.len() {
+        0 => Ok(read),
+        left => Err(format!(
+            "GitHub's answer to GET {path} lists {left} of its {} `{key}` with no id, name or status to read them by",
+            entries.len()
+        )),
+    }
+}
+
+/// A run of a workflow, as GitHub's REST API lists it; none for one with no number, title, status or address.
 fn run(run: &Value) -> Option<Run> {
-    let status = run["status"].as_str();
+    let status = Some(run["status"].as_str()?);
     let completed = status == Some("completed");
     let cancelled = completed && run["conclusion"].as_str() == Some("cancelled");
     let took = match completed && !cancelled {
@@ -681,11 +745,11 @@ fn run(run: &Value) -> Option<Run> {
     };
     Some(Run {
         id: run["id"].as_u64()?,
-        title: run["display_title"].as_str().unwrap_or_default().to_string(),
+        title: run["display_title"].as_str()?.to_string(),
         started: matches!(status, Some("in_progress" | "completed")),
         completed,
         cancelled,
-        url: run["html_url"].as_str().unwrap_or_default().to_string(),
+        url: run["html_url"].as_str()?.to_string(),
         took,
     })
 }
@@ -710,7 +774,10 @@ fn job(job: &Value) -> Option<Check> {
         (Some("completed"), Some(how)) => Outcome::Broken(how.to_string()),
         (Some("completed"), None) => Outcome::Broken("no conclusion".to_string()),
         (Some("in_progress"), _) => Outcome::Pending,
-        _ => Outcome::Queued,
+        // A job no runner has taken, whichever word GitHub has for waiting.
+        (Some("queued" | "waiting" | "pending" | "requested"), _) => Outcome::Queued,
+        (Some(other), _) => Outcome::Broken(format!("status {other}")),
+        (None, _) => Outcome::Broken("no status".to_string()),
     };
     // Only a job that ran to a conclusion has a time to give; one cancelled or not complete did not finish.
     let took = match outcome {

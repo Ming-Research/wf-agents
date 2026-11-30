@@ -80,12 +80,12 @@ impl Rounds for Starting {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         seen.push(round.item.continues.clone());
         if seen.len() == 1 {
-            reply.failed("neither side has the branch gone".to_string(), Spent::default());
+            reply.failed("neither side has the branch gone".to_string(), Spent::NOTHING);
         }
     }
 
     fn stop(&self, _: Round, reply: RoundReply) {
-        reply.failed("the round was stopped".to_string(), Spent::default());
+        reply.failed("the round was stopped".to_string(), Spent::NOTHING);
     }
 }
 
@@ -144,7 +144,10 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
             reply,
         })
         .expect("the loop takes it");
-    assert_eq!(answer.try_recv().expect("the loop answers at once"), Ok(vec![true]));
+    assert_eq!(
+        answer.try_recv().expect("the loop answers at once"),
+        Ok((vec![true], vec![]))
+    );
     let (resumed, taken) = act_on(&mut service, work, Act::Resume);
     resumed.expect("the work is let on");
     taken.expect("the loop takes it");

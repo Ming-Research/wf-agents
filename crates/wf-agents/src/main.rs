@@ -10,6 +10,10 @@
 //!   the flow found it in.
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 mod carried;
 #[cfg(test)]
 mod names;
@@ -22,10 +26,11 @@ mod talk;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use flow::{Fault, FaultKind, Has, Source};
-use web::works::{Act, ChangeAsked, EngineAct, NewItem, SpokenTo};
+use web::works::{Act, ChangeAsked, NewItem, SpokenTo};
 
 use crate::talk::Asked;
 
@@ -245,7 +250,7 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says whether everything is paused and how many slots are taken, and lists the items that have not ended, each
+    /// Says how many works are paused together and how many slots are taken, and lists the items that have not ended, each
     /// with what its work does now, at most a hundred from the first given, and how many that ended it leaves out.
     List {
         /// Only the items that carry this tag.
@@ -304,11 +309,11 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// The observations, the newest first: each with its number, whether the owner read it, when it was kept and where
-    /// it came from (the item, work, cell, run and round of one an agent reported, or the project that reported one an
-    /// architect added), what project it is of, its title, tags and the item that took it in where it has them, then
-    /// its whole text. Those an item that is not cancelled took in are left out unless --all. At most twenty are
-    /// given; the line after them says how many more there are and the command to give them.
+    /// The observations, the newest first: each with its number, when it was kept and where it came from (the item,
+    /// work, cell, run and round of one an agent reported, or the project that reported one an architect added), what
+    /// project it is of, its title, tags and the item that took it in where it has them, then its whole text. Those an
+    /// item that is not cancelled took in are left out unless --all. At most twenty are given; the line after them says
+    /// how many more there are and the command to give them.
     Observations {
         /// The number of the observation to give from, going down to the older ones; the newest where none is given.
         #[arg(long, value_name = "NUMBER")]
@@ -468,8 +473,9 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Lets a work on: its rounds begin again. With --all, lifts the pause of everything instead: every work goes on
-    /// that its own pause does not hold.
+    /// Lets a work on: its rounds begin again. With --all, lets on every work whose latest pause is one of a batch's,
+    /// the one `pause --all` wrote or the engine's as it started with works going on, instead; a work paused or let on
+    /// by hand since stays as it is.
     Resume {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
@@ -481,8 +487,9 @@ enum Command {
     /// Pauses a work: no round of it begins but those of a run that answers a note, a person's words to its cell, and
     /// the one under way ends. The pause may say why it is kept, and the items it waits for to merge or be cancelled:
     /// `wf-agents list`, `show` and `candidates` say them, `wf-agents wait` says once that each has ended, and only
-    /// `wf-agents resume` lets the work on. With --all, pauses everything instead, until `wf-agents resume --all`; it
-    /// holds across a stop of the engine, and a work's own pause holds after it is lifted.
+    /// `wf-agents resume` lets the work on. With --all, pauses every work that is going on instead, each by its own pause,
+    /// together in one batch, until `wf-agents resume --all` or until each is let on with `wf-agents resume`; a work
+    /// that is paused or has ended is left as it is.
     Pause {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
@@ -620,7 +627,7 @@ enum Command {
     /// Waits for what needs whoever plans the work and says it, a line each, with how long each has stood: everything
     /// the owner's page shows as needing someone, counted as the page counts it, each thing a work waits on the owner
     /// for, by why, and each question the owner may answer ahead; a work at fault, stalled, or whose state cannot be
-    /// worked out; a project's red main, the pause of everything and the wait every work shares; and what holds work
+    /// worked out; a project's red main, the works paused together and the wait every work shares; and what holds work
     /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
     /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root and is
@@ -964,7 +971,7 @@ fn main() -> ExitCode {
         Command::Show { work, part, from, at } => talk::ask(at.port, Asked::Show { work, part, from }),
         Command::Resume { work, all, at } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
-            _ => talk::ask(at.port, Asked::Everything(EngineAct::Resume {})),
+            _ => talk::ask(at.port, Asked::StartAll),
         },
         Command::Pause {
             work,
@@ -974,7 +981,7 @@ fn main() -> ExitCode {
             at,
         } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Pause { why, waits_for })),
-            _ => talk::ask(at.port, Asked::Everything(EngineAct::Pause {})),
+            _ => talk::ask(at.port, Asked::PauseAll),
         },
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),
@@ -1119,6 +1126,12 @@ const ACTS: [&str; 5] = ["start", "check", "merge", "deliver", "conclude"];
 /// (`agents/tools/`), and the form of the return holds them.
 const TOOLS: [&str; 2] = ["query", "run_tests"];
 
+/// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
+/// program of every record kept before the records named a program.
+fn programs() -> carry::Registry {
+    carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("each program has a name of its own")
+}
+
 /// What the engine has, by name, for the definition in this directory. Of the parts of a line's system prompt, the
 /// names of those that are not the line's own sets of rules, which no line names and no set of rules takes, are those
 /// `agents/session.toml` beside the flows gives them (`flow::system::reserved`); where the files beside the flows
@@ -1129,6 +1142,9 @@ fn has(dir: &Path) -> Has {
     let system = (beside.and_then(Result::ok)).map(|beside| flow::system::reserved(&beside));
     Has {
         sources: names(&SOURCES),
+        texts: driver::texts(),
+        cell_texts: driver::cell_texts(),
+        values: driver::values(),
         acts: names(&ACTS),
         tools: names(&TOOLS),
         system: system.into_iter().flatten().collect(),
@@ -1143,6 +1159,17 @@ fn check(dir: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Where there is an `agents` directory beside the flows, what is in it names the parts of the system prompt the
+    // definition may use: where it cannot be read, the parts are not checked, which the check does not say as it passes.
+    if let Some(beside) = dir.parent().filter(|beside| beside.join("agents").is_dir())
+        && let Err(why) = flow::agents::read(beside)
+    {
+        eprintln!(
+            "{}: what is beside the flows cannot be read, so the parts of the system prompt are not checked: {why}",
+            beside.display()
+        );
+        return ExitCode::FAILURE;
+    }
     match flow::compile(&source, &has(dir)) {
         Ok(compiled) => {
             let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -1299,6 +1326,14 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::UnknownSource { block, source } => {
             format!("{block} is written by the source {source}, which the engine does not have")
         }
+        F::MissingValue { block, source, values } => format!(
+            "{block} is written by the source {source}, which writes {}, and it does not offer them as a choice",
+            values.join(", ")
+        ),
+        F::MissingText { block, source, keys } => format!(
+            "{block} is written by the source {source}, whose texts the engine fills, and its writes do not give {}",
+            keys.join(", ")
+        ),
         F::NotAChoice { block } => format!("a condition or a test reads {block}, which is not a choice"),
         F::NotAValue { block, is } => {
             format!("a condition or a test waits for {block} to be {is}, which is not one of its values")
@@ -1371,6 +1406,28 @@ fn words(what: &FaultKind, field: &str) -> String {
 /// the flow alone.
 fn flow_page(address: SocketAddr) -> String {
     format!("http://{address}/#/flow")
+}
+
+/// The address a listener bound at `asked` is at, which is not `asked` where the port asked for is 0; why where the
+/// address it is bound to cannot be read, and the one asked for is not printed in its place.
+fn bound(asked: SocketAddr, read: std::io::Result<SocketAddr>) -> Result<SocketAddr, String> {
+    read.map_err(|e| format!("{asked} is bound, and the address it is bound to cannot be read: {e}"))
+}
+
+#[test]
+fn an_address_a_listener_cannot_say_is_why_and_not_the_one_asked_for() {
+    let asked = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 7490));
+    assert_eq!(
+        bound(asked, Ok(at)),
+        Ok(at),
+        "the address it is bound to is the one printed"
+    );
+    let why = bound(asked, Err(std::io::Error::other("no such socket"))).unwrap_err();
+    assert_eq!(
+        why,
+        "127.0.0.1:0 is bound, and the address it is bound to cannot be read: no such socket"
+    );
 }
 
 #[test]
@@ -1482,7 +1539,13 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
             }
         };
         // The address bound, which is not the one asked for where the port asked for is 0.
-        let address = listener.local_addr().unwrap_or(address);
+        let address = match bound(address, listener.local_addr()) {
+            Ok(bound) => bound,
+            Err(why) => {
+                eprintln!("{why}");
+                return ExitCode::FAILURE;
+            }
+        };
         println!("The flow page of {shown} is at {}", flow_page(address));
         match web::serve(listener, web::router(flows)).await {
             Ok(()) => ExitCode::SUCCESS,

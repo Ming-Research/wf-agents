@@ -20,6 +20,7 @@ import { waitingCount } from '../works/waiting';
 import {
   allTokens,
   clock,
+  costWords,
   dollars,
   duration,
   failureWords,
@@ -33,7 +34,7 @@ import {
 import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
 import { copiesTone, copiesWords } from './copies';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
-import { redMainWords } from './redMain';
+import { mainEntries } from './unreadMain';
 import {
   crowdWords,
   endedWords,
@@ -50,8 +51,10 @@ import {
 } from './waited';
 import {
   cacheShare,
+  type Counted,
   mergeAverages,
   percent,
+  sentBackByItem,
   STANDING_WORDS,
   STANDINGS,
   type Standing,
@@ -224,19 +227,20 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
             ? 'not given'
             : stopping !== null
               ? `Stopping since ${clock(stopping.since)}${stopping.atOnce ? ', at once' : ''}: no round begins, and the engine ends once the rounds under way have ended${ends}`
-              : engine.paused === null
-                ? 'Every work goes on'
-                : `Every work paused since ${clock(engine.paused.since)}, by the ${engine.paused.by}: no work begins a round but to answer a note`}
+              : engine.pausedTogether.byOwner + engine.pausedTogether.byEngine === 0
+                ? `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on`
+                : `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on, ${engine.pausedTogether.byOwner + engine.pausedTogether.byEngine} paused together${engine.pausedTogether.byEngine > 0 ? `, ${engine.pausedTogether.byEngine} of them by the engine as it started again` : ''}${engine.pausedTogether.since === null ? '' : `, the earliest batch since ${clock(engine.pausedTogether.since)}`}: none of those begins a round but to answer a note`}
         </dd>
         <dt title="Rounds of agents under way, of how many may be at once: agents.slots">Slots</dt>
         <dd>{engine === null ? 'not given' : `${engine.taken} taken of ${engine.slots}`}</dd>
         <dt>The wait every work shares</dt>
         <dd className={shared === null ? undefined : 'failed'}>{shared === null ? 'none' : <Coded text={shared} />}</dd>
-        {/* A project whose main fails a test on its head: its works wait on what no change of theirs mends. */}
-        {(system?.redMain ?? []).map((red) => (
-          <Fragment key={red.project}>
-            <dt>Main of {red.project}</dt>
-            <dd className="failed">{redMainWords(red)}</dd>
+        {/* A project whose main fails a test on its head, which its works wait on, and no change of theirs mends; and
+            one whose head could not be read at the latest look: each project once, with what is true of it. */}
+        {mainEntries(system?.redMain ?? [], system?.unreadMain ?? []).map((main) => (
+          <Fragment key={main.project}>
+            <dt>Main of {main.project}</dt>
+            <dd className="failed">{main.said}</dd>
           </Fragment>
         ))}
         {/* An engine that keeps no copies, one that runs a script, has none to show. */}
@@ -638,10 +642,13 @@ function ranOnWords(on: RanOn) {
   }
 }
 
-/// What a list leaves out after the rows it draws.
-function More({ shown, of }: { shown: number; of: number }) {
-  return of > shown ? <p className="small muted">and {of - shown} more, the earliest</p> : null;
+/// What a list leaves out after the rows it draws, and which they are: the earliest, unless it says otherwise.
+function More({ shown, of, which = 'the earliest' }: { shown: number; of: number; which?: string }) {
+  return of > shown ? <p className="small muted">and {of - shown} more, {which}</p> : null;
 }
+
+/// The columns of the rounds sent back, by item.
+const SENT_BACK_HEADS = ['Item', 'Work', 'Sent back', 'Reasons', 'Cells', 'Cost', 'Latest'];
 
 /// A cost's share of the span's.
 const shareOf = (spent: Spent, of: Spent) => (of.usdMicros === 0 ? 'none' : percent(spent.usdMicros / of.usdMicros));
@@ -653,7 +660,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
   return (
     <PanelPart label="Spent">
       <Tiles>
-        <Tile value={dollars(s.spent.usdMicros)} label="Cost" />
+        <Tile value={costWords(s.spent)} label="Cost" />
         <Tile value={s.spent.rounds} label="Rounds" />
         <Tile value={duration(s.spent.workingMs)} label="Under way" title="How long the rounds were under way" />
         <Tile value={tokens(allTokens(s.spent))} label="Tokens" more={tokensWords(s.spent)} />
@@ -664,7 +671,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
         />
         {s.pinged && s.pinged.rounds > 0 && (
           <Tile
-            value={dollars(s.pinged.usdMicros)}
+            value={costWords(s.pinged)}
             label="Keep-warm pings"
             title={`${s.pinged.rounds} pings, which keep the sessions of lines that wait in the prompt cache`}
           />
@@ -774,11 +781,32 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
   );
 }
 
-/// What the span wasted or saw go wrong: the rounds sent back and what they cost, each count unfolding its rounds;
-/// and the rounds that failed, the latest first, each with its cause.
+/// Names each with how many rounds it holds of, on one line, the most first: a reason by its key in `[faults]` of
+/// `agents/return/sent_back.toml` and the block or name it is about, in the monospace as the Step shows them, or a cell.
+function CountedList({ list }: { list: Counted[] }) {
+  return (
+    <>
+      {list.map((c, i) => (
+        <Fragment key={c.name}>
+          {i > 0 && ', '}
+          <span className="mono">{c.name}</span>
+          <span className="muted"> ×{c.rounds}</span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/// The words of a counted list, whole, for the pointer's tip.
+const countedWords = (list: Counted[]) => list.map((c) => `${c.name} ×${c.rounds}`).join(', ');
+
+/// What the span wasted or saw go wrong: the rounds sent back and what they cost, the count unfolding them by item, the
+/// items most sent back first, each with why, where and when; and the rounds that failed, the latest first, each with
+/// its cause.
 function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
   const [openSent, setOpenSent] = useState(false);
   const sentBack = summed(s.sentBack);
+  const byItem = useMemo(() => sentBackByItem(s.sentBack), [s.sentBack]);
   const failed = summed(s.failed);
   return (
     <PanelPart label="Gone wrong">
@@ -786,35 +814,57 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         <Tile
           value={s.sentBack.length}
           label="Rounds sent back"
-          more={s.sentBack.length > 0 ? dollars(sentBack.usdMicros) : undefined}
-          title="Rounds given back what the round before handed in, which did not meet what the flow requires"
+          more={s.sentBack.length > 0 ? costWords(sentBack) : undefined}
+          title="Rounds given back what the round before handed in, which did not meet what the flow requires; pressed, they are listed by item"
           open={openSent}
           onOpen={s.sentBack.length > 0 ? () => setOpenSent(!openSent) : undefined}
         />
         <Tile
           value={s.failed.length}
           label="Rounds failed"
-          more={s.failed.length > 0 ? dollars(failed.usdMicros) : undefined}
+          more={s.failed.length > 0 ? costWords(failed) : undefined}
         />
       </Tiles>
       {openSent && (
-        <ViewTable heads={['Began', 'Work', 'Item', 'Cell', 'Cost']} numbers={[4]}>
-          {s.sentBack.slice(0, ROWS).map((r) => (
-            <tr key={`${r.work}/${r.run}/${r.round}`}>
-              <td title={fullTime(r.began)}>{clock(r.began)}</td>
-              <td>
-                <RoundLink work={r.work} run={r.run} round={r.round} />
-              </td>
+        <ViewTable heads={SENT_BACK_HEADS} numbers={[2, 5]} label="Rounds sent back, by item">
+          {byItem.slice(0, ROWS).map((b) => (
+            <tr key={b.item}>
               <td className="view-cell-wide">
-                <ItemName item={r.item} title={items.get(r.item)?.title} />
+                <ItemName item={b.item} title={items.get(b.item)?.title} />
               </td>
-              <td className="mono">{r.cell}</td>
-              <td className="num">{r.spent === null ? 'under way' : dollars(r.spent.usdMicros)}</td>
+              <td>
+                <WorkLink work={b.work} />
+              </td>
+              <td className="num" title="How many of the item's rounds were given back what the round before handed in">
+                {b.rounds}
+              </td>
+              <td
+                className="view-cell-wide"
+                title={`${countedWords(b.reasons)}: each reason by its key in [faults] of agents/return/sent_back.toml and the block or name it is about, with how many of these rounds were told it; the work's Step gives what was recorded of each`}
+              >
+                <CountedList list={b.reasons} />
+              </td>
+              <td title={`${countedWords(b.cells)}: each cell with how many of these rounds ran it`}>
+                <CountedList list={b.cells} />
+              </td>
+              <td
+                className="num"
+                title={
+                  b.underWay === 0
+                    ? 'What these rounds took'
+                    : `What these rounds took, but ${b.underWay} still under way, counted once it ends`
+                }
+              >
+                {dollars(b.spent.usdMicros)}
+              </td>
+              <td title={fullTime(b.latest)}>{clock(b.latest)}</td>
             </tr>
           ))}
         </ViewTable>
       )}
-      {openSent && <More shown={Math.min(ROWS, s.sentBack.length)} of={s.sentBack.length} />}
+      {openSent && (
+        <More shown={Math.min(ROWS, byItem.length)} of={byItem.length} which="the items sent back least" />
+      )}
       <h4 className="view-sub label">The latest rounds that failed</h4>
       {s.failed.length === 0 ? (
         <p className="muted">No round failed in the span</p>

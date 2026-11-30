@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Changed, Engine, Item, Items, Outage, Wait } from '../works-api';
 import { waitingCount } from '../works/waiting';
-import { waitCount, waitCounted } from '../works/words';
+import { fullTime, waitCount, waitCounted } from '../works/words';
 import { fixtureCopies, fixtureItems, fixtureWork } from '../works/fixtures';
 import { type Source, SourceContext } from '../works/source';
 import type { Spent } from '../works-api';
@@ -26,7 +26,9 @@ afterEach(() => {
 
 /// The works' fixtures with an engine, and the system's, each read counted; the parts that listen are told of a change
 /// when the test says.
-function sources(engine: Engine = { slots: 2, taken: 1, paused: null, keepWarm: true }) {
+function sources(
+  engine: Engine = { slots: 2, taken: 1, going: 2, pausedTogether: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true },
+) {
   const listening = new Set<{ onChanged: (c: Changed) => void; onOpened: () => void }>();
   const asked: number[][] = [];
   const goingRead = { count: 0 };
@@ -166,14 +168,15 @@ describe('the System view', () => {
     expect(container.textContent).not.toContain('could not be read');
   });
 
-  it('says how the engine stands now: its pause, its slots, the copies, the works by where they stand, the rounds under way', async () => {
-    const s = sources({ slots: 3, taken: 1, paused: { since: Date.now(), by: 'owner' }, keepWarm: true });
+  it('says how the engine stands now: the works paused together, its slots, the copies, the works by where they stand, the rounds under way', async () => {
+    const s = sources({ slots: 3, taken: 1, going: 4, pausedTogether: { byOwner: 5, byEngine: 0, since: Date.now() }, keepWarm: true });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     expect(container.querySelector('.view-facts')).toBeNull();
     const now = part(container, 'Now');
     const pairs = texts(now, 'dd');
-    expect(pairs[0]).toContain('Every work paused since');
+    expect(pairs[0]).toContain('4 works go on, 5 paused together');
+    expect(pairs[0]).toContain('the earliest batch since');
     expect(pairs[1]).toBe('1 taken of 3');
     expect(pairs[2]).toBe('none');
     expect(pairs[3]).toContain('The newest copy of the database was taken');
@@ -194,9 +197,9 @@ describe('the System view', () => {
     expect(texts(under, 'tbody td:first-child')).toEqual(running.map((i) => `W${i.work.number}`));
   });
 
-  it('opens the work with the round of its row chosen, from each row of the rounds under way, sent back and failed', async () => {
+  it('opens the work with the round of its row chosen from each row of the rounds under way and failed, and the work from each item sent back', async () => {
     const s = sources();
-    const sentBack = { work: 41, item: 141, cell: 'plan', run: 2, round: 3, began: Date.now(), spent: null };
+    const sentBack = { work: 41, item: 141, cell: 'plan', run: 2, round: 3, began: Date.now(), spent: null, unmet: [] };
     s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), sentBack: [sentBack] });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
@@ -209,20 +212,80 @@ describe('the System view', () => {
       running.map((r) => `#/works/${r.work}/runs/${r.now.run}/rounds/${r.now.round}`),
     );
     const wrong = part(container, 'Gone wrong');
-    // The rounds sent back, unfolded by their count.
+    // The rounds sent back, unfolded by their count, by item, each opening its work.
     const tile = [...wrong.querySelectorAll('button.tile')].find((t) => t.textContent?.includes('Rounds sent back')) as HTMLElement;
     act(() => tile.click());
     const failed = fixtureSystem([0]).failed;
     expect(failed).toHaveLength(1);
-    expect(hrefs(wrong.querySelectorAll('table')[0])).toEqual(['#/works/41/runs/2/rounds/3']);
+    expect(hrefs(wrong.querySelectorAll('table')[0])).toEqual(['#/works/41']);
     expect(hrefs(wrong.querySelectorAll('table')[1])).toEqual([
       `#/works/${failed[0].work}/runs/${failed[0].run}/rounds/${failed[0].round}`,
     ]);
-    expect(wrong.querySelector('table a')?.getAttribute('title')).toBe('Open the work with this round chosen');
+    expect(wrong.querySelectorAll('table')[1].querySelector('a')?.getAttribute('title')).toBe(
+      'Open the work with this round chosen',
+    );
+  });
+
+  it('counts the rounds sent back and what they cost, and unfolds them by item: how many, each reason by its key and its block, the cells, the cost and the latest, the items most sent back first', async () => {
+    const s = sources();
+    const at = Date.UTC(2026, 10, 20, 12);
+    const round = (work: number, item: number, cell: string, n: number, began: number, usd: number | null, keys: string[]) => ({
+      work,
+      item,
+      cell,
+      run: 1,
+      round: n,
+      began,
+      spent: usd === null ? null : spending(usd, 1, 1000),
+      unmet: keys.map((key) => ({ key, values: [{ name: 'block', value: 'code' }] })),
+    });
+    const sentBack = [
+      round(52, 152, 'implement', 4, at + 4000, null, ['not_handed_in']),
+      round(51, 151, 'plan', 2, at + 3000, 500_000, ['dealt_with_nothing']),
+      round(52, 152, 'implement', 3, at + 2000, 1_000_000, ['not_handed_in', 'not_handed_in', 'written_twice']),
+      round(52, 152, 'review', 2, at + 1000, 2_000_000, ['not_handed_in']),
+    ];
+    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), sentBack });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const wrong = part(container, 'Gone wrong');
+    const tile = [...wrong.querySelectorAll('button.tile')].find((t) => t.textContent?.includes('Rounds sent back')) as HTMLElement;
+    // The tile counts the rounds and what those that ended cost.
+    expect(tile.querySelector('.tile-value')?.textContent).toBe('4 $3.50');
+    expect(wrong.querySelector('table[aria-label="Rounds sent back, by item"]')).toBeNull();
+    act(() => tile.click());
+    const table = wrong.querySelector('table[aria-label="Rounds sent back, by item"]') as HTMLElement;
+    expect(texts(table, 'thead th')).toEqual(['Item', 'Work', 'Sent back', 'Reasons', 'Cells', 'Cost', 'Latest']);
+    expect(texts(table, 'thead th.num')).toEqual(['Sent back', 'Cost']);
+    const rows = [...table.querySelectorAll('tbody tr')];
+    // The item sent back most first; a reason told twice in one round counts that round once.
+    expect(rows.map((r) => texts(r, 'td').slice(1, 6))).toEqual([
+      ['W52', '3', 'not_handed_in code ×3, written_twice code ×1', 'implement ×2, review ×1', '$3.00'],
+      ['W51', '1', 'dealt_with_nothing code ×1', 'plan ×1', '$0.50'],
+    ]);
+    // Each reason is its key and the block it is about in the monospace, as the Step shows them, and the cells' names are
+    // too.
+    const reasons = rows[0].querySelectorAll('td')[3];
+    expect([...reasons.querySelectorAll('.mono')].map((m) => m.textContent)).toEqual(['not_handed_in code', 'written_twice code']);
+    expect(reasons.getAttribute('title')).toContain('[faults] of agents/return/sent_back.toml');
+    expect(rows[0].querySelectorAll('td')[5].getAttribute('title')).toContain('1 still under way');
+    // When the latest round of each began, whole on the pointer's tip.
+    expect(rows.map((r) => r.querySelectorAll('td')[6].getAttribute('title'))).toEqual([
+      fullTime(at + 4000),
+      fullTime(at + 3000),
+    ]);
+    expect(rows.map((r) => r.querySelector('td a')?.getAttribute('href'))).toEqual(['#/works/52', '#/works/51']);
   });
 
   it('says, while a stop of the engine stands, when the engine is expected to end and how long each round has to go', async () => {
-    const s = sources({ slots: 3, taken: 1, paused: null, keepWarm: true, stopping: { since: Date.now(), atOnce: false } });
+    const s = sources({
+      slots: 3,
+      taken: 1,
+      going: 2,
+      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      keepWarm: true,
+      stopping: { since: Date.now(), atOnce: false },
+    });
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round');
     expect(running.length).toBeGreaterThan(0);
     s.system.loadSystem = async (weeks) => ({
@@ -286,12 +349,45 @@ describe('the System view', () => {
     expect(texts(part(quiet.container, 'Now'), 'dt').filter((dt) => dt.startsWith('Main of'))).toEqual([]);
   });
 
+  it('says, of a project whose main head could not be read, since when and why, in red and in one entry with its red main', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => ({
+      ...fixtureSystem(weeks),
+      redMain: [
+        {
+          project: 'Firn-wf',
+          since: Date.now() - 3_600_000,
+          tests: [{ unit: 'firn', name: 'firn_runs_scripts', head: 'f4e3d6c0123456789' }],
+          waiting: [184],
+        },
+      ],
+      unreadMain: [
+        { project: 'Firn-wf', since: Date.now() - 600_000, why: 'GitHub answered 502' },
+        { project: 'Other', since: Date.now() - 60_000, why: 'the network is down' },
+      ],
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const now = part(container, 'Now');
+    const titles = texts(now, 'dt').filter((dt) => dt.startsWith('Main of'));
+    expect(titles).toEqual(['Main of Firn-wf', 'Main of Other']);
+    const said = (project: string) =>
+      [...now.querySelectorAll('dt')].find((dt) => dt.textContent === `Main of ${project}`)?.nextElementSibling;
+    expect(said('Firn-wf')?.className).toBe('failed');
+    expect(said('Firn-wf')?.textContent).toContain('firn_runs_scripts fails on its head f4e3d6c01234');
+    expect(said('Firn-wf')?.textContent).toContain('the head has not been read since');
+    expect(said('Firn-wf')?.textContent).toContain('GitHub answered 502');
+    expect(said('Other')?.className).toBe('failed');
+    expect(said('Other')?.textContent).toContain('the network is down');
+    expect(said('Other')?.textContent).not.toContain('fails on its head');
+  });
+
   it('says no rest of a round, and nothing of a stop, while no stop stands', async () => {
     const s = sources();
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const now = part(container, 'Now');
-    expect(texts(now, 'dd')[0]).toBe('Every work goes on');
+    expect(texts(now, 'dd')[0]).toBe('2 works go on');
     expect(texts(now.querySelectorAll('table')[0], 'thead th')).toEqual(['Work', 'Item', 'Project', 'Cell', 'Since', ...CALLS]);
   });
 

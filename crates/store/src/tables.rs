@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
     Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn,
-    Session, Spent, Talked, Time, Timed, Work,
+    SaidSession, Session, Spent, Talked, Time, Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber};
@@ -321,7 +321,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let pauses = rows(
         db,
-        "SELECT at, paused, pauser, why FROM pauses WHERE work = ?1 ORDER BY at",
+        "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
@@ -329,6 +329,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 row.get::<_, bool>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<u64>>(4)?,
             ))
         },
     )?;
@@ -338,7 +339,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         w,
         |row| Ok((Seq(row.get(0)?), row.get::<_, u64>(1)?)),
     )?;
-    for (at, paused, pauser, why) in pauses {
+    for (at, paused, pauser, why, batch) in pauses {
         r.pauses.push(Pause {
             paused,
             at,
@@ -348,6 +349,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 .filter(|(of, _)| *of == at)
                 .map(|(_, item)| *item)
                 .collect(),
+            batch,
         });
     }
     let cancels = rows(
@@ -481,7 +483,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     .collect::<Result<_, Fault>>()?;
     out.ran = rows(
         db,
-        "SELECT at, run, round, attempt, level, model, effort, directory, account FROM ran WHERE work = ?1 ORDER BY at",
+        "SELECT at, run, round, attempt, level, model, effort, directory, account, program FROM ran WHERE work = ?1 \
+         ORDER BY at",
         w,
         |row| {
             Ok(Ran {
@@ -490,6 +493,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 round: row.get(2)?,
                 attempt: row.get(3)?,
                 on: RanOn {
+                    program: row.get(9)?,
                     level: row.get(4)?,
                     model: row.get(5)?,
                     effort: row.get(6)?,
@@ -536,6 +540,20 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         measured.measures.before = parse("measured", &before)?;
         out.measured.push(measured);
     }
+    out.said_sessions = rows(
+        db,
+        "SELECT at, run, round, attempt, id FROM said_sessions WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(SaidSession {
+                at: Seq(row.get(0)?),
+                run: RunId(row.get(1)?),
+                round: row.get(2)?,
+                attempt: row.get(3)?,
+                id: row.get(4)?,
+            })
+        },
+    )?;
     for (at, of, processes) in rows(
         db,
         "SELECT at, of, processes FROM left_behind WHERE work = ?1 ORDER BY at",
@@ -790,6 +808,14 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    // Every entry has a time, as readers of the work take it: where one has none, it would be read as when nothing
+    // happened or as now.
+    if let Some(at) = out.untimed() {
+        return Err(Fault::Value {
+            table: "moments",
+            message: format!("the entry at place {} of {work} has no moment that covers it", at.0),
+        });
+    }
     Ok(out)
 }
 
@@ -860,6 +886,9 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let measured = grown("measured", &held.measured, &given.measured, |m| Entry::At(m.at))?;
     let left_behind = grown("left_behind", &held.left_behind, &given.left_behind, |l| {
         Entry::At(l.at)
+    })?;
+    let said_sessions = grown("said_sessions", &held.said_sessions, &given.said_sessions, |s| {
+        Entry::At(s.at)
     })?;
     let pinged = grown("pinged", &held.pinged, &given.pinged, |p| Entry::At(p.at))?;
     let forked = grown("forked", &held.forked, &given.forked, |f| Entry::At(f.at))?;
@@ -1042,8 +1071,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for e in pauses {
         let pauser = name("pauses", &e.by)?;
         db.execute(
-            "INSERT INTO pauses (work, at, paused, pauser, why) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, e.at.0, e.paused, pauser, e.why],
+            "INSERT INTO pauses (work, at, paused, pauser, why, batch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, e.at.0, e.paused, pauser, e.why, e.batch],
         )?;
         for item in &e.waits_for {
             db.execute(
@@ -1138,8 +1167,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     for r in ran {
         db.execute(
-            "INSERT INTO ran (work, at, run, round, attempt, level, model, effort, directory, account) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO ran (work, at, run, round, attempt, level, model, effort, directory, account, program) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 w,
                 r.at.0,
@@ -1150,7 +1179,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 r.on.model,
                 r.on.effort,
                 r.on.directory,
-                r.on.account
+                r.on.account,
+                r.on.program,
             ],
         )?;
     }
@@ -1182,6 +1212,12 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 n.crossed,
                 n.priced
             ],
+        )?;
+    }
+    for s in said_sessions {
+        db.execute(
+            "INSERT INTO said_sessions (work, at, run, round, attempt, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, s.at.0, s.run.0, s.round, s.attempt, s.id],
         )?;
     }
     for l in left_behind {

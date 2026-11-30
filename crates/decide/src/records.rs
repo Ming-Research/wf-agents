@@ -516,7 +516,7 @@ pub enum FollowCause {
     Talked,
 }
 
-/// The work's item came to be followed, or ceased to be (design decision an-item-is-followed-until-the-owner-says-not).
+/// The work's item came to be followed, or ceased to be.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Follow {
     pub at: Seq,
@@ -527,9 +527,8 @@ pub struct Follow {
     pub baseline: Option<Seq>,
 }
 
-/// The work's item was ended as merged by a pull request outside the engine (decision
-/// an-item-may-end-by-a-merge-outside-the-engine): the pull request's number on the host, and why where whoever ended
-/// it said.
+/// The work's item was ended as merged by a pull request outside the engine: the pull request's number on the host, and
+/// why where whoever ended it said.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsideMerge {
     pub at: Seq,
@@ -562,6 +561,11 @@ pub struct Pause {
     /// for a letting on.
     #[serde(default)]
     pub waits_for: Vec<u64>,
+    /// The batch this pause was written in, where it was one of the pauses of a press of Pause all, or of the engine's
+    /// pause of the works going on as it starts: the number of the batch, one for each press. None for a pause of one
+    /// work, and for a letting on.
+    #[serde(default)]
+    pub batch: Option<u64>,
 }
 
 /// Who pauses a work: the owner, or the engine itself, as when a round failed or the work spent more than it may.

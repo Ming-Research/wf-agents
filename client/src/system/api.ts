@@ -24,7 +24,7 @@ import { createContext, useContext } from 'react';
 
 import { read } from '../api';
 import { projectsAsked, usesFixtures } from '../mock-data';
-import type { Against, Failure, Judged, Line, Refusal, Spent } from '../works-api';
+import type { Against, Failure, Judged, Line, Refusal, Spent, Unmet } from '../works-api';
 
 export interface Week {
   /// When it begins, as the page gave it.
@@ -152,7 +152,9 @@ export interface Added {
   at: number;
 }
 
-export interface RoundAt {
+/// A round given back what the round before it handed in: what it took, none while it is under way, and why what came
+/// back was sent back, as the round was told it and the work's page gives it.
+export interface SentBack {
   work: number;
   item: number;
   cell: string;
@@ -160,6 +162,7 @@ export interface RoundAt {
   round: number;
   began: number;
   spent: Spent | null;
+  unmet: Unmet[];
 }
 
 export interface FailedRound {
@@ -193,7 +196,7 @@ export interface System {
   merged: Merged[];
   cancelled: Cancelled[];
   added: Added[];
-  sentBack: RoundAt[];
+  sentBack: SentBack[];
   failed: FailedRound[];
   /// What ended in the span past the line of its history, the latest first.
   past: Past[];
@@ -209,6 +212,9 @@ export interface System {
   /// Each project whose main is red on a test, as the checks the engine ran on main's head say: the projects in the order
   /// of their names, none where none is. Absent from an engine that does not say.
   redMain?: RedMain[];
+  /// Each project whose main's head the engine could not read at its latest look: the projects in the order of their
+  /// names, none where none is. Absent from an engine that does not say.
+  unreadMain?: UnreadMain[];
   /// What the works waited for over the span, how long CI took them, and how many slots they held. Absent from an engine
   /// that does not say.
   waited?: Waited;
@@ -221,6 +227,14 @@ export interface RedMain {
   since: number;
   tests: RedTest[];
   waiting: number[];
+}
+
+/// The head of a project's main branch could not be read: since when the looks at it have failed (the time of the first
+/// of the run of looks that did), and why the latest did.
+export interface UnreadMain {
+  project: string;
+  since: number;
+  why: string;
 }
 
 /// A test that fails on the head of main: its unit and name, and the head it failed on.
@@ -327,8 +341,9 @@ export interface Going {
   cost: Figure | null;
 }
 
-/// What kind of value the page may change a key to: a name on one line, a whole number, or one of the levels.
-export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' };
+/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, or one of
+/// the agents' programs the file gives a table of.
+export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' };
 
 export interface SettingsKey {
   /// The key within its table.
@@ -356,6 +371,8 @@ export interface SettingsPage {
   /// The file's tables, but the projects', which are each project's own.
   tables: SettingsTable[];
   levels: string[];
+  /// The agents' programs the file gives a table of, for the program the rounds run with.
+  programs: string[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
   /// The file each project declares what is its own in, at the root of its repository.

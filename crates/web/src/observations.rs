@@ -10,21 +10,17 @@
 //!   ([`ObservationChanges`]): answers whether each changed its observation ([`ObservationsChanged`]), or, with 422,
 //!   every change refused, each named by its place among them, none having been made.
 //! - `GET /api/v1/observations/tags`: each tag an observation carries, with how many carry it ([`TagsPage`]).
-//! - `POST /api/v1/observations/{number}/read`: the owner read the observation: answers with when it was read
-//!   ([`Read`]), which a reading after the first leaves as it was; 404 where there is no observation of the number,
-//!   however large.
 //!
-//! They are read, added to, changed and read by the owner through connections of their own to the store's file, beside
-//! the engine's loop; the time of each is the one the loop's clock gives, since the loop alone reads the clock. What
-//! is added or changed is told to whoever listens to the stream of changes, so that the page reads again.
+//! They are read, added to and changed through connections of their own to the store's file, beside the engine's loop;
+//! the time of each is the one the loop's clock gives, since the loop alone reads the clock. What is added or changed
+//! is told to whoever listens to the stream of changes, so that the page reads again.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -50,7 +46,6 @@ pub fn router(handle: Handle, store: PathBuf, levels: Levels, projects: Projects
         .route("/api/v1/observations", get(all).post(add))
         .route("/api/v1/observations/changes", post(change))
         .route("/api/v1/observations/tags", get(tags))
-        .route("/api/v1/observations/{number}/read", post(read))
         .with_state(Inner {
             handle,
             store: Arc::new(store),
@@ -66,8 +61,8 @@ pub struct ObservationsPage {
 }
 
 /// An observation: its number, what it says, its title and tags, the projects it is of and was reported by, where a
-/// run kept it where one did, the work the engine added it for where it did, when it was kept, when the owner read it,
-/// the item that took it in and whether it is handled. Each time is in milliseconds since the start of 1970.
+/// run kept it where one did, the work the engine added it for where it did, when it was kept, the item that took it in
+/// and whether it is handled. Each time is in milliseconds since the start of 1970.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
@@ -87,8 +82,6 @@ pub struct Observation {
     pub engine_work: Option<u64>,
     /// When it was kept: as its run finished, or as it was added.
     pub kept: u64,
-    /// When the owner read it; none while it is unread.
-    pub read: Option<u64>,
     /// The item that took it in, the latest to have.
     pub taken_in_by: Option<u64>,
     /// Whether an item whose work is not cancelled has taken it in.
@@ -127,7 +120,6 @@ impl Observation {
             }),
             engine_work: o.engine_work.map(|work| work.0),
             kept: o.kept.0,
-            read: o.read.map(|at| at.0),
             taken_in_by: o.taken_in_by.map(|item| item.0),
             handled: o.handled,
         }
@@ -229,12 +221,6 @@ pub struct TagCount {
     pub tag: String,
     pub carrying: usize,
     pub unhandled: usize,
-}
-
-/// When the owner read an observation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Read {
-    pub read: u64,
 }
 
 /// What came of work on the store's file off the loop's thread: what it gave, or why it failed, in words.
@@ -426,51 +412,6 @@ async fn change(State(inner): State<Inner>, body: Bytes) -> Response {
         Err(words) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The changes cannot be kept: {words}."),
-        ),
-    }
-}
-
-/// The owner read the observation the path names. A number past what the store can number names none, as any other
-/// number of none does; what is no number at all cannot be read.
-async fn read(State(inner): State<Inner>, path: Result<Path<String>, PathRejection>) -> Response {
-    let named = match path {
-        Ok(Path(named)) => named,
-        Err(rejection) => {
-            return fail(
-                StatusCode::BAD_REQUEST,
-                format!("The path cannot be read: {}.", rejection.body_text()),
-            );
-        }
-    };
-    if named.is_empty() || !named.bytes().all(|b| b.is_ascii_digit()) {
-        return fail(
-            StatusCode::BAD_REQUEST,
-            format!("The path cannot be read: {named} is no number of an observation."),
-        );
-    }
-    let Ok(number) = named.parse::<u64>() else {
-        return fail(StatusCode::NOT_FOUND, format!("There is no observation O{named}."));
-    };
-    let Ok(now) = inner.handle.now().await else {
-        return fail(StatusCode::SERVICE_UNAVAILABLE, "The engine has stopped.".to_string());
-    };
-    let store = inner.store.clone();
-    let kept = tokio::task::spawn_blocking(move || {
-        (Observations::open(store.as_path()))
-            .and_then(|observations| observations.read(number, now))
-            .map_err(|fault| service::store_fault_words(&fault))
-    })
-    .await;
-    match kept {
-        Ok(Ok(Some(at))) => Json(Read { read: at.0 }).into_response(),
-        Ok(Ok(None)) => fail(StatusCode::NOT_FOUND, format!("There is no observation O{number}.")),
-        Ok(Err(words)) => fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("The reading of O{number} cannot be kept: {words}."),
-        ),
-        Err(e) => fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("The reading of O{number} cannot be kept: {e}."),
         ),
     }
 }

@@ -126,6 +126,7 @@ fn a_work_already_paused_is_given_no_second_pause_for_what_it_refused() {
             by: Pauser::Owner,
             why: Some("Wait for me.".to_string()),
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     let before = pauses(&h, w);
@@ -359,6 +360,7 @@ fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and_the_d
         by: Pauser::Owner,
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     };
     let got = h.dm().happened(now, a, event).expect_err("the store did not take it");
     assert_eq!(got, Failed::Unsaved(divergence()));
@@ -397,6 +399,7 @@ fn a_save_the_store_failed_to_make_still_stops_the_driver() {
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     };
     let got = h.dm().happened(now, a, event).expect_err("the store failed");
     assert!(matches!(got, Failed::Stopped { .. }), "{got:?}");

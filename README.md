@@ -17,7 +17,9 @@ wf-agents runs coding agents through a defined flow.
   owner's pages, on the flows in the directories `--flow` gives, or, given `--program-flow <name>` for each, on the flows
   the program carries, built in from the source it was built from. `wf-agents --version` says the commit it was built
   from, as the build was given it in `WF_BUILD_COMMIT`.
-  Its agents run with the `claude` command line and its acts with git, as the installation's settings say
+  Its agents run with the agents' program the installation's settings name, of those the command registers (today
+  only `claude`, Claude Code's command line, in `crates/claude`, behind the interface of `crates/program`), and its
+  acts with git, as the installation's settings say
   (`<data>/install.toml`, of which `crates/carry/install.sample.toml` is a sample: what is of one machine, such as the
   repositories, the tokens and the runners); what is a project's own (its files, tests, workflows, heavy and lock
   commands, the command that checks it where its repository is the host, and how its pull requests are merged) is its
@@ -32,7 +34,7 @@ wf-agents runs coding agents through a defined flow.
   pull request its item continues (`wf-agents add ... --continue-branch <name>` or `--continue-pull <number>`, changed
   until the work's branch is made with the kinds `continue-branch=<name>`, `continue-pull=<number>` and
   `no-longer-continues`);
-  `wf-agents pause --all` and `wf-agents resume --all` pause everything and lift it; `wf-agents pause <work>` and `add`
+  `wf-agents pause --all` pauses each work that is going on, together as one batch, and `wf-agents resume --all` lets on the works that stand paused in a batch; `wf-agents pause <work>` and `add`
   take `--why <sentence>` and `--waits-for <item>`, which say why the work is paused and which items it waits for to
   merge or be cancelled, and `wf-agents wait` says when each has. Whoever plans the work waits
   with `wf-agents wait` for what needs them, each answer ending with the mark to give the next: what came since the

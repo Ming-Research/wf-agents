@@ -6,6 +6,8 @@ use store::WorkNumber;
 
 use super::*;
 
+mod local_host;
+
 /// Why a merge was refused, where it was refused for another cause than a moved main.
 fn failed(refused: NotMerged) -> String {
     match refused {
@@ -262,6 +264,34 @@ async fn a_worktree_with_directories_that_cannot_be_written_or_read_is_taken_awa
     assert!(!started.place.dir.exists());
     let worktrees = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
     assert_eq!(worktrees.lines().filter(|l| l.starts_with("worktree ")).count(), 1);
+}
+
+// A worktree the repository names whose directory cannot be looked at, as one that is gone can, may be the one at the
+// directory taken away: which it is is not known, and the take away says so, naming it, instead of going on as if it
+// were not.
+#[tokio::test]
+async fn a_worktree_the_repository_names_whose_directory_cannot_be_looked_at_refuses_the_take_away_naming_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let sealed = repo.data.join("sealed");
+    std::fs::create_dir_all(&sealed).unwrap();
+    let other = sealed.join("other");
+    run(
+        &repo.project.repo,
+        &["worktree", "add", "-b", "other", other.to_str().unwrap()],
+    );
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let enforced = std::fs::read_dir(&sealed).is_err();
+    let taken = take_away(&repo.project, &started.place.dir).await;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(enforced, "the machine does not hold a directory to its mode");
+    let why = taken.expect_err("a worktree whose directory cannot be looked at is not passed over");
+    assert!(why.contains("other"), "{why}");
+    assert!(
+        started.place.dir.exists(),
+        "the worktree at the directory is left as it was"
+    );
 }
 
 #[tokio::test]
@@ -558,6 +588,72 @@ async fn untracked_names_a_directory_with_a_tracked_file_by_its_files_and_a_name
     assert_eq!(uncommitted(dir).await.unwrap(), "");
 }
 
+// What an agent reads of its worktree names a file as it is written, not as git's escape of its bytes
+// (`"\344\270\255.txt"`), which no one can match to a file: the changes to a tracked file and the files git does not
+// track alike.
+#[tokio::test]
+async fn names_with_characters_outside_ascii_are_listed_as_they_are_written() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    commit(dir, "问好.txt", "Hello.\n");
+    std::fs::write(dir.join("问好.txt"), "Hello, there.\n").unwrap();
+    std::fs::write(dir.join("笔记.txt"), "Notes.\n").unwrap();
+    assert_eq!(uncommitted(dir).await.unwrap(), " M 问好.txt");
+    assert_eq!(untracked(dir).await.unwrap(), "笔记.txt");
+}
+
+// The files in conflict that a call of `run_tests` is told are named as they are written, as every list of files an
+// agent reads is: `git merge-tree` quotes a name outside ASCII as an escape of its bytes unless it is told not to.
+#[tokio::test]
+async fn the_files_in_conflict_are_listed_as_they_are_written() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    commit(dir, "笔记.txt", "Base.\n");
+    run(dir, &["checkout", "-q", "-b", "side"]);
+    let side = commit(dir, "笔记.txt", "Side.\n");
+    run(dir, &["checkout", "-q", "main"]);
+    let main = commit(dir, "笔记.txt", "Main.\n");
+    let conflict = conflicts(&repo.project, &main, &side)
+        .await
+        .unwrap()
+        .expect("the two commits conflict");
+    assert_eq!(conflict.files, "笔记.txt");
+}
+
+// A call of `run_tests` on the local host runs on a checkout of its own beside the work's worktree: a call asked again
+// finds its own place, and the work's end takes away every one a stopped engine left, with the checkout of the check.
+#[tokio::test]
+async fn the_works_end_takes_away_the_checkouts_of_calls_a_stopped_engine_left() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let (one, two) = (
+        checking_of(&started.place, "call-1"),
+        checking_of(&started.place, "call-2"),
+    );
+    assert_ne!(one, two);
+    assert_ne!(one, checking(&started.place));
+    for dir in [&one, &two] {
+        run(
+            &repo.project.repo,
+            &["worktree", "add", "--detach", &dir.display().to_string(), "main"],
+        );
+    }
+    // A checkout of a call asked again is taken away before the next is made at the same place.
+    let made = check_out(&repo.project, &started.place, one.clone(), "main")
+        .await
+        .unwrap();
+    assert_eq!(made, one);
+    assert!(one.exists() && two.exists());
+    remove(&repo.project, &started.place).await.unwrap();
+    assert!(!one.exists() && !two.exists() && !started.place.dir.exists());
+    let worktrees = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        worktrees.lines().filter(|l| l.starts_with("worktree ")).count(),
+        1,
+        "{worktrees}"
+    );
+}
+
 // The engine's merge of main into a work's branch ends with the same two lines as every other commit of the work, and
 // is known as the engine's by its whole message: a commit by the same address with the same first line and another
 // body is not its merge.
@@ -643,7 +739,10 @@ async fn an_untracked_link_at_a_path_main_adds_is_set_aside_as_a_link_and_what_i
     take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
     let kept = aside::aside_of(&dir).join(&main).join("weather.txt");
     assert_eq!(std::fs::read_link(&kept).unwrap(), target, "kept as a link");
-    assert_eq!(set_aside_for(&dir, &main), [kept.to_string_lossy().into_owned()]);
+    assert_eq!(
+        set_aside_for(&dir, &main).expect("the aside directory is read"),
+        [kept.to_string_lossy().into_owned()]
+    );
     let said = std::fs::read_to_string(dir.join("weather.txt")).unwrap();
     assert_eq!(said, "Sunny.\n", "the worktree holds main's file");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "Target.\n");
@@ -667,7 +766,11 @@ async fn a_link_set_aside_goes_back_as_a_link_where_the_merge_then_fails() {
     assert!(failed.contains("would be overwritten by merge"), "{failed}");
     let back = std::fs::read_link(dir.join("weather.txt")).unwrap();
     assert_eq!(back, Path::new("nowhere/at/all"));
-    assert!(set_aside_for(&dir, &main).is_empty());
+    assert!(
+        set_aside_for(&dir, &main)
+            .expect("the aside directory is read")
+            .is_empty()
+    );
     assert!(!aside::aside_of(&dir).exists(), "no directory is left");
 }
 
@@ -711,7 +814,10 @@ async fn a_deep_directory_where_main_adds_a_file_goes_whole_and_a_directory_main
         assert_eq!(read, format!("Mine {file}.\n"), "{file} kept as it was");
     }
     assert!(!kept.join("docs/b.txt").exists(), "docs/b.txt was not in the way");
-    assert_eq!(set_aside_for(&dir, &main).len(), 3);
+    assert_eq!(
+        set_aside_for(&dir, &main).expect("the aside directory is read").len(),
+        3
+    );
     assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "A file.\n");
     assert_eq!(std::fs::read_to_string(dir.join("docs/a.txt")).unwrap(), "Guide.\n");
     assert_eq!(
@@ -745,4 +851,18 @@ async fn a_deep_directory_set_aside_goes_back_whole_where_the_merge_then_fails()
     }
     assert_eq!(run(&dir, &["status", "--porcelain"]), status);
     assert!(!aside::aside_of(&dir).exists());
+}
+
+// A merge that failed and could not be taken back says so with what git said of it, and one taken back says only why it
+// failed: the worktree standing in a merge is not left unsaid. Fails where the failure of `merge --abort` is dropped.
+// Microseconds; the one test of the words that both merges (the work's into main, and main's into the work) say.
+#[test]
+fn a_merge_that_could_not_be_taken_back_says_so_with_what_git_said_of_it() {
+    let why = "CONFLICT in greeting.txt".to_string();
+    assert_eq!(with_abort(why.clone(), Ok(String::new())), why);
+    let said = with_abort(why.clone(), Err("fatal: index file corrupt".to_string()));
+    assert_eq!(
+        said,
+        "CONFLICT in greeting.txt\nThe merge could not be taken back, and is still under way: fatal: index file corrupt"
+    );
 }

@@ -374,7 +374,7 @@ fn an_item_is_cancelled_whatever_depends_on_it() {
     }
     // What depends on the cancelled item still does.
     let mut items = graph();
-    made(&mut items, ItemNumber(1), &Asked::Cancel);
+    made(&mut items, ItemNumber(1), &Asked::Cancel).expect("the item is held");
     assert_eq!(items[&ItemNumber(2)].item.depends_on, n(&[1]));
     assert_eq!(items[&ItemNumber(4)].item.depends_on, n(&[1, 3]));
 }
@@ -545,7 +545,8 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
     // 4 depends on 1, whose main dependency is that of 2.
     assert_eq!(one(&items, 4, main_on_1(4).1), Ok(true));
     assert_eq!(one(&items, 2, main_on_1(2).1), Ok(false));
-    // An item it does not depend on, and one there is not, are refused, and so is a change of an item that ended.
+    // An item it does not depend on, and one there is not, are refused; an item that ended takes this change and no
+    // other, as it only moves where the tree draws the item depended on.
     assert_eq!(
         one(&items, 5, main_on_1(5).1),
         unchangeable(Unchangeable::NotDependent(ItemNumber(1)))
@@ -554,11 +555,18 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
         one(&items, 4, Asked::Item(ItemChange::Main(ItemNumber(9)))),
         Err(Refused::NoSuchItem(ItemNumber(9)))
     );
-    let ended = with(with_mains(), 4, Gone::Ended(End::Cancelled));
-    assert_eq!(
-        one(&ended, 4, main_on_1(4).1),
-        unchangeable(Unchangeable::Ended(End::Cancelled))
-    );
+    for end in [End::Merged, End::Cancelled, End::MergedOutside] {
+        let ended = with(with_mains(), 4, Gone::Ended(end));
+        assert_eq!(one(&ended, 4, main_on_1(4).1), Ok(true));
+        assert_eq!(
+            one(&ended, 4, Asked::Item(ItemChange::Title("again".into()))),
+            unchangeable(Unchangeable::Ended(end))
+        );
+        assert_eq!(
+            one(&ended, 5, main_on_1(5).1),
+            unchangeable(Unchangeable::NotDependent(ItemNumber(1)))
+        );
+    }
     // Made the main one in turn, each is judged against the one before: the second time is no change.
     assert_eq!(
         judge(&items, &[main_on_1(4), main_on_1(4), main_on_1(2), main_on_1(2)]),
@@ -574,6 +582,82 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
     assert_eq!(judge(&items, &[gone, again, main_on_1(2)]), Ok(vec![true, true, true]));
     let cancelled = (ItemNumber(2), Asked::Cancel);
     assert_eq!(judge(&items, &[cancelled, main_on_1(4)]), Ok(vec![true, true]));
+}
+
+#[test]
+fn an_items_open_children_are_those_whose_main_dependency_is_on_it_and_have_not_ended() {
+    // 1, 2 and 3 are drawn under 9, and 4 under 8; 2 has ended.
+    let mains: Mains = [(1, 9), (2, 9), (3, 9), (4, 8)]
+        .into_iter()
+        .map(|(child, parent)| (ItemNumber(child), ItemNumber(parent)))
+        .collect();
+    let children = open_children(&mains, |item| item != ItemNumber(2));
+    assert_eq!(children, BTreeMap::from([(ItemNumber(9), 2), (ItemNumber(8), 1)]));
+    let none = open_children(&mains, |_| false);
+    assert!(none.is_empty(), "an item with no open child has none counted");
+}
+
+#[test]
+fn an_act_is_warned_of_past_the_warning_and_refused_past_the_most_only_where_it_raises_a_count() {
+    let limits = Children { warn: 10, most: 15 };
+    let count = |pairs: &[(u64, usize)]| -> BTreeMap<ItemNumber, usize> {
+        pairs.iter().map(|(item, n)| (ItemNumber(*item), *n)).collect()
+    };
+    let crowded = |item: u64, children: usize, limit: usize| Crowded {
+        item: Some(ItemNumber(item)),
+        children,
+        limit,
+    };
+    // Up to the warning nothing is said; past it, warned; up to the most still done; past it, refused.
+    for (after, said) in [
+        (10, Ok(vec![])),
+        (11, Ok(vec![crowded(1, 11, 10)])),
+        (15, Ok(vec![crowded(1, 15, 10)])),
+        (16, Err(vec![crowded(1, 16, 15)])),
+    ] {
+        assert_eq!(
+            crowding(&count(&[(1, 9)]), &count(&[(1, after)]), limits, None),
+            said,
+            "{after}"
+        );
+    }
+    // An item left past a limit with no more than it had, or fewer, is neither warned of nor refused.
+    assert_eq!(
+        crowding(&count(&[(1, 20)]), &count(&[(1, 20)]), limits, None),
+        Ok(vec![])
+    );
+    assert_eq!(
+        crowding(&count(&[(1, 20)]), &count(&[(1, 17)]), limits, None),
+        Ok(vec![])
+    );
+    assert_eq!(
+        crowding(&count(&[(1, 12)]), &count(&[(1, 11)]), limits, None),
+        Ok(vec![])
+    );
+    // An item that had none counts from none.
+    assert_eq!(
+        crowding(&count(&[]), &count(&[(2, 11)]), limits, None),
+        Ok(vec![crowded(2, 11, 10)])
+    );
+    // A refusal names every item past the most, and a warning past it says nothing of those past the warning only.
+    assert_eq!(
+        crowding(
+            &count(&[(1, 9), (2, 9)]),
+            &count(&[(1, 16), (2, 11), (3, 17)]),
+            limits,
+            None
+        ),
+        Err(vec![crowded(1, 16, 15), crowded(3, 17, 15)])
+    );
+    // The item the act adds is said as none.
+    assert_eq!(
+        crowding(&count(&[]), &count(&[(7, 16)]), limits, Some(ItemNumber(7))),
+        Err(vec![Crowded {
+            item: None,
+            children: 16,
+            limit: 15
+        }])
+    );
 }
 
 /// A small generator of numbers, so that the property below is tried on the same many cases on every run.
@@ -677,7 +761,7 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
                 if let Ok(changed) = &judged
                     && changed[0]
                 {
-                    made(&mut in_turn, *item, asked);
+                    made(&mut in_turn, *item, asked).expect("the item is held");
                 }
                 each.push(judged.is_ok());
             }
@@ -689,7 +773,7 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
                     );
                     for ((item, asked), changed) in asked.iter().zip(changed) {
                         if changed {
-                            made(&mut items, *item, asked);
+                            made(&mut items, *item, asked).expect("the item is held");
                         }
                     }
                     assert_eq!(
@@ -706,4 +790,67 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
             keeps(&before, &items);
         }
     }
+}
+
+/// The items of [`graph`] as the store holds them, with these main dependencies by the item depended on.
+fn held(mains: &[(u64, u64)]) -> (Vec<Item>, Mains) {
+    let items = graph().into_values().map(|p| p.item).collect();
+    let mains = mains
+        .iter()
+        .map(|(on, main)| (ItemNumber(*on), ItemNumber(*main)))
+        .collect();
+    (items, mains)
+}
+
+#[test]
+fn only_a_main_dependency_that_goes_round_after_an_act_and_not_before_it_is_a_new_one() {
+    // 4 depends on 1 and on 3, which depends on 2, which depends on 1: of 1's dependents, 2 and 4, 4 reaches 2.
+    let round = |main: u64, through: u64| Detour {
+        of: ItemNumber(1),
+        main: ItemNumber(main),
+        through: ItemNumber(through),
+    };
+    let (items, kept) = held(&[(1, 2), (2, 3), (3, 4)]);
+    let (_, goes_round) = held(&[(1, 4), (2, 3), (3, 4)]);
+    assert_eq!(new_detours((&items, &kept), (&items, &goes_round)), [round(4, 2)]);
+    // One that went round before is not new, and one that is mended is none.
+    assert_eq!(new_detours((&items, &goes_round), (&items, &goes_round)), []);
+    assert_eq!(new_detours((&items, &goes_round), (&items, &kept)), []);
+    assert_eq!(new_detours((&items, &kept), (&items, &kept)), []);
+}
+
+#[test]
+fn a_main_dependency_asked_for_is_missed_only_where_the_act_leaves_another_or_none() {
+    let item = |n: u64| ItemNumber(n);
+    let missed = |of: u64, asked: u64, instead: Option<u64>| NotMain {
+        of: item(of),
+        asked: item(asked),
+        instead: instead.map(item),
+    };
+    let (_, kept) = held(&[(1, 2), (2, 3), (3, 4)]);
+    // Held as asked, or not asked for at all: none is missed.
+    assert_eq!(not_main(&[(item(1), item(2)), (item(3), item(4))], &kept), []);
+    assert_eq!(not_main(&[], &kept), []);
+    // Another is left on the item: it is named.
+    assert_eq!(not_main(&[(item(1), item(4))], &kept), [missed(1, 4, Some(2))]);
+    // An item that nothing depends on any more is left none.
+    assert_eq!(not_main(&[(item(9), item(4))], &kept), [missed(9, 4, None)]);
+    // Asked for twice on the item, the later is the one that must be held: the earlier was moved on from by the act.
+    assert_eq!(not_main(&[(item(1), item(4)), (item(1), item(2))], &kept), []);
+    assert_eq!(
+        not_main(&[(item(1), item(2)), (item(1), item(4))], &kept),
+        [missed(1, 4, Some(2))]
+    );
+}
+
+// A change made to an item the items do not hold is refused as no such item, where it was left unmade with nothing said.
+// Fails where the change is taken as made. Microseconds.
+#[test]
+fn a_change_made_to_an_item_the_items_do_not_hold_is_refused() {
+    let mut items = graph();
+    let why = made(&mut items, ItemNumber(9), &Asked::Cancel).expect_err("the change is refused");
+    assert_eq!(why, Refused::NoSuchItem(ItemNumber(9)));
+    assert_eq!(items, graph());
+    made(&mut items, ItemNumber(2), &Asked::Cancel).expect("an item it holds is changed");
+    assert_eq!(items[&ItemNumber(2)].ended, Some(End::Cancelled));
 }

@@ -5,7 +5,8 @@
 // the round is judged against the browser's own view as well as the window's, so that a window left out of the page fails.
 // A work's history where its item was ended as merged outside the engine draws the end as the line between runs that a
 // cancel is drawn as, a row half as high as a run's, with the dashed line across it, which only a browser's layout
-// shows.
+// shows. Where the work holds no result of a call and no content of what a sent-back return handed in, the Step says so
+// where the owner reads it, not an empty text.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -156,5 +157,66 @@ describe("a work's history where its item was ended as merged outside the engine
     expect(getComputedStyle(divider.querySelector('.divider-line') as HTMLElement).backgroundImage).toContain(
       'gradient',
     );
+  });
+});
+
+describe("the Step of a work's item window, where the work holds nothing of what it is asked for", () => {
+  /// The work's page with its run of this number chosen, drawn in the page's own frame over this source.
+  function drawRun(run: number, over: Partial<Source>): HTMLElement {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    flushSync(() =>
+      root.render(
+        <div className="page">
+          <div className="view">
+            <SourceContext.Provider value={{ ...source, ...over }}>
+              <WorkScreen page={fixtureWork(41)} onActed={() => undefined} run={run} />
+            </SourceContext.Provider>
+          </div>
+        </div>,
+      ),
+    );
+    unmount = () => flushSync(() => root.unmount());
+    return host;
+  }
+
+  /// Presses the first button of the Step with these words, once it is drawn.
+  async function press(host: HTMLElement, words: string, where = 'aside button') {
+    const opener = () =>
+      [...host.querySelectorAll<HTMLButtonElement>(where)].find((b) => b.textContent?.trim() === words);
+    await expect.poll(opener).toBeDefined();
+    flushSync(() => opener()?.click());
+  }
+
+  /// What the innermost element that says these words is seen as: it has a size, is not hidden by the style, and lies
+  /// inside the browser across.
+  const said = (host: HTMLElement, words: string) => {
+    const line = [...host.querySelectorAll<HTMLElement>('aside *')].find(
+      (e) => e.children.length === 0 && e.textContent?.includes(words),
+    );
+    if (line === undefined) return null;
+    const at = line.getBoundingClientRect();
+    return (
+      at.width > 0 &&
+      at.height > 0 &&
+      line.checkVisibility({ checkVisibilityCSS: true }) &&
+      at.left >= 0 &&
+      at.right <= window.innerWidth
+    );
+  };
+
+  it('says the work shows no result where a call that has ended is read with none, and the words are seen', async () => {
+    const host = drawRun(3, { loadCall: async (n, call) => ({ ...fixtureCall(n, call), result: null }) });
+    await press(host, 'Show result');
+    await expect.poll(() => said(host, 'The work shows no result of call')).toBe(true);
+    expect(host.querySelector('aside pre.content')).toBeNull();
+  });
+
+  it('says the work shows no content where a sent-back return is read with none, and the words are seen', async () => {
+    const host = drawRun(2, { loadRound: async (n, run, round) => ({ ...fixtureRound(n, run, round), handed: [] }) });
+    // The openers under Back are those of what the round handed in, which was sent back.
+    await press(host, 'Show content', 'aside dd ul button');
+    await expect.poll(() => said(host, 'The work shows no content of what the round handed in')).toBe(true);
   });
 });

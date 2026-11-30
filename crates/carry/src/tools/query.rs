@@ -31,6 +31,11 @@ pub const QUERY: &str = "query";
 /// of theirs may not read it. Matched without regard to case.
 pub const HIDDEN: &str = "hidden from agents";
 
+/// The name of the table the engine makes on each query's connection, which holds the description of each table agents
+/// may read: one row for each, by its `name`, with its `description`. It is a temporary table, so that it is not in the
+/// store, and what the connection allows (a select of what is not hidden) lets a query read it and nothing write it.
+pub const DESCRIPTIONS: &str = "table_descriptions";
+
 /// A table of the store, as `db/schema.sql` says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table {
@@ -69,15 +74,18 @@ fn hides(comment: &str) -> bool {
 }
 
 /// The tables of a schema, with the comment above each and above and after each of its columns. A comment is the
-/// lines of `--` directly above what it is of, with no blank line between.
+/// lines of `--` directly above what it is of, with no blank line between. A column is a line that starts outside any
+/// parenthesis of the table's body and does not start a constraint, so that the lines of a constraint that goes over
+/// several lines are no columns, and the table ends at the `)` that closes its body.
 pub fn tables(schema: &str) -> Vec<Table> {
     let mut found = Vec::new();
     let mut comment: Vec<String> = Vec::new();
     let mut open: Option<Table> = None;
+    let mut depth = 0usize;
     for line in schema.lines() {
         let line = line.trim();
         if let Some(table) = open.as_mut() {
-            if line.starts_with(')') {
+            if depth == 0 && line.starts_with(')') {
                 found.extend(open.take());
             } else if let Some(said) = line.strip_prefix("--") {
                 comment.push(said.trim().to_string());
@@ -88,7 +96,7 @@ pub fn tables(schema: &str) -> Vec<Table> {
                 let mut words = code.split_whitespace();
                 let name = words.next().unwrap_or_default();
                 let constraint = ["PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT"].contains(&name);
-                if !name.is_empty() && !constraint {
+                if depth == 0 && !name.is_empty() && !constraint {
                     comment.extend(after.map(str::to_string));
                     table.columns.push(Column {
                         name: name.to_string(),
@@ -97,6 +105,8 @@ pub fn tables(schema: &str) -> Vec<Table> {
                     });
                 }
                 comment.clear();
+                let (opened, closed) = (code.matches('(').count(), code.matches(')').count());
+                depth = (depth + opened).saturating_sub(closed);
             }
             continue;
         }
@@ -112,6 +122,7 @@ pub fn tables(schema: &str) -> Vec<Table> {
                 comment: comment.join(" "),
                 columns: Vec::new(),
             });
+            depth = 0;
             comment.clear();
         } else {
             comment.clear();
@@ -120,19 +131,55 @@ pub fn tables(schema: &str) -> Vec<Table> {
     found
 }
 
-/// What is given for `{store}` where the store is open: each table agents may read, with each of its columns they may
-/// read, as the tool's file lays it out (`store_table`, with its columns each as `store_column`, or
-/// `store_column_commented` where the schema has a comment on it), from the comments of the schema.
-pub fn describe(schema: &str, texts: &BTreeMap<String, String>) -> String {
+/// What the schema says in its opening: its first lines of `--`, joined by a space, where a blank line follows them, so
+/// that the comment of its first table is not taken for it. It holds what is true of every table (what a time is, what
+/// an enum or a boolean is kept as), which no table's comment says.
+pub fn opening(schema: &str) -> String {
+    let lines: Vec<&str> = schema.lines().map(str::trim).collect();
+    let end = lines.iter().position(|l| !l.starts_with("--")).unwrap_or(lines.len());
+    if end < lines.len() && !lines[end].is_empty() {
+        return String::new();
+    }
+    let said: Vec<&str> = (lines[..end].iter())
+        .map(|line| line.trim_start_matches('-').trim())
+        .filter(|line| !line.is_empty())
+        .collect();
+    said.join(" ")
+}
+
+/// What fills `{store}` where the store is open: the schema's opening and each table agents may read, with the names of
+/// the columns they may read, as the tool's file lays it out (`store`, with `{opening}` and `{tables}`, which are each
+/// `store_table`, with `{table}` and `{columns}`). What a table and its columns are is not told here but is read from
+/// [`DESCRIPTIONS`].
+pub fn listed(schema: &str, texts: &BTreeMap<String, String>) -> String {
     let text = |name: &str| texts.get(name).map_or("", String::as_str);
-    let described: Vec<String> = (tables(schema).iter().filter(|t| !t.hidden()))
+    let lines: Vec<String> = (tables(schema).iter().filter(|t| !t.hidden()))
+        .map(|table| {
+            let columns: Vec<&str> = (table.columns.iter().filter(|c| !c.hidden()))
+                .map(|c| c.name.as_str())
+                .collect();
+            let slots = [("table", table.name.as_str()), ("columns", &columns.join(", "))];
+            fill(text("store_table"), &slots)
+        })
+        .collect();
+    let (opening, lines) = (opening(schema), lines.join("\n"));
+    fill(text("store"), &[("opening", &opening), ("tables", &lines)])
+}
+
+/// What each table agents may read is, as the schema's comments tell it: its name and its description, which is the
+/// table's comment and each column they may read with its type and comment, as the tool's file lays it out
+/// (`description`, with `{comment}` and `{columns}`, which are each `description_column`, or
+/// `description_column_commented` where the column has a comment, with `{column}`, `{type}` and `{comment}`).
+pub fn descriptions(schema: &str, texts: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    let text = |name: &str| texts.get(name).map_or("", String::as_str);
+    (tables(schema).iter().filter(|t| !t.hidden()))
         .map(|table| {
             let columns: Vec<String> = (table.columns.iter().filter(|c| !c.hidden()))
                 .map(|column| {
                     let which = if column.comment.is_empty() {
-                        "store_column"
+                        "description_column"
                     } else {
-                        "store_column_commented"
+                        "description_column_commented"
                     };
                     let slots = [
                         ("column", column.name.as_str()),
@@ -142,15 +189,10 @@ pub fn describe(schema: &str, texts: &BTreeMap<String, String>) -> String {
                     fill(text(which), &slots)
                 })
                 .collect();
-            let slots = [
-                ("table", table.name.as_str()),
-                ("comment", table.comment.as_str()),
-                ("columns", &columns.join("\n")),
-            ];
-            fill(text("store_table"), &slots)
+            let slots = [("comment", table.comment.as_str()), ("columns", &columns.join("\n"))];
+            (table.name.clone(), fill(text("description"), &slots))
         })
-        .collect();
-    described.join("\n\n")
+        .collect()
 }
 
 /// The bounds of a query.
@@ -217,6 +259,8 @@ struct Open {
     hidden: Vec<String>,
     /// The columns a query may not read, each of a table.
     hidden_columns: Vec<(String, String)>,
+    /// The description of each table a query may read, by the table's name, as [`DESCRIPTIONS`] holds them.
+    descriptions: Arc<Vec<(String, String)>>,
 }
 
 /// The tool `query` on this installation: its file in the flow, and the store, which is always open to it.
@@ -243,22 +287,26 @@ impl Querying {
             })
             .collect();
         let hidden: Vec<String> = all.iter().filter(|t| t.hidden()).map(|t| t.name.clone()).collect();
+        let texts: BTreeMap<String, String> = tool.map(|t| t.texts.clone()).unwrap_or_default();
+        let descriptions = Arc::new(descriptions(schema, &texts));
         Querying {
             words: tool.map(|t| t.words.clone()).unwrap_or_default(),
-            texts: tool.map(|t| t.texts.clone()).unwrap_or_default(),
+            texts,
             schema: schema.to_string(),
             open: Open {
                 store: data.join(store::FILE),
                 limits,
                 hidden,
                 hidden_columns,
+                descriptions,
             },
         }
     }
 
-    /// What fills `{store}` in the tool's words: what the schema's comments say of the store.
+    /// What fills `{store}` in the tool's words: the schema's opening and each table with its columns' names, as the
+    /// schema's comments say of the store. What a table is is read by a query of [`DESCRIPTIONS`].
     pub fn store(&self) -> String {
-        describe(&self.schema, &self.texts)
+        listed(&self.schema, &self.texts)
     }
 
     /// The tool's words, `{store}` filled.
@@ -431,12 +479,14 @@ fn next_is(b: &[u8], at: usize, byte: u8) -> bool {
     b.get(at) == Some(&byte)
 }
 
-/// The store's file opened for a query, read-only as SQLite opens a file, and with `query_only` on, which refuses every
-/// write by itself; with nothing attached, and no value longer than the bytes a value may be.
+/// The store's file opened for a query, read-only as SQLite opens a file, with the temporary table [`DESCRIPTIONS`] made
+/// and filled, and then with `query_only` on, which refuses every write by itself, the table's too; with nothing
+/// attached, and no value longer than the bytes a value may be.
 fn open_read_only(open: &Open) -> rusqlite::Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(&open.store, flags)?;
     conn.busy_timeout(open.limits.timeout)?;
+    keep_descriptions(&conn, &open.descriptions)?;
     conn.pragma_update(None, "query_only", true)?;
     conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
     let value = i32::try_from(open.limits.max_value_bytes).unwrap_or(i32::MAX);
@@ -444,6 +494,23 @@ fn open_read_only(open: &Open) -> rusqlite::Result<Connection> {
     // A pattern of LIKE and GLOB costs the length of the text it is matched to for every character of itself.
     conn.set_limit(Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 100)?;
     Ok(conn)
+}
+
+/// Makes the temporary table [`DESCRIPTIONS`] on the connection and fills it with each table's description.
+fn keep_descriptions(conn: &Connection, descriptions: &[(String, String)]) -> rusqlite::Result<()> {
+    conn.execute_batch(&format!(
+        "CREATE TEMP TABLE {DESCRIPTIONS} (name TEXT PRIMARY KEY, description TEXT NOT NULL)"
+    ))?;
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut insert = tx.prepare(&format!(
+            "INSERT INTO {DESCRIPTIONS} (name, description) VALUES (?1, ?2)"
+        ))?;
+        for (name, description) in descriptions {
+            insert.execute((name, description))?;
+        }
+    }
+    tx.commit()
 }
 
 /// The connection of a query: [`open_read_only`], and an authorizer that allows only a select, the reading of what is

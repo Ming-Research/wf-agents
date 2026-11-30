@@ -3,6 +3,9 @@
 //! runtime's time paused so that each round ends when the script says. The tests are kept in modules by subject, so
 //! that a new test goes into the module of what it tests.
 
+#[macro_use]
+extern crate test_support;
+
 mod accounts;
 mod acts;
 mod attention;
@@ -10,6 +13,7 @@ mod broken;
 mod calls;
 mod changed;
 mod changing;
+mod children;
 mod copies;
 mod declarations;
 mod definition;

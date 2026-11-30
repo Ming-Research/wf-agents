@@ -33,7 +33,7 @@ use crate::talks::Talks;
 use crate::works::{
     Act, Added, Broken, CallPage, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
     ForkPage, ItemChanges, ItemsChanged, LevelsPage, NewItem, ProjectsPage, Refusal, RoundPage, Said, SystemPage,
-    ToldPage, VersionPage, WorkPage,
+    ToldPage, VersionPage, Warned, WorkPage, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -135,8 +135,8 @@ async fn engine_act(State(handle): State<Handle>, body: Bytes) -> Response {
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The act cannot be read: {e}.")),
     };
     let done = match act {
-        EngineAct::Pause {} => handle.pause_everything(true).await,
-        EngineAct::Resume {} => handle.pause_everything(false).await,
+        EngineAct::Pause {} => handle.pause_all().await,
+        EngineAct::Resume {} => handle.start_all().await,
         EngineAct::KeepWarm { on } => handle.keep_warm(on).await,
         EngineAct::Stop { now } => handle.stop(now).await,
     };
@@ -222,9 +222,10 @@ async fn add(
         Err(why) => return fail(StatusCode::UNPROCESSABLE_ENTITY, format!("{why}.")),
     };
     match handle.add(item).await {
-        Ok((item, work)) => Json(Added {
+        Ok((item, work, crowded)) => Json(Added {
             item: item.0,
             work: work.0,
+            warnings: warnings(&crowded),
         })
         .into_response(),
         Err(refusal) => refused(&refusal),
@@ -274,7 +275,11 @@ async fn change(State(handle): State<Handle>, levels: std::sync::Arc<Levels>, bo
         );
     }
     match handle.change(asked.why, changes).await {
-        Ok(changed) => Json(ItemsChanged { changed }).into_response(),
+        Ok((changed, crowded)) => Json(ItemsChanged {
+            changed,
+            warnings: warnings(&crowded),
+        })
+        .into_response(),
         Err(refusal) => refused(&refusal),
     }
 }
@@ -336,7 +341,11 @@ async fn search(State(handle): State<Handle>, query: Result<Query<Searched>, Que
     }
     let limit = query.limit.unwrap_or(HITS).max(1);
     match handle.read(move |driver| Hits::of(driver, &query.text, limit)).await {
-        Ok(hits) => Json(hits).into_response(),
+        Ok(Ok(hits)) => Json(hits).into_response(),
+        Ok(Err(why)) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The search cannot be answered: {why}."),
+        ),
         Err(refusal) => refused(&refusal),
     }
 }
@@ -653,11 +662,16 @@ async fn act(State(handle): State<Handle>, path: Result<Path<u64>, PathRejection
         );
     }
     match handle.act(number, act.taken()).await {
-        // Words said answer with the cell the engine gave them to; every other act with nothing.
+        // Words said answer with the cell the engine gave them to; a cancel that left an item with more open children
+        // than the warning with what it says of each; every other act with nothing.
         Ok(service::Acted {
             reached: Some(cell), ..
         }) => Json(Said {
             reached: cell.to_string(),
+        })
+        .into_response(),
+        Ok(service::Acted { crowded, .. }) if !crowded.is_empty() => Json(Warned {
+            warnings: warnings(&crowded),
         })
         .into_response(),
         Ok(_) => StatusCode::NO_CONTENT.into_response(),

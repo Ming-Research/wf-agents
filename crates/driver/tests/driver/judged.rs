@@ -12,6 +12,8 @@ use super::*;
 fn policy() -> driver::Policy {
     driver::Policy {
         samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _| Some(on().model)),
         changed: None,
         warm: None,
@@ -21,6 +23,7 @@ fn policy() -> driver::Policy {
 /// What every agent's round runs on.
 fn on() -> RanOn {
     RanOn {
+        program: "claude".to_string(),
         level: "1".to_string(),
         model: "opus".to_string(),
         effort: None,
@@ -64,7 +67,7 @@ fn ends(h: &mut H, work: WorkNumber, ms: u64, usd: u64, came: Came) -> Vec<Todo>
     h.clock = began + ms - 1000;
     let spent = Spent {
         usd_micros: usd,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     h.on(work, Event::Returned { run, came, spent })
 }
@@ -180,6 +183,41 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
     );
     let late = at(30_000).time.expect("its time is judged");
     assert!(late.past(), "thirty seconds is past the line of twenty-five");
+}
+
+/// The policy where no level has a model.
+fn no_model() -> driver::Policy {
+    driver::Policy {
+        model: Box::new(|_, _| None),
+        ..policy()
+    }
+}
+
+// A cell whose level has no model is given no line, and the lines are not worked out from a model's name made up for it:
+// its round's start is refused, so none is judged. Fails where the missing model is read as a model with no name, whose
+// rounds are none, or as the one the other policy gives, whose history gives a line. Two works through the flow before.
+#[test]
+fn a_cell_whose_level_has_no_model_is_given_no_line_where_one_with_a_model_is_given_its_historys() {
+    let lines_by = |make: fn() -> driver::Policy| {
+        let mut h = H::with_policy(vec![plain()], SLOTS, Some(make));
+        through(&mut h, 10_000, 1_000);
+        through(&mut h, 20_000, 2_000);
+        let (_, work) = h.add_let_on(new_item("a", &[], "plain"));
+        let flow = plain();
+        let cell = flow
+            .cells
+            .iter()
+            .find(|c| c.id.as_str() == "write")
+            .expect("the writer");
+        h.d().lines(work, cell)
+    };
+    let with = lines_by(policy);
+    assert!(with.time.is_some(), "{with:?}");
+    let without = lines_by(no_model);
+    assert!(
+        without.time.is_none() && without.work_spent.is_none() && without.work_time.is_none(),
+        "{without:?}"
+    );
 }
 
 /// The call of a tool by a work let on, which has `result` as its result `ms` after it was made, or none.

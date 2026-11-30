@@ -43,24 +43,24 @@ describe('where a work stands', () => {
     expect(standingOf(work({ kind: 'cancelled', time: 5000 }))).toBeNull();
     expect(standingOf(work({ kind: 'fault', words: 'broken' }))).toBe('halted');
     expect(standingOf(work({ kind: 'broken', words: 'the driver names no turn' }))).toBe('broken');
-    // What the engine's list holds waits for the owner, the engine's pause and its pause of everything among it.
+    // What the engine's list holds waits for the owner, the engine's pause among it.
     expect(standingOf(work({ kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'failed' }, [wait('pause')]))).toBe(
       'owner',
     );
-    expect(standingOf(work({ kind: 'everything', ran: true, at: 'plan', by: 'engine' }, [wait('held')]))).toBe('owner');
     expect(standingOf(work({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }))).toBe('paused');
     // A pause no round of the work has begun before is not started, in a tile of its own named as the state is.
     expect(standingOf(work({ kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null }))).toBe('notStarted');
-    expect(standingOf(work({ kind: 'everything', ran: false, at: 'plan', by: 'owner' }))).toBe('notStarted');
     expect(STANDING_WORDS.notStarted.name).toBe('Not started');
     expect(STANDING_WORDS.notStarted.name).not.toBe(STANDING_WORDS.paused.name);
     expect(standingOf(work({ kind: 'round', cell: 'plan', run: 1, round: 1, since: 0 }))).toBe('running');
     const atLimit = { kind: 'call', call: 2, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } } as const;
     expect(standingOf(work({ kind: 'waits', at: 'plan', on: [atLimit, { kind: 'slot' }] }, [wait('limit')]))).toBe('owner');
     expect(standingOf(work({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }))).toBe('due');
-    expect(standingOf(work({ kind: 'everything', ran: true, at: 'plan', by: 'owner' }))).toBe('due');
     // What the engine's list does not hold is not the owner's, whatever the work does.
     expect(standingOf(work({ kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'failed' }))).toBe('paused');
+    // A work the engine paused together with the others as it started stands in that tile too, so its words do not say
+    // that the owner paused it.
+    expect(STANDING_WORDS.paused.title).not.toContain('Paused by you');
     expect(standingOf(work({ kind: 'next', cell: 'plan' }))).toBe('due');
     const tool = { kind: 'call', call: 3, who: null, what: { kind: 'tool', name: 'ci', input: '' } } as const;
     expect(standingOf(work({ kind: 'waits', at: 'build', on: [tool] }))).toBe('others');
@@ -136,18 +136,33 @@ describe('what the span adds up to', () => {
   });
 });
 
+describe('what a sum of spends says of the cost that is not known', () => {
+  it('counts the rounds whose cost is more than it says, and says none where no round does', () => {
+    const sum = summed([
+      { spent: { ...spent(10), unpriced: 1 } },
+      { spent: null },
+      { spent: { ...spent(5), unpriced: 2 } },
+      { spent: spent(1) },
+    ]);
+    expect(sum.usdMicros).toBe(16);
+    expect(sum.unpriced).toBe(3);
+    expect(summed([{ spent: spent(10) }, { spent: spent(5) }]).unpriced).toBeUndefined();
+  });
+});
+
 describe('the settings the page changes', () => {
   it('are the keys the engine lets the page change, each with its value as the box shows it', () => {
     const keys = changeables(fixtureSettings());
     expect(keys.map((k) => [k.key, k.value, k.running, k.leftOut])).toEqual([
       ['owner.language', 'Chinese', null, false],
+      ['agents.program', 'claude', null, false],
       ['agents.slots', '3', '2', false],
       ['agents.highest_level', '', null, true],
-      ['agents.levels.1.model', 'claude-haiku-5-5', null, false],
-      ['agents.levels.2.model', 'claude-sonnet-5-5', null, false],
-      ['agents.levels.3.model', 'claude-opus-5-5', null, false],
+      ['agents.programs.claude.compact_at', '500000', '500000', true],
+      ['agents.programs.claude.models.1', 'claude-haiku-5-5', null, false],
+      ['agents.programs.claude.models.2', 'claude-sonnet-5-5', null, false],
+      ['agents.programs.claude.models.3', 'claude-opus-5-5', null, false],
       ['items.highest_level', '3', null, false],
-      ['sessions.compact_at', '500000', '500000', true],
     ]);
     expect(unquoted('"a \\"b\\""')).toBe('a "b"');
     expect(unquoted("'c'")).toBe('c');
@@ -157,16 +172,20 @@ describe('the settings the page changes', () => {
   it("refuse a value of another kind than the key's, and leave the rest to the engine", () => {
     const keys = changeables(fixtureSettings());
     const of = (key: string) => keys.find((k) => k.key === key)!;
-    const levels = ['1', '2', '3'];
-    expect(problem(of('agents.slots'), '4', levels)).toBeNull();
-    expect(problem(of('agents.slots'), '64', levels)).toBeNull();
+    const named = { levels: ['1', '2', '3'], programs: ['claude', 'other'] };
+    expect(problem(of('agents.slots'), '4', named)).toBeNull();
+    expect(problem(of('agents.slots'), '64', named)).toBeNull();
     // No slots at all is the engine's to refuse, as the change is saved.
-    expect(problem(of('agents.slots'), '0', levels)).toBeNull();
-    expect(problem(of('agents.slots'), '2.5', levels)).toBe('agents.slots is a whole number');
-    expect(problem(of('owner.language'), ' English', levels)).toBeNull();
-    expect(problem(of('owner.language'), 'Eng\nlish', levels)).toBe('owner.language is a name on one line');
-    expect(problem(of('items.highest_level'), '9', levels)).toBe('items.highest_level is one of the levels: 1, 2, 3');
-    expect(problem(of('agents.highest_level'), '9', levels)).toBe('agents.highest_level is one of the levels: 1, 2, 3');
-    expect(problem(of('agents.highest_level'), '3', levels)).toBeNull();
+    expect(problem(of('agents.slots'), '0', named)).toBeNull();
+    expect(problem(of('agents.slots'), '2.5', named)).toBe('agents.slots is a whole number');
+    expect(problem(of('owner.language'), ' English', named)).toBeNull();
+    expect(problem(of('owner.language'), 'Eng\nlish', named)).toBe('owner.language is a name on one line');
+    expect(problem(of('items.highest_level'), '9', named)).toBe('items.highest_level is one of the levels: 1, 2, 3');
+    expect(problem(of('agents.highest_level'), '9', named)).toBe('agents.highest_level is one of the levels: 1, 2, 3');
+    expect(problem(of('agents.highest_level'), '3', named)).toBeNull();
+    expect(problem(of('agents.program'), 'other', named)).toBeNull();
+    expect(problem(of('agents.program'), 'codex', named)).toBe(
+      "agents.program is one of the agents' programs the file gives a table of: claude, other",
+    );
   });
 });

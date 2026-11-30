@@ -10,9 +10,8 @@
 //! prompt sent another way, and is kept beside it by the same means ([`Begun`]): a flow installed since reaches a
 //! session only as a new one (principle one-form-of-return-for-a-session). So a line begins a new session at its next
 //! round where its session began with another system prompt or form than a new one would begin with now, or where a
-//! new one cannot be made ([`changed`]; decision `a-changed-system-prompt-or-form-begins-a-new-session`). A file of
-//! the project is never read through a symbolic link ([`read_within`]). The engine fills four places of the texts
-//! ([`Filling`]): `{your_line}`, what the line may do in the worktree
+//! new one cannot be made ([`changed`]). A file of the project is never read through a symbolic link ([`read_within`]).
+//! The engine fills four places of the texts ([`Filling`]): `{your_line}`, what the line may do in the worktree
 //! ([`Permissions::told`](crate::permissions::Permissions::told)); `{store}`, what the engine's records
 //! hold, as [`crate::store`] gives it; `{named_checks}`, the checks an agent may name to
 //! `run_tests`, in the words its file gives for how the installation runs the project's CI; and `{measure}`, what that
@@ -30,7 +29,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use flow::agents::{Agents, Declaration};
+use flow::agents::{Agents, Ci, Declaration, Tool};
 use flow::{Compiled, Kind};
 use uuid::Uuid;
 
@@ -129,7 +128,7 @@ pub struct Filling {
     pub named_checks: Option<String>,
     /// What fills `{measure}`; none where no tool's file gives words for it.
     pub measure: Option<String>,
-    /// What fills `{store}`: what the schema's comments say of the store ([`crate::store`]).
+    /// What fills `{store}`: the schema's opening and each table with its columns' names ([`crate::store`]).
     pub store: String,
 }
 
@@ -157,22 +156,30 @@ pub fn filling(settings: &Settings, beside: &Agents, declaration: &Declaration) 
         Some(_) => ways.get("none_named").cloned(),
         None => ways.get("whole").cloned(),
     });
-    let measure = beside.tools.values().find_map(|tool| {
-        let ways = tool.places.get(MEASURE)?;
-        match declaration.ci.as_ref().filter(|ci| !ci.measure.is_empty()) {
-            Some(ci) => {
-                let each = measurements(ways, tool.measurement.as_ref(), &ci.measure)?;
-                (ways.get("declared")).map(|words| words.replace("{measurements}", &each))
-            }
-            None => ways.get("none").cloned(),
-        }
-    });
+    let measure = beside
+        .tools
+        .values()
+        .find_map(|tool| measure_words(tool, declaration.ci.as_ref()));
     let store = crate::store(beside);
     Filling {
         named: named(settings, beside, declaration),
         named_checks,
         measure,
         store,
+    }
+}
+
+/// What fills `{measure}` where a tool's file gives words for it, as the project declares its measurements (`ci` of its
+/// declaration): `declared` of the words with `{measurements}` in it each as `each` says it ([`measurements`]), or
+/// `none` where it declares none. The host says it too, where a request names nothing, so that one way works it out.
+pub fn measure_words(tool: &Tool, ci: Option<&Ci>) -> Option<String> {
+    let ways = tool.places.get(MEASURE)?;
+    match ci.filter(|ci| !ci.measure.is_empty()) {
+        Some(ci) => {
+            let each = measurements(ways, tool.measurement.as_ref(), &ci.measure)?;
+            (ways.get("declared")).map(|words| words.replace("{measurements}", &each))
+        }
+        None => ways.get("none").cloned(),
     }
 }
 

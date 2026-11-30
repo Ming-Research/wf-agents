@@ -238,6 +238,10 @@ export function faultWords(fault: Fault): string {
       return `Nothing reads ${w.block}: no cell, no condition, no test, and the page does not show it.`;
     case 'unknownSource':
       return `${w.block} is written by the source ${w.source}, which the engine does not have.`;
+    case 'missingValue':
+      return `${w.block} is written by the source ${w.source}, which writes ${w.values.join(', ')}, and it does not offer them as a choice.`;
+    case 'missingText':
+      return `${w.block} is written by the source ${w.source}, whose texts the engine fills, and its writes do not give ${w.keys.join(', ')}.`;
     case 'notAChoice':
       return `A condition or a test reads ${w.block}, which is not a choice.`;
     case 'notAValue':

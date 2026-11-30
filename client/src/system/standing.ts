@@ -1,16 +1,17 @@
 // What the system's view works out from what it reads, apart from how it draws it: where each work stands now, as the
-// owner acts on it; where the span the view counts over starts; and what the span's merges and rounds add up to.
+// owner acts on it; where the span the view counts over starts; what the span's merges and rounds add up to; and the
+// rounds sent back, by item.
 
 import type { Period } from '../route';
-import type { Spent, Summary } from '../works-api';
+import type { Spent, Summary, Unmet } from '../works-api';
 import { waitsOnOwner } from '../works/waiting';
 import { STATE, stateOf, waitingFor } from '../works/words';
-import type { Merged } from './api';
+import type { Merged, SentBack } from './api';
 
 /// Where a work stands now, as the owner acts on it, each work in one place: it is halted at a fault, or stalled, no
 /// cell able to move it on; its state cannot be worked out, though the engine goes on with it; it waits for the owner, as the engine's one list of it says; a round of it runs; its next
-/// round is due, as soon as a slot is free or the owner's pause of everything is lifted; it waits for what another
-/// gives; the owner paused it; it is paused and no round of it has begun. What needs the owner comes first.
+/// round is due, as soon as a slot is free or the pause of the work is lifted; it waits for what another
+/// gives; it is paused, by the owner or together with the others, and what waits on the owner is not it; it is paused and no round of it has begun. What needs the owner comes first.
 export const STANDINGS = ['halted', 'broken', 'owner', 'running', 'due', 'others', 'paused', 'notStarted'] as const;
 export type Standing = (typeof STANDINGS)[number];
 
@@ -22,10 +23,10 @@ export const STANDING_WORDS: Record<Standing, { name: string; title: string }> =
   running: { name: STATE.running, title: 'A round of it is under way' },
   due: {
     name: 'Due',
-    title: "Its next round begins once a slot is free, or once your pause of everything is lifted",
+    title: "Its next round begins once a slot is free, or once its pause is lifted",
   },
   others: { name: waitingFor('others'), title: 'Waits for what another gives: a tool, a source outside the work, or the engine' },
-  paused: { name: STATE.paused, title: 'Paused by you: only a note to a cell is answered until it is let on' },
+  paused: { name: STATE.paused, title: 'Paused, by you or together with the others: only a note to a cell is answered until it is let on' },
   notStarted: {
     name: STATE.notStarted,
     title: 'Paused, and no round of it has begun: it begins once you let it on',
@@ -51,7 +52,6 @@ export function standingOf(work: Summary): Standing | null {
       return 'running';
     case 'waits':
       return now.on.every((w) => w.kind === 'slot') ? 'due' : 'others';
-    case 'everything':
     case 'next':
       return 'due';
     case 'stalled':
@@ -116,6 +116,68 @@ export function spentPerMerge(spent: Spent, merged: Merged[]): number | null {
   return merged.length === 0 ? null : spent.usdMicros / merged.length;
 }
 
+/// A name with how many of an item's rounds sent back it holds of: a reason by its key and the block or name it is
+/// about, or a cell.
+export interface Counted {
+  name: string;
+  rounds: number;
+}
+
+/// What one item's rounds sent back in the span come to: how many there were; each reason they were told, by its key in
+/// `[faults]` of `agents/return/sent_back.toml` and what it is about, with how many of them were told it; each cell they
+/// ran, with how many ran it; what they took, the rounds still under way counted in `underWay` and not yet in `spent`;
+/// when the latest began; and the work of the latest, which the item's row opens.
+export interface ItemSentBack {
+  item: number;
+  work: number;
+  rounds: number;
+  reasons: Counted[];
+  cells: Counted[];
+  spent: Spent;
+  underWay: number;
+  latest: number;
+}
+
+/// The names counted, the most first, and of as many the first by name.
+function countedOf(counts: Map<string, number>): Counted[] {
+  return [...counts]
+    .map(([name, rounds]) => ({ name, rounds }))
+    .sort((a, b) => b.rounds - a.rounds || a.name.localeCompare(b.name));
+}
+
+/// A reason as it is counted: its key, and the block or the name it is about where it has one, as `not_handed_in code`.
+function reasonOf(u: Unmet): string {
+  const about = u.values.find((v) => v.name === 'block') ?? u.values.find((v) => v.name === 'name');
+  return about === undefined ? u.key : `${u.key} ${about.value}`;
+}
+
+/// The rounds sent back, by item: the items most sent back first, and of as many the one sent back latest first. A
+/// reason a round was told more than once, of one block, counts that round once.
+export function sentBackByItem(list: SentBack[]): ItemSentBack[] {
+  const by = new Map<number, SentBack[]>();
+  for (const round of list) by.set(round.item, [...(by.get(round.item) ?? []), round]);
+  const items = [...by].map(([item, rounds]): ItemSentBack => {
+    const latest = rounds.reduce((a, b) => (b.began > a.began ? b : a));
+    const reasons = new Map<string, number>();
+    const cells = new Map<string, number>();
+    for (const round of rounds) {
+      for (const key of new Set(round.unmet.map(reasonOf))) reasons.set(key, (reasons.get(key) ?? 0) + 1);
+      cells.set(round.cell, (cells.get(round.cell) ?? 0) + 1);
+    }
+    return {
+      item,
+      work: latest.work,
+      rounds: rounds.length,
+      reasons: countedOf(reasons),
+      cells: countedOf(cells),
+      spent: summed(rounds),
+      underWay: rounds.filter((r) => r.spent === null).length,
+      latest: latest.began,
+    };
+  });
+  return items.sort((a, b) => b.rounds - a.rounds || b.latest - a.latest);
+}
+
 /// What a list of things that took something took, together.
 export function summed(list: { spent: Spent | null }[]): Spent {
   const sum: Spent = {
@@ -138,6 +200,8 @@ export function summed(list: { spent: Spent | null }[]): Spent {
     sum.outputTokens += spent.outputTokens;
     sum.workingMs += spent.workingMs;
     sum.rounds += spent.rounds;
+    // What was spent is more than `usdMicros` says, by an amount not known, wherever any of what is summed says so.
+    if (spent.unpriced) sum.unpriced = (sum.unpriced ?? 0) + spent.unpriced;
   }
   return sum;
 }

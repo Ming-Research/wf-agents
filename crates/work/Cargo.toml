@@ -12,5 +12,8 @@ decide = { path = "../decide" }
 serde.workspace = true
 sha1_smol.workspace = true
 
+[dev-dependencies]
+test_support = { path = "../test_support" }
+
 [lints]
 workspace = true

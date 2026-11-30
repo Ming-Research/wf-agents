@@ -612,7 +612,7 @@ pub fn consumption(v: &mut Verdict, flow: &Flow, reading: &Reading) {
 }
 
 /// What must hold of each decision as it is taken in the room the engine left the work. `paused` says whether the
-/// records have the work paused, or the owner's pause of everything holds.
+/// records have the work paused.
 pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, room: Room, paused: bool, seed: u64) {
     let records = reading.records;
     // Property 3, the decision is a function of the records (property records-give-the-same-walk; principle
@@ -706,8 +706,8 @@ pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, r
 
 /// Property a-work-comes-to-rest, and no work stalls but where nothing can move it: where the work stands is read from
 /// the records alone ([`Reading::rest`]), and the decision must stand there, whatever kind it says: ended; stalled,
-/// with the keys that do not hold; waiting at the same cell; or moving at the same cell, which the pause, a slot, the
-/// work's turn or the owner's pause of everything may hold back. A stall the decision calls a wait, or a wait it calls
+/// with the keys that do not hold; waiting at the same cell; or moving at the same cell, which the pause, a slot or the
+/// work's turn may hold back. A stall the decision calls a wait, or a wait it calls
 /// a stall, is found here, and no kind is taken from the decision.
 fn rest_read(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision) {
     let rest = reading.rest(flow);
@@ -827,7 +827,7 @@ pub fn question_holds(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decis
 /// no cell before it that applies has a run of its own at rest, anything to be entered for, calls it waits for, or a
 /// precondition that does not hold, by the histories' own reading, whoever wrote what is new to it. A precondition only
 /// the outside makes hold, of a cell that has finished a run, holds back the cell the walk comes to and not the cells it
-/// passes (decision dependencies-hold-a-started-work-where-it-would-run).
+/// passes.
 fn first_entered(v: &mut Verdict, flow: &Flow, reading: &Reading, i: usize) {
     let now = Seq(u64::MAX);
     let cells = flow.cells();
@@ -880,9 +880,9 @@ fn held_back(reading: &Reading, cell: &decide::CellId, key: &Condition) -> bool 
         && (reading.records.started.iter()).any(|s| &s.cell == cell && reading.finished.contains_key(&s.run))
 }
 
-/// A further property, of the work held back for what only the outside makes hold (decision
-/// dependencies-hold-a-started-work-where-it-would-run): where the work waits at a cell on [`ITEMS_MERGED`], the
-/// precondition is of that cell or of a cell before it that applies and has finished a run, never of a cell after it.
+/// A further property, of the work held back for what only the outside makes hold: where the work waits at a cell on
+/// [`ITEMS_MERGED`], the precondition is of that cell or of a cell before it that applies and has finished a run, never
+/// of a cell after it.
 fn holds_back(v: &mut Verdict, flow: &Flow, reading: &Reading, i: usize, test: &decide::TestName) {
     if test.as_str() != ITEMS_MERGED {
         return;

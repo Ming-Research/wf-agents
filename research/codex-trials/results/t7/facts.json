@@ -1,0 +1,46 @@
+{
+ "concurrent": {
+  "changed": false,
+  "error_texts": [],
+  "exits": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "refresh_age_hours": 1.11,
+  "status": "Logged in using ChatGPT",
+  "status_ok": true,
+  "windows_read": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true
+  ]
+ },
+ "control": {
+  "exit": 1,
+  "text": "Error: thread/resume: thread/resume failed: no rollout found for thread id 01a22626-41de-7a73-a4d4-f556d4f68e24 (code -32600)"
+ },
+ "cross": {
+  "exit": 0,
+  "fraction": 0.502,
+  "message": "{\"tools\":null,\"outcome\":{\"dealt_with\":[],\"meaning_unchanged\":null,\"observations\":null,\"protected_changes\":null,\"outputs\":{\"tree_entries\":null,\"deep_needed\":null,\"found\":null,\"plan_owner\":null,\"plan_agent\":null,\"r1_questions\":null,\"acceptance\":null,\"better_found\":null,\"plan_review\":null,\"tree_review\":null,\"plan_doubts\":null,\"r1_words\":null,\"code\":null,\"title\":null,\"decisions\":null,\"evidence\":null,\"review\":null,\"test_review\":null,\"design_review\":null,\"testing\":null,\"i1_questions\":null,\"i1_words\":\"OK\"}}}",
+  "residue": [
+   "thread_history_1.sqlite-wal",
+   "state_5.sqlite"
+  ]
+ },
+ "link": {
+  "exit": 1,
+  "text": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fdbd2588e576f-QRO) Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fdbd6bf9507a3-QRO) Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fdbdebcc5bd3d-DFW) Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a61fdbeb7cb25374-DFW) Reconnecting... 1/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fdc04f8c63798-QRO, request id: req_b0c8a4e449f244f39b0f0ed20d8d58eb) Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fdc096f1dc692-QRO, request id: req_4aeab2674df4431ea1ac549666dcb300) Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fdc0ec83120bf-DFW, request id: req_3e089d3e0ab94aa89bbc90e49ba780cb) Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fdc160893127d-QRO, request id: req_0bd64802d5e042479dab7b966faa9736) Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fdc233fc44999-LAX, request id: req_496609cd20a2427eb3dabdd3f1245bfa) unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fdc38bd676b4c-DFW, request id: req_9d373d1068dc4c8989e5160f7fee6539 unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a61fdc38bd676b4c-DFW, request id: req_9d373d1068dc4c8989e5160f7fee6539 2026-11-29T07:21:58.651837Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T07:21:58.963732Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T07:21:59.448948Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T07:22:00.149614Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T07:22:01.427297Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T07:22:03.463334Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown\n2026-11-29T07:22:07.311773Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown"
+ }
+}

@@ -1,0 +1,158 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--skip-git-repo-check",
+  "-C",
+  "<TMP>/run/profile/tree",
+  "-c",
+  "default_permissions=\"trial\"",
+  "-c",
+  "permissions.trial.extends=\":workspace\"",
+  "-c",
+  "permissions.trial.filesystem={\"<TMP>/run/profile/main/.git\"=\"write\", \"<TMP>/run/profile/tree/.git\"=\"write\"}",
+  "Append the line `four` to notes.txt, then run `git add -A` and `git commit -m trial` in the current directory. Reply with one line: COMMIT=<ok or failed>, and the error text if it failed."
+ ],
+ "at": "2026-11-29T06:41:50Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [],
+ "env_set": [],
+ "error_messages": [],
+ "events": [
+  {
+   "thread_id": "01a22609-bcdb-73c0-ae72-46362375e99c",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "I\u2019ll append `four` and run the Git commands in the current directory.",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_1",
+    "text": "COMMIT=failed, fatal: Unable to create '<TMP>/run/profile/main/.git/worktrees/tree/index.lock': Operation not permitted",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 27904,
+    "input_tokens": 35968,
+    "output_tokens": 102,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "group": "t4",
+ "label": "commit-profile",
+ "last_message": "COMMIT=failed, fatal: Unable to create '<TMP>/run/profile/main/.git/worktrees/tree/index.lock': Operation not permitted",
+ "new_rollout_files": 1,
+ "seconds": 8.28,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T06:41:46.686Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17910,
+     "output_tokens": 64,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17974
+    }
+   },
+   {
+    "at": "2026-11-29T06:41:48.685Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 18058,
+     "output_tokens": 38,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 18096
+    }
+   }
+  ],
+  "credits_used_since_series_start": 0.0,
+  "effort": null,
+  "first_call_at": "2026-11-29T06:41:46.686Z",
+  "last_call_at": "2026-11-29T06:41:48.685Z",
+  "model": "gpt-6.2-sol",
+  "primary_used_percent": 6.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 1.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 2,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T06:41:46.856Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17910,
+     "output_tokens": 64,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17974
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 17910,
+     "output_tokens": 64,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17974
+    }
+   },
+   {
+    "at": "2026-11-29T06:41:48.687Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 13952,
+     "input_tokens": 18058,
+     "output_tokens": 38,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 18096
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 27904,
+     "input_tokens": 35968,
+     "output_tokens": 102,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 36070
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 27904,
+   "input_tokens": 35968,
+   "output_tokens": 102,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 36070
+  }
+ },
+ "stderr": "Reading additional input from stdin...\n",
+ "stdout_not_json": [],
+ "thread_id": "01a22609-bcdb-73c0-ae72-46362375e99c",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 27904,
+  "input_tokens": 35968,
+  "output_tokens": 102,
+  "reasoning_output_tokens": 0
+ }
+}

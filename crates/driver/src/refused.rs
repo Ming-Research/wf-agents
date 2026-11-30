@@ -5,7 +5,7 @@
 //! also what a person is told whose request the work refuses; what the engine handed out for the work that the work
 //! lacks is said by what it was and what the work lacks ([`Lacks`]).
 
-use decide::{BlockId, CallId, CellId, Outsider, RunId};
+use decide::{BlockId, CallId, CellId, End, Outsider, RunId};
 use engine::spoken::NoOne;
 use engine::{Effect, Event, Refused};
 use flow::agents::{Waits, fill, sentence};
@@ -47,6 +47,7 @@ impl Source {
             | Event::Filled { run, .. }
             | Event::Measured { run, .. }
             | Event::SaidToRound { run, .. }
+            | Event::SaidSession { run, .. }
             | Event::WroteForRound { run, .. } => Source::Round { run: *run },
             Event::Done { call, .. } | Event::Held { call, .. } | Event::ShortOfTime { call, .. } => {
                 Source::Call { call: *call }
@@ -112,7 +113,34 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
         Refused::AlreadyDone(call) => fill(&w.already_done, &[("call", &call.0.to_string())]),
         Refused::NoSuchLine(line) => fill(&w.no_such_line, &[("line", line)]),
         Refused::NotToRelease => w.not_to_release.clone(),
+        Refused::NotPaused => w.not_paused.clone(),
+        Refused::HasEnded(End::Cancelled) => w.has_ended_cancelled.clone(),
+        Refused::HasEnded(End::Merged | End::MergedOutside) => w.has_ended_merged.clone(),
         Refused::NoSuchQuestion(question) => fill(&w.no_such_question, &[("question", question)]),
+        Refused::NotTheLatest {
+            question,
+            version,
+            latest: Some(latest),
+        } => fill(
+            &w.not_the_latest,
+            &[
+                ("question", question),
+                ("version", &version.to_string()),
+                ("latest", &latest.to_string()),
+            ],
+        ),
+        Refused::NotTheLatest {
+            question,
+            version,
+            latest: None,
+        } => fill(
+            &w.not_the_latest_withdrawn,
+            &[("question", question), ("version", &version.to_string())],
+        ),
+        Refused::AlreadyAnswered { question, option } => fill(
+            &w.already_answered,
+            &[("question", question), ("option", &option.to_string())],
+        ),
         Refused::NoSuchVersion { question, version } => fill(
             &w.no_such_version,
             &[("question", question), ("version", &version.to_string())],
@@ -130,6 +158,7 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
         Refused::NotCancelled => w.not_cancelled.clone(),
         Refused::AlreadyStopped => w.already_stopped.clone(),
         Refused::NoOneSpokenTo(why) => no_one_clause(waits, why),
+        Refused::RunLacks { run, what } => fill(&w.run_lacks, &[("run", &run.0.to_string()), ("lack", *what)]),
         Refused::NotInstalled => w.not_installed.clone(),
     }
 }

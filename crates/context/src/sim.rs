@@ -201,6 +201,7 @@ impl Sim {
             compared: &self.compared,
             changes,
             given_as: &BTreeMap::new(),
+            added: &BTreeMap::new(),
             named: &self.named,
             results: &BTreeMap::new(),
         };
@@ -243,6 +244,7 @@ impl Sim {
     /// A try of the round begins and its message fills these into its session, as the carrier says them.
     pub fn tries(&mut self, round: &Given, attempt: usize, fills: Vec<Fill>) {
         let on = RanOn {
+            program: "a program".to_string(),
             level: "2".to_string(),
             model: "a model".to_string(),
             effort: None,
@@ -272,7 +274,7 @@ impl Sim {
             uncached_tokens: 100,
             output_tokens: 10,
             compactions,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         self.take(Event::Returned {
             run: round.run,
@@ -304,7 +306,7 @@ impl Sim {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
         self.take(Event::Resumed);
     }
@@ -328,7 +330,7 @@ impl Sim {
             failure,
             resets: None,
             hindrance: None,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     }
 

@@ -16,8 +16,7 @@ or form begins a new one (4).
 
 4. A line's session keeps the system prompt and the form of return it began with. So a changed system prompt or form
    reaches a work under way as a new session of each line whose kept ones differ from what a new session would begin
-   with now: the line begins it at its next round, as for a change of model, and what was handed in still counts
-   (decision a-changed-system-prompt-or-form-begins-a-new-session).
+   with now: the line begins it at its next round, as for a change of model, and what was handed in still counts.
 
 Records are kept by cell and by the versions each run started from, not by a step in a course taken, so they still fit
 a graph that has changed; and a cell a work has passed keeps its record when the cell changes (principle

@@ -3,10 +3,20 @@
 //! (`model_usage_since_last_result`, and the `usage` of each call's `message_delta`), or the shape of a result the
 //! program printed in a real round, as each test says; none is the engine's own earlier output.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use carry::cli::Stream;
 use serde_json::{Value, json};
+
+/// A stream of Claude's command line, whose real streams the fixtures are, read from its first line.
+fn claude() -> Stream {
+    let program: Arc<dyn program::Program> = Arc::new(claude::Claude);
+    Stream::of(&program)
+}
 
 /// The real stream of a session's first round, with its two calls and its result.
 const STREAM: &str = include_str!("fixtures/stream.jsonl");
@@ -37,7 +47,7 @@ fn haiku() -> BTreeMap<String, driver::prices::Prices> {
 
 /// The lines read into a stream of a work whose earlier reports price Haiku 5.5.
 fn feed(lines: &[String]) -> Stream {
-    let mut stream = Stream::default();
+    let mut stream = claude();
     stream.learned = haiku();
     for line in lines {
         stream.line(line.as_bytes());
@@ -231,12 +241,12 @@ fn a_calls_end_before_its_message_or_its_start_is_priced_at_the_model_its_messag
 #[test]
 fn a_call_no_report_prices_has_a_cost_that_is_not_known() {
     let message = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_y","model":"claude-never-seen-9","usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":10}}}"#;
-    let mut unknown = Stream::default();
+    let mut unknown = claude();
     unknown.line(message.as_bytes());
     assert_eq!(unknown.cost(), (0, true));
     assert!(unknown.unpriced());
     assert_eq!(unknown.took().map(|s| (s.usd_micros, s.unpriced)), Some((0, true)));
-    let mut known = Stream::default();
+    let mut known = claude();
     known.learned = [(
         "claude-never-seen-9".to_string(),
         driver::prices::Prices { input: 4.0, read: 0.2 },

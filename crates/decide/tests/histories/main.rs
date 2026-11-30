@@ -52,15 +52,17 @@
 //!   run takes up itself.
 //! - the engine: while the work is paused, a run at rest has its next round only where it started for the owner's words
 //!   and its last round did not fail in a way that paused the work with no letting on since (`pausing`).
-//! - the room the engine leaves the work (`room`), as before: the owner's pause of everything, the slot and the turn
-//!   of the project come and go in some histories, and every history asks the walk what it would decide in every other
-//!   room.
+//! - the room the engine leaves the work (`room`), as before: the slot and the turn of the project come and go in some
+//!   histories, and every history asks the walk what it would decide in every other room.
 //!
 //! Every situation a property is about is counted by the histories that reached it, and a test fails if fewer than
 //! `FLOOR` of them did: the histories run in batches until each was reached in `FLOOR`.
 //!
 //! A failing case prints its seed, the properties it broke and the steps it took; `one_history(seed, drawn, ..)`
 //! replays it, `drawn` being what its test draws from.
+
+#[macro_use]
+extern crate test_support;
 
 // The histories use only part of the helper the rule tests share.
 #[allow(dead_code)]
@@ -74,9 +76,9 @@ mod room;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
 
-use decide::run::{self, Failure, Log, Requires, Return, Step, Unmet};
+use decide::run::{self, Failure, Log, Requires, Return, ReturnRules, Step, Unmet};
 use decide::{
     BlockId, CallId, Called, Cell, CellId, Condition, Decision, End, Finished, PutIn, Questioned, Returned, Room,
     Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write,
@@ -346,8 +348,7 @@ struct History {
     /// Draws when the items the work depends on merge or stand unmerged again, apart from `rng`, in the histories
     /// where a cell has the precondition [`ITEMS_MERGED`], so that the histories without it go as they did before.
     items: Option<Rng>,
-    /// The room the engine leaves the work: the owner's pause of everything, whether a slot is free and whether it is
-    /// the work's turn.
+    /// The room the engine leaves the work: whether a slot is free and whether it is the work's turn.
     room: Room,
     /// Whether rounds fail more often than `ANY` draws them.
     often: bool,
@@ -554,14 +555,8 @@ impl History {
         if people && self.rng.chance(16) {
             self.person_acts(None, &[]);
         }
-        if people && let Some(rooms) = &mut self.rooms {
-            let (everything, slot) = (rooms.chance(10), rooms.chance(15));
-            if everything {
-                self.toggle_everything();
-            }
-            if slot {
-                self.toggle_slot();
-            }
+        if people && self.rooms.as_mut().is_some_and(|rooms| rooms.chance(15)) {
+            self.toggle_slot();
         }
         if people && self.turns.as_mut().is_some_and(|turns| turns.chance(15)) {
             self.toggle_turn();
@@ -774,7 +769,7 @@ impl History {
         properties::consumption(v, flow, &reading);
         properties::rulings(v, flow, &reading, Seq(properties::last_place(r).0 + 1));
         let seed = properties::last_place(r).0;
-        let paused = decide::paused(r) || self.room.paused;
+        let paused = decide::paused(r);
         properties::decision(v, flow, &reading, decision, self.room, paused, seed);
         pausing::decision(v, flow, &reading, decision, self.room, paused);
         room::decision(v, flow, r);
@@ -786,9 +781,9 @@ impl History {
         decide::decide_in(&self.w.flow, &self.w.records, self.room)
     }
 
-    /// Whether the work is paused, by its own pause or by the owner's pause of everything.
+    /// Whether the work is paused.
     fn paused_now(&self) -> bool {
-        decide::paused(&self.w.records) || self.room.paused
+        decide::paused(&self.w.records)
     }
 
     /// Whether the run at rest has its next round in the room the engine leaves the work, as the engine gives it by
@@ -856,12 +851,11 @@ impl History {
         Log { rounds, let_go, let_on }
     }
 
-    /// What the run's returns come to taken together, from the design's own words (decision
-    /// a-sent-back-return-is-completed-by-what-is-missing) and not from the deciding code: each return that came back
-    /// is completed by the ones after it, but for the blocks that the faults it was sent back for name; a return that
-    /// asks for calls holds only what stood before it, and where it follows one sent back, also not the blocks of a
-    /// verdict sent back for no point or of an answer in the tree that left the tree unchanged, which a return that
-    /// completes them would check again. What it deals with, what it writes, and whether it asks for calls.
+    /// What the run's returns come to taken together, from the design's own words and not from the deciding code: each
+    /// return that came back is completed by the ones after it, but for the blocks that the faults it was sent back for
+    /// name; a return that asks for calls holds only what stood before it, and where it follows one sent back, also not
+    /// the blocks of a verdict sent back for no point or of an answer in the tree that left the tree unchanged, which a
+    /// return that completes them would check again. What it deals with, what it writes, and whether it asks for calls.
     fn together(&self, run: RunId) -> (Vec<BlockId>, Vec<Write>, bool) {
         let (mut dealt, mut writes, mut calls) = (Vec::<BlockId>::new(), Vec::<Write>::new(), false);
         let mut before: Option<usize> = None;
@@ -943,20 +937,22 @@ impl History {
             .map(|b| (b.into(), vec!["yes".to_string(), "no".to_string()]))
             .collect();
         let told = decide::told(&flow, &self.w.records, run).expect("the run started");
+        // No value of these flows' choices stands with nothing but some blocks, and their cells must write nothing
+        // every time, which an answer to the owner's words could let them off.
+        let rules = ReturnRules {
+            verdicts: cell.verdicts.clone(),
+            ..ReturnRules::default()
+        };
         let requires = Requires {
             outputs: &cell.outputs,
             groups: &cell.groups,
-            must_write: &[],
+            rules: &rules,
             choices: &choices,
             returns: RETURNS,
             told: &told,
             // No act of the engine's is in these flows.
             answered_by: &BTreeMap::new(),
             dialogues: &cell.dialogues,
-            verdicts: &cell.verdicts,
-            // No value of these flows' choices stands with nothing but some blocks, and their cells must write nothing
-            // every time, which an answer to the owner's words could let them off.
-            nothing_but: &BTreeMap::new(),
             questions: None,
             words: None,
             stuck: None,
@@ -1054,30 +1050,17 @@ impl History {
         names.max().unwrap_or(0) + 1000
     }
 
-    /// People lift what holds the work back: the work's own pause, or, where the owner's pause of everything holds,
-    /// no slot is free or it is not the work's turn, in half the acts drawn apart from the rest, that instead.
+    /// People lift what holds the work back: the work's own pause, or, where no slot is free or it is not the work's
+    /// turn, in half the acts drawn apart from the rest, that instead.
     fn lift(&mut self) {
-        let other = (self.room.paused || !self.room.slot || !self.room.turn)
-            && self.rooms.as_mut().is_some_and(|r| r.chance(50));
+        let other = (!self.room.slot || !self.room.turn) && self.rooms.as_mut().is_some_and(|r| r.chance(50));
         if !other {
             self.toggle_pause();
         } else if !self.room.slot {
             self.toggle_slot();
-        } else if !self.room.turn {
+        } else {
             self.toggle_turn();
-        } else {
-            self.toggle_everything();
         }
-    }
-
-    fn toggle_everything(&mut self) {
-        self.room.paused = !self.room.paused;
-        let what = if self.room.paused {
-            "pauses"
-        } else {
-            "lifts the pause of"
-        };
-        self.note(format!("the owner {what} everything"));
     }
 
     /// The outside says that the items the work depends on have merged, or that one has not, turning what it said last.
@@ -1637,7 +1620,7 @@ fn one_history(seed: u64, drawn: Drawn, log: &mut Vec<String>, verdict: &mut Ver
         }
         h.note("people stop".into());
         if h.room != Room::FREE {
-            h.note("the pause of everything is lifted, a slot is free and it is the work's turn".into());
+            h.note("a slot is free and it is the work's turn".into());
             h.room = Room::FREE;
         }
         // In a history whose rounds fail, the owner lets the work on, whoever paused it.
@@ -1662,10 +1645,6 @@ fn one_history(seed: u64, drawn: Drawn, log: &mut Vec<String>, verdict: &mut Ver
         panic::resume_unwind(e);
     }
 }
-
-/// Held while a test runs its histories: each silences the panic hook while its histories run and gives it back
-/// before it fails, and two tests side by side would each take the other's.
-static HOOK: Mutex<()> = Mutex::new(());
 
 /// Runs `f` on each seed from `from` to below `to` on as many threads as the machine has cores, and gives the results
 /// in seed order.
@@ -1707,21 +1686,18 @@ const BATCHES: u64 = 10;
 /// them or [`BATCHES`] batches ran, and fails if one breaks a property, or if fewer than [`FLOOR`] reached one of them.
 /// The seeds are the same each time, so a run is: a rarer situation takes more of them.
 fn histories(drawn: Drawn, seeds: u64, reached: &[&str]) {
-    let _hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Seen::default();
     // In how many histories each situation was reached.
     let mut in_histories: BTreeMap<&'static str, u64> = BTreeMap::new();
-    let mut broken: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
     let mut ran = 0;
     while ran < seeds * BATCHES {
         let batch = ran..ran + seeds;
         let results = in_parallel(batch.start, batch.end, |seed| {
             let mut log = Vec::new();
             let mut verdict = Verdict::default();
-            let outcome = panic::catch_unwind(AssertUnwindSafe(|| one_history(seed, drawn, &mut log, &mut verdict)));
+            let outcome = panics.catch(|| one_history(seed, drawn, &mut log, &mut verdict));
             (verdict, outcome, log)
         });
         for (seed, (verdict, outcome, log)) in batch.clone().zip(results) {
@@ -1731,43 +1707,24 @@ fn histories(drawn: Drawn, seeds: u64, reached: &[&str]) {
                     *in_histories.entry(what).or_default() += 1;
                 }
             }
-            let mut message = match outcome {
-                Err(e) => (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default(),
-                Ok(()) => String::new(),
-            };
-            for (property, what) in &verdict.broken {
-                broken.entry(property).or_default().push(seed);
-                if !message.is_empty() {
-                    message.push_str("; ");
-                }
-                message.push_str(&format!("{property}: {what}"));
+            let log: Arc<[String]> = log.into();
+            if let Err(panicked) = &outcome {
+                cases.add_panic(seed, panicked, Arc::clone(&log));
             }
-            if !message.is_empty() {
-                failures.push((seed, message, log));
+            for (property, what) in &verdict.broken {
+                cases.add(seed, property, what, Arc::clone(&log));
             }
         }
         ran = batch.end;
         let short = (reached.iter()).any(|what| in_histories.get(what).copied().unwrap_or(0) < FLOOR);
-        if !short || !failures.is_empty() {
+        if !short || !cases.is_empty() {
             break;
         }
     }
     let seeds = ran;
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let by_property: Vec<_> = (broken.iter())
-            .map(|(p, s)| format!("{p}: {} histories, the first {:?}", s.len(), &s[..s.len().min(5)]))
-            .collect();
-        let seeds_failed: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {seeds} histories failed.\n\nproperties broken:\n{}\n\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            by_property.join("\n"),
-            seeds_failed.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(seeds) {
+        panic!("{report}");
     }
     // How often the rounds that failed were reached, said whatever comes of the test: written to the standard error
     // itself, which the test harness does not hold back as it holds back what a test prints.

@@ -1,5 +1,8 @@
 //! What the engine says to every agent, read from its files beside the flows into their shapes.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -91,6 +94,7 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
     );
     assert_eq!(read.your_line.tests_only, " Tests only: {paths}.");
     assert_eq!(read.your_line.protected_read, " Read protected: {paths}.");
+    assert_eq!(read.your_line.say, " Of {path} say {say}.");
 
     let rules: Vec<(&str, &str, &str)> = (read.rules.iter())
         .map(|(name, set)| (name.as_str(), set.file.as_str(), set.text.as_str()))
@@ -214,6 +218,10 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
     assert_eq!(declaration.files["constitution"].path, "design/constitution.md");
     assert_eq!(declaration.project["research"], "research/");
     assert_eq!(declaration.protected.paths, ["AGENTS.md", "flow/"]);
+    assert!(
+        declaration.protected.say.is_empty(),
+        "a declaration need not have a work say more than why"
+    );
     assert_eq!(declaration.heavy.commands, ["cargo", "npm"]);
     assert!(declaration.local.is_none() && declaration.pull_request.is_none() && declaration.ci.is_none());
 }
@@ -298,6 +306,29 @@ fn a_lock_entry_that_names_nothing_or_a_file_outside_the_checkout_is_refused_wit
     ))
     .expect_err("the second is blank");
     assert!(second.contains("lock[2].command: names a command"), "{second}");
+}
+
+// What a work says of a change under a protected path stands by that very path: words for a path that is not one of
+// them, such as a file under one or one misspelled, would be told to nobody, and words that say nothing ask for
+// nothing; each is refused, all at once, with where the declaration was read.
+#[test]
+fn what_a_work_says_of_a_change_stands_by_a_path_that_is_protected_and_says_something() {
+    let text = declaration_text();
+    let paths = "[protected]\npaths = [\"AGENTS.md\", \"flow/\"]\n";
+    assert!(text.contains(paths), "{text}");
+    let saying = |say: &str| declared(&text.replace(paths, &format!("{paths}\n[protected.say]\n{say}\n")));
+    let read = saying("\"flow/\" = \"how it was tried\"").expect("a path it protects");
+    assert_eq!(
+        read.protected.say.into_iter().collect::<Vec<_>>(),
+        [("flow/".to_string(), "how it was tried".to_string())]
+    );
+    let refused = saying("\"flow\" = \"how\"\n\"flow/cell.toml\" = \"how\"\n\"AGENTS.md\" = \" \"")
+        .expect_err("none is a path it protects that says something");
+    assert_eq!(
+        refused,
+        "main:wf-agents.toml: protected.say: \"AGENTS.md\" says nothing; protected.say: \"flow\" is none of \
+         protected.paths; protected.say: \"flow/cell.toml\" is none of protected.paths"
+    );
 }
 
 // A merge method the host does not take, a check that names no command, a key the declaration does not know and a
@@ -389,15 +420,15 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
         ("allowed.toml", "may = ", "colour = \"red\"\nmay = ", "colour"),
         (
             "refused.toml",
-            "\"{agents.command}\"",
+            "\"{agents.commands}\"",
             "\"{agents.cmd}\"",
-            "the only slot is {agents.command}",
+            "the only slot is {agents.commands}",
         ),
         (
             "refused.toml",
-            "\"{agents.command}\"",
-            "\"{agents.command} {x}\"",
-            "the only slot is {agents.command}",
+            "\"{agents.commands}\"",
+            "\"{agents.commands} {x}\"",
+            "the only slot is {agents.commands}",
         ),
         (
             "refused.toml",
@@ -1021,6 +1052,33 @@ fn a_part_of_the_message_other_than_the_context_that_names_an_order_is_refused()
     );
 }
 
+// A part that tells an item for each block taken or each datum new has the words of each item in `each`; one without it is
+// refused, saying which part, where it would tell each item as an empty line. A few files read: milliseconds.
+#[test]
+fn a_part_that_tells_each_item_and_gives_no_words_for_one_is_refused() {
+    for part in ["taken", "new"] {
+        let dir = copy(&format!("no-each-{part}"));
+        let message = dir.join("agents/message/message.toml");
+        let text = fs::read_to_string(&message).unwrap();
+        // The line `each = ...` of the part, which follows the line that names it.
+        let at = text
+            .find(&format!("part = \"{part}\"\n"))
+            .expect("the words have the part");
+        let each = at + text[at..].find("\neach = ").expect("the part has its `each`") + 1;
+        let end = each + text[each..].find('\n').expect("the line ends") + 1;
+        fs::write(&message, format!("{}{}", &text[..each], &text[end..])).unwrap();
+        let read = agents::read(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        let refused = read.map(|_| ()).unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "the part {part} has no `each`, the words of each item it tells"
+            )),
+            "{refused}"
+        );
+    }
+}
+
 /// The text of `file` under `agents/` in a copy of the files with `key` of `table` taken out, or set to `to`.
 fn with_key(dir: &Path, file: &str, table: &[&str], key: &str, to: Option<&str>) -> (PathBuf, String) {
     let path = dir.join("agents").join(file);
@@ -1070,6 +1128,7 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
                 "lines_too_long",
                 "not_a_result",
                 "no_reason",
+                "unregistered",
             ],
         ),
         ("cost.toml", &["check"], &["request"]),

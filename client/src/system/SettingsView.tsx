@@ -1,6 +1,7 @@
 // The Settings view: the installation's settings as their file writes them, key by key. First what the page changes
-// (the language the owner reads, each level's model, the highest level an item may be at and the highest one round may
-// run at, the context past which a line begins a new session, and how many rounds run at once), each as a box, and the
+// (the language the owner reads, the agents' program the rounds run with, each program's model for each level and the
+// context at which it compacts a session, the highest level an item may be at and the highest one round may run at,
+// and how many rounds run at once), each as a box, and the
 // accounts the agents run under, which are the engine's own state and change at once; then what only the file changes,
 // table by table, each key with its value as written. Beside a value the engine runs at another, which it does until it
 // starts again, since it reads the file as it starts, is the value it runs with; but the slots, which a save gives the
@@ -90,16 +91,35 @@ export function changeables(page: SettingsPage): Changeable[] {
   );
 }
 
+/// What the file names that a key may be one of: its levels and its agents' programs.
+type Named = Pick<SettingsPage, 'levels' | 'programs'>;
+
+/// The values a key that is one of what the file names may take, picked in a select; none for a key typed in a box.
+export function choicesOf(c: Changeable, named: Named): string[] | null {
+  switch (c.change.kind) {
+    case 'level':
+      return named.levels;
+    case 'program':
+      return named.programs;
+    default:
+      return null;
+  }
+}
+
 /// Why a value typed is not of the key's kind, as the route refuses it; none where it is. What the engine refuses of a
 /// value of the right kind, such as no slots at all, its own reading of the file refuses as the change is saved.
-export function problem(c: Changeable, value: string, levels: string[]): string | null {
+export function problem(c: Changeable, value: string, named: Named): string | null {
   switch (c.change.kind) {
     case 'name':
       return value.trim() !== '' && !/[\n\r]/.test(value) ? null : `${c.key} is a name on one line`;
     case 'count':
       return /^\d+$/.test(value) ? null : `${c.key} is a whole number`;
     case 'level':
-      return levels.includes(value) ? null : `${c.key} is one of the levels: ${levels.join(', ')}`;
+      return named.levels.includes(value) ? null : `${c.key} is one of the levels: ${named.levels.join(', ')}`;
+    case 'program':
+      return named.programs.includes(value)
+        ? null
+        : `${c.key} is one of the agents' programs the file gives a table of: ${named.programs.join(', ')}`;
   }
 }
 
@@ -142,8 +162,7 @@ function stillChanged(draft: Draft, keys: Changeable[]): Draft {
 /// What a request said: done, with what, or refused, with why.
 type Said = { ok: true; saved: Saved; keys: string[] } | { ok: false; why: string } | null;
 
-/// The key whose saved value the engine takes at once (decision the-slots-change-at-once); every other waits for the
-/// engine to start again.
+/// The key whose saved value the engine takes at once; every other waits for the engine to start again.
 const AT_ONCE = 'agents.slots';
 
 /// What a save says of when the engine takes what it saved, by the keys it set.
@@ -198,7 +217,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     keepDraft(next);
   };
   const changed = keys.filter((c) => valueOf(c) !== c.value);
-  const problems = changed.map((c) => problem(c, valueOf(c), page.levels)).filter((p): p is string => p !== null);
+  const problems = changed.map((c) => problem(c, valueOf(c), page)).filter((p): p is string => p !== null);
   const notCommitted = page.git !== null && !page.git.committed;
   const why =
     changed.length === 0
@@ -251,7 +270,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
               git {page.git.committed ? 'committed' : 'changes not committed'}
             </span>
           )}
-          <Button primary disabled={why !== undefined} title={why ?? 'Write what changed into the file'} onClick={save}>
+          <Button disabled={why !== undefined} title={why ?? 'Write what changed into the file'} onClick={save}>
             Save
           </Button>
         </span>
@@ -273,7 +292,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
               <tr key={c.key}>
                 <td className="mono">{c.key}</td>
                 <td>
-                  <ValueBox c={c} value={valueOf(c)} levels={page.levels} onChange={(v) => set(c.key, v)} />
+                  <ValueBox c={c} value={valueOf(c)} choices={choicesOf(c, page)} onChange={(v) => set(c.key, v)} />
                 </td>
                 <td
                   className="mono muted"
@@ -324,18 +343,18 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   );
 }
 
-/// The box a key's value is typed or picked in.
-function ValueBox({ c, value, levels, onChange }: {
+/// The box a key's value is typed in, or the select it is picked in among `choices`.
+function ValueBox({ c, value, choices, onChange }: {
   c: Changeable;
   value: string;
-  levels: string[];
+  choices: string[] | null;
   onChange: (value: string) => void;
 }) {
-  if (c.change.kind === 'level') {
+  if (choices !== null) {
     return (
       <select className="select mono" aria-label={c.key} value={value} onChange={(e) => onChange(e.target.value)}>
-        {!levels.includes(value) && <option value={value}>{value === '' ? 'left out' : value}</option>}
-        {levels.map((l) => (
+        {!choices.includes(value) && <option value={value}>{value === '' ? 'left out' : value}</option>}
+        {choices.map((l) => (
           <option key={l} value={l}>
             {l}
           </option>

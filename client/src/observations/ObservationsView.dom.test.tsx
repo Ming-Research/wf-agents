@@ -138,10 +138,7 @@ describe('the observations', () => {
   });
 
   it('says of each whether it is handled, as an item says it is done or open, and nothing of whether it was read', async () => {
-    const e = engine();
-    // The engine still says when the owner read one; the page shows none of it.
-    for (const o of e.held) o.read = new Date(2026, 10, 14, 10, 30).getTime();
-    const page = await drawn(e, TAKERS);
+    const page = await drawn(engine(), TAKERS);
     const handled = {
       dot: 'dot dot-added',
       word: 'Handled',
@@ -157,7 +154,6 @@ describe('the observations', () => {
     expect(page.querySelectorAll('.observation button')).toHaveLength(0);
     expect(page.querySelector('.legend')).toBeNull();
     expect(page.querySelector('.dot-unread')).toBeNull();
-    for (const n of [5, 4, 3, 2, 1]) expect(facts(page, n)).not.toContain('read 11-14');
   });
 
   it('names the item that took one in, leading to it, and strikes its title through where its work was cancelled', async () => {
@@ -201,6 +197,19 @@ describe('the observations', () => {
     localStorage.setItem('wf-agents.project-order', JSON.stringify(['wf-agents', 'gone', 'Whitefoot']));
     const page = await drawn(engine());
     expect(groupsOf(page).map((g) => groupOf(g).name)).toEqual(['wf-agents', 'Whitefoot', 'example']);
+  });
+
+  // Fails where a failed read of the projects is taken as no projects with no word of it, or where the message stands
+  // while they are read.
+  it("says, with the reason, that the installation's projects could not be read and that the list holds only the projects of the observations, and nothing where they were read", async () => {
+    const page = await drawn(engine());
+    expect(page.querySelector('.read-failed')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      "The page could not read the installation's projects: not read. A project with no item yet is not listed.",
+    );
+    // The list stands as it did.
+    expect(groupsOf(page).map((g) => groupOf(g).name)).toEqual(['Whitefoot', 'example', 'wf-agents']);
+    const read = await drawn(engine(['Whitefoot', 'example', 'wf-agents']));
+    expect(read.querySelector('.read-failed')).toBeNull();
   });
 
   it('shows a group for every project the installation names, one with no observation saying so', async () => {

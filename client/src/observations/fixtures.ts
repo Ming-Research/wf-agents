@@ -16,7 +16,7 @@ const MINUTE = 60 * 1000;
 /// one's, and that of the work at its limit of calls, of `Whitefoot` where there are two projects or more.
 const ITEM = { running: 142, merged: 147, cancelled: 148, whitefoot: 143 } as const;
 
-/// What every fixture has of an observation a run kept in a project of its own: no title, no tags, not read.
+/// What every fixture has of an observation a run kept in a project of its own: no title, no tags.
 function of(project: string, itemTitle: string, work: number, item: number, cell: string, run: number, round: number) {
   return {
     title: null,
@@ -25,7 +25,6 @@ function of(project: string, itemTitle: string, work: number, item: number, cell
     reportedBy: project,
     round: { work, item, itemTitle, cell, run, round },
     engineWork: null,
-    read: null,
   };
 }
 
@@ -45,7 +44,6 @@ export function fixtureObservations(projects?: number): ObservationsPage {
     round: null,
     engineWork: null,
     kept: AT + 4 * MINUTE,
-    read: null,
     // An item whose work was cancelled took it in: it is not handled.
     takenInBy: ITEM.cancelled,
     handled: false,

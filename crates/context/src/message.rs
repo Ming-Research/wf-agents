@@ -81,6 +81,13 @@ pub struct Situation {
     /// could not be read, so the round is told to give it whole (`sent_back.toml`, `again_whole`). Only where
     /// `sent_back`.
     pub whole: bool,
+    /// The round completes the return its own reasons were sent back for: it gives only what they list, and is told
+    /// no rule of what its return holds. Only where `sent_back`, and never with `whole`.
+    pub completes: bool,
+    /// The round's cell still waits for the results of calls, or for the answer to a question, as the round begins
+    /// ([`decide::run::Told::waits`]): its return is held to no block its cell must hand in every time and to no
+    /// verdict, and is told neither.
+    pub waits: bool,
 }
 
 /// What fills the places of a message filled in a run. Either way, each setting that the cell's task, what the cell
@@ -155,11 +162,29 @@ pub struct NewVersions {
 pub struct Version {
     /// Its number among the versions of its datum, the first being 1.
     pub number: u64,
+    /// Its place in the records, the place of the entry that wrote it, which is `contents.version`.
+    pub place: u64,
     /// Its value, where the datum is a choice.
     pub value: Option<String>,
     pub content: String,
+    /// What `content` is, against what the records hold of the version.
+    pub standing: Standing,
     /// Who wrote it, as the round is told it.
     pub by: By,
+}
+
+/// What the `content` of a version is, against what the records hold of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Standing {
+    /// The version's own content, as the records hold it.
+    #[default]
+    Own,
+    /// What the carrier gives of the content the records hold, shorter than it: `stored` is the bytes the records hold,
+    /// the lines at its end left out as in `content`, and `added` where in `content` each cut put what it added to the
+    /// content, a marker with the line breaks around it, as the byte it begins at and the byte it ends before.
+    Shortened { stored: usize, added: Vec<(usize, usize)> },
+    /// What the carrier gives in place of the version's own content, which the records do not hold.
+    InPlace,
 }
 
 /// Who wrote a version, as a round is told it (design document `data-and-context`, 29): the line of the cell whose run
@@ -419,6 +444,8 @@ pub fn defined(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Defined>
                     ..made(build.text(part).unwrap_or_default())
                 });
             }
+            // Every rule the cell's returns are held to; nothing for a cell held to none.
+            Part::HandsIn => out.extend(build.text(part).map(made)),
             _ => out.push(made(build.text(part).unwrap_or_default())),
         }
     }
@@ -487,6 +514,7 @@ pub fn message(
             }
             Part::Results if situation.results.is_empty() => {}
             Part::SentBack if !situation.sent_back => {}
+            Part::HandsIn if situation.completes => {}
             _ if part.kind.is_some() && situation.holds.iter().any(|h| h == part.part.name()) => {
                 let held = build.held(part);
                 if !held.is_empty() {
@@ -621,6 +649,7 @@ impl Build<'_> {
             Part::Outputs => self.outputs(),
             Part::Results => self.results(),
             Part::SentBack => self.sent_back(),
+            Part::HandsIn => self.hands_in()?,
             Part::Heading | Part::Task | Part::Context | Part::New => own,
         })
     }
@@ -678,10 +707,10 @@ impl Build<'_> {
     }
 
     /// What the cell writes, with its task: its blocks, each on a line with its marks and its words, as `[outputs]` of
-    /// `return.toml` says; after the list its `owner_reads`, once, where a block of it is one the owner reads, and its
-    /// `every_time`, once, where a block of it is one the cell must hand in every time; then what the cell is told of
-    /// writing each block whose file says it, each a paragraph, in the order of the list, with what its file says
-    /// after it where the cell has such a block; that it writes none, where it writes none.
+    /// `return.toml` says; after the list its `owner_reads`, once, where a block of it is one the owner reads; then
+    /// what the cell is told of writing each block whose file says it, each a paragraph, in the order of the list,
+    /// with what its file says after it where the cell has a block it must hand in every time; that it writes none,
+    /// where it writes none.
     fn outputs(&self) -> Vec<Piece> {
         let told = &self.words.returns.outputs;
         let place = self.flow.flow.place(&self.cell.id);
@@ -723,7 +752,6 @@ impl Build<'_> {
         let shown = (outputs.iter()).any(|block| self.flow.blocks.get(block).is_some_and(|b| b.readers.shown));
         let reads = shown.then(|| told.owner_reads.trim().to_string());
         let marked = (outputs.iter()).any(|block| self.cell.must_write.contains(block));
-        let every_time = marked.then(|| told.every_time.trim().to_string());
         let words = (outputs.iter())
             .filter_map(|block| self.flow.blocks.get(block))
             .flat_map(|block| {
@@ -734,10 +762,65 @@ impl Build<'_> {
         let parts: Vec<String> = [told.heading.clone(), list]
             .into_iter()
             .chain(reads)
-            .chain(every_time)
             .chain(words)
             .collect();
         written(&self.named(&parts.join("\n\n")))
+    }
+
+    /// The rules of which blocks the round's return holds, from the list the check of a return reads
+    /// ([`Compiled::return_rules`]), as `[hands_in]` of `return.toml` words them: for each block the cell writes, in
+    /// their order, that it hands the block in every time, each value of it that stands with nothing but some blocks,
+    /// and where its points go where it is a verdict; then what follows a block handed in every time. A round whose
+    /// cell waits is told no block it hands in every time and no verdict, as the check holds it to neither; the page,
+    /// which shows no round, every rule. None where nothing is left to tell.
+    fn hands_in(&self) -> Option<Vec<Piece>> {
+        let told = &self.words.returns.hands_in;
+        let place = self.flow.flow.place(&self.cell.id)?;
+        let rules = self.flow.return_rules(place);
+        let waits = self.situation.is_some_and(|s| s.waits);
+        let tick = |block: &BlockId| text::as_written(&fill(&told.only, &[("block", block.as_str())]));
+        let mut lines: Vec<String> = Vec::new();
+        let mut every_time = false;
+        for block in &self.flow.flow.cells()[place].outputs {
+            let name = block.as_str();
+            if !waits && rules.must_write.contains(block) {
+                every_time = true;
+                lines.push(text::as_written(&fill(&told.every_time, &[("block", name)])));
+            }
+            for (value, only) in rules.nothing_but.get(block).into_iter().flatten() {
+                let line = match only.is_empty() {
+                    true => fill(&told.alone, &[("block", name), ("value", value.as_str())]),
+                    false => {
+                        let only: Vec<String> = only.iter().map(tick).collect();
+                        let only = only.join(&told.between);
+                        fill(
+                            &told.nothing_but,
+                            &[("block", name), ("value", value.as_str()), ("only", only.as_str())],
+                        )
+                    }
+                };
+                lines.push(text::as_written(&line));
+            }
+            if let Some(verdict) = rules.verdicts.get(block).filter(|_| !waits) {
+                let places = [
+                    ("block", name),
+                    ("fails", verdict.fails.as_str()),
+                    ("dialogue", verdict.dialogue.as_str()),
+                ];
+                lines.push(text::as_written(&fill(&told.verdict, &places)));
+            }
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        let items: Vec<String> = (lines.iter())
+            .map(|line| text::as_written(&fill(&told.item, &[("text", line.as_str())])))
+            .collect();
+        let parts: Vec<String> = [told.heading.clone(), items.join("\n")]
+            .into_iter()
+            .chain(every_time.then(|| told.every_time_after.trim().to_string()))
+            .collect();
+        Some(written(&parts.join("\n\n")))
     }
 
     /// What comes before the results of the calls, in the words of `results.toml`.
@@ -844,7 +927,7 @@ impl Build<'_> {
                     for (block, version) in &run.written_over {
                         let latest = self.datum(block, InputKind::Latest).text;
                         let datum = Datum::default();
-                        let written = text::as_written(&self.filled_by(latest, &datum, version));
+                        let written = text::as_written(&self.filled_by(latest, block, &datum, version));
                         text.push_str(&format!("{written}\n\n"));
                     }
                     text.push_str(again);
@@ -989,19 +1072,19 @@ impl Build<'_> {
         let form = |text: &str| fill(&text.replace("{choice}", choice), &[("block", block.as_str())]);
         let datum = self.run().and_then(|run| run.data.get(block));
         let text = match (kind, datum) {
-            (InputKind::All, Some(datum)) => self.versions(&form(&words.text), &datum.versions),
-            (_, Some(datum)) => self.filled_by(form(&words.text), datum, &datum.latest),
+            (InputKind::All, Some(datum)) => self.versions(&form(&words.text), block, &datum.versions),
+            (_, Some(datum)) => self.filled_by(form(&words.text), block, datum, &datum.latest),
             (_, None) => form(&words.text),
         };
         let whole_of = |text: Option<&str>| {
             text.map_or_else(Vec::new, |whole| match datum {
-                Some(datum) => self.filled_by(form(whole), datum, &datum.latest),
+                Some(datum) => self.filled_by(form(whole), block, datum, &datum.latest),
                 None => form(whole),
             })
         };
         let (whole, unread) = (whole_of(words.whole.as_deref()), whole_of(words.unread.as_deref()));
         let held_as = |text: &str| match datum {
-            Some(datum) => self.filled_by(form(text), datum, &datum.latest),
+            Some(datum) => self.filled_by(form(text), block, datum, &datum.latest),
             None => form(text),
         };
         DatumForms {
@@ -1042,15 +1125,62 @@ impl Build<'_> {
     /// A text of a datum with the places of this version of it filled: its content and what changed in it, each set
     /// apart from the message's own words in a fence, so that no heading or list in what an agent wrote reads as the
     /// message's own structure (principle agent-writing-is-data), the lines at its end left out; a content with nothing
-    /// in it stays empty.
-    fn filled_by(&self, pieces: Vec<Piece>, datum: &Datum, version: &Version) -> Vec<Piece> {
-        let apart = |said: &str| match said.trim_end_matches('\n') {
-            "" => String::new(),
-            said => text::fenced(said),
-        };
-        let diff = apart(datum.diff.as_deref().unwrap_or_default());
-        let content = apart(&version.content);
+    /// in it stays empty. Each is at most the bytes `bound` allows, its beginning and its end where it is longer, and
+    /// after its fence, as the message's own words, what was left out.
+    fn filled_by(&self, pieces: Vec<Piece>, block: &BlockId, datum: &Datum, version: &Version) -> Vec<Piece> {
+        let bound = &self.words.given.bound;
         let number = version.number.to_string();
+        let place = version.place.to_string();
+        // A text in its fence, and beneath it, where something was left out, the line that says so in these words: of
+        // what the records hold of it, `held` with the bytes in what is given of it where each cut put what it added to
+        // it, how many of its bytes the fence leaves out; or else of the text itself.
+        let apart = |said: &str, cut: &str, held: Option<(usize, &[(usize, usize)])>| match said.trim_end_matches('\n')
+        {
+            "" => String::new(),
+            said => {
+                let at = flow::system::within_cut(said, bound.content_bytes, &bound.inside);
+                let fence = text::fenced(&at.text);
+                let (size, shown) = match held {
+                    // What is kept of the text at its two ends, less the bytes the cuts of each test added to it.
+                    Some((stored, added)) => {
+                        let ends = [(0, at.head), (said.len() - at.tail, said.len())];
+                        let own = |(from, to): (usize, usize)| {
+                            let marks: usize = (added.iter())
+                                .map(|&(a, b)| b.min(to).saturating_sub(a.max(from)))
+                                .sum();
+                            (to - from) - marks
+                        };
+                        (stored, ends.into_iter().map(own).sum())
+                    }
+                    None => (said.len(), said.len() - at.out),
+                };
+                let left = size.saturating_sub(shown);
+                if left == 0 {
+                    return fence;
+                }
+                let (left, size) = (left.to_string(), size.to_string());
+                let slots = [
+                    ("left", left.as_str()),
+                    ("size", size.as_str()),
+                    ("block", block.as_str()),
+                    ("number", number.as_str()),
+                    ("place", place.as_str()),
+                ];
+                format!("{fence}\n\n{}", text::as_written(&text::fill(cut, &slots)))
+            }
+        };
+        // What the records hold of the version, which `query` reads where it is no longer than `readable_bytes`.
+        let (cut, held) = match &version.standing {
+            Standing::InPlace => (&bound.cut_given, None),
+            Standing::Own if version.content.len() <= bound.readable_bytes => (&bound.cut, None),
+            Standing::Own => (&bound.cut_unread, None),
+            Standing::Shortened { stored, added } if *stored <= bound.readable_bytes => {
+                (&bound.cut, Some((*stored, added.as_slice())))
+            }
+            Standing::Shortened { stored, added } => (&bound.cut_unread, Some((*stored, added.as_slice()))),
+        };
+        let diff = apart(datum.diff.as_deref().unwrap_or_default(), &bound.cut_change, None);
+        let content = apart(&version.content, cut, held);
         let last = datum.last.map(|l| l.to_string()).unwrap_or_default();
         let given = &self.words.given;
         let by = match &version.by {
@@ -1073,7 +1203,7 @@ impl Build<'_> {
     /// The text of a datum given `all` with each of these versions: the first as the text says, and in place of
     /// `{each_version}` each later one as the first, as what stands before that place says it, and between two of them
     /// what stands between the first and that place.
-    fn versions(&self, pieces: &[Piece], versions: &[Version]) -> Vec<Piece> {
+    fn versions(&self, pieces: &[Piece], block: &BlockId, versions: &[Version]) -> Vec<Piece> {
         let each = pieces
             .iter()
             .position(|p| matches!(p, Piece::Slot { name } if name == "each_version"));
@@ -1089,9 +1219,9 @@ impl Build<'_> {
             return pieces.to_vec();
         };
         let later: Vec<String> = (later.iter())
-            .map(|v| text::as_written(&self.filled_by(one.clone(), &datum, v)))
+            .map(|v| text::as_written(&self.filled_by(one.clone(), block, &datum, v)))
             .collect();
-        let filled = self.filled_by(pieces.to_vec(), &datum, first);
+        let filled = self.filled_by(pieces.to_vec(), block, &datum, first);
         put(filled, "each_version", &written(&later.join(&between)))
     }
 }

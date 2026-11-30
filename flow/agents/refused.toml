@@ -6,8 +6,8 @@
 # has these variables, and `GIT_ALLOW_PROTOCOL=none` has git refuse every transport (ssh, https, file). Git has no
 # switch that refuses only pushing, so cloning, fetching and listing a remote are refused with it; the engine's own git
 # is not given the variable. A name written here is the engine's own: no declaration or setting may name it.
-# A project's heavy commands are its declaration's (`[heavy]` of `wf-agents.toml`). `{agents.command}` stands for the
-# agents' program the installation names (`agents.command` of its settings), filled in as the engine starts, so that no
-# program is written here.
-commands = ["git push", "{agents.command}"]
+# A project's heavy commands are its declaration's (`[heavy]` of `wf-agents.toml`). `{agents.commands}` stands for the
+# command of each agents' program the installation names (`agents.programs.<name>.command` of its settings), the entry
+# refused once for each, filled in as the engine starts, so that no program is written here.
+commands = ["git push", "{agents.commands}"]
 environment = { GIT_ALLOW_PROTOCOL = "none" }

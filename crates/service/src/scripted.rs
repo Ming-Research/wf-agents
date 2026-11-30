@@ -64,11 +64,12 @@ impl Scripted {
             tools: Arc::new(self.clone()),
             slots: self.inner.script.slots.unwrap_or(crate::script::SLOTS),
             engine_project: Scripted::ENGINE_PROJECT.to_string(),
+            children: None,
             outside: Arc::new(self.clone()),
             host: Some(Arc::new(self.clone())),
             tokens: Arc::new(KeptTokens::new()),
             calls: Scripted::calls(),
-            tests_given: None,
+            tests_tool: None,
         }
     }
 

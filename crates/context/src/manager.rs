@@ -32,7 +32,9 @@ use work::sessions::{began_at, number_at, of_line, of_round};
 use work::{Ask, Back, Call, Fill, Given, Why, Work};
 
 use crate::diff;
-use crate::message::{self, By, Called, Datum, Form, Main, NewVersions, Run, Sent, Situation, Stands, Values, Version};
+use crate::message::{
+    self, By, Called, Datum, Form, Main, NewVersions, Run, Sent, Situation, Standing, Stands, Values, Version,
+};
 use crate::text::as_written;
 use decide::run::Unmet;
 
@@ -49,6 +51,10 @@ pub struct For<'a> {
 /// itself, by the datum and the earlier version.
 pub type Changes = BTreeMap<(BlockId, Seq), String>;
 
+/// Where in what a version is given in place of the records' content each cut of it put what it added to it, the marker
+/// with the line breaks around it, as the byte it begins at and the byte it ends before, by the datum and the version.
+pub type Added = BTreeMap<(BlockId, Seq), Vec<(usize, usize)>>;
+
 /// What the carrier brings to an entry that neither the flow nor the work's records hold: which work the round is of;
 /// what came of taking main in as the run started, where the cell takes main in and the branch did not hold it
 /// already; what changed in the data whose versions the carrier compares itself; what a version is given as in place
@@ -64,9 +70,13 @@ pub struct Carried<'a> {
     pub compared: &'a BTreeSet<BlockId>,
     pub changes: &'a Changes,
     /// What a version is given as in place of its own content, by the block and the version's place: the entries of
-    /// the design tree a block's lines name, whole (`names_tree_entries`), as the carrier reads them. The records keep
-    /// the version as it was written.
+    /// the design tree a block's lines name, whole (`names_tree_entries`), as the carrier reads them; or, of a block
+    /// that holds test results (`holds_test_results`), the version with what each test said cut. The records keep the
+    /// version as it was written.
     pub given_as: &'a Changes,
+    /// Of a version given in `given_as` that is the records' own content cut, where each cut put what it added; a
+    /// version given there that is not here is given in place of content the records do not hold.
+    pub added: &'a Added,
     pub named: &'a flow::system::Settings,
     pub results: &'a BTreeMap<CallId, String>,
 }
@@ -180,8 +190,10 @@ fn entered(
         let version = |v: &VersionView| -> Result<Version, String> {
             Ok(Version {
                 number: number_of(block, v.at)?,
+                place: v.at.0,
                 value: v.value.clone(),
-                content: given_as(work, carried, block, v.at).to_string(),
+                content: given_as(work, carried, block, v.at)?.to_string(),
+                standing: standing(work, carried, block, v.at)?,
                 by: by(flow, &records, block, v),
             })
         };
@@ -240,7 +252,7 @@ fn entered(
                     changes.get(&(block.clone(), since)).map(|c| (since, c.clone()))
                 }
                 (InputKind::LastAndLatest, Some(since)) => {
-                    diff::diff(content(work, block, since), &datum.latest.content)
+                    diff::diff(given_as(work, carried, block, since)?, &datum.latest.content)
                         .filter(|d| d.len() <= datum.latest.content.len())
                         .map(|d| (since, d))
                 }
@@ -273,10 +285,11 @@ fn entered(
     }
     // What the cell watches that is new to it this entry: each datum, or group of which a block, ran the round, with
     // the version the cell last worked from and each version new to it that changed its meaning, as the walk reads
-    // them (design document `data-and-context`, 10 and 11).
-    let ran_by = decide::told(&flow.flow, &records, run)
-        .map(|t| t.ran_by)
-        .unwrap_or_default();
+    // them (design document `data-and-context`, 10 and 11). Whether the cell still waits as the round begins, which
+    // decides what it is told of the rules of its return.
+    let told = decide::told(&flow.flow, &records, run);
+    situation.waits = told.as_ref().is_some_and(|t| t.waits);
+    let ran_by = told.map(|t| t.ran_by).unwrap_or_default();
     let inputs: Vec<&InputView> = (seen.cells.iter())
         .find(|c| c.cell == cell.id)
         .map_or_else(Vec::new, |c| c.runs_on.iter().collect());
@@ -326,6 +339,7 @@ fn entered(
                 // gives: the next gives it whole. What stood before it is carried on ([`decide::run::carried`]).
                 if k == number {
                     situation.whole = gives_whole(work, run, number);
+                    situation.completes = !situation.whole;
                 }
                 for u in unmet {
                     if let Unmet::WrittenOver { block, version } = u {
@@ -352,8 +366,10 @@ fn entered(
                     if let (false, false, Some(v)) = (given, held, of) {
                         let written = Version {
                             number: number_of(block, v.at)?,
+                            place: v.at.0,
                             value: v.value.clone(),
-                            content: given_as(work, carried, block, v.at).to_string(),
+                            content: given_as(work, carried, block, v.at)?.to_string(),
+                            standing: standing(work, carried, block, v.at)?,
                             by: by(flow, &records, block, v),
                         };
                         values.written_over.push((block.clone(), written));
@@ -445,16 +461,31 @@ fn kept_part(words: &Agents, name: &str) -> bool {
 
 /// The content a version of a block is given as: what the carrier gives in its place, where it gives something
 /// ([`Carried::given_as`]), or else its own.
-fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: Seq) -> &'a str {
+fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: Seq) -> Result<&'a str, String> {
     match carried.given_as.get(&(block.clone(), at)) {
-        Some(text) => text,
+        Some(text) => Ok(text),
         None => content(work, block, at),
     }
 }
 
-/// The content of a version of a block; nothing where the work keeps none.
-fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> &'a str {
-    work.contents.get(&(block.clone(), at)).map_or("", String::as_str)
+/// What the content a version of a block is given as is, against what the records hold of it: its own; the records'
+/// content cut, where the carrier says where each cut put what it added; or what the carrier gives in place of it.
+fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Result<Standing, String> {
+    let key = (block.clone(), at);
+    Ok(match (carried.given_as.contains_key(&key), carried.added.get(&key)) {
+        (false, _) => Standing::Own,
+        (true, Some(added)) => Standing::Shortened {
+            stored: content(work, block, at)?.trim_end_matches('\n').len(),
+            added: added.clone(),
+        },
+        (true, None) => Standing::InPlace,
+    })
+}
+
+/// The content of a version of a block; why not, where the work keeps none: a round is not given a version as empty.
+fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> Result<&'a str, String> {
+    (work.contents.get(&(block.clone(), at)).map(String::as_str))
+        .ok_or_else(|| format!("the work keeps no content of {} at place {}", block.as_str(), at.0))
 }
 
 /// Whether the run is one of the cell's.
@@ -663,9 +694,8 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
         held.versions.entry(block.clone()).or_default().insert(at);
     };
     // What the session took in at a place before a move it holds only where each move since left the datum's name as it
-    // was: a datum a move renamed, or whose name it gave another's, is given again whole (decision
-    // a-datum-a-move-renamed-is-given-again-whole). What was filled keeps the name it was filled under; what was put in
-    // and handed in is read through the moves, by the name it has now.
+    // was: a datum a move renamed, or whose name it gave another's, is given again whole. What was filled keeps the
+    // name it was filled under; what was put in and handed in is read through the moves, by the name it has now.
     let since = |at: Seq| {
         (work.readings.iter())
             .filter(move |read| at < read.at)

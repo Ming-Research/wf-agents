@@ -294,8 +294,8 @@ fn an_act_that_fails_for_want_of_its_hosts_network_holds_the_acts_alone_until_a_
 }
 
 // Once a look has let one act go first, the host's first answer to that act ends the acts' wait, not the act's end,
-// which may be an hour after: every other act begins at once (decision one-goes-first-after-a-wait). Fails where the
-// other acts wait for the first to come back. Milliseconds.
+// which may be an hour after: every other act begins at once. Fails where the other acts wait for the first to come
+// back. Milliseconds.
 #[test]
 fn the_acts_wait_is_over_once_the_host_answers_the_act_that_goes_first() {
     let (mut h, a, b) = two();
@@ -408,9 +408,9 @@ fn two_under_accounts() -> (H, WorkNumber, WorkNumber) {
 // The round that goes first after a check finds the outside well, failing for a cause of its own work, lets the next
 // go first: the wait holds no round for a cause the round's own work has, and that work is paused for it. The
 // reference is the account of the wait in crates/driver/src/outage.rs ("one that fails for a cause of its own work
-// lets the next go first") and decision `one-goes-first-after-a-wait`. Fails where every round goes at once after the
-// check, or where the other round stays held once the first has failed so. Milliseconds; the engineer's tests end the
-// first round by its coming back, its answer or the outside again, never by a cause of its own work.
+// lets the next go first"). Fails where every round goes at once after the check, or where the other round stays held
+// once the first has failed so. Milliseconds; the engineer's tests end the first round by its coming back, its answer
+// or the outside again, never by a cause of its own work.
 #[test]
 fn a_round_that_goes_first_and_fails_for_a_cause_of_its_own_lets_the_next_go() {
     for failure in OUTSIDE {
@@ -671,8 +671,8 @@ fn no_round_is_handed_out_under_an_account_whose_usage_limit_stands() {
                     0
                 }
                 6 => {
-                    // The engine opens anew, the owner lifting at once the pause of everything it makes on works going
-                    // on: what was under way is given again, under the account it was handed out with.
+                    // The engine opens anew, the owner letting on at once the works it pauses on works going on: what
+                    // was under way is given again, under the account it was handed out with.
                     reopened += 1;
                     let todos = h.restart();
                     handed_out(&mut h, &todos, &mut told)
@@ -737,10 +737,17 @@ fn a_check_taken_under_another_account_than_the_one_in_use_is_no_check_of_it() {
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
 }
 
-/// Each wait the driver gives in which the agents' command line could not run, from when and until when.
+/// Each stretch the driver gives in which the agents' command line could not run, from when and until when: of those
+/// in which a cause every work shares held the rounds of agents, the ones a round that could not run began.
 fn cannot_runs(h: &H) -> Vec<(Time, Option<Time>)> {
-    (h.d().shared_waits(&h.d().at_once()).0.into_iter())
-        .map(|wait| (wait.from, wait.until))
+    (h.d().outside_spans().into_iter())
+        .filter(|span| span.service == driver::Service::Agents)
+        .filter(|span| {
+            span.failures
+                .iter()
+                .any(|(_, failure, _)| *failure == Failure::CannotRun)
+        })
+        .map(|span| (span.from, span.until))
         .collect()
 }
 
@@ -792,4 +799,55 @@ fn failures_in_one_wait_are_one_wait_and_a_cause_that_is_not_the_command_line_s_
     let first = next_check(&h);
     h.tick(first, Some(Found::Well));
     assert_eq!(cannot_runs(&h), []);
+}
+
+// What a work waited for while a cause outside every work held the agents' rounds is that cause, and is read from the
+// records of the rounds alone: the same after the engine stops and starts again, though the service answered the round
+// that went first while it was under way, which the engine keeps only in memory, and the wait is one wait, not the one
+// that stood and the one that is over. Fails where the wait is read as anything else (`Other`, or a wait for a slot),
+// or where a restart gives another wait, or two. Milliseconds, in memory.
+#[test]
+fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_restart() {
+    for (failure, went) in [
+        (Failure::UsageLimit, work::Went::UsageLimit),
+        (Failure::Offline, work::Went::Offline),
+        (Failure::Unavailable, work::Went::Unavailable),
+    ] {
+        let (mut h, a, _) = two();
+        fails(&mut h, a, failure, None);
+        let failed = Time(h.clock);
+        let first = next_check(&h);
+        h.tick(first, Some(Found::Well));
+        h.service_answers(a);
+        let read = |h: &H| {
+            let d = h.d();
+            let kept = d.work(a).expect("the work is there");
+            let spans = d.outside_spans();
+            let stretches = driver::time::stretches(
+                &kept,
+                d.retired_spans(),
+                &d.stop_spans(),
+                &spans,
+                Vec::new(),
+                Time(h.clock),
+            );
+            (stretches, spans)
+        };
+        let over = |stretches: Vec<work::Stretch>| -> Vec<work::Stretch> {
+            stretches.into_iter().filter(|s| s.until <= first).collect()
+        };
+        let (stretches, spans) = read(&h);
+        assert_eq!(spans.len(), 1, "{failure:?}: {spans:?}");
+        assert_eq!((spans[0].from, spans[0].until), (failed, Some(first)), "{failure:?}");
+        let wait = work::Stretch {
+            from: failed,
+            until: first,
+            went,
+        };
+        assert!(stretches.contains(&wait), "{failure:?}: {stretches:?}");
+        h.restart();
+        let (after, spans_after) = read(&h);
+        assert_eq!(spans_after, spans, "{failure:?}");
+        assert_eq!(over(after), over(stretches), "{failure:?}");
+    }
 }

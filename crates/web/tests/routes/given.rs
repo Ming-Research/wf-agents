@@ -66,6 +66,25 @@ async fn each_agent_s_cell_is_given_its_parts_in_the_order_sent_and_each_act_wha
     assert_eq!(given["acts"]["merge"]["words"][0][0], json!("text"));
 }
 
+// Where the page was told the flows' directory and not the flow's own, a file of the flow is named as the flow names it,
+// from its directory, and not by a directory made up with no name. Fails where the source reads `flow//...`.
+#[tokio::test]
+async fn where_the_flows_directory_is_not_known_a_file_of_the_flow_is_named_as_the_flow_names_it() {
+    let given = get_json(&beside_the_repository_s_flows(), "/api/v1/flows/shown/given").await;
+    let plan = given["cells"]["plan"].as_array().expect("the plan's parts");
+    let task = plan.iter().find(|p| p["what"] == json!("task")).expect("the task");
+    let source = task["source"].as_str().expect("a source");
+    assert!(!source.contains("//"), "{source}");
+}
+
+// A directory with no final name names no flow, and is not given the empty name. Fails where `dirs` gives a flow of no
+// name. Nothing is run.
+#[test]
+#[should_panic(expected = "names no flow")]
+fn a_directory_with_no_final_name_names_no_flow() {
+    let _ = Flows::dirs(Path::new("/").to_path_buf(), Box::new(the_engine_s));
+}
+
 /// What the engine has, by name, for the repository's own flows, as `wf-agents` compiles them
 /// (`crates/wf-agents/src/main.rs`).
 pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
@@ -87,6 +106,7 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
         acts: names(&["start", "check", "merge", "deliver"]),
         tools: names(&["query", "run_tests"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
+        ..Default::default()
     }
 }
 
@@ -349,6 +369,19 @@ async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_
             let pieces = line.unwrap_or_else(|| panic!("{id}: what runs it lacks {name}"));
             assert!(text_of(&json!({ "pieces": pieces[1] })).contains(name), "{id}: {name}");
         }
+        // The rules of what its return holds, from the file whose words tell them, name each block it hands in every
+        // time; the implementation, held to no rule, is told none.
+        let rules = (parts.iter()).find(|p| p["what"] == json!("message") && p["name"] == json!("hands_in"));
+        let must_write = strings(&cell["mustWrite"]);
+        if let Some(rules) = rules {
+            assert_eq!(rules["source"], json!("flow/agents/return/return.toml"), "{id}");
+            for block in &must_write {
+                let line = format!("`{block}` (hand it in every time)");
+                assert!(text_of(rules).contains(&line), "{id}: the rules lack {block}");
+            }
+        }
+        assert!(rules.is_some() || must_write.is_empty(), "{id}: no rules are told");
+        assert!(rules.is_none() || id != "I1", "{id}: rules are told");
         // Each datum of its context, in the order it names them, in the kind it gives it in; then each block it writes
         // that none of them is, its latest (design document `data-and-context`, 21).
         let inputs: Vec<&serde_json::Value> = parts.iter().filter(|p| p["what"] == json!("input")).collect();

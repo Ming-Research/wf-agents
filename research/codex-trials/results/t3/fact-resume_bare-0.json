@@ -1,0 +1,16 @@
+{
+ "credits": 0.0,
+ "developer_messages_after": 16,
+ "developer_messages_before": 16,
+ "exit": 0,
+ "forked_thread": "01a22626-41de-7a73-a4d4-f556d4f68e24",
+ "fraction": 0.997,
+ "gap": 2.54,
+ "input": 71524,
+ "mode": "resume_bare",
+ "n": 0,
+ "output": 154,
+ "previous": 71363,
+ "read": 71168,
+ "written": 0
+}

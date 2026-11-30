@@ -4,8 +4,13 @@
 //! being the sum of the first over the session's results; a repair is right where the rounds of a session add up to
 //! the last total, which no part of the repair computes.
 
-use std::path::Path;
+#[macro_use]
+extern crate test_support;
 
+use std::path::Path;
+use std::sync::Arc;
+
+use carry::Registry;
 use carry::repair::{costs, repair};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -14,6 +19,11 @@ use store::repair::{ForkCost, RoundCost, Rows};
 
 /// The real stream of a session's first round, its result saying it spent $0.002614.
 const STREAM: &str = include_str!("fixtures/stream.jsonl");
+
+/// The programs the engine's binary registers: Claude's command line, which kept every stream these tests keep.
+fn programs() -> Registry {
+    Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program")
+}
 
 /// The session the real stream names.
 const SESSION: &str = "00000000-0000-5000-8000-000000000001";
@@ -93,7 +103,7 @@ fn two_rounds_cut_off_in_a_row_are_both_listed_and_left_as_they_were() {
         ],
         ..Rows::default()
     };
-    let report = costs(data.path(), &rows);
+    let report = costs(data.path(), &rows, &programs());
     assert!(report.rounds.is_empty(), "{:?}", report.rounds);
     assert_eq!(report.listed.len(), 2, "{:?}", report.listed);
 }
@@ -111,7 +121,7 @@ fn a_round_of_another_session_between_the_results_around_a_cut_off_round_does_no
         rounds,
         ..Rows::default()
     };
-    let report = costs(data.path(), &rows);
+    let report = costs(data.path(), &rows, &programs());
     assert_eq!(report.rounds, [(1, 10, 1, 1_500_000)], "{:?}", report.listed);
     assert!(report.listed.is_empty(), "{:?}", report.listed);
 }
@@ -135,7 +145,7 @@ fn a_fork_between_the_results_around_a_cut_off_round_stops_it_being_told() {
         forks: vec![fork],
         ..Rows::default()
     };
-    let report = costs(data.path(), &rows);
+    let report = costs(data.path(), &rows, &programs());
     assert!(report.rounds.is_empty(), "{:?}", report.rounds);
     assert!(report.forks.is_empty(), "{:?}", report.forks);
     assert!(
@@ -161,7 +171,7 @@ fn totals_that_leave_less_than_nothing_for_a_cut_off_round_are_listed() {
         rounds: vec![round(9, 10, 1_000_000), round(10, 20, 2_099), round(11, 30, 500_000)],
         ..Rows::default()
     };
-    let report = costs(data.path(), &rows);
+    let report = costs(data.path(), &rows, &programs());
     assert!(report.rounds.is_empty(), "{:?}", report.rounds);
     assert_eq!(report.listed.len(), 1, "{:?}", report.listed);
 }
@@ -194,7 +204,7 @@ fn a_fork_whose_results_say_nothing_of_what_it_spent_is_listed_and_left() {
         }],
         ..Rows::default()
     };
-    let report = costs(data.path(), &rows);
+    let report = costs(data.path(), &rows, &programs());
     assert!(report.forks.is_empty(), "{:?}", report.forks);
     assert_eq!(report.listed.len(), 1, "{:?}", report.listed);
 }
@@ -244,10 +254,10 @@ fn the_repair_sets_the_costs_takes_a_copy_and_ends_by_saying_none_differs() {
     let data = tempfile::tempdir().unwrap();
     cut_between_two(data.path());
     let mut store = store_with_rounds(data.path());
-    let before = costs(data.path(), &store.cost_rows().unwrap());
+    let before = costs(data.path(), &store.cost_rows().unwrap(), &programs());
     assert_eq!(before.differing, 1, "the round charged the session's total differs");
 
-    let said = repair(data.path(), &mut store, 10).expect("the repair runs");
+    let said = repair(data.path(), &mut store, 10, &programs()).expect("the repair runs");
     assert_eq!(
         recorded(data.path()),
         [(9, 1_000_000), (10, 1_500_000), (11, 500_000)],
@@ -265,7 +275,7 @@ fn the_repair_sets_the_costs_takes_a_copy_and_ends_by_saying_none_differs() {
         .collect();
     assert_eq!(copies.len(), 1);
 
-    let again = repair(data.path(), &mut store, 10).expect("the repair runs again");
+    let again = repair(data.path(), &mut store, 10, &programs()).expect("the repair runs again");
     assert!(
         again[0].starts_with("0 rounds and 0 forks are to be corrected"),
         "{again:?}"

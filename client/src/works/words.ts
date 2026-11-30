@@ -28,6 +28,12 @@ import type {
 import type { OrderBy, Way } from './placing';
 import { waitsOf } from './waiting';
 
+/// What a list grouped by project says where the installation's projects could not be read: why, and that the list holds
+/// only the projects of its rows. One text for every page that groups by project (the console, the works, the
+/// observations).
+export const projectsUnread = (why: string): string =>
+  `The page could not read the installation's projects: ${why}. A project with no item yet is not listed.`;
+
 /// A piece of a line of words: the page's own words, a name or a value as the files write it, drawn in monospace, or a
 /// link out of the page, by its words.
 export type Part = string | { name: string } | { link: string; href: string };
@@ -166,8 +172,12 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /// What was taken, in one line: `$0.42 · 14k tokens`, or `$0.42 and more not known · 14k tokens` where some of the
 /// cost is not known; how long it took is said where it began.
 export function spentWords(spent: Spent): string {
-  const cost = spent.unpriced ? `${dollars(spent.usdMicros)} and more not known` : dollars(spent.usdMicros);
-  return [cost, `${tokens(allTokens(spent))} tokens`].join(' · ');
+  return [costWords(spent), `${tokens(allTokens(spent))} tokens`].join(' · ');
+}
+
+/// What was spent, in dollars, `$0.42`, or `$0.42 and more not known` where some of the cost is not known.
+export function costWords(spent: Pick<Spent, 'usdMicros' | 'unpriced'>): string {
+  return spent.unpriced ? `${dollars(spent.usdMicros)} and more not known` : dollars(spent.usdMicros);
 }
 
 /// The tokens apart, for a panel: `12k in, 3k written to the cache, 8.1k from the cache, 2.1k out`; with, where the
@@ -188,6 +198,8 @@ export function sessionWords(why: SessionWhy): string {
   switch (why.kind) {
     case 'limit':
       return `a new one, its context having been ${tokens(why.context)} tokens, past the limit of ${tokens(why.limit)}`;
+    case 'program':
+      return `a new one, its rounds running with another agents' program than ${why.was}`;
     case 'model':
       return `a new one, its rounds running on another model than ${why.was}`;
     case 'changed': {
@@ -235,7 +247,7 @@ export function limitWords(limit: Limit): string {
 }
 
 /// What kept the host from carrying a call out for now, as a clause.
-const obstacleWords = (obstacle: Obstacle): string =>
+export const obstacleWords = (obstacle: Obstacle): string =>
   ({
     limit: "GitHub's limit on its requests",
     fault: 'GitHub failed',
@@ -423,16 +435,16 @@ export const STATE = {
   waiting: 'Waiting',
 } as const;
 
-/// When a round that is to be given again is given: once the work is let on, or, while a pause of it or of everything
-/// holds it, once that pause is lifted.
+/// When a round that is to be given again is given: once the work is let on, or, while its pause holds it, once that
+/// pause is lifted.
 export const givenAgain = (now: Now): string =>
-  now.kind === 'paused' || now.kind === 'everything' ? 'to be given once the pause is lifted' : 'to be given again';
+  now.kind === 'paused' ? 'to be given once the pause is lifted' : 'to be given again';
 
 /// What pointing at a work's card says where the engine has its run's last round to be given again and a pause holds
 /// it back, after the state's own words; none otherwise. The card does not tell whether the round failed or what it
 /// returned was sent back, and says what is true of both.
 function heldRoundWords(s: Pick<Summary, 'now' | 'cells'>): string | null {
-  const held = s.now.kind === 'paused' || s.now.kind === 'everything';
+  const held = s.now.kind === 'paused';
   const again = s.cells.some((c) => c.open !== null && c.state === 'failed');
   return held && again ? `its last round is ${givenAgain(s.now)}` : null;
 }
@@ -466,7 +478,7 @@ export const WRITE_WORDS = {
 } as const;
 
 /// What the soft light on a section of the Step says, on pointing at it: that the owner was brought to it by a link, in
-/// words that leave out what the engine counts by (decision the-step-names-no-round).
+/// words that leave out what the engine counts by.
 export const CHOSEN_SECTION = 'Where the link you followed points';
 
 /// What a pointer to a question does, said on pointing at it: the pointer stands in a text, and the question's card
@@ -515,6 +527,10 @@ export const REPLY_READ = {
 /// architect, and under it what the owner says to the work's cells and their answers, each named for the one the owner
 /// speaks with there.
 export const WINDOW_SECTIONS = { talk: 'Architect', agents: 'Agents' } as const;
+
+/// What the button under a question's card does, said on pointing at it: fold the card down to what it asks, or show it
+/// whole.
+export const FOLD_WORDS = { fold: 'Fold it', show: 'Show it all' } as const;
 
 /// Whether the page runs on a Mac, whose keyboard has the Command key that others lack.
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
@@ -695,14 +711,14 @@ export interface WorkState {
 export type StateKey = keyof typeof STATE | 'calling';
 
 /// The state of a work. Whatever the engine's list of what waits on the owner holds waits for you; a fault and a stalled
-/// work are halted; a state the engine could not work out is broken; the owner's own pause, and the owner's pause of everything, are a pause, or not started where no round of the work has begun; an agent's round under way
+/// work are halted; a state the engine could not work out is broken; a pause of the work, by itself or in a batch, is a pause, or not started where no round of the work has begun; an agent's round under way
 /// is running; the calls of tools the engine carries out for a cell, and the act of an engine cell under way, which the
 /// engine carries out as it does a call and marks its cell so, are waited for, each by its tool and where it runs, in
 /// the yellow of a call, and are neither running nor done; anything else waits for whoever gives it.
 export function stateOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date.now()): WorkState {
   const now = s.now;
   const at =
-    now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused' || now.kind === 'everything'
+    now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused'
       ? now.at
       : now.kind === 'round' || now.kind === 'next'
         ? now.cell
@@ -730,7 +746,6 @@ export function stateOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date
       };
     }
     case 'paused':
-    case 'everything':
       return now.ran
         ? { tone: 'quiet', word: STATE.paused, which: 'paused', cell: at }
         : { tone: 'quiet', word: STATE.notStarted, which: 'notStarted', cell: at };
@@ -755,7 +770,7 @@ export function stoppedAt(s: Pick<Summary, 'now' | 'cells' | 'waits'>): string |
   if (tone !== 'owner' && tone !== 'failed') return null;
   const now = s.now;
   if (now.kind === 'round' || now.kind === 'next') return now.cell;
-  if (now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused' || now.kind === 'everything') {
+  if (now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused') {
     return now.at;
   }
   return s.cells.find((c) => c.open !== null)?.cell ?? null;

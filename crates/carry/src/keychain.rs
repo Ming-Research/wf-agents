@@ -28,17 +28,21 @@ pub struct Keychain {
     program: PathBuf,
     /// The service every item of the installation is kept under.
     service: String,
-    /// The command that makes a token, as the settings name the agents' program.
+    /// The command that makes a token, as the agents' program in use says it.
     making: String,
+    /// How long a token it makes lasts from when it is made, in milliseconds, as the program says.
+    life_ms: u64,
 }
 
 impl Keychain {
-    /// The keychain of the installation of this id, through this program, a token made by this command.
-    pub fn new(program: &Path, installation: &uuid::Uuid, making: String) -> Keychain {
+    /// The keychain of the installation of this id, through this program, a token made by this command and lasting
+    /// this long, in milliseconds.
+    pub fn new(program: &Path, installation: &uuid::Uuid, making: String, life_ms: u64) -> Keychain {
         Keychain {
             program: program.to_path_buf(),
             service: format!("wf-agents.{installation}"),
             making,
+            life_ms,
         }
     }
 
@@ -57,7 +61,7 @@ impl Keychain {
                 .write_all(text.as_bytes())
                 .map_err(|e| format!("{} could not be told: {e}", self.program.display()))?;
         }
-        let readers = [child.stdout.take().map(reader), child.stderr.take().map(reader)];
+        let (stdout, stderr) = (child.stdout.take().map(reader), child.stderr.take().map(reader));
         let status = waited(&mut child).ok_or_else(|| {
             format!(
                 "{} did not answer within {} seconds: the login keychain may be locked",
@@ -65,8 +69,34 @@ impl Keychain {
                 WAIT.as_secs()
             )
         })?;
-        let [stdout, stderr] = readers.map(|r| r.and_then(|r| r.join().ok()).unwrap_or_default());
-        Ok(Output { status, stdout, stderr })
+        Ok(Output {
+            status,
+            stdout: self.pipe(stdout, "output")?,
+            stderr: self.pipe(stderr, "error")?,
+        })
+    }
+
+    /// What the thread that read one of the program's pipes read, all of it; or why it could not: a token cut short
+    /// would be one that is wrong.
+    fn pipe(
+        &self,
+        read: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+        name: &str,
+    ) -> Result<Vec<u8>, String> {
+        let Some(read) = read else {
+            return Ok(Vec::new());
+        };
+        match read.join() {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(e)) => Err(format!(
+                "the standard {name} of {} could not be read to its end: {e}",
+                self.program.display()
+            )),
+            Err(_) => Err(format!(
+                "the thread that read the standard {name} of {} ended in a panic",
+                self.program.display()
+            )),
+        }
     }
 
     /// What the program said, its standard error, with this token taken out of it, in one line.
@@ -82,12 +112,12 @@ impl Keychain {
     }
 }
 
-/// Reads all of a pipe on a thread of its own.
-fn reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+/// Reads all of a pipe on a thread of its own: what it read, or why it could not read to the end.
+fn reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
     std::thread::spawn(move || {
         let mut read = Vec::new();
-        let _ = pipe.read_to_end(&mut read);
-        read
+        pipe.read_to_end(&mut read)?;
+        Ok(read)
     })
 }
 
@@ -180,7 +210,7 @@ impl Tokens for Keychain {
     }
 
     fn life_ms(&self) -> u64 {
-        crate::account::LIFE_MS
+        self.life_ms
     }
 }
 
@@ -189,6 +219,41 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    /// A pipe that gives some bytes and then fails.
+    struct Breaks(bool);
+
+    impl Read for Breaks {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            if self.0 {
+                return Err(std::io::Error::other("the pipe broke"));
+            }
+            self.0 = true;
+            into[..3].copy_from_slice(b"sk-");
+            Ok(3)
+        }
+    }
+
+    // A pipe that cannot be read to its end is why, and not what was read of it as the whole: a token cut short is a wrong
+    // token. Fails where the failed read is dropped and the part read is the output.
+    #[test]
+    fn a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole() {
+        let keychain = Keychain::new(
+            Path::new("/usr/bin/security"),
+            &uuid::Uuid::nil(),
+            "make".to_string(),
+            1,
+        );
+        let why = keychain
+            .pipe(Some(reader(Breaks(false))), "output")
+            .expect_err("the read failed");
+        assert!(why.contains("could not be read to its end: the pipe broke"), "{why}");
+        assert_eq!(
+            keychain.pipe(Some(reader(&b"all of it"[..])), "output"),
+            Ok(b"all of it".to_vec())
+        );
+        assert_eq!(keychain.pipe(None, "error"), Ok(Vec::new()));
+    }
 
     /// A stand-in for the program, which keeps each item as a file named by its account in the directory, its
     /// arguments, a line a call, in `args`, and what it read on its standard input in `stdin`. As the program does, it
@@ -256,7 +321,12 @@ esac
     #[test]
     fn a_token_is_kept_given_on_the_standard_input_read_back_and_let_go_of() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         let token = Token::new("sk-ant-oat01-secret_token-1".to_string());
         assert_eq!(keychain.closed(), None);
         keychain.keep("work", &token).expect("the token is kept");
@@ -285,7 +355,12 @@ esac
     #[test]
     fn a_token_the_keychain_does_not_keep_is_said_so_in_its_words_without_the_token() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         std::fs::write(dir.path().join("locked"), "").unwrap();
         let token = Token::new("sk-ant-oat01-secret".to_string());
         let refused = keychain.keep("work", &token).expect_err("the keychain is locked");
@@ -303,13 +378,23 @@ esac
     #[test]
     fn a_token_that_cannot_stand_as_one_word_is_refused_without_its_words_and_a_missing_program_closes_the_accounts() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         for secret in ["sk-ant oat01", "sk-\"ant", "sk-ant\n"] {
             let refused = keychain.keep("work", &Token::new(secret.to_string())).unwrap_err();
             assert!(!refused.contains("sk-"), "{refused}");
         }
         assert_eq!(read(dir.path(), "args"), "", "nothing was run");
-        let missing = Keychain::new(&dir.path().join("missing"), &uuid::Uuid::nil(), String::new());
+        let missing = Keychain::new(
+            &dir.path().join("missing"),
+            &uuid::Uuid::nil(),
+            String::new(),
+            service::YEAR_MS,
+        );
         assert!(
             missing
                 .closed()
@@ -320,7 +405,12 @@ esac
     #[test]
     fn a_name_that_cannot_stand_as_one_word_is_refused_and_nothing_is_run() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         let token = Token::new("sk-ant-oat01-secret".to_string());
         for name in ["", "two words", "quo\"te", "it's", "back\\slash", "line\nbreak"] {
             let refused = keychain.keep(name, &token).unwrap_err();
@@ -337,7 +427,12 @@ esac
     #[test]
     fn a_token_read_back_empty_or_not_text_and_a_let_go_that_fails_are_errors() {
         let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "claude setup-token".into());
+        let keychain = Keychain::new(
+            &stand_in(dir.path()),
+            &uuid::Uuid::nil(),
+            "claude setup-token".into(),
+            service::YEAR_MS,
+        );
         std::fs::write(dir.path().join("item-empty"), "").unwrap();
         assert_eq!(keychain.token("empty"), Err("the token kept is empty".to_string()));
         std::fs::write(dir.path().join("item-binary"), [0xff, 0xfe, 0x80]).unwrap();
