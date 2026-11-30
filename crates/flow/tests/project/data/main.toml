@@ -1,2 +1,7 @@
 # What the outside writes as main moves: a datum of the engine's own, which a flow names among those it uses.
 from = "main"
+
+# What the engine writes each time it reads the head of main. Filled in a run: `{main}` the main branch's name,
+# `{head}` its head.
+[writes]
+text = "The main branch {main} is at {head}."

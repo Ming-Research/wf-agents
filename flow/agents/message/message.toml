@@ -96,7 +96,7 @@ part = "sent_back"
 
 # The rules of which blocks the round's return holds, as `[hands_in]` in `../return/return.toml` words them: told
 # every round, though the session holds the cell's blocks already, since a round told them long before in its session
-# left out a block it must hand in every time (decision the-rules-of-a-return-are-told-every-round).
+# left out a block it must hand in every time.
 [[parts]]
 part = "hands_in"
 

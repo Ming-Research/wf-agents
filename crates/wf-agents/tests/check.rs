@@ -2,6 +2,9 @@
 //! acts that the engine has, by their names, so that a source or an act misspelt is a fault; and `wf-agents flow
 //! page`, which serves the flows of the directories it is given.
 
+#[macro_use]
+extern crate test_support;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
@@ -40,6 +43,27 @@ fn small_with(file: &str, from: &str, to: &str) -> tempfile::TempDir {
     assert!(text.contains(from), "{file} has no {from:?}");
     fs::write(&path, text.replacen(from, to, 1)).expect("the file is written");
     dir
+}
+
+// What is beside the flows names the parts of the system prompt a definition may use. Where it is there and cannot be
+// read, the check fails saying so, and does not pass the definition with those parts unchecked; where there is none, as
+// beside the small flow, the check is made without them. Fails where an unreadable `agents` directory is skipped.
+#[test]
+fn a_definition_beside_what_cannot_be_read_does_not_pass_unchecked() {
+    let beside = tempfile::tempdir().expect("a directory");
+    let flow = beside.path().join("small");
+    fs::create_dir(&flow).expect("the flow's directory");
+    for entry in fs::read_dir(small()).expect("the small flow is read") {
+        let path = entry.expect("an entry").path();
+        fs::copy(&path, flow.join(path.file_name().expect("a name"))).expect("the file is copied");
+    }
+    let without = check(&flow);
+    assert!(without.status.success(), "{}", String::from_utf8_lossy(&without.stderr));
+    fs::create_dir(beside.path().join("agents")).expect("an agents directory that holds nothing");
+    let out = check(&flow);
+    assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("what is beside the flows cannot be read"), "{said}");
 }
 
 #[test]

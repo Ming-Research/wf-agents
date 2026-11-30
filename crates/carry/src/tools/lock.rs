@@ -51,6 +51,7 @@ pub struct Turns(Plain<BTreeMap<WorkNumber, Weak<Mutex<()>>>>);
 impl Turns {
     /// The turn of this work, the same one for as long as a step holds or waits for it.
     fn of(&self, work: WorkNumber) -> Arc<Mutex<()>> {
+        // default: a poisoned lock of the turns table is recovered, as an entry is whole or absent.
         let mut turns = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         turns.retain(|_, turn| turn.strong_count() > 0);
         if let Some(turn) = turns.get(&work).and_then(Weak::upgrade) {
@@ -782,7 +783,7 @@ mod tests {
                 faults.push(format!("{what}: a checkout was left"));
             }
         }
-        assert!(faults.is_empty(), "{faults:#?}");
+        assert!(faults.is_empty(), "{}", test_support::short(&faults));
     }
 
     // Two requests for the lock files of one work at once, as two requests of one return are, follow one another: each

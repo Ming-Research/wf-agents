@@ -173,6 +173,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
                 let told = cancel.clone();
                 let mut running = tokio::task::spawn_blocking(move || asked.query.answer(&input, &told));
                 tokio::select! {
+                    // default: a query thread that fails to join is answered with the tool's own "unavailable" words,
+                    // which the agent reads.
                     said = &mut running => Answer::Result(said.unwrap_or_else(|_| inner.query.unavailable())),
                     () = stop.told() => {
                         cancel.tell();
@@ -356,20 +358,32 @@ pub async fn keep_wholes(work: &work::Work, tools: &BTreeMap<String, Tool>, dir:
 /// [`KEPT_DAYS`] days before `now`, and each work's directory left empty. What cannot be removed is left.
 pub async fn sweep(root: &Path, now: std::time::SystemTime) {
     let old = std::time::Duration::from_secs(KEPT_DAYS * 24 * 3600);
+    // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is left
+    // to the next sweep, as its doc says.
     let Ok(mut works) = tokio::fs::read_dir(root).await else {
         return;
     };
+    // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is left
+    // to the next sweep, as its doc says.
     while let Ok(Some(work)) = works.next_entry().await {
+        // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
+        // left to the next sweep, as its doc says.
         let Ok(mut files) = tokio::fs::read_dir(work.path()).await else {
             continue;
         };
+        // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
+        // left to the next sweep, as its doc says.
         while let Ok(Some(file)) = files.next_entry().await {
             let written = file.metadata().await.and_then(|m| m.modified());
             if written.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > old)) {
+                // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or
+                // removed is left to the next sweep, as its doc says.
                 let _ = tokio::fs::remove_file(file.path()).await;
             }
         }
         // Fails where a file is left, which is what keeps it.
+        // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
+        // left to the next sweep, as its doc says.
         let _ = tokio::fs::remove_dir(work.path()).await;
     }
 }
@@ -447,6 +461,8 @@ async fn answer(
             told.said
                 .unread
                 .as_deref()
+                // default: where the words for an unread request are none the error itself is the answer, so it is
+                // still said.
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
         Ok(named) => {
@@ -1280,11 +1296,10 @@ pub(crate) mod tests {
     }
 
     // The tools and the acts of a project are made holding one lock of its repository, so that a call of `run_tests`
-    // that makes a checkout there waits where an act holds it (decision the-repository-is-worked-in-one-act-at-a-time).
-    // The test holds the acts' lock, as an act does, and a call of the local host, made by the same function that makes
-    // the installation's tools, says what it runs on and then waits: it is not answered, and makes no checkout, for a
-    // half second, and is answered once the lock is let go. Given a lock of its own, it would be answered in a few tens
-    // of milliseconds.
+    // that makes a checkout there waits where an act holds it. The test holds the acts' lock, as an act does, and a
+    // call of the local host, made by the same function that makes the installation's tools, says what it runs on and
+    // then waits: it is not answered, and makes no checkout, for a half second, and is answered once the lock is let
+    // go. Given a lock of its own, it would be answered in a few tens of milliseconds.
     #[tokio::test]
     async fn a_call_of_the_local_host_waits_for_the_lock_the_acts_of_its_project_hold() {
         use std::time::Duration;

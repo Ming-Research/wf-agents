@@ -11,6 +11,10 @@
 //! - the times of the moments never go back, the driver's clock never going back, and each moment's entries begin
 //!   after the last's;
 //! - an event the loop refuses leaves the work equal to what it was;
+//! - an act of the owner that changes nothing is refused, and one that changes something is not, read from the records
+//!   alone: a letting on of a work no pause holds, or of one that ended with no letting go to try again; a pause of a
+//!   work that ended; a person's block written to a work that merged; an answer to a version that is not its question's
+//!   latest, or that takes again the option the latest is answered with;
 //! - no finished run of a cell lacks a write of a block the cell must write, read from the records of the finishes and
 //!   the cells' definitions (property a-run-is-one-mechanism);
 //! - a round that ended, failed or not, is never given to be done again: no round `pending` gives has ended; and while
@@ -23,7 +27,8 @@
 //!   that has ended with nothing else to be done has it to let go until it is let go.
 //!
 //! And once people stop, the owner lets the work on if it is paused, for whatever reason, and no round fails any more:
-//! the work then rests within the bound stated on `bound` (property a-work-comes-to-rest), at rest it is not paused and
+//! the work then rests within the bound stated on `bound` (property a-work-comes-to-rest), at rest it is not paused,
+//! but for a work that ended with the owner's pause standing, which holds nothing back and is not let on, and
 //! the walk waits, is stalled, or has ended, and `pending` holds only calls for the owner; a work that
 //! ended has let go of what it held; a cancelled work ends with nothing pending, and a look at it gives nothing. The
 //! same history ends with the same work run twice, and with its stops as without them, failed rounds among them.
@@ -43,7 +48,8 @@
 //! values); a write that must be refused (of a block people may not write, of a choice with a wrong value, of a block
 //! the flow does not have); the outside writing main, mattering or not; letting a cell go on, the one the work waits at
 //! past its limit where it waits so, a random cell otherwise, which is refused; pausing or
-//! resuming, a resume letting on a work the engine paused for a failed round as well as one the owner paused; the
+//! resuming, a resume letting on a work the engine paused for a failed round as well as one the owner paused, and, in
+//! one step in five of the clock, one no pause holds, which is refused; the
 //! owner's word at the merge, a choice the merge's named test reads, written the other way; a result of a call that
 //! has one already or of no call, or the return of a run that has no round under way; and, in one act in fifty,
 //! cancelling the work. The owner's word is yes from the start in two histories of five. The engine stops at
@@ -51,10 +57,14 @@
 //! not yet done.
 //!
 //! The histories must reach a failed round given again once the work is let on, a round given while the work is
-//! paused, and works that came to rest not paused: each is counted, a test of no history reaching one fails, and what
+//! paused, works that came to rest not paused, and a letting on, a pause and a write each refused as it changes
+//! nothing: each is counted, a test of no history reaching one fails, and what
 //! was reached is written to the standard error.
 //!
 //! A failing case prints its seed and the steps it took; `one_history(seed, ..)` replays it.
+
+#[macro_use]
+extern crate test_support;
 
 mod support;
 
@@ -276,13 +286,15 @@ impl Part for Shape {
                 Event::LetGo { cell }
             }
             50..=61 => {
-                if d.paused {
+                // The work is let on where it is paused, and now and then where it is not: that is refused.
+                if d.paused || (d.clock / 1000).is_multiple_of(5) {
                     Event::Resumed
                 } else {
                     Event::Paused {
                         by: Pauser::Owner,
                         why: None,
                         waits_for: Vec::new(),
+                        batch: None,
                     }
                 }
             }
@@ -302,7 +314,7 @@ impl Part for Shape {
             _ => Event::Returned {
                 run: RunId(10_000),
                 came: Came::asks(vec![]),
-                spent: Spent::default(),
+                spent: Spent::NOTHING,
             },
         }
     }
@@ -397,8 +409,12 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Seen) {
             d.seen.rested_unpaused += 1;
         }
         // Let on as people stopped, and failing no round since, the work rests not paused: it waits, is stalled, or has
-        // ended.
-        assert!(!paused, "the work rests paused");
+        // ended. A work that ended with the owner's pause standing stays so: the pause holds nothing back of it, and the
+        // letting on of it is refused (the driver holds that refusal to what the records say).
+        assert!(
+            !paused || matches!(decision, Decision::Ended(_)),
+            "the work rests paused"
+        );
         assert!(
             matches!(
                 decision,
@@ -451,14 +467,12 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Seen) {
 
 #[test]
 fn whole_works_keep_the_engines_properties_with_and_without_stops() {
-    // The hook is the whole process's: this test must stay alone in its binary, or it hides the panics of the others.
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Seen::default();
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (stopped, s) = one_history(seed, true, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, &mut quiet);
@@ -466,7 +480,7 @@ fn whole_works_keep_the_engines_properties_with_and_without_stops() {
             let (again, _) = one_history(seed, true, &mut quiet);
             assert_eq!(again, stopped, "the same history ended otherwise the second time");
             s
-        }));
+        });
         match outcome {
             Ok(s) => {
                 seen.limits += s.limits;
@@ -487,24 +501,16 @@ fn whole_works_keep_the_engines_properties_with_and_without_stops() {
                 seen.released += s.released;
                 seen.let_go += s.let_go;
                 seen.let_go_refused += s.let_go_refused;
+                seen.resume_refused += s.resume_refused;
+                seen.pause_refused += s.pause_refused;
+                seen.write_refused += s.write_refused;
             }
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     let every = seen.limits > 0
         && seen.abandons > 0
@@ -522,7 +528,10 @@ fn whole_works_keep_the_engines_properties_with_and_without_stops() {
         && seen.paused_rounds > 0
         && seen.released > 0
         && seen.let_go > 0
-        && seen.let_go_refused > 0;
+        && seen.let_go_refused > 0
+        && seen.resume_refused > 0
+        && seen.pause_refused > 0
+        && seen.write_refused > 0;
     // What the histories reached, said whatever comes of the test: written to the standard error itself, which the
     // test harness does not hold back as it holds back what a test prints.
     let _ = writeln!(std::io::stderr(), "the engine's histories reached: {seen:?}");

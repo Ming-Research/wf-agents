@@ -274,8 +274,8 @@ async fn a_check_given_again_whose_full_runs_were_cancelled_asks_for_another_of_
 }
 
 // The check told to stop while one full run has ended and the other goes on ends with no verdict, asks for no other run
-// and cancels none. Reference: decision `a-stop-waits-for-the-rounds-under-way` and acceptance 6. It differs from the
-// test with both runs going on in that one of the two waits has ended when the stop is told.
+// and cancels none. Reference: acceptance 6. It differs from the test with both runs going on in that one of the two
+// waits has ended when the stop is told.
 #[tokio::test]
 async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on_gives_no_verdict() {
     let hub = Hub::new().with(two_full);
@@ -303,8 +303,7 @@ async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on
 }
 
 // The check told to stop while one full workflow was refused and the other's run goes on ends with no verdict: the stop
-// is what ends the round, the refusal is found again when the round is given again. Reference: acceptance 6 and
-// decision `a-stop-waits-for-the-rounds-under-way`.
+// is what ends the round, the refusal is found again when the round is given again. Reference: acceptance 6.
 #[tokio::test]
 async fn a_check_told_to_stop_while_one_full_workflow_was_refused_and_the_other_goes_on_gives_no_verdict() {
     let hub = Hub::new().with(two_full);

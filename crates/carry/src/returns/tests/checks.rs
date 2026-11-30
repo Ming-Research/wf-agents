@@ -202,9 +202,9 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
             handed.push("ok");
             writes.push(("ok".into(), "It says how.".to_string(), Some(value.to_string()), false));
             if !clean && rng.chance(15) {
-                // A choice is unchanged in meaning only with the value it has, and it has none yet.
+                // A block is unchanged in meaning only over a version before it, and the choice has none yet.
                 unchanged.push("ok");
-                faults.push(Unmet::ChoiceChanged { block: "ok".into() });
+                faults.push(Unmet::UnchangedFirst { block: "ok".into() });
             }
         } else if !clean {
             match n {
@@ -315,11 +315,23 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         },
         written("request"),
     ] {
         effects.extend(handle(flow, &mut work, Time(0), event).expect("the loop takes it"));
     }
+    // The plan has a version before the run, which a return may leave unchanged in meaning; the choice has none.
+    let at = work.tick();
+    work.records.written.push(Written {
+        block: "plan".into(),
+        by: Outsider::Outside,
+        matters: true,
+        value: None,
+        said_to: None,
+        empty: false,
+        at,
+    });
     if spoken {
         // The owner's words, as the engine writes them as the owner speaks to the cell: a version of its words.
         let at = work.tick();
@@ -352,7 +364,7 @@ fn returned(flow: &Compiled, work: &mut Work, run: RunId, drawn: &Drawn) -> Vec<
     let event = Event::Returned {
         run,
         came,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     };
     handle(flow, work, Time(0), event).expect("the loop takes it")
 }

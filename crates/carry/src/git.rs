@@ -176,6 +176,18 @@ pub(crate) async fn git_with(dir: &Path, with: &With, args: &[&str]) -> Result<S
     }
 }
 
+/// Runs git in the directory as [`git`] does, and gives its standard output byte for byte, where a text made of it
+/// could be the same of two outputs.
+pub(crate) async fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = crate::process::output(command(dir, &With::default(), args), LIMIT).await?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    let words = String::from_utf8_lossy(&output.stderr);
+    let (args, dir) = (args.join(" "), dir.display());
+    Err(format!("git {args} failed in {dir}: {}", words.trim_end()))
+}
+
 /// The content of each of these files of the commit, in their order, as one run of `git cat-file --batch` in the
 /// directory reads them; none of one the commit does not hold. The paths are given on git's input, never as its
 /// arguments, so that no path is read as an option; one that holds a line break, which that input cannot carry, is
@@ -271,10 +283,14 @@ fn batch(out: &[u8], count: usize) -> Result<Vec<Option<Vec<u8>>>, String> {
             continue;
         }
         let size = (header.rsplit(' ').next())
+            // default: a missing separator after the last object is harmless, and a size that cannot be read, or output
+            // that ends early, is an error.
             .and_then(|size| size.parse::<usize>().ok())
             .ok_or_else(|| format!("git cat-file --batch said {header:?}, which gives no size"))?;
         let content = rest.get(..size).ok_or("git cat-file --batch ended within an object")?;
         objects.push(Some(content.to_vec()));
+        // default: a missing separator after the last object is harmless, and a size that cannot be read, or output
+        // that ends early, is an error.
         rest = rest.get(size + 1..).unwrap_or_default();
     }
     Ok(objects)
@@ -388,8 +404,14 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
         // Asked of git's list rather than read from what it answers, which is in the language of the machine's locale.
         let listed = git(repo, &["worktree", "list", "--porcelain"]).await?;
         let mut ours = false;
-        for listed in listed.lines().filter_map(|line| line.strip_prefix("worktree ")) {
-            ours |= tokio::fs::canonicalize(listed).await.is_ok_and(|listed| listed == dir);
+        for named in listed.lines().filter_map(|line| line.strip_prefix("worktree ")) {
+            ours |= match tokio::fs::canonicalize(named).await {
+                Ok(there) => there == dir,
+                // A worktree git still names whose directory is gone is not the one that is here.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                // Whether it is this one is not known, and taking it away or leaving it would be a guess.
+                Err(e) => return Err(format!("{named}: {e}")),
+            };
         }
         if ours {
             let removed = git(repo, &["worktree", "remove", "--force", &text(place_dir)]).await;
@@ -401,6 +423,7 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
                 // failure is said as git says it.
                 let opened = dir.clone();
                 let opened_up = tokio::task::spawn_blocking(move || open_up(&opened)).await;
+                // default: a panic of the opening-up task only lets git's own error be returned.
                 if !opened_up.unwrap_or(false) {
                     return Err(why);
                 }
@@ -421,6 +444,8 @@ fn open_up(dir: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        // default: it opens up what it can and "what cannot be changed is left", the removal that follows saying what
+        // still stands in the way.
         let Ok(meta) = std::fs::symlink_metadata(dir) else {
             return false;
         };
@@ -431,8 +456,12 @@ fn open_up(dir: &Path) -> bool {
         let lacked = permissions.mode() & 0o700 != 0o700;
         if lacked {
             permissions.set_mode(permissions.mode() | 0o700);
+            // default: it opens up what it can and "what cannot be changed is left", the removal that follows saying
+            // what still stands in the way.
             let _ = std::fs::set_permissions(dir, permissions);
         }
+        // default: it opens up what it can and "what cannot be changed is left", the removal that follows saying what
+        // still stands in the way.
         let Ok(entries) = std::fs::read_dir(dir) else {
             return lacked;
         };
@@ -444,6 +473,8 @@ fn open_up(dir: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
+        // default: where the platform has no mode bits nothing is opened up, and the removal that follows says what
+        // stands in the way.
         let _ = dir;
         false
     }
@@ -614,6 +645,15 @@ pub(crate) fn attributes_of(main: &str) -> String {
     format!("--attr-source={main}")
 }
 
+/// What a merge that failed said, with what taking it back said where taking it back failed too: the worktree then stands
+/// in the merge, which the failure says.
+fn with_abort(why: String, abort: Result<String, String>) -> String {
+    match abort {
+        Ok(_) => why,
+        Err(abort) => format!("{why}\nThe merge could not be taken back, and is still under way: {abort}"),
+    }
+}
+
 /// Merges main's head at `main` into the branch checked out in the worktree, which merges it without a conflict, as a
 /// commit of the engine's made with these words, by whom `commits` says, and with main's attributes
 /// ([`attributes_of`]), and gives the branch's head after it; a merge that fails is taken back. A file git does not
@@ -643,16 +683,27 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
         Ok(()) => git_with(dir, &with, &args).await,
         Err(why) => Err(why),
     };
-    if let Err(why) = merged {
-        if said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
-            .await
-            .is_ok_and(|merging| merging.ok)
-        {
-            let _ = git(dir, &["merge", "--abort"]).await;
+    if let Err(mut why) = merged {
+        // Where the merge is under way and cannot be taken back, the worktree stands in it, which is said.
+        match said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await {
+            Ok(merging) if merging.ok => {
+                why = with_abort(why, git(dir, &["merge", "--abort"]).await);
+            }
+            Ok(_) => {}
+            Err(look) => why = format!("{why}\nWhether the merge is still under way could not be read: {look}"),
         }
         let had = set_aside_for(dir, main);
         let left = aside::put_back(dir, main);
-        return Err(failed_with(why, had.len(), &left));
+        return Err(match (had, left) {
+            (Ok(had), Ok(left)) => failed_with(why, had.len(), &left),
+            (had, left) => {
+                let unread: Vec<String> = [had.err(), left.err()].into_iter().flatten().collect();
+                format!(
+                    "{why}\nWhat the engine set aside for the merge could not be read, so whether it is back where it was is not known: {}",
+                    unread.join("; ")
+                )
+            }
+        });
     }
     git(dir, &["rev-parse", "HEAD"]).await
 }
@@ -817,9 +868,9 @@ pub async fn merge(
     let words = fill(&project.commits.merge, &[("branch", &place.branch), ("name", name)]);
     let message = whose.ending(&project.commits, &words);
     let args = ["merge", "--no-ff", "-m", &message, &head];
-    if let Err(why) = git(repo, &args).await {
+    if let Err(mut why) = git(repo, &args).await {
         if merging().await? {
-            let _ = git(repo, &["merge", "--abort"]).await;
+            why = with_abort(why, git(repo, &["merge", "--abort"]).await);
         }
         return Err(why.into());
     }
@@ -859,6 +910,8 @@ async fn refused(project: &Project, dirs: &[PathBuf]) -> Result<(), String> {
             if scope != "local" && scope != "worktree" {
                 continue;
             }
+            // default: `map_or` only cuts the key off an entry, and only lines of the local and worktree scopes are of
+            // the repository's own configuration.
             let key = entry.split_once('=').map_or(entry, |(key, _)| key).to_ascii_lowercase();
             if runs_code(&key) && !allowed(&project.allowed_config, &key) {
                 found.insert(format!("{key} ({scope})"));

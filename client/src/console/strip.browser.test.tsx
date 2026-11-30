@@ -40,7 +40,6 @@ const working = (id: number, cells: CellNow[]): Shown => ({
   fresh: 'none',
   areasNew: 0,
   followed: false,
-  begun: true,
   underWay: true,
   shadow: false,
   stands: null,
@@ -143,8 +142,7 @@ describe("a card's strip", () => {
     expect(drawn(light)).toEqual(laidOut(cells));
     // Only the marks of the cell running and of the cell with a call under way pulse.
     expect(light.marks.map((m) => m.pulses)).toEqual([false, true, true, false, false, false, false, false, false]);
-    // Under the number, the level the work's cell runs at, in the look of that level: the second in the text's colour
-    // (decision a-level-looks-as-the-level-it-runs-at).
+    // Under the number, the level the work's cell runs at, in the look of that level: the second in the text's colour.
     const text = getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
     expect(light.level).toEqual({ text: 'L2', colour: text, strong: false });
     // A filled mark is not ringed in its own colour, which would show as a border on a dimmed card; a hollow one is.

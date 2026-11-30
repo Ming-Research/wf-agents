@@ -242,7 +242,7 @@ pub fn taken_out(id: &CellId, renumbering: usize) -> CellId {
 /// How what a work recorded on a version whose table of earlier ids held its first `from` renumberings reads on the
 /// version `to`: through each renumbering of `to`'s table after those, in turn. A cell taken out at a renumbering reads
 /// as [`taken_out`] from then on, and each datum made for a cell ([`Outline::own_of`]) reads as the one made for the id
-/// its cell reads as (decision `a-datum-made-for-a-cell-follows-its-cell`).
+/// its cell reads as.
 pub fn reading(to: &Outline, from: usize) -> Reading {
     let after = to.earlier_ids.iter().enumerate().skip(from);
     let named: BTreeSet<&CellId> = (after.clone())

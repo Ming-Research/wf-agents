@@ -199,6 +199,19 @@ describe('the observations', () => {
     expect(groupsOf(page).map((g) => groupOf(g).name)).toEqual(['wf-agents', 'Whitefoot', 'example']);
   });
 
+  // Fails where a failed read of the projects is taken as no projects with no word of it, or where the message stands
+  // while they are read.
+  it("says, with the reason, that the installation's projects could not be read and that the list holds only the projects of the observations, and nothing where they were read", async () => {
+    const page = await drawn(engine());
+    expect(page.querySelector('.read-failed')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      "The page could not read the installation's projects: not read. A project with no item yet is not listed.",
+    );
+    // The list stands as it did.
+    expect(groupsOf(page).map((g) => groupOf(g).name)).toEqual(['Whitefoot', 'example', 'wf-agents']);
+    const read = await drawn(engine(['Whitefoot', 'example', 'wf-agents']));
+    expect(read.querySelector('.read-failed')).toBeNull();
+  });
+
   it('shows a group for every project the installation names, one with no observation saying so', async () => {
     const page = await drawn(engine(['Whitefoot', 'example', 'project-4', 'wf-agents']));
     const groups = groupsOf(page);

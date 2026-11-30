@@ -8,12 +8,14 @@
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
+//! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
 
 mod again;
 mod continued;
 mod ended;
 mod ends;
 mod looks;
+mod pushed;
 mod queued;
 mod red;
 

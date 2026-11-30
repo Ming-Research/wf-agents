@@ -49,6 +49,7 @@ impl W {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         });
         for block in blocks {
             let declared = &self.flow.blocks[&BlockId::from(*block)];
@@ -100,7 +101,7 @@ impl W {
         let event = Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         };
         (self.on(event).into_iter()).find_map(|e| match e {
             Effect::Round {

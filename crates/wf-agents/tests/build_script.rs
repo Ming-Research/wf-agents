@@ -5,6 +5,9 @@
 //! values a script is given and the paths it watches, and what the script's own comment says it does: the build gives
 //! the commit named in `WF_BUILD_COMMIT`, `unknown` where none, and the files of its own checkout's `flow/`.
 
+#[macro_use]
+extern crate test_support;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

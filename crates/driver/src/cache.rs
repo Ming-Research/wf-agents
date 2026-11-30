@@ -15,6 +15,10 @@
 //! calls hold the program's own report, it is a fault of wf-agents, whichever project it came up in. Where the records
 //! do not say, it is of unknown cause: the call before has no measures, or none of the program's report, or the first
 //! prompt is shorter than what the session held with no compaction recorded.
+//!
+//! A round that missed for a cause the program does not make by design, a fault of wf-agents or one of unknown cause,
+//! pauses its work as it ends ([`unexplained`]), whichever way it ended, for it wrote the session into the cache again
+//! at the price of the whole session, and the work would run on with it unseen.
 
 use std::collections::BTreeMap;
 
@@ -114,58 +118,73 @@ pub fn misses(flow: &Compiled, work: &Work, life_ms: u64) -> Vec<Miss> {
 /// Each round of the work that missed its session's prompt cache ([`misses`]), the line of each run's cell as
 /// `line_of` tells it, of the version the work ran on.
 pub fn misses_by(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, life_ms: u64) -> Vec<Miss> {
-    let r = &work.records;
-    let mut out = Vec::new();
     let mut counted: Vec<RunId> = Vec::new();
-    for round in &r.rounds {
+    let mut out = Vec::new();
+    for round in &work.records.rounds {
         counted.push(round.run);
         let number = counted.iter().filter(|x| **x == round.run).count();
-        let Some(line) = line_of_run(line_of, work, round.run) else {
-            continue;
-        };
-        let line = line.as_str();
-        let Some(measures) = work::measured::of_round(&work.measured, round.run, number) else {
-            continue;
-        };
-        let held = last_prompt_by(line_of, work, line, round.run, number);
-        let (Some(read), Some(held)) = (measures.first_read, held) else {
-            continue;
-        };
-        if !missed(read, held) {
-            continue;
-        }
-        let compactions = work
-            .spent
-            .get(&(round.run, number))
-            .map_or(0, |spent| spent.compactions);
-        if compacted_before_its_first_call(compactions, measures.first_context, held) {
-            continue;
-        }
-        let Some((last, before)) = last_call(line_of, work, line, round.run, number) else {
-            continue;
-        };
-        let begun = work::sessions::first_try_at(work, round.run, number);
-        let (Some(last), Some(began)) = (work.time_of(last), work.time_of(begun)) else {
-            continue;
-        };
-        let after_ms = began.0.saturating_sub(last.0);
-        if after_ms >= life_ms {
-            continue;
-        }
-        out.push(Miss {
-            run: round.run,
-            round: number,
-            after_ms,
-            read,
-            held,
-            cause: cause(
-                before.as_ref(),
-                &measures.before,
-                cut_down(measures.first_context, held),
-            ),
-        });
+        out.extend(miss_of(line_of, work, life_ms, round.run, number));
     }
     out
+}
+
+/// The round of this number of the run, which has ended, where it missed its session's prompt cache for a cause the
+/// agents' program does not make by design ([`Miss::expected`]), which pauses its work as it ends: a fault of
+/// wf-agents, or of a cause the records do not say. None for a round that hit, for one whose miss is expected, and
+/// for one that made no call to the model: how the round ended does not matter, its miss was paid for all the same.
+pub fn unexplained(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, life_ms: u64, run: RunId) -> Option<Miss> {
+    let number = work.records.returned.iter().filter(|ended| ended.run == run).count();
+    (number > 0)
+        .then(|| miss_of(line_of, work, life_ms, run, number))
+        .flatten()
+        .filter(|miss| !miss.expected())
+}
+
+/// The round of this number of the run, the first being one, where it missed its session's prompt cache
+/// ([`misses_by`]).
+fn miss_of(
+    line_of: &dyn Fn(&CellId) -> Option<String>,
+    work: &Work,
+    life_ms: u64,
+    run: RunId,
+    number: usize,
+) -> Option<Miss> {
+    let line = line_of_run(line_of, work, run)?;
+    let line = line.as_str();
+    let measures = work::measured::of_round(&work.measured, run, number)?;
+    let (Some(read), Some(held)) = (measures.first_read, last_prompt_by(line_of, work, line, run, number)) else {
+        return None;
+    };
+    if !missed(read, held) {
+        return None;
+    }
+    // default: a round with no spent record has no compaction to excuse a miss, so the miss is told as one nothing
+    // explained.
+    let compactions = work.spent.get(&(run, number)).map_or(0, |spent| spent.compactions);
+    if compacted_before_its_first_call(compactions, measures.first_context, held) {
+        return None;
+    }
+    let (last, before) = last_call(line_of, work, line, run, number)?;
+    let begun = work::sessions::first_try_at(work, run, number);
+    let (Some(last), Some(began)) = (work.time_of(last), work.time_of(begun)) else {
+        return None;
+    };
+    let after_ms = began.0.saturating_sub(last.0);
+    if after_ms >= life_ms {
+        return None;
+    }
+    Some(Miss {
+        run,
+        round: number,
+        after_ms,
+        read,
+        held,
+        cause: cause(
+            before.as_ref(),
+            &measures.before,
+            cut_down(measures.first_context, held),
+        ),
+    })
 }
 
 /// Why a round missed the cache, given what came before the messages in the call before (none where that call has no
@@ -236,6 +255,8 @@ fn last_call(
         .map(|p| p.at)
         .max();
     let before = work::measured::of_round(&work.measured, r, k).map(|m| m.before.clone());
+    // default: a ping-free session ends at its last round's end, and none where the round begins its session is the
+    // documented result.
     Some((pinged.unwrap_or(ended), before))
 }
 

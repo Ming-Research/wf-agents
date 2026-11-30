@@ -4,6 +4,9 @@
 //! being the sum of the first over the session's results; a repair is right where the rounds of a session add up to
 //! the last total, which no part of the repair computes.
 
+#[macro_use]
+extern crate test_support;
+
 use std::path::Path;
 use std::sync::Arc;
 

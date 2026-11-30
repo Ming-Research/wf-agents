@@ -182,7 +182,7 @@ mod tests {
             cache_written_tokens: Some(written),
             cached_tokens: read,
             output_tokens: output,
-            ..Spent::default()
+            ..Spent::NOTHING
         }
     }
 

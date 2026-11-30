@@ -135,6 +135,8 @@ pub(crate) fn read(sources: &[Source], format: &TreeFormat) -> Read {
     let mut files: Vec<(&Source, (usize, Vec<String>))> = sources
         .iter()
         .map(|source| {
+            // default: a file of a kind the format does not have sorts last, and the sources come from the format's own
+            // kinds.
             let place = kinds.iter().position(|k| *k == source.kind).unwrap_or(kinds.len());
             (source, (place, parts(&source.path)))
         })
@@ -187,6 +189,7 @@ impl Read {
             lines
                 .iter()
                 .position(|line| line.starts_with("### "))
+                // default: a file with no later heading runs to its end.
                 .unwrap_or(lines.len())
         };
         let mut skip = 4;
@@ -211,6 +214,8 @@ impl Read {
             .iter()
             .find(|k| k.kind == source.kind)
             .map(|k| k.dir.clone())
+            // default: a file with no text is a `NotText` fault, a missing first heading is a fault, and a kind with no
+            // rule has no further check.
             .unwrap_or_default();
         for (first, block) in entries {
             let named = (block[0] == block[0].trim_end())
@@ -516,6 +521,8 @@ fn matched(rest: &str, at_start: bool) -> Option<usize> {
     if at_start {
         for head in ["Item ", "item "] {
             if let Some(after) = rest.strip_prefix(head) {
+                // default: it is a text matcher, and a stripped `#` that is not there just leaves the digits to be
+                // read.
                 let after = after.strip_prefix('#').unwrap_or(after);
                 let (count, tail) = digits(after);
                 if count >= 1 && ends(tail) {

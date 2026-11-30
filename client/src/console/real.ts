@@ -13,6 +13,7 @@
 //   write, with no fixed values, that one cell reads) is the owner's, to that cell. In the order of their times.
 // - A ruling: for each block the engine's list of what waits on the owner says the owner may write, its latest version's
 //   content (`readRulings`).
+// Whether a version holds anything is the engine's word (`Version.empty`); the page judges none of its own.
 // Nothing, with the mocks off: an item's open questions, tier and verdicts; a work's tier. Whether the owner follows an
 // item and what is new in it are the engine's, with the mocks too (`Summary.followed`, `Summary.news`).
 
@@ -31,6 +32,7 @@ export type LoadVersion = (work: number, block: string, number: number) => Promi
 export type ItemShown = ItemMock & { followed: boolean; news: Region[]; fresh: Fresh; areasNew: number };
 
 export function itemOf(item: Item): ItemShown {
+  // default: `news` is an optional wire field: none when absent.
   const news = item.work.news ?? [];
   return {
     ...(mocksShown() ? itemMock(item) : { tier: null, verdicts: [] }),
@@ -60,15 +62,18 @@ function contentOf(load: LoadVersion, work: number, block: string, number: numbe
   if (kept === undefined) {
     kept = load(work, block, number).then((p) => p.content);
     // A read that failed is tried again the next time.
+    // default: the read is forgotten so that it is tried again, and the rejected read itself reaches the caller, which
+    // draws the failure.
     void kept.catch(() => read.delete(key));
     read.set(key, kept);
   }
   return kept;
 }
 
-/// The versions of a block that have content, in the order they were written.
+/// The versions of a block that hold something, as the engine says (`Version.empty`), in the order they were written.
 const versionsOf = (page: WorkPage, block: string): Version[] =>
-  (page.blocks.find((b) => b.name === block)?.versions ?? []).filter((v) => v.chars > 0).sort((a, b) => a.at - b.at);
+  // default: a block with no version is not among the blocks the page holds, so it has none.
+  (page.blocks.find((b) => b.name === block)?.versions ?? []).filter((v) => !v.empty).sort((a, b) => a.at - b.at);
 
 /// What fills each place of an entry of the record, by the place's name, as the engine wrote the entry from one of the
 /// record's texts, `owner` or `reply`: the words between the text's own, the last place taking the rest; none where the
@@ -101,17 +106,18 @@ function quoted(content: string): { quote: string | null; text: string } {
 /// The item's body and messages, from its work's blocks as the page read them.
 export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body> {
   const work = page.summary.number;
-  // The current version of a block, as one passage; none where it has none or it is empty. Whether it is new to the
-  // owner is the engine's word (`Summary.news`).
+  // The current version of a block that holds something, as one passage; none where it has none, or where it holds a
+  // value and no words. Whether it is new to the owner is the engine's word (`Summary.news`).
   const current = async (block: string): Promise<Part[]> => {
     const last = versionsOf(page, block).at(-1);
     if (last === undefined) return [];
     const text = await contentOf(load, work, block, last.number);
-    return text.trim() === '' ? [] : [{ kind: 'text', text }];
+    return text === '' ? [] : [{ kind: 'text', text }];
   };
   // The text of the version of a block the engine counts as read, where it says the block is new in a section that had
   // a version then: what the section is compared with to light what changed in it.
   const before = async (block: string): Promise<{ before: string } | Record<string, never>> => {
+    // default: `news` is an optional wire field: none when absent.
     const area = (page.summary.news ?? []).find((r) => r.kind === 'section' && r.block === block);
     if (area?.kind !== 'section' || area.read === null) return {};
     const read = versionsOf(page, block).find((v) => v.at === area.read);
@@ -136,6 +142,7 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
   // Whether a run of the cell has begun with this version of the block it is said in, or a later one.
   const takenBy = (cell: string, block: string, version: number): boolean =>
     page.steps.some(
+      // default: a step with no basis on the block has taken no version of it.
       (s) => s.kind === 'run' && s.cell === cell && (s.basis.find((b) => b.block === block)?.version ?? 0) >= version,
     );
   const said = await Promise.all([
@@ -143,10 +150,12 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
       const entry = await contentOf(load, work, block.name, v.number);
       const text = (name: string) => block.writes?.find(([n]) => n === name)?.[1];
       if (v.by.kind === 'run') {
+        // default: an entry that does not read as the places of the text is shown whole.
         const answer = placesOf(entry, text('reply'))?.get('reply') ?? entry;
         const reply = v.reply === true ? { reply: { block: block.name, version: v.number, at: v.at } } : {};
         return { who: cell, at: v.time, to: ['owner'], quote: null, text: answer, place: v.at, ...reply };
       }
+      // default: an entry that does not read as the places of the text is shown whole.
       const { quote, text: said } = quoted(placesOf(entry, text('owner'))?.get('words') ?? entry);
       const taken = takenBy(cell, block.name, v.number);
       return { who: 'owner', at: v.time, to: [cell], quote, text: said, taken, place: v.at };
@@ -193,20 +202,24 @@ export async function readRulings(page: WorkPage, waits: Wait[], load: LoadVersi
     waits.flatMap((w) => {
       const ends = w.ends;
       if (ends.kind !== 'write') return [];
+      // default: a block with no version has no latest one.
       const v = (page.blocks.find((b) => b.name === ends.block)?.versions ?? []).reduce<Version | undefined>(
         (last, x) => (last === undefined || x.at > last.at ? x : last),
         undefined,
       );
+      // default: a flow that has ended has no values to list.
       const values = page.flow?.blocks.find((b) => b.name === ends.block)?.values ?? [];
       const read = async (): Promise<Ruling> => ({
         key: w.key,
         why: w.why,
         block: ends.block,
+        // default: a block with no version has no latest one, so no time of it.
         at: v?.at ?? null,
         values,
+        // default: a block with no version has no latest one, so no value of it.
         now: v?.value ?? null,
         holding: ends.value,
-        text: v !== undefined && v.chars > 0 ? await contentOf(load, work, ends.block, v.number) : '',
+        text: v !== undefined && !v.empty ? await contentOf(load, work, ends.block, v.number) : '',
       });
       return [read()];
     }),

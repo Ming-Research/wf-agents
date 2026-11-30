@@ -266,6 +266,34 @@ async fn a_worktree_with_directories_that_cannot_be_written_or_read_is_taken_awa
     assert_eq!(worktrees.lines().filter(|l| l.starts_with("worktree ")).count(), 1);
 }
 
+// A worktree the repository names whose directory cannot be looked at, as one that is gone can, may be the one at the
+// directory taken away: which it is is not known, and the take away says so, naming it, instead of going on as if it
+// were not.
+#[tokio::test]
+async fn a_worktree_the_repository_names_whose_directory_cannot_be_looked_at_refuses_the_take_away_naming_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let sealed = repo.data.join("sealed");
+    std::fs::create_dir_all(&sealed).unwrap();
+    let other = sealed.join("other");
+    run(
+        &repo.project.repo,
+        &["worktree", "add", "-b", "other", other.to_str().unwrap()],
+    );
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let enforced = std::fs::read_dir(&sealed).is_err();
+    let taken = take_away(&repo.project, &started.place.dir).await;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(enforced, "the machine does not hold a directory to its mode");
+    let why = taken.expect_err("a worktree whose directory cannot be looked at is not passed over");
+    assert!(why.contains("other"), "{why}");
+    assert!(
+        started.place.dir.exists(),
+        "the worktree at the directory is left as it was"
+    );
+}
+
 #[tokio::test]
 async fn the_merge_puts_the_checked_commit_on_main_once() {
     let repo = Repo::new("true");
@@ -712,7 +740,10 @@ async fn an_untracked_link_at_a_path_main_adds_is_set_aside_as_a_link_and_what_i
     take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
     let kept = aside::aside_of(&dir).join(&main).join("weather.txt");
     assert_eq!(std::fs::read_link(&kept).unwrap(), target, "kept as a link");
-    assert_eq!(set_aside_for(&dir, &main), [kept.to_string_lossy().into_owned()]);
+    assert_eq!(
+        set_aside_for(&dir, &main).expect("the aside directory is read"),
+        [kept.to_string_lossy().into_owned()]
+    );
     let said = std::fs::read_to_string(dir.join("weather.txt")).unwrap();
     assert_eq!(said, "Sunny.\n", "the worktree holds main's file");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "Target.\n");
@@ -736,7 +767,11 @@ async fn a_link_set_aside_goes_back_as_a_link_where_the_merge_then_fails() {
     assert!(failed.contains("would be overwritten by merge"), "{failed}");
     let back = std::fs::read_link(dir.join("weather.txt")).unwrap();
     assert_eq!(back, Path::new("nowhere/at/all"));
-    assert!(set_aside_for(&dir, &main).is_empty());
+    assert!(
+        set_aside_for(&dir, &main)
+            .expect("the aside directory is read")
+            .is_empty()
+    );
     assert!(!aside::aside_of(&dir).exists(), "no directory is left");
 }
 
@@ -780,7 +815,10 @@ async fn a_deep_directory_where_main_adds_a_file_goes_whole_and_a_directory_main
         assert_eq!(read, format!("Mine {file}.\n"), "{file} kept as it was");
     }
     assert!(!kept.join("docs/b.txt").exists(), "docs/b.txt was not in the way");
-    assert_eq!(set_aside_for(&dir, &main).len(), 3);
+    assert_eq!(
+        set_aside_for(&dir, &main).expect("the aside directory is read").len(),
+        3
+    );
     assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "A file.\n");
     assert_eq!(std::fs::read_to_string(dir.join("docs/a.txt")).unwrap(), "Guide.\n");
     assert_eq!(
@@ -814,4 +852,18 @@ async fn a_deep_directory_set_aside_goes_back_whole_where_the_merge_then_fails()
     }
     assert_eq!(run(&dir, &["status", "--porcelain"]), status);
     assert!(!aside::aside_of(&dir).exists());
+}
+
+// A merge that failed and could not be taken back says so with what git said of it, and one taken back says only why it
+// failed: the worktree standing in a merge is not left unsaid. Fails where the failure of `merge --abort` is dropped.
+// Microseconds; the one test of the words that both merges (the work's into main, and main's into the work) say.
+#[test]
+fn a_merge_that_could_not_be_taken_back_says_so_with_what_git_said_of_it() {
+    let why = "CONFLICT in greeting.txt".to_string();
+    assert_eq!(with_abort(why.clone(), Ok(String::new())), why);
+    let said = with_abort(why.clone(), Err("fatal: index file corrupt".to_string()));
+    assert_eq!(
+        said,
+        "CONFLICT in greeting.txt\nThe merge could not be taken back, and is still under way: fatal: index file corrupt"
+    );
 }

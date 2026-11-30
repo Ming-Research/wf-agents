@@ -67,6 +67,7 @@ impl Drop for Turn {
 
 impl std::fmt::Debug for Machines {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // default: a poisoned lock is taken over to print the names of the machines, a debug text.
         let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
         f.debug_struct("Machines")
             .field("of", &of.keys().collect::<Vec<_>>())
@@ -85,6 +86,7 @@ impl Machines {
 
     /// The machine of this label, made the first time it is named.
     fn machine(&self, label: &str) -> Arc<Machine> {
+        // default: a poisoned lock is taken over because the map of machines it guards is only added to and is sound.
         let mut of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
         (of.entry(label.to_string()).or_insert_with(|| {
             Arc::new(Machine {
@@ -99,6 +101,7 @@ impl Machines {
     /// Whether a measurement holds the turn on the machine of this label: no machine is held that no measurement ever
     /// asked for.
     pub(crate) fn held(&self, label: &str) -> bool {
+        // default: a poisoned lock is taken over to read the map of machines, which is sound.
         let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
         of.get(label)
             .is_some_and(|machine| machine.turn.available_permits() == 0)
@@ -110,6 +113,7 @@ impl Machines {
         machine
             .sharing
             .lock()
+            // default: a poisoned lock is taken over to add to the list of projects sharing a machine, which is sound.
             .unwrap_or_else(PoisonError::into_inner)
             .push(busy);
     }
@@ -159,6 +163,8 @@ impl Machines {
             _permit: permit,
         };
         loop {
+            // default: a poisoned lock is taken over, and a project that has been dropped (its weak link gone) has no
+            // runs to wait for, so leaving it out is correct.
             let sharing: Vec<Arc<dyn Busy>> = (machine.sharing.lock().unwrap_or_else(PoisonError::into_inner))
                 .iter()
                 .filter_map(Weak::upgrade)
