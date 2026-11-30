@@ -1092,8 +1092,6 @@ pub struct QuestionPage {
     /// The engine itself asked it, and not the cell's agent.
     pub engine: bool,
     pub waits: bool,
-    /// Its latest version is marked `tree`: the option taken goes into the design tree.
-    pub tree: bool,
     /// The latest version withdraws it, for this reason; none while it stands.
     pub withdrawn: Option<String>,
     /// What it asks, its options and the one it recommends, counted from one; of a question withdrawn, none.
@@ -1148,12 +1146,11 @@ impl QuestionPage {
         let skipped = decide::skipped(&kept.flow.flow, &work.records);
         (decide::questions::questions(&work.records).into_iter())
             .map(|(name, q)| {
-                let (ask, options, recommends, withdrawn, tree) = match work.question(q.latest) {
+                let (ask, options, recommends, withdrawn) = match work.question(q.latest) {
                     Some(work::Question::Asked {
                         ask,
                         options,
                         recommends,
-                        tree,
                         ..
                     }) => {
                         let options = (options.iter())
@@ -1162,10 +1159,10 @@ impl QuestionPage {
                                 follows: o.follows.clone(),
                             })
                             .collect();
-                        (Some(ask.clone()), options, *recommends, None, *tree == Some(true))
+                        (Some(ask.clone()), options, *recommends, None)
                     }
-                    Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone()), false),
-                    None => (None, Vec::new(), None, None, false),
+                    Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone())),
+                    None => (None, Vec::new(), None, None),
                 };
                 // Why its cell does not run says why a question that stands holds nothing: one answered or withdrawn
                 // holds nothing and has nothing to be answered, so it says none.
@@ -1184,7 +1181,6 @@ impl QuestionPage {
                     version: kept.question_version(&q.latest.cell, q.latest.at),
                     engine: q.latest.engine,
                     waits: q.latest.waits,
-                    tree,
                     withdrawn: withdrawn.or_else(|| q.latest.withdrawn.then(String::new)),
                     ask,
                     options,
@@ -4370,7 +4366,6 @@ pub(crate) mod tests {
             version: Some(1),
             engine: false,
             waits: false,
-            tree: false,
             withdrawn: None,
             ask: Some("Let it merge?".to_string()),
             options: Vec::new(),
@@ -5882,8 +5877,9 @@ pub(crate) mod tests {
 
     // What a return was sent back for reaches the page as the key its words have and every value the reason records,
     // each under the name of its field and in the order the reason holds them: a list is one value for each of its
-    // elements, and what a gate or a dialogue names, the changes a round left and the answer marked `tree` that changed
-    // nothing of the tree are given as the page reads them (`Unmet` of `client/src/works-api.ts`). Milliseconds.
+    // elements, and what a gate or a dialogue names, the changes a round left and, of a return kept before, the question
+    // whose answer it left out of the tree are given as the page reads them (`Unmet` of `client/src/works-api.ts`).
+    // Milliseconds.
     #[test]
     fn each_reason_a_return_was_sent_back_reaches_the_page_by_its_key_with_every_value_it_records() {
         let block = |name: &str| BlockId::from(name);

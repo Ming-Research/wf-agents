@@ -728,7 +728,6 @@ impl Node {
             ask: format!("Which way for {name}?"),
             name,
             waits,
-            tree: None,
             recommends: Some(1),
             options: vec![
                 way("the short way", "less to read"),

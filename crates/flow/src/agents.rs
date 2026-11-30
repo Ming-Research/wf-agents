@@ -1486,9 +1486,8 @@ pub struct SentBackFaults {
     pub uncommitted: String,
     /// `{changes}` the same, where a merge is under way in the worktree, begun and not committed.
     pub merging: String,
-    /// `{name}` a question of the work marked `tree`, with the owner's answer to its latest version, where the return
-    /// writes a block handed in only with the answer in the design tree (`answers_in_the_tree`) and the work's change
-    /// against main changes nothing in the tree.
+    /// Of a return read while a question said whether the option taken goes into the design tree, `{name}` one so marked
+    /// whose answer the work's change had not written there: no return is sent back for it, and one kept is shown so.
     pub tree_unchanged: String,
     /// `{line}` a line of a block whose lines name entries of the design tree (`names_tree_entries`) that is not
     /// written as the tree's format (`agents/tree.toml`) refers to an entry, or names one the tree on the work's branch
@@ -2312,10 +2311,6 @@ pub struct CheckValues {
 #[serde(deny_unknown_fields)]
 pub struct Found {
     pub conflict: String,
-    /// Questions of the work marked `tree` have the owner's answer to their latest version, and the work's change
-    /// against main changes nothing in the design tree: `{questions}` their names, one to a line, and `{main}` the main
-    /// branch's name. Said after `conflict` where both are found, a blank line between.
-    pub tree_unchanged: String,
     /// The commit that would merge, main taken in, has these faults in the forms of the design tree's files, where the
     /// work's own change against main changes the tree: `{faults}` each, a line to a fault, as `agents/tree.toml` words
     /// it.
