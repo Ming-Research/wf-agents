@@ -99,6 +99,9 @@ fn a_remark_loads_back_on_its_version_and_the_last_on_a_version_stands() {
     );
 }
 
+/// A way of changing the work's first remark, given the place of another question's version.
+type Change = fn(&mut Work, Seq);
+
 // Reference: decision tables-only-added-to: a remark kept is never changed or left out. Fails where a work whose remark
 // the store holds is saved with another text, on another version or without it.
 #[test]
@@ -113,7 +116,7 @@ fn a_remark_the_store_holds_is_refused_changed_or_missing() {
     store.save(work, &d.work).expect("the work is saved");
     let at = d.work.remarks[0].at;
     let scope = version_of(&d, "scope");
-    let changes: [(Divergence, fn(&mut Work, Seq)); 3] = [
+    let changes: [(Divergence, Change); 3] = [
         (Divergence::Changed, |w, _| w.remarks[0].text.push_str(" Or 2.")),
         (Divergence::Changed, |w, scope| w.remarks[0].version = scope),
         (Divergence::Missing, |w, _| w.remarks.clear()),
