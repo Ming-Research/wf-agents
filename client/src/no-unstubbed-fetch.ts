@@ -18,6 +18,7 @@ export function takeUnstubbed(): string[] {
 
 function refuse(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const address = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  // default: `fetch` sends a GET where the request names no method, so that is the method this request has.
   unstubbed.push(`${init?.method ?? 'GET'} ${address}`);
   return Promise.reject(new TypeError(`${address}: the test sent a request it did not stub`));
 }
