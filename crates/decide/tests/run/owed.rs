@@ -20,6 +20,7 @@ fn judge() -> Spec {
     let mut s = spec();
     s.outputs.push("opinions".into());
     s.told.woken_to_judge = vec!["opinions".into()];
+    s.judges = BTreeMap::from([("opinions".into(), vec!["plan".into()])]);
     let verdict = Verdict {
         fails: "no".to_string(),
         dialogue: "opinions".into(),
@@ -117,30 +118,50 @@ fn unchanged(block: &str) -> Write {
     }
 }
 
-// A version handed in as changing nothing is new to no cell (design document `data-and-context`, 9): it answers no
-// point, changes nothing the other side watches, and brings no point.
+// A version handed in as changing nothing is new to no cell (design document `data-and-context`, 9): the maker's plan,
+// handed in so, changes nothing the judge watches, and answers no point.
 #[test]
-fn a_version_handed_in_as_changing_nothing_answers_nothing_and_brings_no_point() {
+fn a_version_handed_in_as_changing_nothing_answers_nothing() {
     let owed = vec![Unmet::WordOwed {
         name: "opinions".into(),
         watched: vec!["plan".into()],
     }];
-    // The maker's plan, handed in unchanged, changes nothing the judge watches.
-    let s = maker();
     assert_eq!(
-        step(vec![handed_in(vec![unchanged("plan")])], &s),
-        send_back(owed.clone())
+        step(vec![handed_in(vec![unchanged("plan")])], &maker()),
+        send_back(owed)
     );
-    // The maker's answer, handed in unchanged, answers no point.
-    assert_eq!(step(vec![handed_in(vec![unchanged("opinions")])], &s), send_back(owed));
-    // The judge's points, handed in unchanged beside its fail, bring none.
-    let none = vec![Unmet::NoPoint {
-        block: "verdict".into(),
-        value: "no".to_string(),
-        name: "opinions".into(),
+}
+
+// What is written in a dialogue is never handed in as changing nothing, for it is meant for the other side and is always
+// new to it: the return is sent back for the mark alone, and the version is read as one that matters, so that it is not
+// said besides to answer no point or to bring none.
+#[test]
+fn what_is_written_in_a_dialogue_handed_in_as_changing_nothing_is_sent_back_for_that_alone() {
+    let marked = vec![Unmet::UnchangedDialogue {
+        block: "opinions".into(),
     }];
+    // The maker's answer.
+    assert_eq!(
+        step(vec![handed_in(vec![unchanged("opinions")])], &maker()),
+        send_back(marked.clone())
+    );
+    // The judge's points beside its fail.
     let fail = vec![valued("verdict", "no"), unchanged("opinions")];
-    assert_eq!(step(vec![handed_in(fail)], &judge()), send_back(none));
+    assert_eq!(step(vec![handed_in(fail)], &judge()), send_back(marked.clone()));
+    // The doubter's points: a cell that judges in a dialogue and hands in no verdict.
+    let mut doubter = spec();
+    doubter.outputs.push("opinions".into());
+    doubter.judges = BTreeMap::from([("opinions".into(), vec!["plan".into()])]);
+    assert_eq!(
+        step(vec![handed_in(vec![unchanged("opinions")])], &doubter),
+        send_back(marked)
+    );
+    // Not marked, each is taken.
+    let answer = vec![prose("opinions")];
+    assert_eq!(step(vec![handed_in(answer.clone())], &maker()), finish(answer.clone()));
+    assert_eq!(step(vec![handed_in(answer.clone())], &doubter), finish(answer));
+    let points = vec![valued("verdict", "no"), prose("opinions")];
+    assert_eq!(step(vec![handed_in(points.clone())], &judge()), finish(points));
 }
 
 // A choice handed in again with the value it has changes nothing, whether its writer marks it so or not, as the walk

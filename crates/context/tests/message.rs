@@ -664,6 +664,8 @@ reasons! {
     DealtWithNothing => "dealt_with_nothing",
     WrittenOver { block: BlockId::from("b"), version: Seq(1) } => "written_over",
     ChoiceChanged { block: BlockId::from("b") } => "choice_changed",
+    UnchangedDialogue { block: BlockId::from("b") } => "unchanged_dialogue",
+    UnchangedFirst { block: BlockId::from("b") } => "unchanged_first",
     AsksAndWorks => "asks_and_works",
     NotWatched { name: "x".into() } => "not_watched",
     NotATool { name: "x".into() } => "not_a_tool",

@@ -57,15 +57,18 @@ the owner's pauses, when a work is at its end.
    once the items have merged or were cancelled.
 
 9. What the round hands in becomes new versions of the cell's outputs. They are new to the other cells that watch them,
-   and not to the cell that wrote them. A round that hands in nothing new makes nothing new, and no cell runs because
-   of it. The same holds for a version its writer hands in as changing nothing in meaning: it is kept, and is new to
-   no cell, and for a text that holds nothing, where none was written before it or the one before holds nothing, and
-   always for an entry added to a record of entries, as the owner's words are (decision meaning-told-by-the-writer). A
-   change stops there. What a round committed to the work's branch is handed in by the round that ends its cell's work:
-   a return that asks for calls, or a round entered for the owner's words while the cell waits for results, hands in
-   none of it. While such a cell waits, no read of the branch (another line's round, the first read after taking main
-   in, the engine's acts) takes its head or design tree; the run entered for the results hands in all the branch holds
-   beyond the records. So no cell runs on a branch whose work is not finished (decision
+   and not to the cell that wrote them. A round that hands in nothing new makes nothing new, and no cell runs because of
+   it. The same holds for a version its writer hands in as changing nothing in meaning: it is kept, and is new to no
+   cell, and for a text that holds nothing, where none was written before it or the one before holds nothing, and always
+   for an entry added to a record of entries, as the owner's words are (decision meaning-told-by-the-writer). A return
+   that names as handed in so what its cell writes in a dialogue (36), or a block with no version before it, is sent
+   back, for what is written in a dialogue is meant for the other side and is always new to it, and a first version has
+   nothing before it to leave unchanged; the walk keeps reading such a mark as it always did, so that what is recorded
+   replays. A change stops there. What a round committed to the work's branch is handed in by the round that ends its
+   cell's work: a return that asks for calls, or a round entered for the owner's words while the cell waits for results,
+   hands in none of it. While such a cell waits, no read of the branch (another line's round, the first read after
+   taking main in, the engine's acts) takes its head or design tree; the run entered for the results hands in all the
+   branch holds beyond the records. So no cell runs on a branch whose work is not finished (decision
    a-version-read-at-a-rounds-end-is-that-rounds).
 
 10. Between two rounds of a cell a datum it watches may have gone on by several versions: two cells before it went back
@@ -195,8 +198,8 @@ new session lacks it.
 30. A cell that may ask the owner a question has a datum of its own for its questions, which it writes and watches. A
     question asks for a choice and says whether the work waits for the answer (principle a-question-is-a-choice). The
     choices of a plan are put to the owner by the cell the flow has for it on the line that wrote the plan, once the
-    plan's reviews passed it; a study asks where its conclusion turns on a choice; any other cell asks only for what it
-    cannot go on without. The owner's answer is the option taken and nothing else, written as the next version of that
+    plan's reviews passed it; a study asks where its conclusion turns on a choice; any other cell asks only for what
+    the owner alone can give. The owner's answer is the option taken and nothing else, written as the next version of that
     datum. A version that asks, whoever wrote it, is new to no cell: an answer is new to the cells that watch the
     questions it answers, the cell whose questions they are and the one that took charge from it (28), and the one that
     acts follows the option taken. A session reopened is filled with the answer as with any datum.
@@ -302,7 +305,9 @@ new session lacks it.
 42. The engine sends back a return that plainly leaves the word owed on the one that handed it in: the maker's, woken
     by a point, that answers no point, changes nothing its judge watches and asks no question the work waits for; a
     judge's fail that brings no point. So too a maker's, woken by `check`, that leaves nothing that runs the check
-    again (40). A return with a question the work waits for is not sent back for a block it leaves out.
+    again (40). Likewise one that names what it writes in a dialogue, or a block with no version before it, as handed in
+    changing nothing in meaning (9): it is sent back for that mark alone, and the version it marks is read as one that
+    matters. A return with a question the work waits for is not sent back for a block it leaves out.
 
 43. A maker woken by anything else, such as what the item asks, an answer or a session reopened, that finds nothing to
     change hands in nothing, and no judge runs (9). Woken by the owner's words, it answers them (35).

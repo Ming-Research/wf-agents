@@ -21,6 +21,7 @@ mod paused;
 mod paused_answers;
 mod rounds;
 mod stalling;
+mod unchanged;
 
 use std::collections::BTreeMap;
 
@@ -40,6 +41,7 @@ struct Spec {
     told: Told,
     answered_by: BTreeMap<BlockId, Answer>,
     dialogues: BTreeMap<BlockId, Vec<BlockId>>,
+    judges: BTreeMap<BlockId, Vec<BlockId>>,
     questions: Option<BlockId>,
     words: Option<BlockId>,
 }
@@ -55,6 +57,7 @@ impl Spec {
             told: &self.told,
             answered_by: &self.answered_by,
             dialogues: &self.dialogues,
+            judges: &self.judges,
             questions: self.questions.as_ref(),
             words: self.words.as_ref(),
             stuck: None,
@@ -94,6 +97,7 @@ fn spec() -> Spec {
         },
         answered_by: BTreeMap::new(),
         dialogues: BTreeMap::new(),
+        judges: BTreeMap::new(),
         questions: None,
         words: None,
     }
