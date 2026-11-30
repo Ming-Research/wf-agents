@@ -1194,7 +1194,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     await act(async () => undefined);
     // It is Markdown, as a message in the item's talk is, under who wrote it and how long ago.
     expect(remarks(el)).toEqual([
-      ['cw-remark', ['Architect', '12m ago'], expect.stringMatching(/<p>Take <strong>1<\/strong>\.<\/p>.*<p>It is short\.<\/p>/s)],
+      ['cw-remark', ['Architect', '12m ago'], '<p>Take <strong>1</strong>.</p><p>It is short.</p>'],
       null,
       null,
     ]);
@@ -1229,7 +1229,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     ]);
   });
 
-  it("shows the remark of a question answered once its card is unfolded, under the options that say the one taken", async () => {
+  it('shows the remark of a question answered once its card is unfolded, under the options it was answered by', async () => {
     const remark = { version: 30, at: Date.now() - 60_000, text: 'Take 2.' };
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },

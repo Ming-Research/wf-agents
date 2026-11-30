@@ -5764,10 +5764,10 @@ mod tests {
 
     const NONE_YET: &str = "    no remark on it yet: wf-agents remark <work> scope 2 --text TEXT";
 
-    // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that it is
-    // on what was asked before where the question was asked anew since; and that its latest version has none, with how to
-    // write one, where it stands unanswered. Fails where a remark on an earlier version is taken for one on the latest, or
-    // where an answered question or one no version names is said to want one.
+    // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that
+    // it is on what was asked before where the question was asked anew since; and that its latest version has none,
+    // with how to write one, where it stands unanswered. Fails where a remark on an earlier version is taken for one on
+    // the latest, or where an answered question or one no version names is said to want one.
     #[test]
     fn a_question_is_shown_with_its_remark_or_that_its_latest_version_has_none_yet() {
         assert_eq!(remark_lines(&scope(None), false), [NONE_YET]);
@@ -5806,9 +5806,9 @@ mod tests {
         assert_eq!(remark_lines(&unnamed, false), Vec::<String>::new());
     }
 
-    // Reference: principle a-look-brings-back-little: among the rest of a work a remark is one line, cut and saying how to
-    // see it whole, however long it is; the questions alone give it whole, line by line. Fails where a remark's length
-    // reaches what `show` prints of the work, or where the whole is not given or the cut not said.
+    // Reference: principle a-look-brings-back-little: among the rest of a work a remark is one line, cut and saying how
+    // to see it whole, however long it is; the questions alone give it whole, line by line. Fails where a remark's
+    // length reaches what `show` prints of the work, or where the whole is not given or the cut not said.
     #[test]
     fn a_remark_is_one_line_among_the_rest_of_a_work_and_whole_among_its_questions() {
         let lines = scope(remark_of(Some(2), "Take 1.\n\nIt is short.\n"));
@@ -5860,8 +5860,9 @@ mod tests {
         );
     }
 
-    // A remark is on a version of a question of a work, and is given its text by one of two ways: the command has no default
-    // for any of them. Fails where it is read with one left out, with both texts or with a version that is no number.
+    // A remark is on a version of a question of a work, and is given its text by one of two ways: the command has no
+    // default for any of them. Fails where it is read with one left out, with both texts or with a version that is no
+    // number.
     #[test]
     fn a_remark_is_refused_where_it_does_not_say_what_it_is_on_or_what_it_says() {
         use clap::Parser;
