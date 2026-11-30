@@ -338,7 +338,7 @@ impl Api for Gh {
 
     async fn runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Listed, Failed> {
         let path = format!(
-            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch&per_page=50",
+            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch&per_page=100",
             self.repository
         );
         // GitHub answers 304 to a request that names the entity tag of the answer it would give again, and does not
@@ -351,9 +351,13 @@ impl Api for Gh {
                 let listed = read_json(&answer.body, |e| {
                     format!("GitHub's answer to GET {path} is not JSON: {e}")
                 })?;
-                let runs = self.listed(&path, "workflow_runs", listed, 50).await?;
+                // The latest runs alone are what is asked for, and each look asks for them anew: the list of every run
+                // is long, and GitHub gives no more than the latest thousand of it, whatever its total.
+                let runs = listed["workflow_runs"]
+                    .as_array()
+                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
                 Ok(Listed::Runs {
-                    runs: read_all(&path, "workflow_runs", &runs, run)?,
+                    runs: read_all(&path, "workflow_runs", runs, run)?,
                     tag: answer.tag,
                 })
             }
