@@ -126,12 +126,13 @@ describe("the architect's remark on a question's card", () => {
         expect.soft(Number.parseFloat(look.borderTopWidth), name).toBeGreaterThan(0);
         expect.soft(look.borderBottomWidth, name).toBe(look.borderTopWidth);
         expect.soft([look.borderLeftWidth, look.borderRightWidth], name).toEqual(['0px', '0px']);
-        // It stands under the options, inside the card.
+        // It stands under the options, and inside the card, once a card unfolded has grown to its height.
         const at = remark.getBoundingClientRect();
         expect.soft(at.height, name).toBeGreaterThan(0);
         const options = (card.querySelector('.cw-options') as HTMLElement).getBoundingClientRect();
         expect.soft(at.top, name).toBeGreaterThanOrEqual(options.bottom);
-        expect.soft(at.bottom, name).toBeLessThan(card.getBoundingClientRect().bottom);
+        const below = () => card.getBoundingClientRect().bottom - remark.getBoundingClientRect().bottom;
+        await expect.poll(below, { message: name }).toBeGreaterThan(0);
       }
       // The three frames are of three colours: each line takes its own card's, not one that all share.
       expect(new Set(frames).size).toBe(3);
