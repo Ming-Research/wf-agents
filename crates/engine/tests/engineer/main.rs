@@ -129,6 +129,7 @@ extern crate test_support;
 mod support;
 
 mod asking;
+mod dialogue_marks;
 mod groups;
 mod merging;
 mod reading;
