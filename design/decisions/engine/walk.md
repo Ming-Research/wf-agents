@@ -27,35 +27,6 @@ Each of these has a limit at which the work waits for the owner: a cell's runs i
 - replaced: Recording and reporting counts of a work's loops, with nothing limited, was on main; the owner changed it, because a loop that spends nothing but keeps going round still needs a limit or a count.
 - rejected: an agent proposed counting a cell's ways round separately for each cell that sends it back, so that one pair pushing back and forth stops it; the owner rejected it, because a send-back is itself a fault, and three abnormal send-backs are never let go unsolved.
 
-### decision a-question-that-waits-holds-its-cell
-A question its cell waits for holds the work at that cell while the cell applies, until its latest version is answered: no later cell runs, and the answer runs the cell again.
-- replaced: A question its cell waits for holding the work whether or not the cell applied was on main; the owner changed it, because a skipped cell does not run to take the answer, so the work stopped at a cell it would not run.
-- replaced: A cell that asked a question it waits for leaving whatever waited for the answer out of what it dealt with, so that it stayed new, was on main; the owner changed it, because the question itself brings the cell back, which is what its stop flag was set for.
-
-### decision dependencies-hold-a-started-work-where-it-would-run
-A precondition only a source outside the work can make hold, of a cell a run of which has finished, holds back the run the walk comes to, and the work waits at that cell; a round under way ends.
-- replaced: A precondition holding the work at its own cell whatever made it hold was on main; the owner changed it, because a started work that comes to wait for items would stand at the first cell, and the page could not show where it is, which a pause already does.
-
-### decision a-work-no-cell-can-move-is-stalled
-A work that waits only for what cells write, none of which will run, is stalled: it is shown halted with the walk's reason, worked out each time; it waits on no one, and nothing is recorded for it.
-- rejected: an agent proposed counting a stalled work as waiting on the owner, with a card; the owner rejected it, because the owner can do nothing on the card, and a stall is a path the flow left open, which is to be closed where it is seen.
-
-### decision a-stall-is-said-in-one-sentence
-The page and the command line say why a work stalled in the one sentence the engine puts together from the parts in `[stalled]` of the flow's `waits.toml`.
-- replaced: The page and the command line each having their own words for a stall was on main; the owner changed it, because then the page and the command line say it in one way.
-
-### decision what-a-run-wrote-may-wait-for-the-outside
-When only cells keep a precondition from holding, and the latest run of each said that what it wrote waits for a block from outside the work (`waits_for`), the work waits for that source.
-- rejected: an agent proposed showing such a work as waiting on the owner; the owner rejected it, because it waits for main to pass, not for the owner.
-
-### decision a-paused-work-names-the-cell-it-would-run
-For a paused work, the walk names the cell the work would run once it is let go on, and the page and the command line show that cell.
-- rejected: an agent proposed that the page work the cell out from the states of the cells; the owner rejected it, because the next cell is the engine's to choose by the flow, and the page works out no state of its own.
-
 ### decision dependencies-reach-the-walk-as-a-datum
 The walk learns whether the items a work depends on have merged or been cancelled only from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.
 - rejected: an agent proposed a named test that reads in memory whether the items the work depends on merged; the owner rejected it, because then a replay of the work's records could not reach the same decision.
-
-### decision a-run-records-the-version-its-cell-last-worked-from
-The cause a run begins for records, beside the version the cell consumed, the version it last worked from, which the walk works out as the run begins and the page shows; a cause kept before has none.
-- rejected: an agent proposed working the version out on the page, as it is drawn, by today's flow; the owner rejected it, because after the flow changes a past run could show a number different from the one its message had, the past being read by today's flow and not as it ran.
