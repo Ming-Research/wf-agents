@@ -4,7 +4,7 @@
 //! compiled cell does not hold as one is handed in unchecked.
 //!
 //! The reference is the definition in the design document `data-and-context`, 36, read from the flow's files and not
-//! from the compiler: a dialogue is a datum two cells write and both watch by its name.
+//! from the compiler: a dialogue is a datum two cells write and both watch by its name, not as one of a group.
 
 use std::collections::BTreeMap;
 
@@ -19,7 +19,10 @@ fn every_cell_that_writes_and_watches_a_block_with_another_holds_it_as_a_dialogu
     // Each block that cells write and watch, with those cells.
     let mut shared: BTreeMap<&BlockId, Vec<usize>> = BTreeMap::new();
     for (i, cell) in cells.iter().enumerate() {
-        for block in cell.outputs.iter().filter(|b| cell.runs_on.contains(b)) {
+        // What a cell watches as one of a group, such as the plan its makers bring up to date, is no datum it watches by
+        // its name, and so no dialogue.
+        let by_name = |b: &&BlockId| cell.runs_on.contains(b) && !cell.groups.values().any(|g| g.contains(b));
+        for block in cell.outputs.iter().filter(by_name) {
             shared.entry(block).or_default().push(i);
         }
     }
