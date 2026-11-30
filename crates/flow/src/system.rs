@@ -251,6 +251,8 @@ fn rules(agents: &Agents, flow: &Compiled, name: &str) -> Result<Part, String> {
     let (text, source) = match (flow.rules.get(name), agents.rules.get(name)) {
         (Some(text), _) => (text.as_str(), format!("rules/{name}.md")),
         (None, Some(set)) => {
+            // default: the directory label of the constant rules path only builds the name of a file in a message, and
+            // a set that is missing is refused.
             let dir = RULES_FILE.rsplit_once('/').map_or("", |(dir, _)| dir);
             (set.text.as_str(), agents.source(&format!("{dir}/{}", set.file)))
         }
@@ -419,6 +421,8 @@ pub fn check(parts: &[Part], settings: &Settings, fills: impl Fn(&str) -> bool) 
             if part.of == Of::Project {
                 continue;
             }
+            // default: `named_in(..).err().unwrap_or_default()` takes the names with no value from the `Err`, and none
+            // where all have values.
             for name in settings.named_in(&text.text).err().unwrap_or_default() {
                 said(format!(
                     "{}: names the setting `{name}`, which has no value",
@@ -662,6 +666,7 @@ pub fn as_written(pieces: &[Piece]) -> String {
 /// The text in a fenced block, so that nothing it holds reads as the structure of the words around it, a heading or a
 /// list: the fence is longer than any run of backquotes in it, and at least three.
 pub fn fenced(text: &str) -> String {
+    // default: a text with no run of backquotes has the longest run 0, and the fence is then the shortest allowed.
     let longest = (text.split(|c| c != '`')).map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     format!("{fence}\n{text}\n{fence}")

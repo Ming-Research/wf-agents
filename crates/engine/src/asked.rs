@@ -152,6 +152,8 @@ pub(crate) fn record(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId
 fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u64>) -> String {
     let text = |entry: Entry| writes.must(entry.key());
     let version = version.to_string();
+    // default: a question asked for the first time has no earlier version, and the empty text is what picks the `asked`
+    // words rather than `asked anew`.
     let was = was.map_or_else(String::new, |was| was.to_string());
     match question {
         Question::Asked {
@@ -173,6 +175,7 @@ fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u6
                     fill(text(Entry::Option), &places)
                 })
                 .collect();
+            // default: a question that recommends no option leaves out the words that recommend one.
             let recommends = recommends.map_or_else(String::new, |r| {
                 fill(text(Entry::Recommends), &[("option", r.to_string().as_str())])
             });

@@ -128,6 +128,7 @@ impl Records {
     /// they name it by.
     pub fn number<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>, at: Seq) -> Option<u64> {
         let places = self.places(datum);
+        // default: none is the documented answer for a place where no version was written.
         places.binary_search(&at).ok().map(|i| i as u64 + 1)
     }
 
@@ -139,6 +140,7 @@ impl Records {
     /// The place the datum's version of this number was written at, the other way of [`Records::number`]; none where
     /// it has no version of that number.
     pub fn place<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>, number: u64) -> Option<Seq> {
+        // default: none is the documented answer for a number that no version has.
         let i = usize::try_from(number).ok()?.checked_sub(1)?;
         self.places(datum).get(i).copied()
     }
@@ -215,6 +217,7 @@ impl Records {
 
     /// The place the next entry would take: one after the latest of every entry's.
     pub fn next_place(&self) -> Seq {
+        // default: records with no entry give place 0, which is the first place.
         Seq(self.entry_places().map(|at| at.0 + 1).max().unwrap_or(0))
     }
 

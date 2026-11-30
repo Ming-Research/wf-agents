@@ -90,10 +90,10 @@ const reasoned = (comments: Comment[], lines: string[], line: number): boolean =
 const isFunction = (node: Node | undefined): node is Node =>
   node !== undefined && (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression');
 
-// Whether a block, or the body of a function, ends in a `throw`: the failure is refused.
+// Whether a block, or the body of a function or of a catch clause, ends in a `throw`: the failure is refused.
 const endsInThrow = (node: Node | undefined): boolean => {
   if (node === undefined) return false;
-  const body = isFunction(node) ? node.body : node;
+  const body = isFunction(node) || node.type === 'CatchClause' ? node.body : node;
   if (body === undefined || Array.isArray(body) || body.type !== 'BlockStatement') return false;
   const statements = body.body;
   return Array.isArray(statements) && statements.at(-1)?.type === 'ThrowStatement';

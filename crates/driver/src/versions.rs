@@ -117,6 +117,8 @@ pub(crate) fn keep(store: &mut dyn Storage, flow: Compiled) -> Result<Installed,
     let outline = Outline::of(&flow);
     let files = (flow.files.iter())
         .map(|(path, text)| {
+            // default: if the version's table lacks a file, the digest is computed from the file's own text, which is
+            // the same value.
             let digest = version.files.get(path).cloned().unwrap_or_else(|| work::digest(text));
             (path.clone(), (digest, text.clone()))
         })
@@ -234,6 +236,8 @@ pub(crate) fn ended_unkept(records: &Records) -> End {
 /// the installed version begins a new session as the driver next follows the work's sessions, as for any other change
 /// of them.
 pub(crate) fn put_on(work: &mut Work, now: Time, from: Option<&Outline>, to: &Installed) {
+    // default: a work on no version kept has nothing to renumber, so the identity reading is the correct one
+    // (documented).
     let reading = from.map_or_else(Reading::default, |outline| {
         flow::reading(&to.outline, outline.earlier_ids.len())
     });

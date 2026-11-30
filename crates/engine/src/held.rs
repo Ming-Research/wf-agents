@@ -47,6 +47,7 @@ pub fn sends_back(flow: &Compiled, work: &Work, run: RunId) -> bool {
     with_run(flow, work, run, |log, requires| {
         matches!(run::next(log, requires, Hold::Nothing), Step::SendBack { .. })
     })
+    // default: a run not in the work or whose cell the flow lacks has no round to send back, so false is true.
     .unwrap_or(false)
 }
 

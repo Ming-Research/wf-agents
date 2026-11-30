@@ -47,6 +47,8 @@ pub fn refuses(begin: Begin, said: &str) -> bool {
 /// The tokens of one call to the model, as its `usage` gives them: what was written to the cache is split into what is
 /// kept an hour and what five minutes, all of it five minutes where the call does not split it.
 pub fn tokens(usage: &Value) -> Tokens {
+    // default: a count the usage does not give reads as 0, and every caller sets `unread` from `counted(usage)`, so the
+    // cost is priced as not known.
     let n = |v: &Value| v.as_u64().unwrap_or(0);
     let written = n(&usage["cache_creation_input_tokens"]);
     let written_long = n(&usage["cache_creation"]["ephemeral_1h_input_tokens"]).min(written);
@@ -138,10 +140,13 @@ struct Called {
 fn reported(result: &Value) -> Reported {
     let micros = |usd: f64| (usd.max(0.0) * 1_000_000.0).round() as u64;
     let usage = &result["usage"];
+    // default: a count the result's usage does not give reads as 0, and `uncounted` says the round's cost is not known.
     let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
     let context = (usage["iterations"].as_array())
         .and_then(|calls| calls.last())
         .map(|call| {
+            // default: a count the result's usage does not give reads as 0, and `uncounted` says the round's cost is
+            // not known.
             let n = |key: &str| call[key].as_u64().unwrap_or(0);
             n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens")
         });
@@ -154,6 +159,7 @@ fn reported(result: &Value) -> Reported {
             read: tokens("cache_read_input_tokens"),
             output: tokens("output_tokens"),
             thinking: usage["output_tokens_details"]["thinking_tokens"].as_u64(),
+            // default: a result with no `num_turns` reads as 0 turns, which only the page shows.
             turns: result["num_turns"].as_u64().unwrap_or(0),
             context,
         },
@@ -224,6 +230,7 @@ impl program::Reader for Read {
     fn line(&mut self, line: &[u8]) -> Line {
         self.lines += 1;
         let kept = |said| Line { kept: true, said };
+        // default: a line that is no text is counted in `unreadable`, which prices the round as not known.
         let Ok(text) = std::str::from_utf8(line) else {
             self.unreadable += 1;
             return kept(Vec::new());
@@ -237,6 +244,7 @@ impl program::Reader for Read {
         if text.starts_with(PARTIAL) && !starts && !ends && !self.attempts.wants(text) {
             return Line::default();
         }
+        // default: a line that is no JSON is counted in `unreadable`, which prices the round as not known.
         let Ok(v) = serde_json::from_str::<Value>(text) else {
             self.unreadable += 1;
             return kept(Vec::new());
@@ -259,6 +267,8 @@ impl program::Reader for Read {
                 let own = starts && v["parent_tool_use_id"].is_null();
                 if own {
                     let usage = &v["event"]["message"]["usage"];
+                    // default: a count the live message does not give shows as 0 in the feed of what the agent did,
+                    // which nothing else reads; the cost is priced from the result.
                     let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
                     said.push(Said::Own {
                         fresh: tokens("input_tokens"),
@@ -391,6 +401,8 @@ impl program::Reader for Read {
     /// that is an error saying so; none where it holds anything else, as where the program reached the model.
     fn refusal(&self) -> Option<Begin> {
         let result = self.result.as_ref().filter(|_| self.lines == 1)?;
+        // default: a result that cannot be read gives no refusal (`None`), and the unreadable result is told elsewhere,
+        // by `returned` and `Reported::unreadable`.
         let result = Result::deserialize(result).ok().filter(|result| result.is_error)?;
         let said = result.said();
         [Begin::New, Begin::Resume]
@@ -417,11 +429,17 @@ impl Read {
         let content = message["message"]["content"].as_array().into_iter().flatten();
         let mut said = Vec::new();
         for used in content.filter(|c| c["type"] == "tool_use") {
+            // default: the live feed of what the agent did is shown and read by nothing else: a tool use with no id or
+            // name is shown without them, and a line nobody can read is counted by the reader (`unreadable`), which
+            // prices the round not known.
             let id = used["id"].as_str().unwrap_or_default().to_string();
             if self.tools.contains(&id) {
                 continue;
             }
             self.tools.push(id.clone());
+            // default: the live feed of what the agent did is shown and read by nothing else: a tool use with no id or
+            // name is shown without them, and a line nobody can read is counted by the reader (`unreadable`), which
+            // prices the round not known.
             let name = used["name"].as_str().unwrap_or_default().to_string();
             let on: String = used["input"].to_string().chars().take(ON).collect();
             said.push(Said::Tool { id, name, on });
@@ -441,6 +459,7 @@ impl Read {
         let (Some(id), Some(usage)) = (message["id"].as_str(), message.get("usage")) else {
             return;
         };
+        // default: an unnamed model stays empty and has no learned price, so the call is priced as not known.
         let model = message["model"].as_str().unwrap_or_default().to_string();
         let (unread, tokens) = (!counted(usage), tokens(usage));
         match self.place(id) {
@@ -459,6 +478,7 @@ impl Read {
         let Some(id) = message["id"].as_str() else {
             return;
         };
+        // default: an unnamed model stays empty and has no learned price, so the call is priced as not known.
         let model = message["model"].as_str().unwrap_or_default().to_string();
         if let Some(n) = self.place(id) {
             self.calls[n].model = Self::model_of(&self.calls[n].model, model);
@@ -530,6 +550,8 @@ fn last_attempt(
             .filter(|said| !why.contains(said.as_str()));
         let told = refused
             .as_ref()
+            // default: where the command line's refusal text is none, the words that quote it are left empty, which is
+            // a legal part of the sentence.
             .map_or_else(String::new, |said| fill(&words.refused, &[("said", said)]));
         let error = e.to_string();
         // The reason before it is a whole sentence, whatever the command line ended what it said with.
@@ -582,6 +604,8 @@ impl Attempts {
                     return false;
                 };
                 self.close(None);
+                // default: a block with no id is keyed by an empty id that only pairs the attempt with a refusal text,
+                // and `_ => false` says an event is no part of an input.
                 let id = block["id"].as_str().unwrap_or_default().to_string();
                 self.open = Some((index, id, String::new()));
                 true
@@ -635,6 +659,8 @@ fn refusals(message: &Value) -> Vec<(String, String)> {
                     .join("\n"),
                 _ => String::new(),
             };
+            // default: a refused tool result of no known shape gives an empty text, which `last_attempt` leaves out of
+            // the words, so nothing false is said.
             (c["tool_use_id"].as_str().unwrap_or_default().to_string(), said)
         })
         .collect()
@@ -660,6 +686,7 @@ pub fn last_message(stream: &[u8]) -> std::result::Result<Option<String>, String
     let mut last = None;
     let mut unreadable = 0;
     for line in String::from_utf8_lossy(stream).lines() {
+        // default: a line that is no JSON is counted in `unreadable`, which is why where it follows the last message.
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             unreadable += 1;
             continue;
