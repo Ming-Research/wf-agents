@@ -64,8 +64,8 @@ pub struct Part {
 impl Part {
     /// What the work of this number adds: each cell's id, and whether an act of the engine's own carries it out, as the
     /// flow installed of its flow's name says, read through `reading` for a work on an earlier version, and none for a
-    /// work on no version kept, whose cells no flow tells (decision `a-work-kept-before-the-versions-is-on-none`); its
-    /// rounds that are history being `samples`, as the run guard takes them ([`crate::history::samples`]).
+    /// work on no version kept, whose cells no flow tells; its rounds that are history being `samples`, as the run
+    /// guard takes them ([`crate::history::samples`]).
     pub fn of(
         number: WorkNumber,
         compiled: Option<&Compiled>,
@@ -157,8 +157,12 @@ fn rest(own: &Ordered, any: &Ordered, so_far: f64, least: usize) -> Rest {
     let from = if own.count() >= least.max(1) {
         own
     } else {
+        // default: the times of the round's kind are used only where some took longer, else the cell's own are used
+        // again, as the doc says.
         Some(Left::of(any, so_far)).filter(|any| any.count() > 0).unwrap_or(own)
     };
+    // default: with no longer round in the history the answer is the explicit Rest::Longer (tested as "with no
+    // history"), not a made-up number.
     median_of_sorted(&from).map_or(Rest::Longer, Rest::Expected)
 }
 
@@ -270,6 +274,8 @@ impl Judging {
     /// How long it took, or has taken until `now` while it is under way, the time it was held left out: that is no time
     /// of its own.
     fn time(&self, now: Time) -> f64 {
+        // default: a round or call still under way is timed to now, as documented, and an end before its start counts
+        // as no time.
         let end = self.ended.unwrap_or(now.0);
         end.saturating_sub(self.began)
             .saturating_sub(held_time(&self.held, end)) as f64
@@ -322,6 +328,8 @@ fn cells(compiled: Option<&Compiled>, reading: Option<&Reading>, work: &Work) ->
     };
     (work.records.started.iter())
         .filter_map(|started| {
+            // default: a work on no version kept, or a run whose cell has no id on the flow, has no cell, as
+            // documented, and its rounds are not judged by one.
             let cell = reading.map_or_else(|| started.cell.clone(), |r| r.cell(&started.cell));
             let spec = compiled.cells.iter().find(|spec| spec.id == cell)?;
             Some((started.run, (spec.id.clone(), spec.act.is_some())))
@@ -371,6 +379,7 @@ fn held_waits(work: &Work, call: CallId) -> Vec<(u64, Option<u64>)> {
 /// How long of the time up to `end` the waits `waits` took.
 fn held_time(waits: &[(u64, Option<u64>)], end: u64) -> u64 {
     (waits.iter())
+        // default: a wait with no end counts up to the call's end, which is what a wait still on means.
         .map(|(from, to)| to.unwrap_or(end).min(end).saturating_sub(*from))
         .sum()
 }
@@ -531,6 +540,8 @@ impl Ordered {
 
     /// The value joins the list: one of the values it may come to hold.
     fn add(&mut self, value: f64) {
+        // default: every value added was listed when the lists were made, and a debug assertion guards the impossible
+        // case.
         let Ok(rank) = self.distinct.binary_search_by(|v| v.total_cmp(&value)) else {
             debug_assert!(false, "{value} is not a value the list may hold");
             return;
@@ -546,6 +557,8 @@ impl Ordered {
 
     /// One of the value leaves the list, where the list holds it.
     fn take(&mut self, value: f64) {
+        // default: taking a value the list does not hold is a no-op by its own documented meaning, "where the list
+        // holds it".
         let Ok(rank) = self.distinct.binary_search_by(|v| v.total_cmp(&value)) else {
             return;
         };
@@ -699,6 +712,7 @@ impl<'a> History<'a> {
 
     /// The list at this index, where there is one; else one that holds nothing.
     fn list(&self, index: Option<&usize>) -> &Ordered {
+        // default: a kind of value the history has none of gets an empty list, which gives no line, as documented.
         index.map_or(&self.empty, |index| &self.lists[*index])
     }
 

@@ -17,13 +17,13 @@
 //! what is new (decision the-walk-goes-from-the-first-cell); the rest are passed. A precondition that only a source
 //! outside the work can make hold, of a cell a run of which has finished, does not stop the walk at its cell: it
 //! holds back the run the walk comes to after it, and the work waits at that cell, for it and for whatever else holds
-//! that cell (decision dependencies-hold-a-started-work-where-it-would-run). A work that waits only for what
-//! cells write, and in which nothing new runs a cell, nothing is under way and no one is waited for, is stalled: every
-//! cell before where it stands was passed and every one after it is held, so no cell will write what it waits for, and
-//! it goes on only once a person or a source outside the work writes what runs a cell ([`Decision::Stalled`]). One
-//! round of a work is under way at a time: a round of a cell after one the owner turned to, by words or by an answer,
-//! is told, once for each version, to hand in what it has now ([`Decision::Hurry`]), or, where it is an act of the
-//! engine's, which has nothing to hand in, or the last cell, whose finish ends the work, is stopped; nothing else begins until it has ended, and what it left
+//! that cell. A work that waits only for what cells write, and in which nothing new runs a cell, nothing is under way
+//! and no one is waited for, is stalled: every cell before where it stands was passed and every one after it is held,
+//! so no cell will write what it waits for, and it goes on only once a person or a source outside the work writes what
+//! runs a cell ([`Decision::Stalled`]). One round of a work is under way at a time: a round of a cell after one the
+//! owner turned to, by words or by an answer, is told, once for each version, to hand in what it has now
+//! ([`Decision::Hurry`]), or, where it is an act of the engine's, which has nothing to hand in, or the last cell, whose
+//! finish ends the work, is stopped; nothing else begins until it has ended, and what it left
 //! undealt with is still new to its cell, which runs again later. A work has ended when its last
 //! cell has a record or its item is cancelled and not reopened since; a reopened work is walked from its records as any
 //! other, what its cancel abandoned leaving no record.
@@ -34,11 +34,10 @@
 //! answers the owner, and lets nothing else a person writes pass. Such a run has its rounds while the work is paused
 //! ([`hold`]), and once it has finished what it wrote waits, as anything else does, for the work to be let on.
 //!
-//! The owner's pause of everything holds back what the work's own pause does, and the walk reads it, as it reads
-//! whether a slot is free and whether it is the work's turn to check and merge, from what the scheduler gives it
-//! ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers a note as
-//! much as any other; where it is not the work's turn, a cell that takes the turn waits for it, and the turn is asked
-//! after the pause and before the slot.
+//! The walk reads whether a slot is free and whether it is the work's turn to check and merge from what the scheduler
+//! gives it ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers a
+//! note as much as any other; where it is not the work's turn, a cell that takes the turn waits for it, and the turn is
+//! asked after the pause and before the slot.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -246,9 +245,8 @@ pub fn ended_at(end: End, records: &Records) -> Option<Seq> {
     }
 }
 
-/// What the work does next, in the room the engine leaves it: under the owner's pause of everything it begins what it
-/// would begin were it paused itself, where it is not the work's turn a cell that takes the turn waits for it, and
-/// where no slot is free a cell that takes one waits for it.
+/// What the work does next, in the room the engine leaves it: where it is not the work's turn a cell that takes the
+/// turn waits for it, and where no slot is free a cell that takes one waits for it.
 pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     if let Err(fault) = check(records) {
         return Decision::Fault(fault);
@@ -282,7 +280,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     }
     // A round under way is dealt with only for a cell before it that the owner turned to.
     if let Some(run) = walk.runs.values().find(|r| r.under_way()) {
-        if let Some((turned_to, block, version)) = walk.stopping(run, room) {
+        if let Some((turned_to, block, version)) = walk.stopping(run) {
             // An agent's round is told to hand in what it has, and its cell runs again later. An act of the engine's
             // has nothing to be told, and the last cell's finish ends the work, with no later run: each is stopped.
             let tells = (walk.flow.place(&run.started.cell)).is_some_and(|i| i + 1 < cells.len() && cells[i].slot);
@@ -322,7 +320,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
         }
     }
     // What only a source outside the work can make hold, of the cells passed, which holds back whatever the walk comes
-    // to after them (decision dependencies-hold-a-started-work-where-it-would-run).
+    // to after them.
     let mut held: Vec<Waited> = Vec::new();
     for (i, cell) in cells.iter().enumerate() {
         // A cell that is skipped holds nothing, its questions included: nothing runs it to take the answer.
@@ -373,7 +371,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
         }
         // A pause holds back the run, unless it is for a note a person wrote or the owner turning to the cell:
         // everything before this is decided whether or not the work is paused.
-        if (paused(records) || room.paused) && !walk.for_a_note(i, &because, None) {
+        if paused(records) && !walk.for_a_note(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
         }
         if let Some(turn) = room.turn.filter(|_| cell.turn) {
@@ -502,6 +500,8 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
             Cause::Results { calls } => Some(calls.as_slice()),
             _ => None,
         })
+        // default: a run with no cell in the flow has no runs-on, a run with no results cause has no calls given, and a
+        // run that never started gives none (the doc).
         .unwrap_or(&[]);
     // And one entered while a question of its cell waited for its answer (36): as the work stood when the run began,
     // which is what its round was entered for, whatever is answered while it runs.
@@ -639,6 +639,7 @@ pub fn skipped(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<Condition
 /// them can make it hold. None where it holds, or where the flow has no such cell.
 pub fn keeping(flow: &Flow, records: &Records, cell: &CellId, key: &Condition) -> Vec<BlockId> {
     let walk = Walk::new(flow, records);
+    // default: a cell the flow does not have keeps nothing, as the doc says.
     (flow.place(cell)).map_or_else(Vec::new, |i| walk.keeping(key, i).into_iter().cloned().collect())
 }
 
@@ -716,7 +717,7 @@ pub fn hold(flow: &Flow, records: &Records, run: RunId) -> Hold {
 
 /// What holds back the run's rounds in the room the engine leaves the work: every round, where its cell takes the turn
 /// and it is not the work's, or takes a slot and none is free; otherwise what the pause of the work would hold back
-/// ([`hold`]), where the work is paused or the owner's pause of everything holds.
+/// ([`hold`]), where the work is paused.
 pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
     let walk = Walk::new(flow, records);
     let Some(r) = walk.runs.get(&run) else {
@@ -728,7 +729,7 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
     if !room.slot && (flow.place(&r.started.cell)).is_none_or(|i| flow.cells()[i].slot) {
         return Hold::Rounds;
     }
-    if !paused(records) && !room.paused {
+    if !paused(records) {
         return Hold::Nothing;
     }
     match flow.place(&r.started.cell) {
@@ -745,7 +746,7 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
 
 /// Whether the engine paused the work since the run's last round, which has ended, began, and the work was not let on
 /// since: as it does where the round's failure pauses it, or where the round took the work over its budget, which its
-/// carrier says before the round's end.
+/// carrier says before the round's end. The engine's pause of the works going on as it starts is none of these.
 fn paused_by_its_failure(records: &Records, run: RunId) -> bool {
     let began = (records.rounds.iter()).filter(|r| r.run == run).map(|r| r.at).max();
     let ended = records.returned.iter().filter(|r| r.run == run).count();
@@ -754,8 +755,9 @@ fn paused_by_its_failure(records: &Records, run: RunId) -> bool {
     let Some(began) = began.filter(|_| ended == begun) else {
         return false;
     };
+    // default: where the last round has not ended or none began, the engine did not pause the work for it.
     let after = let_on.map_or(began, |at| at.max(began));
-    (records.pauses.iter()).any(|p| p.paused && p.by == Pauser::Engine && p.at > after)
+    (records.pauses.iter()).any(|p| p.paused && p.by == Pauser::Engine && p.batch.is_none() && p.at > after)
 }
 
 /// Whether the work is paused: the latest of its pauses and lettings on is a pause.
@@ -767,6 +769,28 @@ pub fn paused(records: &Records) -> bool {
 /// pause.
 pub fn pause(records: &Records) -> Option<&Pause> {
     (records.pauses.iter()).max_by_key(|p| p.at).filter(|p| p.paused)
+}
+
+/// The lettings on of the work's own pauses: each letting on that lifts a pause not written in a batch, or that lifts none
+/// (the first, of a work added paused). Start all, or the owner's switch of a work paused in a batch, lets on a pause of
+/// every work going on, which is no letting on of this work as it stood: a stop of every work and the start after it
+/// change nothing of what it failed, spent or waited (principle keep-what-was-paid-for).
+pub fn lettings_on(records: &Records) -> Vec<&Pause> {
+    let mut all: Vec<&Pause> = records.pauses.iter().collect();
+    all.sort_by_key(|p| p.at);
+    let mut lifted: Option<&Pause> = None;
+    let mut own = Vec::new();
+    for pause in all {
+        if pause.paused {
+            lifted = Some(pause);
+        } else {
+            if lifted.is_none_or(|lifted| lifted.batch.is_none()) {
+                own.push(pause);
+            }
+            lifted = None;
+        }
+    }
+    own
 }
 
 /// Whether the records can be those of a work.
@@ -1093,6 +1117,7 @@ impl<'a> Walk<'a> {
     }
 
     fn versions(&self, block: &BlockId) -> &[Version<'a>] {
+        // default: a block never written has no versions.
         self.versions.get(block).map_or(&[], Vec::as_slice)
     }
 
@@ -1464,9 +1489,9 @@ impl<'a> Walk<'a> {
     /// has. Of the cells before the run's that apply, the first to which something that
     /// [interrupts](Flow::interrupts) is new, whose preconditions hold, that is at no limit, that the pause lets run,
     /// and that has no run at rest of its own.
-    fn stopping(&self, run: &RunView<'a>, room: Room) -> Option<(CellId, BlockId, Seq)> {
+    fn stopping(&self, run: &RunView<'a>) -> Option<(CellId, BlockId, Seq)> {
         let place = self.flow.place(&run.started.cell)?;
-        let paused = paused(self.records) || room.paused;
+        let paused = paused(self.records);
         (0..place).filter(|&j| self.applies(j)).find_map(|j| {
             let cell = &self.flow.cells()[j];
             if self.runs.values().any(|r| r.open() && r.started.cell == cell.id) {
@@ -1627,9 +1652,10 @@ pub(crate) fn says_nothing(empty: bool, over_empty: Option<bool>, adds_entries: 
 /// provided its writer saw that meaning: the outside always did, and a run did when the version it started from has
 /// it. A run that did not, because the block's meaning was changed after it started, has a meaning of its own for what
 /// it wrote. A first version handed in as not mattering has none: it says nothing, and is new to no cell (design
-/// document `data-and-context`, 9). So has a write that holds nothing where it says nothing ([`says_nothing`]); read
-/// without the flow, which says what blocks are records of entries, an empty entry over content is taken to say
-/// something.
+/// document `data-and-context`, 9). The check of a return sends such a return back, and one that names a dialogue's
+/// block as not mattering too; a version already recorded so is read as it ran, so that the records replay. So has a write that holds nothing where it says nothing
+/// ([`says_nothing`]); read without the flow, which says what blocks are records of entries, an empty entry over
+/// content is taken to say something.
 pub(crate) fn read_versions<'a>(
     records: &'a Records,
     runs: &BTreeMap<RunId, RunView<'a>>,

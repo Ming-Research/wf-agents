@@ -28,6 +28,7 @@ mod pending;
 mod questions;
 mod rebuilt;
 mod refused;
+mod remarking;
 mod room;
 mod sessions;
 mod stalling;
@@ -252,7 +253,7 @@ fn spent(n: u64) -> Spent {
         uncached_tokens: 10 * n,
         cached_tokens: 100 * n,
         output_tokens: 1000 * n,
-        ..Default::default()
+        ..Spent::NOTHING
     }
 }
 

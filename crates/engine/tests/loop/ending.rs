@@ -85,6 +85,7 @@ fn a_work_paused_as_it_was_cancelled_lets_go_all_the_same() {
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     w.on(Event::Cancelled { why: None });
     assert_eq!(w.returns(write, hands_in(&[("text", None)])), vec![CANCELLED]);

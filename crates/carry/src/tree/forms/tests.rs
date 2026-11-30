@@ -830,7 +830,7 @@ fn each_fault_is_told_in_words_whose_places_are_all_filled() {
 
 // This repository's own tree is in the forms of its rules, as the files are on disk. Edits of the tree made outside the
 // flow meet no check of the engine's, so this is the one that keeps them in the forms. It reads the files of
-// `design/principles` and `design/decisions`, about sixty, and holds a data path by its being a file or directory of
+// `design/principles` and `design/decisions`, about fifty, and holds a data path by its being a file or directory of
 // the repository: a few milliseconds alone, and it grows with the tree; it cannot be smaller, since a fault may be in
 // any file or in how any two of them name each other.
 #[test]

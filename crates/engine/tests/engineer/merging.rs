@@ -107,7 +107,7 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
         failure: Failure::Passing,
         resets: None,
         hindrance: None,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     assert_eq!(w.round().1, "T1", "the reviews run first, on the head the check read");
     w.reviews_pass();
@@ -151,7 +151,6 @@ fn protected(waits: bool) -> Question {
     Question::Asked {
         name: words.name,
         waits,
-        tree: None,
         recommends: Some(words.merges),
         ask: fill(&words.ask, &[("files", file.as_str())]),
         options: (words.options.iter())
@@ -225,7 +224,7 @@ fn an_early_protected_question_answered_as_it_recommends_stops_nothing_and_taken
             w.on(Event::Returned {
                 run: review,
                 came: Came::hands_in(Vec::new()),
-                spent: Spent::default(),
+                spent: Spent::NOTHING,
             });
             let (run, cell) = w.round();
             assert_eq!(cell, "I1", "the work goes back to the implementation");
@@ -266,8 +265,8 @@ fn the_check_waits_for_the_answer_to_an_early_protected_question() {
 }
 
 // The owner rules the plan no while the tree's review is judging, as the owner may in a judge's place: the work waits
-// before the implementation for the plan's verdicts (decision the-implementation-waits-for-the-plans-verdicts), and the
-// check, behind it, runs on no move of main. The tree's review, whose return could not end that wait, is taken.
+// for the plan's verdicts before the owner is asked of its choices, and the check, behind that, runs on no move of
+// main. The tree's review, whose return could not end that wait, is taken.
 #[test]
 fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
     let mut w = W::started();
@@ -291,7 +290,7 @@ fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
         let Decision::Wait { at, on } = w.decision() else {
             panic!("the work does not wait: {:?}", w.decision());
         };
-        assert_eq!(at.as_str(), "I1");
+        assert_eq!(at.as_str(), "Q1");
         assert!(
             on.iter().any(|waited| matches!(
                 waited,
@@ -361,7 +360,7 @@ fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
     w.on(Event::Returned {
         run,
         came,
-        spent: engine::Spent::default(),
+        spent: engine::Spent::NOTHING,
     });
     let outside = Waited::Outside {
         source: "main".to_string(),

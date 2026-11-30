@@ -19,14 +19,16 @@
 //! work and why, and what it waits for, are in its records, and what is to be done is worked out from them alone,
 //! after a stop as before it.
 //!
-//! The owner's pause of everything and the slots hold back every work at once, and are the scheduler's: the loop is
-//! given them as they stand ([`decide::Room`]), and begins no round that they hold back.
+//! The slots and the turn of a project to check and merge hold works back, and are the scheduler's: the loop is given
+//! them as they stand ([`decide::Room`]), and begins no round that they hold back. A pause is in the records of the
+//! work it holds, one of many that Pause all wrote in a batch as one of a work alone.
 //!
 //! - [`asked`]: the questions put to the owner, the owner's answers, and the block of how they stand.
 //! - [`event`]: what happens to a work, and what is to be done for it.
 //! - [`handed_in`]: the block that says a cell has handed its work in.
 //! - [`handle`](mod@handle): the loop.
 //! - [`held`](mod@held): what holds a work back, as the loop leaves it.
+//! - [`remark`](mod@remark): the architect's remarks on the questions put to the owner.
 //! - [`spoken`]: what the owner says to a work, the cell the engine chooses for it, and what its cells answer.
 
 #[cfg(test)]
@@ -38,7 +40,13 @@ pub mod event;
 pub mod handed_in;
 pub mod handle;
 pub mod held;
+pub mod remark;
 pub mod spoken;
+
+/// The key, in the `writes` of a block of a source the engine writes, of the one text the engine writes into it whole.
+pub const TEXT: &str = "text";
+/// The key, in the `writes` of a block of a source the engine writes, of the text that joins the names it lists.
+pub const BETWEEN: &str = "between";
 
 pub use event::{Came, Effect, Event, Gate, Hold, Refused};
 pub use handle::{

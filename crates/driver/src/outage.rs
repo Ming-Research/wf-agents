@@ -13,19 +13,19 @@
 //! while its account is in use; taking another ends the wait at once, and taking it back before its reset holds the
 //! rounds again. From the first round that failed so, no agent's round of any work begins, and no work's
 //! session is touched: the engine checks the outside by itself instead ([`Found`]), with no round, until a check finds
-//! it well. Then one round goes first (decision `one-goes-first-after-a-wait`): the first to begin, the driver giving
-//! the turn first to the work whose round met the failure first in the wait. While it is under way the wait holds every
-//! other round; once it comes back, or the service answers it, the wait is over and every work goes on from where it
-//! was. A round that fails so again holds every round again, until the next check finds it well; one that fails for a
-//! cause of its own work lets the next go first. The checks are spaced from half a minute after
-//! the latest round that failed so, each next one twice as long after the one before, up to [`LONGEST_CHECK`], and
-//! counted over the whole wait: a cause the check does not find, which the rounds meet again, is met no more often
-//! than the checks are taken. At a usage limit whose reset was said, by the round that met it or by the latest check,
-//! none is taken before the reset. A check speaks only of the account it was taken under: once the owner takes another,
-//! the outside is checked at once under the account taken, and what was found under the one before is no check of it.
-//! Where the owner has let the engine move, a usage limit of the account in use is also ended by the engine's taking
-//! another account that a check under it found well ([`move_on`]): the others are checked one at a time, in the order
-//! added, each check kept with the `since` of the wait it was taken in.
+//! it well. Then one round goes first: the first to begin, the driver giving the turn first to the work whose round met
+//! the failure first in the wait. While it is under way the wait holds every other round; once it comes back, or the
+//! service answers it, the wait is over and every work goes on from where it was. A round that fails so again holds
+//! every round again, until the next check finds it well; one that fails for a cause of its own work lets the next go
+//! first. The checks are spaced from half a minute after the latest round that failed so, each next one twice as long
+//! after the one before, up to [`LONGEST_CHECK`], and counted over the whole wait: a cause the check does not find,
+//! which the rounds meet again, is met no more often than the checks are taken. At a usage limit whose reset was said,
+//! by the round that met it or by the latest check, none is taken before the reset. A check speaks only of the account
+//! it was taken under: once the owner takes another, the outside is checked at once under the account taken, and what
+//! was found under the one before is no check of it. Where the owner has let the engine move, a usage limit of the
+//! account in use is also ended by the engine's taking another account that a check under it found well ([`move_on`]):
+//! the others are checked one at a time, in the order added, each check kept with the `since` of the wait it was taken
+//! in.
 //!
 //! The acts' wait stands from the latest act, of any work, that failed for want of the network, until an act that began
 //! after it comes back, or the host answers it while it is under way: an act says so at the first of its requests that
@@ -46,6 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::Failure;
 use decide::{RunId, Seq};
+use engine::Refused;
 use flow::Outline;
 use store::WorkNumber;
 use work::{Back, Time, Work};
@@ -181,7 +182,9 @@ impl Outage {
                 }),
             ) => Until::Well { at: *at },
             (Service::Agents, checked) => {
+                // default: no check taken yet means 0 taken.
                 let taken = self.checked.as_ref().map_or(0, |checked| checked.taken);
+                // default: with no check taken the wait's own met time is where it begins.
                 let from = checked.map_or(self.met, |checked| checked.at);
                 // Taken since the latest check, another account is checked at once.
                 let spaced = match self.switched {
@@ -190,6 +193,7 @@ impl Outage {
                 };
                 // The reset the later of the round and the check said: no check is taken before it.
                 Until::Checked {
+                    // default: a limit that names no reset time leaves the spaced time as it is.
                     at: self.reset().map_or(spaced, |reset| reset.max(spaced)),
                 }
             }
@@ -377,6 +381,7 @@ pub fn move_on(
     (candidates.iter())
         .filter_map(|(name, candidate)| due(candidate).map(|at| (at, name)))
         .min_by_key(|(at, _)| *at)
+        // default: with no account to take or check the engine stays, which is the documented result.
         .map_or(Move::Stay, |(at, name)| Move::Check { name: name.clone(), at })
 }
 
@@ -434,10 +439,10 @@ impl Rounds {
     /// The rounds of the work of this number, from its records, each served as the version the work is on has its cell,
     /// with the account its last try ran under: none of a work on no version kept, of whose cells that version does not
     /// say which an agent carries out.
-    pub fn of(number: WorkNumber, outline: Option<&Outline>, work: &Work) -> Rounds {
+    pub fn of(number: WorkNumber, outline: Option<&Outline>, work: &Work) -> Result<Rounds, Refused> {
         let mut rounds = Rounds::default();
         let Some(outline) = outline else {
-            return rounds;
+            return Ok(rounds);
         };
         let r = &work.records;
         // The account of each round, by its run and number, as its last try recorded it: the tries in the order they
@@ -464,13 +469,26 @@ impl Rounds {
                 true => &mut rounds.agents,
                 false => &mut rounds.host,
             };
+            // default: a run with no recorded end has none to pair with its begins, and a round whose time the records
+            // lack is refused elsewhere.
             let ends = ended.get(&started.run).map_or(&[][..], Vec::as_slice);
             for (i, at) in began.get(&started.run).into_iter().flatten().enumerate() {
                 let key = (started.run, i + 1);
                 let account = accounts.get(&key).copied().flatten();
-                let time = work.time_of(*at).unwrap_or_default();
+                // The records time every entry: one that has no time is not the records of a work, and no round is
+                // placed at the start of 1970 for it.
+                let time_of = |place: Seq| {
+                    work.time_of(place).ok_or(Refused::RunLacks {
+                        run: started.run,
+                        what: "the time of one of its rounds",
+                    })
+                };
+                let time = time_of(*at)?;
                 served.began.push(time);
-                let end = (ends.get(i)).map(|end| (work.time_of(*end).unwrap_or_default(), *end, work.back.get(&key)));
+                let end = match ends.get(i) {
+                    Some(end) => Some((time_of(*end)?, *end, work.back.get(&key))),
+                    None => None,
+                };
                 match end {
                     Some((_, _, Some(Back::Asked(_) | Back::HandedIn(_) | Back::Returned { .. }))) => {
                         served.came_back(account, time, *at);
@@ -487,7 +505,7 @@ impl Rounds {
                 }
             }
         }
-        rounds
+        Ok(rounds)
     }
 
     /// The rounds of the cells the service serves.
@@ -1465,7 +1483,7 @@ mod tests {
             let works = drawn(&mut draw);
             let answered = answered_of(&mut draw, &works);
             let kept: Vec<Rounds> = (works.iter())
-                .map(|(number, on, work)| Rounds::of(*number, on.as_ref(), work))
+                .map(|(number, on, work)| Rounds::of(*number, on.as_ref(), work).expect("the rounds are timed"))
                 .collect();
             for service in [Service::Agents, Service::Host] {
                 for in_use in ACCOUNTS {
@@ -1505,7 +1523,7 @@ mod tests {
             growing.end(run, round, Some(offline), 1_001);
             let round = growing.begin(run, &[None], 1_002);
             let works = vec![(WorkNumber(1), Some(outline()), growing.work)];
-            let kept = [Rounds::of(WorkNumber(1), Some(&outline()), &works[0].2)];
+            let kept = [Rounds::of(WorkNumber(1), Some(&outline()), &works[0].2).expect("the rounds are timed")];
             for answered in [BTreeSet::new(), BTreeSet::from([(WorkNumber(1), run, round)])] {
                 let wait = outage(service, kept.iter(), &answered, None);
                 assert_eq!(wait, plain_outage(service, &works, &answered, None), "{service:?}");
@@ -1536,7 +1554,7 @@ mod tests {
         };
         growing.end(run, round, Some(failed.clone()), 3_001);
         let work = growing.work;
-        let rounds = Rounds::of(WorkNumber(1), Some(&outline()), &work);
+        let rounds = Rounds::of(WorkNumber(1), Some(&outline()), &work).expect("the rounds are timed");
         let latest = |account: &str, nth: usize| Latest {
             account: Some(account.to_string()),
             began: when(&work, work.records.rounds[nth].at),
@@ -1557,8 +1575,29 @@ mod tests {
         assert_eq!(rounds.host, Served::default());
         assert_eq!(
             Rounds::of(WorkNumber(1), None, &work),
-            Rounds::default(),
+            Ok(Rounds::default()),
             "on no version kept"
         );
+    }
+
+    // The records time every entry; a round the records give no time is refused, naming the run, and is not placed at the
+    // start of 1970, where every wait that counts from when a round began would count a century.
+    #[test]
+    fn a_round_the_records_give_no_time_is_refused_and_not_placed_at_the_start_of_1970() {
+        let mut growing = Growing::default();
+        let run = growing.start("a", 1_000);
+        growing.begin(run, &[None], 1_001);
+        let mut work = growing.work;
+        assert!(Rounds::of(WorkNumber(1), Some(&outline()), &work).is_ok());
+        work.moments.clear();
+        assert_eq!(
+            Rounds::of(WorkNumber(1), Some(&outline()), &work),
+            Err(Refused::RunLacks {
+                run,
+                what: "the time of one of its rounds"
+            })
+        );
+        // A work on no version kept has no rounds to place, and is let be.
+        assert_eq!(Rounds::of(WorkNumber(1), None, &work), Ok(Rounds::default()));
     }
 }

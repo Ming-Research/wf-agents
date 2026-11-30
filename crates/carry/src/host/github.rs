@@ -279,6 +279,8 @@ impl<A: Api> GitHub<A> {
             .filter_map(|line| line.split_once('\t'))
             .filter(|(scope, _)| *scope == "local" || *scope == "worktree")
             .map(|(scope, entry)| {
+                // default: lines of `config --list --show-scope` with no tab are the continuation of a value, not a
+                // key, and any key that could send the token elsewhere refuses.
                 let key = entry.split_once('=').map_or(entry, |(key, _)| key).to_ascii_lowercase();
                 (scope, key)
             })
@@ -322,6 +324,7 @@ impl<A: Api> GitHub<A> {
         if pushed.ok {
             return Ok(());
         }
+        // default: `unwrap_or(reference)` only shortens the name shown in the message of a push that was refused.
         let name = reference.strip_prefix("refs/heads/").unwrap_or(reference);
         let what = if commit.is_empty() {
             format!("the deletion of the branch {name}")
@@ -986,6 +989,8 @@ impl<A: Api> GitHub<A> {
             // The branch is kept until the run has ended and its result is read: a run the engine stopped waiting for
             // returned above, and is found again by the same call, which checks the commit out when it starts. One that
             // could not be deleted is deleted as the work ends ([`Host::end`]).
+            // default: the trial branch that could not be deleted is deleted as the work ends, as the comment there
+            // says.
             let _ = self.api.delete(&trying).await;
         }
         let untracked = (!untracked.is_empty()).then(|| fill(&commit_words.untracked, &[("files", &untracked)]));

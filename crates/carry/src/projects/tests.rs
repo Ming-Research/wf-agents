@@ -228,11 +228,11 @@ fn a_round_of_an_item_of_no_project_named_fails_saying_why_and_stopped_ends_with
             panic!("the round failed: {events:?}");
         };
         assert!(said.starts_with(why), "{said}");
-        assert_eq!(*spent, Spent::default());
+        assert_eq!(*spent, Spent::NOTHING);
         let Event::Returned { came, spent, .. } = &events[1] else {
             panic!("the stopped round ended: {events:?}");
         };
-        assert_eq!((came, spent), (&engine::Came::hands_in(Vec::new()), &Spent::default()));
+        assert_eq!((came, spent), (&engine::Came::hands_in(Vec::new()), &Spent::NOTHING));
     }
 }
 
@@ -351,7 +351,7 @@ fn a_held_project_carries_nothing_out_and_says_why_its_works_stop() {
         *why,
         format!("the item #5 belongs to the project held, which is held: {HELD}")
     );
-    assert_eq!(*spent, Spent::default());
+    assert_eq!(*spent, Spent::NOTHING);
     assert!(matches!(&events[1], Event::Returned { .. }), "{events:?}");
     let Event::NotReleased { why } = &events[2] else {
         panic!("it is not let go of: {events:?}");

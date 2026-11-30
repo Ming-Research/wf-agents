@@ -158,6 +158,11 @@ pub struct PausedWords {
     pub cache_miss_fault: String,
     /// The same, where the work's records do not say why.
     pub cache_miss_unknown: String,
+    /// The owner paused every work that was going on, this work among them: `{batch}` the number of that press.
+    pub batch_owner: String,
+    /// The engine paused every work that was going on as it started again, this work among them: `{batch}` the number
+    /// of that press.
+    pub batch_engine: String,
     /// What joins two reasons the engine pauses a work for, or a reason and why its round failed, where one round gave
     /// both.
     pub between: String,
@@ -174,6 +179,7 @@ pub struct OwnerWords {
     pub ruling: String,
     pub paused: String,
     pub no_reason: String,
+    /// The works the engine paused together as it started again, `{works}` how many still are.
     pub held: String,
     pub agents: String,
     /// What the owner does where the agents' command line cannot run, outside the page.
@@ -400,6 +406,7 @@ impl Agents {
     /// The path of a file of these, from the directory that holds the flows, with that directory's name before it, as
     /// a part names the file it comes from.
     pub fn source(&self, path: &str) -> String {
+        // default: a root with no UTF-8 file name gives an empty prefix, which only labels a file in a message.
         let root = self.root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         format!("{root}/{path}")
     }
@@ -535,9 +542,10 @@ impl Declaration {
     }
 
     /// What is wrong with the declaration whatever the project's host is, each in words with its key: a format of the
-    /// design tree that is not the flow's, a file the session names that it does not have, a merge method the host
-    /// does not take, a check or a lock command that names none, a lock file that is no path inside the checkout, a workflow's time limit that is not a time, and what is wrong with
-    /// a measurement ([`Measurement::faults`]).
+    /// design tree that is not the flow's, a file the session names that it does not have, a merge method the host does
+    /// not take, a check or a lock command that names none, a lock file that is no path inside the checkout, what is
+    /// wrong with the paths it protects ([`Protected::faults`]), a workflow's time limit that is not a time, and what
+    /// is wrong with a measurement ([`Measurement::faults`]).
     pub fn faults(&self, beside: &Agents) -> Vec<String> {
         let mut faults = Vec::new();
         if let Some(format) = &self.tree_format
@@ -572,6 +580,7 @@ impl Declaration {
         for (n, lock) in self.lock.iter().enumerate() {
             faults.extend(lock.faults(n + 1));
         }
+        faults.extend(self.protected.faults());
         if let Some(ci) = &self.ci {
             for (key, text) in [
                 ("ci.fast.too_long", &ci.fast.too_long),
@@ -599,6 +608,7 @@ impl Declaration {
 pub fn span(text: &str) -> Result<std::time::Duration, String> {
     let text = text.trim();
     let none = || format!("{text:?} is no time such as 90m or 2h");
+    // default: a text with no character that is not a digit is all number, and its missing unit is refused just below.
     let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len()));
     let number: u64 = number.parse().map_err(|_| none())?;
     let seconds: u64 = match unit {
@@ -783,6 +793,27 @@ pub struct TreeFaults {
 pub struct Protected {
     /// Each path from the root of the checkout: a file, or a directory, ending in `/`, and everything in it.
     pub paths: Vec<String>,
+    /// What a work says of a change under a path of `paths`, besides why the change is needed, by the path, in words
+    /// that follow `say also` ([`YourLine::say`]). Of a change under a path it does not hold, a work says only why.
+    #[serde(default)]
+    pub say: BTreeMap<String, String>,
+}
+
+impl Protected {
+    /// What is wrong with what it has a work say of a change, each in words with its key: a path it does not protect,
+    /// and words that say nothing.
+    fn faults(&self) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (path, say) in &self.say {
+            if !self.paths.contains(path) {
+                faults.push(format!("protected.say: {path:?} is none of protected.paths"));
+            }
+            if say.trim().is_empty() {
+                faults.push(format!("protected.say: {path:?} says nothing"));
+            }
+        }
+        faults
+    }
 }
 
 /// What every agent is refused whatever its project ([`REFUSED_FILE`]).
@@ -1232,6 +1263,9 @@ pub struct YourLine {
     /// Of a line that writes, where the project protects paths, after the rest: `{paths}` those paths, each between
     /// backticks, joined by commas, and the last by `and`.
     pub protected: String,
+    /// After `protected`, for each of those paths whose declaration has a work say more of a change there
+    /// ([`Protected::say`]), in the order of the paths: `{path}` the path, between backticks, and `{say}` what to say.
+    pub say: String,
     /// Of a line that only reads, where the project protects paths, after `reads_only`: `{paths}` as in `protected`.
     pub protected_read: String,
     pub and: String,
@@ -1272,12 +1306,14 @@ pub struct Asks {
     pub protected: AskProtected,
 }
 
-/// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]): asked
-/// again under its name where that change is another, or the work gives another reason for it while it stands
-/// unanswered, or it was answered with another option than `merges`; withdrawn once the work touches none. It waits
-/// only where the check before the merge asks it, and recommends the option `merges` names. `ask` is what it asks,
-/// `{files}` the files the change touches, each as `file` says, a blank line between two: `{path}` its path, `{why}`
-/// why the work says the change is needed, or `no_reason` where it says nothing, and `{diff}` the file's change itself.
+/// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]), of the
+/// files whose change the owner has not let merge: asked again under its name where those files or their changes are
+/// others, or the work gives another reason for one while it stands unanswered, or it was answered with another option
+/// than `merges`; withdrawn once the work touches none, or, while it stands unanswered, none but what the owner let
+/// merge. It waits only where the check before the merge asks it, and recommends the option `merges` names. `ask` is
+/// what it asks, `{files}` those files, each as `file` says, a blank line between two: `{path}` its path, `{added}` and
+/// `{removed}` how many words the lines its change adds and those it removes hold, `{why}` why the work says the change
+/// is needed, or `no_reason` where it says nothing, and `{diff}` the file's change itself.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AskProtected {
@@ -1287,10 +1323,10 @@ pub struct AskProtected {
     /// What stands for why, of a file the work changes and says nothing of.
     pub no_reason: String,
     pub options: Vec<AskOption>,
-    /// The number of the option, counted from 1, by which the owner lets the change merge: the check before the merge
-    /// passes a change under the protected paths only where its question was answered so.
+    /// The number of the option, counted from 1, by which the owner lets the change of each file asked about merge: the
+    /// check before the merge passes a change under the protected paths only where each of its files was let merge so.
     pub merges: u64,
-    /// Why it is withdrawn, once the work's change touches no path the project protects.
+    /// Why it is withdrawn, once the work's change touches no path the project protects but what the owner let merge.
     pub withdrawn: String,
 }
 
@@ -1466,6 +1502,8 @@ pub struct SentBackFaults {
     pub dealt_with_nothing: String,
     pub written_over: String,
     pub choice_changed: String,
+    pub unchanged_dialogue: String,
+    pub unchanged_first: String,
     pub asks_and_works: String,
     pub not_watched: String,
     pub not_a_tool: String,
@@ -1486,9 +1524,8 @@ pub struct SentBackFaults {
     pub uncommitted: String,
     /// `{changes}` the same, where a merge is under way in the worktree, begun and not committed.
     pub merging: String,
-    /// `{name}` a question of the work marked `tree`, with the owner's answer to its latest version, where the return
-    /// writes a block handed in only with the answer in the design tree (`answers_in_the_tree`) and the work's change
-    /// against main changes nothing in the tree.
+    /// Of a return read while a question said whether the option taken goes into the design tree, `{name}` one so marked
+    /// whose answer the work's change had not written there: no return is sent back for it, and one kept is shown so.
     pub tree_unchanged: String,
     /// `{line}` a line of a block whose lines name entries of the design tree (`names_tree_entries`) that is not
     /// written as the tree's format (`agents/tree.toml`) refers to an entry, or names one the tree on the work's branch
@@ -1515,6 +1552,8 @@ impl SentBackFaults {
     /// The words of the thing wrong that `agents/return/sent_back.toml` keeps under this key, as they are written, with
     /// no place filled; none where it keeps none.
     pub fn text(&self, key: &str) -> Option<String> {
+        // default: `.ok()` is on serialising a struct of strings, which cannot fail, and none is the documented answer
+        // for a key the file keeps no words for.
         let fields = serde_json::to_value(self).ok()?;
         fields.get(key)?.as_str().map(str::to_string)
     }
@@ -2312,10 +2351,6 @@ pub struct CheckValues {
 #[serde(deny_unknown_fields)]
 pub struct Found {
     pub conflict: String,
-    /// Questions of the work marked `tree` have the owner's answer to their latest version, and the work's change
-    /// against main changes nothing in the design tree: `{questions}` their names, one to a line, and `{main}` the main
-    /// branch's name. Said after `conflict` where both are found, a blank line between.
-    pub tree_unchanged: String,
     /// The commit that would merge, main taken in, has these faults in the forms of the design tree's files, where the
     /// work's own change against main changes the tree: `{faults}` each, a line to a fault, as `agents/tree.toml` words
     /// it.
@@ -2356,6 +2391,8 @@ pub fn pieces(text: &str) -> Vec<Piece<'_>> {
     let mut at = 0;
     while let Some(open) = text[at..].find('{').map(|o| at + o) {
         if text[open..].starts_with("{{") {
+            // default: a brace that opens no place is sent as written, as the doc says, for every reader of the
+            // engine's words.
             at = text[open..].find("}}").map_or(text.len(), |close| open + close + 2);
             continue;
         }
@@ -2417,6 +2454,7 @@ pub fn read(root: &Path) -> Result<Agents, String> {
     }
     let rules_file = root.join(RULES_FILE);
     let sets: BTreeMap<String, RuleSetFile> = file(&rules_file)?;
+    // default: a rules file under the root always has a parent, so the root is never the answer.
     let beside = rules_file.parent().unwrap_or(root);
     let mut rules = BTreeMap::new();
     for (name, set) in sets {
@@ -2460,6 +2498,8 @@ pub fn read(root: &Path) -> Result<Agents, String> {
     let message_file = at.join("message").join("message.toml");
     let message: Message = file(&message_file)?;
     for part in &message.parts {
+        // default: a part with no `order` names no list, and the context part is then faulted for not naming each list
+        // once.
         let order = part.order.as_deref().unwrap_or_default();
         let wrong = match part.part {
             Part::Context => {
@@ -2480,6 +2520,17 @@ pub fn read(root: &Path) -> Result<Agents, String> {
                 .is_some()
                 .then(|| format!("the part {} has an `order`, which only context has", part.part.name())),
         };
+        // The parts that tell an item for each block taken or each datum new say it in `each`: without it each would be
+        // told as an empty line.
+        let wrong = wrong.or_else(|| {
+            let lists = matches!(part.part, Part::Taken | Part::New);
+            (lists && part.each.as_deref().is_none_or(|each| each.trim().is_empty())).then(|| {
+                format!(
+                    "the part {} has no `each`, the words of each item it tells",
+                    part.part.name()
+                )
+            })
+        });
         if let Some(wrong) = wrong {
             return Err(format!("{}: {wrong}", message_file.display()));
         }

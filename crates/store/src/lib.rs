@@ -20,9 +20,9 @@
 //! migration that gives the rows kept before a value makes the table anew and carries each row across whole, with the
 //! value, in a step of the store after its SQL.
 //!
-//! The store also keeps what is the installation's and no work's: the pause of everything, set and lifted, with who set
-//! it: the owner, or the engine as it started with works going on; whether the sessions of works that wait are kept
-//! warm; the accounts the agents' program may run under, each added, removed and taken by the owner, by its name,
+//! The store also keeps what is the installation's and no work's: the batches of pauses (a press of Pause all, or the
+//! engine's pause of the works going on as it started, each pause of which is a work's own); the pause of everything
+//! that was kept before the batches, as what was; whether the sessions of works that wait are kept warm; the accounts the agents' program may run under, each added, removed and taken by the owner, by its name,
 //! whose token is kept outside the store; and each version of a flow a work runs on.
 //!
 //! - `items`: the items and the works done for them.
@@ -73,7 +73,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 46;
+pub const SCHEMA_VERSION: u32 = 48;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -236,6 +236,12 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(include_str!(
         "../../../db/migrations/202611291300-keep-the-switches-of-the-installation-in-one-table.sql"
     )),
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611292000-pause-all-is-a-pause-of-each-work.sql"
+    )),
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611301130-keep-the-architects-remarks-on-the-questions-put-to-the-owner.sql"
+    )),
 ];
 
 // The migrations bring a database of every earlier version to this one.
@@ -249,20 +255,21 @@ pub enum Switch {
     KeepWarm,
     /// Whether the engine may move to another account at the usage limit of the one in use.
     MovingOn,
-    /// Whether every work is paused.
-    EverythingPaused,
 }
+
+/// The name the table `switches` keeps the retired switch under, whether every work is paused: the rows of it stay as
+/// what was, and a row is written only to turn it off.
+const RETIRED_PAUSE: &str = "everything_paused";
 
 impl Switch {
     /// Every switch.
-    pub const ALL: [Switch; 3] = [Switch::KeepWarm, Switch::MovingOn, Switch::EverythingPaused];
+    pub const ALL: [Switch; 2] = [Switch::KeepWarm, Switch::MovingOn];
 
     /// The name the table `switches` keeps the switch under.
     pub fn name(self) -> &'static str {
         match self {
             Switch::KeepWarm => "keep_warm",
             Switch::MovingOn => "moving_on",
-            Switch::EverythingPaused => "everything_paused",
         }
     }
 
@@ -270,22 +277,23 @@ impl Switch {
     fn default(self) -> bool {
         match self {
             Switch::KeepWarm => true,
-            Switch::MovingOn | Switch::EverythingPaused => false,
+            Switch::MovingOn => false,
         }
     }
 }
 
-/// The pause of everything, while it holds: when it began, and who set it, the owner or the engine as it started with
-/// works going on.
+/// A batch of pauses: a press of Pause all, or the engine's pause of the works going on as it started, at this time.
+/// The pauses it wrote name its number in their records ([`decide::Pause::batch`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EverythingPaused {
-    pub since: Time,
-    pub by: Pauser,
+pub struct PauseBatch {
+    pub n: u64,
+    pub time: Time,
 }
 
-/// A pause of everything set, or lifted, at this time, by this pauser: what the store keeps of it, every one in order.
+/// A pause of everything, which the installation kept before Pause all became a batch of pauses of the works, set or
+/// lifted at this time by this pauser: what the store keeps of it, every one in order. Nothing sets it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PauseOfEverything {
+pub struct RetiredPause {
     pub paused: bool,
     pub by: Pauser,
     pub at: Time,
@@ -459,15 +467,19 @@ pub trait Storage {
     /// nothing.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault>;
 
-    /// The pause of everything, where it holds: when it began and who set it; none where it does not, as in a store
-    /// that never kept one.
-    fn everything_paused(&self) -> Result<Option<EverythingPaused>, Fault>;
+    /// Keeps a new batch of pauses at this time, and gives its number, one more than the latest's.
+    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault>;
 
-    /// Keeps that everything was paused, or that pause lifted, by this pauser at this time.
-    fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), Fault>;
+    /// Every batch of pauses, in the order of their numbers.
+    fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault>;
 
-    /// Every pause of everything set or lifted, in the order they were kept.
-    fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault>;
+    /// Every pause of everything the store kept before the batches, set or lifted, in the order they were kept; none in
+    /// a store that never kept one, and none that was kept since the retired pause was turned off.
+    fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault>;
+
+    /// Keeps that the retired pause of everything is turned off at this time, by the engine, as it turns the pause that
+    /// stood into a batch of pauses of the works.
+    fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault>;
 
     /// Whether the sessions of works that wait are kept warm, as it was last switched; they are where it was never
     /// switched, as in a store that never kept it.
@@ -689,20 +701,34 @@ impl Storage for Store {
         Ok(())
     }
 
-    fn everything_paused(&self) -> Result<Option<EverythingPaused>, Fault> {
-        Ok(match self.latest(Switch::EverythingPaused)? {
-            Some((true, by, since)) => Some(EverythingPaused { since, by }),
-            _ => None,
-        })
+    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
+        (self.db).execute("INSERT INTO pause_batches (time) VALUES (?1)", [at.0])?;
+        Ok((self.db).last_insert_rowid() as u64)
     }
 
-    fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::EverythingPaused, paused, by, at)
+    fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault> {
+        let mut query = (self.db).prepare("SELECT n, time FROM pause_batches ORDER BY n")?;
+        let rows = query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)))?;
+        let mut batches = Vec::new();
+        for row in rows {
+            let (n, time) = row?;
+            batches.push(PauseBatch { n, time: Time(time) });
+        }
+        Ok(batches)
+    }
+
+    fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault> {
+        (self.db).execute(
+            "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, 0, ?2, ?3)",
+            rusqlite::params![RETIRED_PAUSE, tables::name("switches", &Pauser::Engine)?, at.0],
+        )?;
+        Ok(())
     }
 
     fn keeping_warm(&self) -> Result<bool, Fault> {
         Ok(self
             .latest(Switch::KeepWarm)?
+            // default: a switch that was never switched stands at its documented default.
             .map_or(Switch::KeepWarm.default(), |(on, ..)| on))
     }
 
@@ -713,6 +739,7 @@ impl Storage for Store {
     fn moving_on(&self) -> Result<bool, Fault> {
         Ok(self
             .latest(Switch::MovingOn)?
+            // default: a switch that was never switched stands at its documented default.
             .map_or(Switch::MovingOn.default(), |(on, ..)| on))
     }
 
@@ -797,15 +824,15 @@ impl Storage for Store {
         Ok(())
     }
 
-    fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {
+    fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {
         let mut query = (self.db).prepare("SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n")?;
-        let rows = query.query_map([Switch::EverythingPaused.name()], |row| {
+        let rows = query.query_map([RETIRED_PAUSE], |row| {
             Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?))
         })?;
         let mut pauses = Vec::new();
         for row in rows {
             let (paused, pauser, time) = row?;
-            pauses.push(PauseOfEverything {
+            pauses.push(RetiredPause {
                 paused,
                 by: tables::from_name("switches", pauser)?,
                 at: Time(time),

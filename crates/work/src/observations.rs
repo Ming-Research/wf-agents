@@ -3,7 +3,7 @@
 //!
 //! A run keeps those of the return it was taken on, and those of each return of it that was sent back: a return after
 //! one that was sent back says only what was wrong with it, and what it did not name stands, so no later return says
-//! again what an earlier one observed (decision a-sent-back-return-is-completed-by-what-is-missing).
+//! again what an earlier one observed.
 
 use decide::RunId;
 

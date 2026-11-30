@@ -21,9 +21,8 @@ and those of its look.
 
 ## The item's window
 
-3. What an item depends on can be changed on the page, until its work ends (decision
-   an-items-dependencies-change-until-its-work-ends): the owner needs no command line for it (principle
-   the-console-is-where-the-owner-works).
+3. What an item depends on can be changed on the page, until its work ends: the owner needs no command line for it
+   (principle the-console-is-where-the-owner-works).
 
 4. The owner's words can carry pictures, picked or pasted, sent with the words as one message and shown with them,
    and shown in the rounds that were given them: what the owner sees of a problem can be shown to the agent as it is.

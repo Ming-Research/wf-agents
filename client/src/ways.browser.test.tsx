@@ -1,8 +1,8 @@
 // The way back in every view, in a real browser (Chromium), in light and in dark: on the flowchart its line, thicker
 // than an arrow a write runs, its head and its sample in the legend are each drawn in the accent, as the matrix's way
-// back is (decision the-way-back-is-in-the-accent); in a work's history, where it is a send-back, the line and the arrow
-// from a later cell's column to the run it woke, and the history's legend sample, are drawn in red (decision
-// a-wake-is-an-arrow-from-the-writer); the history's arrow a write runs to a later cell is in neither.
+// back is; in a work's history, where it is a send-back, the line and the arrow from a later cell's column to the run
+// it woke, and the history's legend sample, are drawn in red; the history's arrow a write runs to a later cell is in
+// neither.
 
 import './styles/tokens.css';
 import './styles/chart.css';

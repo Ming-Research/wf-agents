@@ -13,8 +13,10 @@
 # reading under half of what its session held from the prompt cache, with the cache alive and no cause the agents'
 # program makes by design, is said with `{read}` the tokens it read and `{held}` the tokens its session held:
 # `cache_miss_fault` where the records hold what both calls were given and nothing differs, a fault of wf-agents, or
-# `cache_miss_unknown` where they do not say why. `between` joins two reasons the engine pauses a work for, or a reason
-# and why its round failed, where one round gave both.
+# `cache_miss_unknown` where they do not say why. `batch_owner` and `batch_engine` where the work is paused with every
+# other work going on, by the owner's Pause all or by the engine as it started again, `{batch}` the number of that
+# press. `between` joins two reasons the engine pauses a work for, or a reason and why its round failed, where one
+# round gave both.
 [paused]
 too_long = "Running the round again cannot help. The cause: {why}"
 passing = "The round failed in passing {failed} times in a row, and running it again has not helped. The cause: {why}"
@@ -25,6 +27,8 @@ no_model = "The service has no model {model}, which the level {level} runs on, a
 failed = "The round failed. The cause: {why}"
 cache_miss_fault = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and nothing that comes before the session's messages had changed since the call before: wf-agents lost the session's cache, which the round wrote again."
 cache_miss_unknown = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and the work's records do not say why: the session's cache was lost, and the round wrote it again."
+batch_owner = "You paused every work that was going on, together, as batch {batch}."
+batch_engine = "The engine paused every work that was going on as it started again, together, as batch {batch}: none goes on until you start it."
 between = " "
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
@@ -33,9 +37,9 @@ between = " "
 # calls and dealing with nothing; `returns` and `made`, its run at its limit of `{sent_back}` returns sent back or of
 # `{made}` calls made; `ruling`, a block the owner may write, `{block}`, keeping the cell's `requires` key `{key}` from
 # holding; `paused`, the engine's pause, `{reason}` its reason, a whole sentence, and `no_reason` where it gave none;
-# `held`, the pause of every work the engine set as it started again; `agents`, the agents' command line that cannot
-# run, `{why}` what its check or its round found, after a colon, and `mend`, what the owner does about it, which is done
-# elsewhere than where the wait is shown.
+# `held`, the works the engine paused together as it started again, `{works}` how many still are; `agents`, the agents'
+# command line that cannot run, `{why}` what its check or its round found, after a colon, and `mend`, what the owner
+# does about it, which is done elsewhere than where the wait is shown.
 [owner]
 limit = "The cell ran {runs} times in a row for what a cell after it wrote, which is its limit."
 calls = "The cell ran {runs} times in a row asking for calls and dealing with nothing, which is its limit."
@@ -44,7 +48,7 @@ made = "The cell's run made {made} calls, which is its limit."
 ruling = "`{block}` keeps `{key}` from holding."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
-held = "The engine paused every work as it started again."
+held = "The engine paused the works that were going on as it started again. Still paused: {works}."
 agents = "The agents' command line cannot run. The cause: {why}"
 mend = "Choose an account on the Settings view, add its token again, or install the command line. The engine lets the work go on once its check finds that the command line runs."
 

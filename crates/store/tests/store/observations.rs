@@ -88,8 +88,7 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from() {
 }
 
 // A return sent back is completed by the next, which says only what was wrong, so no later return says again what an
-// earlier one observed: each return of a run keeps its own, whatever sessions the rounds ran in
-// (decision a-sent-back-return-is-completed-by-what-is-missing).
+// earlier one observed: each return of a run keeps its own, whatever sessions the rounds ran in.
 #[test]
 fn each_return_of_a_run_keeps_its_own_observations_the_one_sent_back_and_the_one_taken() {
     let mut d = Driver::saved();
@@ -769,4 +768,31 @@ fn an_observation_that_disagrees_with_its_records_is_a_fault_naming_its_work_as_
         message.starts_with(&format!("O1: {named} has no time for its run ")),
         "{message}"
     );
+}
+
+// An observation of a run whose work's item the store does not hold is a fault naming the observation and the item, and
+// not an observation of an item with no title and no project. The rows are made to disagree by hand, since the engine
+// never writes them so. Fails where a missing item is read as an empty title.
+#[test]
+fn an_observation_of_a_works_item_the_store_does_not_hold_is_a_fault_and_not_an_item_with_no_title() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    d.end(handing_in(&[("text", None)], &["The only one."]));
+    let path = d.saving.as_ref().expect("saved after each event").db.path.clone();
+    assert_eq!(kept(&path).len(), 1, "the observation reads while its item is held");
+    let file = Connection::open(path.as_path()).expect("the database opens");
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the foreign keys are let be");
+    file.execute_batch("DELETE FROM items")
+        .expect("the items are removed by hand");
+    match Observations::open(&path).expect("the observations open").all() {
+        Err(store::Fault::Value { table, message }) => {
+            assert_eq!(table, "observations");
+            assert!(
+                message.starts_with("O1: its item ") && message.ends_with(" is not held"),
+                "{message}"
+            );
+        }
+        other => panic!("not a fault of a value: {other:?}"),
+    }
 }

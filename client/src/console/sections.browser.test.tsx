@@ -76,9 +76,9 @@ describe("a section of the item's window", () => {
   }
 });
 
-// Reference: #589, a section new to the owner lights only the blocks that changed (decision
-// what-is-new-stands-on-a-ground-of-its-own). Fails where the section's body keeps the ground, where a changed block is
-// not on it or an unchanged one is, or where the words of a lit block stand in another place than those of an unlit one.
+// Reference: #589, a section new to the owner lights only the blocks that changed. Fails where the section's body keeps
+// the ground, where a changed block is not on it or an unchanged one is, or where the words of a lit block stand in
+// another place than those of an unlit one.
 describe('a new section that lights only what changed, in light and in dark', () => {
   afterEach(() => document.documentElement.removeAttribute('data-theme'));
 

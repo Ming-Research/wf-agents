@@ -169,6 +169,7 @@ pub fn given(flow: &Compiled, alike: &Alike) -> Given {
     let build = Build {
         flow,
         agents: &agents,
+        // default: a declaration that cannot be read is kept as unchecked and said, as `Given` documents.
         declaration: declaration.as_ref().ok(),
         alike,
     };
@@ -337,17 +338,20 @@ impl<'a> Build<'a> {
     }
 
     /// The path of a file of the flow, given from its directory, from the directory that holds the flows'
-    /// directory: one beside the flows, as `../data/`, from there.
+    /// directory: one beside the flows, as `../data/`, from there; as the flow names it where the flow's directory is
+    /// not known.
     fn flow_file(&self, file: &str) -> String {
         match file.strip_prefix("../") {
             Some(beside) => self.source(beside),
-            None => {
-                let flow = (self.alike.flow.as_deref())
-                    .and_then(Path::file_name)
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default();
-                self.source(&format!("{flow}/{file}"))
-            }
+            // Where the page was not told which directory holds the flow, the file is named as the flow names it, from
+            // the flow's directory, and no directory is made up for it.
+            None => match (self.alike.flow.as_deref())
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+            {
+                Some(flow) => self.source(&format!("{flow}/{file}")),
+                None => file.to_string(),
+            },
         }
     }
 
@@ -388,6 +392,7 @@ impl<'a> Build<'a> {
         // The form goes with the program's own tools, as a tool the program makes of it, which comes before the system
         // prompt in every request: the form of the cell's line, as the engine gives it to the program, made by the one
         // generator both use, in its three parts, in the order each begins in it.
+        // default: an agent cell always has a line, as a flow with none does not compile.
         let line = cell.line.as_deref().unwrap_or_default();
         let form = flow::form::parts(self.flow, agents, line)?;
         let fields = [
@@ -410,10 +415,7 @@ impl<'a> Build<'a> {
             out.push(self.part(What::Form, Carried::Call, "outputs", files.join(", "), written(blocks)));
         }
         // The system prompt, as the engine makes it (`flow::system`), the project's files as they are in its checkout.
-        let read = |path: &str| {
-            let checkout = self.alike.project.as_ref();
-            Ok(checkout.and_then(|checkout| std::fs::read_to_string(checkout.join(path)).ok()))
-        };
+        let read = |path: &str| flow::system::project_file(self.alike.project.as_deref(), path);
         let made = flow::system::parts(agents, self.declaration, self.flow, cell, read);
         for part in made.map_err(|wrong| wrong.join("; "))? {
             out.push(self.part(What::System, Carried::System, &part.name, part.source, part.pieces));
@@ -424,6 +426,7 @@ impl<'a> Build<'a> {
             out.push(Part {
                 what,
                 carried: Carried::Message,
+                // default: a part with no block takes the part's own name.
                 name: part.block.as_ref().map_or(part.part.name(), |b| b.as_str()).to_string(),
                 only: part.only.map(|o| o.name().to_string()),
                 source,

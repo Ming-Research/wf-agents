@@ -17,7 +17,8 @@ pub enum Went {
     Tools,
     /// The work waited for the owner, as the one definition of what waits on the owner read it then.
     Owner,
-    /// A pause held the work, its own or the pause of everything.
+    /// A pause held the work: its own, or one written with those of every work going on, or the retired pause of
+    /// everything, which the engine kept as one record of the installation before pauses were written for each work.
     Paused,
     /// A stop of the engine held the work, from when it was asked for to when the engine started again; the bar draws
     /// it as a pause.

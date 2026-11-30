@@ -145,6 +145,8 @@ pub fn squashed(commits: &Commits, whose: Whose, messages: &[String], tidy: &dyn
             }
         }
         let body = rest.join("\n");
+        // default: a message whose lines were all the engine's own or co-author lines has an empty subject, which is
+        // what it holds.
         parts.push((subject.unwrap_or_default().to_string(), body.trim().to_string()));
     }
     let text = match parts.as_slice() {

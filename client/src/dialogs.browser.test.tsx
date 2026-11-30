@@ -1,9 +1,9 @@
 // The look of the page's two dialogs in a real browser (Chromium), where the styles apply: the question before a command
 // (`Confirm`) and the window a diagram opens larger in (`DiagramWindow`). Both are drawn in the page's own sizes
-// (principle few-sizes-two-weights), with square panels and 3 px buttons of the control height (decision
-// the-look-stays-square-and-cool) and the shadow of the window that floats over a view, in the light and the dark
-// theme. Each is read against the named value it is to take, so that a size written out in their styles again, or a
-// look of their own that comes back, which no other test sees, fails here.
+// (principle few-sizes-two-weights), with square panels and 3 px buttons of the control height and the shadow of the
+// window that floats over a view, in the light and the dark theme. Each is read against the named value it is to take,
+// so that a size written out in their styles again, or a look of their own that comes back, which no other test sees,
+// fails here.
 
 import './styles/tokens.css';
 import './styles/parts.css';

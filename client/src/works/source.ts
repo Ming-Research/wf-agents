@@ -71,7 +71,7 @@ export interface Source {
   /// it was given there.
   loadTalk(item: number): Promise<TalkPage>;
   sayInTalk(item: number, said: NewTalkMessage): Promise<TalkAdded | null>;
-  /// How the engine stands as a whole, and the owner's pause of everything; a source that has no engine has neither.
+  /// How the engine stands as a whole, and the works paused together; a source that has no engine has neither.
   loadEngine?(): Promise<Engine>;
   actOnEngine?(what: EngineAct): Promise<null>;
   /// Tells `onChanged` each time something happened, and `onOpened` each time the stream of changes opens again after
@@ -109,8 +109,11 @@ export const INTERFACE: Source = {
 /// a fixture, and says in an item's talk, is only logged, and no stream of changes is opened.
 export const fixturesOf = (projects: number | null): Source => ({
   loadCopies: async () => (await import('./fixtures')).fixtureCopies(),
+  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
   loadItems: async () => (await import('./fixtures')).fixtureItems(projects ?? undefined),
+  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
   loadProjects: async () => (await import('./fixtures')).fixtureProjects(projects ?? undefined),
+  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
   loadWork: async (work) => (await import('./fixtures')).fixtureWork(work, projects ?? undefined),
   loadVersion: async (work, block, number) => (await import('./fixtures')).fixtureVersion(work, block, number),
   loadRound: async (work, run, round) => (await import('./fixtures')).fixtureRound(work, run, round),
@@ -123,7 +126,7 @@ export const fixturesOf = (projects: number | null): Source => ({
       if (stopped) return;
       try {
         f.fixtureDoing(work, run, round).doing.forEach((d) => following.done(d));
-      } catch (e) {
+      } catch (e) { // default: a failure of the made-up doing is handed to `following.failed`
         following.failed(message(e));
       }
     });
@@ -139,6 +142,7 @@ export const fixturesOf = (projects: number | null): Source => ({
     console.info(`works/${work}/acts`, what);
     return null;
   },
+  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
   loadTalk: async (item) => (await import('./fixtures')).fixtureTalk(item, projects ?? undefined),
   // What is said is only logged, as an act is, and given the number after the last one read, which no read holds.
   sayInTalk: async (item, said) => {
@@ -181,6 +185,8 @@ export function readerOf(source: Source, work: number): Reader {
     if (!p) {
       p = load();
       once.set(key, p);
+      // default: the entry is forgotten so that the next ask reads again, and the failed read itself reaches the
+      // caller.
       p.catch(() => once.delete(key));
     }
     return p;
@@ -321,6 +327,7 @@ export function oneAtATime(read: () => Promise<unknown>): OneAtATime {
         ask();
       }
     };
+    // default: `read` says itself what came of it, and what it gives is not read, as the comment above says.
     read().then(done, done);
   };
   return {
@@ -350,6 +357,7 @@ export function useReading<T>(load: () => Promise<T>): { value: T | null; failed
       const mine: Flight<T> = {
         load,
         reads: oneAtATime(() =>
+          // default: a failed read is kept as `failed` in the state and drawn.
           load().then(
             (value) => {
               if (flight.current === mine) setState({ value, failed: null });
@@ -376,13 +384,14 @@ const NO_NAMES: string[] = [];
 
 /// The projects the installation names, in order of their names, for a list grouped by project: read at once and again
 /// whenever the stream of changes opens again; none while they are not read, or where they cannot be, when the list
-/// has only the projects its rows name.
-export function useProjects(): string[] {
+/// has only the projects its rows name, and `failed` says why they could not be, for the list to say so.
+export function useProjects(): { names: string[]; failed: string | null } {
   const source = useSource();
   const load = useCallback(() => source.loadProjects(), [source]);
   const names = useReading(load);
   useChanges(noChange, names.read);
-  return names.value?.names ?? NO_NAMES;
+  // default: projects not read yet, or that cannot be, are none, and `failed` says why.
+  return { names: names.value?.names ?? NO_NAMES, failed: names.failed };
 }
 
 /// Where the items are read from, and what says when to read them again. A source of the works page is one; the
@@ -438,7 +447,9 @@ export function keptSame(before: Items, now: Items): Items {
     changed = true;
     return item;
   });
+  // default: `outage` is an optional wire field, compared only to find out whether it changed.
   const outage = JSON.stringify(before.outage ?? null) === JSON.stringify(now.outage ?? null) ? before.outage : now.outage;
+  // default: `waits` is an optional wire field, compared only to find out whether it changed.
   const waits = JSON.stringify(before.waits ?? null) === JSON.stringify(now.waits ?? null) ? before.waits : now.waits;
   if (!changed && outage === before.outage && waits === before.waits) return before;
   return { ...now, items, outage, waits };
@@ -458,6 +469,7 @@ export function mergedItems(before: Items | null, read: ItemsRead): Items {
   const changed = new Map(read.items.map((item) => [item.number, item]));
   const had = new Set(before.items.map((item) => item.number));
   const items = [
+    // default: an item the read does not give again stays as it was.
     ...before.items.map((item) => changed.get(item.number) ?? item),
     ...read.items.filter((item) => !had.has(item.number)),
   ];
@@ -487,9 +499,12 @@ function readItems(feed: ItemsFeed, store: ItemsStore): Promise<void> {
     [...store.shown].forEach((tell) => tell());
     arm(store);
   };
+  // default: no cursor reads every item, and a failed read keeps the items shown and says why in `failed`.
   return feed.loadItems(store.cursor ?? undefined).then(
     (fresh) => {
+      // default: `cursor` is an optional wire field: none when absent.
       store.cursor = fresh.cursor ?? null;
+      // default: `againAfterMs` is an optional wire field: none when absent.
       store.again = fresh.againAfterMs ?? null;
       set({ value: mergedItems(store.state.value, fresh), failed: null });
     },

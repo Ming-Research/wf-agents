@@ -63,6 +63,8 @@ impl Turned {
         for k in self.seen..moments.len() {
             let after = moments.get(k + 1).map(|next| next.from);
             let then = after.map(|after| r.before(after));
+            // default: the last moment has no next, so the records as they are decide it; a work no flow decides holds
+            // and wants nothing (documented).
             let then = then.as_ref().unwrap_or(r);
             // A hold begins with a round of a cell that takes the turn that began in this moment, and goes on from the
             // moment before while the walk keeps it.
@@ -73,7 +75,9 @@ impl Turned {
             let held = (holding || began) && keeps_turn(flow, then);
             // Not before the time the work last came to stand otherwise: the clock may be set back between two moments, and
             // the stretches stay in order and do not touch, which [`stood`] finds one by halving them by.
+            // default: a stretch still open is read as ending where it began, so the next one cannot begin before it.
             let floor = self.spans.last().map(|span| span.until.unwrap_or(span.from));
+            // default: where the work has no stretch before, nothing bounds the time, and the moment's own time stands.
             let at = floor.map_or(moments[k].at, |floor| moments[k].at.max(floor));
             // Since when the work has wanted the turn without a break, where it did at the moment before.
             let wanted = open.and_then(|span| match span.stand {
@@ -84,6 +88,7 @@ impl Turned {
                 Some(Stand::Holds)
             } else if comes_to_turn(flow, then) {
                 Some(Stand::Wants {
+                    // default: a work that did not want the turn at the moment before comes to want it now.
                     since: wanted.unwrap_or(at),
                     passed_over: decide::paused(then),
                 })
@@ -130,6 +135,7 @@ pub(crate) fn in_order(spans: Vec<TurnSpan>) -> Vec<TurnSpan> {
                 span.from = span.from.max(floor);
             }
             span.until = span.until.map(|until| until.max(span.from));
+            // default: a stretch still open is read as ending where it began, so the next one cannot begin before it.
             floor = Some(span.until.unwrap_or(span.from));
             span
         })
@@ -313,7 +319,7 @@ mod tests {
         };
         let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
         let on = On::installed_flow(&flow);
-        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, None)
+        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, None).expect("the held work is made")
     }
 
     // A work the driver holds at fault, as it does where the deciding code goes round on its records without end, is
@@ -343,7 +349,8 @@ mod tests {
         }
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(1)));
         let kept = held.work.clone();
-        held.hold_at_fault(kept, None);
+        held.hold_at_fault(kept, None)
+            .expect("the held work is held at its fault");
         assert_eq!(held.standing, Standing::AtFault);
         assert_eq!(held.turned.now(), None);
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(2)));

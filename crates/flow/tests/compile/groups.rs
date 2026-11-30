@@ -110,7 +110,7 @@ fn design_taking(watches: &str, reads: &str) -> Source {
 
 // A cell takes a block by one name among what it watches and reads, the block's own or one group's: by two, what the
 // block does for the cell would be said twice, and where one is watched and the other read, the two would contradict
-// each other (decision a-cell-names-a-block-once). The second name is refused, saying both.
+// each other. The second name is refused, saying both.
 #[test]
 fn a_block_a_cell_takes_by_two_names_is_refused_at_the_second() {
     let taken = |block: &str, first: &str, also: &str| TakenTwice {

@@ -194,7 +194,7 @@ fn a_work_waits_at_its_cell_until_its_items_have_merged_then_runs_it_once_and_ha
         Event::Returned {
             run: *run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         },
     );
     assert_eq!(effects, vec![Effect::Release { end: End::Merged }]);
@@ -253,6 +253,7 @@ impl Part for Deliverable {
                         by: Pauser::Owner,
                         why: None,
                         waits_for: Vec::new(),
+                        batch: None,
                     }
                 }
             }
@@ -343,6 +344,7 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Seen) {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         let value = if merged_at_first {

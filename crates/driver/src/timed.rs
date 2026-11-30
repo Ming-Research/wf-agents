@@ -205,6 +205,8 @@ pub fn slowed(history: &[Merge], samples: usize) -> Vec<Slowed> {
                 unit: key.0.clone(),
                 name: key.1.clone(),
                 millis: *millis,
+                // default: a test missing from the earlier check, or with fewer than `samples` earlier times, is not
+                // judged (documented); the median is of a non-empty list.
                 median: median(&own).unwrap_or_default(),
                 line: limit,
             });
@@ -328,6 +330,8 @@ pub fn growth(history: &[Merge], samples: usize) -> Vec<Growth> {
             of,
             work: history[merge].work,
             before: earlier,
+            // default: a series shorter than 2n is not judged (documented), and the median of the last n values is of a
+            // non-empty list since n is above 0.
             after: median(last).unwrap_or_default(),
             above,
             n,
@@ -462,6 +466,8 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
     let last: &[Merge] = &history[history.len().saturating_sub(samples.max(1))..];
     // Each test's median over the latest merged checks, for where a test stands in the suite.
     let typical: Vec<u64> = if compared {
+        // default: medians are of non-empty lists, and with no comparison the share and the added-merges figures are
+        // left out, or shown with their count of zero beside them.
         let keys: BTreeSet<&Key> = history.last().map(|m| m.tests.keys().collect()).unwrap_or_default();
         keys.into_iter()
             .filter_map(|key| median(&values(last, key)).map(|m| m.round() as u64))
@@ -475,6 +481,8 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
     for (key, millis) in &readings {
         let mut sorted = millis.clone();
         sorted.sort_unstable();
+        // default: medians are of non-empty lists, and with no comparison the share and the added-merges figures are
+        // left out, or shown with their count of zero beside them.
         let own = median(&sorted.iter().map(|m| *m as f64).collect::<Vec<_>>()).unwrap_or_default();
         let millis = own.round() as u64;
         let listed = |share: Option<u64>, before: Option<(u64, u64)>| Listed {
@@ -519,6 +527,8 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
         let largest = added.iter().cloned().fold(0.0, f64::max);
         (
             added.len(),
+            // default: medians are of non-empty lists, and with no comparison the share and the added-merges figures
+            // are left out, or shown with their count of zero beside them.
             median(&added).unwrap_or_default().round() as u64,
             largest.round() as u64,
         )
@@ -538,7 +548,7 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
 /// The datum in the words its definition gives (`texts`, its `writes`), each filled with the facts and none written
 /// here.
 pub fn render(facts: &Facts, texts: &Texts) -> String {
-    let says = |name: &str| texts.get(name).unwrap_or_default();
+    let says = |name: &str| texts.must(name);
     match facts {
         Facts::NoTimes => says("no_times").to_string(),
         Facts::NoneRead => says("none_read").to_string(),
@@ -623,7 +633,7 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
 /// where the tool's `given` says, with the datum's own `cut` words, which name no file, and the bytes the record holds
 /// as its size. Nothing of the result is read here.
 pub fn runs(work: &Work, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
-    let says = |name: &str| texts.get(name).unwrap_or_default();
+    let says = |name: &str| texts.must(name);
     let asked = work
         .records
         .done
@@ -635,6 +645,8 @@ pub fn runs(work: &Work, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
     asked
         .enumerate()
         .map(|(i, (call, input))| {
+            // default: the engine writes a call's `done` and its result in one step (`Event::Done`), and a result may
+            // be empty, which is a result; the missing words of the report are refused by `texts.must`.
             let result = work.results.get(&call).map(String::as_str).unwrap_or_default();
             let result = match tool {
                 None => result.trim_end().to_string(),
@@ -664,8 +676,14 @@ fn test_slots(t: &Listed) -> Vec<(&'static str, String)> {
         ("unit", t.unit.clone()),
         ("millis", t.millis.to_string()),
         ("readings", t.readings.to_string()),
+        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
+        // `test_new`, `test_slowed` each use their own).
         ("share", t.share.map(|s| s.to_string()).unwrap_or_default()),
+        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
+        // `test_new`, `test_slowed` each use their own).
         ("before", before.map(|b| b.to_string()).unwrap_or_default()),
+        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
+        // `test_new`, `test_slowed` each use their own).
         ("line", line.map(|l| l.to_string()).unwrap_or_default()),
     ]
 }

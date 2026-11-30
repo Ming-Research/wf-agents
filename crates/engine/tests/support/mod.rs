@@ -161,11 +161,10 @@ pub fn waits_at_its_limit(flow: &Compiled, records: &Records, cell: &CellId) -> 
 /// The first finished run of the records that lacks a write of a block its cell must write, read from the records of
 /// the finishes and the cells' definitions (property a-run-is-one-mechanism), said in words; none where there is none.
 /// A run is held to what its cell must write where its return asked for no call, however much of what ran its round it
-/// dealt with (decision a-return-hands-in-what-its-cell-must-every-time). A return with a question its cell waits for,
-/// one the run asked and did not withdraw, is not held either. Nor is a run entered while
-/// its cell waited ([`waited`]), nor one that only answered the owner: it dealt with its cell's own words alone, wrote
-/// nothing among its cell's outputs but its answer in them, what it committed being none of them, and asked nothing
-/// ([`answered_alone`]).
+/// dealt with. A return with a question its cell waits for, one the run asked and did not withdraw, is not held either.
+/// Nor is a run entered while its cell waited ([`waited`]), nor one that only answered the owner: it dealt with its
+/// cell's own words alone, wrote nothing among its cell's outputs but its answer in them, what it committed being none
+/// of them, and asked nothing ([`answered_alone`]).
 pub fn lacking_a_must_write(flow: &Compiled, records: &Records) -> Option<String> {
     for finished in &records.finished {
         let started = (records.started.iter())
@@ -513,7 +512,7 @@ impl Driver {
                 self.note(format!("refused: {why:?}"));
                 assert_eq!(self.work, before, "a refused event changed the work");
                 match &why {
-                    Refused::NotPaused { .. } | Refused::HasEnded(_) if nothing.is_some() => {
+                    Refused::NotPaused | Refused::HasEnded(_) if nothing.is_some() => {
                         assert_eq!(
                             nothing,
                             Some(true),
@@ -699,7 +698,7 @@ impl Driver {
             uncached_tokens: self.clock % 997,
             cached_tokens: 0,
             output_tokens: 1,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     }
 

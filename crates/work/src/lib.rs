@@ -18,6 +18,7 @@ pub mod filled;
 pub mod flows;
 pub mod measured;
 pub mod observations;
+pub mod remark;
 pub mod sessions;
 pub mod talk;
 pub mod time;
@@ -27,6 +28,7 @@ pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use measured::{BesideKind, Forked, Measured, Measures, Pinged, SpentBeside};
 pub use observations::Observed;
+pub use remark::Remark;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
 pub use time::{KeptTime, Stand, Stretch, TurnSpan, Went};
@@ -94,6 +96,8 @@ pub struct Work {
     pub kept_time: Vec<KeptTime>,
     /// Each message said in its item's talk between the owner and the architect, in order (module [`talk`]).
     pub talked: Vec<Talked>,
+    /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
+    pub remarks: Vec<Remark>,
 }
 
 impl Work {
@@ -128,6 +132,7 @@ impl Work {
             readings,
             kept_time,
             talked,
+            remarks,
         } = self;
         Work {
             records,
@@ -156,14 +161,31 @@ impl Work {
             readings: readings.clone(),
             kept_time: kept_time.clone(),
             talked: talked.clone(),
+            remarks: remarks.clone(),
         }
     }
 
     /// The next place in the order of what happened to the work: one after the latest entry of its records. Whoever
     /// adds an entry to the records asks for it, and gives the entry this place.
     pub fn tick(&self) -> Seq {
+        // default: a work with no entry has none to follow, so its next place is the first.
+        Seq(self.places().map(|at| at.0).max().unwrap_or(0) + 1)
+    }
+
+    /// The place of the earliest entry of the work that no moment covers, so that [`Work::time_of`] has no time for it:
+    /// none where every entry has a time, as every work the engine writes does. The entry at place 0, which puts the
+    /// work on its flow as it is added ([`Work::added_on`]), comes before every moment and is no entry that lacks one.
+    pub fn untimed(&self) -> Option<Seq> {
+        self.places()
+            .filter(|at| at.0 > 0)
+            .min()
+            .filter(|at| self.time_of(*at).is_none())
+    }
+
+    /// The place of each entry of the work, kind by kind.
+    fn places(&self) -> impl Iterator<Item = Seq> + '_ {
         let r = &self.records;
-        let places = (r.started.iter().map(|e| e.at))
+        (r.started.iter().map(|e| e.at))
             .chain(r.rounds.iter().map(|e| e.at))
             .chain(r.returned.iter().map(|e| e.at))
             .chain(r.called.iter().map(|e| e.at))
@@ -197,12 +219,13 @@ impl Work {
             .chain(self.pulls.iter().map(|p| p.at))
             .chain(self.flows.iter().map(|f| f.at))
             .chain(self.kept_time.iter().map(|k| k.at))
-            .chain(self.talked.iter().map(|t| t.at));
-        Seq(places.map(|at| at.0).max().unwrap_or(0) + 1)
+            .chain(self.talked.iter().map(|t| t.at))
+            .chain(self.remarks.iter().map(|r| r.at))
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
-    /// last entry gives the time of the last thing that happened, and a place before the first gives none.
+    /// last entry gives the time of the last thing that happened, and a place before the first gives none. Every entry
+    /// of a work the store gives has a time: the store refuses one that does not ([`Work::untimed`]).
     pub fn time_of(&self, place: Seq) -> Option<Time> {
         // The moments are in the order of their places: the latest at or before this place is found by halving.
         let after = self.moments.partition_point(|m| m.from <= place);
@@ -227,7 +250,7 @@ impl Work {
                 cache_written_tokens: f.cache_written_tokens,
                 cached_tokens: f.cached_tokens,
                 output_tokens: f.output_tokens,
-                ..Spent::default()
+                ..Spent::NOTHING
             },
         });
         let mut all: Vec<SpentBeside> = pings.chain(forks).collect();
@@ -240,6 +263,7 @@ impl Work {
     pub fn name(&self) -> u64 {
         let r = &self.records;
         let names = (r.started.iter().map(|s| s.run.0)).chain(r.called.iter().map(|c| c.call.0));
+        // default: a work with no run or call has no name taken, so the first name is one.
         names.max().unwrap_or(0) + 1
     }
 
@@ -266,7 +290,12 @@ impl Work {
 /// The digest of a text that tells it apart from another and keeps nothing of it: its SHA-1, in hexadecimal (principle
 /// `stored-content-is-kept-small`).
 pub fn digest(text: &str) -> String {
-    sha1_smol::Sha1::from(text).digest().to_string()
+    digest_bytes(text.as_bytes())
+}
+
+/// The digest of bytes, as [`digest`] gives a text's.
+pub fn digest_bytes(bytes: &[u8]) -> String {
+    sha1_smol::Sha1::from(bytes).digest().to_string()
 }
 
 /// A pull request the host of the work's repository found the work checked through, opening it where the work had
@@ -292,8 +321,10 @@ pub struct Moment {
 }
 
 /// What a round took, as whatever ran it reports (principle `measure-speed-and-cost`). An act of the engine's own
-/// takes none of these: its round is reported with all of them at nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// takes none of these: its round is reported with [`Spent::NOTHING`]. What a program that may have run took and was
+/// not read is [`Spent::not_known`]: the type has no default, so that a spend not read cannot be written as nothing
+/// (principle `nothing-passes-for-normal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spent {
     /// Its cost, in millionths of a dollar: what the agents' program reported, and what the calls it reported no cost
     /// of came to at their model's prices, as earlier reports of the model tell them ([`unpriced`](Spent::unpriced)).
@@ -320,6 +351,29 @@ pub struct Spent {
     /// How often the agents' program compacted the session during the round.
     #[serde(default)]
     pub compactions: u32,
+}
+
+impl Spent {
+    /// What was taken where no program ran: the start of a sum, and the round of an act of the engine's own.
+    pub const NOTHING: Spent = Spent {
+        usd_micros: 0,
+        unpriced: false,
+        uncached_tokens: 0,
+        cache_written_tokens: None,
+        cached_tokens: 0,
+        output_tokens: 0,
+        context_tokens: None,
+        compactions: 0,
+    };
+
+    /// What was taken where a program may have run and what it took was not read: its cost is not known, and counts
+    /// as nothing more in `usd_micros` (decision `a-cost-not-reported-is-priced-from-reports-or-not-known`).
+    pub const fn not_known() -> Spent {
+        Spent {
+            unpriced: true,
+            ..Spent::NOTHING
+        }
+    }
 }
 
 /// What a round is given.
@@ -466,18 +520,15 @@ impl Work {
 /// A question a return asks the owner, or withdraws, under its name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Question {
-    /// The question asked, or asked anew: whether its cell waits for the answer, whether the option taken goes into
-    /// the design tree (`tree`), the option it recommends, counted from one, where it recommends one, what it asks, and
-    /// its options; and, of a question of the engine's, what it found that the question is of, told apart from what any
-    /// other version is of, and why the work's agents said each part of it is needed, by the part's name: of a change
-    /// of the paths the project protects, each file's reason by its path, which a later version asks with again where
-    /// the file is as it was. `tree` is none where the question is not marked: one the engine asks, and one asked
-    /// before questions said it, read so.
+    /// The question asked, or asked anew: whether its cell waits for the answer, the option it recommends, counted from
+    /// one, where it recommends one, what it asks, and its options; and, of a question of the engine's, what it found
+    /// that the question is of, told apart from what any other version is of, and why the work's agents said each part
+    /// of it is needed, by the part's name: of a change of the paths the project protects, each file's reason by its
+    /// path, which a later version asks with again where the file is as it was. A question kept while questions said
+    /// whether the option taken goes into the design tree holds that mark beside (`tree`), which is read as nothing.
     Asked {
         name: String,
         waits: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tree: Option<bool>,
         recommends: Option<u64>,
         ask: String,
         options: Vec<Way>,
@@ -634,6 +685,33 @@ mod tests {
         assert_eq!(work.tick(), Seq(7), "a message's place");
         assert_eq!(talk::latest(&work), 1);
         assert_eq!(talk::Who::Architect.other(), talk::Who::Owner);
+    }
+
+    // A remark is a place in the order of what happened as any other entry is; the last on a version stands for it, and
+    // the last on the question, of whichever version, is its latest. Fails where an earlier remark on a version stands,
+    // where one on another version or another question is taken for it, or where a remark takes no place.
+    #[test]
+    fn a_remark_is_a_place_the_next_entry_follows_and_the_last_on_a_version_stands() {
+        let made = |at: u64, question: &str, version: u64, text: &str| Remark {
+            at: Seq(at),
+            question: question.into(),
+            version: Seq(version),
+            text: text.into(),
+        };
+        let mut work = Work::default();
+        assert_eq!(remark::latest(&work, "which"), None, "a question with no remark");
+        work.remarks = vec![
+            made(6, "which", 4, "Take 1."),
+            made(7, "scope", 5, "Take 3."),
+            made(8, "which", 4, "Take 2."),
+        ];
+        assert_eq!(work.tick(), Seq(9), "a remark's place");
+        assert_eq!(remark::on_version(&work, Seq(4)), Some(&work.remarks[2]));
+        assert_eq!(remark::on_version(&work, Seq(5)), Some(&work.remarks[1]));
+        assert_eq!(remark::latest(&work, "which"), Some(&work.remarks[2]));
+        // Asked anew, the new version has none of its own, and the latest is still the one on the version before.
+        assert_eq!(remark::on_version(&work, Seq(9)), None);
+        assert_eq!(remark::latest(&work, "which").map(|r| r.version), Some(Seq(4)));
     }
 
     // A round under way, of an open run or one abandoned, and a tool's call with no result may each change what the
