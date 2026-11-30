@@ -698,6 +698,22 @@ pub(crate) fn gather(
             };
             things.push(thing(line, 1, last, work));
         }
+        // A work at fault takes no remark and no answer, and one whose state cannot be worked out has questions that
+        // cannot be read: each has its own line.
+        if !matches!(s.now, Now::Fault { .. } | Now::Broken { .. }) {
+            let questions = unremarked(driver, item)?;
+            if let (Some(oldest), Some(newest)) = (
+                questions.iter().map(|q| q.since).min(),
+                questions.iter().map(|q| q.since).max(),
+            ) {
+                let line = Line::Unremarked {
+                    of: of_item(item),
+                    since: oldest,
+                    questions,
+                };
+                things.push(thing(line, 2, Time(newest), work));
+            }
+        }
         if !going {
             continue;
         }
@@ -713,22 +729,6 @@ pub(crate) fn gather(
                     questions,
                 };
                 things.push(thing(line, 4, Time(newest), work));
-            }
-        }
-        // A work at fault takes no remark and no answer, and one whose state cannot be worked out has questions that
-        // cannot be read: each has its own line.
-        if !matches!(s.now, Now::Fault { .. } | Now::Broken { .. }) {
-            let questions = unremarked(driver, item)?;
-            if let (Some(oldest), Some(newest)) = (
-                questions.iter().map(|q| q.since).min(),
-                questions.iter().map(|q| q.since).max(),
-            ) {
-                let line = Line::Unremarked {
-                    of: of_item(item),
-                    since: oldest,
-                    questions,
-                };
-                things.push(thing(line, 2, Time(newest), work));
             }
         }
         if let Some(since) = unexplained(driver, work) {
@@ -921,12 +921,12 @@ fn unremarked(driver: &Driver, item: &Item) -> Result<Vec<Unremarked>, Failed> {
     // The records say whether there can be one, and most works have none: the page of a work's questions is worked out
     // of the whole work, and is not, for every work at every read, where there can be none.
     let kept = kept_of(driver, item)?;
-    let lacks = |q: &Standing<'_>| work::remark::on_version(kept.work, q.latest.at).is_none();
+    let lacks = |q: &Standing<'_>| q.unanswered() && work::remark::on_version(kept.work, q.latest.at).is_none();
     if !decide::questions::questions(&kept.work.records).values().any(lacks) {
         return Ok(Vec::new());
     }
     Ok((questions(driver, item)?.into_iter())
-        .filter(|(q, _)| q.withdrawn.is_none() && !q.remarked())
+        .filter(|(q, _)| q.open() && !q.remarked())
         .filter_map(|(q, since)| {
             Some(Unremarked {
                 version: q.version?,
