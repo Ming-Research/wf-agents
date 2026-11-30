@@ -283,10 +283,14 @@ fn batch(out: &[u8], count: usize) -> Result<Vec<Option<Vec<u8>>>, String> {
             continue;
         }
         let size = (header.rsplit(' ').next())
+            // default: a missing separator after the last object is harmless, and a size that cannot be read, or output
+            // that ends early, is an error.
             .and_then(|size| size.parse::<usize>().ok())
             .ok_or_else(|| format!("git cat-file --batch said {header:?}, which gives no size"))?;
         let content = rest.get(..size).ok_or("git cat-file --batch ended within an object")?;
         objects.push(Some(content.to_vec()));
+        // default: a missing separator after the last object is harmless, and a size that cannot be read, or output
+        // that ends early, is an error.
         rest = rest.get(size + 1..).unwrap_or_default();
     }
     Ok(objects)
@@ -419,6 +423,7 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
                 // failure is said as git says it.
                 let opened = dir.clone();
                 let opened_up = tokio::task::spawn_blocking(move || open_up(&opened)).await;
+                // default: a panic of the opening-up task only lets git's own error be returned.
                 if !opened_up.unwrap_or(false) {
                     return Err(why);
                 }
@@ -439,6 +444,8 @@ fn open_up(dir: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        // default: it opens up what it can and "what cannot be changed is left", the removal that follows saying what
+        // still stands in the way.
         let Ok(meta) = std::fs::symlink_metadata(dir) else {
             return false;
         };
@@ -449,8 +456,12 @@ fn open_up(dir: &Path) -> bool {
         let lacked = permissions.mode() & 0o700 != 0o700;
         if lacked {
             permissions.set_mode(permissions.mode() | 0o700);
+            // default: it opens up what it can and "what cannot be changed is left", the removal that follows saying
+            // what still stands in the way.
             let _ = std::fs::set_permissions(dir, permissions);
         }
+        // default: it opens up what it can and "what cannot be changed is left", the removal that follows saying what
+        // still stands in the way.
         let Ok(entries) = std::fs::read_dir(dir) else {
             return lacked;
         };
@@ -896,6 +907,8 @@ async fn refused(project: &Project, dirs: &[PathBuf]) -> Result<(), String> {
             if scope != "local" && scope != "worktree" {
                 continue;
             }
+            // default: `map_or` only cuts the key off an entry, and only lines of the local and worktree scopes are of
+            // the repository's own configuration.
             let key = entry.split_once('=').map_or(entry, |(key, _)| key).to_ascii_lowercase();
             if runs_code(&key) && !allowed(&project.allowed_config, &key) {
                 found.insert(format!("{key} ({scope})"));

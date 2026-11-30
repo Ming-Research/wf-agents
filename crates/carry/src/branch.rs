@@ -266,6 +266,8 @@ pub(crate) async fn changes(
 ) -> Result<context::Changes, String> {
     let mut changes = context::Changes::new();
     // The versions as the round began, which the manager reads the records at.
+    // default: where the records hold no such round the whole records are used, which `work::sessions::start` defines
+    // the same way.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
     let versions = decide::versions(&work.records.before(began));
     for (block, declared) in &flow.blocks {

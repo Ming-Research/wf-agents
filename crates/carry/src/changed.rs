@@ -95,6 +95,7 @@ impl Changed {
 
 /// Takes the lock of a map of what is known, whatever a panic left in it: each entry is whole once it is in.
 fn known<T>(map: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // default: a poisoned lock is taken as it is because each entry in the map is whole once inserted.
     map.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -205,6 +206,8 @@ impl Known {
         let title = git::git(repo, &["log", "-1", "--format=%s", commit]).await?;
         let named = (title.trim_end().strip_suffix(')'))
             .and_then(|title| title.rsplit_once("(#"))
+            // default: a title with no `(#N)` ending, or one whose N is not a number, names no pull request, which is
+            // the documented none.
             .and_then(|(_, number)| number.parse().ok());
         known(&self.pulls).insert(commit.to_string(), named);
         Ok(named)
@@ -402,7 +405,9 @@ fn cut(path: &str, text: String) -> Diff {
 /// after. None where the words cannot be read back so, or what stands there is no commit's name.
 pub(crate) fn merged_commit(content: &str, text: &str) -> Option<String> {
     let (before, after) = text.split_once("{head}")?;
+    // default: `map_or` only trims the words around `{head}`, and a commit name that cannot be read back gives none.
     let lead = before.rsplit_once('}').map_or(before, |(_, lead)| lead);
+    // default: `map_or` only trims the words around `{head}`, and a commit name that cannot be read back gives none.
     let trail = after.split_once('{').map_or(after, |(trail, _)| trail);
     if lead.is_empty() {
         return None;
