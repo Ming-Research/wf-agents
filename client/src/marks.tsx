@@ -366,11 +366,11 @@ export function starPoints(x: number, y: number, r: number): number[] {
   return points;
 }
 
-/// The star of an item the owner follows, as the console draws it at a card's top left corner: in the text's colour.
+/// The star of an item the owner follows, as the console draws it at a card's top left corner: white with a grey edge.
 function FollowStar() {
   return (
     <svg className="legend-star" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-      <polygon points={starPoints(6, 6.4, 5.6).join(' ')} fill="currentColor" />
+      <polygon points={starPoints(6, 6.4, 5.2).join(' ')} />
     </svg>
   );
 }
