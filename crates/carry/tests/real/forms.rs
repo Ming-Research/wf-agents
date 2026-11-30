@@ -48,11 +48,11 @@ async fn every_call_of_a_line_is_given_the_form_of_that_line_as_the_files_beside
 type Numbered<'a> = Vec<(usize, &'a Call)>;
 
 // A session is given on every call the form and the system prompt it began with, and a line whose session began with
-// another form or system prompt than a new session would begin with now begins a new session at its next round
-// (decision `a-changed-system-prompt-or-form-begins-a-new-session`): the engine started again with a flow whose plan
-// may ask for one more tool, which changes both, and the build, entered again for the owner's answer, begins a new
-// session under another id, given the new form and system prompt, and goes on in it with the same bytes. Seconds, with
-// the fake program, like the tests beside it; the one test that sees the program's command line after a renewal.
+// another form or system prompt than a new session would begin with now begins a new session at its next round: the
+// engine started again with a flow whose plan may ask for one more tool, which changes both, and the build, entered
+// again for the owner's answer, begins a new session under another id, given the new form and system prompt, and goes
+// on in it with the same bytes. Seconds, with the fake program, like the tests beside it; the one test that sees the
+// program's command line after a renewal.
 
 #[tokio::test]
 async fn a_line_whose_session_began_on_a_flow_since_changed_begins_a_new_one_with_the_new_form_and_prompt() {

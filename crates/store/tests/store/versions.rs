@@ -529,11 +529,11 @@ fn declaring_words_answered_as_an_agent(version: &str, block: &str) -> KeptFlow 
 
 // Reference: the item window and the card's count of replies the owner had not read, as they stood in the code before the
 // follows (crates/driver/src/unread.rs at 259bec390, `replies_of`): a cell's version is a reply to the owner only where
-// the answer it holds says something, and the decision `the-upgrade-follows-what-had-a-reply-unread` follows an item for
-// a reply the owner had not read. So the migration follows no work whose only replies not read say nothing, and for one
-// whose first replies say nothing, and who has read none else, it begins just before the earliest reply that says
-// something. A reply the owner had read does not count either, however many replies stand after it: of two replies,
-// the first read, the follow begins just before the second.
+// the answer it holds says something, and the upgrade follows an item for a reply the owner had not read. So the
+// migration follows no work whose only replies not read say nothing, and for one whose first replies say nothing, and
+// who has read none else, it begins just before the earliest reply that says something. A reply the owner had read does
+// not count either, however many replies stand after it: of two replies, the first read, the follow begins just before
+// the second.
 #[test]
 fn a_file_of_version_40_is_migrated_with_a_work_followed_for_the_earliest_reply_not_read_that_says_something() {
     let flow = declaring_words_answered_as_an_agent("b", "text");

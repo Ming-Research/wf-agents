@@ -466,10 +466,6 @@ pub struct BlockFile {
     /// of what its cell may write; none where it says none.
     #[serde(default)]
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
-    /// A return that writes it is sent back while a question of the work marked `tree` has the owner's answer to its
-    /// latest version and the work's change against main changes nothing in the project's design tree.
-    #[serde(default)]
-    pub answers_in_the_tree: bool,
     /// Its lines name entries of the project's design tree, one to a line, as the tree's format (`agents/tree.toml`)
     /// refers to one: a return that writes it is sent back for a line that names none the tree on the work's branch
     /// holds, and a round is given each entry named whole in place of the names, as the tree's latest version has it.
@@ -531,10 +527,6 @@ pub struct LaidOutBlockFile {
     /// of what its cell may write, its questions and its words among them; none where it says none.
     #[serde(default)]
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
-    /// A return that writes it is sent back while a question of the work marked `tree` has the owner's answer to its
-    /// latest version and the work's change against main changes nothing in the project's design tree.
-    #[serde(default)]
-    pub answers_in_the_tree: bool,
     /// Its lines name entries of the project's design tree, one to a line, as the tree's format (`agents/tree.toml`)
     /// refers to one: a return that writes it is sent back for a line that names none the tree on the work's branch
     /// holds, and a round is given each entry named whole in place of the names, as the tree's latest version has it.
@@ -574,7 +566,6 @@ impl From<LaidOutBlockFile> for BlockFile {
             writes: block.writes,
             changed_by: block.changed_by,
             with_nothing_but: block.with_nothing_but,
-            answers_in_the_tree: block.answers_in_the_tree,
             names_tree_entries: block.names_tree_entries,
             holds_test_results: block.holds_test_results,
         }

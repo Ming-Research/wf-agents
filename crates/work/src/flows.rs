@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Moment, Time, Work, digest};
 
 /// From this place on, the work runs on this version of its flow: none where the version it ran on was not kept, as of
-/// a work that had ended as the engine first kept versions (decision `a-work-kept-before-the-versions-is-on-none`).
+/// a work that had ended as the engine first kept versions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnFlow {
     /// The place of the entry in the order of what happened to the work.

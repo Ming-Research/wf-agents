@@ -304,9 +304,8 @@ export function ConsolePage({
             const id = item?.id ?? null;
             if (id === wasSelected.current) return;
             wasSelected.current = id;
-            // The address says the item selected while the console is shown, so that its tab leads back to it
-            // (decision a-views-choices-are-kept-in-the-browser); an address of one of its waits stands while it is
-            // selected.
+            // The address says the item selected while the console is shown, so that its tab leads back to it; an
+            // address of one of its waits stands while it is selected.
             if (activeNow.current) {
               const at = id === null ? '#/console' : `#/console/items/${id}`;
               if (!(id !== null && window.location.hash.startsWith(`${at}/waits/`))) replaceHash(at);

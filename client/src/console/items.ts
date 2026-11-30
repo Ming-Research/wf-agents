@@ -82,8 +82,8 @@ export type Shown = {
   id: number;
   title: string;
   standing: ItemStanding;
-  /// Of an item whose work has ended, the lines that work added and removed; none where it changed none, or the item's
-  /// work goes on, whose own `lines` say them.
+  /// Of an item whose work has ended and which draws none of it, the lines that work added and removed; none where it
+  /// changed none, or the card draws the work, whose own `lines` say them.
   endedLines?: Lines | null;
   /// How long its work has gone on, which its card writes; none of an item with no work of its own, of a work that has
   /// run no round, and of one whose rounds the engine does not read.
@@ -103,8 +103,6 @@ export type Shown = {
   /// Whether the owner follows it (`Summary.followed`), which its card marks by a star. Never a shadow, whose item's
   /// card is marked where it stands.
   followed: boolean;
-  /// Whether its work has begun, which is whether it has run a round ([`started`]).
-  begun: boolean;
   /// Whether its work is under way: it has begun, has not ended, and is not paused ([`underWay`]). Never of a shadow.
   underWay: boolean;
   /// A shadow of the item under an item that depends on it by a dependency that is not its main one: it points to the
@@ -114,7 +112,7 @@ export type Shown = {
   /// (`stateSaid`). None for a shadow, and for an item with no work.
   stands: Pick<ShownWork, 'now' | 'cells' | 'waits'> | null;
   /// Its work while it goes on, once it has run a round, or before that while it is halted or waits for the owner, the
-  /// card then of one row ([`drawn`]); else none, the card an open item's, of one row.
+  /// card then of one row ([`drawn`]), and once it has merged, where it ran; else none, the card of one row.
   work: ShownWork | null;
   /// Every item under it, whether or not they are folded away.
   children: Shown[];
@@ -149,11 +147,12 @@ export const underWay = (w: Summary): boolean =>
   started(w) && live(w) && w.paused === null && w.now.kind !== 'paused';
 
 /// Whether a card draws the work, in the colours of how it stands: while it goes on, once it has begun, and before
-/// that while it is halted or waits for the owner, which a card says in red whether or not the work has run. Its second
-/// row it draws only once the work has run a round (`ShownWork.from`); one paused or waiting for other items before
-/// its first round draws no work, as an open item with none.
+/// that while it is halted or waits for the owner, which a card says in red whether or not the work has run; and once it
+/// has merged, where it ran. Its second row it draws only once the work has run a round (`ShownWork.from`); one paused
+/// or waiting for other items before its first round draws no work, as an open item with none, and neither does one
+/// cancelled.
 const drawn = (w: Summary) => {
-  if (!live(w)) return false;
+  if (!live(w)) return started(w) && w.now.kind === 'merged';
   const { tone } = stateOf(w);
   return started(w) || tone === 'owner' || tone === 'failed';
 };
@@ -322,7 +321,6 @@ export function shownTree(
       fresh: mock?.fresh ?? 'none',
       areasNew: mock?.areasNew ?? 0,
       followed: follows.has(id),
-      begun: w !== undefined && started(w),
       underWay: w !== undefined && underWay(w),
       shadow: false,
       stands: w === undefined ? null : { now: w.now, cells: w.cells, waits: waitsOf(w) },
@@ -365,7 +363,6 @@ export function shownTree(
     fresh: 'none',
     areasNew: 0,
     followed: false,
-    begun: false,
     underWay: false,
     shadow: true,
     stands: null,

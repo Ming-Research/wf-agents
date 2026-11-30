@@ -22,7 +22,7 @@ pub struct Levels {
     rounds_highest: usize,
     /// Whether the levels are the settings', whose keys a refusal names.
     from_settings: bool,
-    /// The most words an item's title may have, as [`crate::title_words`] counts them; none, any number. These are the
+    /// The most words an item's title may have, as [`crate::word_count`] counts them; none, any number. These are the
     /// rules the settings give an item as it is added or changed, and this one is held with them.
     title_max: Option<usize>,
 }

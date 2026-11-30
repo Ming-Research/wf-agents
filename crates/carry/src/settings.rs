@@ -469,7 +469,7 @@ pub struct Items {
     /// The highest level an item may be at, by its name among the levels: an item above it is refused as it is added;
     /// with none, the top level. A round's own highest is `agents.highest_level`.
     pub highest_level: Option<String>,
-    /// The most words an item's title may have, as `service::title_words` counts them: a Chinese character counts as a
+    /// The most words an item's title may have, as `service::word_count` counts them: a Chinese character counts as a
     /// word. A title is held to it when it is made or changed; a title already there is not counted again. There is no
     /// default: the installation names the number.
     pub title_max: u32,

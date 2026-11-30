@@ -28,7 +28,6 @@ import {
   DIM,
   eased,
   gatherAt,
-  headAt,
   layOut,
   lensSize,
   lightOn,
@@ -63,7 +62,6 @@ describe('what a fold hides', () => {
     fresh: 'none',
     areasNew: 0,
     followed: false,
-    begun: false,
     underWay: false,
     shadow,
     stands: null,
@@ -207,14 +205,6 @@ describe('the lit ways of the items whose work runs', () => {
     expect(lightOn(300, 0, 340)).toEqual([]);
   });
 
-  it('run slow at the start of a run and faster towards its end', () => {
-    expect(headAt(0, 1000)).toBe(0);
-    expect(headAt(1, 1000)).toBe(1000);
-    // Half the run gone, less than half the way is behind it, and it goes further in its last tenth than its first.
-    expect(headAt(0.5, 1000)).toBeLessThan(500);
-    expect(headAt(1, 1000) - headAt(0.9, 1000)).toBeGreaterThan(headAt(0.1, 1000) - headAt(0, 1000));
-  });
-
   it('burn the spark where a way meets a card up to the full as the light goes through it', () => {
     // A spark 300 down from the root: at rest before the light has come and once it has gone, and at the full as
     // the light's head goes through it.
@@ -258,7 +248,6 @@ describe('who moves an item next, as its card says', () => {
     fresh: 'none',
     areasNew: 0,
     followed: false,
-    begun: now !== null,
     underWay: false,
     shadow: false,
     stands: now === null ? null : { now, cells: [], waits: [] },

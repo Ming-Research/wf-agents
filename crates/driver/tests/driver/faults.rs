@@ -186,7 +186,7 @@ fn a_cells_words_that_give_no_words_for_an_answer_are_refused_with_a_fault_on_th
     let dir = copied();
     without(dir.path(), "data/of_a_cell/words.toml", "reply = ");
     let lacking = lacking(dir.path());
-    let blocks = ["d1_words", "i1_words", "r1_words"];
+    let blocks = ["d1_words", "i1_words", "q1_words", "q2_words", "r1_words"];
     assert_eq!(lacking.len(), blocks.len(), "{lacking:?}");
     for ((file, block, keys), expected) in lacking.iter().zip(blocks) {
         assert!(file.ends_with("data/of_a_cell/words.toml"), "{file}");

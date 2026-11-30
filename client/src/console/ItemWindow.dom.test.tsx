@@ -239,8 +239,8 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.drawer-belongs')).toEqual(['wf-agents']);
     const [itemLine, workLine] = lines(el);
     // The item's line says where it stands, then the level its work's cell runs at, a dash where the engine gives none,
-    // then when it was added, and at its right the cell the work stands at, by its id, before the strip (decision
-    // a-level-looks-as-the-level-it-runs-at); what it waits for is its work's line's to say.
+    // then when it was added, and at its right the cell the work stands at, by its id, before the strip; what it waits
+    // for is its work's line's to say.
     expect(itemLine).toBe('Open – Added 1.1d ago review_plan');
     expect(workLine).toContain('Waiting for you review_plan Review the plan');
     expect(noKeys(el)).toBe(true);
@@ -348,8 +348,7 @@ describe('the panel of the item selected', () => {
     // A button for each line that can ask the owner a question, and none for the review's line, which cannot: its line
     // and the cell the engine would give the words to, by its id, or the line alone where it has none.
     expect(text(el, '.cw-to .switch-choice')).toEqual(['builder · I1', 'D1']);
-    // A line no cell of which can take the words cannot be picked, and says why on pointing at it (decision
-    // only-a-line-that-takes-words-is-picked).
+    // A line no cell of which can take the words cannot be picked, and says why on pointing at it.
     expect(button(el, 'D1').title).toBe(`No cell takes the words: ${SPEAKING[1].refused}`);
     expect(button(el, 'D1').disabled).toBe(true);
     expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · I1']);
@@ -655,7 +654,6 @@ const question = (name: string, o: Partial<Question> = {}): Question => ({
   version: 30,
   engine: false,
   waits: false,
-  tree: false,
   withdrawn: null,
   ask: `What of ${name}?`,
   options: [
@@ -762,8 +760,8 @@ describe("the work's state line, one part for every state", () => {
       },
       cellsAt('implement', 'calling'),
     );
-    // It waits for the tool, neither running nor done, in the yellow of a call (decision a-call-waited-for-is-no-run),
-    // linked to the run of CI it runs as, with how long it has waited, then the cell.
+    // It waits for the tool, neither running nor done, in the yellow of a call, linked to the run of CI it runs as,
+    // with how long it has waited, then the cell.
     expect(el.querySelector('.cw-item > .status-line:nth-of-type(2) .dot')?.className).toBe('dot dot-calling');
     expect(lines(el)[1]).toMatch(/^Waiting for run_tests in CI 13m \d+s implement Implement /);
     expect(el.querySelector('.cw-item > .status-line:nth-of-type(2) .status-word a')?.getAttribute('href')).toBe(link);
@@ -1103,13 +1101,13 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
 
   it("shows the engine's question of a protected change with each file, the reason given for it and its change", async () => {
     const sent: Sent = [];
-    // As the engine fills its words of the question (`flow/agents/asks.toml`): each file by its path and why, and its
-    // diff.
+    // As the engine fills its words of the question (`flow/agents/asks.toml`): each file by its path, how many words
+    // its change adds and removes, and why, and its diff.
     const ask = [
       'This work changes files the project protects.',
-      '`flow/agents/tools/run_tests.toml`: The tool needs a longer timeout.',
+      '`flow/agents/tools/run_tests.toml` (+2 −2 words): The tool needs a longer timeout.',
       '```diff\n-ms = 1000\n+ms = 2000\n```',
-      '`wf-agents.toml`: it gives none.',
+      '`wf-agents.toml` (+2 −0 words): it gives none.',
       '```diff\n+name = "x"\n```',
     ].join('\n\n');
     const protectedFiles = question('protected_files', {
@@ -1140,8 +1138,8 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(card.className).toBe('cw-choice cw-choice-holds');
     expect(text(card, '.cw-choice-q p code')).toEqual(['flow/agents/tools/run_tests.toml', 'wf-agents.toml']);
     expect(text(card, '.cw-choice-q p').slice(1)).toEqual([
-      'flow/agents/tools/run_tests.toml: The tool needs a longer timeout.',
-      'wf-agents.toml: it gives none.',
+      'flow/agents/tools/run_tests.toml (+2 −2 words): The tool needs a longer timeout.',
+      'wf-agents.toml (+2 −0 words): it gives none.',
     ]);
     openDiffs(card);
     expect(diffLines(card)).toEqual(['ms = -[1000] +[2000]', '+[name = "x"]']);
@@ -1531,8 +1529,7 @@ describe('what is new to the owner, in the window', () => {
   });
 });
 
-// Reference: #556 as the owner settled it, and decision the-talk-with-the-architect-stands-before-agents
-// (design/decisions/frontend/item-window.md): the item's talk with the architect is a section of its own, Architect,
+// Reference: #556 as the owner settled it: the item's talk with the architect is a section of its own, Architect,
 // before Agents, its messages drawn with the parts of Agents' messages, a new message of the architect as a new reply is
 // and counted among the areas new; the owner's words go at once, follow the item, and the box keeps what was not taken.
 describe('the talk with the architect in the window', () => {
@@ -1754,7 +1751,6 @@ describe('the talk with the architect in the window', () => {
   });
 });
 
-// Reference: decision what-holds-nothing-new-starts-folded (design/decisions/frontend/item-window.md).
 describe('what the window folds as it opens an item', () => {
   /// Each section of the Item tab by its head's words, with whether it is open.
   const heads = (el: HTMLElement) =>

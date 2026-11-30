@@ -82,7 +82,7 @@ pub use levels::{Level, Levels, LevelsFault};
 pub use projects::Projects;
 pub use script::Script;
 pub use scripted::Scripted;
-pub use titles::{title_fits, title_words};
+pub use titles::{title_fits, word_count};
 pub use words::{crowded_words, no_one_words, record_fault_words, refused_words, store_fault_words};
 
 /// How many changes are kept for a listener that has not read them yet. One that falls further behind is told that

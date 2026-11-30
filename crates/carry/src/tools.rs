@@ -1280,11 +1280,10 @@ pub(crate) mod tests {
     }
 
     // The tools and the acts of a project are made holding one lock of its repository, so that a call of `run_tests`
-    // that makes a checkout there waits where an act holds it (decision the-repository-is-worked-in-one-act-at-a-time).
-    // The test holds the acts' lock, as an act does, and a call of the local host, made by the same function that makes
-    // the installation's tools, says what it runs on and then waits: it is not answered, and makes no checkout, for a
-    // half second, and is answered once the lock is let go. Given a lock of its own, it would be answered in a few tens
-    // of milliseconds.
+    // that makes a checkout there waits where an act holds it. The test holds the acts' lock, as an act does, and a
+    // call of the local host, made by the same function that makes the installation's tools, says what it runs on and
+    // then waits: it is not answered, and makes no checkout, for a half second, and is answered once the lock is let
+    // go. Given a lock of its own, it would be answered in a few tens of milliseconds.
     #[tokio::test]
     async fn a_call_of_the_local_host_waits_for_the_lock_the_acts_of_its_project_hold() {
         use std::time::Duration;

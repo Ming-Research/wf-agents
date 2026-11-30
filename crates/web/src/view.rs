@@ -10,8 +10,7 @@ use flow::{Compiled, FaultKind, Kind as CellKind, TestKind as KindOfTest};
 use serde::{Deserialize, Serialize};
 
 /// What `GET /api/v1/flows/{name}` answers: the definition of a flow, and where an engine runs, which version of the
-/// flow it runs on beside whether the files of the directory shown still make that version (decision
-/// `the-flow-view-says-which-flow-the-engine-runs`).
+/// flow it runs on beside whether the files of the directory shown still make that version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Shown {
     /// The flow the engine runs; none where no engine runs beside the page.
@@ -51,7 +50,7 @@ pub struct Listed {
 }
 
 /// A flow as one row of the list of the flows: its name, the version the engine runs it on, and what its definition
-/// writes of it, as that definition says it (decision `the-flow-view-is-a-list-of-the-flows`).
+/// writes of it, as that definition says it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Row {
     /// The name the flow is found by, which the address of its page holds.
@@ -238,7 +237,7 @@ pub struct Group {
 
 /// What a work's page reads of the version of its flow the work runs on, as the outline kept of it has it (decision
 /// `a-works-past-is-drawn-from-its-outline`); of a work on no version kept, what its records name, with its card read
-/// from the flow installed (decision `a-work-on-no-version-is-drawn-from-its-records`).
+/// from the flow installed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutlineView {
@@ -1202,11 +1201,11 @@ mod tests {
         }
     }
 
-    // A work on no version kept is read from its records (decision a-work-on-no-version-is-drawn-from-its-records): a
-    // cell for each id its runs name, in the order they first ran, with no title or line; no lines, groups or words;
-    // and it says so. Its card is each datum the card of the flow installed names that the work has a version of, in
-    // that card's order. Fails where a datum a run wrote after the first run is left out, where a datum the work has
-    // no version of is shown, or where the card follows the order of the writes.
+    // A work on no version kept is read from its records: a cell for each id its runs name, in the order they first
+    // ran, with no title or line; no lines, groups or words; and it says so. Its card is each datum the card of the
+    // flow installed names that the work has a version of, in that card's order. Fails where a datum a run wrote after
+    // the first run is left out, where a datum the work has no version of is shown, or where the card follows the order
+    // of the writes.
     #[test]
     fn a_work_on_no_version_kept_is_outlined_from_its_records_and_the_installed_card() {
         let records = Records {

@@ -298,9 +298,9 @@ fn a_talk_of_an_item_the_store_does_not_hold_is_a_fault_in_the_listing_and_not_l
     }
 }
 
-// Reference: the table of the follows in db/schema.sql, which keeps `talked` as a cause, and decision
-// an-item-is-followed-until-the-owner-says-not: the follow the owner's word makes is kept with that cause and its
-// baseline, and loads back as it was. Fails where the store refuses the cause, or reads it back as another.
+// Reference: the table of the follows in db/schema.sql, which keeps `talked` as a cause: the follow the owner's word
+// makes is kept with that cause and its baseline, and loads back as it was. Fails where the store refuses the cause, or
+// reads it back as another.
 #[test]
 fn the_follow_the_owners_word_makes_is_kept_with_its_cause() {
     let mut t = Talking::new();

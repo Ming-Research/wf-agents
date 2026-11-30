@@ -88,8 +88,7 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from() {
 }
 
 // A return sent back is completed by the next, which says only what was wrong, so no later return says again what an
-// earlier one observed: each return of a run keeps its own, whatever sessions the rounds ran in
-// (decision a-sent-back-return-is-completed-by-what-is-missing).
+// earlier one observed: each return of a run keeps its own, whatever sessions the rounds ran in.
 #[test]
 fn each_return_of_a_run_keeps_its_own_observations_the_one_sent_back_and_the_one_taken() {
     let mut d = Driver::saved();

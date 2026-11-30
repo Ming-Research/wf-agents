@@ -1,15 +1,13 @@
-// A change of files as the item window draws a passage's ```diff block (decision
-// a-diff-is-drawn-as-the-text-it-changes): the block read as a unified diff, as git and the engine write one, and each
-// part of a file it changes drawn as the text reads after the change, in the look of code, with each change in its
-// place: the words removed struck through on a red tint, then the words added on a green tint; each line it draws with
-// its number in the file after the change at its left, where the diff gives the numbers and the line is in that file.
-// The words of the two sides are compared, and blanks are not: a passage wrapped again changes nothing. Two changes
-// fewer than `CLOSE` words apart are one change, so that no change is read word by word. The lines of the diff that say
-// what git keeps of a file (its modes, its blobs, the numbers of its lines) are not drawn, and a file's path is drawn
-// only where the block changes several files; a block that is no unified diff is drawn as the code it is. Where the
-// page knows a file's language, the words of its code are coloured by their kind (decision
-// code-is-coloured-from-prisms-words), each side of a part of it read whole, so that a comment or a string over
-// several of its lines is read as one.
+// A change of files as the item window draws a passage's ```diff block: the block read as a unified diff, as git and
+// the engine write one, and each part of a file it changes drawn as the text reads after the change, in the look of
+// code, with each change in its place: the words removed struck through on a red tint, then the words added on a green
+// tint; each line it draws with its number in the file after the change at its left, where the diff gives the numbers
+// and the line is in that file. The words of the two sides are compared, and blanks are not: a passage wrapped again
+// changes nothing. Two changes fewer than `CLOSE` words apart are one change, so that no change is read word by word.
+// The lines of the diff that say what git keeps of a file (its modes, its blobs, the numbers of its lines) are not
+// drawn, and a file's path is drawn only where the block changes several files; a block that is no unified diff is
+// drawn as the code it is. Where the page knows a file's language, the words of its code are coloured by their kind,
+// each side of a part of it read whole, so that a comment or a string over several of its lines is read as one.
 
 import { type ReactNode, useMemo, useState } from 'react';
 import { CodeWords, codeKinds, codeParts, grammarOf, type CodeKind, type Grammar } from '../code';

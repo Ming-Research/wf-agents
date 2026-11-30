@@ -13,19 +13,19 @@
 //! while its account is in use; taking another ends the wait at once, and taking it back before its reset holds the
 //! rounds again. From the first round that failed so, no agent's round of any work begins, and no work's
 //! session is touched: the engine checks the outside by itself instead ([`Found`]), with no round, until a check finds
-//! it well. Then one round goes first (decision `one-goes-first-after-a-wait`): the first to begin, the driver giving
-//! the turn first to the work whose round met the failure first in the wait. While it is under way the wait holds every
-//! other round; once it comes back, or the service answers it, the wait is over and every work goes on from where it
-//! was. A round that fails so again holds every round again, until the next check finds it well; one that fails for a
-//! cause of its own work lets the next go first. The checks are spaced from half a minute after
-//! the latest round that failed so, each next one twice as long after the one before, up to [`LONGEST_CHECK`], and
-//! counted over the whole wait: a cause the check does not find, which the rounds meet again, is met no more often
-//! than the checks are taken. At a usage limit whose reset was said, by the round that met it or by the latest check,
-//! none is taken before the reset. A check speaks only of the account it was taken under: once the owner takes another,
-//! the outside is checked at once under the account taken, and what was found under the one before is no check of it.
-//! Where the owner has let the engine move, a usage limit of the account in use is also ended by the engine's taking
-//! another account that a check under it found well ([`move_on`]): the others are checked one at a time, in the order
-//! added, each check kept with the `since` of the wait it was taken in.
+//! it well. Then one round goes first: the first to begin, the driver giving the turn first to the work whose round met
+//! the failure first in the wait. While it is under way the wait holds every other round; once it comes back, or the
+//! service answers it, the wait is over and every work goes on from where it was. A round that fails so again holds
+//! every round again, until the next check finds it well; one that fails for a cause of its own work lets the next go
+//! first. The checks are spaced from half a minute after the latest round that failed so, each next one twice as long
+//! after the one before, up to [`LONGEST_CHECK`], and counted over the whole wait: a cause the check does not find,
+//! which the rounds meet again, is met no more often than the checks are taken. At a usage limit whose reset was said,
+//! by the round that met it or by the latest check, none is taken before the reset. A check speaks only of the account
+//! it was taken under: once the owner takes another, the outside is checked at once under the account taken, and what
+//! was found under the one before is no check of it. Where the owner has let the engine move, a usage limit of the
+//! account in use is also ended by the engine's taking another account that a check under it found well ([`move_on`]):
+//! the others are checked one at a time, in the order added, each check kept with the `since` of the wait it was taken
+//! in.
 //!
 //! The acts' wait stands from the latest act, of any work, that failed for want of the network, until an act that began
 //! after it comes back, or the host answers it while it is under way: an act says so at the first of its requests that

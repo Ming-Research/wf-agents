@@ -176,8 +176,8 @@ fn carry_keeping(
     // The hook that ends the agents' commits with the item and the work, which each round's git is given.
     commit_lines::install(&data)?;
     // The program reads its own settings there with every command: one that gives it a credential of no account's, or
-    // names a permission mode it would ignore, keeps the engine from starting (decisions
-    // the-programs-directory-is-the-engines and permissions-are-rules-not-a-mode).
+    // names a permission mode it would ignore, keeps the engine from starting (decision
+    // the-programs-directory-is-the-engines).
     let faults = program.directory_faults(&profile);
     if !faults.is_empty() {
         return Err(faults.join("; "));

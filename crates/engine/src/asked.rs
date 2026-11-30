@@ -36,8 +36,8 @@ pub const WAITING: &str = "waiting";
 /// The value of an [`ASKED`] block while every question that stands has the owner's answer to its latest version.
 pub const ANSWERED: &str = "answered";
 /// A text of a cell's questions that the engine fills, one for each kind of version and each part of one: an answer,
-/// `text`; a question asked, `asked`, or asked anew, `asked_anew`, with `option`, `recommends`, `waits` or `goes_on`,
-/// and `tree`; a question withdrawn, `withdrawn`, with `why`. The block of a flow whose source is [`flow::ANSWER`]
+/// `text`; a question asked, `asked`, or asked anew, `asked_anew`, with `option`, `recommends`, and `waits` or `goes_on`;
+/// a question withdrawn, `withdrawn`, with `why`. The block of a flow whose source is [`flow::ANSWER`]
 /// gives each of them in its `writes`, which the compiler checks ([`flow::Has::cell_texts`]), and the engine looks
 /// each up by this, so that a text it fills and a text the compiler asks for are the same list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,13 +50,12 @@ pub enum Entry {
     Recommends,
     Waits,
     GoesOn,
-    Tree,
     Withdrawn,
 }
 
 impl Entry {
     /// Every text, in the order the module names them.
-    pub const ALL: [Entry; 10] = [
+    pub const ALL: [Entry; 9] = [
         Entry::Text,
         Entry::Why,
         Entry::Asked,
@@ -65,7 +64,6 @@ impl Entry {
         Entry::Recommends,
         Entry::Waits,
         Entry::GoesOn,
-        Entry::Tree,
         Entry::Withdrawn,
     ];
 
@@ -80,7 +78,6 @@ impl Entry {
             Entry::Recommends => "recommends",
             Entry::Waits => "waits",
             Entry::GoesOn => "goes_on",
-            Entry::Tree => "tree",
             Entry::Withdrawn => "withdrawn",
         }
     }
@@ -149,10 +146,9 @@ pub(crate) fn record(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId
 /// A version of a question as a version of the cell's questions, in the words of their `writes`: asked, `asked`, or
 /// asked anew in place of the version `was`, `asked_anew`, each with `{question}` its name, `{version}` this version,
 /// `{ask}` what it asks, `{options}` each option as `option` says it, `{recommends}` as `recommends` says it where it
-/// recommends one, `{waits}` as `waits` says it where its cell waits for the answer, else as `goes_on` does, and
-/// `{tree}` as `tree` says it where the question is marked `tree`, else nothing; withdrawn, `withdrawn`, with `{was}`
-/// the version withdrawn and `{reason}` why, as `why` says it. Each version is told by its number among the versions of
-/// the cell's questions.
+/// recommends one, and `{waits}` as `waits` says it where its cell waits for the answer, else as `goes_on` does;
+/// withdrawn, `withdrawn`, with `{was}` the version withdrawn and `{reason}` why, as `why` says it. Each version is told
+/// by its number among the versions of the cell's questions.
 fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u64>) -> String {
     let text = |entry: Entry| writes.must(entry.key());
     let version = version.to_string();
@@ -161,7 +157,6 @@ fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u6
         Question::Asked {
             name,
             waits,
-            tree,
             recommends,
             ask,
             options,
@@ -182,7 +177,6 @@ fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u6
                 fill(text(Entry::Recommends), &[("option", r.to_string().as_str())])
             });
             let waits = text(if *waits { Entry::Waits } else { Entry::GoesOn });
-            let tree = if *tree == Some(true) { text(Entry::Tree) } else { "" };
             let asked = if was.is_empty() { Entry::Asked } else { Entry::AskedAnew };
             let places = [
                 ("question", name.as_str()),
@@ -192,7 +186,6 @@ fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u6
                 ("options", options.as_str()),
                 ("recommends", recommends.as_str()),
                 ("waits", waits),
-                ("tree", tree),
             ];
             fill(text(asked), &places)
         }

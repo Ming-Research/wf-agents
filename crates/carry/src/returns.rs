@@ -40,7 +40,8 @@ const OUTPUTS: &str = flow::agents::OUTPUTS;
 /// The field that says why the work changes each file the project protects, as the engine reads it.
 const PROTECTED_CHANGES: &str = "protected_changes";
 
-/// The fields of a question, of either shape, as the engine reads them.
+/// The fields of a question, of either shape, as the engine reads them, the mark `tree` of a form made while questions
+/// had it among them.
 const QUESTION_FIELDS: [&str; 7] = ["name", "waits", "tree", "recommends", "ask", "options", "withdrawn"];
 
 /// A return as the agent writes it: one of the two kinds, or, where it mixes them, both, which the run's check sends
@@ -80,16 +81,15 @@ enum QuestionIn {
     Withdrawn(WithdrawnIn),
 }
 
-/// A question asked, as the agent writes it. Whether the option taken goes into the design tree, `tree`, is read
-/// where it is written: the form of every session begun since questions said it holds the agent to it, and a session
-/// begun before keeps a form that has no `tree` and takes none, whose question is kept as one not marked.
+/// A question asked, as the agent writes it. A session begun while questions said whether the option taken goes into the
+/// design tree keeps a form that has that mark, `tree`: it is taken, so that the return is read, and kept nowhere.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AskedIn {
     name: String,
     waits: bool,
-    #[serde(default)]
-    tree: Option<bool>,
+    #[serde(default, rename = "tree")]
+    _tree: Option<bool>,
     recommends: u64,
     ask: String,
     options: Vec<WayIn>,
@@ -419,7 +419,6 @@ fn question(q: QuestionIn) -> Question {
         QuestionIn::Asked(q) => Question::Asked {
             name: q.name,
             waits: q.waits,
-            tree: q.tree,
             recommends: Some(q.recommends),
             ask: q.ask,
             options: (q.options.into_iter())

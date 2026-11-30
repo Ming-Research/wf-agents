@@ -535,9 +535,10 @@ impl Declaration {
     }
 
     /// What is wrong with the declaration whatever the project's host is, each in words with its key: a format of the
-    /// design tree that is not the flow's, a file the session names that it does not have, a merge method the host
-    /// does not take, a check or a lock command that names none, a lock file that is no path inside the checkout, a workflow's time limit that is not a time, and what is wrong with
-    /// a measurement ([`Measurement::faults`]).
+    /// design tree that is not the flow's, a file the session names that it does not have, a merge method the host does
+    /// not take, a check or a lock command that names none, a lock file that is no path inside the checkout, what is
+    /// wrong with the paths it protects ([`Protected::faults`]), a workflow's time limit that is not a time, and what
+    /// is wrong with a measurement ([`Measurement::faults`]).
     pub fn faults(&self, beside: &Agents) -> Vec<String> {
         let mut faults = Vec::new();
         if let Some(format) = &self.tree_format
@@ -572,6 +573,7 @@ impl Declaration {
         for (n, lock) in self.lock.iter().enumerate() {
             faults.extend(lock.faults(n + 1));
         }
+        faults.extend(self.protected.faults());
         if let Some(ci) = &self.ci {
             for (key, text) in [
                 ("ci.fast.too_long", &ci.fast.too_long),
@@ -783,6 +785,27 @@ pub struct TreeFaults {
 pub struct Protected {
     /// Each path from the root of the checkout: a file, or a directory, ending in `/`, and everything in it.
     pub paths: Vec<String>,
+    /// What a work says of a change under a path of `paths`, besides why the change is needed, by the path, in words
+    /// that follow `say also` ([`YourLine::say`]). Of a change under a path it does not hold, a work says only why.
+    #[serde(default)]
+    pub say: BTreeMap<String, String>,
+}
+
+impl Protected {
+    /// What is wrong with what it has a work say of a change, each in words with its key: a path it does not protect,
+    /// and words that say nothing.
+    fn faults(&self) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (path, say) in &self.say {
+            if !self.paths.contains(path) {
+                faults.push(format!("protected.say: {path:?} is none of protected.paths"));
+            }
+            if say.trim().is_empty() {
+                faults.push(format!("protected.say: {path:?} says nothing"));
+            }
+        }
+        faults
+    }
 }
 
 /// What every agent is refused whatever its project ([`REFUSED_FILE`]).
@@ -1232,6 +1255,9 @@ pub struct YourLine {
     /// Of a line that writes, where the project protects paths, after the rest: `{paths}` those paths, each between
     /// backticks, joined by commas, and the last by `and`.
     pub protected: String,
+    /// After `protected`, for each of those paths whose declaration has a work say more of a change there
+    /// ([`Protected::say`]), in the order of the paths: `{path}` the path, between backticks, and `{say}` what to say.
+    pub say: String,
     /// Of a line that only reads, where the project protects paths, after `reads_only`: `{paths}` as in `protected`.
     pub protected_read: String,
     pub and: String,
@@ -1272,12 +1298,14 @@ pub struct Asks {
     pub protected: AskProtected,
 }
 
-/// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]): asked
-/// again under its name where that change is another, or the work gives another reason for it while it stands
-/// unanswered, or it was answered with another option than `merges`; withdrawn once the work touches none. It waits
-/// only where the check before the merge asks it, and recommends the option `merges` names. `ask` is what it asks,
-/// `{files}` the files the change touches, each as `file` says, a blank line between two: `{path}` its path, `{why}`
-/// why the work says the change is needed, or `no_reason` where it says nothing, and `{diff}` the file's change itself.
+/// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]), of the
+/// files whose change the owner has not let merge: asked again under its name where those files or their changes are
+/// others, or the work gives another reason for one while it stands unanswered, or it was answered with another option
+/// than `merges`; withdrawn once the work touches none, or, while it stands unanswered, none but what the owner let
+/// merge. It waits only where the check before the merge asks it, and recommends the option `merges` names. `ask` is
+/// what it asks, `{files}` those files, each as `file` says, a blank line between two: `{path}` its path, `{added}` and
+/// `{removed}` how many words the lines its change adds and those it removes hold, `{why}` why the work says the change
+/// is needed, or `no_reason` where it says nothing, and `{diff}` the file's change itself.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AskProtected {
@@ -1287,10 +1315,10 @@ pub struct AskProtected {
     /// What stands for why, of a file the work changes and says nothing of.
     pub no_reason: String,
     pub options: Vec<AskOption>,
-    /// The number of the option, counted from 1, by which the owner lets the change merge: the check before the merge
-    /// passes a change under the protected paths only where its question was answered so.
+    /// The number of the option, counted from 1, by which the owner lets the change of each file asked about merge: the
+    /// check before the merge passes a change under the protected paths only where each of its files was let merge so.
     pub merges: u64,
-    /// Why it is withdrawn, once the work's change touches no path the project protects.
+    /// Why it is withdrawn, once the work's change touches no path the project protects but what the owner let merge.
     pub withdrawn: String,
 }
 
@@ -1486,9 +1514,8 @@ pub struct SentBackFaults {
     pub uncommitted: String,
     /// `{changes}` the same, where a merge is under way in the worktree, begun and not committed.
     pub merging: String,
-    /// `{name}` a question of the work marked `tree`, with the owner's answer to its latest version, where the return
-    /// writes a block handed in only with the answer in the design tree (`answers_in_the_tree`) and the work's change
-    /// against main changes nothing in the tree.
+    /// Of a return read while a question said whether the option taken goes into the design tree, `{name}` one so marked
+    /// whose answer the work's change had not written there: no return is sent back for it, and one kept is shown so.
     pub tree_unchanged: String,
     /// `{line}` a line of a block whose lines name entries of the design tree (`names_tree_entries`) that is not
     /// written as the tree's format (`agents/tree.toml`) refers to an entry, or names one the tree on the work's branch
@@ -2312,10 +2339,6 @@ pub struct CheckValues {
 #[serde(deny_unknown_fields)]
 pub struct Found {
     pub conflict: String,
-    /// Questions of the work marked `tree` have the owner's answer to their latest version, and the work's change
-    /// against main changes nothing in the design tree: `{questions}` their names, one to a line, and `{main}` the main
-    /// branch's name. Said after `conflict` where both are found, a blank line between.
-    pub tree_unchanged: String,
     /// The commit that would merge, main taken in, has these faults in the forms of the design tree's files, where the
     /// work's own change against main changes the tree: `{faults}` each, a line to a fault, as `agents/tree.toml` words
     /// it.

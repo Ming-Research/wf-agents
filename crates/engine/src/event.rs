@@ -61,9 +61,8 @@ pub enum Event {
     /// The owner or the architect said this in the work's item's talk, as having read it up to the message numbered
     /// `after` (none, 0): the message is the talk's next, at a place of its own ([`work::talk`]). Where the owner said it
     /// and the item is not followed, the item comes to be followed from then on, so that what the architect answers is
-    /// new to the owner (decision an-item-is-followed-until-the-owner-says-not). A message that says nothing is refused
-    /// ([`Refused::SaysNothing`]), and so is one said as having read more than the talk holds ([`Refused::ReadTooFar`]).
-    /// A work that has ended takes it too.
+    /// new to the owner. A message that says nothing is refused ([`Refused::SaysNothing`]), and so is one said as
+    /// having read more than the talk holds ([`Refused::ReadTooFar`]). A work that has ended takes it too.
     Talked {
         who: work::talk::Who,
         after: u64,

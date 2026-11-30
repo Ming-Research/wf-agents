@@ -8,10 +8,10 @@
 //! round of the session is given those it began with, whatever the work's branch or the flow installed has changed
 //! since; a round whose system prompt or form cannot be made, as for a file of the project's that is not in the
 //! worktree, fails, saying why. Where a new session of a line would begin with other ones now, or with ones that cannot
-//! be made, the policy the agents give says so, and the line begins a new session at its next round (decision
-//! `a-changed-system-prompt-or-form-begins-a-new-session`). What came back is read against the cell the round was
-//! entered for ([`returns`](crate::returns)). How many run at once is the engine's to bound: it gives at most as many
-//! rounds at once as the settings give slots, and holds the others back in its own order.
+//! be made, the policy the agents give says so, and the line begins a new session at its next round. What came back is
+//! read against the cell the round was entered for ([`returns`](crate::returns)). How many run at once is the engine's
+//! to bound: it gives at most as many rounds at once as the settings give slots, and holds the others back in its own
+//! order.
 //!
 //! A round is run with the project of its work's item ([`crate::projects`]): its declaration, the settings its texts
 //! name filled from it, and main's head as its host last gave it. A round of a work whose item has no project the
@@ -75,12 +75,9 @@
 //! be made, a read of the branch that failed among them, fails the round ([`tests_only`](crate::tests_only)). As a
 //! round of a line that may change the work ends with a return that asks for no call, the return is found wanting where
 //! the worktree holds changes to files git tracks that are not committed, or a merge begun and not committed; a file
-//! git does not track is none. As a round ends whose return writes a block handed in only with the owner's answers in
-//! the design tree, the return is found wanting for each question marked `tree` that has the owner's answer, while the
-//! work's change against main changes nothing in the tree; a look that cannot be made fails the round
-//! ([`tree`](crate::tree)). As a round of a line that may change more than the project's tests ends with a return that
-//! asks for no call, the return is found wanting for each fault in the forms of the design tree's files, where the
-//! work's change against main changes the tree; a look that cannot be made fails the round.
+//! git does not track is none. As a round of a line that may change more than the project's tests ends with a return
+//! that asks for no call, the return is found wanting for each fault in the forms of the design tree's files, where the
+//! work's change against main changes the tree; a look that cannot be made fails the round ([`tree`](crate::tree)).
 //!
 //! Before the first round of each run of a cell that takes main in, the work's branch takes in main's head as the host
 //! last gave it ([`catch_up`](crate::catch_up)), and what came of it is kept beside the run's rounds before the round
@@ -322,7 +319,7 @@ impl Of {
             system::Begun::System => {
                 let read = |path: &str| system::read_within(dir, path);
                 let tests = cell.tests_only.then(|| tests_only::paths(&self.declaration));
-                let your_line = permissions.told(&self.beside.your_line, &self.declaration.protected.paths, tests);
+                let your_line = permissions.told(&self.beside.your_line, &self.declaration.protected, tests);
                 system::of_line(
                     &self.beside,
                     &self.declaration,
@@ -1075,9 +1072,9 @@ impl Inner {
                 let ended = looking.head().map(str::to_string);
                 came.read = committed;
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
-                // wrong, which the look at the protected paths and the tree check hold what it says to as well as what
-                // it says itself (`decide::run::carried`). A return that asks for calls completes nothing and is held to
-                // none of it: what stood before it is kept by the deciding code, without what the faults name
+                // wrong, which the look at the protected paths holds what it says to as well as what it says itself
+                // (`decide::run::carried`). A return that asks for calls completes nothing and is held to none of it:
+                // what stood before it is kept by the deciding code, without what the faults name
                 // (`decide::run::together`).
                 let carried = if came.asks.is_empty() {
                     engine::carried(flow, work, round.run)
@@ -1104,39 +1101,6 @@ impl Inner {
                 came.engine.extend(looked.asks);
                 let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
                 came.found.extend(unexplained);
-                // A return that writes a block handed in only with the owner's answers in the design tree is held to
-                // each question marked `tree` that has an answer, while the work's change leaves the tree as main has
-                // it; so is one completed by a return before it that wrote it. A look that cannot be made fails the
-                // round, as the look at the tests does, rather than take the change as holding them.
-                let tree_block =
-                    |block: &decide::BlockId| flow.blocks.get(block).is_some_and(|b| b.answers_in_the_tree);
-                let mut tree_blocks: Vec<decide::BlockId> = Vec::new();
-                for block in (came.writes.iter().map(|h| &h.block)).chain(carried.writes.iter().map(|w| &w.block)) {
-                    if tree_block(block) && !tree_blocks.contains(block) {
-                        tree_blocks.push(block.clone());
-                    }
-                }
-                if !tree_blocks.is_empty() {
-                    let (project, tree) = (&of.project, of.project.tree.as_str());
-                    let rewritten: Vec<String> = (came.said.questions.iter())
-                        .map(|q| q.name().to_string())
-                        .chain(carried.questions.iter().map(|q| q.name.clone()))
-                        .collect();
-                    match crate::tree::unwritten(project, &place, &of.main, tree, &round.kept, &rewritten).await {
-                        Ok(names) => (came.found).extend(names.into_iter().map(|name| Unmet::TreeUnchanged {
-                            name,
-                            blocks: tree_blocks.clone(),
-                        })),
-                        Err(why) => {
-                            return Ok(Carried::Failed(
-                                why,
-                                Failure::Other,
-                                program::Fields::default(),
-                                read.spent,
-                            ));
-                        }
-                    }
-                }
                 // A return that writes a block whose lines name entries of the design tree is held to lines that each
                 // name an entry the tree holds at the head of the work's branch, as the tree's format finds it. A look
                 // that cannot be made fails the round.

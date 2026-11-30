@@ -263,18 +263,34 @@ const NEVER: &[(&str, &str)] = &[
     ),
     (
         "R2 ran back on plan, written by a cell after it",
-        "R2 runs until it has handed in, r2_handed_in = no in its condition (decision \
-         the-better-way-is-looked-for-once). The research's first plan runs it before any cell after it, whose \
-         plan-writing cell, the deep research, comes only past it, and its first run that deals with that plan has the \
-         engine write r2_handed_in = yes: no later version of the plan runs it.",
+        "R2 runs until it has handed in, r2_handed_in = no in its condition. The research's first plan runs it before \
+         any cell after it, whose plan-writing cells, the deep research and the cells that ask of the plan's choices, \
+         come only past it, and its first run that deals with that plan has the engine write r2_handed_in = yes: no \
+         later version of the plan runs it.",
+    ),
+    (
+        "D2 ran back on plan, written by a cell after it",
+        "D2 runs until it has handed in, as R2 does: the deep research's first plan runs it before Q2, the one cell after \
+         it that writes the plan where it applies, and no later version of the plan runs it.",
+    ),
+    (
+        "Q1 ran back on plan, written by a cell after it",
+        "The one cell after Q1 that writes the plan is Q2, which runs only where deep_needed is yes, and Q1 only where it \
+         is no: the research, which writes deep_needed, is skipped once it said yes, so it is never no again.",
+    ),
+    (
+        "Q2 ran on q1_questions",
+        "As D1 on r1_questions: Q1's question is asked once the reviews passed the research's plan, and an answer to it \
+         reaches Q2 only once the research, woken again after it, has written yes: the question, what wakes the research \
+         and its yes are past the bound.",
     ),
     (
         "D1 ran on r1_questions",
-        "The research hands the work to the deep research with what it found alone and asks nothing as it does \
-         (decision the-research-hands-over-with-what-it-found-alone), so an answer to its question reaches D1 only once \
-         the research has written yes after the owner answered it: a return other than its content after a write from \
-         outside, past the bound. That the cell in charge takes an answer to the questions of the cell it took charge \
-         from is the context test's, on the plan's second looks (crates/context/tests/engineer.rs).",
+        "The research hands the work to the deep research with what it found alone and asks nothing as it does, so an \
+         answer to its question reaches D1 only once the research has written yes after the owner answered it: a return \
+         other than its content after a write from outside, past the bound. That the cell in charge takes an answer to \
+         the questions of the cell it took charge from is the context test's, on the plan's second looks \
+         (crates/context/tests/engineer.rs).",
     ),
     (
         "the work waited at M1 on the test settled",

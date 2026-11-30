@@ -205,7 +205,7 @@ describe('the list of works', () => {
     const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
     const rows = [...page.querySelectorAll('tbody tr.work-row')] as HTMLElement[];
     // The list is the record of every work, ordered by when something last happened; a work's state orders it only by
-    // its own column (decision the-list-is-ordered-by-a-column).
+    // its own column.
     expect(rows.map((r) => Number(r.dataset.work))).toEqual([42, 50, 43, 44, 45, 46, 49, 41, 47, 48]);
     expect(rows.map((r) => r.classList.contains('for-owner'))).toEqual([
       false,
@@ -557,7 +557,7 @@ describe('the history of a work', () => {
     expect(page.querySelectorAll('thead .row-label')).toHaveLength(0);
     const rows = runRows(page);
     // A run is a row, and a write is none: the owner's request and words and what the outside wrote woke the runs
-    // whose rows name them (decision a-row-is-a-run).
+    // whose rows name them.
     expect(rows).toHaveLength(12);
     expect(rows.map((r) => texts(r, '.step-lead .block-name').join(' '))).toEqual([
       'request',
