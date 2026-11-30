@@ -281,15 +281,16 @@ fn a_work_of_another_project_is_not_held_by_the_turn_of_this_one() {
 }
 
 #[test]
-fn pause_all_keeps_the_work_that_holds_the_turn_its_turn() {
+fn pause_all_lets_the_work_that_holds_the_turn_go_of_it_as_the_works_own_pause_does() {
     let (mut h, works, _) = due(2);
     let (a, b) = (works[0], works[1]);
     h.pause_all();
     // What the round under way hands in is taken, and the merge does not begin while the pause holds.
     assert_eq!(finishes(&mut h, a, "verdict"), []);
-    // Let on, the holder goes on to its merge and the other work does not begin its check.
-    assert_eq!(begun(&h.start_all()), [(a, "land".to_string(), 1)]);
-    assert_eq!(h.d().held(b), Some(Holder::Turn));
+    // Let on, the work that wanted the turn first begins its check, and the holder, which its pause made let go of the
+    // turn, waits behind it, as a work paused by hand does.
+    assert_eq!(begun(&h.start_all()), [(b, "check".to_string(), 1)]);
+    assert_eq!(h.d().held(a), Some(Holder::Turn));
 }
 
 #[test]

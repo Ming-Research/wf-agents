@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 /// The text of a value printed with `{:?}`, where each place `Seq(n)` is told by its rank among the places the text
-/// names, as `Seq(rank@said)`, `said` being what `time_of` says of the place `n`, and the number of a batch of pauses, in
-/// `batch: Some(n)`, is left out. Two histories of one work that differ only in entries one of them has more, which took
+/// names, as `Seq(rank@said)`, `said` being what `time_of` says of the place `n`, and the number of a batch of pauses,
+/// in `batch: Some(n)` and in the words of a pause's reason, `as batch n`, is left out. Two histories of one work that differ only in entries one of them has more, which took
 /// places and left the order of the rest as it was, print alike once those entries are taken out.
 pub fn by_rank(text: &str, time_of: impl Fn(u64) -> String) -> String {
     let places = numbers_after(text, "Seq(");
@@ -18,11 +18,13 @@ pub fn by_rank(text: &str, time_of: impl Fn(u64) -> String) -> String {
             (*start, *end, format!("{rank}@{}", time_of(*place)))
         })
         .collect();
-    edits.extend(
-        numbers_after(text, "batch: Some(")
-            .into_iter()
-            .map(|(start, end, _)| (start, end, "_".to_string())),
-    );
+    for marker in ["batch: Some(", " as batch "] {
+        edits.extend(
+            numbers_after(text, marker)
+                .into_iter()
+                .map(|(start, end, _)| (start, end, "_".to_string())),
+        );
+    }
     edits.sort();
     let mut out = String::new();
     let mut at = 0;
@@ -60,10 +62,9 @@ mod tests {
 
     #[test]
     fn places_are_told_by_rank_and_time_and_batch_numbers_are_left_out() {
-        let text = "Pause { at: Seq(40), batch: Some(7) }, Round { at: Seq(90) }, Round { at: Seq(40) }, batch: None";
+        let text = "Pause { at: Seq(40), why: Some(\"Paused together, as batch 7.\"), batch: Some(7) }, Round { at: Seq(90) }, Round { at: Seq(40) }, batch: None";
         let said = by_rank(text, |place| format!("t{place}"));
-        let expected =
-            "Pause { at: Seq(0@t40), batch: Some(_) }, Round { at: Seq(1@t90) }, Round { at: Seq(0@t40) }, batch: None";
+        let expected = "Pause { at: Seq(0@t40), why: Some(\"Paused together, as batch _.\"), batch: Some(_) }, Round { at: Seq(1@t90) }, Round { at: Seq(0@t40) }, batch: None";
         assert!(said == expected, "{said}");
     }
 

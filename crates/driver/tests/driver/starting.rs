@@ -181,6 +181,9 @@ fn pause_all_over_the_works_the_driver_paused_as_it_opened_leaves_them_the_drive
     let (_, work) = h.add_let_on(new_item("going", &[], "plain"));
     h.reopen();
     let first = h.d().paused_together();
+    // The calls the store is asked are counted from the press.
+    let plan = h.plan();
+    h.arm(plan);
     assert_eq!(h.pause_all(), []);
     assert_eq!(
         h.d().paused_together(),

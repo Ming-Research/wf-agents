@@ -239,7 +239,11 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
         for number in [wa, wb] {
             let records = &driver.work(number).expect("the work").work.records;
             assert_eq!(
-                records.pauses.iter().filter(|pause| pause.paused).count(),
+                records
+                    .pauses
+                    .iter()
+                    .filter(|pause| pause.paused && pause.batch.is_some())
+                    .count(),
                 1,
                 "work {} was paused once, opened after the call {at} failed",
                 number.0

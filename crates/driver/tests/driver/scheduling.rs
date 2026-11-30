@@ -551,8 +551,13 @@ fn start_all_gives_the_free_slots_in_the_engines_order() {
     h.reopen();
     let todos = h.start_all();
     assert_eq!(rounds(&todos), [(works[0], "judge".to_string(), 1)]);
-    assert_eq!(h.decision(works[1]), waits_for_a_slot());
-    assert_eq!(h.decision(works[2]), waits_for_a_slot());
+    // The others wait for the slot at the judge, the cell their writer's round was followed by.
+    let at_the_judge = Decision::Wait {
+        at: "judge".into(),
+        on: vec![Waited::Slot],
+    };
+    assert_eq!(h.decision(works[1]), at_the_judge);
+    assert_eq!(h.decision(works[2]), at_the_judge);
 }
 
 #[test]

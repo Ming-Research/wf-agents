@@ -1934,10 +1934,11 @@ fn engine_pause(s: &S) -> Option<String> {
         .and_then(|pause| pause.why.clone())
 }
 
-/// Why the engine paused the work each time it did, in order.
+/// Why the engine paused the work each time it did for a reason of its own, in order: not the pause it writes in a batch
+/// as it opens on works going on.
 fn engine_pauses(s: &S) -> Vec<String> {
     (s.kept().records.pauses.iter())
-        .filter(|pause| pause.paused && pause.by == Pauser::Engine)
+        .filter(|pause| pause.paused && pause.by == Pauser::Engine && pause.batch.is_none())
         .filter_map(|pause| pause.why.clone())
         .collect()
 }
