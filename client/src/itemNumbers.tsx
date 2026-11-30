@@ -14,6 +14,8 @@ const ItemTitlesContext = createContext<ReadonlyMap<number, string>>(new Map());
 
 /// Gives every part under it the titles of the items read, so that a number in a text can say which item it names.
 export function ItemTitlesProvider({ items, children }: { items: Items | null; children: ReactNode }) {
+  // default: before the items are read, or where reading them failed, there are no titles, and a number stays as
+  // written.
   const titles = useMemo(() => new Map((items?.items ?? []).map((i) => [i.number, i.title])), [items]);
   return <ItemTitlesContext.Provider value={titles}>{children}</ItemTitlesContext.Provider>;
 }
@@ -47,12 +49,15 @@ function writtenIn(text: string, titles: ReadonlyMap<number, string>): Written[]
   WRITTEN.lastIndex = 0;
   for (let m = WRITTEN.exec(text); m !== null; m = WRITTEN.exec(text)) {
     const hashed = m[1] === '#';
+    // default: at the start of the text nothing comes before a number.
     if (hashed && (JOINS_BEFORE.test(text[m.index - 1] ?? '') || NOT_AN_ITEM.test(text.slice(0, m.index)))) continue;
+    // default: a number is written in one of two ways, and the match gives the one written.
     const numbers = (hashed ? m[2] : (m[3] ?? m[4])) as string;
     const start = m.index + m[0].length - numbers.length;
     for (const one of numbers.matchAll(/[1-9]\d*/g)) {
       const n = Number(one[0]);
       if (!titles.has(n)) continue;
+      // default: a match always has an index; the 0 only satisfies the regex result's type.
       const from = start + (one.index ?? 0);
       found.push({ from: hashed ? from - 1 : from, to: from + one[0].length, n });
     }
@@ -88,6 +93,7 @@ export function ItemLink({ item, title, children }: { item: number; title?: stri
       href={hashOf({ view: 'console', item })}
       title={title === undefined ? itemName(item) : `${itemName(item)} ${title}`}
     >
+      {/* default: a link given no words says its item's name. */}
       {children ?? itemName(item)}
     </a>
   );

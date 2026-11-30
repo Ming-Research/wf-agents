@@ -527,6 +527,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 // A return that does not say what it dealt with dealt with everything that ran its round.
                 let dealt_with = match came.dealt_with {
                     Some(named) => named,
+                    // default: a run never started has no one that ran it, which a round under way rules out.
                     None => told(&flow.flow, &work.records, run).map_or_else(Vec::new, |t| t.ran_by),
                 };
                 // What the engine asks with the round is the work's from the round's end, whatever becomes of the
@@ -582,6 +583,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         hindrance,
                     },
                 );
+                // default: told is none only for a run never started, which a round under way rules out.
                 let told = told(&flow.flow, &work.records, run).unwrap_or_default();
                 if let Some(pausing) = run::pausing(&log(flow, work, run, &told)) {
                     let at = work.tick();
@@ -1102,6 +1104,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     }
     let mut written_over = Vec::new();
     let given = match next {
+        // default: a round that took no results is given the task, which is how a run begins.
         Step::Begin => results.map_or(Given::Task, Given::Results),
         Step::Retry => {
             let Some(given) = work.given.get(&(run, ended(work, run))) else {
@@ -1141,6 +1144,8 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
                     what: "the time of the end of the round that failed",
                 });
             };
+            // default: a host that names no retry time gives the wait no lower bound, so the wait ends at the time the
+            // failure counted for.
             let until = Time((ended.0.saturating_add(ms)).max(not_before.unwrap_or(0)));
             call(work, run, None, Call::Wait { until, failed }, effects);
             return Ok(true);
@@ -1210,6 +1215,8 @@ fn finish(
         }) => {
             // What the returns of the run come to taken together (`run::together`): each block it writes as the latest
             // return that wrote it did, and each question it asks as the latest return that asked it did.
+            // default: only a return that came reaches here, so the taken-together returns exist, and a write with no
+            // handed content is what the round read from the branch.
             let taken = run::together(&log.rounds, questions_block(flow, work, run)).unwrap_or_default();
             questions = (taken.questions.iter())
                 .filter_map(|asked| work.asked_by(run, round, &asked.name).cloned())
@@ -1315,9 +1322,11 @@ fn hold_call(
         return Ok(());
     }
     let times = u32::try_from(work.records.holds(held))
+        // default: the count of holds clamps at the largest u32, which only a count beyond four billion reaches.
         .unwrap_or(u32::MAX)
         .saturating_add(1);
     let waiting = run::held_wait(times, retry);
+    // default: a host that names no retry time gives the wait no lower bound, so the wait ends when its own delay does.
     let until = Time(now.0.saturating_add(waiting.ms).max(waiting.not_before.unwrap_or(0)));
     let wait = call(work, of_run, None, Call::Wait { until, failed: times }, effects);
     let at = work.tick();
@@ -1367,6 +1376,8 @@ pub(crate) fn return_rules(flow: &Compiled, work: &Work, run: RunId) -> run::Ret
         .find(|s| s.run == run)
         .and_then(|started| flow.flow.place(&started.cell))
         .map(|place| flow.return_rules(place))
+        // default: documented as none where the run's cell is not in the flow, and `requires` refuses that same case
+        // right after.
         .unwrap_or_default()
 }
 
@@ -1455,6 +1466,8 @@ pub(crate) fn answers(flow: &Compiled, work: &Work, run: RunId) -> BTreeMap<Bloc
 /// run that came back come to taken together, but for what the faults the last of them was sent back for name. The
 /// carrier reads it to hold what the next return says to what the returns before it said too.
 pub fn carried(flow: &Compiled, work: &Work, run: RunId) -> run::Together {
+    // default: told is none only for a run that never started, which has no rounds, so the empty result is the true
+    // one.
     let told = told(&flow.flow, &work.records, run).unwrap_or_default();
     run::carried(&log(flow, work, run, &told).rounds, questions_block(flow, work, run))
 }
@@ -1563,6 +1576,8 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
         .filter(|c| c.run == run && matches!(work.calls.get(&c.call), Some(Call::AtLimit(_))))
         .filter_map(|c| done(work, c.call))
         .max()
+        // default: no limit call answered or no let-on means zero rounds counted, a legal count, and a round with no
+        // kept return is still under way.
         .map_or(0, |at| {
             (work.records.returned.iter())
                 .filter(|r| r.run == run && r.at < at)
@@ -1574,6 +1589,8 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
         .into_iter()
         .map(|p| p.at)
         .max()
+        // default: no limit call answered or no let-on means zero rounds counted, a legal count, and a round with no
+        // kept return is still under way.
         .map_or(0, |at| {
             (work.records.returned.iter())
                 .filter(|r| r.run == run && r.at < at)
@@ -1673,6 +1690,7 @@ fn open_calls(work: &Work, run: RunId) -> Vec<CallId> {
 /// the reason whatever carried the round out gave: a cause its kind adds nothing to is said by that reason alone.
 fn pausing_words(words: &flow::agents::PausedWords, pausing: &Pausing, why: &str) -> String {
     let fill = |text: &str, failed: Option<u32>| {
+        // default: `{failed}` is empty only for pause kinds that carry no failure count, and their words do not use it.
         let failed = failed.map(|n| n.to_string()).unwrap_or_default();
         flow::agents::fill(text, &[("why", &flow::agents::sentence(why)), ("failed", &failed)])
     };

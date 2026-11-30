@@ -490,11 +490,15 @@ fn script_projects(with: &With) -> Projects {
         With::Script(script) => script.file_stem().map(|stem| stem.to_string_lossy().into_owned()),
         With::Settings(_) => None,
     };
+    // default: the name is used only for a script, and a script path with no file stem cannot be read as a file, so
+    // `read_script` refuses it before the empty name is used; for settings the value is unused.
     Projects::one(&name.unwrap_or_default())
 }
 
 /// The checkout of the project whose repository holds this directory of a flow, where one does.
 fn holding(settings: &carry::Settings, shown: &Path) -> Option<PathBuf> {
+    // default: none is the answer where no project's checkout holds the flow's directory (as with a script), and the
+    // page says it has no checkout to read the declaration from.
     let shown = std::fs::canonicalize(shown).ok()?;
     (settings.projects.values())
         .map(|project| &project.repo)

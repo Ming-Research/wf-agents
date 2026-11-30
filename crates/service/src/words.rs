@@ -179,6 +179,8 @@ const CHILDREN_WARN: &str = "items.children_warn";
 pub fn crowded_words(crowded: &Crowded) -> String {
     let item = crowded
         .item
+        // default: `Crowded::item` is `None` only for the item an act adds, which has no number yet, so "The new item"
+        // is true.
         .map_or_else(|| "The new item".to_string(), |item| item.to_string());
     format!(
         "{item} has {} open children now, more than {} ({CHILDREN_WARN}): group some of them under a deliver item.",

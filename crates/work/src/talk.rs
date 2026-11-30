@@ -43,5 +43,6 @@ pub struct Talked {
 
 /// The number of the latest message of the work's talk; none, 0.
 pub fn latest(work: &Work) -> u64 {
+    // default: a talk with no message has latest number zero, documented as none.
     work.talked.last().map_or(0, |message| message.n)
 }

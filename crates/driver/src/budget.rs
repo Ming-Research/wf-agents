@@ -64,6 +64,8 @@ fn spent_by(work: &Work, at: Seq) -> u64 {
         counted.push(round.run);
         let k = counted.iter().filter(|x| **x == round.run).count();
         if round.at < at {
+            // default: a round that began and has no spend entry yet has taken nothing known, and an unread cost is
+            // marked unpriced on the Spent itself.
             usd += work.spent.get(&(round.run, k)).map_or(0, |spent| spent.usd_micros);
         }
     }

@@ -70,6 +70,7 @@ impl<'a> Reach<'a> {
             let mut seen = BTreeSet::new();
             let mut left = vec![item];
             while let Some(next) = left.pop() {
+                // default: an item that depends on none is an empty list of the items it depends on.
                 for on in self.depends_on.get(&next).copied().unwrap_or_default() {
                     if seen.insert(*on) {
                         left.push(*on);

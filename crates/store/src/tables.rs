@@ -53,6 +53,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             cell,
             at,
             because: parse("started", &because)?,
+            // default: a run with no rows of basis has no basis, which is a legal list.
             basis: basis.remove(&run).unwrap_or_default(),
         });
     }
@@ -154,6 +155,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         },
     )?;
     for (at, run, dealt_with, waits_for) in finished {
+        // default: a finish with no rows of writes wrote nothing, which is a legal list.
         let writes = writes.remove(&run).unwrap_or_default();
         let dealt_with = dealt_with.map(|names| parse("finished", &names)).transpose()?;
         r.finished.push(Finished {
@@ -685,7 +687,9 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 source,
                 commit,
                 workflow,
+                // default: a timed entry with no rows of jobs has no jobs, which is a legal list.
                 jobs: jobs.remove(&at).unwrap_or_default(),
+                // default: a timed entry with no rows of tests has no tests, which is a legal list.
                 tests: tests.remove(&at).unwrap_or_default(),
             },
         });
@@ -724,6 +728,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         },
     )?;
     for s in &mut out.short_of_time {
+        // default: a short-of-time entry with no rows of tests has none, which is a legal list.
         s.tests = short.remove(&s.at).unwrap_or_default();
     }
     out.flows = rows(
@@ -1691,6 +1696,8 @@ pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
         db.execute(
             "INSERT INTO item_talk_placed (item, n, at, who, after, text, place) \
              SELECT item, n, at, who, after, text, ?2 + row_number() OVER (ORDER BY n) FROM item_talk WHERE item = ?1",
+            // default: a work with no entries at all is placed after place 0, the start; an item with a talk and no
+            // work is refused with a Fault.
             params![item, latest.unwrap_or(0)],
         )?;
     }
@@ -1708,5 +1715,7 @@ fn answer_of<'a>(template: Option<&str>, content: &'a str) -> &'a str {
     };
     (content.strip_prefix(before))
         .and_then(|rest| rest.strip_suffix(after))
+        // default: a content that does not read as the cell's reply template is the answer whole, as the doc says the
+        // rule was.
         .unwrap_or(content)
 }

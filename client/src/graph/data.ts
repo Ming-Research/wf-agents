@@ -27,7 +27,9 @@ export type Trunk = {
 /// each arrow in one trunk.
 export function trunksOf(arrows: ChartEdge[]): Trunk[] {
   const out: Trunk[] = [];
+  // default: an arrow that leaves no cell, `from` null, is grouped under the empty key.
   for (const from of [...new Set(arrows.map((a) => a.from ?? ''))]) {
+    // default: an arrow that leaves no cell, `from` null, is grouped under the empty key.
     let left = arrows.filter((a) => (a.from ?? '') === from);
     while (left.length > 0) {
       const named = left.flatMap((a) => a.carries.map((c) => c.name));
@@ -110,6 +112,7 @@ export function routeTrunks(
   // Where arrows already meet each node's top and bottom.
   const meets = new Map<string, number[]>();
   const meet = (id: string, edge: 'top' | 'bottom', x: number) =>
+    // default: the first arrow to meet an edge of a node has none before it.
     meets.set(`${id}|${edge}`, [...(meets.get(`${id}|${edge}`) ?? []), x]);
   for (const r of routes.values()) {
     for (const p of [r.points[0], r.points[r.points.length - 1]]) {
@@ -121,6 +124,7 @@ export function routeTrunks(
       }
     }
   }
+  // default: a node nothing meets has no places taken.
   const takenAt = (id: string, edge: 'top' | 'bottom') => meets.get(`${id}|${edge}`) ?? [];
 
   const corridors: Upright[] = [];
@@ -164,6 +168,7 @@ export function routeTrunks(
   // The trunks with the shortest runs first, so that they keep nearest the cells.
   const span = (t: Trunk) => {
     const s = nodes.get(cellNode(t.from));
+    // default: only nodes the layout laid out are read, and the height only orders the trunks.
     const ys = t.arrows.map((a) => nodes.get(a.target)?.y ?? 0);
     return s ? Math.max(...ys.map((y) => Math.abs(y - s.y))) : 0;
   };
@@ -243,6 +248,7 @@ export function routeTrunks(
     // A trunk to cells it would each reach best on another side of the cell it leaves is drawn as two, one each side,
     // where that crosses the main path less, or runs under fewer nodes.
     const mid = source.x + source.width / 2;
+    // default: an end with no place chosen counts as the middle, neither left nor right of it.
     const left = ends.filter((e) => (choose(trunk.from, source, [e])?.x ?? mid) < mid);
     const right = ends.filter((e) => !left.includes(e));
     const apart = left.length > 0 && right.length > 0 ? [choose(trunk.from, source, left), choose(trunk.from, source, right)] : null;
@@ -261,6 +267,7 @@ export function routeTrunks(
   const into = new Map<string, { x: number; y: number }>();
   const groups = <T>(items: T[], key: (t: T) => string) => {
     const by = new Map<string, T[]>();
+    // default: the first item of a group has none before it.
     for (const t of items) by.set(key(t), [...(by.get(key(t)) ?? []), t]);
     return [...by.values()];
   };
@@ -286,6 +293,7 @@ export function routeTrunks(
     inner.forEach((b, i) => {
       const x = portOf(box, side, taken);
       taken.push(x);
+      // default: only nodes the layout laid out are read, and the height only places the lines.
       into.set(b.arrow.id, { x, y: (b.p.yIns.get(b.arrow.id) ?? box.y - IN) - (inner.length - 1 - i) * TURN });
     });
   }
@@ -352,6 +360,7 @@ export function routeTrunks(
     // What the arrows share: out of the cell, to the corridor, and along it to where the nearest branch turns off.
     const nearest = routed.reduce((a, b) => (Math.abs(b.box.y - p.source.y) < Math.abs(a.box.y - p.source.y) ? b : a));
     const ps = nearest.r.points;
+    // default: only nodes the layout laid out are read, and the height only places the lines.
     const turn = into.get(nearest.arrow.id)?.y ?? start.y;
     const shared =
       routed.length > 1
@@ -413,6 +422,8 @@ export function besideCell(at: Box, size: Size, boxes: Box[], routes: Map<string
       }
     }
   }
+  // default: where no place beside the cell was scored, which the loop never leaves, the box goes just right of the
+  // cell.
   return best?.p ?? { x: at.x + at.width + BESIDE_FIRST, y: at.y };
 }
 

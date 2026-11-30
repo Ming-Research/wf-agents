@@ -41,15 +41,16 @@ function askOnce(): (() => void) | undefined {
   if (!can() || Notification.permission !== 'default') return undefined;
   try {
     if (window.localStorage.getItem(ASKED) !== null) return undefined;
-  } catch {
+  } catch { // default: a browser that keeps nothing is asked each time the page opens, at most once
     // A browser that keeps nothing is asked each time the page opens, at most once.
   }
   const ask = () => {
     try {
       window.localStorage.setItem(ASKED, String(Date.now()));
-    } catch {
+    } catch { // default: a browser that refuses the mark keeps it only where it lets it be
       // Kept only where the browser lets it be.
     }
+    // default: a permission refused, or not asked, leaves the page telling nothing, as the comment below says.
     Notification.requestPermission().catch(() => {
       // Refused or not asked: the page tells nothing.
     });
@@ -76,6 +77,7 @@ export function heldByWork(items: Item[]): Map<number, number> {
 /// when everything is old. Something answered among others is no new one.
 export function newlyHeld(before: Map<number, number> | null, items: Item[]): Item[] {
   if (before === null) return [];
+  // default: an item not held before counts as 0 before, which is what makes it newly held.
   return items.filter((i) => waitsOf(i.work).length > (before.get(i.work.number) ?? 0));
 }
 
@@ -190,6 +192,7 @@ export function useNotifications(items: Items | null, on: boolean): void {
     const timer = setInterval(() => {
       const n = left.current;
       if (n === 0 || !can() || Notification.permission !== 'granted' || looking()) return;
+      // default: a reminder opens the console, the page's centre, where no item opens first.
       tell(waitCount(n), undefined, 'wf-agents-waits', first.current ?? '#/console');
     }, AGAIN_MS);
     return () => clearInterval(timer);

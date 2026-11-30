@@ -1029,6 +1029,9 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
         } => {
             // What the run has returned, taken together: the last round's return, with what the returns sent back
             // before it did not name as wrong.
+            // default: no rounds begin the run, a round not returned is under way, `together` is none only where no
+            // return came back, which the `Came` arm it is read in excludes, and `_ => Vec::new()` is a return with no
+            // stuck block.
             let taken = together(&log.rounds, requires.questions).unwrap_or_default();
             // A return that asks for calls holds, in `taken`, only what stood before it. It is read as it was written, so
             // that what is wrong with what it wrote beside its calls is said at once (principle report-all-at-once): what

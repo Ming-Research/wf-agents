@@ -170,6 +170,7 @@ function Unread({ page }: { page: PageState }) {
 
 /// A cell's title in the version of the flow the work runs on, or its id where that version does not name it.
 const titleOf = (page: WorkPage | null, cell: string) =>
+  // default: a cell the outline does not list is shown by its id.
   page?.outline.cells.find((c) => c.id === cell)?.title ?? cell;
 
 /// What a question's card says of the engine's wait for its answer, where the engine's list names one: that it holds
@@ -185,6 +186,7 @@ const answerKey = (question: string) => `answer-${question}`;
 /// options, the one it recommends, and the owner's answer to its latest version, which confirms it. One the engine's
 /// list names holds the work, at its cell or at the merge.
 function questionsStanding(questions: Question[] | undefined, s: Summary): Choice[] {
+  // default: an item read with no questions has none to stand.
   return (questions ?? []).flatMap((q): Choice[] => {
     // A question no version of its cell's questions names cannot be answered by one.
     if (q.withdrawn !== null || q.ask === null || q.version === null) return [];
@@ -221,6 +223,7 @@ const waitKeyOf = (c: Choice): string | undefined => (c.asks === undefined ? und
 /// A cell as the page shows one: its id in the monospace, muted, and its title semibold, which the version of the flow
 /// the work runs on gives.
 function CellName({ cell, page }: { cell: string; page: WorkPage | null }) {
+  // default: a cell the outline does not list has no title to show.
   const title = page?.outline.cells.find((c) => c.id === cell)?.title ?? undefined;
   return (
     <span>
@@ -274,6 +277,7 @@ function useSending<T = Act>(act: (what: T) => Promise<unknown>) {
     if (waiting) return Promise.resolve(null);
     setWaiting(true);
     setRefused(null);
+    // default: the refusal is said to the owner by `setRefused`, and is no answer.
     return act(what).then(
       (answer) => {
         setWaiting(false);
@@ -484,8 +488,10 @@ function ItemView({
   const source = useSource();
   const reader = useMemo(() => readerOf(source, work.number), [source, work.number]);
   const rows = useMemo(() => (read === null ? [] : placeSteps(read)), [read]);
+  // default: an item not read yet has no steps, so no session begun.
   const sessions = useMemo(() => sessionsBegun(read?.steps ?? []), [read]);
   const standing = read === null ? null : standingRun(read);
+  // default: no chosen row is the row of the run now standing.
   const stepRow = row ?? rows.find((r) => r.step.kind === 'run' && r.step.run === standing);
   const mock = itemOf(item);
   const [body, setBody] = useState<Body>(() => firstBody(item));
@@ -508,7 +514,9 @@ function ItemView({
     let alive = true;
     const begun = Date.now();
     const failed = (e: unknown) => alive && setBodyFailed(e instanceof Error ? e.message : String(e));
+    // default: an item with no questions has none to name.
     const names = new Set((read.questions ?? []).map((q) => q.name));
+    // default: the failure of the read is said by `failed`, and no body is shown in its place.
     readBody(read, loadVersion).then(
       (b) => {
         if (!alive) return;
@@ -523,6 +531,7 @@ function ItemView({
         if (alive) setReadWith(names);
       },
     );
+    // default: the failure of the read is said by `failed`, and no rulings are shown in their place.
     readRulings(read, waitsOf(read.summary), loadVersion).then((r) => alive && setRulings(r), failed);
     return () => {
       alive = false;
@@ -531,9 +540,11 @@ function ItemView({
   // The place the owner last cleared the item up to from this window: until the item read again stands past it, which
   // the clear itself makes it do, nothing in it is new, and then the engine's word of it holds again.
   const [cleared, setCleared] = useState<number | null>(null);
+  // default: a work with no seen number has not been read, so no cleared mark is newer than it.
   const news: Region[] = cleared !== null && !((work.seen ?? -Infinity) > cleared) ? [] : mock.news;
   // What the owner last asked of following the item from this window, until the item read says the same.
   const [followAsked, setFollowAsked] = useState<boolean | null>(null);
+  // default: no ask made from this window leaves what the item read says is followed.
   const followed = followAsked ?? mock.followed;
   useEffect(() => {
     if (followAsked === mock.followed) setFollowAsked(null);
@@ -544,9 +555,11 @@ function ItemView({
   const [talk, setTalk] = useState<TalkMessage[] | null>(null);
   const [talkFailed, setTalkFailed] = useState<string | null>(null);
   const [talkSaid, setTalkSaid] = useState<TalkMessage[]>([]);
+  // default: an item not read yet has seen nothing, so its latest is the work's own or 0.
   const latest = Math.max(read?.summary.seen ?? 0, work.seen ?? 0);
   useEffect(() => {
     let alive = true;
+    // default: the failure of the read is said by `setTalkFailed`, and no talk is shown in its place.
     loadTalk(item.number).then(
       (t) => {
         if (!alive) return;
@@ -585,6 +598,7 @@ function ItemView({
     },
   });
   const [ownTab, setOwnTab] = useKept(CHOICE_KEYS.consoleTab, 'item', WINDOW_TABS);
+  // default: no tab chosen from outside is the tab kept.
   const tab = chosenTab ?? ownTab;
   const setTab = (to: WindowTab) => {
     if (chosenTab === undefined) setOwnTab(to);
@@ -619,6 +633,7 @@ function ItemView({
     const el = inner.current;
     if (el === null) return;
     const read = () => {
+      // default: a card with no wait named is named by the empty text, which no stop uses.
       const keys = [...el.querySelectorAll<HTMLElement>(STOP)].map((c) => c.dataset.wait ?? '');
       setStops((was) => (was.join('\n') === keys.join('\n') ? was : keys));
     };
@@ -634,9 +649,11 @@ function ItemView({
   // from there.
   const nextStop = useCallback(
     (at: number) => {
+      // default: no element yet has no cards.
       const cards = [...(inner.current?.querySelectorAll<HTMLElement>(STOP) ?? [])];
       if (cards.length === 0) return;
       const to = (at + 1) % cards.length;
+      // default: a card with no wait named chooses none.
       setChosenStop(cards[to].dataset.wait ?? null);
       cards[to].scrollIntoView({ block: 'start' });
       onStopChosen?.(to);
@@ -656,7 +673,9 @@ function ItemView({
     if (target.closest('button, a, input, textarea, select, label') !== null) return;
     const card = target.closest<HTMLElement>(STOP);
     if (card === null) return;
+    // default: no element yet has no cards.
     const cards = [...(inner.current?.querySelectorAll<HTMLElement>(STOP) ?? [])];
+    // default: a card with no wait named chooses none.
     setChosenStop(card.dataset.wait ?? null);
     onStopChosen?.(cards.indexOf(card));
   };
@@ -669,10 +688,12 @@ function ItemView({
       if (chosenTab === undefined) setOwnTab('item');
       return;
     }
+    // default: no element yet has no cards.
     const cards = [...(inner.current?.querySelectorAll<HTMLElement>(STOP) ?? [])];
     const card = cards[stop.at < 0 ? cards.length - 1 : stop.at];
     if (card === undefined) return;
     shownStop.current = stop.seq;
+    // default: a card with no wait named chooses none.
     setChosenStop(card.dataset.wait ?? null);
     card.scrollIntoView({ block: 'start' });
   }, [stop, tab, chosenTab, setOwnTab, stops]);
@@ -680,6 +701,7 @@ function ItemView({
   const shownWait = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (wait === undefined || shownWait.current === wait) return;
+    // default: no element yet has no cards.
     const card = [...(inner.current?.querySelectorAll<HTMLElement>('[data-wait]') ?? [])].find((c) => c.dataset.wait === wait);
     if (!card) return;
     shownWait.current = wait;
@@ -689,6 +711,7 @@ function ItemView({
   // question of the plan to the line the work stands at. Nothing else changes: the work is not paused.
   const discuss = (c: Choice) => {
     setQuote(quoteOf(c));
+    // default: a cell the outline lacks has no line to message.
     setMessageTo(read?.outline.cells.find((x) => x.id === c.asks?.cell)?.line ?? null);
     setDiscussed((n) => n + 1);
   };
@@ -702,6 +725,7 @@ function ItemView({
   const isNew = (m: Message): boolean => m.reply !== undefined && replyIsNew(news, m.reply);
   // Clears what is new in the item up to the latest place the page saw, which the engine keeps, and takes it as read here
   // at once. Nothing else reads an item: not its being in view.
+  // default: an item not read yet is seen as far as the list says.
   const seen = read?.summary.seen ?? work.seen;
   const [actRefused, setActRefused] = useState<string | null>(null);
   const markAsRead = useCallback(() => {
@@ -709,6 +733,7 @@ function ItemView({
     setCleared(seen);
     setActRefused(null);
     onRead?.(seen);
+    // default: the refusal is said to the owner by `setActRefused`, and the cleared mark is taken back.
     act(work.number, { kind: 'clear', upto: seen }).catch((e: unknown) => {
       setCleared(null);
       onRead?.(null);
@@ -721,6 +746,7 @@ function ItemView({
     setFollowAsked(to);
     setActRefused(null);
     onFollow?.(to);
+    // default: the refusal is said to the owner by `setActRefused`, and the follow is taken back.
     act(work.number, { kind: to ? 'follow' : 'unfollow' }).catch((e: unknown) => {
       setFollowAsked(!to);
       onFollow?.(!to);
@@ -763,6 +789,7 @@ function ItemView({
       { drawn: '[data-reply]', count: newReplies, section: agents },
       { drawn: '[data-talk]', count: newTalk, section: talkSection },
     ]
+      // default: no element yet has nothing drawn.
       .filter((s) => s.count > 0 && (inner.current?.querySelectorAll(s.drawn).length ?? 0) === 0)
       .map((s) => s.section.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]'))
       .filter((head): head is HTMLButtonElement => head != null);
@@ -772,6 +799,7 @@ function ItemView({
       setRedrawn((n) => n + 1);
       return;
     }
+    // default: no element yet has no new areas.
     const all = [...(inner.current?.querySelectorAll<HTMLElement>(NEW_AREA) ?? [])];
     const last = lastArea.current === null ? -1 : all.indexOf(lastArea.current);
     const from = area.begin || last < 0 ? (area.way > 0 ? -1 : all.length) : last;
@@ -790,6 +818,7 @@ function ItemView({
   // in it yet.
   const sections: BodySection[] = bodyRead
     ? body.sections
+    // default: an item with no outline has no card sections.
     : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
   // What a section with nothing in it says.
   const nothingYet = bodyRead ? 'Nothing is written yet' : 'Reading';
@@ -799,6 +828,7 @@ function ItemView({
   const placed = (c: Choice) => mocksShown() || (c.asks !== undefined && readWith.has(c.asks.question));
   const questions = questionsStanding(read?.questions, work)
     .filter(placed)
+    // default: a question with no pick yet has none chosen.
     .map((c) => (c.confirmed === true ? c : { ...c, chosen: answers[pickKey(c)] ?? null }));
   // Those still to answer.
   const toAnswer = questions.filter((q) => q.confirmed !== true);
@@ -830,6 +860,7 @@ function ItemView({
     const asks = q.asks;
     if (asks === undefined) return undefined;
     const cell = read?.outline.cells.find((c) => c.id === asks.cell);
+    // default: a cell the outline lacks has no line.
     return { cell: asks.cell, line: cell?.line ?? null };
   };
   // A question's card, wherever it stands.
@@ -855,11 +886,13 @@ function ItemView({
   });
   // Brings a question's card into view, by the key of the wait its answer ends, which it carries.
   const showQuestion = (name: string) =>
+    // default: no element yet has no cards.
     [...(inner.current?.querySelectorAll<HTMLElement>('[data-wait]') ?? [])]
       .find((c) => c.dataset.wait === answerKey(name))
       ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   // The last section as drawn: its own parts, then the questions no text holds; with no section, those questions alone.
   const last = sections.at(-1);
+  // default: no section has no parts.
   const own = last?.parts ?? [];
   const after = questions.filter((q) => !(q.asks !== undefined && held.has(q.asks.question)));
   const asked: Part[] = [...own, ...after];
@@ -881,6 +914,7 @@ function ItemView({
         kind: 'answer',
         question: q.asks.question,
         version: q.asks.version,
+        // default: only the questions picked are sent, so a choice is always there and 0 is never taken.
         option: (q.chosen ?? 0) + 1,
       });
       if (!taken) return;
@@ -897,6 +931,7 @@ function ItemView({
   // A passage selected in the body offers to be quoted, by a button just above it.
   const selected = () => {
     const sel = window.getSelection();
+    // default: no selection is no text.
     const text = sel?.toString().trim() ?? '';
     const host = inner.current;
     if (sel === null || text === '' || host === null || sel.rangeCount === 0) {
@@ -935,9 +970,13 @@ function ItemView({
           tier={mock.tier}
           level={
             <LevelMark
+              // default: a work with no level shows none.
               level={work.level ?? null}
+              // default: a work with no raise has none.
               raise={work.raise ?? 0}
+              // default: a work with no held level shows none.
               held={work.held ?? null}
+              // default: a work with no cell level shows none.
               cellLevel={work.cellLevel ?? null}
             />
           }
@@ -945,6 +984,7 @@ function ItemView({
           <Progress w={work} page={read} />
         </ItemLine>
         <WorkLine w={work} page={read} />
+        {/* default: a work with no batch is in none. */}
         {!ended(work) && <Acts paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />}
         <StopCards work={work} act={send} />
         <div className="drawer-body">
@@ -1036,6 +1076,7 @@ function ItemView({
               >
                 <TalkBox
                   item={item.number}
+                  // default: no message shown yet has number 0.
                   after={talkShown.at(-1)?.n ?? 0}
                   say={(said) => sayInTalk(item.number, said)}
                   sent={saidInTalk}
@@ -1129,6 +1170,7 @@ function Progress({ w, page }: { w: Summary; page: WorkPage | null }) {
         <Strip work={w} />
       </span>
       <span className="cw-track">
+        {/* default: a work with no bar has the bar its page gives, or none. */}
         <TimeTrack spans={barSpans(w.bar ?? (page === null ? '' : barOf(page)))} />
       </span>
     </span>
@@ -1254,6 +1296,7 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
     if (stands) return;
     setSent(key);
     setRefused(null);
+    // default: the refusal is said to the owner by `setRefused`.
     act(what).catch((e: unknown) => {
       setSent(null);
       setRefused(refusal(e));
@@ -1315,8 +1358,9 @@ const draftKey = (work: number, block: string) => `wf-agents.console-message.${w
 
 function readDraft(key: string): string {
   try {
+    // default: a key that is not kept is the empty draft.
     return localStorage.getItem(key) ?? '';
-  } catch {
+  } catch { // default: a store that cannot be read gives no draft
     return '';
   }
 }
@@ -1325,7 +1369,7 @@ function writeDraft(key: string, text: string) {
   try {
     if (text === '') localStorage.removeItem(key);
     else localStorage.setItem(key, text);
-  } catch {
+  } catch { // default: a store that cannot be written keeps the draft for this page only
     // Kept for this page only.
   }
 }
@@ -1395,6 +1439,7 @@ function Section({
       {parts.map((p, i) => (
         <div key={i} className="cw-part">
           {p.kind === 'text' ? (
+            // default: no lit mark lights nothing.
             <Markdown text={p.text} pointers={pointers?.(i)} lit={i === text ? (lit ?? undefined) : undefined} />
           ) : (
             <ChoiceBox
@@ -1403,6 +1448,7 @@ function Section({
               links={links}
               pick={choose === undefined || p.confirmed === true ? undefined : (o) => choose(i, o)}
               discuss={discuss === undefined ? undefined : () => discuss(p)}
+              // default: a part nothing is said about has no messages.
               messages={about?.(p) ?? []}
               jump={jump}
             />
@@ -1550,6 +1596,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
   // The card's height before the press, which the turn is drawn from.
   const was = useRef<number | null>(null);
   const turn = () => {
+    // default: no box has no height to remember.
     was.current = box.current?.getBoundingClientRect().height ?? null;
     setOpen((now) => !now);
   };
@@ -1568,6 +1615,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
       const held = { height: `${from}px`, overflow: 'hidden' };
       el.animate([held, { ...held, height: `${to}px` }], {
         duration: time,
+        // default: a look that gives no easing is eased by the standard `ease`.
         easing: look.getPropertyValue('--turn-ease').trim() || 'ease',
       });
     }
@@ -1744,9 +1792,11 @@ function Agents({ work, page, messages, isNew, section, shut, onTurn, pointers, 
 }) {
   const read = pageIn(page);
   const outline = read?.outline;
+  // default: a cell the outline lacks has no line.
   const lineOf = (cell: string | null) => outline?.cells.find((c) => c.id === cell)?.line ?? null;
   // The lines one of whose cells has words of its own, each with what the engine says of words said to it: the cell
   // they reach, or why no cell can take them.
+  // default: no outline has no lines.
   const targets = (outline?.lines ?? [])
     .filter((l) => outline !== undefined && outline.cells.some((c) => c.line === l.name && c.words !== null))
     .map((l) => {
@@ -1758,21 +1808,28 @@ function Agents({ work, page, messages, isNew, section, shut, onTurn, pointers, 
     t.speaking === undefined
       ? 'the engine does not say which cell the words would reach'
       : t.speaking.cell === null
+        // default: an engine that gives no reason is said so.
         ? (t.speaking.refused ?? 'the engine does not say why')
         : null;
   const taking = targets.filter((t) => refusedOn(t) === null);
   // The lines the work reached, the one it reached last first: the lines of the cells of its runs, latest first.
+  // default: no read has no steps.
   const reached = (read?.steps ?? [])
     .flatMap((s) => (s.kind === 'run' ? [lineOf(s.cell)] : []))
     .reverse();
   // The one the owner chose, else the line the work stands at, else the one it reached last, of those taking words.
   const target =
+    // default: the line the owner chose is the first to take the words.
     taking.find((t) => t.line === messageTo) ??
+    // default: then the line of the cell the work stands at.
     taking.find((t) => t.line === lineOf(stateOf(work).cell)) ??
+    // default: then a line the work reached, the one reached last first.
     reached.map((line) => taking.find((t) => t.line === line)).find((t) => t !== undefined) ??
     taking[0];
+  // default: no line takes the words, so no cell is reached.
   const reaches = target?.speaking?.cell ?? null;
   // Why no line takes the words, where none does: each reason the engine gives, once.
+  // default: a line with no reason says nothing, and the reasons said are those there are.
   const none = [...new Set(targets.map((t) => refusedOn(t) ?? ''))].filter((why) => why !== '').join('; ');
   return (
     <Fold title={WINDOW_SECTIONS.agents} count={messages.length} section={section} shut={shut} onTurn={onTurn}>
@@ -1889,6 +1946,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
   const naming = /(^|\s)@(\w*)$/.exec(text);
   const others: Who[] = ['architect', 'assistant'];
   const offered = [...(working ? [line] : []), ...others].filter((x) =>
+    // default: no name typed is the empty prefix, which every line begins with.
     x.startsWith((naming?.[2] ?? '').toLowerCase()),
   );
   const name = (x: string) => {
@@ -1900,6 +1958,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
     const content = quote === null ? words : `${quote.replace(/^/gm, '> ')}\n\n${words}`;
     void send({ kind: 'say', to, words: content }).then((done) => {
       if (done === null) return;
+      // default: an answer that names no cell reached none.
       const reached = (done.answer as Said | null)?.reached ?? null;
       writeDraft(key, '');
       setText((now) => (now.trim() === words ? '' : now));
@@ -2071,6 +2130,7 @@ function TalkBox({ item, after, say, sent }: {
 /// not say.
 function sentBackOf(w: Summary, page: WorkPage | null): number {
   if (w.sentBack !== undefined) return w.sentBack;
+  // default: no read has no steps.
   return (page?.steps ?? []).reduce(
     (n, s) => n + (s.kind === 'run' ? s.rounds.filter((r) => r.given.kind === 'sentBack').length : 0),
     0,
@@ -2083,12 +2143,14 @@ function sentBackOf(w: Summary, page: WorkPage | null): number {
 /// the work's count of what it changed changes, what was read standing meanwhile; nothing where the work has nothing
 /// to tell, as before its branch is made, and, where git could not say, the reason, in the look of a refusal.
 function Changes({ w, reader }: { w: Summary; reader: Reader }) {
+  // default: a work with no change counts says none.
   const changed = w.changed ?? null;
   const of = changed === null ? null : `${changed.files} ${changed.added} ${changed.removed}`;
   const [read, setRead] = useState<{ of: string; got: Got<ChangesPage> } | null>(null);
   useEffect(() => {
     if (of === null) return;
     let alive = true;
+    // default: the failure of the read is said as `failed`, and no changes are shown in its place.
     reader.changes().then(
       (value) => alive && setRead({ of, got: { value } }),
       (e: unknown) => alive && setRead({ of, got: { failed: refusal(e) } }),
@@ -2104,6 +2166,7 @@ function Changes({ w, reader }: { w: Summary; reader: Reader }) {
   return (
     <Fold title="Files changed" count={changed.files}>
       <Loaded
+        // default: nothing read yet shows nothing.
         got={read?.got ?? null}
         show={(page) =>
           page.files.length === 0 ? (
@@ -2171,6 +2234,7 @@ function WorkFacts({ w, page, verdicts, reader }: {
   const rows: [string, ReactNode][] = [
     ['Rounds', unread ? UNREAD.shown : String(w.spent.rounds)],
     ['Cost', unread ? UNREAD.shown : dollars(w.spent.usdMicros)],
+    // default: a work with no first run began when it was added.
     ['Started', unread ? UNREAD.shown : w.from === null ? 'Not yet' : `${ago(w.from ?? w.added)} ago`],
     ...(tier === null ? [] : [['Tier', tier] as [string, ReactNode]]),
     ['Sent back', unread ? UNREAD.shown : String(sentBackOf(w, page))],

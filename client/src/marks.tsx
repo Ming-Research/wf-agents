@@ -101,6 +101,7 @@ export function StateMark({ state, title }: { state: RunState; title?: string })
     <span
       className={`state-mark${pulses(state) ? ' pulses' : ''}`}
       style={lookStyle(RUN_STATES[state])}
+      // default: `title` is an optional prop whose default is the state's name.
       title={title ?? MARKS[state].name}
       aria-hidden="true"
     />

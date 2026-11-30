@@ -104,6 +104,7 @@ impl Work {
     /// The next place in the order of what happened to the work: one after the latest entry of its records. Whoever
     /// adds an entry to the records asks for it, and gives the entry this place.
     pub fn tick(&self) -> Seq {
+        // default: a work with no entry has none to follow, so its next place is the first.
         Seq(self.places().map(|at| at.0).max().unwrap_or(0) + 1)
     }
 
@@ -198,6 +199,7 @@ impl Work {
     pub fn name(&self) -> u64 {
         let r = &self.records;
         let names = (r.started.iter().map(|s| s.run.0)).chain(r.called.iter().map(|c| c.call.0));
+        // default: a work with no run or call has no name taken, so the first name is one.
         names.max().unwrap_or(0) + 1
     }
 

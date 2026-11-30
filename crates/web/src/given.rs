@@ -169,6 +169,7 @@ pub fn given(flow: &Compiled, alike: &Alike) -> Given {
     let build = Build {
         flow,
         agents: &agents,
+        // default: a declaration that cannot be read is kept as unchecked and said, as `Given` documents.
         declaration: declaration.as_ref().ok(),
         alike,
     };
@@ -391,6 +392,7 @@ impl<'a> Build<'a> {
         // The form goes with the program's own tools, as a tool the program makes of it, which comes before the system
         // prompt in every request: the form of the cell's line, as the engine gives it to the program, made by the one
         // generator both use, in its three parts, in the order each begins in it.
+        // default: an agent cell always has a line, as a flow with none does not compile.
         let line = cell.line.as_deref().unwrap_or_default();
         let form = flow::form::parts(self.flow, agents, line)?;
         let fields = [
@@ -424,6 +426,7 @@ impl<'a> Build<'a> {
             out.push(Part {
                 what,
                 carried: Carried::Message,
+                // default: a part with no block takes the part's own name.
                 name: part.block.as_ref().map_or(part.part.name(), |b| b.as_str()).to_string(),
                 only: part.only.map(|o| o.name().to_string()),
                 source,

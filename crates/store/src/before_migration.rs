@@ -17,6 +17,7 @@ pub const KEEP: usize = 7;
 
 /// The directory a database's copies are kept in: `backups/` beside it.
 pub fn dir(database: &Path) -> PathBuf {
+    // default: a database path with no parent is the current directory, where `backups/` is then made.
     database.parent().unwrap_or_else(|| Path::new(".")).join("backups")
 }
 
@@ -48,6 +49,8 @@ fn number(copy: &Path) -> Option<u64> {
     if !digits(number) || !digits(version) {
         return None;
     }
+    // default: a name that is not a copy's, or whose digits do not fit, gives none, which `copies` documents as not
+    // being a copy.
     number.parse().ok()
 }
 
@@ -64,6 +67,8 @@ pub(crate) fn copy(db: &Connection, from: u32) -> Result<(), Fault> {
     std::fs::create_dir_all(&dir).map_err(|e| failed(&dir, &e))?;
     let mut tries = 0;
     loop {
+        // default: with no copy kept yet the next number is 1; a database with no file takes no copy, as said in its
+        // doc.
         let next = copies(&dir)?.last().and_then(|last| number(last)).map_or(1, |n| n + 1);
         let to = dir.join(format!("{BEFORE_MIGRATION}{next:06}-v{from}.sqlite"));
         let Err(refused) = db.execute("VACUUM INTO ?1", [to.to_string_lossy()]) else {

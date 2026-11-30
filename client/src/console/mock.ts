@@ -463,6 +463,7 @@ export function bodyMock(item: Item): Body {
   const which = richOf(item);
   const rich = is262(item)
     ? { ...ITEM_262, messages: messages262(now) }
+    // default: made-up data: an item with no rich body takes the plain made-up sections.
     : (RICH.find((r) => r.starts === which)?.make(now) ?? {});
   const plain = (text: string): Part[] => [{ kind: 'text', text }];
   const made: Made = {
@@ -475,6 +476,7 @@ export function bodyMock(item: Item): Body {
   const [background, problem, plan] = MOCK_SECTIONS;
   // The plan of a work whose Plan the engine says is new with a version read is the made-up plan, with that
   // version, so that the window lights what changed in it.
+  // default: made-up data: `news` is optional on the wire, none when absent.
   const read = (item.work.news ?? []).some((r) => r.kind === 'section' && r.block === plan && r.read !== null);
   return {
     sections: [
