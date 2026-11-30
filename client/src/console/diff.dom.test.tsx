@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
-// A diff drawn as the text it changes (decision a-diff-is-drawn-as-the-text-it-changes): each change in its place, the
-// words removed struck through and then the words added, two changes close together drawn as one, blanks compared only
-// where nothing else differs; its lines numbered as the file after the change counts them; what git keeps of a file
-// left out, and a file's path drawn only where the diff changes several; and the words coloured by their kind, each
-// side of a part of a file read whole.
+// A diff drawn as the text it changes: each change in its place, the words removed struck through and then the words
+// added, two changes close together drawn as one, blanks compared only where nothing else differs; its lines numbered
+// as the file after the change counts them; what git keeps of a file left out, and a file's path drawn only where the
+// diff changes several; and the words coloured by their kind, each side of a part of a file read whole.
 import '../dom-setup';
 
 import { act } from 'react';

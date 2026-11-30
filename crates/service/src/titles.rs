@@ -1,13 +1,14 @@
 //! How long an item's title may be, in the unit the installation's `items.title_max` is in.
 
-/// How many words a title has, the unit `items.title_max` is in. A run of characters between spaces is one word where
-/// it holds a letter or a digit; a letter of East Asian wide or full width (a Chinese character, a kana, a hangul
-/// syllable) is a word of its own and ends the run before it, so a Chinese title is counted by its characters. A space
-/// of any kind, punctuation and a mark standing alone are no words.
-pub fn title_words(title: &str) -> usize {
+/// How many words a text has: the unit `items.title_max` is in, and what a change of a file the project protects is
+/// said to add and remove. A run of characters between spaces is one word where it holds a letter or a digit; a letter
+/// of East Asian wide or full width (a Chinese character, a kana, a hangul syllable) is a word of its own and ends the
+/// run before it, so a Chinese text is counted by its characters. A space of any kind, punctuation and a mark standing
+/// alone are no words.
+pub fn word_count(text: &str) -> usize {
     let mut words = 0;
     let mut run_has_letter = false;
-    for c in title.chars() {
+    for c in text.chars() {
         let wide = unicode_width::UnicodeWidthChar::width(c) == Some(2);
         if c.is_whitespace() || wide {
             words += usize::from(run_has_letter);
@@ -20,9 +21,9 @@ pub fn title_words(title: &str) -> usize {
     words + usize::from(run_has_letter)
 }
 
-/// Whether a title is within `max` words ([`title_words`]); if not, why not, saying how many it has.
+/// Whether a title is within `max` words ([`word_count`]); if not, why not, saying how many it has.
 pub fn title_fits(title: &str, max: usize) -> Result<(), String> {
-    let words = title_words(title);
+    let words = word_count(title);
     if words > max {
         return Err(format!(
             "the title has {words} words and a title has {max} at most (a Chinese character counts as a word): write \
@@ -34,7 +35,7 @@ pub fn title_fits(title: &str, max: usize) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{title_fits, title_words};
+    use super::{title_fits, word_count};
 
     // Each kind of character counts as the rule says: a run between spaces is a word where it holds a letter or a
     // digit, whatever joins its letters; a wide letter is a word of its own, also inside a run; wide punctuation, an
@@ -73,7 +74,7 @@ mod tests {
             ("x\u{200d}y \u{301}", 1, "a joiner inside a word, an accent alone"),
         ];
         for (title, words, what) in table {
-            assert_eq!(title_words(title), words, "{what}: {title:?}");
+            assert_eq!(word_count(title), words, "{what}: {title:?}");
         }
     }
 
@@ -91,9 +92,9 @@ mod tests {
             let s = char::from_u32(space).unwrap().to_string();
             for between in [s.clone(), s.repeat(3)] {
                 let spaced = format!("{between}{}{between}", words.join(&between));
-                assert_eq!(title_words(&spaced), words.len(), "U+{space:04X}");
+                assert_eq!(word_count(&spaced), words.len(), "U+{space:04X}");
             }
-            assert_eq!(title_words(&s.repeat(100)), 0, "U+{space:04X}");
+            assert_eq!(word_count(&s.repeat(100)), 0, "U+{space:04X}");
         }
     }
 
@@ -106,12 +107,12 @@ mod tests {
         let english = "the lexer".to_string();
         let mixed = format!("{english} {chinese}");
         for title in [&english, &chinese, &mixed, &String::new()] {
-            let words = title_words(title);
+            let words = word_count(title);
             for limit in 0..words + 3 {
                 assert_eq!(title_fits(title, limit).is_ok(), words <= limit, "{title:?} at {limit}");
             }
         }
-        assert_eq!(title_words(&mixed), title_words(&english) + title_words(&chinese));
+        assert_eq!(word_count(&mixed), word_count(&english) + word_count(&chinese));
         // At a limit of 20: 20 Chinese characters and 20 English words fit, 21 do not, and the refusal says how many
         // words the title has and the limit, so that a title is shortened by as much as it is over.
         let twenty = "\u{4e2d}".repeat(20);

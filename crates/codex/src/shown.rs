@@ -7,10 +7,11 @@ use serde_json::Value;
 use crate::read;
 
 /// What a line at the end of a kept stream is: the end of a turn is the program's result, and a line a hook after a
-/// call appended may follow it.
+/// call appended may follow it; a line that is no JSON cannot be told.
 pub fn ending(line: &[u8]) -> Ending {
+    // default: a line that is no JSON is `Ending::Unreadable`, which is named for what it is.
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
-        return Ending::Other;
+        return Ending::Unreadable;
     };
     match value["type"].as_str() {
         Some("turn.completed" | "turn.failed") => Ending::Result,
@@ -39,6 +40,8 @@ pub fn shown(result: &[u8]) -> Result<Shown, String> {
 
 /// What a line of the stream says the agent did: a command or another tool it began to use, or a message it said.
 pub fn done(line: &[u8]) -> Vec<Done> {
+    // default: a line that is no JSON shows nothing of what the agent did, and the reader counts it in `unreadable`,
+    // which prices the round as not known.
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
         return Vec::new();
     };
@@ -54,6 +57,7 @@ pub fn done(line: &[u8]) -> Vec<Done> {
         (Some("item.completed"), Some("agent_message")) => item["text"]
             .as_str()
             .map(|text| vec![Done::Said(text.to_string())])
+            // default: a message with no text shows nothing, in the feed that nothing else reads.
             .unwrap_or_default(),
         _ => Vec::new(),
     }

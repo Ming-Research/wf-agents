@@ -163,25 +163,28 @@ pub(crate) fn program_of_try(base: &Path, n: usize, programs: &Registry) -> Resu
 /// The longest file of what a try ran on that is read, in bytes: one longer was never written.
 const RAN_BOUND: u64 = 4096;
 
-/// What the try whose file this is ran on; none where it kept no such file, or one that is not what a try ran on,
-/// which the page then shows as it shows a try that kept nothing of it. Where the file cannot be read at all, why.
+/// What the try whose file this is ran on; none where it kept no such file, as a try kept after tries were recorded
+/// kept none of this kind. A file that cannot be read, is longer than any that was written, or is not what a try ran
+/// on is why: the try's program is then not known, which is not a try that kept nothing of it.
 fn ran(path: &Path, earlier: &str) -> Result<Option<RanOn>, String> {
-    match length(path).map_err(|e| e.to_string())? {
-        None => Ok(None),
-        Some(long) if long > RAN_BOUND => Ok(None),
-        Some(_) => {
-            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-            let file = serde_json::from_slice::<RanOnFile>(&bytes).ok();
-            Ok(file.map(|file| RanOn {
-                program: earlier.to_string(),
-                level: file.level,
-                model: file.model,
-                effort: file.effort,
-                directory: None,
-                account: None,
-            }))
-        }
+    let Some(long) = length(path).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    if long > RAN_BOUND {
+        return Err(format!(
+            "it is {long} bytes long, and no file of what a try ran on is longer than {RAN_BOUND}"
+        ));
     }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let file = serde_json::from_slice::<RanOnFile>(&bytes).map_err(|e| format!("it is not what a try ran on: {e}"))?;
+    Ok(Some(RanOn {
+        program: earlier.to_string(),
+        level: file.level,
+        model: file.model,
+        effort: file.effort,
+        directory: None,
+        account: None,
+    }))
 }
 
 /// What the round of this number of the run of the work, kept in the data directory, was told and what came back of
@@ -205,6 +208,8 @@ fn told_within(
     words: &ProgramWords,
     programs: &Registry,
 ) -> Result<Told, String> {
+    // default: the strip of the data directory only shortens the name of a file in a message, and a file that cannot be
+    // read is returned as an error naming it.
     let named = |path: &Path| path.strip_prefix(data).unwrap_or(path).display().to_string();
     let mut told = Told::default();
     let mut read_so_far = 0;
@@ -259,7 +264,8 @@ fn told_within(
 
 /// What came back, read from a stream of the program this long: its result, the last line of it but for the program's
 /// own lines that may follow the result. No more than `bound` bytes are read, from its end. A stream whose last line
-/// but for those is no result, as one under way or stopped, gave nothing back yet.
+/// but for those is no result, as one under way or stopped, gave nothing back yet; one whose last line is no JSON is
+/// unreadable, which is not one that gave nothing yet.
 fn result_of_stream(
     program: &dyn Program,
     path: &Path,
@@ -286,6 +292,10 @@ fn result_of_stream(
             Ending::Result => return Ok(back(program, line, words)),
             Ending::After => continue,
             Ending::Other => return Ok(Back::Nothing),
+            Ending::Unreadable => {
+                let why = "its last line is no JSON, so that whether it is the result is not known";
+                return Ok(Back::Unreadable(fill(&words.not_a_result, &[("why", why)])));
+            }
         }
     }
     Ok(Back::Nothing)
@@ -318,6 +328,7 @@ fn text_of(bytes: &[u8], cut: bool) -> String {
 
 /// How much of a round's bound what came back takes: what was read of it.
 fn size(back: &Back) -> u64 {
+    // default: a text that is not there takes no room, which is zero bytes, and is counted so.
     let len = |text: &Option<String>| text.as_ref().map_or(0, |t| t.len() as u64);
     match back {
         Back::Nothing | Back::Unreadable(_) => 0,
@@ -331,6 +342,8 @@ fn size(back: &Back) -> u64 {
 fn back(program: &dyn Program, printed: &[u8], words: &ProgramWords) -> Back {
     match program.shown(printed) {
         Err(why) => Back::Unreadable(fill(&words.not_a_result, &[("why", &why)])),
+        // default: a program that failed and gave no reason is said with the words for no reason given, not shown as a
+        // pass.
         Ok(Shown::Failed(why)) => Back::Failed(why.unwrap_or_else(|| words.no_reason.clone())),
         Ok(Shown::Returned {
             text,
@@ -373,6 +386,7 @@ pub(crate) fn doing(
     programs: &Registry,
 ) -> Result<Doings, String> {
     let base = base(data, work, run, number);
+    // default: the strip of the data directory only shortens the name of a file in a message.
     let named = |path: &Path| path.strip_prefix(data).unwrap_or(path).display().to_string();
     let kept = |path: &Path| length(path).map_err(|e| format!("{}: {e}", named(path)));
     let mut doings = Doings {
@@ -567,6 +581,27 @@ mod tests {
         );
     }
 
+    // A stream whose last line is no JSON is unreadable, saying so, and is not one that gave nothing back yet: a stream
+    // under way ends in a line of the program's, which is JSON, and one that ended in text of another kind has an end
+    // that cannot be told.
+    #[test]
+    fn a_stream_whose_last_line_is_no_json_is_unreadable_and_not_one_that_gave_nothing_yet() {
+        let (dir, base) = kept();
+        std::fs::write(at(&base, 1).0, "Greet the user.").unwrap();
+        let broken: String = STREAM
+            .lines()
+            .take(18)
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+            + "Segmentation fault\n";
+        std::fs::write(stream_at(&base, 1), broken).unwrap();
+        let tries = told_at(&dir).tries;
+        let Back::Unreadable(said) = &tries[0].back else {
+            panic!("the stream is unreadable: {:?}", tries[0].back);
+        };
+        assert!(said.contains("its last line is no JSON"), "{said}");
+    }
+
     /// A line of the stream in which the agent did these.
     fn assistant(content: serde_json::Value) -> String {
         serde_json::json!({ "type": "assistant", "message": { "content": content } }).to_string()
@@ -750,7 +785,6 @@ mod tests {
             r#"{"level":"2","model":"claude-sonnet-5-5","effort":null}"#,
         )
         .unwrap();
-        std::fs::write(ran_at(&base, 2), r#"{"level": "3", "mo"#).unwrap();
         let ran: Vec<Option<RanOn>> = told_at(&dir).tries.into_iter().map(|t| t.ran).collect();
         let first = RanOn {
             program: "claude".to_string(),
@@ -760,8 +794,27 @@ mod tests {
             directory: None,
             account: None,
         };
-        // The second's file is torn, and the third, recorded, kept none.
+        // The second and the third, recorded, kept none.
         assert_eq!(ran, [Some(first), None, None]);
+    }
+
+    // A file of what a try ran on that cannot be read as one is why, naming the file: the try's program is not known,
+    // which no try that kept none says, so the round's story is not told with it left out. A torn file and a file past
+    // the longest ever written are each such.
+    #[test]
+    fn a_file_of_what_a_try_ran_on_that_is_torn_or_too_long_is_why_it_cannot_be_read_and_not_none() {
+        for (kept_as, said) in [
+            (r#"{"level": "3", "mo"#.to_string(), "not what a try ran on"),
+            ("x".repeat(RAN_BOUND as usize + 1), "longer than"),
+        ] {
+            let (dir, base) = kept();
+            keep(&base, 1, "first", Some(""));
+            std::fs::write(ran_at(&base, 1), kept_as).unwrap();
+            let why = told(dir.path(), WorkNumber(3), RunId(7), 2, &program(), &programs())
+                .expect_err("the file cannot be read as what a try ran on");
+            assert!(why.contains("ran.json"), "{why}");
+            assert!(why.contains(said), "{why}");
+        }
     }
 
     #[test]

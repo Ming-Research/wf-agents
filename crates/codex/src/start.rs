@@ -149,6 +149,8 @@ pub fn words_given(context: &str) -> String {
 
 /// The words what a hook printed gives, where it gives any.
 pub fn words_of(given: &str) -> Option<String> {
+    // default: a hook that printed nothing or no JSON gives no words (`None`), which the doc says for a hook that gives
+    // none.
     let value: Value = serde_json::from_str(given).ok()?;
     value["hookSpecificOutput"]["additionalContext"]
         .as_str()
@@ -258,6 +260,7 @@ pub fn refusing_all() -> String {
 fn hook(event: &str, matcher: Option<&str>, command: &str) -> Vec<String> {
     let matcher = matcher
         .map(|m| format!("matcher={},", toml_string(m)))
+        // default: a hook given no matcher is written with none, and the program runs it for every use.
         .unwrap_or_default();
     let cap = if event == "PostModelRequest" {
         String::new()
@@ -325,6 +328,8 @@ pub fn arguments(round: &RoundStart, before: &str) -> Vec<String> {
             "-c".to_string(),
             format!("developer_instructions={}", toml_string(round.system)),
         ]),
+        // default: the program names its sessions (`Naming::Program`), and one is gone on in only under the id its stream
+        // named, so `None` is only for a session begun.
         Begin::Resume => args.push(round.session.unwrap_or_default().to_string()),
     }
     args.push("-".to_string());
@@ -335,8 +340,12 @@ pub fn arguments(round: &RoundStart, before: &str) -> Vec<String> {
 /// be, as it is, which the service refuses in its own words; and the line's system prompt, for the hook at a
 /// compaction.
 pub fn files(round: &RoundStart) -> Vec<(PathBuf, Vec<u8>)> {
+    // default: a form that is no JSON, or cannot be made strict, is written as it is, which the service refuses in its
+    // own words, as the doc says.
     let form = (serde_json::from_str::<Value>(round.form).ok())
+        // default: as above, a form that cannot be made strict is written as it is.
         .and_then(|form| strict::to_strict(&form).ok())
+        // default: as above, a form that cannot be made strict is written as it is.
         .map_or_else(
             || round.form.as_bytes().to_vec(),
             |strict| strict.to_string().into_bytes(),
@@ -378,6 +387,7 @@ pub fn fork(round: &RoundStart, first: &str, question: &str) -> Start {
     let mut args = vec!["exec".to_string(), "fork".to_string()];
     args.extend(every(round.permissions));
     args.extend(session(round, &refusing_all()));
+    // default: a fork is of a session that ran, under the id its stream named, so `None` is never given here.
     args.push(round.session.unwrap_or_default().to_string());
     args.push("-".to_string());
     Start {

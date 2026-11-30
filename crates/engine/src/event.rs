@@ -8,6 +8,7 @@ use flow::{Compiled, Kind};
 
 use work::{Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Why};
 
+use crate::remark::NoRemark;
 use crate::spoken::{NoOne, Telling, To};
 
 /// One thing that happened to a work.
@@ -47,6 +48,8 @@ pub enum Event {
         why: Option<String>,
         /// The items, by their numbers, that the pause waits for ([`decide::Pause::waits_for`]).
         waits_for: Vec<u64>,
+        /// The batch the pause is one of, where it is a pause of every work going on ([`decide::Pause::batch`]).
+        batch: Option<u64>,
     },
     /// The work's item came to be followed: by the command line as it was added (`added`), or because someone asked,
     /// who may say why. One already followed adds nothing. A work that has ended takes it too.
@@ -61,9 +64,8 @@ pub enum Event {
     /// The owner or the architect said this in the work's item's talk, as having read it up to the message numbered
     /// `after` (none, 0): the message is the talk's next, at a place of its own ([`work::talk`]). Where the owner said it
     /// and the item is not followed, the item comes to be followed from then on, so that what the architect answers is
-    /// new to the owner (decision an-item-is-followed-until-the-owner-says-not). A message that says nothing is refused
-    /// ([`Refused::SaysNothing`]), and so is one said as having read more than the talk holds ([`Refused::ReadTooFar`]).
-    /// A work that has ended takes it too.
+    /// new to the owner. A message that says nothing is refused ([`Refused::SaysNothing`]), and so is one said as
+    /// having read more than the talk holds ([`Refused::ReadTooFar`]). A work that has ended takes it too.
     Talked {
         who: work::talk::Who,
         after: u64,
@@ -122,6 +124,15 @@ pub enum Event {
         question: String,
         version: u64,
         option: u64,
+    },
+    /// The architect remarks this on the version of the question, by its number among the versions of its cell's
+    /// questions, for the owner to read with it: kept, and nothing of the work changes by it (crate module `remark`). A
+    /// remark on anything but the latest version of a question that stands unanswered, one that says nothing and one on
+    /// a work that has ended are refused ([`Refused::NoRemark`]).
+    Remarked {
+        question: String,
+        version: u64,
+        text: String,
     },
     /// A new session of the line began, or is to begin with the line's next round, for this reason.
     Anew { line: String, why: Why },
@@ -397,9 +408,8 @@ pub enum Refused {
     NoSuchLine(String),
     /// The work has not ended, or something of it is still under way: it has nothing to let go yet.
     NotToRelease,
-    /// No pause holds the work, so letting it on changes nothing: where `everything`, the owner's pause of everything
-    /// is what holds it back, and only lifting that lets it go on.
-    NotPaused { everything: bool },
+    /// No pause holds the work, so letting it on changes nothing.
+    NotPaused,
     /// The work has ended, so a pause of it holds nothing back, a letting on of it lets nothing on, and (where it
     /// merged) a block a person writes to it is read by no cell, ever: what is asked changes nothing.
     HasEnded(decide::End),
@@ -419,6 +429,8 @@ pub enum Refused {
     NoSuchVersion { question: String, version: u64 },
     /// The version of the question has no option of this number.
     NotAnOption { question: String, option: u64 },
+    /// The architect's remark on a question is not taken, for this reason.
+    NoRemark(NoRemark),
     /// The work has no entry at or after this place: a clear cannot reach what is not written yet.
     NoSuchPlace { upto: u64 },
     /// A message of the item's talk says nothing.
@@ -433,6 +445,9 @@ pub enum Refused {
     AlreadyStopped,
     /// No cell can take the owner's words, for this reason: they go to no other.
     NoOneSpokenTo(NoOne),
+    /// The work's records lack, of a run under way, what a round of it needs: they were not kept as the engine keeps
+    /// them, and the run cannot be carried on.
+    RunLacks { run: RunId, what: &'static str },
     /// The work ended on a version of its flow that is not installed, or on none that was kept, and no flow decides it
     /// now: what happened would be decided by one.
     NotInstalled,

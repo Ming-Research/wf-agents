@@ -16,12 +16,14 @@ import { attachments, landings, layUnit, type Unit } from './units';
 /// elkjs, in a worker where there are workers, and on the page's own thread where there are none (the page's tests).
 let elk: Promise<Elk> | null = null;
 function elkOf(): Promise<Elk> {
+  // default: the layout engine is made once, as it is first asked for.
   elk ??=
     typeof Worker !== 'undefined'
       ? Promise.resolve(new ELK({ workerUrl }))
       : import('elkjs/lib/elk.bundled.js').then((m) => {
           // A module of CommonJS, as it is read where there are no workers: its export, or that export's default.
           const made = m.default as typeof m.default & { default?: typeof m.default };
+          // default: the module of CommonJS gives its export as its default or as itself, and both are read.
           return new (made.default ?? made)();
         });
   return elk;
@@ -85,7 +87,7 @@ async function lay(g: ElkNode): Promise<ElkNode> {
   const elk = await elkOf();
   try {
     return await elk.layout(g);
-  } catch {
+  } catch { // default: made again without the option elkjs fails at, and a second failure is thrown to `FlowChart`
     const loose = (n: ElkNode): ElkNode => ({
       ...n,
       layoutOptions: n.layoutOptions
@@ -131,11 +133,15 @@ function placement(out: ElkNode): { boxes: Map<string, Box>; routes: Map<string,
   const boxes = new Map<string, Box>();
   const routes = new Map<string, Point[]>();
   const walk = (n: ElkNode) => {
+    // default: a node with no edges has none to walk.
     for (const e of n.edges ?? []) {
       const s = e.sections?.[0];
+      // default: an edge with no bends runs straight from its start to its end.
       if (s) routes.set(e.id, [s.startPoint, ...(s.bendPoints ?? []), s.endPoint]);
     }
+    // default: a node with no children has none to walk.
     for (const k of n.children ?? []) {
+      // default: `x`, `y`, `width` and `height` are optional in elkjs's types and are given to every node it laid out.
       boxes.set(k.id, { x: k.x ?? 0, y: k.y ?? 0, width: k.width ?? 0, height: k.height ?? 0 });
       walk(k);
     }
@@ -154,6 +160,7 @@ export async function layoutChart(
   // Each cell with what is beside it is one node of the layout; the lines among them are drawn by the unit.
   const byId = new Map(members.map((n) => [n.id, n]));
   const owner = attachments(members, c.edges);
+  // default: a node that is not drawn beside another is its own unit.
   const unitOf = (id: string) => owner.get(id) ?? id;
   const inside = (e: ChartEdge) =>
     unitOf(e.source) === unitOf(e.target) && (owner.has(e.source) || owner.has(e.target));
@@ -193,7 +200,9 @@ export async function layoutChart(
   // Where a node comes in the chart's order: where it, or the cell it is drawn beside, comes among the nodes laid out;
   // then where the flow writes its cell; the way into a cell just before it.
   const rank = (n: ChartNode): number[] => [
+    // default: a node outside the order places first, and every cell of the flow is in it.
     place.get(unitOf(n.id)) ?? 0,
+    // default: a node outside the order places first, and every cell of the flow is in it.
     order.get(cellNode(n.cell)) ?? 0,
     n.kind === 'cell' ? 1 : 0,
   ];
@@ -225,6 +234,7 @@ export async function layoutChart(
         id,
         ...u.size,
         layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
+        // default: a cell with no arrows meeting it has no ports.
         ports: (ports.get(id) ?? []).map((p) => ({
           id: p.id,
           width: 0,
@@ -283,6 +293,7 @@ export async function layoutChart(
       const side: Side = above ? 'NORTH' : below ? 'SOUTH' : laid;
       const at = side === laid || far === undefined ? p.x : far.x + far.width / 2;
       const one = { id: `${e.id}|${end}`, side, at: at - unit.x - cell.x, main: e.main };
+      // default: the first arrow to meet a cell on a side has none before it.
       meets.set(e[end], [...(meets.get(e[end]) ?? []), one]);
     }
   }
@@ -325,7 +336,9 @@ export async function layoutChart(
   const routes = new Map<string, Route>();
   // Where each cell is, for the arrows that meet it.
   const cells = new Map<string, Box>();
+  // default: a result with no children has no cells laid out.
   for (const k of out.children ?? []) {
+    // default: `x`, `y`, `width` and `height` are optional in elkjs's types and are given to every node it laid out.
     const b = { x: k.x ?? 0, y: k.y ?? 0, width: k.width ?? 0, height: k.height ?? 0 };
     const u = units.get(k.id);
     if (u === undefined) {
@@ -336,6 +349,7 @@ export async function layoutChart(
     for (const [id, r] of u.links) {
       routes.set(id, { points: r.points.map((p) => ({ x: p.x + b.x, y: p.y + b.y })), label: null, hops: [] });
     }
+    // default: a cell the units do not draw is the box elkjs gave it.
     cells.set(k.id, nodes.get(k.id) ?? b);
   }
   const sideOf = new Map([...portsOf.values()].flat().map((p) => [p.id, p.side]));
@@ -347,6 +361,7 @@ export async function layoutChart(
     return { x: p.x, y: side === 'NORTH' ? b.y : b.y + b.height };
   };
   const chartEdges = new Map(external.map((e) => [e.id, e]));
+  // default: a result with no edges has none to route.
   for (const e of out.edges ?? []) {
     const s = e.sections?.[0];
     const ce = chartEdges.get(e.id);
@@ -355,12 +370,14 @@ export async function layoutChart(
     const l = e.labels?.[0];
     const ps = along(
       ce,
+      // default: an edge with no bends runs straight from its start to its end.
       [s.startPoint, ...(s.bendPoints ?? []), s.endPoint].map((p) => ({ x: p.x, y: p.y })),
     );
     ps[0] = reach(ps[0], `${ce.id}|source`, ce.source);
     ps[ps.length - 1] = reach(ps[ps.length - 1], `${ce.id}|target`, ce.target);
     const route = {
       points: straightened(ps),
+      // default: `x`, `y`, `width` and `height` are optional in elkjs's types and are given to every label it laid out.
       label: l ? { x: l.x ?? 0, y: l.y ?? 0, width: l.width ?? 0, height: l.height ?? 0 } : null,
       hops: [],
     };
@@ -370,6 +387,7 @@ export async function layoutChart(
   const outward = [...chartEdges.keys()].filter((id) => routes.get(id)?.label != null);
   const edges = nearStart(routes, outward, [...nodes.values()]);
   addHops(edges);
+  // default: `width` and `height` are optional in elkjs's types and are given to the graph it laid out.
   return { nodes, edges, bounds: { x: 0, y: 0, width: out.width ?? 0, height: out.height ?? 0 } };
 }
 
@@ -460,6 +478,7 @@ export function nearStart(routes: Map<string, Route>, ids: string[], fixed: Box[
     return all;
   };
   const clear = (at: Box, of: Box[]) => !of.some((b) => overlap(at, b, LABEL_CLEAR));
+  // default: a label that has no route is only a sort key here, read for ids taken from the same maps.
   const start = (id: string) => routes.get(id)?.points[0] ?? { x: 0, y: 0 };
   const order = [...ids].sort((a, b) => start(a).y - start(b).y || start(a).x - start(b).x);
   const kept: Box[] = [];
@@ -474,12 +493,14 @@ export function nearStart(routes: Map<string, Route>, ids: string[], fixed: Box[
   }
   // The labels with the least room first, so that one on a short arrow is not crowded out by one on a long arrow
   // beside it.
+  // default: a label with no count of free places is only a sort key here, read for ids taken from the same map.
   const moving = [...room.keys()].sort((a, b) => (room.get(a) ?? 0) - (room.get(b) ?? 0));
   const placed: Box[] = [];
   for (const id of moving) {
     const r = routes.get(id);
     const l = r?.label;
     if (r === undefined || l == null) continue;
+    // default: a label that has no free place keeps the place it had.
     const label = places(r, l).find((at) => clear(at, [...fixed, ...kept, ...placed])) ?? l;
     placed.push(label);
     out.set(id, { ...r, label });
@@ -610,17 +631,20 @@ export function pathOf(r: Pick<Route, 'points' | 'hops'>, cut: Cut = {}, radius 
   if (r.points.length < 2) return '';
   const len = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
   const unit = (a: Point, b: Point) => {
+    // default: a piece of no length is divided as 1, so it is not divided by zero; it is no missing value.
     const l = len(a, b) || 1;
     return { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
   };
   // A point moved from `from` towards `to` by `d`, stopping short of `to`.
   const toward = (from: Point, to: Point, d: number): Point => {
     const l = len(from, to);
+    // default: a piece of no length is divided as 1, so it is not divided by zero; it is no missing value.
     const k = Math.min(d, Math.max(0, l - 1)) / (l || 1);
     return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k };
   };
   const p = [...r.points];
   const last = p.length - 1;
+  // default: an end not cut is cut by nothing, as the option is optional.
   const end = cut.end ?? 0;
   if (cut.start) p[0] = toward(p[0], p[1], cut.start);
   if (end > 0) p[last] = toward(p[last], p[last - 1], end);
@@ -639,6 +663,7 @@ export function pathOf(r: Pick<Route, 'points' | 'hops'>, cut: Cut = {}, radius 
     const final = k + 1 === last;
     const rEnd = final ? 0 : bend(k + 1);
     const stop = { x: b.x - u.x * rEnd, y: b.y - u.y * rEnd };
+    // default: a piece with no arch has none to draw.
     for (const x of r.hops[k] ?? []) {
       const s = Math.sign(b.x - a.x);
       d += ` L ${f(x - s * hop)} ${f(a.y)} A ${hop} ${hop} 0 0 ${s > 0 ? 1 : 0} ${f(x + s * hop)} ${f(a.y)}`;

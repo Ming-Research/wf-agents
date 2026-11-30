@@ -8,6 +8,9 @@
 //! deny rules apply when any subcommand matches them, the commands being split at `&&`, `||`, `;`, `|`, `|&`, `&` and
 //! newlines, so that a rule refuses `cd /tmp && git clean -f` as it does `git clean -f`.
 
+#[macro_use]
+extern crate test_support;
+
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};

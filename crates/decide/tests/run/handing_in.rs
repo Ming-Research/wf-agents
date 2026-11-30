@@ -331,6 +331,42 @@ fn a_choice_handed_in_as_changing_nothing_in_meaning_with_another_value_is_sent_
     );
 }
 
+// A block named as having its meaning unchanged has a version before, which it leaves so: a block with none is sent
+// back, once, whether it is prose or a choice: a first version has nothing before it to leave unchanged.
+#[test]
+fn a_block_with_no_version_before_handed_in_as_changing_nothing_is_sent_back_once() {
+    let unchanged = |write: Write| Write {
+        meaning_unchanged: true,
+        ..write
+    };
+    let mut s = spec();
+    s.outputs.push("notes".into());
+    s.choices.insert("ok".into(), vec!["yes".to_string(), "no".to_string()]);
+    s.outputs.push("ok".into());
+    let first = |block: &str| vec![Unmet::UnchangedFirst { block: block.into() }];
+    // Prose and a choice with no version before.
+    assert_eq!(
+        step(vec![handed_in(vec![unchanged(prose("notes"))])], &s),
+        send_back(first("notes"))
+    );
+    assert_eq!(
+        step(vec![handed_in(vec![unchanged(valued("ok", "yes"))])], &s),
+        send_back(first("ok"))
+    );
+    // The same, not named so, are taken.
+    let written = vec![prose("notes"), valued("ok", "yes")];
+    assert_eq!(step(vec![handed_in(written.clone())], &s), finish(written));
+    // Prose that has a version before, named so, is taken as it was.
+    let again = vec![unchanged(prose("plan"))];
+    assert_eq!(step(vec![handed_in(again.clone())], &spec()), finish(again));
+    // A block standing with no latest version has none before it either.
+    s.told.outputs.insert("notes".into(), Standing::default());
+    assert_eq!(
+        step(vec![handed_in(vec![unchanged(prose("notes"))])], &s),
+        send_back(first("notes"))
+    );
+}
+
 #[test]
 fn a_return_sent_back_for_what_it_lacks_counts_against_the_limit_of_returns() {
     let lacking = || Round {

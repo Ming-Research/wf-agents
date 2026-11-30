@@ -212,6 +212,9 @@ export interface System {
   /// Each project whose main is red on a test, as the checks the engine ran on main's head say: the projects in the order
   /// of their names, none where none is. Absent from an engine that does not say.
   redMain?: RedMain[];
+  /// Each project whose main's head the engine could not read at its latest look: the projects in the order of their
+  /// names, none where none is. Absent from an engine that does not say.
+  unreadMain?: UnreadMain[];
   /// What the works waited for over the span, how long CI took them, and how many slots they held. Absent from an engine
   /// that does not say.
   waited?: Waited;
@@ -224,6 +227,14 @@ export interface RedMain {
   since: number;
   tests: RedTest[];
   waiting: number[];
+}
+
+/// The head of a project's main branch could not be read: since when the looks at it have failed (the time of the first
+/// of the run of looks that did), and why the latest did.
+export interface UnreadMain {
+  project: string;
+  since: number;
+  why: string;
 }
 
 /// A test that fails on the head of main: its unit and name, and the head it failed on.
@@ -486,7 +497,9 @@ async function send<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
+    // default: the error is thrown below either way, with the reason where there is one, else the path and the status.
     const refusal = (await response.json().catch(() => null)) as Refusal | null;
+    // default: the engine's reason where it gave one, else the path and the status; the error is thrown either way.
     throw new Error(refusal?.error ?? `${path} answered ${response.status}`);
   }
   return (await response.json()) as T;

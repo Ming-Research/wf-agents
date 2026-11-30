@@ -15,6 +15,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+test_support = { path = "../test_support" }
 toml.workspace = true
 
 [lints]

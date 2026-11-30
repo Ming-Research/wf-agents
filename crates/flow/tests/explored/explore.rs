@@ -508,6 +508,7 @@ impl Explorer<'_> {
             told: &told,
             answered_by: &m.answered_by[i],
             dialogues: &m.cells()[i].dialogues,
+            judges: &m.cells()[i].judges,
             questions: m.answered[i].as_ref(),
             words: m.spoken[i].as_ref(),
             stuck: None,

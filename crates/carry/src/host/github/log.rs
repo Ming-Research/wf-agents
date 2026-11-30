@@ -21,7 +21,11 @@ pub(super) fn failed_step(log: &str) -> String {
     let lines: Vec<String> = log.lines().map(line).collect();
     let end = (lines.iter())
         .rposition(|l| l.starts_with(ERROR))
+        // default: a log with no error line runs to its end and one with no step line from its start, as the doc says,
+        // and the text is still shown.
         .map_or(lines.len(), |at| at + 1);
+    // default: a log with no error line runs to its end and one with no step line from its start, as the doc says, and
+    // the text is still shown.
     let begin = (lines[..end].iter()).rposition(|l| l.starts_with(STEP)).unwrap_or(0);
     process::tail(lines[begin..end].join("\n").as_bytes())
 }
@@ -29,6 +33,8 @@ pub(super) fn failed_step(log: &str) -> String {
 /// A line of a log as a reader wants it: without the mark of UTF-8 that may begin the log, without the time GitHub
 /// writes before the line, and without its control characters but tabs.
 fn line(line: &str) -> String {
+    // default: a line with no time stamp or byte-order mark is kept as it is, which is the point of stripping them only
+    // where present.
     let line = line.strip_prefix('\u{feff}').unwrap_or(line);
     let text = match line.split_once(' ') {
         Some((stamp, rest)) if is_stamp(stamp) => rest,

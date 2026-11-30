@@ -54,6 +54,7 @@ pub fn refuses(begin: Begin, said: &str) -> bool {
 /// The status the service answered a failed call with, as the program's words quote it.
 pub fn status(said: &str) -> Option<u16> {
     let (_, after) = said.split_once("unexpected status ")?;
+    // default: words that quote no number after the status tell none, and the kind is then read from the words alone.
     after.split_whitespace().next()?.parse().ok()
 }
 

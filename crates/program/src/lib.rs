@@ -211,6 +211,9 @@ pub struct Call {
     /// How many results the stream held when the call began: the call is spent in the span the result of this number
     /// ends, counting from none, and a call after the last result belongs to none.
     pub span: usize,
+    /// Whether the line that gave the call's tokens did not say its input and output tokens: what `tokens` holds is
+    /// then not what the call took, and what the call cost at its model's price is not known.
+    pub unread: bool,
 }
 
 /// What a result the program printed reports.
@@ -224,6 +227,9 @@ pub struct Reported {
     pub usage: Usage,
     /// Why it cannot be read as a result where it cannot.
     pub unreadable: Option<String>,
+    /// Whether its usage does not say the tokens sent and the tokens that came back: `usage` then holds none of what
+    /// the calls it answered took.
+    pub uncounted: bool,
 }
 
 /// The tokens a result says its calls came to.
@@ -351,8 +357,11 @@ pub enum Ending {
     Result,
     /// A line of the program's own that may follow its result, which is passed over.
     After,
-    /// Anything else: the stream has no result yet, as of a try under way or stopped.
+    /// Anything else that is a line of the program's: the stream has no result yet, as of a try under way or stopped.
     Other,
+    /// A line that is no text or no JSON, which the program's lines are: the end of the stream cannot be told, so that
+    /// it is not taken for one that has no result yet.
+    Unreadable,
 }
 
 /// What the page shows of a try's result, as the program printed it.
@@ -392,6 +401,9 @@ pub trait Reader: Send {
     fn line(&mut self, line: &[u8]) -> Line;
     /// Whether the stream gave any line.
     fn is_empty(&self) -> bool;
+    /// How many lines of the stream the reader could not read as the program's output: lines that are no text or no
+    /// JSON. Each may have held a call to the model, so what the stream took is not known where there is any.
+    fn unreadable(&self) -> usize;
     /// Each call to the model, in the order they came. The carrier asks for them on every line that changes what the
     /// stream holds, so a reader keeps them as it gives them rather than making them again.
     fn calls(&self) -> &[Call];
@@ -443,8 +455,9 @@ pub trait Program: Send + Sync {
     /// A reader of its stream.
     fn reader(&self) -> Box<dyn Reader>;
     /// The last message of a round in its session, as the round's whole stream names it: where a fork of the session
-    /// begins that holds nothing of what came after.
-    fn last_message(&self, stream: &[u8]) -> Option<String>;
+    /// begins that holds nothing of what came after. None where the stream names none; why, where a line after the last
+    /// that names one cannot be read, as it may name a later message.
+    fn last_message(&self, stream: &[u8]) -> Result<Option<String>, String>;
     /// What a line at the end of a kept stream is ([`Ending`]).
     fn ending(&self, line: &[u8]) -> Ending;
     /// What the page shows of a result the program printed; or why it is no result.

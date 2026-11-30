@@ -8,6 +8,10 @@
 //! (`exec resume`). The program reports no cost: its calls are priced at what the installation's settings give its
 //! models ([`program::Program::reports_cost`]).
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 use std::path::Path;
 
 use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceShape, Reader, RoundStart, Shown, Start};
@@ -38,6 +42,7 @@ pub fn knows_model(model: &str) -> bool {
         return false;
     };
     let mut parts = rest.split('-');
+    // default: `split` gives at least its first part, empty where the name is `gpt-` alone, which is refused below.
     let version = parts.next().unwrap_or_default();
     let numbered = !version.is_empty()
         && version
@@ -50,9 +55,12 @@ pub fn knows_model(model: &str) -> bool {
 /// OpenAI's API.
 pub fn host(base: Option<&str>) -> String {
     let named = base.and_then(|url| {
+        // default: an address with no `://` is taken as the host part as it is written.
         let rest = url.split_once("://").map_or(url, |(_, r)| r);
         rest.split('/').next().filter(|h| !h.is_empty()).map(str::to_string)
     });
+    // default: with no `OPENAI_BASE_URL` (or an address with no host) the look at the network goes to OpenAI's own API,
+    // the program's default that the doc of `Program::service` names.
     let host = named.unwrap_or_else(|| "api.openai.com".to_string());
     if host.contains(':') {
         host
@@ -94,8 +102,9 @@ impl program::Program for Codex {
         Box::new(read::Read::default())
     }
 
-    fn last_message(&self, _: &[u8]) -> Option<String> {
-        None
+    fn last_message(&self, _: &[u8]) -> Result<Option<String>, String> {
+        // The program forks a session only at its end, and its stream names no message to fork at.
+        Ok(None)
     }
 
     fn ending(&self, line: &[u8]) -> Ending {

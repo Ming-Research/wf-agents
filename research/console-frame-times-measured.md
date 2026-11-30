@@ -1,7 +1,7 @@
 # How long a frame of the console takes, zoomed out
 
 Measured to choose how the console's tree is drawn while it moves, and how a way's strength and glow are drawn. The
-numbers back decision the-tree-is-moved-whole-as-it-was-drawn.
+numbers back the choice: the tree is moved whole as it was drawn.
 
 ## Conditions
 

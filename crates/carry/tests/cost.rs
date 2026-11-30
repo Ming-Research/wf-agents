@@ -3,6 +3,9 @@
 //! (`model_usage_since_last_result`, and the `usage` of each call's `message_delta`), or the shape of a result the
 //! program printed in a real round, as each test says; none is the engine's own earlier output.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

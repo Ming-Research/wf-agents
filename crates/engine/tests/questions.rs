@@ -26,6 +26,9 @@
 //!
 //! A failing case prints its seed and the steps it took.
 
+#[macro_use]
+extern crate test_support;
+
 // The driver's counts of the engine's own histories are not read here.
 #[allow(dead_code)]
 mod support;
@@ -34,7 +37,7 @@ use std::io::Write as _;
 use std::panic::{self, AssertUnwindSafe};
 
 use decide::questions::questions;
-use decide::{Cause, Outsider, Records, RunId, Seq};
+use decide::{BlockId, Cause, Outsider, Records, RunId, Seq};
 use engine::{Ask, Came, Event, Handed, Question, Way, Work};
 use flow::{Compiled, Has, Source, compile};
 use support::{Driver, Part, Rng};
@@ -58,7 +61,17 @@ fn asking() -> Compiled {
         format!(
             "[blocks.{cell}_questions]\noutside = \"answer\"\n[blocks.{cell}_questions.writes]\n\
              text = \"The owner answered {{question}}, version {{version}}, with option {{option}}.\"\n\
-             [blocks.{cell}_words]\noutside = \"words\"\n"
+             asked = \"{{question}}, {{version}}: {{ask}}{{options}}{{recommends}}{{waits}}\"\n\
+             asked_anew = \"{{question}}, {{version}} for {{was}}: {{ask}}{{options}}{{recommends}}{{waits}}\"\n\
+             option = \" [{{option}}. {{does}}]\"\n\
+             recommends = \" Recommends {{option}}.\"\n\
+             waits = \" Waits.\"\n\
+             goes_on = \" Goes on.\"\n\
+             tree = \" Goes into the design tree.\"\n\
+             withdrawn = \"{{question}}, {{version}}: {{was}} withdrawn.{{reason}}\"\n\
+             why = \" Why: {{why}}\"\n\
+             [blocks.{cell}_words]\noutside = \"words\"\n\
+             [blocks.{cell}_words.writes]\nowner = \"The owner: {{words}}\"\nreply = \"{{reply}}\"\n"
         )
     };
     let flow = format!(
@@ -128,9 +141,24 @@ fn asking() -> Compiled {
     let has = Has {
         sources: ["answer", "asked", "words"].map(str::to_string).into(),
         acts: ["merge".to_string()].into(),
+        cell_texts: std::collections::BTreeMap::from([
+            (
+                flow::WORDS.to_string(),
+                [engine::spoken::OWNER, engine::spoken::REPLY]
+                    .map(str::to_string)
+                    .into(),
+            ),
+            (
+                flow::ANSWER.to_string(),
+                (engine::asked::Entry::ALL.iter())
+                    .map(|entry| entry.key().to_string())
+                    .collect(),
+            ),
+        ]),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+    compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 /// The question the engine itself asks in these histories.
@@ -154,7 +182,6 @@ fn asked(name: &str, waits: bool, recommends: Option<u64>, n: usize) -> Question
     Question::Asked {
         name: name.to_string(),
         waits,
-        tree: None,
         recommends,
         ask: format!("Which way for {name}, the {n}th time?"),
         options: vec![way("the short way"), way("the long way")],
@@ -225,10 +252,12 @@ impl Part for Asking {
             "review" => "verdict",
             _ => "merged",
         };
+        // A block with no version before is never handed in as changing nothing: the return would be sent back.
+        let first = d.work.records.next_number([&BlockId::from(block)]) == 1;
         let mut came = Came::hands_in(vec![Handed {
             block: block.into(),
             content: format!("the {block} at {}", d.clock),
-            matters: d.rng.chance(80),
+            matters: d.rng.chance(80) || first,
             value: None,
         }]);
         came.said.questions = self.questions(d, cell);
@@ -292,6 +321,7 @@ impl Part for Asking {
                 by: decide::Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             },
             75 => Event::Cancelled { why: None },
             _ => Event::Look,
@@ -544,20 +574,18 @@ fn reached(work: &Work, seen: &support::Seen) -> Reached {
 
 #[test]
 fn questions_and_answers_at_any_step_keep_the_waits_and_the_merge_gate() {
-    // The hook is the whole process's: this test must stay alone in its binary, or it hides the panics of the others.
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Reached::default();
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (stopped, s) = one_history(seed, true, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, &mut quiet);
             assert_eq!(stopped, straight, "the history with stops ended otherwise than without");
             s
-        }));
+        });
         match outcome {
             Ok(s) => {
                 seen.ran += s.ran;
@@ -570,23 +598,12 @@ fn questions_and_answers_at_any_step_keep_the_waits_and_the_merge_gate() {
                 seen.let_go += s.let_go;
                 seen.merged_after_waiting += s.merged_after_waiting;
             }
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     let _ = writeln!(std::io::stderr(), "the histories of questions reached: {seen:?}");
     let every = seen.ran > 0

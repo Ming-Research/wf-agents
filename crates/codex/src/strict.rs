@@ -58,6 +58,7 @@ fn strict(schema: &Value, at: &str) -> Result<Value, String> {
                     "additionalProperties": false,
                 }));
             }
+            // default: an object whose schema names no properties has none, as JSON Schema reads it.
             let properties = properties.cloned().unwrap_or_default();
             if properties.len() == 1 && properties.contains_key(ENTRIES) {
                 return Err(format!(
@@ -81,6 +82,8 @@ fn strict(schema: &Value, at: &str) -> Result<Value, String> {
             Ok(json!({ "type": "object", "properties": out, "required": keys, "additionalProperties": false }))
         }
         Some("array") => {
+            // default: an array whose schema says nothing of its items is made strict as items of no schema, which the
+            // service refuses in its own words.
             let items = schema.get("items").unwrap_or(&Value::Null);
             Ok(json!({ "type": "array", "items": strict(items, &format!("{at}[]"))? }))
         }
@@ -96,6 +99,7 @@ fn strict(schema: &Value, at: &str) -> Result<Value, String> {
 /// How many levels of objects one in another the schema nests.
 pub fn depth(schema: &Value) -> usize {
     if let Some(branches) = schema.get("anyOf").and_then(Value::as_array) {
+        // default: a choice of no branches nests nothing.
         return branches.iter().map(depth).max().unwrap_or(0);
     }
     match schema.get("type").and_then(Value::as_str) {
@@ -107,9 +111,11 @@ pub fn depth(schema: &Value) -> usize {
                 .flatten())
             .map(|(_, sub)| depth(sub))
             .max()
+            // default: an object of no properties nests nothing within it.
             .unwrap_or(0);
             1 + inner
         }
+        // default: an array whose schema says nothing of its items nests nothing.
         Some("array") => schema.get("items").map(depth).unwrap_or(0),
         _ => 0,
     }

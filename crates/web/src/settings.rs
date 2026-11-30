@@ -2,8 +2,7 @@
 //! beside what the engine runs with where that differs; and what the owner changes there written back into the file.
 //! Each project's tables of the file are shown with the project, beside its own declaration (`wf-agents.toml`) as the
 //! engine read it from the project's main as it started, table by table as it writes them, or why the engine holds the
-//! project: the engine reads a declaration only as it starts (decision
-//! a-held-projects-declaration-is-read-as-the-engine-starts), and the page shows what the engine runs with.
+//! project: the engine reads a declaration only as it starts, and the page shows what the engine runs with.
 //!
 //! - `GET /api/v1/settings`: the file, and each project's declaration ([`SettingsPage`]).
 //! - `POST /api/v1/settings`: the owner's change of a few keys ([`SettingsChange`]), answered with what was changed in
@@ -22,15 +21,14 @@
 //! tokens cost for a program that reports no cost, the highest level an item may be at, the highest level one round
 //! may run at, and how many rounds run at once. The rest only the file
 //! changes. The accounts the agents' program runs under are no key of the file: they are the engine's own state, which
-//! takes a change at once (decision the-page-changes-what-is-tuned-while-the-engine-runs). A value is checked here only
-//! for its kind; what the engine refuses of it, the engine's own reading of the file refuses. A change is written into
-//! the file with its comments and its layout kept, only where the file it makes reads as settings, holds each value as
-//! asked, and has not changed since the page read it; where the directory the file is in keeps it in git, the change is
-//! committed there, saying what changed, and nothing is written onto a file whose changes are not committed. The engine
-//! reads the file as it starts, and runs with what it read until it starts again, but for the slots: once a change of
-//! them is written, the engine takes them at once, as the file then gives them (decision the-slots-change-at-once).
-//! Each key the engine runs at another value than the file gives, as the engine reads the file, is shown with that
-//! value beside it, the slots with those the engine holds now.
+//! takes a change at once. A value is checked here only for its kind; what the engine refuses of it, the engine's own
+//! reading of the file refuses. A change is written into the file with its comments and its layout kept, only where the
+//! file it makes reads as settings, holds each value as asked, and has not changed since the page read it; where the
+//! directory the file is in keeps it in git, the change is committed there, saying what changed, and nothing is written
+//! onto a file whose changes are not committed. The engine reads the file as it starts, and runs with what it read
+//! until it starts again, but for the slots: once a change of them is written, the engine takes them at once, as the
+//! file then gives them. Each key the engine runs at another value than the file gives, as the engine reads the file,
+//! is shown with that value beside it, the slots with those the engine holds now.
 //!
 //! The settings hold no secret: a token is given to the engine in a variable of its environment, which the file names.
 //! An account's token is taken in once, as it is added, and kept outside the engine; no answer of these routes holds
@@ -357,6 +355,7 @@ fn named_under(doc: &DocumentMut, table: &str) -> Vec<String> {
     (doc.get("agents").and_then(|agents| agents.get(table)))
         .and_then(Item::as_table_like)
         .map(|tables| tables.iter().map(|(name, _)| name.to_string()).collect())
+        // default: a file with no `[agents.<table>]` names no levels or programs, which is an empty list.
         .unwrap_or_default()
 }
 
@@ -496,6 +495,8 @@ async fn accounts(State(at): State<Accounted>) -> Response {
 
 /// What the service last said of an account's usage, as the page is given it; nothing where nothing is known.
 fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
+    // default: an account the service has said nothing of is given with no `seen`, no windows and no limit, which the
+    // page reads as nothing known.
     let usage = usage.cloned().unwrap_or_default();
     let (seen, said) = usage.seen.unzip();
     let (windows, at_limit) = match said {
@@ -536,6 +537,7 @@ async fn look(State(at): State<Accounted>) -> Response {
 /// Adds, takes or removes an account through the engine's loop. A body that cannot be read is refused in words of
 /// the route's own, which hold nothing of the body: it may hold a token.
 async fn account(State(at): State<Accounted>, body: Bytes) -> Response {
+    // default: a body that cannot be read is answered 400 and not taken as one that asks for nothing.
     let Ok(asked) = serde_json::from_slice::<AccountAsked>(&body) else {
         return fail(
             StatusCode::BAD_REQUEST,
@@ -660,9 +662,12 @@ fn shown(install: &Install, slots: usize) -> Result<SettingsPage, Refused> {
             let running = at(&running, &path);
             let written = match &read {
                 Ok(read) => at(read, &path).cloned(),
+                // default: where the engine cannot read the file the values written are taken as TOML writes them, and
+                // the page says the file is unreadable.
                 Err(_) => key.written.as_deref().and_then(json_of),
             };
             if running != written.as_ref() {
+                // default: a value the engine runs with none of is shown as `none`.
                 key.running = Some(running.and_then(toml_text).unwrap_or_else(|| "none".to_string()));
             }
             key.change = change_of(&path);
@@ -787,6 +792,7 @@ fn gather(table: &TomlTable, path: &mut Vec<String>, found: &mut Vec<(isize, Set
         found.push((
             table
                 .position()
+                // default: a table with no position in the file is placed last, which only orders the page.
                 .unwrap_or(if path.is_empty() { -1 } else { isize::MAX }),
             SettingsTable {
                 name: path.iter().map(|part| key_text(part)).collect::<Vec<_>>().join("."),
@@ -833,7 +839,11 @@ fn values(table: &TomlTable, prefix: &mut Vec<String>, keys: &mut Vec<SettingsKe
 
 /// The value of a key, its text as TOML writes it, as JSON writes it.
 fn json_of(text: &str) -> Option<JsonValue> {
+    // default: none is "the text is no value", which `shown` only meets where the file is already said unreadable and
+    // `write` meets never, as it parses what it wrote.
     let table: toml::Table = toml::from_str(&format!("v = {text}")).ok()?;
+    // default: none is "the text is no value", which `shown` only meets where the file is already said unreadable and
+    // `write` meets never, as it parses what it wrote.
     serde_json::to_value(table.get("v")?).ok()
 }
 
@@ -988,6 +998,7 @@ fn kept(install: &Install) -> Result<Option<Kept>, String> {
 /// once: where the change sets them and the file was written, as the file then gives them. Or says why it is refused.
 fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Option<usize>), Refused> {
     let refused = |why: String| Refused(StatusCode::UNPROCESSABLE_ENTITY, why);
+    // default: a poisoned lock over `()` only orders the writers, so it is taken over.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let text = text_of(&install.file)?;
     let mut doc: DocumentMut = text
@@ -1013,6 +1024,7 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Option<
     )?;
     let slots = (read.filter(|_| sets.iter().any(|(path, _)| *path == SLOTS)))
         .and_then(|read| at(&read, &SLOTS.map(String::from)).and_then(JsonValue::as_u64))
+        // default: slots that do not fit in `usize` are no change that takes effect at once.
         .and_then(|slots| usize::try_from(slots).ok());
     Ok((saved, slots))
 }
@@ -1031,6 +1043,8 @@ fn valued(
         }
         (Change::Name, _) => Err(format!("{key} is a name on one line")),
         (Change::Count, JsonValue::Number(n)) if n.as_i64().is_some_and(|n| n >= 0) => {
+            // default: the value is known to be a count that is not negative from the arm's own test, so the default is
+            // never taken.
             Ok(Value::from(n.as_i64().unwrap_or_default()))
         }
         (Change::Count, _) => Err(format!("{key} is a whole number")),
@@ -1044,6 +1058,8 @@ fn valued(
             programs.join(", ")
         )),
         (Change::Price, JsonValue::Number(n)) if n.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0) => {
+            // default: the value is known to be a finite number that is not negative from the arm's own test, so the
+            // default is never taken.
             Ok(Value::from(n.as_f64().unwrap_or_default()))
         }
         (Change::Price, _) => Err(format!(
@@ -1121,18 +1137,34 @@ fn write(
             let commit = git(install, &dir, &["add", "--", &name])
                 .and_then(|_| git(install, &dir, &["commit", "-q", "-m", &message, "--", &name]));
             if let Err(why) = commit {
-                // Nothing half done is left: the file goes back to what it was, in the index too.
-                let _ = replace(&install.file, text);
-                let _ = git(install, &dir, &["reset", "-q", "--", &name]);
+                // Nothing half done is left: the file goes back to what it was, in the index too; what could not be
+                // put back is said, and the file is not said to be as it was.
+                let put_back = [
+                    replace(&install.file, text).err().map(|e| format!("the file: {e}")),
+                    (git(install, &dir, &["reset", "-q", "--", &name]).err()).map(|e| format!("the index: {e}")),
+                ];
+                let put_back: Vec<String> = put_back.into_iter().flatten().collect();
                 return Err(Refused(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("the change could not be committed, and the file is as it was: {why}"),
+                    not_committed(&why, &put_back),
                 ));
             }
             true
         }
     };
     Ok((Saved { said, committed }, Some(read)))
+}
+
+/// What the owner is told of a change that could not be committed: that the file is as it was only where it could be put
+/// back, in the file and in the index; else what could not be, and that it may not be.
+fn not_committed(why: &str, put_back: &[String]) -> String {
+    match put_back {
+        [] => format!("the change could not be committed, and the file is as it was: {why}"),
+        failed => format!(
+            "the change could not be committed: {why}; and it could not be taken back, so the file may not be as it was: {}",
+            failed.join("; ")
+        ),
+    }
 }
 
 /// The value written at a path, as TOML writes it; none where nothing is.

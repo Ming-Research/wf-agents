@@ -6,6 +6,9 @@
 //! `codex exec --json` prints as the message of its `error` and `turn.failed` lines, as t6's runs show; and
 //! `to_codex_protocol_error` in the same file gives the class Codex itself puts each error in.
 
+#[macro_use]
+extern crate test_support;
+
 use program::{Failure, Program, Reader};
 use serde_json::json;
 

@@ -1,9 +1,9 @@
 // What the change of raw values to named values is to leave as it was, read in a real browser (Chromium) where the
 // styles apply. A raw value made a named value is the same size, colour or space under a name; only the look of the two
-// dialogs changes (the page's own sizes, square corners, the window shadow, the line height), as decision
-// the-dialogs-take-the-pages-own-values says. So the parts the two dialog tests do not read (the dimming under a dialog,
-// its width, its line height, the window's size) are read here against the values they had and the tokens they take,
-// and a key cap, which has a corner and a line of its own, is read as it was.
+// dialogs changes (the page's own sizes, square corners, the window shadow, the line height). So the parts the two
+// dialog tests do not read (the dimming under a dialog, its width, its line height, the window's size) are read here
+// against the values they had and the tokens they take, and a key cap, which has a corner and a line of its own, is
+// read as it was.
 
 import './styles/tokens.css';
 import './styles/parts.css';

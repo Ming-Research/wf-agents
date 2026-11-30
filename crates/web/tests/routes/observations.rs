@@ -106,7 +106,7 @@ async fn the_observations_of_a_return_taken_are_listed_newest_first_and_say_noth
     );
 }
 
-// No route marks an observation read: the page has no such mark (decision an-observation-says-whether-it-is-handled).
+// No route marks an observation read: the page has no such mark.
 #[tokio::test(start_paused = true)]
 async fn no_route_marks_an_observation_read() {
     let running = planned().await;

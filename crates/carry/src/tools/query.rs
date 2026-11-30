@@ -92,14 +92,20 @@ pub fn tables(schema: &str) -> Vec<Table> {
             } else {
                 let (code, after) = line
                     .split_once("--")
+                    // default: a line with no word is no column, a column with no type has an empty type as SQLite
+                    // allows, and the schema is the engine's own text.
                     .map_or((line, None), |(c, a)| (c.trim(), Some(a.trim())));
                 let mut words = code.split_whitespace();
+                // default: a line with no word is no column, a column with no type has an empty type as SQLite allows,
+                // and the schema is the engine's own text.
                 let name = words.next().unwrap_or_default();
                 let constraint = ["PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT"].contains(&name);
                 if depth == 0 && !name.is_empty() && !constraint {
                     comment.extend(after.map(str::to_string));
                     table.columns.push(Column {
                         name: name.to_string(),
+                        // default: a line with no word is no column, a column with no type has an empty type as SQLite
+                        // allows, and the schema is the engine's own text.
                         kind: words.next().unwrap_or_default().trim_end_matches(',').to_string(),
                         comment: comment.join(" "),
                     });
@@ -116,6 +122,8 @@ pub fn tables(schema: &str) -> Vec<Table> {
             let name = rest
                 .split(|c: char| c.is_whitespace() || c == '(')
                 .next()
+                // default: a line with no word is no column, a column with no type has an empty type as SQLite allows,
+                // and the schema is the engine's own text.
                 .unwrap_or_default();
             open = Some(Table {
                 name: name.to_string(),
@@ -136,6 +144,7 @@ pub fn tables(schema: &str) -> Vec<Table> {
 /// an enum or a boolean is kept as), which no table's comment says.
 pub fn opening(schema: &str) -> String {
     let lines: Vec<&str> = schema.lines().map(str::trim).collect();
+    // default: a schema of only comment lines has all of them as its opening.
     let end = lines.iter().position(|l| !l.starts_with("--")).unwrap_or(lines.len());
     if end < lines.len() && !lines[end].is_empty() {
         return String::new();
@@ -152,6 +161,8 @@ pub fn opening(schema: &str) -> String {
 /// `store_table`, with `{table}` and `{columns}`). What a table and its columns are is not told here but is read from
 /// [`DESCRIPTIONS`].
 pub fn listed(schema: &str, texts: &BTreeMap<String, String>) -> String {
+    // default: the texts the tool's file must hold are required by `TOOL_TEXTS`, and with no file nothing is told, as
+    // the doc says.
     let text = |name: &str| texts.get(name).map_or("", String::as_str);
     let lines: Vec<String> = (tables(schema).iter().filter(|t| !t.hidden()))
         .map(|table| {
@@ -171,6 +182,7 @@ pub fn listed(schema: &str, texts: &BTreeMap<String, String>) -> String {
 /// (`description`, with `{comment}` and `{columns}`, which are each `description_column`, or
 /// `description_column_commented` where the column has a comment, with `{column}`, `{type}` and `{comment}`).
 pub fn descriptions(schema: &str, texts: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    // default: the texts the tool's file must hold are required by `TOOL_TEXTS`, and with no file nothing is told.
     let text = |name: &str| texts.get(name).map_or("", String::as_str);
     (tables(schema).iter().filter(|t| !t.hidden()))
         .map(|table| {
@@ -230,6 +242,7 @@ impl Cancel {
     /// The query is to stop.
     pub fn tell(&self) {
         self.told.store(true, Ordering::SeqCst);
+        // default: a poisoned lock of the interrupt handle is recovered, and the stop is told either way.
         let handle = self.handle.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(handle) = handle.as_ref() {
             handle.interrupt();
@@ -242,6 +255,8 @@ impl Cancel {
 
     /// The connection the query runs on, which is interrupted at once where it was told to stop already.
     fn on(&self, handle: InterruptHandle) {
+        // default: a poisoned lock of the interrupt handle is recovered, and a query told to stop already is
+        // interrupted.
         let mut held = self.handle.lock().unwrap_or_else(PoisonError::into_inner);
         if self.told() {
             handle.interrupt();
@@ -287,9 +302,11 @@ impl Querying {
             })
             .collect();
         let hidden: Vec<String> = all.iter().filter(|t| t.hidden()).map(|t| t.name.clone()).collect();
+        // default: with no file for the tool no texts or words are told, which is the documented meaning of none.
         let texts: BTreeMap<String, String> = tool.map(|t| t.texts.clone()).unwrap_or_default();
         let descriptions = Arc::new(descriptions(schema, &texts));
         Querying {
+            // default: with no file for the tool no texts or words are told, which is the documented meaning of none.
             words: tool.map(|t| t.words.clone()).unwrap_or_default(),
             texts,
             schema: schema.to_string(),
@@ -315,6 +332,8 @@ impl Querying {
     }
 
     fn text(&self, name: &str, slots: &[(&str, &str)]) -> String {
+        // default: every text the engine says is required to be in the tool's file, so none is missing where the file
+        // is.
         fill(self.texts.get(name).map_or("", String::as_str), slots)
     }
 
@@ -332,6 +351,8 @@ impl Querying {
                 Some(Value::String(sql)) => sql.clone(),
                 _ => return self.text("unreadable", &[]),
             },
+            // default: a request that is not an object with a text `sql` is answered with the "unreadable" words to the
+            // agent.
             _ => return self.text("unreadable", &[]),
         };
         match run(open, &sql, cancel) {
@@ -351,12 +372,16 @@ impl Querying {
         if result.len() <= given_bytes {
             return result.to_string();
         }
+        // default: a result or request that cannot be cut is given whole, which is more and not less, and both are the
+        // engine's own well-formed JSON.
         let Ok(Value::Object(mut whole)) = serde_json::from_str::<Value>(result) else {
             return result.to_string();
         };
         let Some(Value::Array(rows)) = whole.remove("rows") else {
             return result.to_string();
         };
+        // default: a result or request that cannot be cut is given whole, which is more and not less, and both are the
+        // engine's own well-formed JSON.
         let Some(sql) = (serde_json::from_str::<Value>(input).ok()).and_then(|r| r["sql"].as_str().map(str::to_string))
         else {
             return result.to_string();
@@ -489,6 +514,7 @@ fn open_read_only(open: &Open) -> rusqlite::Result<Connection> {
     keep_descriptions(&conn, &open.descriptions)?;
     conn.pragma_update(None, "query_only", true)?;
     conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    // default: a value limit larger than an i32 is clamped to the most SQLite takes.
     let value = i32::try_from(open.limits.max_value_bytes).unwrap_or(i32::MAX);
     conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, value)?;
     // A pattern of LIKE and GLOB costs the length of the text it is matched to for every character of itself.

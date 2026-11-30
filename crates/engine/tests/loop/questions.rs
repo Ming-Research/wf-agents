@@ -135,7 +135,7 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         ..Default::default()
     };
     compile(&source, &has(&["answer", "asked", "words"]))
-        .unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 /// A question asked, which the cell waits for or not, with two options, recommending the first.
@@ -143,7 +143,6 @@ pub(super) fn asked(name: &str, waits: bool) -> Question {
     Question::Asked {
         name: name.to_string(),
         waits,
-        tree: None,
         recommends: Some(1),
         ask: format!("Which way for {name}?"),
         options: vec![
@@ -232,7 +231,7 @@ impl W {
     }
 
     /// The value and the words of the latest version of `asked`; none where it was never written.
-    fn asked(&self) -> Option<(String, String)> {
+    pub(super) fn asked(&self) -> Option<(String, String)> {
         let latest = (self.work.records.written.iter()).rfind(|w| w.block.as_str() == "asked")?;
         let content = self.work.contents[&(BlockId::from("asked"), latest.at)].clone();
         Some((latest.value.clone().expect("a choice"), content))
@@ -802,8 +801,7 @@ fn an_answer_to_no_question_to_no_version_or_with_no_such_option_is_refused() {
 }
 
 // A return sent back is completed by the next, which gives only what the send-back lists: a question the first asked
-// and the send-back did not name stands, and the owner answers it as the question the finished run asked
-// (decision a-sent-back-return-is-completed-by-what-is-missing).
+// and the send-back did not name stands, and the owner answers it as the question the finished run asked.
 #[test]
 fn a_question_asked_in_a_return_sent_back_and_completed_by_the_next_is_answered_as_asked() {
     let (mut w, run) = researching();
@@ -894,7 +892,7 @@ fn laid_out() -> Compiled {
         ..Default::default()
     };
     compile(&source, &has(&["answer", "words"]))
-        .unwrap_or_else(|faults| panic!("the flow does not compile: {faults:#?}"))
+        .unwrap_or_else(|faults| panic!("the flow does not compile: {}", test_support::short(&faults)))
 }
 
 // Each version of a question and each answer is a version of the asking cell's questions, which the engine writes in
@@ -1064,7 +1062,8 @@ fn asking_then_checked() -> Compiled {
         acts: ["check", "merge"].map(str::to_string).into(),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+    compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 // A question the owner has answered gets no answer to come, which is what would run the check again: a return that

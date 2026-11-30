@@ -264,6 +264,57 @@ fn a_pause_the_engine_made_while_a_notes_round_was_under_way_holds_back_the_roun
     assert_eq!(decide::hold(&w.flow, &w.records, run), Hold::Nothing);
 }
 
+// The engine's pause of the works going on as it starts is no pause for a failure: a run for a note whose round ended
+// before it holds nothing back and is not given its round again as one whose failure paused the work is. Fails where a
+// pause of a batch is read as the pause of a failure.
+#[test]
+fn the_engines_pause_in_a_batch_is_no_failure_that_holds_back_the_round_after_a_notes_run() {
+    let (mut w, ..) = ran();
+    w.person_writes("to implement");
+    let run = w.start("implement");
+    w.returns("implement");
+    w.engine_pauses_in_batch("The engine paused every work.", 1);
+    assert_eq!(decide::hold(&w.flow, &w.records, run), Hold::Nothing);
+    // The same pause for a failure holds it.
+    let (mut w, ..) = ran();
+    w.person_writes("to implement");
+    let run = w.start("implement");
+    w.returns("implement");
+    w.engine_pauses("the round failed");
+    assert_eq!(decide::hold(&w.flow, &w.records, run), Hold::Retry);
+}
+
+// Of the lettings on of a work, only those of a pause of its own count: Start all after a batch, and a work let on from
+// a batch by itself, are none, and the first letting on of a work added paused is one.
+#[test]
+fn a_letting_on_of_a_pause_written_in_a_batch_is_no_letting_on_of_the_work() {
+    let (mut w, ..) = ran();
+    assert!(decide::lettings_on(&w.records).is_empty());
+    w.pause();
+    w.resume();
+    let own = decide::lettings_on(&w.records).len();
+    assert_eq!(own, 1);
+    w.pause_in_batch(1);
+    w.resume();
+    assert_eq!(decide::lettings_on(&w.records).len(), own, "the batch's is none");
+    w.engine_pauses_in_batch("The engine paused every work.", 2);
+    w.resume();
+    assert_eq!(decide::lettings_on(&w.records).len(), own);
+    // A pause for a failure laid over a batch is lifted by the owner, and that is a letting on.
+    w.pause_in_batch(3);
+    w.engine_pauses("the round failed");
+    w.resume();
+    assert_eq!(decide::lettings_on(&w.records).len(), own + 1);
+    w.pause();
+    w.resume();
+    assert_eq!(decide::lettings_on(&w.records).len(), own + 2);
+    // A pause by hand laid over a batch's is lifted by the owner, and that is a letting on too.
+    w.pause_in_batch(4);
+    w.pause();
+    w.resume();
+    assert_eq!(decide::lettings_on(&w.records).len(), own + 3);
+}
+
 #[test]
 fn a_pause_holds_back_every_round_of_a_run_for_what_no_person_wrote() {
     let (mut w, ..) = ran();

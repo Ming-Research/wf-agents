@@ -25,6 +25,8 @@ pub const WAITS: usize = 3;
 
 /// The tokens of one call to the model, as the hook after it was given them.
 pub fn tokens(usage: &Value) -> Tokens {
+    // default: a count the usage does not give reads as 0, and the call is said not to be counted where `counted(usage)`
+    // is false, so its cost is priced as not known.
     let n = |key: &str| usage[key].as_u64().unwrap_or(0);
     let (read, written) = (n("cached_input_tokens"), n("cache_write_input_tokens"));
     Tokens {
@@ -36,10 +38,18 @@ pub fn tokens(usage: &Value) -> Tokens {
     }
 }
 
+/// Whether a call's usage says the tokens sent and the tokens that came back, as every one the hook was given in the
+/// trials does; one that does not says nothing of what was taken, and is not read as nothing taken.
+fn counted(usage: &Value) -> bool {
+    usage["input_tokens"].is_u64() && usage["output_tokens"].is_u64()
+}
+
 /// The stream as it was read.
 #[derive(Debug, Default)]
 pub struct Read {
     lines: usize,
+    /// How many of them were no JSON.
+    unreadable: usize,
     session: Option<String>,
     begun: Option<Begun>,
     calls: Vec<Call>,
@@ -62,10 +72,15 @@ pub struct Read {
 
 impl program::Reader for Read {
     fn line(&mut self, line: &[u8]) -> Line {
-        let Ok(value) = serde_json::from_slice::<Value>(line) else {
-            return Line::default();
-        };
         self.lines += 1;
+        // default: a line that is no JSON is kept and counted in `unreadable`, which prices the round as not known.
+        let Ok(value) = serde_json::from_slice::<Value>(line) else {
+            self.unreadable += 1;
+            return Line {
+                kept: true,
+                said: Vec::new(),
+            };
+        };
         let mut said = Vec::new();
         if value["hook_event_name"] == "PostModelRequest" {
             self.call(&value, &mut said);
@@ -79,6 +94,7 @@ impl program::Reader for Read {
         if self.waiting == WAITS {
             said.push(Said::Stop(decide::run::Failure::Offline));
         }
+        // default: a line with no type is of none of the kinds below, and is kept as the program's.
         match value["type"].as_str().unwrap_or_default() {
             "thread.started" => {
                 self.session = value["thread_id"].as_str().map(str::to_string);
@@ -107,6 +123,10 @@ impl program::Reader for Read {
 
     fn is_empty(&self) -> bool {
         self.lines == 0
+    }
+
+    fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     fn calls(&self) -> &[Call] {
@@ -155,6 +175,7 @@ impl program::Reader for Read {
     }
 
     fn fields(&self) -> Fields {
+        // default: a stream that said no failure and no error has no words, which quote no status.
         let said = self.failed.as_deref().or(self.error.as_deref()).unwrap_or_default();
         Fields {
             status: failure::status(said),
@@ -185,7 +206,8 @@ impl Read {
     /// Takes a call as the hook after it was given it: a call of the session's own agent where it is of the session's
     /// thread, else a subagent's, whose context is not the session's.
     fn call(&mut self, hook: &Value, said: &mut Vec<Said>) {
-        let tokens = tokens(&hook["token_usage"]);
+        let usage = &hook["token_usage"];
+        let (unread, tokens) = (!counted(usage), tokens(usage));
         let own = match (&self.session, hook["thread_id"].as_str()) {
             (Some(session), Some(thread)) => session == thread,
             _ => true,
@@ -202,15 +224,20 @@ impl Read {
             self.answered = true;
         }
         self.calls.push(Call {
+            // default: an unnamed model stays empty and has no price, so the call is priced as not known.
             model: hook["model"].as_str().unwrap_or_default().to_string(),
             tokens,
             span: self.results.len(),
+            unread,
         });
     }
 
     /// Takes an item: a command run, said once as it starts, and a message of the model's.
     fn item(&mut self, item: &Value, said: &mut Vec<Said>) {
+        // default: the live feed of what the agent did is shown and read by nothing else: an item with no id is said
+        // under an empty one.
         let id = item["id"].as_str().unwrap_or_default().to_string();
+        // default: an item with no type is of none of the kinds below, and says nothing.
         match item["type"].as_str().unwrap_or_default() {
             "command_execution" | "file_change" | "web_search" | "mcp_tool_call" | "collab_tool_call"
                 if !self.tools.contains(&id) =>
@@ -220,6 +247,7 @@ impl Read {
                 said.push(Said::Tool {
                     id,
                     name,
+                    // default: a use with nothing it was used on is shown with nothing, in the feed nothing else reads.
                     on: on.unwrap_or_default().chars().take(ON).collect(),
                 });
             }
@@ -235,7 +263,11 @@ impl Read {
             turns: 1,
             ..Usage::default()
         };
-        for call in self.calls.iter().filter(|call| call.span == span) {
+        // Every turn calls the model, and the hook gives each call a line: a turn with no call, or a call whose tokens
+        // were not given, did not say what it took.
+        let calls: Vec<&Call> = self.calls.iter().filter(|call| call.span == span).collect();
+        let uncounted = calls.is_empty() || calls.iter().any(|call| call.unread);
+        for call in calls {
             usage.input += call.tokens.input;
             usage.written += call.tokens.written_short + call.tokens.written_long;
             usage.read += call.tokens.read;
@@ -247,12 +279,14 @@ impl Read {
             total: None,
             usage,
             unreadable,
+            uncounted,
         });
     }
 }
 
 /// The tool an item is a use of, as the page names it, and what it was used on.
 pub fn tool(item: &Value) -> (String, Option<String>) {
+    // default: an item with no type is named by an empty name, in the feed nothing else reads.
     match item["type"].as_str().unwrap_or_default() {
         "command_execution" => ("shell".to_string(), item["command"].as_str().map(str::to_string)),
         "file_change" => {
@@ -264,6 +298,7 @@ pub fn tool(item: &Value) -> (String, Option<String>) {
         "web_search" => ("web_search".to_string(), item["query"].as_str().map(str::to_string)),
         // A tool for the subagents, as `spawn_agent` or `wait` (t9 `d`).
         "collab_tool_call" => (
+            // default: a tool for the subagents that names none is shown as one, in the feed nothing else reads.
             item["tool"].as_str().unwrap_or("subagent").to_string(),
             item["prompt"].as_str().map(str::to_string),
         ),
@@ -353,6 +388,36 @@ mod tests {
             "what the calls came to, not the session's whole"
         );
         assert_eq!(usage.context, Some(32554), "the session's context, not the subagent's");
+    }
+
+    // A call whose usage does not say the tokens sent and the tokens that came back is not counted, nor is a turn that
+    // holds such a call or none at all, which the carrier prices as not known; a line that is no JSON is counted as
+    // unreadable. Every call and turn of t9's run with a subagent says what it took, and each of its lines is read.
+    // Fails where any of these is read as nothing taken.
+    #[test]
+    fn a_call_or_a_turn_that_does_not_say_what_it_took_is_not_counted_and_a_line_that_is_no_json_is_unreadable() {
+        let (_, read) = read_t9("d");
+        assert_eq!(read.unreadable(), 0);
+        assert!(read.calls().iter().all(|call| !call.unread));
+        assert!(!read.results()[0].uncounted);
+        let call = |usage: Value| {
+            json!({ "hook_event_name": "PostModelRequest", "thread_id": "t", "model": "gpt-6.2-sol", "token_usage": usage })
+                .to_string()
+        };
+        let mut read = Read::default();
+        read.line(br#"{"thread_id":"t","type":"thread.started"}"#);
+        read.line(call(json!({ "input_tokens": 5 })).as_bytes());
+        read.line(br#"{"type":"turn.completed"}"#);
+        assert!(read.calls()[0].unread);
+        assert!(read.results()[0].uncounted, "a turn with a call not counted");
+        read.line(br#"{"type":"turn.completed"}"#);
+        assert!(read.results()[1].uncounted, "a turn with no call");
+        read.line(call(json!({ "input_tokens": 5, "output_tokens": 1 })).as_bytes());
+        read.line(br#"{"type":"turn.completed"}"#);
+        assert!(!read.calls()[1].unread && !read.results()[2].uncounted);
+        assert_eq!(read.unreadable(), 0);
+        assert!(read.line(b"not json at all").kept);
+        assert_eq!(read.unreadable(), 1);
     }
 
     /// What t9 kept of a run (`research/codex-trials/results/t9/`): its record, and the lines the hook after each call

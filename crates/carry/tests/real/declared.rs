@@ -87,12 +87,19 @@ fn a_declaration_is_carried_only_where_its_protected_paths_name_it_and_one_that_
     let listing = "\"wf-agents.toml\"";
     assert!(good.contains(listing), "the declaration lists itself");
     let protecting = |path: &str| good.replace(listing, &format!("\"{path}\"")).into_bytes();
+    // Both tables of what it protects are left out, each up to the next table.
+    let mut protecting_nothing = false;
     let none = good
         .lines()
-        .filter(|line| *line != "[protected]" && !line.starts_with("paths = [\"AGENTS.md\""))
+        .filter(|line| {
+            if line.starts_with('[') {
+                protecting_nothing = line.starts_with("[protected");
+            }
+            !protecting_nothing
+        })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(!none.contains("[protected]"), "{none}");
+    assert!(!none.contains("[protected"), "{none}");
     let mut not_text = good.clone().into_bytes();
     not_text.extend_from_slice(b"\n# \xff\xfe\n");
     let crlf = good.replace('\n', "\r\n").into_bytes();

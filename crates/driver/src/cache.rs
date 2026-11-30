@@ -158,6 +158,8 @@ fn miss_of(
     if !missed(read, held) {
         return None;
     }
+    // default: a round with no spent record has no compaction to excuse a miss, so the miss is told as one nothing
+    // explained.
     let compactions = work.spent.get(&(run, number)).map_or(0, |spent| spent.compactions);
     if compacted_before_its_first_call(compactions, measures.first_context, held) {
         return None;
@@ -253,6 +255,8 @@ fn last_call(
         .map(|p| p.at)
         .max();
     let before = work::measured::of_round(&work.measured, r, k).map(|m| m.before.clone());
+    // default: a ping-free session ends at its last round's end, and none where the round begins its session is the
+    // documented result.
     Some((pinged.unwrap_or(ended), before))
 }
 
