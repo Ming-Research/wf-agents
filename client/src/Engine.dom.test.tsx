@@ -186,7 +186,7 @@ describe("the bar's engine part", () => {
     let refusing = true;
     const acts: unknown[] = [];
     const source = {
-      loadEngine: async () => ({ slots: 3, taken: 1, paused: null, keepWarm: true }) as EngineState,
+      loadEngine: async () => engineWith({ going: 5 }),
       changes: () => () => undefined,
       actOnEngine: async (what: unknown) => {
         acts.push(what);
