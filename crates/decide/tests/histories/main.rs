@@ -894,6 +894,8 @@ impl History {
                         | Unmet::NotAChoice { block }
                         | Unmet::WrittenOver { block, .. }
                         | Unmet::ChoiceChanged { block }
+                        | Unmet::UnchangedDialogue { block }
+                        | Unmet::UnchangedFirst { block }
                         | Unmet::NotAnEntry { block: Some(block), .. } => vec![block.clone()],
                         Unmet::NothingBut { block, besides, .. } => {
                             std::iter::once(block.clone()).chain(besides.iter().cloned()).collect()
@@ -961,6 +963,7 @@ impl History {
             // No act of the engine's is in these flows.
             answered_by: &BTreeMap::new(),
             dialogues: &cell.dialogues,
+            judges: &cell.judges,
             questions: None,
             words: None,
             stuck: None,
@@ -1183,6 +1186,12 @@ impl History {
     /// that ran the round, and writes only what the cell may, each as it may be written.
     fn draw_return(&mut self, spec: &Cell, told: &run::Told, meets: bool) -> Back {
         let choice = |b: &BlockId| [CHOICE, VERDICT, CHECKED].contains(&b.as_str());
+        // A write may be named as having its meaning unchanged only where it can be true: of a block that is no
+        // dialogue of the cell's and has a version before (decision `unchanged-is-refused-where-it-cannot-hold`).
+        let may_stand = |b: &BlockId| {
+            let before = told.outputs.get(b).is_some_and(|s| s.latest.is_some());
+            before && !spec.dialogues.contains_key(b) && !spec.judges.contains_key(b)
+        };
         let write = |rng: &mut Rng, block: &BlockId, meets: bool| {
             let value = if choice(block) {
                 match rng.below(10) {
@@ -1197,7 +1206,7 @@ impl History {
             };
             Write {
                 block: block.clone(),
-                meaning_unchanged: !(meets && choice(block)) && rng.chance(50),
+                meaning_unchanged: !(meets && (choice(block) || !may_stand(block))) && rng.chance(50),
                 empty: false,
                 value,
             }

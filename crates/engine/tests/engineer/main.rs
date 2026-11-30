@@ -621,6 +621,15 @@ fn says_something(flow: &Flow, records: &Records, block: &BlockId) -> bool {
     (Reading::new(flow, records, None).current(block)).is_some_and(|v| v.meaning.is_some())
 }
 
+/// Whether the cell at this place may hand the block in as changing nothing in meaning: the block is none it writes in
+/// a dialogue and has a version before (decision `unchanged-is-refused-where-it-cannot-hold`), which the check of a
+/// return holds to.
+fn may_stand(d: &Driver, i: usize, block: &BlockId) -> bool {
+    let cell = &d.flow.flow.cells()[i];
+    let in_dialogue = cell.dialogues.contains_key(block) || cell.judges.contains_key(block);
+    !in_dialogue && d.work.records.next_number([block]) > 1
+}
+
 fn wrote(block: &BlockId, by: Outsider, matters: bool, value: Option<String>) -> Event {
     Event::Wrote {
         block: block.clone(),
@@ -785,7 +794,7 @@ impl Random {
 
     /// A hand-in of everything the cell writes as it stands: each choice as it is, or its first value where it never
     /// was, a verdict as its refusal where `refuse` says so; each other block, no opinion for a cell before it among
-    /// them, as a change that does not matter.
+    /// them, as a change that does not matter where it may be so handed in (`may_stand`).
     fn as_it_stands(&self, d: &Driver, i: usize, cell: &str, refuse: bool) -> Vec<Handed> {
         let reading = Reading::new(&d.flow.flow, &d.work.records, None);
         let mut handed_in = Vec::new();
@@ -797,7 +806,7 @@ impl Random {
                 };
                 handed_in.push(handed(b, cell, true, Some(value)));
             } else if !opinion(&d.flow, b, i) || d.flow.cells[i].must_write.contains(b) {
-                handed_in.push(handed(b, cell, false, None));
+                handed_in.push(handed(b, cell, !may_stand(d, i, b), None));
             }
         }
         handed_in
@@ -903,7 +912,7 @@ impl Random {
                     handed_in.push(handed(b, cell, true, None));
                 }
             } else if d.rng.chance(80) {
-                let matters = d.rng.chance(70);
+                let matters = d.rng.chance(70) || !may_stand(d, i, b);
                 let mut h = handed(b, cell, matters, None);
                 // A block a test of content reads is at times handed in holding nothing.
                 if self.roles.contents.contains(b) && d.rng.chance(30) {
@@ -1491,11 +1500,12 @@ impl Content {
                     Some(handed(b, cell, true, Some(self.choices[b].clone())))
                 } else if opinion(&d.flow, b, i) && must.contains(b) {
                     // An opinion its cell must write each time is handed in as it stands.
-                    Some(handed(b, cell, false, None))
+                    Some(handed(b, cell, !may_stand(d, i, b), None))
                 } else if opinion(&d.flow, b, i) {
                     None
                 } else {
-                    let matters = act || answering || !says_something(&d.flow.flow, &d.work.records, b);
+                    let matters =
+                        act || answering || !says_something(&d.flow.flow, &d.work.records, b) || !may_stand(d, i, b);
                     Some(handed(b, cell, matters, None))
                 }
             })

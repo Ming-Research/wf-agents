@@ -2,8 +2,9 @@
 //! with what it was told ran it, by their names, as an agent writes them, and its return is read as the agents' rounds
 //! read one (`CellSpec::dealt_with`); an act of the engine's names none.
 
+use decide::run::Unmet;
 use decide::{BlockId, Decision, End, Outsider, Pauser, RunId};
-use engine::{Came, Effect, Event, Handed, Question, Spent, Time, Work, handle};
+use engine::{Came, Effect, Event, Given, Handed, Question, Spent, Time, Work, handle};
 use flow::{Compiled, Kind};
 
 use super::{compiled, engineer, engineer_source};
@@ -203,6 +204,90 @@ impl W {
         );
         self.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
     }
+}
+
+impl W {
+    /// The round under way, of this agent cell, hands in these blocks, those named among `unchanged` as changing nothing
+    /// in meaning, and names as dealt with everything its round was told ran it. Gives the reasons the return was sent
+    /// back for, by their keys, or none where it was taken.
+    fn hands_in_with(&mut self, cell: &str, blocks: &[(&str, Option<&str>)], unchanged: &[&str]) -> Vec<&'static str> {
+        let (run, under_way) = self.round();
+        assert_eq!(under_way, cell, "the round under way is another cell's");
+        let names = self.told(run, cell);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut came = self.read(cell, &names, blocks);
+        for write in &mut came.writes {
+            write.matters = !unchanged.contains(&write.block.as_str());
+        }
+        let effects = self.on(Event::Returned {
+            run,
+            came,
+            spent: Spent::default(),
+        });
+        (effects.iter())
+            .find_map(|effect| match effect {
+                Effect::Round {
+                    run: again,
+                    given: Given::SentBack(unmet),
+                    ..
+                } if *again == run => Some(unmet.iter().map(Unmet::key).collect()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+}
+
+// What an agent writes in a dialogue is never handed in as changing nothing in meaning (decision
+// `unchanged-is-refused-where-it-cannot-hold`): the implementation's doubt of the plan, so marked, is sent back, and so
+// it does not stay unseen by the research it is meant for; the doubt handed in as it is runs the research.
+#[test]
+fn the_implementations_doubt_handed_in_as_changing_nothing_is_sent_back_and_so_handed_in_runs_the_research() {
+    let mut w = W::planned();
+    let evidence = [("code", None), ("evidence", None), ("plan_doubts", None)];
+    assert_eq!(
+        w.hands_in_with("I1", &evidence, &["plan_doubts"]),
+        ["unchanged_dialogue"]
+    );
+    assert_eq!(w.round().1, "I1", "the return is sent back to the implementation");
+    assert!(w.hands_in_with("I1", &evidence, &[]).is_empty());
+    assert_eq!(w.round().1, "R1", "the research takes the doubt");
+}
+
+// The same of a judge: the points of the plan's review, handed in as changing nothing beside its fail, are sent back for
+// that alone.
+#[test]
+fn a_review_s_points_handed_in_as_changing_nothing_are_sent_back() {
+    let mut w = W::started();
+    w.hands_in("S1", &[("place", None)], Vec::new());
+    w.hands_in("R0", &[("tree_entries", None)], Vec::new());
+    w.hands_in(
+        "R1",
+        &[
+            ("deep_needed", Some("no")),
+            ("plan_owner", None),
+            ("plan_agent", None),
+            ("acceptance", None),
+        ],
+        Vec::new(),
+    );
+    w.hands_in("R2", &[], Vec::new());
+    let fail = [("plan_ok", Some("no")), ("plan_review", None)];
+    assert_eq!(w.hands_in_with("P1", &fail, &["plan_review"]), ["unchanged_dialogue"]);
+    assert!(w.hands_in_with("P1", &fail, &[]).is_empty());
+    assert_eq!(w.round().1, "R1", "the research takes the review's points");
+}
+
+// A block with no version before it, handed in as changing nothing in meaning, is sent back: the tree entries of the
+// first reading have none.
+#[test]
+fn a_first_version_handed_in_as_changing_nothing_is_sent_back() {
+    let mut w = W::started();
+    w.hands_in("S1", &[("place", None)], Vec::new());
+    assert_eq!(
+        w.hands_in_with("R0", &[("tree_entries", None)], &["tree_entries"]),
+        ["unchanged_first"]
+    );
+    assert!(w.hands_in_with("R0", &[("tree_entries", None)], &[]).is_empty());
 }
 
 /// The blocks handed in, each mattering, its content naming it.

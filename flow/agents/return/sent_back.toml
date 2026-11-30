@@ -41,6 +41,10 @@ dealt_with_twice = "`{name}` is named twice in `dealt_with`."
 dealt_with_nothing = "`dealt_with` names nothing of what ran this round, and the return asks for no call, so the cell would run again at once."
 written_over = "Another writer wrote version {version} of `{block}` after this round was told of the version it writes over."
 choice_changed = "`{block}` is a choice named in `meaning_unchanged`, but the return gives it a different value from the one it has."
+# A block the cell writes in a dialogue, named in `meaning_unchanged`.
+unchanged_dialogue = "`{block}` is a dialogue: leave it out of `meaning_unchanged`."
+# A block with no version before the one the return writes, named in `meaning_unchanged`.
+unchanged_first = "`{block}` is named in `meaning_unchanged`, but it has no earlier version to leave unchanged: leave it out of `meaning_unchanged`."
 asks_and_works = "The return asks for calls and also deals with something or writes a block: a return that asks for calls asks for nothing else."
 not_watched = "`{name}` is named in `dealt_with`, but it is not a name this cell is given."
 not_a_tool = "`{name}` is not a tool this cell may ask for."

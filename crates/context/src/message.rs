@@ -981,6 +981,8 @@ impl Build<'_> {
                 vec![block(b), ("version", number.map_or_else(String::new, u64::to_string))]
             }
             Unmet::ChoiceChanged { block: b } => vec![block(b)],
+            Unmet::UnchangedDialogue { block: b } => vec![block(b)],
+            Unmet::UnchangedFirst { block: b } => vec![block(b)],
             Unmet::AsksAndWorks => vec![],
             Unmet::NotWatched { name } => vec![("name", name.clone())],
             Unmet::NotATool { name } => vec![("name", name.clone())],

@@ -37,7 +37,7 @@ use std::io::Write as _;
 use std::panic::{self, AssertUnwindSafe};
 
 use decide::questions::questions;
-use decide::{Cause, Outsider, Records, RunId, Seq};
+use decide::{BlockId, Cause, Outsider, Records, RunId, Seq};
 use engine::{Ask, Came, Event, Handed, Question, Way, Work};
 use flow::{Compiled, Has, Source, compile};
 use support::{Driver, Part, Rng};
@@ -228,10 +228,13 @@ impl Part for Asking {
             "review" => "verdict",
             _ => "merged",
         };
+        // A block with no version before is never handed in as changing nothing: the return would be sent back
+        // (decision `unchanged-is-refused-where-it-cannot-hold`).
+        let first = d.work.records.next_number([&BlockId::from(block)]) == 1;
         let mut came = Came::hands_in(vec![Handed {
             block: block.into(),
             content: format!("the {block} at {}", d.clock),
-            matters: d.rng.chance(80),
+            matters: d.rng.chance(80) || first,
             value: None,
         }]);
         came.said.questions = self.questions(d, cell);
