@@ -762,7 +762,7 @@ async fn a_look_at_the_runs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
     assert_eq!(unchanged, Listed::Unchanged);
     let older = gh.runs("fast.yml", "main", Some("W/\"6\"")).await.expect("the runs");
     assert_eq!(older, tagged, "the tag of another answer is given the runs");
-    let path = "repos/o/r/actions/workflows/fast.yml/runs?branch=main&event=workflow_dispatch&per_page=50";
+    let path = "repos/o/r/actions/workflows/fast.yml/runs?branch=main&event=workflow_dispatch&per_page=100";
     let asked = looks_asked(dir.path());
     assert_eq!(asked.len(), 3);
     assert!(asked.iter().all(|look| look.iter().any(|a| a == path)), "{asked:?}");
@@ -1598,10 +1598,11 @@ async fn a_job_with_no_name_on_a_later_page_refuses_the_list() {
     );
 }
 
-// The runs of a workflow are paged as the jobs are, by 50: 120 runs are three pages, all read, in the order GitHub
-// gives them.
+// The latest runs of a workflow are all that is asked for: one page of them, whatever the total GitHub says, which is
+// the number of all that ever ran, more than it will give. Fails where a page after the first is asked for, which GitHub
+// answers empty past the thousandth run.
 #[tokio::test]
-async fn the_runs_of_a_workflow_that_fill_more_than_a_page_are_all_read() {
+async fn the_latest_runs_of_a_workflow_are_read_and_no_page_after_the_first() {
     let dir = tempfile::tempdir().unwrap();
     let run = |id: u64| {
         json!({ "id": id, "display_title": format!("fast {id}"), "status": "completed", "conclusion": "success",
@@ -1611,15 +1612,18 @@ async fn the_runs_of_a_workflow_that_fill_more_than_a_page_are_all_read() {
         let runs: Vec<Value> = (from..=to).map(run).collect();
         answer(
             "200 OK",
-            &json!({ "total_count": 120, "workflow_runs": runs }).to_string(),
+            &json!({ "total_count": 2500, "workflow_runs": runs }).to_string(),
         )
     };
-    let gh = gh_with_pages(dir.path(), &[page(1, 50), page(51, 100), page(101, 120)]);
+    let empty = answer("200 OK", r#"{"total_count":2500,"workflow_runs":[]}"#);
+    let gh = gh_with_pages(dir.path(), &[page(1, 100), empty]);
     let Listed::Runs { runs, .. } = gh.runs("fast.yml", "main", None).await.expect("the runs") else {
         panic!("the runs are listed");
     };
     assert_eq!(
         runs.iter().map(|r| r.id).collect::<Vec<_>>(),
-        (1..=120).collect::<Vec<_>>()
+        (1..=100).collect::<Vec<_>>()
     );
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "{asked}");
 }
