@@ -555,10 +555,8 @@ impl History {
         if people && self.rng.chance(16) {
             self.person_acts(None, &[]);
         }
-        if people && let Some(rooms) = &mut self.rooms {
-            if rooms.chance(15) {
-                self.toggle_slot();
-            }
+        if people && self.rooms.as_mut().is_some_and(|rooms| rooms.chance(15)) {
+            self.toggle_slot();
         }
         if people && self.turns.as_mut().is_some_and(|turns| turns.chance(15)) {
             self.toggle_turn();
