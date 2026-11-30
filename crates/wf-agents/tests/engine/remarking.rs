@@ -1,13 +1,13 @@
-//! The architect's remark on a question, through the programs as they run: the command reaches the engine's act, and what
-//! the engine refuses is said and fails the command. A script asks no question, so a remark that is kept is tested over
-//! the interface's routes (crate `web`, the tests `routes`).
+//! The architect's remark on a question, through the programs as they run: the command reaches the engine's act, and
+//! what the engine refuses is said and fails the command. A script asks no question, so a remark that is kept is tested
+//! over the interface's routes (crate `web`, the tests `routes`).
 
 use crate::{Engine, Place, SCRIPT};
 
 // Reference: the command's own help (`wf-agents help remark`) and the interface's refusals, taken through the running
-// programs: what the remark says comes from the words given or from a file, and a remark the engine does not take is said
-// on the error stream in the engine's words. Fails where the command is not wired to the act of the work, where the file's
-// words are not what is sent, or where a refusal is said with a success.
+// programs: what the remark says comes from the words given or from a file, and a remark the engine does not take is
+// said on the error stream in the engine's words. Fails where the command is not wired to the act of the work, where
+// the file's words are not what is sent, or where a refusal is said with a success.
 #[test]
 fn a_remark_the_engine_does_not_take_is_refused_and_says_why() {
     let place = Place::new(SCRIPT);

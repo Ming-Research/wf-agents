@@ -1,5 +1,6 @@
-//! The architect's remarks on the questions put to the owner: written through the acts of a work, given on its page with
-//! the question, refused where they are not of what the owner is asked now, and missed by `wait` until they are written.
+//! The architect's remarks on the questions put to the owner: written through the acts of a work, given on its page
+//! with the question, refused where they are not of what the owner is asked now, and missed by `wait` until they are
+//! written.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -40,8 +41,8 @@ fn withdrawn(name: &str) -> Question {
     }
 }
 
-/// The rounds of the plan, each of which ends as it is given with these questions, beside its plan, and, after the first,
-/// beside its reply to the owner's words. A round past the last, and one of any other cell, stays under way.
+/// The rounds of the plan, each of which ends as it is given with these questions, beside its plan, and, after the
+/// first, beside its reply to the owner's words. A round past the last, and one of any other cell, stays under way.
 struct Asking(Mutex<VecDeque<Vec<Question>>>);
 
 impl Rounds for Asking {
@@ -140,8 +141,8 @@ async fn missed_now(router: &Router) -> Vec<Vec<(String, u64)>> {
     missed(&get_json(router, "/api/v1/attention").await)
 }
 
-/// What the items say of the work that the page counts and marks: what it waits on the owner for, how many questions may
-/// be answered ahead, and what is new.
+/// What the items say of the work that the page counts and marks: what it waits on the owner for, how many questions
+/// may be answered ahead, and what is new.
 async fn counted(router: &Router) -> Value {
     let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
     json!({ "waits": work["waits"], "ahead": work["ahead"], "news": work["news"], "now": work["now"] })
@@ -149,10 +150,10 @@ async fn counted(router: &Router) -> Value {
 
 // Reference: the routes' own words and principle one-count-of-what-waits: the page gives a question's remark with the
 // version it is on, when it was written and its text whole, and the latest written stands; writing one changes nothing
-// that the page counts, marks or shows the work waiting for. A remark on a version before the question was asked anew is
-// still given, with that version, so that the page can mute it. Fails where the page gives none, gives another version or
-// time, or where a remark counts as new, answers the question or ends a wait. Paused time: the question is asked as the
-// work is let on, a second in.
+// that the page counts, marks or shows the work waiting for. A remark on a version before the question was asked anew
+// is still given, with that version, so that the page can mute it. Fails where the page gives none, gives another
+// version or time, or where a remark counts as new, answers the question or ends a wait. Paused time: the question is
+// asked as the work is let on, a second in.
 #[tokio::test(start_paused = true)]
 async fn a_remark_is_given_with_its_question_and_changes_nothing_the_page_counts() {
     let running = asking(vec![
@@ -194,9 +195,9 @@ async fn a_remark_is_given_with_its_question_and_changes_nothing_the_page_counts
     );
 }
 
-// Reference: the refusals the act documents, each said with why over the interface: no such work, question or version, one
-// withdrawn, one answered, a remark that says nothing, one on a work that has ended, and what is no act at all. Fails
-// where one is taken, is refused as another or says otherwise what it is about.
+// Reference: the refusals the act documents, each said with why over the interface: no such work, question or version,
+// one withdrawn, one answered, a remark that says nothing, one on a work that has ended, and what is no act at all.
+// Fails where one is taken, is refused as another or says otherwise what it is about.
 #[tokio::test(start_paused = true)]
 async fn a_remark_that_is_not_of_what_the_owner_is_asked_now_is_refused_with_why() {
     let running = asking(vec![
@@ -268,11 +269,11 @@ async fn a_remark_that_is_not_of_what_the_owner_is_asked_now_is_refused_with_why
     );
 }
 
-// Reference: the module of `wait` (`web::attention`): of a work that has not ended, one line names each question the owner
-// may answer, now or ahead, whose latest version has no remark, with that version and since when it was asked; a question
-// leaves it once its remark is written, it is answered or it is withdrawn, comes back as it is asked anew, and the line is
-// gone with the last of them and with the work's end. Fails where a question that holds the work or one to answer ahead
-// is left out, where one stays after any of these, or where the line of an ended work stands. Paused time.
+// Reference: the module of `wait` (`web::attention`): of a work that has not ended, one line names each question the
+// owner may answer, now or ahead, whose latest version has no remark, with that version and since when it was asked; a
+// question leaves it once its remark is written, it is answered or it is withdrawn, comes back as it is asked anew, and
+// the line is gone with the last of them and with the work's end. Fails where a question that holds the work or one to
+// answer ahead is left out, where one stays after any of these, or where the line of an ended work stands. Paused time.
 #[tokio::test(start_paused = true)]
 async fn wait_names_each_question_with_no_remark_until_it_has_one_or_is_no_longer_to_be_answered() {
     let running = asking(vec![
@@ -336,8 +337,8 @@ async fn wait_names_each_question_with_no_remark_until_it_has_one_or_is_no_longe
     assert_eq!(missed_now(router).await, Vec::<Vec<(String, u64)>>::new());
 }
 
-// A request held open is answered as a question is asked anew, not when its time has passed, and as no remark is missing
-// any more it is not answered for that. Fails where a new version of a question wakes no held request.
+// A request held open is answered as a question is asked anew, not when its time has passed, and as no remark is
+// missing any more it is not answered for that. Fails where a new version of a question wakes no held request.
 #[tokio::test(start_paused = true)]
 async fn a_request_held_open_is_answered_as_a_question_is_asked_anew() {
     let running = asking(vec![vec![asked("scope", true)], vec![asked("scope", true)]]).await;

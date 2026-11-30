@@ -1,6 +1,6 @@
-//! The architect's remarks on the questions put to the owner, as the loop keeps them (module `work::remark`): each is an
-//! entry of its own on the latest version of a question that stands unanswered, and nothing the work does, and nothing a
-//! cell is given, changes by it.
+//! The architect's remarks on the questions put to the owner, as the loop keeps them (module `work::remark`): each is
+//! an entry of its own on the latest version of a question that stands unanswered, and nothing the work does, and
+//! nothing a cell is given, changes by it.
 
 use engine::Question;
 use engine::remark::NoRemark;
@@ -50,8 +50,8 @@ fn again(w: &mut W, questions: Vec<Question>) {
 // Reference: the meaning of a remark in db/schema.sql and crate `work`, module `remark`: an entry at a place of its own
 // on the version of the question, and the last on a version stands. That it runs no cell and no agent is given it: the
 // records the deciding code decides from and the contents a message is filled from are as they were, nothing is to be
-// done for it, and what the cells have new to them is the same. Fails where a remark writes a version of a datum, begins a
-// round, answers the question or changes what the work waits for.
+// done for it, and what the cells have new to them is the same. Fails where a remark writes a version of a datum,
+// begins a round, answers the question or changes what the work waits for.
 #[test]
 fn a_remark_is_an_entry_on_the_version_of_the_question_and_changes_nothing_the_work_does_or_a_cell_is_given() {
     for waits in [true, false] {
@@ -102,9 +102,9 @@ fn a_remark_is_an_entry_on_the_version_of_the_question_and_changes_nothing_the_w
     }
 }
 
-// Reference: the event's own words: a remark is on the latest version of a question, so one asked anew has none of its own
-// until one is written on the new version, and the remark on the version before stays on that one. Fails where the new
-// version is taken for remarked on, or where a remark on the old one is taken.
+// Reference: the event's own words: a remark is on the latest version of a question, so one asked anew has none of its
+// own until one is written on the new version, and the remark on the version before stays on that one. Fails where the
+// new version is taken for remarked on, or where a remark on the old one is taken.
 #[test]
 fn a_question_asked_anew_has_no_remark_until_one_is_written_on_its_new_version() {
     let mut w = asking("which", false);
@@ -134,8 +134,8 @@ fn a_question_asked_anew_has_no_remark_until_one_is_written_on_its_new_version()
     );
 }
 
-// Reference: the refusals as `NoRemark` documents them. Each leaves the work as it was (`W::refused` compares it). Fails
-// where a remark is taken on a question the work has not, on one withdrawn or answered, or with nothing said.
+// Reference: the refusals as `NoRemark` documents them. Each leaves the work as it was (`W::refused` compares it).
+// Fails where a remark is taken on a question the work has not, on one withdrawn or answered, or with nothing said.
 #[test]
 fn a_remark_on_no_question_on_one_withdrawn_or_answered_or_that_says_nothing_is_refused() {
     let mut w = asking("which", false);
@@ -181,9 +181,9 @@ fn a_remark_on_no_question_on_one_withdrawn_or_answered_or_that_says_nothing_is_
     }
 }
 
-// Reference: the refusals as `NoRemark` documents them: a work that has ended takes no remark, whatever is said of which
-// question, and neither does one that ended on a version of its flow that is not installed, which no flow numbers the
-// versions of. Fails where either takes it or is refused for another reason.
+// Reference: the refusals as `NoRemark` documents them: a work that has ended takes no remark, whatever is said of
+// which question, and neither does one that ended on a version of its flow that is not installed, which no flow numbers
+// the versions of. Fails where either takes it or is refused for another reason.
 #[test]
 fn a_work_that_has_ended_takes_no_remark() {
     let mut w = asking("which", false);

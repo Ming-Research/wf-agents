@@ -1018,8 +1018,8 @@ impl Service {
                 version,
                 text,
             } => {
-                // Read back once the driver has kept it, as a message of the talk is: a work held at fault keeps nothing
-                // more of what happens to it.
+                // Read back once the driver has kept it, as a message of the talk is: a work held at fault keeps
+                // nothing more of what happens to it.
                 let remarks = |driver: &Driver| driver.work(work).map(|kept| kept.work.remarks.len());
                 let before = remarks(&self.driver).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
                 let remarked = Event::Remarked {

@@ -50,11 +50,12 @@ fn version_of(d: &Driver, name: &str) -> Seq {
         .at
 }
 
-// Reference: the table of the remarks in db/schema.sql: each remark is kept with the question it is on, the version of it
-// by its place, its text whole and its own place, whose moment says when it was written; the last on a version stands,
-// and a question asked anew has none on its new version until one is written. The driver saves after each thing and
-// loads back from a store opened anew, and compares. Fails where a remark is not kept, or is read back on another
-// version, out of its order or with its text changed. Each text is in Chinese or has a line break.
+// Reference: the table of the remarks in db/schema.sql: each remark is kept with the question it is on, the version of
+// it by its place, its text whole and its own place, whose moment says when it was written; the last on a version
+// stands, and a question asked anew has none on its new version until one is written. The driver saves after each thing
+// and loads back from a store opened anew, and compares. Fails where a remark is not kept, or is read back on another
+// version, out of its order or with its text changed. One text is in
+// Chinese and has line breaks.
 #[test]
 fn a_remark_loads_back_on_its_version_and_the_last_on_a_version_stands() {
     let mut d = Driver::saved();
@@ -136,8 +137,8 @@ fn a_remark_the_store_holds_is_refused_changed_or_missing() {
     assert_eq!(store.load(work), Ok(d.work));
 }
 
-// Reference: the table's own foreign key: a remark is on a version of a question its work has. Fails where the store keeps
-// one on a version there is none of, which no page could say the number of.
+// Reference: the table's own foreign key: a remark is on a version of a question its work has. Fails where the store
+// keeps one on a version there is none of, which no page could say the number of.
 #[test]
 fn a_remark_on_a_version_the_work_has_no_question_of_is_refused_and_nothing_is_kept() {
     let mut d = Driver::new();
@@ -166,9 +167,10 @@ fn a_remark_on_a_version_the_work_has_no_question_of_is_refused_and_nothing_is_k
     assert_eq!(store.load(work), Ok(d.work));
 }
 
-// Reference: the migration's own words (db/migrations/202611301130-keep-the-architects-remarks-on-the-questions-put-to-
-// the-owner.sql): a file of version 47 has no remark; opened, it holds what it held, has the table a new file has, and its
-// questions take a remark. Fails where the migration loses an entry, leaves the table out or makes it otherwise.
+// Reference: the migration's own words
+// (db/migrations/202611301130-keep-the-architects-remarks-on-the-questions-put-to-the-owner.sql): a file of version 47
+// has no remark; opened, it holds what it held, has the table a new file has, and its questions take a remark. Fails
+// where the migration loses an entry, leaves the table out or makes it otherwise.
 #[test]
 fn a_file_of_version_47_is_migrated_with_no_remark_and_takes_one() {
     let mut d = Driver::new();

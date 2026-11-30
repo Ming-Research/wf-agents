@@ -1143,9 +1143,9 @@ impl QuestionPage {
     }
 
     /// Whether the owner may answer it ahead: it stands to be answered ([`QuestionPage::open`]) and holds the work at
-    /// nothing that `waits` lists, with no wait of the key `answer-<name>`. The item window reads a question so, from the
-    /// work's page and the work's waits, to draw it as holding the work or not; what `wf-agents wait` names of them is
-    /// what the page counts.
+    /// nothing that `waits` lists, with no wait of the key `answer-<name>`. The item window reads a question so, from
+    /// the work's page and the work's waits, to draw it as holding the work or not; what `wf-agents wait` names of them
+    /// is what the page counts.
     pub(crate) fn is_ahead(&self, waits: &[Wait]) -> bool {
         self.open() && !(waits.iter()).any(|w| w.key == format!("answer-{}", self.name))
     }
@@ -2121,8 +2121,8 @@ pub struct CallPage {
     pub result: Option<String>,
 }
 
-/// What the owner does to a work on the pages, and what the owner or the architect does to it by a command. Each kind is
-/// a struct, those with no field too, so that a field it does not know is refused: a kind with no field at all would
+/// What the owner does to a work on the pages, and what the owner or the architect does to it by a command. Each kind
+/// is a struct, those with no field too, so that a field it does not know is refused: a kind with no field at all would
 /// take any.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -4448,8 +4448,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// A remark is on the question's latest version where the two have one number: not one on an earlier version, not one
-    /// on a version that has no number among the questions of the question's cell, and none of a question of no number.
+    /// A remark is on the question's latest version where the two have one number: not one on an earlier version, not
+    /// one on a version that has no number among the questions of the question's cell, and none of a question of no
+    /// number.
     #[test]
     fn a_question_is_remarked_on_while_its_remark_is_on_its_latest_version() {
         let remarked = |latest: Option<u64>, on: Option<Option<u64>>| {

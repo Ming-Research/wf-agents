@@ -627,13 +627,13 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Writes the architect's remark on a version of a question of a work, its latest, by its number among the versions of
-    /// its cell's questions: what the architect says of it, such as which option to take and why, which the owner reads
-    /// on the question's card. It answers nothing, runs no cell and is given to no agent. Written again on the same
-    /// version, the later one stands; a question asked anew has none until one is written on its new version, as
+    /// Writes the architect's remark on a version of a question of a work, its latest, by its number among the versions
+    /// of its cell's questions: what the architect says of it, such as which option to take and why, which the owner
+    /// reads on the question's card. It answers nothing, runs no cell and is given to no agent. Written again on the
+    /// same version, the later one stands; a question asked anew has none until one is written on its new version, as
     /// `wf-agents wait` says. A question that is withdrawn or answered, a version that is not the latest, a remark that
-    /// says nothing and a work that has ended are refused. `wf-agents show` of the work says each question's version and
-    /// remark.
+    /// says nothing and a work that has ended are refused. `wf-agents show` of the work says each question's version
+    /// and remark.
     Remark {
         work: u64,
         question: String,
@@ -658,10 +658,10 @@ enum Command {
     /// --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
     /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
     /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
-    /// items none of which is going on, are said once, as they come. It answers as soon as something came to stand since the
-    /// mark, and gives everything that stands, whole and most pressing first, at the first call and again each time
-    /// `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is gone; it
-    /// says the mark to give next time, and nothing that happens between two calls is lost.
+    /// items none of which is going on, are said once, as they come. It answers as soon as something came to stand
+    /// since the mark, and gives everything that stands, whole and most pressing first, at the first call and again
+    /// each time `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is
+    /// gone; it says the mark to give next time, and nothing that happens between two calls is lost.
     Wait {
         /// The mark the last call gave.
         #[arg(long)]

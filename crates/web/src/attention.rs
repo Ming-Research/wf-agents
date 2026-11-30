@@ -196,8 +196,8 @@ pub enum Line {
     /// The owner said something in the item's talk that the architect has not answered, since this time: so many
     /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
     Talk { of: Of, since: u64, messages: u64 },
-    /// These questions of the work the owner may answer, now or ahead, have no remark of the architect's on their latest
-    /// version, since the oldest of those versions was asked.
+    /// These questions of the work the owner may answer, now or ahead, have no remark of the architect's on their
+    /// latest version, since the oldest of those versions was asked.
     Unremarked {
         of: Of,
         since: u64,
