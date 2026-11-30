@@ -843,13 +843,9 @@ impl History {
             .filter_map(|c| done(c.call))
             .max()
             .map_or(0, rounds_ended_before);
-        // A letting on of a pause written in a batch is none: it lifts the stop of every work, not a pause of this work.
-        let let_on = (r.pauses.iter().enumerate())
-            .filter(|(i, p)| {
-                !p.paused
-                    && !(r.pauses[..*i].iter().rev().find(|q| q.paused)).is_some_and(|lifted| lifted.batch.is_some())
-            })
-            .map(|(_, p)| p.at)
+        let let_on = (r.pauses.iter())
+            .filter(|p| !p.paused)
+            .map(|p| p.at)
             .max()
             .map_or(0, rounds_ended_before);
         Log { rounds, let_go, let_on }

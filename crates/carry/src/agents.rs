@@ -2883,6 +2883,14 @@ mod tests {
         }
     }
 
+    /// A pause or a letting on written in the first batch of pauses of every work going on.
+    fn batched(at: u64, paused: bool, by: Pauser) -> Pause {
+        Pause {
+            batch: Some(1),
+            ..pause(at, paused, by)
+        }
+    }
+
     // A message a later try of the round is told again is stored once, under a second name of the file an earlier try
     // keeps it in, while each try is counted and read back with its message as before; one told otherwise is kept in
     // a file of its own.
@@ -2933,10 +2941,6 @@ mod tests {
     // the work spent or failed: its history is counted from where it was, as it was before the restart.
     #[test]
     fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
-        let batched = |at: u64, paused: bool, by: Pauser| Pause {
-            batch: Some(1),
-            ..pause(at, paused, by)
-        };
         let mut work = Work::default();
         work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Owner)];
         assert_eq!(
@@ -2949,6 +2953,11 @@ mod tests {
             .pauses
             .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Owner)]);
         assert_eq!(stretch(&work), Seq(12));
+    }
+
+    // The same for the run the guard stopped: Start all after a batch does not let its next round run past the guard.
+    #[test]
+    fn a_run_the_guard_stopped_is_not_let_past_it_by_a_letting_on_of_a_pause_written_in_a_batch() {
         let (run, guard) = (RunId(1), Failure::Guarded);
         let stopped = failed(
             &[Some(guard), Some(guard)],

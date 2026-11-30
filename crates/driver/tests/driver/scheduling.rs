@@ -259,6 +259,68 @@ fn the_time_a_work_waited_for_a_slot_is_what_its_time_went_to_as_a_wait_for_one(
     assert_eq!(of(work::Went::Slot), [(answered, began)]);
 }
 
+// A pause of everything that stood as the installation kept one before the batches is turned into a batch of pauses as
+// the driver opens, and the stretch it held ends in the driver's memory as in the store: the work that waited for a slot
+// is drawn paused from when the old pause was set until Start all lets it on, and waiting for the slot from then. Fails
+// where the stretch stays open in memory, which draws the wait for the slot after the letting on as a pause, and where
+// the stretch the old pause held is not read, which draws the time before the opening as a wait for the slot.
+#[test]
+fn a_work_let_on_in_the_run_that_turned_the_standing_pause_of_everything_into_a_batch_is_drawn_paused_only_until_then()
+{
+    let mut h = H::with_slots(flows(), 1);
+    let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
+    let call = asks_a_tool(&mut h, one);
+    let (_, two) = h.add_let_on(new_item("two", &[], "plain"));
+    assert_eq!(h.round(two).1, "write", "the slot the tool left goes to the other work");
+    h.answer(one, call);
+    let answered = Time(h.clock);
+    assert_eq!(h.d().held(one), Some(Holder::Slot));
+    // The installation kept a pause of everything, set now, which stands as the engine starts again.
+    let set = h.now();
+    h.keep_retired_pause(true, Pauser::Owner, set.0);
+    h.now();
+    h.reopen();
+    h.now();
+    h.start_all();
+    let let_on = Time(h.clock);
+    assert_eq!(
+        h.d().held(one),
+        Some(Holder::Slot),
+        "the other work's round holds the slot"
+    );
+    h.now();
+    h.returns(two, hands_in(&[("text", None)]));
+    let began = Time(h.clock);
+    assert_eq!(
+        h.round(one).1,
+        "write",
+        "the slot the other work's round freed goes to the first"
+    );
+    let d = h.d();
+    let kept = d.work(one).expect("the work is there");
+    let stretches = driver::time::stretches(
+        &kept,
+        d.retired_spans(),
+        &d.stop_spans(),
+        &d.outside_spans(),
+        Vec::new(),
+        Time(h.clock),
+    );
+    // What the work went to, in order, where one thing follows the other without a break counted as one stretch.
+    let of = |went: work::Went| -> Vec<(Time, Time)> {
+        let mut found: Vec<(Time, Time)> = Vec::new();
+        for s in stretches.iter().filter(|s| s.went == went) {
+            match found.last_mut() {
+                Some(last) if last.1 == s.from => last.1 = s.until,
+                _ => found.push((s.from, s.until)),
+            }
+        }
+        found
+    };
+    assert_eq!(of(work::Went::Slot), [(answered, set), (let_on, began)]);
+    assert_eq!(of(work::Went::Paused), [(set, let_on)]);
+}
+
 #[test]
 fn with_fewer_slots_no_round_under_way_is_stopped_and_none_begins_until_fewer_are_under_way() {
     let mut h = H::with_slots(flows(), 3);
