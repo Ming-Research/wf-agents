@@ -2147,11 +2147,12 @@ fn the_engines_pause_in_a_batch_is_not_joined_to_the_miss_of_a_round_that_ended_
     measured(&mut s, 0, "a");
     s.hands_in(1_000, true);
     measured(&mut s, 100, "a");
+    let batch = store::Storage::keep_pause_batch(&mut s.db.open(), Time(s.clock)).expect("a batch is kept");
     s.on(Event::Paused {
         by: Pauser::Engine,
         why: Some("The engine paused every work.".to_string()),
         waits_for: Vec::new(),
-        batch: Some(1),
+        batch: Some(batch),
     });
     s.hands_in(1_000, true);
     assert_eq!(engine_pause(&s), Some(miss_said(&s, true, 100, 1_000)));
@@ -2435,12 +2436,8 @@ fn a_session_of_a_work_the_engine_paused_in_a_batch_as_it_started_is_pinged_thou
         .expect("a session kept warm")
         .at
         .0;
-    s.on(Event::Paused {
-        by: Pauser::Engine,
-        why: Some("The engine paused every work.".to_string()),
-        waits_for: Vec::new(),
-        batch: Some(1),
-    });
+    // The engine opens again on the work going on and pauses it in a batch, as it does at each start.
+    opened_again(&mut s, warm_within("opus", budget));
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
 }
