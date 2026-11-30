@@ -829,3 +829,5 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
         assert!(!relative.iter().any(|p| p == left_out), "{left_out} is not read");
     }
 }
+
+mod tests;
