@@ -3852,7 +3852,7 @@ impl Held {
 ///
 /// Where the loop refuses what happened, or the store does not take the work as it is held, the work in memory is the
 /// work as the store keeps it: whatever was done to it for this, a first event taken before a later one that was
-/// refused among them, is let go.
+/// refused among them, is let go. A refusal that left the work as it was reads nothing of the store.
 fn step(
     store: &mut dyn Storage,
     held: &mut Held,
@@ -3869,7 +3869,9 @@ fn step(
         let effects = match engine::handle_ended(end, let_go, &mut held.work, now, event) {
             Ok(effects) => effects,
             Err(refused) => {
-                reload(store, held, policy)?;
+                if held.work.tick() != before {
+                    reload(store, held, policy)?;
+                }
                 return Err(Halt::Refused(refused));
             }
         };
@@ -3902,7 +3904,9 @@ fn step(
             return Ok((Vec::new(), true));
         }
         Err(refused) => {
-            reload(store, held, policy)?;
+            if held.work.tick() != before {
+                reload(store, held, policy)?;
+            }
             return Err(Halt::Refused(refused));
         }
     };

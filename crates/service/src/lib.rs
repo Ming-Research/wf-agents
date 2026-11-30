@@ -2395,7 +2395,7 @@ mod tests {
             };
             let (reply, mut answer) = oneshot::channel();
             service.take(Message::Add { item, reply }).expect("the loop takes it");
-            let (_, work) = answer.try_recv().expect("answered").expect("the item is added");
+            let (_, work, _) = answer.try_recv().expect("answered").expect("the item is added");
             let mut going = Going {
                 _dir: dir,
                 path,
