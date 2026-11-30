@@ -7,21 +7,6 @@ use crate::support::{at, compiled, edit, faults, faults_with, has, unreadable, v
 
 const PLAN_WATCHES: &str = r#"watches = ["request", "opinions"]"#;
 
-// A block whose return is held to the owner's answers marked `tree` being in the design tree says so in its file
-// (`answers_in_the_tree`), and is compiled so; a block that says nothing of it is not held.
-#[test]
-fn a_block_handed_in_only_with_the_answers_in_the_tree_is_compiled_so() {
-    let source = edit(
-        valid(),
-        FLOW_FILE,
-        "[blocks.design]\n",
-        "[blocks.design]\nanswers_in_the_tree = true\n",
-    );
-    let compiled = compiled(&source);
-    assert!(compiled.blocks[&"design".into()].answers_in_the_tree);
-    assert!(!compiled.blocks[&"plan".into()].answers_in_the_tree);
-}
-
 // A block whose text is what the project's CI found of the tests says so in its file (`holds_test_results`), and is
 // compiled so; a block that says nothing of it does not.
 #[test]
@@ -371,6 +356,10 @@ fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
             "d1_words",
             "i1_questions",
             "i1_words",
+            "q1_questions",
+            "q1_words",
+            "q2_questions",
+            "q2_words",
             "r1_questions",
             "r1_words",
         ]

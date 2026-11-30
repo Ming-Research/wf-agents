@@ -128,6 +128,7 @@ extern crate test_support;
 #[path = "../support/mod.rs"]
 mod support;
 
+mod asking;
 mod groups;
 mod merging;
 mod reading;
@@ -1205,7 +1206,6 @@ impl Random {
         vec![Question::Asked {
             name,
             waits,
-            tree: None,
             recommends: Some(1),
             ask,
             options: vec![

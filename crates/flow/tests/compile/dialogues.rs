@@ -93,6 +93,20 @@ fn the_cells_that_look_for_a_better_way_judge_the_plan_in_their_dialogue_with_it
     }
 }
 
+// The cells that ask the owner of the plan's choices write the plan too, which they watch as one group, as its reviews
+// do: they bring it to the option the owner took, hold no dialogue with whoever else writes or judges it, and judge
+// nothing.
+#[test]
+fn the_cells_that_ask_of_the_plan_s_choices_hold_no_dialogue_and_judge_nothing() {
+    let compiled = compiled(&engineer());
+    for asker in ["Q1", "Q2"] {
+        let i = compiled.flow.place(&asker.into()).expect("the cell");
+        let cell = &compiled.flow.cells()[i];
+        assert_eq!(dialogues(&compiled, asker), [], "{asker}");
+        assert!(cell.judges.is_empty() && cell.verdicts.is_empty(), "{asker}");
+    }
+}
+
 // A judge that judges in two dialogues, the review of the code writing the plan's review as well, hands in a verdict
 // whose points could go in either: refused, where it would pair with none.
 #[test]
