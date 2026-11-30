@@ -79,6 +79,9 @@ reports (`wf-agents wait`):
   architect is woken, by section 7.
 - **The owner said something in an item's talk**: read the talk, answer it, and change the item where the answer needs
   it. `wait` gives it until it is answered.
+- **A question reaches the owner without a remark**: read it, and write a remark of its latest version with `wf-agents
+  remark`: what to take and why, in two or three sentences. One asked anew needs its own. `wait` gives it until it is
+  written.
 - **The owner gives a new direction, or asks for a thing**: write it into the deliver items it concerns, and go through
   the unfinished items it touches: cancel, join, pause or start each, with a sentence saying why.
 - **A slot is free**: choose the next item by section 9 and let it start, saying why it was chosen among those that can

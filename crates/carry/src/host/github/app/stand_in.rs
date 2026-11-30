@@ -81,7 +81,8 @@ impl Clock for Set {
 /// token of its header `Authorization`, then its request line. One for a token of the installation [`INSTALLATION`]
 /// whose header is not `Bearer` is answered 401 with [`UNDECODED`], as GitHub answers it; while the file `refuse` is
 /// there, with the status line it holds; else 201 with the token `ghs_given-<n>`, `<n>` counting the tokens given,
-/// which expires at the time the file `expires` holds. Any other request is answered 404. It answers until the test's
+/// which expires at the time the file `expires` holds, or, while the file `body` is there, 201 with the text it holds
+/// as the answer's body. Any other request is answered 404. It answers until the test's
 /// process ends.
 pub(crate) fn api(dir: &Path) -> String {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
@@ -129,7 +130,10 @@ fn answer(dir: &Path, mut stream: TcpStream, given: &mut u64) {
         *given += 1;
         let expires = std::fs::read_to_string(dir.join("expires")).expect("the test says when the token expires");
         let body = format!(r#"{{"token":"ghs_given-{given}","expires_at":"{}"}}"#, expires.trim());
-        ("201 Created".to_string(), body)
+        (
+            "201 Created".to_string(),
+            std::fs::read_to_string(dir.join("body")).unwrap_or(body),
+        )
     };
     let answered = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: \

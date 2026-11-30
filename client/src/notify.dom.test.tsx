@@ -185,7 +185,6 @@ describe("the browser's notifications", () => {
     };
     draw(at({ kind: 'stalled', at: 'M2', on: [], by: [], why: 'Nothing new runs `M2`.' }));
     draw(at({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }));
-    draw(at({ kind: 'everything', ran: true, at: 'plan', by: 'owner' }));
     draw(at({ kind: 'fault', words: 'Two entries at 3' }));
     draw(at({ kind: 'waits', at: 'M1', on: [{ kind: 'outside', source: 'main', cell: 'M1', why: 'w' }] }));
     expect(Told.made).toEqual([]);
@@ -203,10 +202,10 @@ describe("the browser's notifications", () => {
     expect(Told.made).toEqual([]);
   });
 
-  it("tell once of the engine's pause of every work each time it begins, which no work waits on the owner for, and open the console", () => {
+  it("tell once of the engine's batch of pauses each time it begins, which no work waits on the owner for, and open the console", () => {
     const engineStopped = (since: number): InstallationWait => ({
-      key: 'everything',
-      why: 'The engine paused every work when it started, and waits for you to let them go on.',
+      key: 'batch',
+      why: 'The engine paused 2 works when it started, and waits for you to let them go on.',
       ends: { kind: 'resume' },
       since,
     });
@@ -215,8 +214,8 @@ describe("the browser's notifications", () => {
     draw({ items: [], outage: null, waits: [engineStopped(5000)] });
     expect(Told.made.map((n) => [n.title, n.options.tag, n.options.renotify])).toEqual([
       [
-        'Waiting for you: The engine paused every work when it started, and waits for you to let them go on.',
-        'wf-agents-everything',
+        'Waiting for you: The engine paused 2 works when it started, and waits for you to let them go on.',
+        'wf-agents-batch',
         true,
       ],
     ]);
@@ -225,15 +224,15 @@ describe("the browser's notifications", () => {
     act(() => Told.made[0].onclick?.());
     expect(window.location.hash).toBe('#/console');
     expect(Told.made[0].closed).toBe(true);
-    // The owner lifted it, and the engine paused everything again: a new pause, told again.
+    // The owner let them on, and the engine paused works again as it started again: a new batch, told again.
     draw({ items: [], outage: null, waits: [] });
     draw({ items: [], outage: null, waits: [engineStopped(9000)] });
     expect(Told.made).toHaveLength(2);
   });
 
-  it("count the engine's pause of every work among what is left in the reminder each hour, and tell nothing of one the page found at its first reading", () => {
+  it("count the engine's batch of pauses among what is left in the reminder each hour, and tell nothing of one the page found at its first reading", () => {
     vi.useFakeTimers();
-    const waits: InstallationWait[] = [{ key: 'everything', why: 'The engine paused every work.', ends: { kind: 'resume' }, since: 5000 }];
+    const waits: InstallationWait[] = [{ key: 'batch', why: 'The engine paused 2 works.', ends: { kind: 'resume' }, since: 5000 }];
     drawn({ items: [], outage: null, waits });
     expect(Told.made).toEqual([]);
     act(() => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { NightlyRed, NightlyUnknown, RedMain } from './api';
-import { nightlyRedWords, nightlyUnknownTone, nightlyUnknownWords, redMainWords } from './redMain';
+import { nightlyRedWords, nightlyReds, nightlyUnknownTone, nightlyUnknownWords, redMainWords } from './redMain';
 
 const SINCE = Date.UTC(2026, 10, 25, 14, 3);
 
@@ -113,5 +113,23 @@ describe('the words of a nightly workflow the engine cannot say as it is', () =>
     expect(nightlyUnknownTone(unknown({ kind: 'unreadable', why: 'x', held: true }))).toBe('warn');
     expect(nightlyUnknownTone(unknown({ kind: 'notRun', why: 'x' }))).toBe('warn');
     expect(nightlyUnknownTone(unknown({ kind: 'cadenceUnknown' }))).toBe('warn');
+  });
+});
+
+describe('the nightly workflows that failed on main, of every project', () => {
+  it('are each with the project and the red since it stands for, and none where no project has one', () => {
+    const second = nightly({ workflow: 'soak.yml' });
+    const reds = [
+      red({ project: 'Alpha', nightly: [nightly(), second] }),
+      red({ project: 'Plain' }),
+      red({ project: 'Zed', since: SINCE + 5, tests: [], nightly: [nightly({ commit: 'fedcba9876543210' })] }),
+    ];
+    expect(nightlyReds(reds).map(({ project, since, nightly: n }) => [project, since, n.workflow])).toEqual([
+      ['Alpha', SINCE, 'nightly.yml'],
+      ['Alpha', SINCE, 'soak.yml'],
+      ['Zed', SINCE + 5, 'nightly.yml'],
+    ]);
+    expect(nightlyReds([red()])).toEqual([]);
+    expect(nightlyReds([])).toEqual([]);
   });
 });

@@ -159,6 +159,7 @@ impl Waiting {
     /// How long it has waited for a runner without a break.
     pub(super) fn waited(&self, now: tokio::time::Instant) -> Duration {
         self.since
+            // default: a run that is not waiting for a runner has waited zero time, which is true.
             .map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
     }
 
@@ -293,6 +294,8 @@ impl Again {
 fn failed_alone(ran: &[Ran], accounted: &[String]) -> Option<Vec<String>> {
     let mut tests: Vec<String> = Vec::new();
     for one in ran {
+        // default: a run whose results could not be read gives none (the commit is not judged as failing by tests
+        // alone), and the caller then says the whole of what failed.
         let run = one.results.as_ref().ok()?;
         let judged = (one.jobs.iter())
             .filter(|j| red_job(j))
@@ -323,6 +326,7 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
     let [one] = ran else {
         return None;
     };
+    // default: unreadable results give none, so no test is said to have passed or failed from them.
     let run = one.results.as_ref().ok()?;
     let concluded =
         (one.jobs.iter()).all(|j| !matches!(j.outcome, Outcome::Broken(_) | Outcome::Pending | Outcome::Queued));
@@ -354,6 +358,9 @@ fn reading(ran: &Ran, source: Source, workflow: &str, request: Request<'_>) -> R
                 })
             })
             .collect(),
+        // default: this builds the record of how long jobs and tests took, so a job or test GitHub gave no time for is
+        // left out of the timings and a run with unreadable results keeps only its jobs, while the verdict says the
+        // results were unread elsewhere.
         Err(_) => Vec::new(),
     };
     Reading {
@@ -582,6 +589,8 @@ impl<A: Api> GitHub<A> {
                 &[("runs", &runs), ("unknown", &unknown)],
             )));
         }
+        // default: map_or turns "no runner missing" into the fast role and a missing runner into the refusal, so both
+        // cases are handled.
         Ok(self.runner_missing(&fast.runner)?.map_or(Ok(Role::Fast(fast)), Err))
     }
 
@@ -755,6 +764,7 @@ impl<A: Api> GitHub<A> {
         };
         Ok(self
             .runner_missing(&ci.full.runner)?
+            // default: map_or turns a missing runner into the refusal and no missing runner into the full role.
             .map_or(Ok(Role::Full(&ci.full)), Err))
     }
 
@@ -790,10 +800,14 @@ impl<A: Api> GitHub<A> {
     /// ([`super::workflow::summing`]). A workflow whose file cannot be read lets none through for summing up.
     pub(super) async fn accounted(&self, main: &str) -> Vec<String> {
         let ci = self.config.ci.as_ref();
+        // default: no declaration means no check is accounted for.
         let mut accounted = ci.map_or_else(Vec::new, |ci| ci.fast.checks.clone());
+        // default: no declaration means no workflow is looked at.
         let workflows = ci.map_or(&[][..], |ci| &ci.full.workflows[..]);
         for workflow in workflows {
             let file = format!("{main}:.github/workflows/{workflow}");
+            // default: a workflow file that cannot be read lets no job through as a summing-up job, so the commit stays
+            // judged by its red jobs.
             if let Ok(said) = git::said(&self.project.repo, &["show", &file]).await
                 && said.ok
             {
@@ -838,6 +852,7 @@ impl<A: Api> GitHub<A> {
                     (fast.tests_input.clone(), tests),
                 ];
                 if !named.checks.is_empty() {
+                    // default: serialising a list of strings to JSON cannot fail, so the default is never taken.
                     let checks = serde_json::to_string(&named.checks).unwrap_or_default();
                     inputs.push((fast.checks_input.clone(), checks));
                 }
@@ -865,6 +880,8 @@ impl<A: Api> GitHub<A> {
                 match self.execute(&plan, commit, stop, &Junit).await? {
                     Some(one) => {
                         stop.timed(reading(&one, Source::Fast, &fast.workflow, request));
+                        // default: a run whose results could not be read has no tests to count as short of time; the
+                        // failure to read them is told in the result the agent gets.
                         if let (Some(budget), Ok(run)) = (budget, &one.results) {
                             stop.short_of_time(request.asking, budget, short_record(&named.tests, run));
                         }
@@ -949,6 +966,7 @@ impl<A: Api> GitHub<A> {
             .ok_or("the words of run_tests have no [result]")?;
         let red = ran.iter().any(|one| match &one.results {
             Ok(run) => run.cases.iter().any(|c| c.outcome == results::Outcome::Failed) || one.jobs.iter().any(red_job),
+            // default: results that could not be read count as red, so the check fails and says so rather than passing.
             Err(_) => true,
         });
         let urls: Vec<&str> = ran.iter().map(|r| r.run.url.as_str()).collect();
@@ -1013,6 +1031,7 @@ impl<A: Api> GitHub<A> {
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
         let ci = self.config.ci.as_ref();
+        // default: with no declaration there are no fast checks to run again beside the tests, which is the truth.
         let checks = ci.map_or_else(Vec::new, |ci| ci.fast.checks.clone());
         let named = Named {
             tests: tests.clone(),
@@ -1699,6 +1718,8 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
     let link = job
         .url
         .as_ref()
+        // default: a job with no link is shown with no link, and a job that ran to a conclusion with no time says that
+        // GitHub gave none.
         .map_or(String::new(), |url| fill(&words.link, &[("url", url)]));
     let how = match &job.outcome {
         Outcome::Passed => words.job_passed.clone(),
@@ -1744,6 +1765,8 @@ fn red_job(job: &Check) -> bool {
 fn time(words: &ResultWords, case: &Case) -> String {
     case.time
         .as_ref()
+        // default: a test the results gave no time for is shown with no time words, the time being an optional detail
+        // of the line.
         .map_or(String::new(), |time| fill(&words.time, &[("time", time)]))
 }
 

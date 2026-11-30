@@ -226,7 +226,8 @@ fn laid_out(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
     };
     let mut has = has();
     has.sources.insert("handed_in".to_string());
-    flow::compile(&source, &has).unwrap_or_else(|faults| panic!("the definition compiles: {faults:#?}"))
+    flow::compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition compiles: {}", test_support::short(&faults)))
 }
 
 /// A laid-out version whose review T2 runs only until it has handed its work in.
@@ -337,7 +338,11 @@ fn a_work_that_merged_stays_ended_on_its_version_when_a_cell_follows_its_last_an
     let todos = h.install(vec![followed()]);
     assert!(todos.is_empty(), "{todos:?}");
     assert_eq!(h.decision(work), Decision::Ended(End::Merged));
-    assert!(h.d().everything_paused().is_none(), "no work goes on");
+    assert_eq!(
+        h.d().paused_together(),
+        driver::PausedTogether::default(),
+        "no work goes on"
+    );
     let kept = h.d().work(work).expect("the work is there");
     assert!(!kept.on.installed());
     assert_eq!(version_of(&h, work), version);
@@ -368,9 +373,9 @@ fn a_work_going_on_is_put_on_the_version_installed_its_runs_read_as_the_cells_th
 
 // Acceptance 12: a work put on the version installed is asked, with that version's flow, whether a new session of each
 // of its lines would begin otherwise than the line's session began, and a line of which the carriers say so begins one
-// before the work's round under way is given again (decision `a-changed-system-prompt-or-form-begins-a-new-session`).
-// The tests of sessions show that check on a work that did not move; this one fails where a moved work is asked with
-// another flow, of another session, or not at all. Runs in memory in milliseconds.
+// before the work's round under way is given again. The tests of sessions show that check on a work that did not move;
+// this one fails where a moved work is asked with another flow, of another session, or not at all. Runs in memory in
+// milliseconds.
 #[test]
 fn a_work_put_on_the_version_installed_begins_anew_a_line_whose_session_began_otherwise_before_its_round_goes_on() {
     let mut h = H::with_policy(vec![first()], SLOTS, Some(changed_on_the_renumbered_version));
@@ -653,7 +658,7 @@ fn a_usage_limit_met_by_a_work_that_ended_on_an_earlier_version_still_stands() {
 
 // Acceptance 4: a round counts in the history of the cell it is on the version installed, read through the
 // renumberings since its own version; a round of a cell taken out since, or of a work on no version, counts in the
-// flow's history alone (decision `a-round-is-judged-as-the-cell-it-is-now`).
+// flow's history alone.
 #[test]
 fn a_round_counts_in_the_history_of_the_cell_it_is_now_and_one_of_no_cell_there_in_the_flows_alone() {
     let mut h = H::with(vec![first()]);
@@ -678,7 +683,7 @@ fn a_round_counts_in_the_history_of_the_cell_it_is_now_and_one_of_no_cell_there_
 }
 
 // Acceptance 2: a datum the engine made for a cell follows its cell through a move, so that a condition on it reads on
-// the version installed as it read on the version the work was on (decision `a-datum-made-for-a-cell-follows-its-cell`).
+// the version installed as it read on the version the work was on.
 #[test]
 fn a_datum_made_for_a_cell_follows_its_cell_through_the_renumbering_and_its_condition_reads_as_it_did() {
     let mut h = H::with(vec![handing()]);
@@ -743,8 +748,8 @@ fn a_work_moved_at_two_starts_reads_what_it_recorded_on_each_version_through_the
 }
 
 // The start check reads every version a work is on, one a work ended on too, whose cells are read through the table
-// installed wherever the work is shown and counted (decision `a-table-that-misreads-a-kept-version-is-refused`). Fails
-// where only the works the start moves are checked. Runs in memory in milliseconds.
+// installed wherever the work is shown and counted. Fails where only the works the start moves are checked. Runs in
+// memory in milliseconds.
 #[test]
 fn the_engine_does_not_start_on_a_table_that_misreads_the_version_a_work_ended_on() {
     let mut h = H::with(vec![first()]);

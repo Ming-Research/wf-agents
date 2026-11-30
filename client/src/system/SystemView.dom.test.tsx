@@ -26,7 +26,9 @@ afterEach(() => {
 
 /// The works' fixtures with an engine, and the system's, each read counted; the parts that listen are told of a change
 /// when the test says.
-function sources(engine: Engine = { slots: 2, taken: 1, paused: null, keepWarm: true }) {
+function sources(
+  engine: Engine = { slots: 2, taken: 1, going: 2, pausedTogether: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true },
+) {
   const listening = new Set<{ onChanged: (c: Changed) => void; onOpened: () => void }>();
   const asked: number[][] = [];
   const goingRead = { count: 0 };
@@ -166,14 +168,15 @@ describe('the System view', () => {
     expect(container.textContent).not.toContain('could not be read');
   });
 
-  it('says how the engine stands now: its pause, its slots, the copies, the works by where they stand, the rounds under way', async () => {
-    const s = sources({ slots: 3, taken: 1, paused: { since: Date.now(), by: 'owner' }, keepWarm: true });
+  it('says how the engine stands now: the works paused together, its slots, the copies, the works by where they stand, the rounds under way', async () => {
+    const s = sources({ slots: 3, taken: 1, going: 4, pausedTogether: { byOwner: 5, byEngine: 0, since: Date.now() }, keepWarm: true });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     expect(container.querySelector('.view-facts')).toBeNull();
     const now = part(container, 'Now');
     const pairs = texts(now, 'dd');
-    expect(pairs[0]).toContain('Every work paused since');
+    expect(pairs[0]).toContain('4 works go on, 5 paused together');
+    expect(pairs[0]).toContain('the earliest batch since');
     expect(pairs[1]).toBe('1 taken of 3');
     expect(pairs[2]).toBe('none');
     expect(pairs[3]).toContain('The newest copy of the database was taken');
@@ -275,7 +278,14 @@ describe('the System view', () => {
   });
 
   it('says, while a stop of the engine stands, when the engine is expected to end and how long each round has to go', async () => {
-    const s = sources({ slots: 3, taken: 1, paused: null, keepWarm: true, stopping: { since: Date.now(), atOnce: false } });
+    const s = sources({
+      slots: 3,
+      taken: 1,
+      going: 2,
+      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      keepWarm: true,
+      stopping: { since: Date.now(), atOnce: false },
+    });
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round');
     expect(running.length).toBeGreaterThan(0);
     s.system.loadSystem = async (weeks) => ({
@@ -337,6 +347,39 @@ describe('the System view', () => {
     const quiet = draw(<SystemView period="week" />, sources());
     await settle();
     expect(texts(part(quiet.container, 'Now'), 'dt').filter((dt) => dt.startsWith('Main of'))).toEqual([]);
+  });
+
+  it('says, of a project whose main head could not be read, since when and why, in red and in one entry with its red main', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => ({
+      ...fixtureSystem(weeks),
+      redMain: [
+        {
+          project: 'Firn-wf',
+          since: Date.now() - 3_600_000,
+          tests: [{ unit: 'firn', name: 'firn_runs_scripts', head: 'f4e3d6c0123456789' }],
+          waiting: [184],
+        },
+      ],
+      unreadMain: [
+        { project: 'Firn-wf', since: Date.now() - 600_000, why: 'GitHub answered 502' },
+        { project: 'Other', since: Date.now() - 60_000, why: 'the network is down' },
+      ],
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const now = part(container, 'Now');
+    const titles = texts(now, 'dt').filter((dt) => dt.startsWith('Main of'));
+    expect(titles).toEqual(['Main of Firn-wf', 'Main of Other']);
+    const said = (project: string) =>
+      [...now.querySelectorAll('dt')].find((dt) => dt.textContent === `Main of ${project}`)?.nextElementSibling;
+    expect(said('Firn-wf')?.className).toBe('failed');
+    expect(said('Firn-wf')?.textContent).toContain('firn_runs_scripts fails on its head f4e3d6c01234');
+    expect(said('Firn-wf')?.textContent).toContain('the head has not been read since');
+    expect(said('Firn-wf')?.textContent).toContain('GitHub answered 502');
+    expect(said('Other')?.className).toBe('failed');
+    expect(said('Other')?.textContent).toContain('the network is down');
+    expect(said('Other')?.textContent).not.toContain('fails on its head');
   });
 
   it('says, of a nightly workflow that failed on main, its commit, jobs and tests in red with a link to its run and the end of its failed step a click away; of one the engine cannot say, why, in orange but for what GitHub refused', async () => {
@@ -417,7 +460,7 @@ describe('the System view', () => {
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const now = part(container, 'Now');
-    expect(texts(now, 'dd')[0]).toBe('Every work goes on');
+    expect(texts(now, 'dd')[0]).toBe('2 works go on');
     expect(texts(now.querySelectorAll('table')[0], 'thead th')).toEqual(['Work', 'Item', 'Project', 'Cell', 'Since', ...CALLS]);
   });
 

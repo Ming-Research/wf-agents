@@ -133,6 +133,15 @@ delete_branch = true
 [protected]
 paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", "wf-agents.toml", "db/schema.sql"]
 
+# What a work says of a change under one of those paths, besides why it is needed: each path it names is one of them,
+# and the agents that may change the work are told its words where they are told the paths
+# (`flow/agents/your_line.toml`).
+[protected.say]
+"AGENTS.md" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
+"design/constitution.md" = "what shows that the rule must change"
+"design/principles/" = "what shows that the rule must change"
+"flow/" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
+
 # The project's heavy commands, which take the host's processor, such as building, testing and measuring, each a command
 # with the start of its arguments: no agent runs them, and the project's tests are had through `run_tests` (principle
 # refuse-as-little-as-must-be). What every agent is refused whatever its project is `flow/agents/refused.toml`.

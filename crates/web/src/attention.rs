@@ -5,7 +5,7 @@
 //! from ([`ItemsCache`]), so that the two never disagree: each thing a work waits on the owner for, as the page counts
 //! them in red, and each question of a work that has not ended the owner may answer ahead, as the page counts them in
 //! orange; a work at fault, stalled, or whose state cannot be worked out, which the page marks halted; and, from the
-//! records of every work ([`driver::attention`]), the pause of everything, the wait every work shares, a project's red
+//! records of every work ([`driver::attention`]), the works paused together, the wait every work shares, a project's red
 //! main (its tests, or a nightly workflow that failed), a nightly workflow that has not run on main as it usually does,
 //! and a pause of the owner's whose items have all ended. Beside them, what holds work back without anyone being
 //! asked: a project's turn to check and merge, held by a work whose round or call has been under way longer than
@@ -14,9 +14,11 @@
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
 //! slots free while items could be let on, as `wf-agents candidates` counts them; an item that has
 //! not ended, is not a deliverable, and that no item that has not ended depends on, so that it stands at a root; and a
-//! work the owner paused without saying why; and, from the talks between the owner and the architect ([`Talks`]), an
-//! item whose owner's words the architect has not answered. Two things are said once, as they come, and never again: a work that
-//! ended, and a work that came to wait for items none of which is going on.
+//! work the owner paused without saying why; and what the owner waits on the architect for: from the talks between the
+//! two ([`Talks`]), an item whose owner's words the architect has not answered, and, of a work that has not ended, the
+//! questions the owner may answer whose latest version has no remark of the architect's. Neither is the owner's to end,
+//! and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
+//! that came to wait for items none of which is going on.
 //!
 //! Everything else stands until it is handled. Each thing is given at once where it came to stand since the read the
 //! mark was given at, and everything that stands is given whole, most pressing first, at the first request and again
@@ -44,6 +46,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
+use decide::questions::Standing;
 use driver::Driver;
 use driver::attention::{self as of, Heed};
 use serde::{Deserialize, Serialize};
@@ -58,7 +61,7 @@ use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::system::{NightlyReason, NightlyRed, RedTest};
 use crate::talks::Talks;
-use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, Pauser, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -99,9 +102,10 @@ pub struct Attention {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Line {
-    /// Everything was paused, at this time, by the owner or by the engine as it started with works going on: no work
-    /// begins a round but to answer a person's words to its cell, until the owner lifts it. It is about no work.
-    Everything { since: u64, by: Pauser },
+    /// Works stand paused in a batch, the earliest pressed at this time, by the owner's Pause all or by the engine as it
+    /// started with works going on, so many of each: none begins a round but to answer a person's words to its cell,
+    /// until the owner lets it on, which Start all does for them all. It is about no work.
+    Together { since: u64, by_owner: u64, by_engine: u64 },
     /// No agent's round of any work begins: a round failed for a cause every work shares. It is about no work. Where
     /// the cause is the agents' command line, which cannot run until the owner mends it, what the owner does, in the
     /// words beside the flow of the work whose round met it (`owner.mend`), said here alone.
@@ -205,6 +209,13 @@ pub enum Line {
     /// The owner said something in the item's talk that the architect has not answered, since this time: so many
     /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
     Talk { of: Of, since: u64, messages: u64 },
+    /// These questions of the work the owner may answer, now or ahead, have no remark of the architect's on their
+    /// latest version, since the oldest of those versions was asked.
+    Unremarked {
+        of: Of,
+        since: u64,
+        questions: Vec<Unremarked>,
+    },
     /// The work ended, merged or cancelled.
     Ended { of: Of, since: u64, now: Now },
 }
@@ -223,6 +234,16 @@ pub struct Of {
 #[serde(rename_all = "camelCase")]
 pub struct Asked {
     pub name: String,
+    pub since: u64,
+}
+
+/// A question whose latest version has no remark of the architect's: its name, that version, by its number among the
+/// versions of its cell's questions, and when it was asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unremarked {
+    pub name: String,
+    pub version: u64,
     pub since: u64,
 }
 
@@ -293,6 +314,8 @@ impl Mark {
             ))
         };
         let mut pieces = text.trim().split('-');
+        // default: `Mark::read` takes the first piece of a split, which always exists, and an empty or odd piece is
+        // refused as `Unreadable` (the `_` arm refuses too).
         let numbers = pieces.next().unwrap_or_default();
         let seen = pieces
             .map(
@@ -377,7 +400,7 @@ impl Line {
     pub fn key(&self) -> u32 {
         let joined: String;
         let (kind, work, name): (u8, u64, &str) = match self {
-            Line::Everything { .. } => (0, 0, ""),
+            Line::Together { .. } => (0, 0, ""),
             Line::Agents { outage, .. } => (1, outage.work, ""),
             Line::MainRed { project, .. } => (2, 0, project.as_str()),
             Line::NightlyUnknown { project, workflow, .. } => {
@@ -388,6 +411,7 @@ impl Line {
             Line::Broken { of, .. } => (4, of.work, ""),
             Line::Stalled { of, .. } => (5, of.work, ""),
             Line::ForAPerson { of, .. } => (6, of.work, ""),
+            // default: `Line::Turn` has an optional project, and a turn with none hashes with an empty name.
             Line::Turn { holder, project, .. } => (7, holder.work, project.as_deref().unwrap_or_default()),
             Line::Queued { of, runner, .. } => (8, of.work, runner.as_str()),
             Line::Ahead { of, .. } => (9, of.work, ""),
@@ -399,6 +423,7 @@ impl Line {
             Line::Ended { of, .. } => (15, of.work, ""),
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
             Line::Talk { of, .. } => (17, of.work, ""),
+            Line::Unremarked { of, .. } => (18, of.work, ""),
         };
         let bytes = std::iter::once(kind).chain(work.to_le_bytes()).chain(name.bytes());
         let hash = bytes.fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -410,7 +435,7 @@ impl Line {
     /// Since when it stands.
     pub fn since(&self) -> u64 {
         match self {
-            Line::Everything { since, .. }
+            Line::Together { since, .. }
             | Line::Agents { since, .. }
             | Line::MainRed { since, .. }
             | Line::NightlyUnknown { since, .. }
@@ -428,6 +453,7 @@ impl Line {
             | Line::Root { since, .. }
             | Line::Idle { since, .. }
             | Line::Talk { since, .. }
+            | Line::Unremarked { since, .. }
             | Line::Ended { since, .. } => *since,
         }
     }
@@ -451,6 +477,8 @@ pub(crate) fn answer(things: Vec<Thing>, mark: Option<&Mark>, now: Time, again: 
     stands.sort_by_key(|thing| (thing.rank, thing.line.since(), thing.work));
     once.sort_by_key(|thing| (thing.came, thing.work));
     let whole = mark.is_none_or(|mark| mark.from > 0 || now >= mark.due);
+    // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+    // defaults are the mark's meaning.
     let from = mark.map_or(0, |mark| mark.from);
     let due: Vec<(usize, &Thing)> = (stands.iter().enumerate())
         .filter(|(at, thing)| (whole && *at >= from) || mark.is_some_and(|mark| mark.gives_new(thing)))
@@ -469,9 +497,13 @@ pub(crate) fn answer(things: Vec<Thing>, mark: Option<&Mark>, now: Time, again: 
         (true, false) => (Time(now.0.saturating_add(again)), 0),
         // What came is more than an answer holds: what stands comes whole at once, which holds it.
         (false, true) => (now, 0),
+        // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+        // defaults are the mark's meaning.
         (false, false) => (mark.map_or(now, |mark| mark.due), 0),
     };
     let told_next = (told_left > 0).then(|| match told_given {
+        // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+        // defaults are the mark's meaning.
         0 => mark.map_or((now, 0), |mark| mark.told.unwrap_or((mark.read, 0))),
         n => (told[n - 1].came, told[n - 1].work + 1),
     });
@@ -546,10 +578,11 @@ pub(crate) fn gather(
     for heeded in heeds {
         let since = heeded.since;
         match heeded.heed {
-            Heed::Everything { by } => things.push(thing(
-                Line::Everything {
+            Heed::Together { by_owner, by_engine } => things.push(thing(
+                Line::Together {
                     since: since.0,
-                    by: Pauser::of(by),
+                    by_owner: by_owner as u64,
+                    by_engine: by_engine as u64,
                 },
                 0,
                 since,
@@ -681,6 +714,7 @@ pub(crate) fn gather(
     }
     let shared_since = outages.agents.as_ref().map(|outage| Time(outage.since));
     let mut next: Option<Time> = None;
+    // default: no wake time yet means the first time given is the earliest.
     let mut wake = |at: Time| next = Some(next.map_or(at, |next: Time| next.min(at)));
     // Who waits for each work's turn to check and merge, with since when each has wanted it.
     let mut turns: BTreeMap<u64, Vec<(Of, Time)>> = BTreeMap::new();
@@ -688,10 +722,12 @@ pub(crate) fn gather(
         let s = &item.work;
         let work = s.number;
         let going = !matches!(s.now, Now::Merged { .. } | Now::Cancelled { .. });
+        // default: a work with no activity yet was last active when it was added.
         let last = Time(s.last.unwrap_or(s.added));
         if !s.waits.is_empty() {
             let since = (owner_since.get(&work).copied())
                 .or_else(|| shared_since.filter(|_| s.waits.iter().any(|wait| wait.key == driver::owner::AGENTS)))
+                // default: a work waiting for nothing in particular has waited since its last activity.
                 .unwrap_or(last);
             let line = Line::ForAPerson {
                 of: of_item(item),
@@ -724,6 +760,22 @@ pub(crate) fn gather(
                     questions,
                 };
                 things.push(thing(line, 4, Time(newest), work));
+            }
+        }
+        // A work at fault takes no remark and no answer, and one whose state cannot be worked out has questions that
+        // cannot be read: each has its own line.
+        if !matches!(s.now, Now::Fault { .. } | Now::Broken { .. }) {
+            let questions = unremarked(driver, item)?;
+            if let (Some(oldest), Some(newest)) = (
+                questions.iter().map(|q| q.since).min(),
+                questions.iter().map(|q| q.since).max(),
+            ) {
+                let line = Line::Unremarked {
+                    of: of_item(item),
+                    since: oldest,
+                    questions,
+                };
+                things.push(thing(line, 2, Time(newest), work));
             }
         }
         if let Some(since) = unexplained(driver, work) {
@@ -822,6 +874,7 @@ pub(crate) fn gather(
         let Some(under_way) = under_way(&held.work.now) else {
             continue;
         };
+        // default: no one waiting for the turn means it is wanted from when the work came under way.
         let wanted = waiting.iter().map(|(_, since)| *since).min().unwrap_or(under_way);
         let came = Time(under_way.0.saturating_add(times.turn)).max(wanted);
         if came > now {
@@ -874,27 +927,61 @@ fn of_item(item: &Item) -> Of {
     }
 }
 
+/// The questions of the item's work, as the page has them, each with when its latest version was asked.
+fn questions(driver: &Driver, item: &Item) -> Result<Vec<(QuestionPage, u64)>, Failed> {
+    let kept = kept_of(driver, item)?;
+    let standing = decide::questions::questions(&kept.work.records);
+    (QuestionPage::all(&kept).map_err(Failed::Broken)?.into_iter())
+        .map(|q| -> Result<(QuestionPage, u64), Failed> {
+            let asked = (standing.get(q.name.as_str())).and_then(|standing| kept.work.time_of(standing.latest.at));
+            match asked {
+                Some(at) => Ok((q, at.0)),
+                None => {
+                    let (work, name) = (kept.head.number, &q.name);
+                    Err(Failed::Broken(Broken(format!(
+                        "{work} has no time its question {name} was asked at"
+                    ))))
+                }
+            }
+        })
+        .collect()
+}
+
+/// The item's work, as the driver holds it.
+fn kept_of<'a>(driver: &'a Driver, item: &Item) -> Result<driver::Kept<'a>, Failed> {
+    let work = WorkNumber(item.work.number);
+    (driver.work(work)).ok_or_else(|| Failed::Broken(Broken(format!("there is no work {work}"))))
+}
+
 /// The questions of the item's work the owner may answer ahead, as the page counts them ([`QuestionPage::ahead`]),
 /// each with when its latest version was asked.
 fn ahead(driver: &Driver, item: &Item) -> Result<Vec<Asked>, Failed> {
-    let work = WorkNumber(item.work.number);
-    let kept = (driver.work(work)).ok_or_else(|| Failed::Broken(Broken(format!("there is no work {work}"))))?;
-    let questions = QuestionPage::all(&kept).map_err(Failed::Broken)?;
-    let standing = decide::questions::questions(&kept.work.records);
-    let asked = |name: &str| -> Result<u64, Failed> {
-        (standing.get(name))
-            .and_then(|q| kept.work.time_of(q.latest.at))
-            .map(|at| at.0)
-            .ok_or_else(|| Failed::Broken(Broken(format!("{work} has no time its question {name} was asked at"))))
-    };
-    (QuestionPage::ahead_of(&questions, &item.work.waits).into_iter())
-        .map(|q| -> Result<Asked, Failed> {
-            Ok(Asked {
-                name: q.name.clone(),
-                since: asked(&q.name)?,
+    Ok((questions(driver, item)?.into_iter())
+        .filter(|(q, _)| q.is_ahead(&item.work.waits))
+        .map(|(q, since)| Asked { name: q.name, since })
+        .collect())
+}
+
+/// The questions of the item's work the owner may answer, now or ahead, whose latest version has no remark of the
+/// architect's.
+fn unremarked(driver: &Driver, item: &Item) -> Result<Vec<Unremarked>, Failed> {
+    // The records say whether there can be one, and most works have none: the page of a work's questions is worked out
+    // of the whole work, and is not, for every work at every read, where there can be none.
+    let kept = kept_of(driver, item)?;
+    let lacks = |q: &Standing<'_>| q.unanswered() && work::remark::on_version(kept.work, q.latest.at).is_none();
+    if !decide::questions::questions(&kept.work.records).values().any(lacks) {
+        return Ok(Vec::new());
+    }
+    Ok((questions(driver, item)?.into_iter())
+        .filter(|(q, _)| q.open() && !q.remarked())
+        .filter_map(|(q, since)| {
+            Some(Unremarked {
+                version: q.version?,
+                name: q.name,
+                since,
             })
         })
-        .collect()
+        .collect())
 }
 
 /// When the owner paused the work and said no reason, where that is its pause.
@@ -968,6 +1055,7 @@ fn ready_since(
     let kept = driver.work(WorkNumber(of.work.number));
     let pause = kept.as_ref().and_then(|kept| decide::pause(&kept.work.records));
     let paused = (kept.as_ref()).and_then(|kept| paused_since(&kept.work.records).and_then(|at| kept.work.time_of(at)));
+    // default: a work that is not paused waits for none.
     let waits_for = pause.map(|pause| pause.waits_for.clone()).unwrap_or_default();
     Ok((of.depends_on.iter().chain(waits_for.iter()))
         .filter_map(|on| by_item.get(on))
@@ -1123,6 +1211,7 @@ enum Woken {
 async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Woken {
     loop {
         match tokio::time::timeout_at(until, changes.recv()).await {
+            // default: the `Err(_)` of `timeout_at` is exactly the time having run out, which is `Woken::TimedOut`.
             Err(_) => return Woken::TimedOut,
             Ok(Ok(changed)) if changed.only_going() => {}
             Ok(Ok(_) | Err(RecvError::Lagged(_))) => return Woken::Changed,

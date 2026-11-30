@@ -100,6 +100,8 @@ pub fn words_given(context: &str) -> String {
 
 /// The words what a hook printed gives, where it gives any.
 pub fn words_of(given: &str) -> Option<String> {
+    // default: a hook that printed nothing or no JSON gives no words (`None`), which the doc says for a hook that gives
+    // none.
     let value: Value = serde_json::from_str(given).ok()?;
     value["hookSpecificOutput"]["additionalContext"]
         .as_str()
@@ -158,6 +160,8 @@ pub fn arguments(round: &RoundStart) -> Vec<String> {
         Begin::New => "--session-id",
         Begin::Resume => "--resume",
     };
+    // default: the program names no session for itself (`Naming::Engine`), so the engine always gives the id and `None`
+    // is only for a program that names its own.
     args.extend([flag.to_string(), round.session.unwrap_or_default().to_string()]);
     args
 }
@@ -185,6 +189,8 @@ pub fn forked(args: Vec<String>, begins: Option<&str>) -> Vec<String> {
 pub fn refusing(mut args: Vec<String>) -> Vec<String> {
     let at = args.iter().position(|a| a == "--settings").map(|i| i + 1);
     if let Some(value) = at.and_then(|i| args.get_mut(i)) {
+        // default: the settings string was made by `arguments` as JSON just before (both its callers pass `arguments`'
+        // output straight in), so the parse cannot fail and the `{}` is never used.
         let mut settings: Value = serde_json::from_str(value).unwrap_or_else(|_| json!({}));
         let refuse = json!([{ "type": "command", "command": refusal() }]);
         settings["hooks"]["PreToolUse"] = json!([{ "matcher": "*", "hooks": refuse }]);

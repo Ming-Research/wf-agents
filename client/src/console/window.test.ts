@@ -5,7 +5,7 @@ import { replyIsNew, sectionIsNew, shutAtFirst, talkIsNew } from './window';
 
 describe('what the window draws as new to the owner', () => {
   const news: Region[] = [
-    { kind: 'section', block: 'plan' },
+    { kind: 'section', block: 'plan', read: null },
     { kind: 'reply', block: 'research_words', at: 12 },
   ];
 
@@ -23,7 +23,9 @@ describe('what the window draws as new to the owner', () => {
     expect(replyIsNew(news, { block: 'research_words', at: 15 })).toBe(false);
     expect(replyIsNew(news, { block: 'implement_words', at: 12 })).toBe(false);
     // A section of the same name is no reply.
-    expect(replyIsNew([{ kind: 'section', block: 'research_words' }], { block: 'research_words', at: 12 })).toBe(false);
+    expect(
+      replyIsNew([{ kind: 'section', block: 'research_words', read: null }], { block: 'research_words', at: 12 }),
+    ).toBe(false);
   });
 
   it('is a message of the architect the engine names among the areas new, by its number in the talk, and no other', () => {
@@ -34,14 +36,13 @@ describe('what the window draws as new to the owner', () => {
   });
 });
 
-// Reference: decision what-holds-nothing-new-starts-folded (design/decisions/frontend/item-window.md).
 describe('what the window folds as it opens an item', () => {
   it('folds each section that holds nothing new where something is new and nothing waits on the owner', () => {
     const shut = shutAtFirst([{ kind: 'talk', n: 3 }], false);
     expect([shut.section('plan'), shut.section('background'), shut.talk, shut.agents]).toEqual([true, true, false, true]);
     const reply = shutAtFirst(
       [
-        { kind: 'section', block: 'plan' },
+        { kind: 'section', block: 'plan', read: null },
         { kind: 'reply', block: 'research_words', at: 12 },
       ],
       false,

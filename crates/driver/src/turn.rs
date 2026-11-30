@@ -61,6 +61,8 @@ impl Turned {
         for k in self.seen..moments.len() {
             let after = moments.get(k + 1).map(|next| next.from);
             let then = after.map(|after| r.before(after));
+            // default: the last moment has no next, so the records as they are decide it; a work no flow decides holds
+            // and wants nothing (documented).
             let then = then.as_ref().unwrap_or(r);
             // A hold begins with a round of a cell that takes the turn that began in this moment, and goes on from the
             // moment before while the walk keeps it.
@@ -195,7 +197,7 @@ mod tests {
         };
         let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
         let on = On::installed_flow(&flow);
-        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, None)
+        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, None).expect("the held work is made")
     }
 
     // A work the driver holds at fault, as it does where the deciding code goes round on its records without end, is
@@ -217,7 +219,8 @@ mod tests {
         }
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(1)));
         let kept = held.work.clone();
-        held.hold_at_fault(kept, None);
+        held.hold_at_fault(kept, None)
+            .expect("the held work is held at its fault");
         assert_eq!(held.standing, Standing::AtFault);
         assert!(!held.turned.holds);
         assert_eq!(held.turned.wants, None);

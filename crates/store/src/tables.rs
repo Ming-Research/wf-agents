@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
     Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn,
-    SaidSession, Session, Spent, Talked, Time, Timed, Work,
+    Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber};
@@ -53,6 +53,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             cell,
             at,
             because: parse("started", &because)?,
+            // default: a run with no rows of basis has no basis, which is a legal list.
             basis: basis.remove(&run).unwrap_or_default(),
         });
     }
@@ -154,6 +155,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         },
     )?;
     for (at, run, dealt_with, waits_for) in finished {
+        // default: a finish with no rows of writes wrote nothing, which is a legal list.
         let writes = writes.remove(&run).unwrap_or_default();
         let dealt_with = dealt_with.map(|names| parse("finished", &names)).transpose()?;
         r.finished.push(Finished {
@@ -321,7 +323,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let pauses = rows(
         db,
-        "SELECT at, paused, pauser, why FROM pauses WHERE work = ?1 ORDER BY at",
+        "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
@@ -329,6 +331,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 row.get::<_, bool>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<u64>>(4)?,
             ))
         },
     )?;
@@ -338,7 +341,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         w,
         |row| Ok((Seq(row.get(0)?), row.get::<_, u64>(1)?)),
     )?;
-    for (at, paused, pauser, why) in pauses {
+    for (at, paused, pauser, why, batch) in pauses {
         r.pauses.push(Pause {
             paused,
             at,
@@ -348,6 +351,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 .filter(|(of, _)| *of == at)
                 .map(|(_, item)| *item)
                 .collect(),
+            batch,
         });
     }
     let cancels = rows(
@@ -683,7 +687,9 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 source,
                 commit,
                 workflow,
+                // default: a timed entry with no rows of jobs has no jobs, which is a legal list.
                 jobs: jobs.remove(&at).unwrap_or_default(),
+                // default: a timed entry with no rows of tests has no tests, which is a legal list.
                 tests: tests.remove(&at).unwrap_or_default(),
             },
         });
@@ -722,6 +728,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         },
     )?;
     for s in &mut out.short_of_time {
+        // default: a short-of-time entry with no rows of tests has none, which is a legal list.
         s.tests = short.remove(&s.at).unwrap_or_default();
     }
     out.flows = rows(
@@ -793,6 +800,19 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             text,
         });
     }
+    out.remarks = rows(
+        db,
+        "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(Remark {
+                at: Seq(row.get(0)?),
+                question: row.get(1)?,
+                version: Seq(row.get(2)?),
+                text: row.get(3)?,
+            })
+        },
+    )?;
     // In the order they were kept, which their numbers keep.
     out.observed = rows(
         db,
@@ -806,6 +826,14 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    // Every entry has a time, as readers of the work take it: where one has none, it would be read as when nothing
+    // happened or as now.
+    if let Some(at) = out.untimed() {
+        return Err(Fault::Value {
+            table: "moments",
+            message: format!("the entry at place {} of {work} has no moment that covers it", at.0),
+        });
+    }
     Ok(out)
 }
 
@@ -889,6 +917,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     })?;
     let on_flow = grown("on_flow", &held.flows, &given.flows, |f| Entry::At(f.at))?;
     let kept_time = grown("kept_time", &held.kept_time, &given.kept_time, |k| Entry::At(k.at))?;
+    let remarks = grown("remarks", &held.remarks, &given.remarks, |r| Entry::At(r.at))?;
     let talked = grown("item_talk", &held.talked, &given.talked, |t| Entry::At(t.at))?;
     // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
     // work's item.
@@ -1028,6 +1057,12 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             params![w, a.at.0, a.question, a.version.0, a.option, a.why],
         )?;
     }
+    for r in remarks {
+        db.execute(
+            "INSERT INTO remarks (work, at, question, version, text) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, r.at.0, r.question, r.version.0, r.text],
+        )?;
+    }
     for e in let_go {
         db.execute(
             "INSERT INTO let_go (work, at, cell) VALUES (?1, ?2, ?3)",
@@ -1061,8 +1096,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for e in pauses {
         let pauser = name("pauses", &e.by)?;
         db.execute(
-            "INSERT INTO pauses (work, at, paused, pauser, why) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, e.at.0, e.paused, pauser, e.why],
+            "INSERT INTO pauses (work, at, paused, pauser, why, batch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, e.at.0, e.paused, pauser, e.why, e.batch],
         )?;
         for item in &e.waits_for {
             db.execute(
@@ -1661,6 +1696,8 @@ pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
         db.execute(
             "INSERT INTO item_talk_placed (item, n, at, who, after, text, place) \
              SELECT item, n, at, who, after, text, ?2 + row_number() OVER (ORDER BY n) FROM item_talk WHERE item = ?1",
+            // default: a work with no entries at all is placed after place 0, the start; an item with a talk and no
+            // work is refused with a Fault.
             params![item, latest.unwrap_or(0)],
         )?;
     }
@@ -1678,5 +1715,7 @@ fn answer_of<'a>(template: Option<&str>, content: &'a str) -> &'a str {
     };
     (content.strip_prefix(before))
         .and_then(|rest| rest.strip_suffix(after))
+        // default: a content that does not read as the cell's reply template is the answer whole, as the doc says the
+        // rule was.
         .unwrap_or(content)
 }

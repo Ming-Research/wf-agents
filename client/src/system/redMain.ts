@@ -55,6 +55,15 @@ export function nightlyRedWords(red: NightlyRed, since: number): string {
   return parts.join('; ');
 }
 
+/// The nightly workflows that failed on main, of every project in the order given, each with the project it is of and
+/// since when that project's main has been red.
+export function nightlyReds(reds: RedMain[]): { project: string; since: number; nightly: NightlyRed }[] {
+  return reds.flatMap((red) =>
+    // default: the engine leaves `nightly` out of a project whose nightly workflows did not fail.
+    (red.nightly ?? []).map((nightly) => ({ project: red.project, since: red.since, nightly })),
+  );
+}
+
 /// What the engine cannot say of a nightly workflow, and since when: that it has not run on main as it usually does, with
 /// why and when it last ran; that it ran once and how often it runs is not known; or that GitHub could not be read for it,
 /// with why, and whether the engine tries again by itself.

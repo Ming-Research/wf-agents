@@ -20,6 +20,7 @@ import { waitingCount } from '../works/waiting';
 import {
   allTokens,
   clock,
+  costWords,
   dollars,
   duration,
   failureWords,
@@ -33,7 +34,8 @@ import {
 import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
 import { copiesTone, copiesWords } from './copies';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
-import { nightlyRedWords, nightlyUnknownTone, nightlyUnknownWords, redMainWords } from './redMain';
+import { nightlyRedWords, nightlyReds, nightlyUnknownTone, nightlyUnknownWords } from './redMain';
+import { mainEntries } from './unreadMain';
 import {
   crowdWords,
   endedWords,
@@ -135,6 +137,8 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   }, readAll);
 
   const byNumber = useMemo(
+    // default: the titles are only for numbers of items, and a failed read of the items is said in the line above the
+    // view.
     () => new Map((items.value?.items ?? []).map((item) => [item.number, item])),
     [items.value],
   );
@@ -209,9 +213,11 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
   // The wait every work shares, said only where it holds a work.
   const shared = items.outage ? outageWords(items.outage) : null;
   const opened = by.find((b) => b.standing === open);
+  // default: no engine read yet, or one with no stop standing, has no stop.
   const stopping = engine?.stopping ?? null;
   const heads = ['Work', 'Item', 'Project', 'Cell', 'Since', ...(stopping === null ? [] : ['To go']), ...CALLS];
   // When the engine is expected to end: once the last of the rounds under way has.
+  // default: no stop is none.
   const last = system?.stopping?.rest ?? null;
   const ends =
     last === null
@@ -228,51 +234,51 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
             ? 'not given'
             : stopping !== null
               ? `Stopping since ${clock(stopping.since)}${stopping.atOnce ? ', at once' : ''}: no round begins, and the engine ends once the rounds under way have ended${ends}`
-              : engine.paused === null
-                ? 'Every work goes on'
-                : `Every work paused since ${clock(engine.paused.since)}, by the ${engine.paused.by}: no work begins a round but to answer a note`}
+              : engine.pausedTogether.byOwner + engine.pausedTogether.byEngine === 0
+                ? `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on`
+                : `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on, ${engine.pausedTogether.byOwner + engine.pausedTogether.byEngine} paused together${engine.pausedTogether.byEngine > 0 ? `, ${engine.pausedTogether.byEngine} of them by the engine as it started again` : ''}${engine.pausedTogether.since === null ? '' : `, the earliest batch since ${clock(engine.pausedTogether.since)}`}: none of those begins a round but to answer a note`}
         </dd>
         <dt title="Rounds of agents under way, of how many may be at once: agents.slots">Slots</dt>
         <dd>{engine === null ? 'not given' : `${engine.taken} taken of ${engine.slots}`}</dd>
         <dt>The wait every work shares</dt>
         <dd className={shared === null ? undefined : 'failed'}>{shared === null ? 'none' : <Coded text={shared} />}</dd>
-        {/* A project whose main fails a test on its head: its works wait on what no change of theirs mends. */}
-        {(system?.redMain ?? []).map((red) => (
-          <Fragment key={red.project}>
-            {red.tests.length > 0 && (
-              <>
-                <dt>Main of {red.project}</dt>
-                <dd className="failed">{redMainWords(red)}</dd>
-              </>
-            )}
-            {/* A nightly workflow that failed on main: no work waits for it, and the end of what each failed job's step
-                printed is a click away. */}
-            {(red.nightly ?? []).map((nightly) => (
-              <Fragment key={nightly.workflow}>
-                <dt>
-                  Nightly {nightly.workflow} of {red.project}
-                </dt>
-                <dd className="failed">
-                  {nightlyRedWords(nightly, red.since)}{' '}
-                  <a className="link" href={nightly.url} target="_blank" rel="noreferrer">
-                    the run
-                  </a>
-                  {nightly.jobs
-                    .filter((job) => job.tail !== undefined)
-                    .map((job, at) => (
-                      // A matrix runs jobs of one name, so the name alone is no key.
-                      <details key={`${at}:${job.name}`}>
-                        <summary>{job.name}</summary>
-                        <pre className="content">{job.tail}</pre>
-                      </details>
-                    ))}
-                </dd>
-              </Fragment>
-            ))}
+        {/* A project whose main fails a test on its head, which its works wait on, and no change of theirs mends; and
+            one whose head could not be read at the latest look: each project once, with what is true of it. */}
+        {/* default: no system read yet has no main to name, and `Reading the system` is said until it is. */}
+        {mainEntries(system?.redMain ?? [], system?.unreadMain ?? []).map((main) => (
+          <Fragment key={main.project}>
+            <dt>Main of {main.project}</dt>
+            <dd className="failed">{main.said}</dd>
+          </Fragment>
+        ))}
+        {/* A nightly workflow that failed on main: no work waits for it, and the end of what each failed job's step
+            printed is a click away. */}
+        {/* default: no system read yet has no red main to name, and `Reading the system` is said until it is. */}
+        {nightlyReds(system?.redMain ?? []).map(({ project, since, nightly }) => (
+          <Fragment key={`${project}/${nightly.workflow}`}>
+            <dt>
+              Nightly {nightly.workflow} of {project}
+            </dt>
+            <dd className="failed">
+              {nightlyRedWords(nightly, since)}{' '}
+              <a className="link" href={nightly.url} target="_blank" rel="noreferrer">
+                the run
+              </a>
+              {nightly.jobs
+                .filter((job) => job.tail !== undefined)
+                .map((job, at) => (
+                  // A matrix runs jobs of one name, so the name alone is no key.
+                  <details key={`${at}:${job.name}`}>
+                    <summary>{job.name}</summary>
+                    <pre className="content">{job.tail}</pre>
+                  </details>
+                ))}
+            </dd>
           </Fragment>
         ))}
         {/* A nightly workflow the engine cannot say as it is: one that has not run as it usually does, one that ran once, and
             one GitHub could not be read for; orange, but for what GitHub refused. */}
+        {/* default: an engine that does not say of its nightly workflows sends none it cannot say. */}
         {(system?.nightlyUnknown ?? []).map((unknown) => (
           <Fragment key={`${unknown.project}/${unknown.workflow}`}>
             <dt>
@@ -306,6 +312,7 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
           return (
             <Tile
               key={standing}
+              // default: only the tile of the owner counts things that wait, the others count their works.
               value={waiting ?? list.length}
               label={waiting === null ? STANDING_WORDS[standing].name : waitCounted(waiting)}
               title={STANDING_WORDS[standing].title}
@@ -344,6 +351,8 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
             <RunningRow
               key={item.work.number}
               item={item}
+              // default: no stop is none, and while a stop stands a round the span does not list says `not known` in
+              // its row.
               rests={stopping === null ? null : (system?.underWay ?? [])}
               going={going?.find((g) => runsAs(item, g))}
             />
@@ -538,7 +547,9 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
                 <WorkLink work={c.work} />
               </td>
               <td title={fullTime(c.at)}>{clock(c.at)}</td>
+              {/* default: a cancel with no reason has no hint, and says so in words below. */}
               <td className="view-cell-wide" title={c.why ?? undefined}>
+                {/* default: a cancel with no reason says `no reason given` in words. */}
                 {c.why ?? <span className="muted">no reason given</span>}
               </td>
             </tr>
@@ -700,7 +711,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
   return (
     <PanelPart label="Spent">
       <Tiles>
-        <Tile value={dollars(s.spent.usdMicros)} label="Cost" />
+        <Tile value={costWords(s.spent)} label="Cost" />
         <Tile value={s.spent.rounds} label="Rounds" />
         <Tile value={duration(s.spent.workingMs)} label="Under way" title="How long the rounds were under way" />
         <Tile value={tokens(allTokens(s.spent))} label="Tokens" more={tokensWords(s.spent)} />
@@ -711,7 +722,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
         />
         {s.pinged && s.pinged.rounds > 0 && (
           <Tile
-            value={dollars(s.pinged.usdMicros)}
+            value={costWords(s.pinged)}
             label="Keep-warm pings"
             title={`${s.pinged.rounds} pings, which keep the sessions of lines that wait in the prompt cache`}
           />
@@ -730,6 +741,8 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
                 <td className="num">{dollars(w.spent.usdMicros)}</td>
                 <td className="num">{w.spent.rounds}</td>
                 <td className="num" title={w.pinged ? `${w.pinged.rounds} keep-warm pings` : undefined}>
+                  {/* default: `pinged` is absent from an engine that keeps no keep-warm pings, so a week without it
+                     spent nothing on pings. */}
                   {dollars(w.pinged?.usdMicros ?? 0)}
                 </td>
                 <td className="num">{w.merged}</td>
@@ -854,7 +867,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         <Tile
           value={s.sentBack.length}
           label="Rounds sent back"
-          more={s.sentBack.length > 0 ? dollars(sentBack.usdMicros) : undefined}
+          more={s.sentBack.length > 0 ? costWords(sentBack) : undefined}
           title="Rounds given back what the round before handed in, which did not meet what the flow requires; pressed, they are listed by item"
           open={openSent}
           onOpen={s.sentBack.length > 0 ? () => setOpenSent(!openSent) : undefined}
@@ -862,7 +875,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         <Tile
           value={s.failed.length}
           label="Rounds failed"
-          more={s.failed.length > 0 ? dollars(failed.usdMicros) : undefined}
+          more={s.failed.length > 0 ? costWords(failed) : undefined}
         />
       </Tiles>
       {openSent && (

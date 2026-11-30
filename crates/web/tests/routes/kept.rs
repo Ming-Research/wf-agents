@@ -386,20 +386,20 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
     page.is_whole(router, &handle, "a work waiting for the owner").await;
     assert_eq!(page.items[&1]["work"]["now"]["kind"], "waits");
 
-    // The pause of everything holds every work, and lifted does not.
+    // Pause all pauses every work going on, and Start all lets them on.
     let pause = json!({ "kind": "pause" });
     assert_eq!(
         post(router, "/api/v1/engine/acts", &pause).await.0,
         StatusCode::NO_CONTENT
     );
-    page.is_whole(router, &handle, "the pause of everything").await;
+    page.is_whole(router, &handle, "every work paused together").await;
     assert_eq!(
         post(router, "/api/v1/engine/acts", &json!({ "kind": "resume" }))
             .await
             .0,
         StatusCode::NO_CONTENT
     );
-    page.is_whole(router, &handle, "the pause lifted").await;
+    page.is_whole(router, &handle, "the works let on").await;
 
     // An item is retitled.
     let asked = json!({

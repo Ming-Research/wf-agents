@@ -1,11 +1,12 @@
 //! Where a work stands (`Reading::rest`), at the corners the unit tests of `rest.rs` leave: the kinds of named test other
 //! than "all", a precondition that names a block's value, a block that has a default, the first of several stalled
-//! cells, and the limit of runs that only ask. What each expects is taken from the design tree: decision
-//! `a-work-no-cell-can-move-is-stalled` (a work that waits only for what cells write is stalled; one a person or a
-//! source outside the work can set going waits), decision `conditions-and-preconditions` (a precondition holds the work
-//! at its cell), decision `every-way-round-has-a-limit` (runs in a row that only ask for calls are limited) and
-//! decision `conditions-are-values-of-blocks` in `design/decisions/flow.md` (a block counts as its default before
-//! anyone writes it).
+//! cells, and the limit of runs that only ask. What each expects is taken from these rules: a work that waits only for
+//! what cells write is stalled, and one a person or a source outside the work can set going waits; a precondition holds
+//! the work at its cell (decision `conditions-and-preconditions`); runs in a row that only ask for calls are limited
+//! (decision `every-way-round-has-a-limit`); and a block counts as its default before anyone writes it.
+
+#[macro_use]
+extern crate test_support;
 
 // The tests use only part of the helper the tests of the deciding code share.
 #[allow(dead_code)]
@@ -196,8 +197,8 @@ fn the_first_cell_whose_preconditions_do_not_hold_names_the_stall_though_a_later
 
 #[test]
 fn a_named_test_over_a_block_that_has_a_default_holds_while_nobody_has_written_the_block() {
-    // A block counts as its default before anyone writes it (decision `conditions-are-values-of-blocks`): `later` runs
-    // while `mode` is on, which it is by default, and so is moving and not passed by.
+    // A block counts as its default before anyone writes it: `later` runs while `mode` is on, which it is by default,
+    // and so is moving and not passed by.
     let cells = vec![
         cell("first", &["brief"], &["b0"]),
         when_test("enabled", cell("later", &["b0"], &[])),
@@ -265,8 +266,7 @@ fn waiting_for_items(cells: Vec<Cell>, more: Vec<(TestName, Test)>) -> World {
     w
 }
 
-// Decisions a-work-no-cell-can-move-is-stalled (a work that a source outside the work can set going waits) and
-// dependencies-hold-a-started-work-where-it-would-run.
+// A work that a source outside the work can set going waits, held where its run would begin.
 #[test]
 fn a_work_held_for_the_items_that_also_lacks_what_only_cells_write_waits_where_it_would_stall() {
     let cells = vec![

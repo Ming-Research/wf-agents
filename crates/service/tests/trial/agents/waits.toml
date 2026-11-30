@@ -18,6 +18,11 @@ flagged_again = "The service's safety check flagged the round again, in the new 
 let_go = "Letting go of what the work held failed. The cause: {why}"
 no_model = "The service has no model {model}, which the level {level} runs on, as a round of work {work} found: {why}"
 failed = "The round failed. The cause: {why}"
+cache_miss_fault = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and nothing that comes before the session's messages had changed since the call before: wf-agents lost the session's cache, which the round wrote again."
+cache_miss_unknown = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and the work's records do not say why: the session's cache was lost, and the round wrote it again."
+batch_owner = "You paused every work that was going on, together, as batch {batch}."
+batch_engine = "The engine paused every work that was going on as it started again, together, as batch {batch}: none goes on until you start it."
+between = " "
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
 # a question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;
@@ -36,7 +41,7 @@ made = "The cell's run made {made} calls, its limit."
 ruling = "`{block}` keeps `{key}` from holding."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
-held = "The engine paused every work as it started again."
+held = "The engine paused the works that were going on as it started again. Still paused: {works}."
 agents = "The agents' command line cannot run. The cause: {why}"
 mend = "Sign it in again or install it; the engine lets the work go on once its check finds it runs."
 

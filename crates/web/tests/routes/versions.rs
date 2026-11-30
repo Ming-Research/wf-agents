@@ -55,6 +55,7 @@ fn kept(path: &Path) {
         by: decide::Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     };
     driver.happened(at(1500), first, paused).unwrap();
     let handed = engine::Handed {
@@ -64,7 +65,7 @@ fn kept(path: &Path) {
         value: None,
     };
     let came = Came::hands_in(vec![handed]);
-    let spent = work::Spent::default();
+    let spent = work::Spent::NOTHING;
     driver
         .happened(at(2000), first, Event::Returned { run: plan, came, spent })
         .unwrap();
