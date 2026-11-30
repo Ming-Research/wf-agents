@@ -1,6 +1,6 @@
 // The kind of each word of code the page draws, so that it is coloured by it: a keyword, a literal or a comment, read
-// by Prism in the language its file's name or its fence says (decision code-is-coloured-from-prisms-words). Prism only
-// reads the words: what it would write as markup is never taken. The languages are those most projects write.
+// by Prism in the language its file's name or its fence says. Prism only reads the words: what it would write as markup
+// is never taken. The languages are those most projects write.
 import Prism from 'prismjs';
 import { useMemo } from 'react';
 import 'prismjs/components/prism-markup';
@@ -102,6 +102,7 @@ export function grammarOf(path: string | null): Grammar | null {
 /// knows it.
 export function grammarNamed(name: string): Grammar | null {
   const lower = name.toLowerCase();
+  // default: a name that is no alias is itself the name of the language.
   const language = LANGUAGES[lower] ?? lower;
   const grammar: unknown = Object.prototype.hasOwnProperty.call(Prism.languages, language)
     ? Prism.languages[language]
@@ -124,6 +125,7 @@ export function codeKinds(text: string, grammar: Grammar): Uint8Array {
       for (const s of stream) walk(s, outer);
       return;
     }
+    // default: `alias` is an optional field of a Prism token: a token without one has only its type.
     const names = [stream.type, ...[stream.alias ?? []].flat()];
     const named = names.find((n) => n in KIND_OF);
     const kind = named === undefined ? undefined : KIND_OF[named];

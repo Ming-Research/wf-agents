@@ -57,6 +57,11 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         json!([]),
         "no check read a failed test on main: {system}"
     );
+    assert_eq!(
+        system["unreadMain"],
+        json!([]),
+        "no look at a head of main failed: {system}"
+    );
     assert_eq!(system["spent"], spent, "every round ended in all time: {system}");
     assert_eq!(system["byWork"], json!([{ "work": 1, "item": 1, "spent": spent }]));
     assert_eq!(system["byProject"], json!([{ "project": "trial", "spent": spent }]));
@@ -348,7 +353,7 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
     };
     let spent = engine::Spent {
         usd_micros: usd,
-        ..engine::Spent::default()
+        ..engine::Spent::NOTHING
     };
     let returned = engine::Event::Returned {
         run,
@@ -514,7 +519,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         uncached_tokens: 10,
         cached_tokens: 20,
         output_tokens: 3,
-        ..engine::Spent::default()
+        ..engine::Spent::NOTHING
     };
     happened(
         &mut driver,
@@ -595,7 +600,7 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
         uncached_tokens: 10,
         cached_tokens: 20,
         output_tokens: 3,
-        ..engine::Spent::default()
+        ..engine::Spent::NOTHING
     };
     happened(
         &mut driver,
@@ -691,7 +696,7 @@ fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::C
     let returned = engine::Event::Returned {
         run,
         came: engine::Came::asks(vec![ask]),
-        spent: engine::Spent::default(),
+        spent: engine::Spent::NOTHING,
     };
     happened(driver, at, work, returned);
     let call = (driver.pending().into_iter())
@@ -1053,7 +1058,7 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let run = driver.work(first).unwrap().work.records.rounds[0].run;
     let spent = engine::Spent {
         usd_micros: 7_000,
-        ..engine::Spent::default()
+        ..engine::Spent::NOTHING
     };
     happened(
         &mut driver,
@@ -1104,7 +1109,7 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let returned = engine::Event::Returned {
         run,
         came: engine::Came::default(),
-        spent: engine::Spent::default(),
+        spent: engine::Spent::NOTHING,
     };
     happened(&mut driver, START + 110 * S, work, returned);
     let at = work::Time(START + 200 * S);

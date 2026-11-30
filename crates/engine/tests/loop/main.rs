@@ -3,9 +3,13 @@
 //! design tree, never from its code. The tests are kept in modules by subject, so that a new test goes into
 //! the module of what it tests.
 
+#[macro_use]
+extern crate test_support;
+
 mod abandoning;
 mod calls;
 mod cancelling;
+mod changing_nothing;
 mod ending;
 mod events;
 mod failing;
@@ -24,6 +28,7 @@ mod pending;
 mod questions;
 mod rebuilt;
 mod refused;
+mod remarking;
 mod room;
 mod sessions;
 mod stalling;
@@ -248,7 +253,7 @@ fn spent(n: u64) -> Spent {
         uncached_tokens: 10 * n,
         cached_tokens: 100 * n,
         output_tokens: 1000 * n,
-        ..Default::default()
+        ..Spent::NOTHING
     }
 }
 

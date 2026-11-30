@@ -281,10 +281,12 @@ impl Observations {
         for row in rows {
             let mut standing = Standing {
                 title: row.title.clone(),
+                // default: an observation with no rows of tags has none, which is a legal list.
                 tags: tags.remove(&row.number).unwrap_or_default(),
                 taken_in_by: None,
                 deleted: false,
             };
+            // default: an observation with no rows of changes has none, which is a legal list.
             for change in changes.remove(&row.number).unwrap_or_default() {
                 standing.made(&change);
             }
@@ -338,7 +340,10 @@ impl Observations {
                         ),
                     })?;
                     let item = ItemNumber(item);
-                    let (item_title, project) = items.get(&item).cloned().unwrap_or_default();
+                    let (item_title, project) = items.get(&item).cloned().ok_or_else(|| Fault::Value {
+                        table: "observations",
+                        message: format!("O{}: its item {item} is not held", row.number, item = item.0),
+                    })?;
                     let from = FromRound {
                         work: WorkNumber(work),
                         item,

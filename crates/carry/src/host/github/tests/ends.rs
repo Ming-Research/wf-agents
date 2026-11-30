@@ -292,10 +292,9 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
 
 // A refusal keeps its kind through the check, and the first refused workflow, as they are declared, gives it: where the
 // first is refused for good and the second is a fault of GitHub's, the check fails for good; where the first is a fault of
-// GitHub's and the second is refused for good, the check is held. Reference: decision
-// `a-call-the-host-cannot-carry-out-for-now-is-held-and-asked-again` (a fault of GitHub's holds, a refusal does not)
-// and the plan's rule that the first error in the order of the declaration is the one returned. A check that returned the
-// last error, or one that said a held one wherever one workflow's was, would give the other kind.
+// GitHub's and the second is refused for good, the check is held. Reference: a fault of GitHub's holds, a refusal does
+// not; and the plan's rule that the first error in the order of the declaration is the one returned. A check that
+// returned the last error, or one that said a held one wherever one workflow's was, would give the other kind.
 #[tokio::test]
 async fn the_kind_of_the_first_refusal_in_declared_order_is_the_kind_the_check_fails_with() {
     let refused = "HTTP 422: refused for good";

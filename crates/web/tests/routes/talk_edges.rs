@@ -40,8 +40,7 @@ async fn counted(router: &axum::Router) -> (Value, Value, Value) {
     (work["waits"].clone(), work["ahead"].clone(), work["news"].clone())
 }
 
-// Reference: decision an-architects-unanswered-words-are-not-counted-as-waiting-on-the-owner (design/decisions/architect/
-// talk.md) and the owner's background, item 3: what the architect says to the owner and the owner has not answered is no
+// Reference: the owner's background, item 3: what the architect says to the owner and the owner has not answered is no
 // wait of the owner's, so `wait` gives no line for it and the item's summary does not count it among what waits on the
 // owner; of an item the owner does not follow, nothing is new for it either. Fails where the architect's words make a
 // `talk` line, change what an item says it waits for, or are new in an item that is not followed.
@@ -71,10 +70,10 @@ async fn what_the_architect_said_alone_is_given_to_no_one_and_is_counted_as_no_w
     assert_eq!(after["lines"], wait_before["lines"], "{after}");
 }
 
-// Reference: the contract of `wait` (decision nothing-is-pushed-to-the-planner): it returns when something needs whoever
-// plans the work. A message of the architect's own needs no one, so a request held open that its message wakes goes on
-// waiting rather than answering with nothing; the owner's words after it do answer. Fails where the architect's message
-// answers a held request, or where the owner's words said after it are not given.
+// Reference: the contract of `wait`: it returns when something needs whoever plans the work. A message of the
+// architect's own needs no one, so a request held open that its message wakes goes on waiting rather than answering
+// with nothing; the owner's words after it do answer. Fails where the architect's message answers a held request, or
+// where the owner's words said after it are not given.
 #[tokio::test(start_paused = true)]
 async fn a_request_held_open_goes_on_waiting_through_what_the_architect_says_and_is_answered_by_the_owner() {
     let running = running();

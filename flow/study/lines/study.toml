@@ -2,6 +2,5 @@
 # conclusion.
 reads_only = true
 rules = ["general", "engineering"]
-# Not below the deep research, whose question it also answers, and with no review or deep research behind it (decision
-# the-deep-research-and-the-plan-review-run-above).
+# Not below the deep research, whose question it also answers, and with no review or deep research behind it.
 levels_above = 1

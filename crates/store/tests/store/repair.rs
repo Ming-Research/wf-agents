@@ -9,7 +9,7 @@ fn spent(usd_micros: u64) -> Spent {
         uncached_tokens: 120,
         cached_tokens: 18_100,
         output_tokens: 30,
-        ..Spent::default()
+        ..Spent::NOTHING
     }
 }
 

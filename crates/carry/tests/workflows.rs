@@ -5,6 +5,9 @@
 //! changes what a green run means. GitHub is the reference for the workflow syntax; the comments at the head of each
 //! workflow say what it must and must not hold.
 
+#[macro_use]
+extern crate test_support;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

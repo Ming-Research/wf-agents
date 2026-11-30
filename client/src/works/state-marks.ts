@@ -96,6 +96,7 @@ export const CELL_LOOKS = Object.fromEntries(
 /// The colour a state is drawn in, as a value for CSS: a square's fill, or its ring where it is hollow; a dash's.
 export const colourOf = (state: RunState): string => {
   const look = RUN_STATES[state];
+  // default: a hollow square has no fill and is drawn in its ring's colour, as the comment says.
   return `var(${look.shape === 'square' ? (look.fill ?? look.edge) : look.fill})`;
 };
 

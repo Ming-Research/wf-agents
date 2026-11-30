@@ -80,12 +80,12 @@ impl Rounds for Starting {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         seen.push(round.item.continues.clone());
         if seen.len() == 1 {
-            reply.failed("neither side has the branch gone".to_string(), Spent::default());
+            reply.failed("neither side has the branch gone".to_string(), Spent::NOTHING);
         }
     }
 
     fn stop(&self, _: Round, reply: RoundReply) {
-        reply.failed("the round was stopped".to_string(), Spent::default());
+        reply.failed("the round was stopped".to_string(), Spent::NOTHING);
     }
 }
 

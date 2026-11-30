@@ -173,13 +173,13 @@ fn table<'a>(page: &'a SettingsPage, name: &str) -> &'a SettingsTable {
     page.tables
         .iter()
         .find(|t| t.name == name)
-        .unwrap_or_else(|| panic!("no table {name}: {page:#?}"))
+        .unwrap_or_else(|| panic!("no table {name}: {}", test_support::short(&page)))
 }
 
 fn key<'a>(page: &'a SettingsPage, name: &str, key: &str) -> &'a SettingsKey {
     (table(page, name).keys.iter())
         .find(|k| k.key == key)
-        .unwrap_or_else(|| panic!("no key {name}.{key}: {page:#?}"))
+        .unwrap_or_else(|| panic!("no key {name}.{key}: {}", test_support::short(&page)))
 }
 
 fn set(base: &str, sets: &[(&str, JsonValue)]) -> SettingsChange {
@@ -558,4 +558,22 @@ fn a_key_is_split_and_written_as_toml_writes_it() {
         toml_text(&serde_json::json!({ "most": 3, "names": ["a", "b"], "none": null })).as_deref(),
         Some("{ most = 3, names = [\"a\", \"b\"] }")
     );
+}
+
+// A change that could not be committed says the file is as it was only where it was put back: a file or an index that
+// could not be is said, and the message does not claim what is not known. Fails where the message always says it.
+#[test]
+fn a_change_that_could_not_be_committed_says_the_file_is_as_it_was_only_where_it_was_put_back() {
+    let put_back = not_committed("git commit: no identity", &[]);
+    assert_eq!(
+        put_back,
+        "the change could not be committed, and the file is as it was: git commit: no identity"
+    );
+    let failed = not_committed(
+        "git commit: no identity",
+        &["the file: install.toml: permission denied".to_string()],
+    );
+    assert!(!failed.contains("is as it was:"), "{failed}");
+    assert!(failed.contains("may not be as it was"), "{failed}");
+    assert!(failed.contains("the file: install.toml: permission denied"), "{failed}");
 }

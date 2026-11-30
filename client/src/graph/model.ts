@@ -185,11 +185,13 @@ export function mainPath(flow: Flow): MainPath {
   const before = (name: string): Set<string | null> | null => {
     const b = blocks.get(name);
     if (b === undefined || b.values === null) return null;
+    // default: a block with no default holds none.
     const first = new Set<string | null>([b.default ?? null]);
     const written = b.writtenBy.cells.length > 0 || b.writtenBy.people || b.writtenBy.outside !== null;
     if (written) for (const v of b.values) first.add(v);
     return first;
   };
+  // default: a name no walk has met has no known values, the type's null.
   const may = (known: Known, name: string) => (known.has(name) ? (known.get(name) ?? null) : before(name));
   const is = (known: Known, name: string, value: string): Holds => {
     const vs = may(known, name);
@@ -259,10 +261,13 @@ export function mainPath(flow: Flow): MainPath {
   // value at all, before anyone writes it.
   const pastWords = (fork: Fork, known: Known): string | null => {
     if (fork.block === null) return FAILS;
+    // default: a block with no known values leaves no words for the branch past the fork, as the comment above
+    // `pastWords` says.
     const left = [...(may(known, fork.block) ?? [])].filter((v): v is string => v !== null);
     return left.length > 0 ? left.join(', ') : null;
   };
   const go = (i: number, at: At | null, known: Known, ran: Cell[]) => {
+    // default: a walk that starts at no node has the empty text for its place in the key.
     const key = `${i}|${at?.node ?? ''}|${said(known)}|${ran.filter((c) => c.when.length > 0).map((c) => c.id)}`;
     if (walked.has(key)) return;
     walked.add(key);
@@ -284,6 +289,7 @@ export function mainPath(flow: Flow): MainPath {
       const block = open.length === 1 && open[0].on === 'block' ? open[0].block : null;
       // A branch past a fork that comes to a cell whose `when` is on the fork's block is a branch of that fork.
       const same = at?.past != null && block !== null && at.past.block === block ? at.past : null;
+      // default: a fork already made at this cell is taken again, else the cell's own is made.
       const fork = same ?? forks.get(forkNode(cell.id)) ?? { id: forkNode(cell.id), cell: cell.id, keys: open, block };
       forks.set(fork.id, fork);
       if (same === null) step(at, fork.id, cell.id, branchIn);
@@ -377,6 +383,7 @@ export function chartOf(flow: Flow): Chart {
     // What runs it from outside the cells: each datum or group its own file watches that people or a source outside
     // the work writes.
     for (const w of cell.watches) {
+      // default: a block the flow does not hold has no writer from outside.
       const outside = outsideOf(w.blocks.flatMap((b) => blocks.get(b) ?? []));
       const id = outsideNode(cell.id, w.name);
       if (outside === null || nodes.some((n) => n.id === id)) continue;
@@ -402,6 +409,7 @@ export function chartOf(flow: Flow): Chart {
   for (const s of steps) reached.add(s.to);
   edges.push(...steps);
   const out = new Map<string, ChartEdge[]>();
+  // default: the first step out of a node has none before it.
   for (const s of steps) out.set(s.source, [...(out.get(s.source) ?? []), s]);
   const isFork = (id: string) => id.startsWith('f:');
   /// The steps an arrow from `writer` into `reader` runs along: the last step of each way the main path goes from the
@@ -409,6 +417,7 @@ export function chartOf(flow: Flow): Chart {
   const along = (writer: Cell, reader: Cell): ChartEdge[] => {
     const found: ChartEdge[] = [];
     const seen = new Set<string>();
+    // default: a node no step leaves has no steps out.
     let at = out.get(cellNode(writer.id)) ?? [];
     while (at.length > 0) {
       const next: ChartEdge[] = [];
@@ -416,6 +425,7 @@ export function chartOf(flow: Flow): Chart {
         if (seen.has(s.id)) continue;
         seen.add(s.id);
         if (s.target === entryOf(reader)) found.push(s);
+        // default: a node no step leaves has no steps out.
         else if (isFork(s.target)) next.push(...(out.get(s.target) ?? []));
       }
       at = next;
@@ -431,6 +441,7 @@ export function chartOf(flow: Flow): Chart {
       if (reader.id === writer.id || !canRun(writer, reader)) continue;
       const carries = carried(flow, writer, reader);
       if (carries.length === 0) continue;
+      // default: only cells of `flow.cells` are read, and `place` holds all of them; the 0 is for the type only.
       const isBack = (place.get(writer.id) ?? 0) > (place.get(reader.id) ?? 0);
       const arrow = link({
         id: `a:${writer.id}>${reader.id}`,
@@ -459,7 +470,9 @@ export function chartOf(flow: Flow): Chart {
   // The ways back: one from a cell to every cell a fork's branches lead to is drawn into the fork, the forks taken in
   // the order of the walk, each way back drawn once; every other into the cell it runs.
   const used = new Set<string>();
+  // default: a fork no step leaves has no branches.
   const branchCells = (fork: string) => [...new Set((out.get(fork) ?? []).map((s) => s.to))];
+  // default: only cells of `flow.cells` are read, and `place` holds all of them; the 0 is for the type only.
   const ordered = [...path.forks].sort((a, b) => (place.get(a.cell) ?? 0) - (place.get(b.cell) ?? 0));
   for (const writer of flow.cells) {
     const mine = back.filter((a) => a.from === writer.id);
@@ -493,6 +506,7 @@ export function chartOf(flow: Flow): Chart {
   flow.cells.forEach((cell, i) => {
     if (i === 0 || reached.has(cell.id)) return;
     const source = cellNode(flow.cells[i - 1].id);
+    // default: a cell not left unreached is entered at its own entry.
     const target = unreached.get(cell.id) ?? entryOf(cell);
     edges.push(link({ id: `t:${cell.id}`, source, target, kind: 'tie', to: cell.id }));
   });
@@ -527,6 +541,7 @@ export function contextOf(flow: Flow, id: string): ContextTag[] {
         block: g.block,
         kind: g.kind,
         watched: watched.has(g.block),
+        // default: a block the flow does not hold has no writers.
         writers: block?.writtenBy.cells ?? [],
         outside: block ? outsideOf([block]) : null,
       };

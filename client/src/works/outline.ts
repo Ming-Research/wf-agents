@@ -20,8 +20,10 @@ function cellOf(c: OutlineCell, page: Pick<WorkPage, 'outline' | 'steps'>): Cell
   const agent = known ? c.agent : tried !== undefined;
   return {
     id: c.id,
+    // default: a cell the version does not have says so in words: `not in this version`, or `of a version not kept`.
     title: c.title ?? (page.outline.kept ? 'not in this version' : 'of a version not kept'),
     kind: agent ? 'agent' : 'engine',
+    // default: a cell with no session in a try has no line.
     line: known ? c.line : (tried?.session?.line ?? null),
     task: null,
     taskFile: null,

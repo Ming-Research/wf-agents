@@ -463,9 +463,9 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
 
 // The host's first answer to an act tells the act's round, while it is under way, that the host answered it: the check
 // reads main of the host first, and its round is told so before the verdict comes, which may be an hour after, so that
-// the acts' wait every work shares ends then and not at the check's end (decision one-goes-first-after-a-wait). It is
-// told once for the round. Fails where an act tells nothing until it comes back. Well under a second alone: a
-// repository on disk and the fake host, its verdict held until the test lets it go.
+// the acts' wait every work shares ends then and not at the check's end. It is told once for the round. Fails where an
+// act tells nothing until it comes back. Well under a second alone: a repository on disk and the fake host, its verdict
+// held until the test lets it go.
 #[tokio::test]
 async fn an_act_tells_its_round_once_the_host_answers_it_while_it_is_still_under_way() {
     let repo = Repo::new("true");

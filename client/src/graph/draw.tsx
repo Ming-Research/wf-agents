@@ -62,7 +62,7 @@ export function measure(text: string, font: string): number {
   if (canvas === undefined) {
     try {
       canvas = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
-    } catch {
+    } catch { // default: where no canvas can be made the width is estimated, as the comment says
       canvas = null;
     }
   }
@@ -70,6 +70,7 @@ export function measure(text: string, font: string): number {
     canvas.font = font;
     return canvas.measureText(text).width;
   }
+  // default: a font with no size is estimated at 12 px, as the comment above says; this is a measure and not data.
   const size = Number(/(\d+)px/.exec(font)?.[1] ?? '12');
   return text.length * size * (font.startsWith('600') ? 0.62 : 0.6);
 }
@@ -116,6 +117,7 @@ export type Measured = { size: Map<string, Size>; lines: Map<string, string[]> }
 /// The width of a tag of what the outside writes: its signs and its name.
 function tagWidth(n: ChartNode): number {
   const signs = (n.outside?.people ? 1 : 0) + (n.outside && n.outside.sources.length > 0 ? 1 : 0);
+  // default: a tag's name is always set by `chartOf`; null is only for cells, gates and forks on several keys.
   return Math.ceil(EDGES + PAD_X + signs * (SIGN + GAP) + measure(n.name ?? '', chartFonts().name) + PAD_X + 2);
 }
 
@@ -127,6 +129,7 @@ export function sizes(chart: Chart, flow: Flow): Measured {
   for (const n of chart.nodes) {
     if (n.kind === 'cell') {
       const cell = cells.get(n.cell);
+      // default: a cell the chart was made from is found, so the empty title is for the type only.
       const ls = wrapped(cell?.title ?? '', f.title, WRAP);
       lines.set(n.id, ls);
       const head = measure(n.cell, f.id) + GAP * 2 + measure(cell ? headFacts(cell).by : '', f.badge) + 2 * GAP;
@@ -163,6 +166,7 @@ export function wordsSize(words: string): Size {
 
 /// What an arrow's label says: of a branch of a fork, the branch first; then the names it carries.
 export function labelWords(e: ChartEdge): string {
+  // default: an arrow that leaves no fork has no branch.
   return [e.branch ?? '', e.label].filter((w) => w !== '').join(' ');
 }
 
@@ -315,6 +319,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
             <span className="cell-id">{cell.id}</span>
             <span className={`graph-badge ${cell.kind === 'agent' ? 'line-name' : ''}`}>{facts.by}</span>
           </span>
+          {/* default: a node with no wrapped lines shows its cell's title whole. */}
           {(measured.lines.get(n.id) ?? [cell.title]).map((l, i) => (
             <span key={i} className="graph-cell-title">
               {l}
@@ -372,6 +377,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
         </div>
       );
     }
+    // default: a tag's name is always set by `chartOf`; null is only for cells, gates and forks on several keys.
     const c = chosenOf(n.name ?? '', n.group);
     return (
       <button
@@ -424,6 +430,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
       className="graph-sheet"
       style={{ width, height }}
       onPointerOver={(ev) => {
+        // default: no edge under the pointer is none.
         const id = (ev.target as Element).closest('[data-edge]')?.getAttribute('data-edge') ?? null;
         if (id !== pointed) setPointed(id);
       }}
@@ -471,6 +478,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
         const l = laid.edges.get(e.id)?.label;
         if (!l || (e.carries.length === 0 && e.branch === null)) return null;
         // The arrow each name is of: of a step, the arrow folded into it that carries the name.
+        // default: where nothing is folded into an arrow, the arrow is itself.
         const of = (name: string) => e.folds.find((f) => f.carries.some((c) => c.name === name)) ?? e;
         return (
           <div

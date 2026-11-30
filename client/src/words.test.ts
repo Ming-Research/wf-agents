@@ -96,6 +96,24 @@ describe('the words of the page', () => {
         what: { kind: 'unknownSource', block: 'main', source: 'mirror' },
       }),
     ).toBe('main is written by the source mirror, which the engine does not have.');
+    expect(
+      faultWords({
+        file: 'flow.toml',
+        field: 'blocks.handed_in.values',
+        what: { kind: 'missingValue', block: 'handed_in', source: 'handed_in', values: ['yes'] },
+      }),
+    ).toBe(
+      'handed_in is written by the source handed_in, which writes yes, and it does not offer them as a choice.',
+    );
+    expect(
+      faultWords({
+        file: 'flow.toml',
+        field: 'blocks.waiting.writes',
+        what: { kind: 'missingText', block: 'waiting', source: 'asked', keys: ['waiting', 'between'] },
+      }),
+    ).toBe(
+      'waiting is written by the source asked, whose texts the engine fills, and its writes do not give waiting, between.',
+    );
     expect(faultWords({ file: 'flow.toml', field: 'tests.t.reads', what: { kind: 'readsEmpty', test: 't' } })).toBe(
       'The test t reads no block.',
     );

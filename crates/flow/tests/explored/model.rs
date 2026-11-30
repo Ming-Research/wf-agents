@@ -671,14 +671,19 @@ impl Model {
     }
 
     /// Each dialogue of a judge or a doubter with the maker it judges or doubts (design document `data-and-context`,
-    /// 36): a block a cell writes that runs a cell before it, which writes it too, and which runs the first again.
+    /// 36): a block a cell writes that runs a cell before it, which writes it too, and which runs the first again, each
+    /// watching it by its own name. A block that runs a cell as one of a group, such as the plan, is no dialogue: cells
+    /// on its writer's line that bring it up to date watch it so and write it, and say nothing to each other in it.
     pub fn dialogues(&self) -> BTreeSet<BlockId> {
         let cells = self.cells();
+        let by_name = |i: usize, block: &BlockId| {
+            let watched = self.watched[i].get(block).map(String::as_str);
+            cells[i].runs_on.contains(block) && watched == Some(block.as_str())
+        };
         let mut dialogues = BTreeSet::new();
-        for (a, judge) in cells.iter().enumerate() {
-            for o in self.backward[a].iter().filter(|o| judge.runs_on.contains(*o)) {
-                let answered =
-                    (cells.iter().take(a)).any(|maker| maker.runs_on.contains(o) && maker.outputs.contains(o));
+        for (a, backward) in self.backward.iter().enumerate() {
+            for o in backward.iter().filter(|&o| by_name(a, o)) {
+                let answered = (0..a).any(|maker| by_name(maker, o) && cells[maker].outputs.contains(o));
                 if answered {
                     dialogues.insert(o.clone());
                 }

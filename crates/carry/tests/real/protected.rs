@@ -44,7 +44,7 @@ async fn a_build_that_changes_the_guide_is_sent_back_until_it_says_why_and_the_o
     let Some(Question::Asked { ask, reasons, .. }) = kept.question(asked[0]) else {
         panic!("the question is not asked: {:?}", kept.question(asked[0]));
     };
-    let said = "`AGENTS.md`: The build needs the line.\n\n```diff\n";
+    let said = "`AGENTS.md` (+5 −0 words): The build needs the line.\n\n```diff\n";
     let (why, line) = (
         ask.find(said).expect(ask),
         ask.find("+A line the build added.").expect(ask),

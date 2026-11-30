@@ -16,7 +16,7 @@ function stored(): Theme {
   try {
     const v = localStorage.getItem(KEY);
     return v === 'light' || v === 'dark' || v === 'auto' ? v : DEFAULT;
-  } catch {
+  } catch { // default: no theme kept, or one that is not a theme, is the default theme
     return DEFAULT;
   }
 }
@@ -39,7 +39,7 @@ export function useTheme(): [Theme, (t: Theme) => void] {
     draw(theme);
     try {
       localStorage.setItem(KEY, theme);
-    } catch {
+    } catch { // default: a browser that refuses the theme keeps it only where it lets it be
       // Kept only where the browser lets it be.
     }
   }, [theme]);

@@ -118,6 +118,7 @@ export function DoneList({ underWay, follow, load, shown }: {
     if (!shown || told.current) return;
     if (!following.current) {
       let alive = true;
+      // default: a failed read is said as `It could not be read` by `setFailed`.
       latest.current.load().then(
         (all) => {
           if (!alive) return;
@@ -144,6 +145,7 @@ export function DoneList({ underWay, follow, load, shown }: {
             return;
           }
           held.current += 1;
+          // default: the list is none while the read is under way, and the first thing done starts it.
           setDone((was) => [...(was ?? []), d]);
         },
         end: () => {
@@ -167,6 +169,8 @@ export function DoneList({ underWay, follow, load, shown }: {
       if (timer !== null) clearTimeout(timer);
     };
   }, [shown]);
+  // default: `done` is none only while the read is under way, which is said as `Reading`, so only a list that was given
+  // is drawn.
   const all = done ?? [];
   const before = Math.max(0, all.length - OPEN_DONE);
   const from = open ? 0 : before;

@@ -134,7 +134,6 @@ export function fakeShown(count: number): Shown[] {
     asks: i.state === 'waiting' ? 1 : 0,
     ahead: 0,
     deliver: false,
-    begun: i.state !== 'new',
     underWay: i.state === 'working' || i.state === 'waiting',
     shadow: false,
     stands: work(i),
