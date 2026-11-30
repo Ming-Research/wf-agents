@@ -6,6 +6,7 @@
 //! lacks is said by what it was and what the work lacks ([`Lacks`]).
 
 use decide::{BlockId, CallId, CellId, End, Outsider, RunId};
+use engine::remark::NoRemark;
 use engine::spoken::NoOne;
 use engine::{Effect, Event, Refused};
 use flow::agents::{Waits, fill, sentence};
@@ -164,6 +165,7 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
         Refused::NotCancelled => w.not_cancelled.clone(),
         Refused::AlreadyStopped => w.already_stopped.clone(),
         Refused::NoOneSpokenTo(why) => no_one_clause(waits, why),
+        Refused::NoRemark(why) => no_remark_clause(waits, why),
         Refused::RunLacks { run, what } => fill(&w.run_lacks, &[("run", &run.0.to_string()), ("lack", *what)]),
         Refused::NotInstalled => w.not_installed.clone(),
     }
@@ -180,6 +182,42 @@ pub fn no_one_clause(waits: &Waits, why: &NoOne) -> String {
         NoOne::NotReached(line) => fill(&w.no_one_not_reached, &[("line", line)]),
         NoOne::NotSpokenTo(cell) => fill(&w.no_one_not_spoken_to, &[("cell", &cell.to_string())]),
         NoOne::Skipped(cell) => fill(&w.no_one_skipped, &[("cell", &cell.to_string())]),
+    }
+}
+
+/// Why the architect's remark on a question is not taken, as a clause. A question the work has not is said as the flow
+/// says it of any other act.
+fn no_remark_clause(waits: &Waits, why: &NoRemark) -> String {
+    let w = &waits.refused_why;
+    match why {
+        NoRemark::Ended => w.no_remark_ended.clone(),
+        NoRemark::Empty => w.no_remark_empty.clone(),
+        NoRemark::NoSuchQuestion(question) => fill(&w.no_such_question, &[("question", question)]),
+        NoRemark::Withdrawn(question) => fill(&w.no_remark_withdrawn, &[("question", question)]),
+        NoRemark::NotTheLatest {
+            question,
+            version,
+            latest: Some(latest),
+        } => fill(
+            &w.no_remark_not_the_latest,
+            &[
+                ("question", question),
+                ("version", &version.to_string()),
+                ("latest", &latest.to_string()),
+            ],
+        ),
+        NoRemark::NotTheLatest {
+            question,
+            version,
+            latest: None,
+        } => fill(
+            &w.no_remark_no_latest,
+            &[("question", question), ("version", &version.to_string())],
+        ),
+        NoRemark::Answered { question, option } => fill(
+            &w.no_remark_answered,
+            &[("question", question), ("option", &option.to_string())],
+        ),
     }
 }
 

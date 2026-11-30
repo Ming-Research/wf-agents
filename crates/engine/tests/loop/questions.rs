@@ -231,7 +231,7 @@ impl W {
     }
 
     /// The value and the words of the latest version of `asked`; none where it was never written.
-    fn asked(&self) -> Option<(String, String)> {
+    pub(super) fn asked(&self) -> Option<(String, String)> {
         let latest = (self.work.records.written.iter()).rfind(|w| w.block.as_str() == "asked")?;
         let content = self.work.contents[&(BlockId::from("asked"), latest.at)].clone();
         Some((latest.value.clone().expect("a choice"), content))

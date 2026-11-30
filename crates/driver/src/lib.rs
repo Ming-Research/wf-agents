@@ -305,6 +305,21 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
             &waits.refused_why.not_the_latest_withdrawn,
         ),
         ("refused_why.already_answered", &waits.refused_why.already_answered),
+        ("refused_why.no_remark_ended", &waits.refused_why.no_remark_ended),
+        ("refused_why.no_remark_empty", &waits.refused_why.no_remark_empty),
+        (
+            "refused_why.no_remark_withdrawn",
+            &waits.refused_why.no_remark_withdrawn,
+        ),
+        (
+            "refused_why.no_remark_not_the_latest",
+            &waits.refused_why.no_remark_not_the_latest,
+        ),
+        (
+            "refused_why.no_remark_no_latest",
+            &waits.refused_why.no_remark_no_latest,
+        ),
+        ("refused_why.no_remark_answered", &waits.refused_why.no_remark_answered),
         ("refused_why.run_lacks", &waits.refused_why.run_lacks),
         ("refused_why.no_such_version", &waits.refused_why.no_such_version),
         ("refused_why.not_an_option", &waits.refused_why.not_an_option),

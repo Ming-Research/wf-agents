@@ -28,6 +28,7 @@
 //! - [`handed_in`]: the block that says a cell has handed its work in.
 //! - [`handle`](mod@handle): the loop.
 //! - [`held`](mod@held): what holds a work back, as the loop leaves it.
+//! - [`remark`](mod@remark): the architect's remarks on the questions put to the owner.
 //! - [`spoken`]: what the owner says to a work, the cell the engine chooses for it, and what its cells answer.
 
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub mod event;
 pub mod handed_in;
 pub mod handle;
 pub mod held;
+pub mod remark;
 pub mod spoken;
 
 /// The key, in the `writes` of a block of a source the engine writes, of the one text the engine writes into it whole.

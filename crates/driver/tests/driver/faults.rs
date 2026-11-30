@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use decide::{BlockId, CallId, CellId, Decision, End, Outsider, RunId};
 use driver::DEPENDENCIES;
 use engine::Refused;
+use engine::remark::NoRemark;
 use engine::spoken::NoOne;
 use flow::{Compiled, Fault, FaultKind, Has};
 use tempfile::TempDir;
@@ -427,9 +428,10 @@ fn a_flow_written_before_flows_were_laid_out_takes_the_words_beside_it_and_witho
 
 // A refusal is told by one clause, the flow's: what a person is told whose request the work refused, on the owner's page
 // and in the command line, and the reason of the pause of a work that refused what a carrier gave, are filled from the
-// same words. Every refusal, and each reason no cell takes the owner's words, has a clause of the repository's own
-// words that says what it is about, that has no place left unfilled, and that no other has the words of. The two reasons
-// that name a line or a cell the flow lacks are said as the refusals of the same cause are.
+// same words. Every refusal, each reason no cell takes the owner's words and each reason a remark is not taken, has a
+// clause of the repository's own words that says what it is about, that has no place left unfilled, and that no other
+// has the words of. The reasons that name a line, a cell or a question the flow or the work lacks are said as the
+// refusals of the same cause are.
 #[test]
 fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_is_about_and_no_two_are_alike() {
     let read = copied();
@@ -441,6 +443,7 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
         "check".to_string(),
     );
     let no_one = |why| Refused::NoOneSpokenTo(why);
+    let no_remark = |why| Refused::NoRemark(why);
     let cases: Vec<(Refused, &[&str])> = vec![
         (Refused::NoSuchBlock(code.clone()), &["no block `code`"]),
         (
@@ -553,6 +556,42 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
             Refused::WithoutEnd(Decision::Ended(End::Merged)),
             &["without end", "Ended(Merged)"],
         ),
+        (no_remark(NoRemark::Ended), &["has ended", "no question of it waits"]),
+        (no_remark(NoRemark::Empty), &["remark says nothing"]),
+        (
+            no_remark(NoRemark::Withdrawn(question.clone())),
+            &["question `check` was withdrawn", "takes no remark"],
+        ),
+        (
+            no_remark(NoRemark::NotTheLatest {
+                question: question.clone(),
+                version: 1,
+                latest: Some(2),
+            }),
+            &[
+                "version 1 of the question `check`",
+                "which is version 2",
+                "remark on that",
+            ],
+        ),
+        (
+            no_remark(NoRemark::NotTheLatest {
+                question: question.clone(),
+                version: 1,
+                latest: None,
+            }),
+            &[
+                "version 1 of the question `check`",
+                "no version of its cell's questions",
+            ],
+        ),
+        (
+            no_remark(NoRemark::Answered {
+                question: question.clone(),
+                option: 2,
+            }),
+            &["question `check` is answered already", "option 2", "takes no remark"],
+        ),
         (no_one(NoOne::Ended), &["has ended"]),
         (
             no_one(NoOne::NoneOfTheLine(line.clone())),
@@ -585,6 +624,10 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
     for (named, refused) in [
         (no_one(NoOne::NoSuchLine(line.clone())), Refused::NoSuchLine(line)),
         (no_one(NoOne::NoSuchCell(cell.clone())), Refused::NoSuchCell(cell)),
+        (
+            no_remark(NoRemark::NoSuchQuestion(question.clone())),
+            Refused::NoSuchQuestion(question),
+        ),
     ] {
         assert_eq!(
             driver::refused_clause(&flow.waits, &named),
