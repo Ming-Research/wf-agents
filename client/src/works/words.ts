@@ -28,6 +28,12 @@ import type {
 import type { OrderBy, Way } from './placing';
 import { waitsOf } from './waiting';
 
+/// What a list grouped by project says where the installation's projects could not be read: why, and that the list holds
+/// only the projects of its rows. One text for every page that groups by project (the console, the works, the
+/// observations).
+export const projectsUnread = (why: string): string =>
+  `The page could not read the installation's projects: ${why}. A project with no item yet is not listed.`;
+
 /// A piece of a line of words: the page's own words, a name or a value as the files write it, drawn in monospace, or a
 /// link out of the page, by its words.
 export type Part = string | { name: string } | { link: string; href: string };
@@ -166,8 +172,12 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /// What was taken, in one line: `$0.42 · 14k tokens`, or `$0.42 and more not known · 14k tokens` where some of the
 /// cost is not known; how long it took is said where it began.
 export function spentWords(spent: Spent): string {
-  const cost = spent.unpriced ? `${dollars(spent.usdMicros)} and more not known` : dollars(spent.usdMicros);
-  return [cost, `${tokens(allTokens(spent))} tokens`].join(' · ');
+  return [costWords(spent), `${tokens(allTokens(spent))} tokens`].join(' · ');
+}
+
+/// What was spent, in dollars, `$0.42`, or `$0.42 and more not known` where some of the cost is not known.
+export function costWords(spent: Pick<Spent, 'usdMicros' | 'unpriced'>): string {
+  return spent.unpriced ? `${dollars(spent.usdMicros)} and more not known` : dollars(spent.usdMicros);
 }
 
 /// The tokens apart, for a panel: `12k in, 3k written to the cache, 8.1k from the cache, 2.1k out`; with, where the

@@ -285,6 +285,8 @@ export type What =
   | { kind: 'noWriter'; block: string }
   | { kind: 'noReader'; block: string }
   | { kind: 'unknownSource'; block: string; source: string }
+  | { kind: 'missingText'; block: string; source: string; keys: string[] }
+  | { kind: 'missingValue'; block: string; source: string; values: string[] }
   | { kind: 'notAChoice'; block: string }
   | { kind: 'notAValue'; block: string; is: string }
   | { kind: 'conditionOnOwnOutput'; block: string }

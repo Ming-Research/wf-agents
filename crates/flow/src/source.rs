@@ -786,6 +786,19 @@ impl Texts {
         self.0.iter().find(|(n, _)| n == name).map(|(_, text)| text.as_str())
     }
 
+    /// The text of this name in the `writes` of a block of a source the engine fills texts for: the compiler refuses a
+    /// flow whose block lacks one the engine names to it ([`crate::Has::texts`]), so a block of a flow that compiled
+    /// has it, and a flow compiled with no such names to refuse is one the engine must not run. Where it is missing,
+    /// the engine stops, saying which: no text is written empty in its place.
+    pub fn must(&self, name: &str) -> &str {
+        self.get(name).unwrap_or_else(|| {
+            panic!(
+                "the writes of a block lack the text `{name}`, which the engine fills: the compiler refuses a flow \
+                 whose block lacks it, so this flow was not compiled with what the engine needs of it"
+            )
+        })
+    }
+
     /// Whether it holds no text.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

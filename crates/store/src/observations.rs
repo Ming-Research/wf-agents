@@ -338,7 +338,10 @@ impl Observations {
                         ),
                     })?;
                     let item = ItemNumber(item);
-                    let (item_title, project) = items.get(&item).cloned().unwrap_or_default();
+                    let (item_title, project) = items.get(&item).cloned().ok_or_else(|| Fault::Value {
+                        table: "observations",
+                        message: format!("O{}: its item {item} is not held", row.number, item = item.0),
+                    })?;
                     let from = FromRound {
                         work: WorkNumber(work),
                         item,

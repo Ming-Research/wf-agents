@@ -255,7 +255,7 @@ impl Rounds for ByProject<dyn Rounds> {
     fn give(&self, round: Round, reply: RoundReply) {
         match of(&self.of, &round.item) {
             Ok(rounds) => rounds.give(round, reply),
-            Err(why) => reply.failed(why, Spent::default()),
+            Err(why) => reply.failed(why, Spent::NOTHING),
         }
     }
 
@@ -263,7 +263,7 @@ impl Rounds for ByProject<dyn Rounds> {
         match of(&self.of, &round.item) {
             Ok(rounds) => rounds.stop(round, reply),
             // Nothing was carried out for it: the round ends with nothing.
-            Err(_) => reply.ended(engine::Came::hands_in(Vec::new()), Spent::default()),
+            Err(_) => reply.ended(engine::Came::hands_in(Vec::new()), Spent::NOTHING),
         }
     }
 

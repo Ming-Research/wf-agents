@@ -837,7 +837,7 @@ impl History {
             uncached_tokens: self.step as u64,
             cached_tokens: 0,
             output_tokens: 1,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     }
 
@@ -1004,7 +1004,7 @@ impl History {
                 let returned = Event::Returned {
                     run: RunId(10_000),
                     came: Came::asks(vec![]),
-                    spent: Spent::default(),
+                    spent: Spent::NOTHING,
                 };
                 d.happened(now, work, returned).map(drop)
             }

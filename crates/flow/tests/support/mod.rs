@@ -40,6 +40,9 @@ shown = true
 [blocks.main]
 outside = "main"
 
+[blocks.main.writes]
+text = "The main branch {main} is at {head}."
+
 [blocks.ci]
 values = ["green", "red"]
 
@@ -180,6 +183,7 @@ pub fn has() -> Has {
         acts: names(&["check", "merge"]),
         tools: names(&["query", "run_tests"]),
         system: names(&["guide", "tree_rules"]),
+        ..Default::default()
     }
 }
 

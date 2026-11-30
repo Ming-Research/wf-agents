@@ -9,7 +9,7 @@ import { useCallback, useState } from 'react';
 import { useMockEngine } from './engine-mock';
 import { mocksShown } from './mock-data';
 import { Button, Switch } from './parts';
-import type { Items } from './works-api';
+import type { EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
 import { clock } from './works/words';
 import { useChanges, useItems, useReading, useSource } from './works/source';
@@ -34,6 +34,8 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   const { value: real, read: readEngine } = useReading(loadEngine);
   useChanges(readEngine, readEngine);
   const [sending, setSending] = useState(false);
+  // Why the engine refused the act the owner sent last, or why it could not be sent; none once another is sent.
+  const [refused, setRefused] = useState<string | null>(null);
   const lost = useStreamLost();
   // How many works go on and how many stand paused together, by who pressed; with the mocks, made-up ones.
   const everyone = items?.items.length ?? 0;
@@ -43,29 +45,31 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   const together = byOwner + byEngine;
   const since = mocks ? null : (real?.pausedTogether.since ?? null);
   const warm = mocks ? mock.keepWarm : real !== null && real.keepWarm;
+  // Sends an act on the engine, once at a time. The engine is read again whether it took the act or not, and a refusal is
+  // said beside the buttons until the next act.
+  const send = (act: EngineAct) => {
+    if (sending || source.actOnEngine === undefined) return;
+    setSending(true);
+    setRefused(null);
+    void source
+      .actOnEngine(act)
+      .catch((e: unknown) => setRefused(e instanceof Error ? e.message : String(e)))
+      .then(() => readEngine())
+      .finally(() => setSending(false));
+  };
   const setWarm = (on: boolean) => {
     if (mocks) {
       change({ keepWarm: on });
       return;
     }
-    if (sending || source.actOnEngine === undefined) return;
-    setSending(true);
-    void source
-      .actOnEngine({ kind: 'keepWarm', on })
-      .then(readEngine, readEngine)
-      .finally(() => setSending(false));
+    send({ kind: 'keepWarm', on });
   };
   const act = (kind: 'pause' | 'resume') => {
     if (mocks) {
       change({ paused: kind === 'pause' });
       return;
     }
-    if (sending || source.actOnEngine === undefined) return;
-    setSending(true);
-    void source
-      .actOnEngine({ kind })
-      .then(readEngine, readEngine)
-      .finally(() => setSending(false));
+    send({ kind });
   };
   if (items === null || lost) {
     return (
@@ -154,6 +158,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
           <span className="muted" title="Rounds of agents under way / how many may go on at once.">
             Slots {mocks || real === null ? `${running}/${mock.slots}` : `${real.taken}/${real.slots}`}
           </span>
+          {refused !== null && <span className="failed small">{refused}</span>}
         </>
       )}
     </div>

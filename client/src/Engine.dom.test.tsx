@@ -179,4 +179,47 @@ describe("the bar's engine part", () => {
     await settle();
     expect(reads).toBe(3);
   });
+
+  // An act the engine refuses is told where the owner sent it, beside the buttons, and the next act clears it. Fails
+  // where the rejection is dropped by reading the engine again, as the owner would see the button do nothing.
+  it('says why the engine refused a pause the owner sent, and clears it once another act is sent', async () => {
+    let refusing = true;
+    const acts: unknown[] = [];
+    const source = {
+      loadEngine: async () => engineWith({ going: 5 }),
+      changes: () => () => undefined,
+      actOnEngine: async (what: unknown) => {
+        acts.push(what);
+        if (refusing) throw new Error('the engine refused: it is going down');
+        return null;
+      },
+    } as unknown as Source;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() =>
+      root.render(
+        <SourceContext.Provider value={source}>
+          <Engine items={fixtureItems()} failed={null} />
+        </SourceContext.Provider>,
+      ),
+    );
+    unmounts.push(() => act(() => root.unmount()));
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await settle();
+    const pause = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Pause all');
+    expect(container.querySelector('.failed')).toBeNull();
+    act(() => pause()?.click());
+    await settle();
+    expect(acts).toEqual([{ kind: 'pause' }]);
+    expect(container.querySelector('.failed')?.textContent).toBe('the engine refused: it is going down');
+    refusing = false;
+    act(() => pause()?.click());
+    await settle();
+    expect(acts).toEqual([{ kind: 'pause' }, { kind: 'pause' }]);
+    expect(container.querySelector('.failed')).toBeNull();
+  });
 });

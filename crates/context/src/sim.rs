@@ -274,7 +274,7 @@ impl Sim {
             uncached_tokens: 100,
             output_tokens: 10,
             compactions,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         self.take(Event::Returned {
             run: round.run,
@@ -306,7 +306,7 @@ impl Sim {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
         self.take(Event::Resumed);
     }
@@ -330,7 +330,7 @@ impl Sim {
             failure,
             resets: None,
             hindrance: None,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     }
 

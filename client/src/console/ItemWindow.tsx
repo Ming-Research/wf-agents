@@ -2062,7 +2062,7 @@ function sentBackOf(w: Summary, page: WorkPage | null): number {
 /// removed or that it is binary, and that it is not committed where only the work's worktree holds its change; a press
 /// on a file's path opens its diff, drawn as a diff in a passage is. Read while the tab shows it, and again each time
 /// the work's count of what it changed changes, what was read standing meanwhile; nothing where the work has nothing
-/// to tell, as before its branch is made.
+/// to tell, as before its branch is made, and, where git could not say, the reason, in the look of a refusal.
 function Changes({ w, reader }: { w: Summary; reader: Reader }) {
   const changed = w.changed ?? null;
   const of = changed === null ? null : `${changed.files} ${changed.added} ${changed.removed}`;
@@ -2078,6 +2078,9 @@ function Changes({ w, reader }: { w: Summary; reader: Reader }) {
       alive = false;
     };
   }, [reader, of]);
+  if (w.lookFailed != null) {
+    return <p className="failed small">{`git's account of this work cannot be read: ${w.lookFailed}`}</p>;
+  }
   if (changed === null) return null;
   return (
     <Fold title="Files changed" count={changed.files}>

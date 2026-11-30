@@ -808,6 +808,14 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    // Every entry has a time, as readers of the work take it: where one has none, it would be read as when nothing
+    // happened or as now.
+    if let Some(at) = out.untimed() {
+        return Err(Fault::Value {
+            table: "moments",
+            message: format!("the entry at place {} of {work} has no moment that covers it", at.0),
+        });
+    }
     Ok(out)
 }
 

@@ -433,6 +433,9 @@ pub enum Refused {
     AlreadyStopped,
     /// No cell can take the owner's words, for this reason: they go to no other.
     NoOneSpokenTo(NoOne),
+    /// The work's records lack, of a run under way, what a round of it needs: they were not kept as the engine keeps
+    /// them, and the run cannot be carried on.
+    RunLacks { run: RunId, what: &'static str },
     /// The work ended on a version of its flow that is not installed, or on none that was kept, and no flow decides it
     /// now: what happened would be decided by one.
     NotInstalled,

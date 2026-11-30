@@ -31,10 +31,11 @@ struct PrintedUsage {
     cache_creation_input_tokens: Option<u64>,
 }
 
-/// What a line at the end of the stream is: the result, a `system` line of the command line's own, or anything else.
+/// What a line at the end of the stream is: the result, a `system` line of the command line's own, a line that is no
+/// JSON, or anything else.
 pub fn ending(line: &[u8]) -> Ending {
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
-        return Ending::Other;
+        return Ending::Unreadable;
     };
     match value["type"].as_str() {
         Some("result") => Ending::Result,
@@ -107,4 +108,20 @@ fn subject(input: &Value) -> Option<&str> {
     ["command", "file_path", "path", "pattern", "description", "url", "query"]
         .iter()
         .find_map(|key| input[*key].as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A line that is no JSON, or no text, is not the end of a stream that gave nothing yet: it is told apart from the
+    // program's own lines, which are JSON.
+    #[test]
+    fn a_line_that_is_no_json_is_unreadable_and_a_line_of_the_programs_is_not() {
+        assert_eq!(ending(b"Segmentation fault"), Ending::Unreadable);
+        assert_eq!(ending(&[0xff, 0xfe, b'{']), Ending::Unreadable);
+        assert_eq!(ending(br#"{"type":"result","is_error":false}"#), Ending::Result);
+        assert_eq!(ending(br#"{"type":"system","subtype":"task_summary"}"#), Ending::After);
+        assert_eq!(ending(br#"{"type":"assistant","message":{}}"#), Ending::Other);
+    }
 }

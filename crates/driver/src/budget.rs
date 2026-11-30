@@ -88,7 +88,7 @@ mod tests {
             work.records.returned.push(Returned { run, at: Seq(*at) });
             let spent = Spent {
                 usd_micros: *usd,
-                ..Spent::default()
+                ..Spent::NOTHING
             };
             work.spent.insert((run, number + 1), spent);
         }
@@ -204,7 +204,7 @@ mod tests {
             (run, 1),
             Spent {
                 usd_micros: 1_200_000,
-                ..Spent::default()
+                ..Spent::NOTHING
             },
         );
         assert_eq!(BUDGET.bar(&work), 1_000_000, "its pause holding");
@@ -226,7 +226,7 @@ mod tests {
             session: 0,
             spent: Spent {
                 usd_micros: 200_000,
-                ..Spent::default()
+                ..Spent::NOTHING
             },
             failed: None,
         });

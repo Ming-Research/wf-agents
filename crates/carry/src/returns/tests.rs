@@ -68,7 +68,18 @@ pub(crate) fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compil
         ),
         (
             "../data/of_a_cell/questions.toml",
-            "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\n[shape]\ntype = \"array\"\n",
+            concat!(
+                "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\n[shape]\ntype = \"array\"\n\n[writes]\n",
+                "text = \"`{question}`, version {version}, answered:\\n- option {option}, {does}: {follows}\"\n",
+                "why = \"\\nWhy: {why}\"\n",
+                "asked = \"`{question}`, version {version}, asked: {ask}{options}{recommends}{waits}\"\n",
+                "asked_anew = \"`{question}`, version {version}, asked anew in place of version {was}: {ask}{options}{recommends}{waits}\"\n",
+                "option = \"\\n- option {option}, {does}: {follows}\"\n",
+                "recommends = \"\\nRecommended: option {option}.\"\n",
+                "waits = \"\\nThe work waits for the answer.\"\n",
+                "goes_on = \"\\nThe work goes on by the recommendation.\"\n",
+                "withdrawn = \"`{question}`, version {was}, withdrawn.{reason}\"\n",
+            ),
         ),
         (
             "../agents/waits.toml",

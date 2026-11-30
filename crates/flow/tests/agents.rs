@@ -1052,6 +1052,33 @@ fn a_part_of_the_message_other_than_the_context_that_names_an_order_is_refused()
     );
 }
 
+// A part that tells an item for each block taken or each datum new has the words of each item in `each`; one without it is
+// refused, saying which part, where it would tell each item as an empty line. A few files read: milliseconds.
+#[test]
+fn a_part_that_tells_each_item_and_gives_no_words_for_one_is_refused() {
+    for part in ["taken", "new"] {
+        let dir = copy(&format!("no-each-{part}"));
+        let message = dir.join("agents/message/message.toml");
+        let text = fs::read_to_string(&message).unwrap();
+        // The line `each = ...` of the part, which follows the line that names it.
+        let at = text
+            .find(&format!("part = \"{part}\"\n"))
+            .expect("the words have the part");
+        let each = at + text[at..].find("\neach = ").expect("the part has its `each`") + 1;
+        let end = each + text[each..].find('\n').expect("the line ends") + 1;
+        fs::write(&message, format!("{}{}", &text[..each], &text[end..])).unwrap();
+        let read = agents::read(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        let refused = read.map(|_| ()).unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "the part {part} has no `each`, the words of each item it tells"
+            )),
+            "{refused}"
+        );
+    }
+}
+
 /// The text of `file` under `agents/` in a copy of the files with `key` of `table` taken out, or set to `to`.
 fn with_key(dir: &Path, file: &str, table: &[&str], key: &str, to: Option<&str>) -> (PathBuf, String) {
     let path = dir.join("agents").join(file);

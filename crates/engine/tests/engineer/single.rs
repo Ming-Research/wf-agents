@@ -78,7 +78,7 @@ impl W {
         self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     }
 
@@ -94,7 +94,7 @@ impl W {
         self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     }
 
@@ -118,7 +118,7 @@ impl W {
         self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     }
 
@@ -131,7 +131,7 @@ impl W {
         self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         })
     }
 
@@ -250,7 +250,7 @@ fn both_reviews_of_the_plan_run_on_a_plan_the_research_wrote() {
     w.on(Event::Returned {
         run,
         came,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     // The plan's second look finds no better way, and changes nothing.
     w.hands_in("R2", &[], Vec::new());
@@ -450,7 +450,7 @@ fn a_write_of_a_cell_s_words_holds_nothing_by_the_answer_kept_not_by_the_words_h
     w.on(Event::Returned {
         run,
         came,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     let finished = (w.work.records.finished.iter())
         .find(|f| f.run == run)
@@ -651,7 +651,7 @@ fn the_better_way_cell_runs_until_it_has_handed_in_once() {
         failure: decide::run::Failure::Other,
         resets: None,
         hindrance: None,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     assert_eq!(handed_in(&w), 0, "a round that failed hands in nothing");
     w.on(Event::Resumed);
@@ -669,7 +669,7 @@ fn the_better_way_cell_runs_until_it_has_handed_in_once() {
     let effects = w.on(Event::Returned {
         run,
         came: asks,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     assert_eq!(handed_in(&w), 0, "a run that only asked for a tool hands in nothing");
     for effect in effects {

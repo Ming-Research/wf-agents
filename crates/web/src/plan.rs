@@ -418,14 +418,15 @@ pub enum Field {
 }
 
 impl Hits {
-    /// The hits of the text, at most `limit`; none for a text of no words.
-    pub fn of(driver: &Driver, text: &str, limit: usize) -> Hits {
+    /// The hits of the text, at most `limit`; none for a text of no words. Why not, where a work's records keep no time
+    /// for the entry that gives a reason: it is not shown as at the start of 1970.
+    pub fn of(driver: &Driver, text: &str, limit: usize) -> Result<Hits, String> {
         let needle = text.to_lowercase();
         if needle.trim().is_empty() {
-            return Hits {
+            return Ok(Hits {
                 hits: Vec::new(),
                 more: 0,
-            };
+            });
         }
         let mut found: Vec<(u8, std::cmp::Reverse<u64>, Hit)> = Vec::new();
         for kept in driver.works() {
@@ -464,24 +465,30 @@ impl Hits {
                     place(2, Field::Why { time: change.at.0 }, why);
                 }
             }
+            let timed = |at: decide::Seq| {
+                (kept.work.time_of(at).map(|time| time.0)).ok_or_else(|| {
+                    format!(
+                        "the records of the work of item {item} keep no time for the entry at place {}",
+                        at.0
+                    )
+                })
+            };
             let whys = (kept.work.why_cancelled.iter()).chain(kept.work.why_reopened.iter());
             for (at, why) in whys {
-                let time = kept.work.time_of(*at).map_or(0, |t| t.0);
-                place(2, Field::Why { time }, why);
+                place(2, Field::Why { time: timed(*at)? }, why);
             }
             for merge in &kept.work.records.outside_merges {
                 if let Some(why) = &merge.why {
-                    let time = kept.work.time_of(merge.at).map_or(0, |t| t.0);
-                    place(2, Field::Why { time }, why);
+                    place(2, Field::Why { time: timed(merge.at)? }, why);
                 }
             }
         }
         found.sort_by_key(|(rank, item, _)| (*rank, *item));
         let more = found.len().saturating_sub(limit);
-        Hits {
+        Ok(Hits {
             hits: found.into_iter().take(limit).map(|(_, _, hit)| hit).collect(),
             more,
-        }
+        })
     }
 }
 
@@ -715,7 +722,12 @@ impl PlanChanges {
             ends.sort();
             let ends = (ends.into_iter().skip(read.1))
                 .map(|(at, pull, cancel)| {
-                    let time = kept.work.time_of(at).map_or(0, |t| t.0);
+                    let time = (kept.work.time_of(at).map(|t| t.0)).ok_or_else(|| {
+                        Unreadable(format!(
+                            "the records of the work of item {number} keep no time for the entry at place {}",
+                            at.0
+                        ))
+                    })?;
                     let (why, what) = match (pull, cancel) {
                         (Some(pull), _) => (
                             (r.outside_merges.iter().find(|merge| merge.at == at)).and_then(|merge| merge.why.clone()),
@@ -724,9 +736,9 @@ impl PlanChanges {
                         (None, true) => (kept.work.why_cancelled.get(&at).cloned(), PlanChange::Cancelled),
                         (None, false) => (kept.work.why_reopened.get(&at).cloned(), PlanChange::Reopened),
                     };
-                    (time, line(time, why, what))
+                    Ok((time, line(time, why, what)))
                 })
-                .collect();
+                .collect::<Result<_, Unreadable>>()?;
             for (kind, left) in [(0, adding), (1, changes), (2, ends)] {
                 queues.push(Queue {
                     item: number,

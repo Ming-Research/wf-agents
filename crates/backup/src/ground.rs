@@ -90,11 +90,15 @@ impl Ground for Disk {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(io(&self.dir, e)),
         };
-        let mut found: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().to_str().map(str::to_string))
-            .filter(|name| time_in(name).is_some())
-            .collect();
+        let mut found = Vec::new();
+        for entry in entries {
+            // An entry that cannot be read may be a copy: the copies are not counted without it.
+            let entry = entry.map_err(|e| io(&self.dir, e))?;
+            // A name that is no text is no copy's.
+            if let Some(name) = entry.file_name().to_str().filter(|name| time_in(name).is_some()) {
+                found.push(name.to_string());
+            }
+        }
         found.sort();
         Ok(found)
     }
@@ -104,11 +108,14 @@ impl Ground for Disk {
     }
 
     fn clear_partial(&self) -> Result<(), Fail> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
-            return Ok(());
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            // Before the first copy there is no directory.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(io(&self.dir, e)),
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        for entry in entries {
+            let path = entry.map_err(|e| io(&self.dir, e))?.path();
             if path.to_str().is_some_and(|p| p.ends_with(PARTIAL)) {
                 std::fs::remove_file(&path).map_err(|e| io(&path, e))?;
             }

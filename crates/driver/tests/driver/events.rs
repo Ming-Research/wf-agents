@@ -159,7 +159,7 @@ fn what_cannot_have_happened_to_a_work_is_refused_and_leaves_the_driver_and_the_
             Event::Returned {
                 run: RunId(99),
                 came: Came::asks(vec![]),
-                spent: Spent::default(),
+                spent: Spent::NOTHING,
             },
             engine::Refused::NoRoundUnderWay(RunId(99)),
         ),

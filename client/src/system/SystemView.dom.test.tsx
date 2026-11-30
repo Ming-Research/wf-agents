@@ -349,6 +349,39 @@ describe('the System view', () => {
     expect(texts(part(quiet.container, 'Now'), 'dt').filter((dt) => dt.startsWith('Main of'))).toEqual([]);
   });
 
+  it('says, of a project whose main head could not be read, since when and why, in red and in one entry with its red main', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => ({
+      ...fixtureSystem(weeks),
+      redMain: [
+        {
+          project: 'Firn-wf',
+          since: Date.now() - 3_600_000,
+          tests: [{ unit: 'firn', name: 'firn_runs_scripts', head: 'f4e3d6c0123456789' }],
+          waiting: [184],
+        },
+      ],
+      unreadMain: [
+        { project: 'Firn-wf', since: Date.now() - 600_000, why: 'GitHub answered 502' },
+        { project: 'Other', since: Date.now() - 60_000, why: 'the network is down' },
+      ],
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const now = part(container, 'Now');
+    const titles = texts(now, 'dt').filter((dt) => dt.startsWith('Main of'));
+    expect(titles).toEqual(['Main of Firn-wf', 'Main of Other']);
+    const said = (project: string) =>
+      [...now.querySelectorAll('dt')].find((dt) => dt.textContent === `Main of ${project}`)?.nextElementSibling;
+    expect(said('Firn-wf')?.className).toBe('failed');
+    expect(said('Firn-wf')?.textContent).toContain('firn_runs_scripts fails on its head f4e3d6c01234');
+    expect(said('Firn-wf')?.textContent).toContain('the head has not been read since');
+    expect(said('Firn-wf')?.textContent).toContain('GitHub answered 502');
+    expect(said('Other')?.className).toBe('failed');
+    expect(said('Other')?.textContent).toContain('the network is down');
+    expect(said('Other')?.textContent).not.toContain('fails on its head');
+  });
+
   it('says no rest of a round, and nothing of a stop, while no stop stands', async () => {
     const s = sources();
     const { container } = draw(<SystemView period="week" />, s);

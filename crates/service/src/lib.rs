@@ -184,6 +184,9 @@ pub enum Message {
         source: String,
         content: String,
     },
+    /// The watch of the main branch of the project of this name could not read its head, for this reason: the driver
+    /// keeps it, with since when, until a head is said ([`Message::Outside`]), for the owner's page to say.
+    MainUnread { project: String, why: String },
     /// The works are read, as the driver holds them now.
     Read(Reader),
     /// The time of the engine's wait, this call of this work, has come.
@@ -520,6 +523,10 @@ impl Service {
                 let now = self.now()?;
                 let todos = (self.driver.outside(now, &project, &source, &content)).map_err(Fault::Driver)?;
                 self.hand(now, todos)?;
+            }
+            Message::MainUnread { project, why } => {
+                let now = self.now()?;
+                self.driver.main_unread(now, &project, &why);
             }
             Message::Due { work, call } => {
                 // A wait withdrawn with its run has its result already, and the timer that went on is told nothing.
@@ -882,7 +889,7 @@ impl Service {
             };
             // A host no network reaches is reached.
             let host_reached = match (wake.look_at_host, host) {
-                (true, Some(host)) => tokio::task::spawn_blocking(move || host.reached()).await.ok(),
+                (true, Some(host)) => Some(looked(move || host.reached()).await),
                 (true, None) => Some(true),
                 (false, _) => None,
             };
@@ -1357,6 +1364,16 @@ impl Handle {
             project: project.to_string(),
             source: source.to_string(),
             content: content.to_string(),
+        };
+        let _ = self.to.send(message);
+    }
+
+    /// Says that the watch of the main branch of the project of this name could not read its head, and why, for the
+    /// loop to keep until a head is said ([`Handle::outside`]); nothing where the loop has ended.
+    pub fn main_unread(&self, project: &str, why: &str) {
+        let message = Message::MainUnread {
+            project: project.to_string(),
+            why: why.to_string(),
         };
         let _ = self.to.send(message);
     }
@@ -1901,6 +1918,19 @@ fn stopped(refusal: &Refusal) -> Option<Fault> {
     }
 }
 
+/// What a look at the acts' host found, run in a task of its own: whether it reached the host. A look that panicked
+/// found it not reached, and says so: the wait for the host goes on and the System view says it is not reached, where
+/// taking it as no look at all would leave the last look standing, which may be that it was reached.
+async fn looked(look: impl FnOnce() -> bool + Send + 'static) -> bool {
+    match tokio::task::spawn_blocking(look).await {
+        Ok(reached) => reached,
+        Err(e) => {
+            eprintln!("the look at the acts' host failed, so it is taken as not reached: {e}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Which carrier a round of a work is read from, and what a fork of it reads its session by, as the version of the
@@ -1915,6 +1945,15 @@ mod tests {
 
     use super::*;
 
+    // A look at the acts' host that panics found the host not reached, and is not no look: the driver is told it was not
+    // reached. Fails where the panic is dropped as no look, which leaves the last look standing.
+    #[tokio::test]
+    async fn a_look_at_the_acts_host_that_panics_found_it_not_reached() {
+        assert!(looked(|| true).await);
+        assert!(!looked(|| false).await);
+        assert!(!looked(|| panic!("the look at the host broke")).await);
+    }
+
     // What the work keeps of a fork is what it took where its program ran, whether it answered or not, with what its
     // program left running before it where it left any, and nothing of one refused before it ran.
     #[test]
@@ -1922,7 +1961,7 @@ mod tests {
         let spent = work::Spent {
             usd_micros: 400_000,
             uncached_tokens: 120,
-            ..Default::default()
+            ..work::Spent::NOTHING
         };
         let forked = |left| Forked {
             answer: None,

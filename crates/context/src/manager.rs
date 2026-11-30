@@ -192,8 +192,8 @@ fn entered(
                 number: number_of(block, v.at)?,
                 place: v.at.0,
                 value: v.value.clone(),
-                content: given_as(work, carried, block, v.at).to_string(),
-                standing: standing(work, carried, block, v.at),
+                content: given_as(work, carried, block, v.at)?.to_string(),
+                standing: standing(work, carried, block, v.at)?,
                 by: by(flow, &records, block, v),
             })
         };
@@ -252,7 +252,7 @@ fn entered(
                     changes.get(&(block.clone(), since)).map(|c| (since, c.clone()))
                 }
                 (InputKind::LastAndLatest, Some(since)) => {
-                    diff::diff(given_as(work, carried, block, since), &datum.latest.content)
+                    diff::diff(given_as(work, carried, block, since)?, &datum.latest.content)
                         .filter(|d| d.len() <= datum.latest.content.len())
                         .map(|d| (since, d))
                 }
@@ -368,8 +368,8 @@ fn entered(
                             number: number_of(block, v.at)?,
                             place: v.at.0,
                             value: v.value.clone(),
-                            content: given_as(work, carried, block, v.at).to_string(),
-                            standing: standing(work, carried, block, v.at),
+                            content: given_as(work, carried, block, v.at)?.to_string(),
+                            standing: standing(work, carried, block, v.at)?,
                             by: by(flow, &records, block, v),
                         };
                         values.written_over.push((block.clone(), written));
@@ -461,30 +461,31 @@ fn kept_part(words: &Agents, name: &str) -> bool {
 
 /// The content a version of a block is given as: what the carrier gives in its place, where it gives something
 /// ([`Carried::given_as`]), or else its own.
-fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: Seq) -> &'a str {
+fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: Seq) -> Result<&'a str, String> {
     match carried.given_as.get(&(block.clone(), at)) {
-        Some(text) => text,
+        Some(text) => Ok(text),
         None => content(work, block, at),
     }
 }
 
 /// What the content a version of a block is given as is, against what the records hold of it: its own; the records'
 /// content cut, where the carrier says where each cut put what it added; or what the carrier gives in place of it.
-fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Standing {
+fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Result<Standing, String> {
     let key = (block.clone(), at);
-    match (carried.given_as.contains_key(&key), carried.added.get(&key)) {
+    Ok(match (carried.given_as.contains_key(&key), carried.added.get(&key)) {
         (false, _) => Standing::Own,
         (true, Some(added)) => Standing::Shortened {
-            stored: content(work, block, at).trim_end_matches('\n').len(),
+            stored: content(work, block, at)?.trim_end_matches('\n').len(),
             added: added.clone(),
         },
         (true, None) => Standing::InPlace,
-    }
+    })
 }
 
-/// The content of a version of a block; nothing where the work keeps none.
-fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> &'a str {
-    work.contents.get(&(block.clone(), at)).map_or("", String::as_str)
+/// The content of a version of a block; why not, where the work keeps none: a round is not given a version as empty.
+fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> Result<&'a str, String> {
+    (work.contents.get(&(block.clone(), at)).map(String::as_str))
+        .ok_or_else(|| format!("the work keeps no content of {} at place {}", block.as_str(), at.0))
 }
 
 /// Whether the run is one of the cell's.

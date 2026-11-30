@@ -416,12 +416,29 @@ impl Scanner {
     }
 }
 
+/// The entries of a directory, each by its path, in order; none where the directory is not there. A directory or an entry
+/// that cannot be read stops the guard: what it holds is not passed over as if it held nothing wrong.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => panic!("{}: {e}", dir.display()),
+    };
+    let mut paths: Vec<PathBuf> = (read.into_iter())
+        .map(|entry| entry.unwrap_or_else(|e| panic!("{}: {e}", dir.display())).path())
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// The text of a file, or the guard stops at it, naming it.
+fn text_of(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 /// Every file under `dir` whose extension is one of `extensions`, each directory's in order.
 fn files(dir: &Path, extensions: &[&str], into: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
-    let mut entries: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    entries.sort();
-    for path in entries {
+    for path in entries(dir) {
         if path.is_dir() {
             files(&path, extensions, into);
         } else if path.extension().is_some_and(|e| extensions.iter().any(|x| e == *x)) {
@@ -432,12 +449,10 @@ fn files(dir: &Path, extensions: &[&str], into: &mut Vec<PathBuf>) {
 
 /// The directories of the flows the repository defines: each under `flow/` that holds a flow's file.
 fn flows() -> Vec<PathBuf> {
-    let mut flows: Vec<PathBuf> = fs::read_dir(root().join("flow"))
-        .expect("the flows' directory is read")
-        .filter_map(|e| e.ok().map(|e| e.path()))
+    let flows: Vec<PathBuf> = (entries(&root().join("flow")).into_iter())
         .filter(|p| p.join(FLOW_FILE).is_file())
         .collect();
-    flows.sort();
+    assert!(!flows.is_empty(), "the flows' directory holds no flow");
     flows
 }
 
@@ -455,16 +470,14 @@ fn filled(path: &Path, text: &str) -> String {
 /// Every name in braces the files beside the flows write in their words: the places the engine fills.
 fn places() -> BTreeSet<String> {
     fn walk(dir: &Path, into: &mut BTreeSet<String>) {
-        let Ok(entries) = fs::read_dir(dir) else { return };
-        for path in entries.filter_map(|e| e.ok().map(|e| e.path())) {
+        for path in entries(dir) {
             if path.is_dir() {
                 if !path.join(FLOW_FILE).is_file() {
                     walk(&path, into);
                 }
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&path) else { continue };
-            let text = filled(&path, &text);
+            let text = filled(&path, &text_of(&path));
             for piece in text.split('{').skip(1) {
                 let Some((name, _)) = piece.split_once('}') else {
                     continue;
@@ -484,11 +497,11 @@ fn places() -> BTreeSet<String> {
 /// named as its `rename_all` names it.
 fn interface_kinds() -> BTreeSet<String> {
     let mut kinds = BTreeSet::new();
-    let Ok(entries) = fs::read_dir(root().join("crates/web/src")) else {
-        return kinds;
-    };
-    for path in entries.filter_map(|e| e.ok().map(|e| e.path())) {
-        let Ok(text) = fs::read_to_string(&path) else { continue };
+    for path in entries(&root().join("crates/web/src")) {
+        if path.is_dir() {
+            continue;
+        }
+        let text = text_of(&path);
         let mut lines = text.lines();
         while let Some(line) = lines.next() {
             if !(line.starts_with("#[serde(") && line.contains("tag = \"kind\"")) {
@@ -614,13 +627,12 @@ fn given(compiled: &flow::Compiled) -> BTreeSet<String> {
 /// marked `#[cfg(test)]` and every file under it.
 fn rust_sources() -> Vec<(PathBuf, Scanned)> {
     let mut all = Vec::new();
-    let crates = fs::read_dir(root().join("crates")).expect("the crates are read");
-    for krate in crates.filter_map(|e| e.ok()) {
-        files(&krate.path().join("src"), &["rs"], &mut all);
+    for krate in entries(&root().join("crates")) {
+        files(&krate.join("src"), &["rs"], &mut all);
     }
     let scanned: Vec<(PathBuf, Scanned)> = (all.into_iter())
         .map(|p| {
-            let text = fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            let text = text_of(&p);
             let scanned = Scanner::scan(&text, true);
             (p, scanned)
         })
@@ -661,7 +673,7 @@ fn page_sources() -> Vec<(PathBuf, Scanned)> {
     let mut sources: Vec<PathBuf> = all.iter().filter(|p| !test(p) && !made_up(p)).cloned().collect();
     let mut i = 0;
     while i < sources.len() {
-        let text = fs::read_to_string(&sources[i]).unwrap_or_default();
+        let text = text_of(&sources[i]);
         let dir = sources[i].parent().map(Path::to_path_buf).unwrap_or_default();
         for imported in imports(&text) {
             let path = dir.join(&imported);
@@ -677,7 +689,7 @@ fn page_sources() -> Vec<(PathBuf, Scanned)> {
     }
     (sources.into_iter())
         .map(|p| {
-            let text = fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            let text = text_of(&p);
             let scanned = Scanner::scan(&text, false);
             (p, scanned)
         })
@@ -742,6 +754,27 @@ fn named<'a>(text: &str, names: &'a BTreeSet<String>) -> Vec<&'a str> {
     out
 }
 
+// A directory the guard cannot read stops it, naming the directory: what it holds is not passed over as if it held
+// nothing wrong. A directory that is not there holds nothing and is no fault.
+#[test]
+#[should_panic(expected = "Cargo.toml")]
+fn a_directory_that_cannot_be_read_stops_the_guard_and_is_not_passed_over() {
+    entries(&root().join("Cargo.toml"));
+}
+
+// A file the guard cannot read stops it, naming the file: its text is not taken as empty. Here the path is a directory,
+// which no program reads as a file.
+#[test]
+#[should_panic(expected = "crates: ")]
+fn a_file_that_cannot_be_read_stops_the_guard_and_is_not_taken_as_empty() {
+    text_of(&root().join("crates"));
+}
+
+#[test]
+fn a_directory_that_is_not_there_holds_nothing() {
+    assert!(entries(&root().join("crates").join("no-such-crate").join("src")).is_empty());
+}
+
 #[test]
 fn no_source_names_a_cell_line_group_or_block_of_a_flow() {
     let names = flow_names();
@@ -753,7 +786,7 @@ fn no_source_names_a_cell_line_group_or_block_of_a_flow() {
     let mut found = Vec::new();
     for (path, scanned) in rust_sources().into_iter().chain(page_sources()) {
         let at = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
-        let text = fs::read_to_string(&path).unwrap_or_default();
+        let text = text_of(&path);
         let lines: Vec<&str> = text.lines().collect();
         for literal in scanned
             .literals

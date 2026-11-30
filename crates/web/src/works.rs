@@ -470,9 +470,14 @@ pub struct Summary {
     /// What it changed: the files touched and the lines added and removed between where its branch left main and its
     /// latest head, together with what its worktree holds not yet committed while the worktree is there, as git in the
     /// project's repository says ([`Summary::saw`]). None where nothing of it is there to tell, as before its branch is
-    /// made, and where git could not say, which the engine's standard error says.
+    /// made, and where git could not say, which `look_failed` says.
     #[serde(default)]
     pub changed: Option<Diffstat>,
+    /// Why git could not say what the work changed, where the engine's last look at its repository failed: none where
+    /// the look ended well or none has ended ([`Summary::look_failed`]). The page says it where it would show what git
+    /// says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_failed: Option<String>,
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -1156,7 +1161,14 @@ impl QuestionPage {
                         (Some(ask.clone()), options, *recommends, None)
                     }
                     Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone())),
-                    None => (None, Vec::new(), None, None),
+                    // A question the work names and does not keep is no question with nothing to ask: the work's page
+                    // cannot be worked out.
+                    None => {
+                        return Err(Broken(format!(
+                            "the work keeps no question {name} at place {}, which its records name",
+                            q.latest.at.0
+                        )));
+                    }
                 };
                 // Why its cell does not run says why a question that stands holds nothing: one answered or withdrawn
                 // holds nothing and has nothing to be answered, so it says none.
@@ -2585,6 +2597,7 @@ impl Summary {
             pull,
             // What git says of it is worked out off the loop, after this ([`Summary::saw`]).
             changed: None,
+            look_failed: None,
             unread: false,
         })
     }
@@ -2626,7 +2639,13 @@ impl Summary {
             held: capped,
             pull: own_pull(work),
             changed: None,
+            look_failed: None,
         }
+    }
+
+    /// The summary with why the look at the repository of its work's project could not say what the work changed.
+    pub fn look_failed(&mut self, why: String) {
+        self.look_failed = Some(why);
     }
 
     /// The summary with what the repository of its work's project says of the work beside its records: what it
@@ -3063,7 +3082,7 @@ impl Now {
                     .map(|waited| {
                         Ok(match waited {
                             WaitedOf::Call { call, on } => {
-                                let held = held_call(work, *call);
+                                let held = held_call(work, *call)?;
                                 let said = (along.iter())
                                     .find(|(under, _)| *under == Under::Call(*call))
                                     .map(|(_, said)| *said);
@@ -3906,20 +3925,28 @@ fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Wai
 
 /// The call as held, where the host could not carry it out for now and the engine's wait for asking again is not over:
 /// the wait it was last held until, how many times it was held in a row, and why.
-fn held_call(work: &Work, call: CallId) -> Option<HeldCall> {
+fn held_call(work: &Work, call: CallId) -> Result<Option<HeldCall>, Broken> {
     let records = &work.records;
     if !records.is_held(call) {
-        return None;
+        return Ok(None);
     }
-    let held = records.held.iter().rev().find(|held| held.call == call)?;
-    let Some(CallOf::Wait { until, .. }) = work.calls.get(&held.wait) else {
-        return None;
+    let Some(held) = records.held.iter().rev().find(|held| held.call == call) else {
+        return Err(Broken(format!(
+            "the call {} is held, and no hold of it is kept",
+            call.0
+        )));
     };
-    Some(HeldCall {
+    let Some(CallOf::Wait { until, .. }) = work.calls.get(&held.wait) else {
+        return Err(Broken(format!(
+            "the call {} is held until the wait {}, which the work does not keep as a wait",
+            call.0, held.wait.0
+        )));
+    };
+    Ok(Some(HeldCall {
         until: until.0,
         failed: u32::try_from(records.holds(call)).unwrap_or(u32::MAX),
         obstacle: Obstacle::of(held.obstacle),
-    })
+    }))
 }
 
 /// What kept the host from running the act's round that the engine's wait is for, where the round the wait follows was
@@ -4416,7 +4443,7 @@ pub(crate) mod tests {
                 failed: 1,
             },
         );
-        assert_eq!(held_call(&work, CallId(2)), None, "never held");
+        assert_eq!(held_call(&work, CallId(2)), Ok(None), "never held");
         work.records.held = vec![Held {
             call: CallId(2),
             wait: CallId(3),
@@ -4425,17 +4452,26 @@ pub(crate) mod tests {
         }];
         assert_eq!(
             held_call(&work, CallId(2)),
-            Some(HeldCall {
+            Ok(Some(HeldCall {
                 until: 9_000,
                 failed: 1,
                 obstacle: Obstacle::Fault,
-            })
+            }))
         );
         work.records.done.push(Done {
             call: CallId(3),
             at: Seq(5),
         });
-        assert_eq!(held_call(&work, CallId(2)), None, "its wait has its result");
+        assert_eq!(held_call(&work, CallId(2)), Ok(None), "its wait has its result");
+        // A hold whose wait the work does not keep is a record that cannot be read, which is not a call that is not held.
+        work.records.done.pop();
+        work.calls.remove(&CallId(3));
+        let broken = held_call(&work, CallId(2)).expect_err("the wait of the hold is not kept");
+        assert!(
+            broken.0.contains("which the work does not keep as a wait"),
+            "{}",
+            broken.0
+        );
     }
 
     /// A call recorded as a question for a person, which the engine no longer makes, is read as it was recorded.
@@ -4755,6 +4791,35 @@ pub(crate) mod tests {
 
     // A question of a cell whose condition does not hold says why its cell does not run, in the words a stalled work
     // says it in; one of a cell that runs says nothing, and the cell applying again takes what was said away.
+    /// The work keeps the question this name, as the return of the first round of the run asked it.
+    fn keeps_question(work: &mut Work, run: u64, name: &str) {
+        work.back.insert(
+            (RunId(run), 1),
+            work::Back::Returned {
+                dealt_with: Vec::new(),
+                handed: Vec::new(),
+                asks: Vec::new(),
+                found: Vec::new(),
+                said: work::Said {
+                    questions: vec![work::Question::Asked {
+                        name: name.to_string(),
+                        waits: true,
+                        recommends: None,
+                        ask: format!("Which of {name}?"),
+                        options: Vec::new(),
+                        about: None,
+                        reasons: BTreeMap::new(),
+                    }],
+                    observations: Vec::new(),
+                },
+                engine: Vec::new(),
+                waits_for: None,
+                read: Vec::new(),
+                protected: BTreeMap::new(),
+            },
+        );
+    }
+
     #[test]
     fn a_question_of_a_skipped_cell_is_drawn_with_why_and_one_of_a_cell_that_runs_with_none() {
         use decide::{Questioned, Started};
@@ -4791,8 +4856,19 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(at),
         };
-        r.questions.push(asked("how", "design", 1, 5));
-        r.questions.push(asked("which", "write", 2, 6));
+        // Each run's first round returned, asking its question, before the question is recorded.
+        r.returned.push(decide::Returned {
+            run: RunId(1),
+            at: Seq(8),
+        });
+        r.returned.push(decide::Returned {
+            run: RunId(2),
+            at: Seq(9),
+        });
+        r.questions.push(asked("how", "design", 1, 10));
+        r.questions.push(asked("which", "write", 2, 11));
+        keeps_question(&mut work, 1, "how");
+        keeps_question(&mut work, 2, "which");
         let said = |work: &Work| -> BTreeMap<String, Option<String>> {
             let stored = Stored::new("skipping");
             let on = driver::On::installed_flow(&flow);
@@ -4810,15 +4886,68 @@ pub(crate) mod tests {
         let mut answered = work.clone();
         answered.records.answers.push(decide::Answered {
             question: "how".to_string(),
-            version: Seq(5),
+            version: Seq(10),
             option: 1,
             why: None,
-            at: Seq(7),
+            at: Seq(12),
         });
         assert_eq!(said(&answered)["how"], None);
         // The owner turns the design on: its cell applies, and its question says nothing of why it does not run.
-        work.records.written.push(wrote("deep", Some("yes"), 8));
+        work.records.written.push(wrote("deep", Some("yes"), 13));
         assert_eq!(said(&work)["how"], None);
+    }
+
+    // A question the work's records name and the work does not keep is no question with nothing to ask: the page of the
+    // work cannot be worked out, and the refusal names the question and where the records put it. Fails where it is drawn
+    // with no ask and no options.
+    #[test]
+    fn a_question_the_records_name_and_the_work_does_not_keep_is_refused_naming_it_and_not_drawn_with_no_ask() {
+        use decide::{Questioned, Started};
+
+        let flow = skipping();
+        let mut work = Work::default();
+        let r = &mut work.records;
+        r.written.push(Written {
+            block: "request".into(),
+            by: Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(1),
+        });
+        r.started.push(Started {
+            run: RunId(1),
+            cell: "design".into(),
+            at: Seq(2),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        r.returned.push(decide::Returned {
+            run: RunId(1),
+            at: Seq(3),
+        });
+        r.questions.push(Questioned {
+            name: "how".to_string(),
+            cell: "design".into(),
+            run: RunId(1),
+            engine: false,
+            waits: true,
+            withdrawn: false,
+            at: Seq(4),
+        });
+        let stored = Stored::new("skipping");
+        let on = driver::On::installed_flow(&flow);
+        let broken = |work: &Work| QuestionPage::all(&stored.kept(&flow, &on, work)).expect_err("the page is broken");
+        let Broken(why) = broken(&work);
+        assert!(
+            why.contains("the work keeps no question how at place 4"),
+            "the refusal names the question and its place: {why}"
+        );
+        // Kept, it is drawn: the refusal is for the question the work lacks, and no other.
+        keeps_question(&mut work, 1, "how");
+        let pages = QuestionPage::all(&stored.kept(&flow, &on, &work)).expect("the question is drawn");
+        assert_eq!(pages.len(), 1);
     }
 
     // Each version is named by who wrote it as a round is told it, worked out from the records as the engine writes
@@ -5073,7 +5202,8 @@ pub(crate) mod tests {
         });
         r.written.push(wrote("write_questions", Outsider::Outside, 7));
         work.given.insert((run, 1), GivenOf::Task);
-        work.spent.insert((run, 1), work::Spent::default());
+        keeps_question(&mut work, 1, "which");
+        work.spent.insert((run, 1), work::Spent::NOTHING);
         work.moments.push(Moment {
             from: Seq(1),
             at: Time(0),
@@ -5170,7 +5300,7 @@ pub(crate) mod tests {
             cache_written_tokens,
             cached_tokens: 100,
             output_tokens: 3,
-            ..Default::default()
+            ..work::Spent::NOTHING
         };
         let told = |spent: Spent| {
             (
@@ -5219,7 +5349,7 @@ pub(crate) mod tests {
                 cache_written_tokens: None,
                 cached_tokens: 100,
                 output_tokens: 1,
-                ..Default::default()
+                ..work::Spent::NOTHING
             },
             failed: None,
         });
@@ -5314,7 +5444,7 @@ pub(crate) mod tests {
                 failure: Failure::Other,
                 resets: None,
                 hindrance: None,
-                spent: work::Spent::default(),
+                spent: work::Spent::NOTHING,
             };
             engine::handle(&flow, &mut work, Time(t), failed).expect("the round fails");
             t += 400 + 90 * i;
@@ -5405,7 +5535,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            spent: work::Spent::default(),
+            spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
         let span = |from: u64, until: u64, failure| driver::OutsideSpan {
@@ -5518,7 +5648,7 @@ pub(crate) mod tests {
                 failure,
                 resets: None,
                 hindrance,
-                spent: work::Spent::default(),
+                spent: work::Spent::NOTHING,
             };
             let at = Time(1_000 * (n as u64 + 1));
             let effects = engine::handle(&flow, &mut work, at, failed).expect("the round fails");
@@ -5577,7 +5707,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            spent: work::Spent::default(),
+            spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(1000), failed()).expect("the round fails");
         let free = decide::Room::FREE;

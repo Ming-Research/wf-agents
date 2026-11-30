@@ -21,18 +21,23 @@ pub fn dir(database: &Path) -> PathBuf {
 }
 
 /// The copies taken before a migration that `dir` holds, oldest first; none where there is no such directory. A file
-/// of any other name is not one of them.
-pub fn copies(dir: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter_map(|p| Some((number(&p)?, p)))
-                .collect()
-        })
-        .unwrap_or_default();
+/// of any other name is not one of them. A directory or an entry that cannot be read is a fault, so that no copy is
+/// numbered or pruned from a partial list.
+pub fn copies(dir: &Path) -> Result<Vec<PathBuf>, Fault> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failed(dir, &e)),
+    };
+    let mut found: Vec<(u64, PathBuf)> = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|e| failed(dir, &e))?.path();
+        if let Some(number) = number(&path) {
+            found.push((number, path));
+        }
+    }
     found.sort();
-    found.into_iter().map(|(_, p)| p).collect()
+    Ok(found.into_iter().map(|(_, p)| p).collect())
 }
 
 /// The number in the name of a copy taken before a migration; none for any other name.
@@ -59,7 +64,7 @@ pub(crate) fn copy(db: &Connection, from: u32) -> Result<(), Fault> {
     std::fs::create_dir_all(&dir).map_err(|e| failed(&dir, &e))?;
     let mut tries = 0;
     loop {
-        let next = copies(&dir).last().and_then(|last| number(last)).map_or(1, |n| n + 1);
+        let next = copies(&dir)?.last().and_then(|last| number(last)).map_or(1, |n| n + 1);
         let to = dir.join(format!("{BEFORE_MIGRATION}{next:06}-v{from}.sqlite"));
         let Err(refused) = db.execute("VACUUM INTO ?1", [to.to_string_lossy()]) else {
             break;
@@ -74,7 +79,7 @@ pub(crate) fn copy(db: &Connection, from: u32) -> Result<(), Fault> {
             return Err(refused.into());
         }
     }
-    let all = copies(&dir);
+    let all = copies(&dir)?;
     for old in &all[..all.len().saturating_sub(KEEP)] {
         std::fs::remove_file(old).map_err(|e| failed(old, &e))?;
     }

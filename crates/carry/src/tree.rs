@@ -160,15 +160,21 @@ async fn tree_files(dir: &Path, tree: &str, format: &TreeFormat, commit: &str) -
     let paths = listed(dir, tree, format, commit).await?;
     let named: Vec<&str> = paths.iter().map(|(_, path)| path.as_str()).collect();
     let texts = git::blobs(dir, commit, &named).await?;
-    Ok((paths.into_iter().zip(texts))
-        .filter_map(|((_, path), text)| {
-            let text = String::from_utf8(text?).ok()?;
-            Some(TreeFile {
-                entries: entries_of(format, &text),
-                path,
-            })
-        })
-        .collect())
+    let mut files = Vec::new();
+    for ((_, path), text) in paths.into_iter().zip(texts) {
+        // The files that hold the entries are the markdown ones, as the forms' check reads them ([`formed`]).
+        if !path.ends_with(".md") {
+            continue;
+        }
+        let text =
+            text.ok_or_else(|| format!("{path} is listed in the design tree, and the commit holds no file of it"))?;
+        let text = String::from_utf8(text).map_err(|_| format!("{path} is in the design tree and is not text"))?;
+        files.push(TreeFile {
+            entries: entries_of(format, &text),
+            path,
+        });
+    }
+    Ok(files)
 }
 
 /// The entries of a file of the tree, in their order: each from a line the format's `heading` fits to the line before
