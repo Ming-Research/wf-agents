@@ -299,6 +299,8 @@ fn key_words(key: &Condition) -> String {
 fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> {
     let values: &[String] = (kept.flow.blocks.get(block))
         .and_then(|b| b.values.as_deref())
+        // default: a block that declares no values gives an empty list and so no value to write, which the Write end
+        // carries as none.
         .unwrap_or_default();
     let has = |value: &str| values.iter().any(|v| v == value).then(|| value.to_string());
     match key {

@@ -139,12 +139,14 @@ export function roundsOf(page: WorkPage, now: number): RoundOf[] {
         number: r.number,
         agent: agentCell(page.outline, s.cell, r.tries.length > 0),
         began: r.began,
+        // default: a round with no end yet ends now, and is marked `underWay`.
         ended: Math.max(r.began, r.ended ?? now),
         underWay: r.ended === null,
         spent: r.spent,
         context: r.context,
         compactions: r.compactions,
         session: r.session,
+        // default: a round with no try has no model recorded.
         ran: r.tries[r.tries.length - 1]?.ran ?? null,
         sentBack: r.given.kind === 'sentBack',
       });
@@ -160,6 +162,7 @@ export function spansOf(rounds: RoundOf[], calls: CallRow[], now: number): Span[
     ...rounds.map((r): Span => ({ kind: r.agent ? 'model' : 'tool', start: r.began, end: r.ended, round: r, call: null })),
     ...calls
       .filter((c) => c.what.kind === 'tool')
+      // default: a tool call not done yet runs until now.
       .map((c): Span => ({ kind: 'tool', start: c.made, end: Math.max(c.made, c.done ?? now), round: null, call: c })),
   ].sort((a, b) => a.start - b.start || a.end - b.end);
   if (rounds.length === 0) return [];
@@ -202,12 +205,16 @@ export function usageOf(page: WorkPage, now: number): Usage {
   const models = new Map<string, ModelRow>();
   const cells = new Map<string, CellRow>();
   for (const r of rounds) {
+    // default: the first round of a cell starts its row.
     const cell = cells.get(r.cell) ?? { cell: r.cell, rounds: 0, usdMicros: 0 };
     cell.rounds += 1;
+    // default: `spent` is none while a round is under way, as the interface says.
     cell.usdMicros += r.spent?.usdMicros ?? 0;
     cells.set(r.cell, cell);
     if (!r.agent || r.spent === null) continue;
+    // default: an agent that ran with no effort is a model of its own with none.
     const key = r.ran === null ? '' : `${r.ran.model}\u0000${r.ran.level}\u0000${r.ran.effort ?? ''}`;
+    // default: the first round of a model starts its row.
     const m = models.get(key) ?? { ran: r.ran, spent: nothing() };
     m.spent = add(m.spent, r.spent);
     models.set(key, m);
@@ -218,9 +225,11 @@ export function usageOf(page: WorkPage, now: number): Usage {
     if (r.session === null) return;
     const { line, number } = r.session;
     const key = `${line}\u0000${number}`;
+    // default: the first round of a session starts its row.
     const s = sessions.get(key) ?? {
       line,
       number,
+      // default: a session with no reason in the steps has none to show.
       why: number > 0 ? (whyOf(page.steps, line)[number - 1] ?? null) : null,
       spent: nothing(),
       context: null,
@@ -239,8 +248,10 @@ export function usageOf(page: WorkPage, now: number): Usage {
   const tools = new Map<string, ToolRow>();
   for (const c of calls) {
     if (c.what.kind !== 'tool') continue;
+    // default: the first call of a tool starts its row.
     const t = tools.get(c.what.name) ?? { name: c.what.name, calls: 0, ms: 0 };
     t.calls += 1;
+    // default: a tool call not done yet runs until now.
     t.ms += Math.max(0, (c.done ?? now) - c.made);
     tools.set(c.what.name, t);
   }
@@ -248,7 +259,9 @@ export function usageOf(page: WorkPage, now: number): Usage {
   const byCost = <T extends { usdMicros: number }>(rows: T[]) => rows.sort((a, b) => b.usdMicros - a.usdMicros);
   const modelsByCost = [...models.values()].sort((a, b) => b.spent.usdMicros - a.spent.usdMicros);
   const ofRounds = rounds.reduce((s, r) => (r.spent ? add(s, r.spent) : s), nothing());
+  // default: `pinged` is absent from an engine that keeps none: nothing was spent.
   const pinged = page.summary?.pinged ?? nothing();
+  // default: `forked` is absent from an engine that keeps none: nothing was spent.
   const forked = page.summary?.forked ?? nothing();
   return {
     rounds,

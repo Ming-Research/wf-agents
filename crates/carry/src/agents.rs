@@ -218,6 +218,8 @@ async fn entries_given(
         return Ok(given);
     }
     let format = &of.beside.acts.tree.format;
+    // default: a round the records do not hold yet begins at the next place, which `work::sessions::start` documents,
+    // so every version is before it.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
     let versions = decide::versions(&work.records.before(began));
     let latest = |block: &BlockId| {
@@ -380,6 +382,8 @@ impl Agents {
     ) -> Self {
         // The words are beside the flows, the same for every project: those of any project that is carried. A held
         // project runs no program.
+        // default: a project whose settings do not read is passed over, and the program's words are taken from any
+        // other that is carried.
         let program = (projects.values().find_map(|of| of.as_ref().ok())).map(|of| of.beside.cost.program.clone());
         Agents {
             inner: Arc::new(Inner {
@@ -387,6 +391,8 @@ impl Agents {
                 programs,
                 data,
                 installation,
+                // default: the program's words are taken from any project that is carried, and where none is carried no
+                // round runs, so the empty words are never used.
                 program: program.unwrap_or_default(),
                 projects,
                 held: Held::new(),
@@ -512,6 +518,7 @@ impl Rounds for Agents {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!(
                 "{}: {e}",
+                // default: a path not under the data directory is shown whole in the message.
                 at.strip_prefix(&self.inner.data).unwrap_or(&at).display()
             )),
         }
@@ -611,10 +618,14 @@ impl Inner {
         let Some(line) = cell.line.as_deref() else {
             return false;
         };
+        // default: a line, project or worktree that does not exist gives "no" because the round then fails with the
+        // reason in `carry`, as the doc says.
         let Ok(of) = crate::projects::of(&self.projects, item) else {
             return false;
         };
         let place = git::place(&self.data, &git::tag(&self.installation), work);
+        // default: a line, project or worktree that does not exist gives "no" because the round then fails with the
+        // reason in `carry`, as the doc says.
         let Ok(dir) = git::worktree(&place) else {
             return false;
         };
@@ -671,6 +682,8 @@ impl Inner {
                 )?;
                 match account::token_of(&self.tokens, round.account.as_deref(), &of.beside.cost.check.no_account).await
                 {
+                    // default: a round with no account names none, and `token_of` has refused it already where one is
+                    // needed.
                     Ok(token) => Begun::Anew(token, round.account.clone().unwrap_or_default(), on),
                     Err(why) => {
                         return Ok(Carried::Failed(
@@ -726,6 +739,7 @@ impl Inner {
         // What the round is judged by while it runs: the prompt its session last had, and whether the owner let it run
         // past the guard.
         let last = driver::history::last_prompt(flow, work, line, round.run, round.number);
+        // default: a round with no earlier return returned no characters.
         let returned = driver::history::last_return(flow, work, line, round.run, round.number).map_or(0, chars_of);
         let waived = let_run(work, round.run, round.number, Failure::Guarded);
         // The guard stopped the run's round before this one, which this one is tried again for.
@@ -914,6 +928,8 @@ impl Inner {
                                 if guard.stops()
                                     && let Some(halt) = halt.take()
                                 {
+                                    // default: the send fails only where the try already ended, and then no one waits
+                                    // for the halt.
                                     let _ = halt.send(());
                                 }
                             }
@@ -940,6 +956,8 @@ impl Inner {
                     }
                     // What the program left running in its group, stopped as it ended, is counted with the try, before
                     // its round ends.
+                    // default: an `Err` of the run is taken in the `match` just below, so only an ended run's left
+                    // processes are counted here.
                     if let Ok(Ran::Ended { left, .. }) = &ran
                         && *left > 0
                     {
@@ -1322,6 +1340,8 @@ impl Inner {
         };
         stream.learned = self.learned(flow, work, stream.program().as_ref());
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
+        // default: a work whose project the settings no longer have has no words of its project, and what needs them
+        // says nothing.
         let of = crate::projects::of(&self.projects, &round.item).ok();
         // What the try ran on, as the records say it began on it or else as the try kept it, and the account it ran
         // under; and what its message filled, which the records lack where the process of the engine that began it
@@ -1337,6 +1357,8 @@ impl Inner {
         let on = ran_on.cloned().or_else(|| {
             (self.settings)
                 .ran_on(round.item.level.as_deref(), &round.cell, &profile, account.as_deref())
+                // default: a try that the settings can no longer place has no `on`, and no earlier messages are then
+                // counted for it.
                 .ok()
         });
         // What came before the session's messages, as the session kept it when it began.
@@ -1357,7 +1379,11 @@ impl Inner {
             Some(on) => before_messages(
                 on,
                 account.as_deref(),
+                // default: a part the session did not keep is none, as the comment above says, and counts as no earlier
+                // text.
                 system.as_deref().unwrap_or_default(),
+                // default: a part the session did not keep is none, as the comment above says, and counts as no earlier
+                // text.
                 form.as_deref().unwrap_or_default(),
             ),
             None => BTreeMap::new(),
@@ -1371,6 +1397,7 @@ impl Inner {
         let told = tokio::fs::read_to_string(kept::at(&base, n).0)
             .await
             .map_err(|e| format!("{}: {e}", kept::at(&base, n).0.display()))?;
+        // default: a round with no earlier return returned no characters.
         let returned = driver::history::last_return(flow, work, line, round.run, round.number).map_or(0, chars_of);
         let given = told.chars().count() as u64 + returned;
         let last = driver::history::last_prompt(flow, work, line, round.run, round.number);
@@ -1385,6 +1412,7 @@ impl Inner {
             .filter(|s| s.why == Why::Compacted && since.is_some_and(|at| at < s.at))
             .count();
         let compactions = marked(&base.with_extension("compacted")).await?;
+        // default: the count of compactions clamps at the largest u32, which only a count beyond four billion reaches.
         let more = compactions.saturating_sub(u32::try_from(compacted).unwrap_or(u32::MAX));
         let measured = (work.measured.iter()).any(|m| m.run == round.run && m.round == round.number && m.attempt == n);
         // A stream kept before the start of each call was kept with it tells the calls' cost and not their prompts:
@@ -1422,6 +1450,7 @@ impl Inner {
                 teller.answered();
             }
         }
+        // default: the file is taken away only where it was kept, and a file that is not there is what is wanted.
         let _ = tokio::fs::remove_file(base.with_extension("again.md")).await;
         // A try past a signal the run guard stops a round on, which printed no result, failed for it, as the engine
         // that ended would have stopped it.
@@ -1572,6 +1601,8 @@ impl Inner {
             let Some(end) = end.filter(|end| ended(end.at)) else {
                 continue;
             };
+            // default: a round with no spend record yet has taken nothing known, and an unread cost is marked unpriced
+            // on the Spent itself.
             usd += work.spent.get(&(r.run, k)).map_or(0, |s| s.usd_micros);
             if let (Some(from), Some(to)) = (work.time_of(r.at), work.time_of(end.at)) {
                 ms += to.0.saturating_sub(from.0);
@@ -1591,7 +1622,8 @@ impl Inner {
                 Err(why) => unread = Some(why),
             }
         }
-        // The words are the project's; a work whose project the settings no longer have says nothing of its history.
+        // default: the words are the project's; a work whose project the settings no longer have says nothing of its
+        // history.
         let Ok(of) = crate::projects::of(&self.projects, &round.item) else {
             return Vec::new();
         };
@@ -1694,6 +1726,7 @@ fn chars_of(back: &Back) -> u64 {
         Back::Asked(asks) => serde_json::to_string(asks),
         Back::Failed { .. } => return 0,
     };
+    // default: serialising these already-stored records cannot fail, so the 0 is never taken.
     written.map_or(0, |text| text.chars().count() as u64)
 }
 
@@ -1718,6 +1751,7 @@ fn before_messages(on: &RanOn, account: Option<&str>, system: &str, form: &str) 
 impl Inner {
     /// The lock of the line of the work, made where it has none.
     fn lock(&self, work: WorkNumber, line: &str) -> Arc<tokio::sync::Mutex<()>> {
+        // default: recovers the map of line locks from a poisoned lock, whose data is still sound.
         let mut locks = self.in_work.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         locks.entry((work, line.to_string())).or_default().clone()
     }
@@ -1803,10 +1837,12 @@ impl Inner {
             .in_use()
             .cache_ms()
             .map(|life| life.saturating_sub(warm_ms))
+            // default: a program that gives no cache life leaves no time to wait, and the ping is then sent at once.
             .unwrap_or(0);
         let (halt, halted) = oneshot::channel();
         let timer = tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(left)).await;
+            // default: the send fails only where the try already ended, and then no one waits for the halt.
             let _ = halt.send(());
         });
         let mut stream = cli::Stream::of(self.programs.in_use());
@@ -1824,7 +1860,11 @@ impl Inner {
         let marks = marked(&compacted.marks)
             .await
             .map_err(|why| (why, Spent::not_known()))?;
+        // default: the marks of this ping are taken away after it, and the next try's `cleared` refuses a file that is
+        // there and cannot be taken away.
         let _ = tokio::fs::remove_file(&compacted.marks).await;
+        // default: the marks of this ping are taken away after it, and the next try's `cleared` refuses a file that is
+        // there and cannot be taken away.
         let _ = tokio::fs::remove_file(&compacted.again).await;
         let priced = || Spent {
             compactions: marks,
@@ -1903,6 +1943,8 @@ impl Inner {
         let began = |what| {
             let at = system::kept_at(&self.data, session, what);
             std::fs::read_to_string(&at)
+                // default: `file_name().unwrap_or_default()` only shapes a name inside the error saying the kept file
+                // cannot be read.
                 .map_err(|e| NoLine::System(format!("{}: {e}", at.file_name().unwrap_or_default().to_string_lossy())))
         };
         let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.commands());
@@ -2014,6 +2056,7 @@ impl Inner {
                 .into());
             }
             Some(_) => {
+                // default: a round with no end time is asked as of when it was asked.
                 let after = asked_end.unwrap_or(asked_at);
                 let reopened = (work::sessions::of_line(work, &line))
                     .filter(|s| matches!(s.why, Why::Compacted | Why::Lost) && s.at > after)
@@ -2093,6 +2136,7 @@ impl Inner {
             };
             asked = match asked {
                 Ok(mut forking) => {
+                    // default: a first ask that failed before its program ran has no spend, and took nothing.
                     forking.2 = plus(first.spent.unwrap_or(Spent::NOTHING), forking.2);
                     forking.6 += first.left;
                     Ok(forking)
@@ -2135,6 +2179,7 @@ impl Inner {
                 let next = (pings.iter().copied())
                     .filter(|at| asked_end.is_some_and(|end| *at > end) && *at < until)
                     .min()
+                    // default: with no ping between the ask and the cache's expiry, the expiry is where it ends.
                     .unwrap_or(until);
                 let (ended, next) = (asked_end.and_then(time), time(next));
                 match (ended, next, life) {
@@ -2161,6 +2206,7 @@ impl Inner {
             round: (fork.run, fork.round),
             later,
             kept: kept.display().to_string(),
+            // default: a fork that ran on no account names none.
             account: account.unwrap_or_default(),
             instead,
             usage,
@@ -2180,9 +2226,11 @@ impl Inner {
         (dir, token): (&Path, &Token),
     ) -> Result<Forking, Unforked> {
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
+        // default: a base path always has a file name, which only shapes the names of the files beside it.
         let name = base.file_name().unwrap_or_default().to_string_lossy().to_string();
         let n = (1..)
             .find(|n| !base.with_file_name(format!("{name}.fork.{n}.message.md")).exists())
+            // default: the range is endless, so a free number is always found.
             .unwrap_or(1);
         let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
         if let Some(parent) = base.parent() {
@@ -2229,6 +2277,7 @@ impl Inner {
         let mut never = crate::held::Stop::never();
         let ran = process::streamed(command, Some(start.stdin), None, &mut never, None, &mut each).await;
         for file in [&compacted.marks, &compacted.again, &words.waiting] {
+            // default: the files are taken away after the fork, and one that is not there is what is wanted.
             let _ = tokio::fs::remove_file(file).await;
         }
         write(&at("stream.jsonl"), &lines).await?;
@@ -2270,6 +2319,8 @@ impl Inner {
             });
         }
         let read = stream.own.first.map(|(read, _)| read);
+        // default: a stream with no answer text is told as the empty text, and `cli::read` just below refuses a stream
+        // with no result.
         let text = stream.answer().unwrap_or_default();
         let (answer, spent) = match cli::read(self.programs.in_use(), &lines, &of.beside.cost.program) {
             Ok(read) => (Some(read.structured.to_string()), read.spent),
@@ -2292,8 +2343,10 @@ impl Inner {
                     },
                 });
             }
+            // default: a refusal with no spend of its own takes the spend the stream counted.
             Err(no) => (None, no.spent.unwrap_or_else(|| stream.spent())),
         };
+        // default: where the program gave no structured answer, its text is what is kept as the answer.
         let kept = answer.clone().unwrap_or_else(|| text.clone());
         write(&at("answer"), kept.as_bytes()).await?;
         Ok((answer, text, spent, read, at("answer"), stream.usage().cloned(), left))
@@ -2333,6 +2386,8 @@ fn limit_met(
     let Err(no) = cli::read(program, lines, words) else {
         return false;
     };
+    // default: a stream that reads cleanly met no limit, and the report is the program's stderr tail where it printed
+    // no result.
     let report = report.unwrap_or(no.report);
     failure::of(&report, &no.said, no.spent.as_ref(), program.as_ref()) == Failure::UsageLimit
 }
@@ -2392,6 +2447,8 @@ impl Drop for StandIn {
         if self.gone {
             return;
         }
+        // default: with no runtime to take the checkout away in, the checkout stays and the next fork takes it as one
+        // an earlier fork could not take away.
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -2441,6 +2498,7 @@ fn stretch(work: &Work) -> decide::Seq {
         })
         .map(|(_, p)| p.at)
         .max()
+        // default: a work never let on after an engine pause counts from its start, as the doc says.
         .unwrap_or(decide::Seq(0))
 }
 
@@ -2502,6 +2560,8 @@ fn resets(
     if failure != Failure::UsageLimit {
         return None;
     }
+    // default: the usage limit's reset time is an Option that already means not known, so a clock that cannot be read
+    // gives no time while the failure is still the usage limit.
     let now = clock.now().ok()?;
     failure::resets(report, said, now.0, &failure::zone_offset, program).map(work::Time)
 }
@@ -2522,6 +2582,8 @@ fn failed_round(
     if kind == Failure::UsageLimit {
         said.resets = resets(kind, report, &said, clock, program).map(|time| time.0);
     }
+    // default: `None` arrives only where the stream made no call and every line was read, and a stream with a line that
+    // cannot be read gives `Some` of a spend not known.
     Carried::Failed(why, kind, said, spent.unwrap_or(Spent::NOTHING))
 }
 
@@ -2529,6 +2591,7 @@ fn failed_round(
 /// where it cannot be read.
 async fn marked(marks: &Path) -> Result<u32, String> {
     match tokio::fs::metadata(marks).await {
+        // default: a marks file whose length does not fit a u32 clamps at the largest u32.
         Ok(marks) => Ok(u32::try_from(marks.len()).unwrap_or(u32::MAX)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
         Err(e) => Err(format!("{}: {e}", marks.display())),
@@ -2606,6 +2669,8 @@ async fn keep_told(base: &Path, n: usize, at: &Path, told: &str) -> Result<(), S
             Ok(meta) if meta.len() == told.len() as u64 => {
                 (tokio::fs::read(&earlier).await).is_ok_and(|kept| kept == told.as_bytes())
             }
+            // default: an earlier try's file that cannot be read or differs just means no second name is made and the
+            // message is written whole, and a failed hard link is said on stderr.
             _ => false,
         };
         if !same {
@@ -2631,6 +2696,8 @@ struct Removed(PathBuf);
 
 impl Drop for Removed {
     fn drop(&mut self) {
+        // default: with no runtime to take the checkout away in, the checkout stays and the next fork takes it as one
+        // an earlier fork could not take away.
         let _ = std::fs::remove_file(&self.0);
     }
 }
@@ -2718,6 +2785,8 @@ fn measures(
     // The program's own count where it printed its result; what the stream told of the agent's calls where not, as of
     // a try that was stopped.
     let (fresh, read, written, thinking, turns) =
+        // default: where the program printed no result the counts come from the calls its stream told, as the comment
+        // says.
         (stream.printed()).unwrap_or((calls.fresh, calls.read, calls.written, None, u64::from(calls.count)));
     Some(Measures {
         input_tokens: fresh,
@@ -2862,6 +2931,8 @@ async fn last_message_of(base: &Path, program: &dyn Program) -> Result<Option<St
         let at = kept::stream_at(base, n);
         match tokio::fs::read(&at).await {
             Ok(stream) => {
+                // default: `file_name().unwrap_or_default()` only shapes a name inside the error saying the stream
+                // cannot be read, and any other read error is returned.
                 let name = at.file_name().unwrap_or_default().to_string_lossy().to_string();
                 if let Some(id) = program
                     .last_message(&stream)
@@ -2872,6 +2943,8 @@ async fn last_message_of(base: &Path, program: &dyn Program) -> Result<Option<St
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
+                // default: `file_name().unwrap_or_default()` only shapes a name inside the error saying the stream
+                // cannot be read, and any other read error is returned.
                 let name = at.file_name().unwrap_or_default().to_string_lossy().to_string();
                 return Err(format!("The round's stream {name} cannot be read: {e}."));
             }

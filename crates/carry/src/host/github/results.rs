@@ -104,7 +104,9 @@ pub struct Run {
 
 /// The job that reported a file: its name, of the path's last part, without `.xml`.
 pub fn job_of(path: &str) -> &str {
+    // default: the last part of a path always exists, and a name with no `.xml` is kept whole.
     let name = path.rsplit('/').next().unwrap_or(path);
+    // default: the last part of a path always exists, and a name with no `.xml` is kept whole.
     name.strip_suffix(".xml").unwrap_or(name)
 }
 
@@ -147,6 +149,7 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
             };
             // What an element says begins its message, or else its text.
             let begins = |node: roxmltree::Node, with: &str| {
+                // default: a node with no `message` attribute is judged by its text.
                 let said = node.attribute("message").map_or_else(|| text(node), str::to_string);
                 said.trim_start().starts_with(with)
             };
@@ -200,8 +203,11 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
                 .collect();
             let why = first_line(&text)
                 .or_else(|| error.attribute("message").and_then(first_line))
+                // default: an error with neither text nor message says nothing of why, and is still counted as not
+                // built.
                 .unwrap_or_default();
             run.unbuilt.push(Unbuilt {
+                // default: a suite with no name is told with an empty unit, and the suite is still said not built.
                 unit: suite.attribute("name").unwrap_or_default().to_string(),
                 why: why.to_string(),
             });

@@ -227,6 +227,8 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
     let model = (work.ran.iter().rev()).find(|t| t.run == run && t.round == k)?;
     let id = (policy.model_of)(&model.on.program, &model.on.model);
     let most = (crate::prices::learned(flow, work, &id, &*policy.model_of, &warm.shape))
+        // default: a model with no learned price asks for the number of pings the warm shape names for an unmeasured
+        // one.
         .map_or(warm.unmeasured_pings, |prices| prices.pings_worth(&warm.shape));
     let pings: Vec<&work::Pinged> = (work.pinged.iter())
         .filter(|p| p.line == line && p.session == session && p.at > last_round)
@@ -239,6 +241,7 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
         return None;
     }
     let read = pings.iter().filter(|p| p.failed.is_none()).map(|p| p.at).max();
+    // default: a work with no ping that read yet is read from its last round.
     let last_call = work.time_of(read.unwrap_or(last_round).max(last_round))?;
     let mut at = Time(last_call.0.saturating_add(warm.after_ms));
     if let Some(failed) = pings.last().filter(|p| p.failed.is_some()) {

@@ -62,7 +62,7 @@ export function unquoted(text: string): string {
   if (text.startsWith('"')) {
     try {
       return JSON.parse(text) as string;
-    } catch {
+    } catch { // default: a TOML string JSON cannot read is shown with its quotes cut off
       return text.slice(1, -1);
     }
   }
@@ -82,6 +82,8 @@ export function changeables(page: SettingsPage): Changeable[] {
             {
               key: joined(t.name, k.key),
               change: k.change,
+              // default: a key the file leaves out has in its box what runs, or nothing; `leftOut` and `running` go
+              // with it, so nothing is said as written that is not.
               value: unquoted(k.written ?? k.running ?? ''),
               running: k.running,
               leftOut: k.written === null,
@@ -139,7 +141,7 @@ function keptDraft(): Draft {
       !Array.isArray(draft) &&
       Object.values(draft).every((v) => typeof v === 'string');
     return ok ? (draft as Draft) : {};
-  } catch {
+  } catch { // default: a draft this browser kept that cannot be read is no draft
     return {};
   }
 }
@@ -148,7 +150,7 @@ function keepDraft(draft: Draft) {
   try {
     if (Object.keys(draft).length === 0) localStorage.removeItem(DRAFT);
     else localStorage.setItem(DRAFT, JSON.stringify(draft));
-  } catch {
+  } catch { // default: a browser that refuses the draft keeps it for this page only
     // Kept for this page only.
   }
 }
@@ -210,6 +212,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const values = useMemo(() => stillChanged(typed, keys), [typed, keys]);
   const [sending, setSending] = useState(false);
   useEffect(() => keepDraft(values), [values]);
+  // default: a key not typed has the value the file gives it.
   const valueOf = (c: Changeable) => values[c.key] ?? c.value;
   const set = (key: string, value: string) => {
     const next = stillChanged({ ...values, [key]: value }, keys);
@@ -238,6 +241,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         base: page.base,
         set: changed.map((c) => ({ key: c.key, value: c.change.kind === 'count' ? Number(valueOf(c)) : valueOf(c) })),
       })
+      // default: a refused save is said by `onSaid({ ok: false, .. })`.
       .then(
         (saved) => {
           const left = Object.fromEntries(Object.entries(values).filter(([key]) => !changed.some((c) => c.key === key)));
@@ -256,6 +260,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const fileOnly = page.tables
     .map((t) => ({ ...t, keys: t.keys.filter((k) => k.change === null) }))
     .filter((t) => t.keys.length > 0);
+  // default: `split` gives at least one part, so `pop` gives the file's name; the whole text is for the type only.
   const fileName = page.file.split('/').pop() ?? page.file;
   return (
     <>
@@ -270,6 +275,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
               git {page.git.committed ? 'committed' : 'changes not committed'}
             </span>
           )}
+          {/* default: `why` is the hint of a button: with none, the button says what it does. */}
           <Button disabled={why !== undefined} title={why ?? 'Write what changed into the file'} onClick={save}>
             Save
           </Button>
@@ -302,6 +308,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
                       : 'The engine reads the file as it starts, and runs with what it read until it starts again'
                   }
                 >
+                  {/* default: a key the engine runs as the file says is blank in the column of what runs. */}
                   {c.running ?? ''}
                   {c.leftOut && ' · left out of the file'}
                 </td>
@@ -387,6 +394,7 @@ function FileTable({ table }: { table: SettingsTable }) {
           <div key={k.key} className="pair">
             <dt className="mono">{k.key}</dt>
             <dd className="mono value-written">
+              {/* default: a key the file leaves out says so. */}
               {k.written ?? <span className="muted">left out</span>}
               {k.running !== null && (
                 <span
@@ -462,8 +470,9 @@ const ACCOUNT_DRAFT = 'settings-account-draft';
 
 function keptName(): string {
   try {
+    // default: no name kept is the empty name.
     return localStorage.getItem(ACCOUNT_DRAFT) ?? '';
-  } catch {
+  } catch { // default: a name kept that cannot be read is the empty name
     return '';
   }
 }
@@ -497,6 +506,7 @@ function Accounts() {
   // refused look is said, so that usage not looked at is not taken for the latest.
   const [lookRefused, setLookRefused] = useState<string | null>(null);
   useEffect(() => {
+    // default: a refused look is said by `setLookRefused`.
     source.look().then(
       () => setLookRefused(null),
       (e: unknown) => setLookRefused(message(e)),
@@ -532,7 +542,7 @@ function Accounts() {
     try {
       if (v === '') localStorage.removeItem(ACCOUNT_DRAFT);
       else localStorage.setItem(ACCOUNT_DRAFT, v);
-    } catch {
+    } catch { // default: a browser that refuses the name keeps it for this page only
       // Kept for this page only.
     }
   };
@@ -542,6 +552,7 @@ function Accounts() {
     setSaid(null);
     source
       .account(asked)
+      // default: a refused act is said as `Refused: ..`.
       .then(
         (answer) => {
           setSaid(done(answer));
@@ -672,6 +683,7 @@ function Accounts() {
           value={token}
           onChange={(e) => setToken(e.target.value)}
         />
+        {/* default: `why` is the hint of a button: with none, the button says what it does. */}
         <Button disabled={why !== undefined} title={why ?? `Check the token and keep it for ${typed}`} onClick={add}>
           Add
         </Button>
@@ -703,6 +715,7 @@ function Accounts() {
 /// account it left with when that resets where it was said, as a usage limit is said in the accounts' table.
 function MoveRow({ move: m, now }: { move: AccountMove; now: number }) {
   const why = `reached its usage limit${m.leftResets === null ? '' : `, ${resetsWords(m.leftResets, now)}`}`;
+  // default: a move with no account it left from is said in words, `no account`.
   const from = m.from ?? 'no account';
   return (
     <tr>
@@ -752,6 +765,7 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
             Remove {a.name} and its token?{' '}
             <Button
               disabled={busy}
+              // default: `busyWhy` is the hint of a button: with none, the button says what it does.
               title={busyWhy ?? `Remove ${a.name} and delete its token from the keychain`}
               onClick={onRemove}
             >
@@ -761,9 +775,11 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
           </span>
         ) : (
           <>
+            {/* default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does. */}
             <Button disabled={busy || page.closed !== null} title={busyWhy ?? page.closed ?? use} onClick={onUse}>
               Use
             </Button>{' '}
+            {/* default: `busyWhy` is the hint of a button: with none, the button says what it does. */}
             <Button disabled={busy} title={busyWhy ?? `Remove ${a.name}`} onClick={() => onAsk(true)}>
               Remove
             </Button>
@@ -858,6 +874,7 @@ function AccentPart() {
   const accent = useAccent();
   const [refused, setRefused] = useState<{ colour: string; why: Refusal } | null>(null);
   const box = useRef<HTMLInputElement>(null);
+  // default: no accent picked is the default accent, by definition.
   const inForce = accent.colour ?? DEFAULT_ACCENT;
   const own = accent.colour !== null && !PRESETS.some((p) => p.colour === accent.colour);
   const marks = useMemo(() => PRESETS.map((p) => tones(p.colour)), []);
@@ -865,6 +882,7 @@ function AccentPart() {
     const why = pickAccent(colour);
     setRefused(why === null ? null : { colour, why });
     // A colour refused does not stay in the box: it shows the accent in force.
+    // default: no accent in force is the default accent, by definition.
     if (why !== null && box.current !== null) box.current.value = accentNow() ?? DEFAULT_ACCENT;
   }, []);
   // On the browser's `change`, which a colour picker sends as it closes, and not on each step of a drag in it, which

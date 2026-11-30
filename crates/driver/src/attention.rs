@@ -462,6 +462,8 @@ impl Reader<'_> {
     fn pause_items(&self, number: WorkNumber) -> Vec<u64> {
         match self.standing(number) {
             Standing::PausedByOwner { .. } => (decide::pause(&self.works[&number].work.records))
+                // default: only a work paused by the owner has pause items, and a pause that waits for none gives an
+                // empty list, which is a legal value.
                 .map_or_else(Vec::new, |pause| pause.waits_for.clone()),
             _ => Vec::new(),
         }
@@ -501,6 +503,8 @@ impl Reader<'_> {
             Standing::Ended(end) => owner::ended_at(&kept.work.records, *end).and_then(|at| kept.work.time_of(at)),
             _ => None,
         };
+        // default: a work that has not ended has stood so since the moment it began to, and with no moment since it was
+        // added.
         ended.unwrap_or_else(|| {
             let began = (self.stood.get_mut(&number)).and_then(|stood| stood.began(&kept));
             stood_since(began, &kept)
@@ -539,6 +543,7 @@ impl Reader<'_> {
 /// When a work came to stand as it does, by the moment its standing began at: where the work has no moment, nothing has
 /// happened to it since it was added, and it has stood so since then.
 fn stood_since(began: Option<&Moment>, kept: &Kept<'_>) -> Time {
+    // default: a work with no moment of its standing has stood so since it was added.
     began.map_or(kept.head.added, |moment| moment.at)
 }
 

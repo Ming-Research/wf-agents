@@ -44,6 +44,8 @@ impl TokioClock {
 
 impl Clock for TokioClock {
     fn now(&self) -> Result<Time, String> {
+        // default: a time too big for a count of milliseconds becomes `None` and then an `Err` saying so, which is
+        // told.
         let passed = u64::try_from(self.start.elapsed().as_millis()).ok();
         (passed.and_then(|passed| self.from.0.checked_add(passed)))
             .map(Time)

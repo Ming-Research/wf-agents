@@ -1215,7 +1215,9 @@ export async function send<T>(path: string, body: unknown): Promise<T | null> {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
+    // default: the error is thrown below either way, with the reason where there is one, else the path and the status.
     const refusal = (await response.json().catch(() => null)) as Refusal | null;
+    // default: the engine's reason where it gave one, else the path and the status; the error is thrown either way.
     throw new Error(refusal?.error ?? `${path} answered ${response.status}`);
   }
   return response.status === 204 ? null : ((await response.json()) as T);

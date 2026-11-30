@@ -76,6 +76,7 @@ const BLOCKS: Record<Theme, Record<string, string>> = {
 /// The colour a token has, in light or dark, where the tokens write it `#rrggbb`: the dark block names only what it
 /// changes.
 function colourOf(theme: Theme, name: string): string {
+  // default: the dark theme names only what it changes, and a token neither theme has throws below.
   const v = BLOCKS[theme][name] ?? BLOCKS.light[name];
   if (v === undefined || !/^#[0-9a-f]{6}$/i.test(v)) throw new Error(`the token --${name} is not a colour #rrggbb`);
   return v.toLowerCase();
@@ -87,6 +88,7 @@ export const ownName = (theme: Theme, tone: string) => (theme === 'light' ? `--o
 /// Each tone's default, as the tokens write it in the place of its own.
 function defaultOf(theme: Theme, tone: string): string {
   const own = ownName(theme, tone);
+  // default: a token that is not there gives the empty text, which fits no form and throws below.
   const m = /^var\((--[a-z-]+), (#[0-9a-f]{6})\)$/i.exec(BLOCKS[theme][tone] ?? '');
   if (m === null || m[1] !== own) throw new Error(`the token --${tone} is not written as ${own} or its default`);
   return m[2].toLowerCase();
@@ -190,6 +192,7 @@ export function refusal(colour: string): Refusal | null {
       }
     }
   }
+  // default: no colour of a meaning near the colour is no refusal.
   return nearest?.meaning ?? null;
 }
 
@@ -214,9 +217,10 @@ const listeners = new Set<() => void>();
 
 function kept(): string | null {
   try {
+    // default: no accent kept is none.
     const v = localStorage.getItem(KEY)?.toLowerCase() ?? null;
     return v !== null && HEX.test(v) ? v : null;
-  } catch {
+  } catch { // default: a browser that keeps nothing, or a value kept that is not a colour, gives none, the default accent
     return null;
   }
 }
@@ -225,7 +229,7 @@ function keep(colour: string | null) {
   try {
     if (colour === null) localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, colour);
-  } catch {
+  } catch { // default: a browser that refuses the accent keeps it for this page only
     // Kept only where the browser lets it be: the page is drawn in it until it is left.
   }
 }
