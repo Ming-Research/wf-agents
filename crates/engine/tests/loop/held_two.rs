@@ -1,8 +1,7 @@
 //! Calls held beside one another: each held call has its own wait and is asked for again by that wait alone, a call
 //! that is not held goes on beside it, and the cell is entered once, for every call it asked for and for none of the
-//! engine's waits. The reference is the design tree (decision `a-call-the-host-cannot-carry-out-for-now-is-held-and-asked-again`
-//! and `a-tools-result-is-no-datum`): a call is asked again once its own wait has its result, and what the cell is
-//! given is the results of the calls it asked for.
+//! engine's waits. A call is asked again once its own wait has its result, and what the cell is given is the results of
+//! the calls it asked for (decision `a-tools-result-is-no-datum`).
 
 use decide::run::FIRST_WAIT;
 use decide::{Obstacle, Retry};

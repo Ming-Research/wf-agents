@@ -2,8 +2,7 @@
 //! beside what the engine runs with where that differs; and what the owner changes there written back into the file.
 //! Each project's tables of the file are shown with the project, beside its own declaration (`wf-agents.toml`) as the
 //! engine read it from the project's main as it started, table by table as it writes them, or why the engine holds the
-//! project: the engine reads a declaration only as it starts (decision
-//! a-held-projects-declaration-is-read-as-the-engine-starts), and the page shows what the engine runs with.
+//! project: the engine reads a declaration only as it starts, and the page shows what the engine runs with.
 //!
 //! - `GET /api/v1/settings`: the file, and each project's declaration ([`SettingsPage`]).
 //! - `POST /api/v1/settings`: the owner's change of a few keys ([`SettingsChange`]), answered with what was changed in
@@ -21,15 +20,14 @@
 //! model of each level, the highest level an item may be at, the highest level one round may run at, the context at
 //! which the agents' program compacts a line's session, and how many rounds run at once. The rest only the file
 //! changes. The accounts the agents' program runs under are no key of the file: they are the engine's own state, which
-//! takes a change at once (decision the-page-changes-what-is-tuned-while-the-engine-runs). A value is checked here only
-//! for its kind; what the engine refuses of it, the engine's own reading of the file refuses. A change is written into
-//! the file with its comments and its layout kept, only where the file it makes reads as settings, holds each value as
-//! asked, and has not changed since the page read it; where the directory the file is in keeps it in git, the change is
-//! committed there, saying what changed, and nothing is written onto a file whose changes are not committed. The engine
-//! reads the file as it starts, and runs with what it read until it starts again, but for the slots: once a change of
-//! them is written, the engine takes them at once, as the file then gives them (decision the-slots-change-at-once).
-//! Each key the engine runs at another value than the file gives, as the engine reads the file, is shown with that
-//! value beside it, the slots with those the engine holds now.
+//! takes a change at once. A value is checked here only for its kind; what the engine refuses of it, the engine's own
+//! reading of the file refuses. A change is written into the file with its comments and its layout kept, only where the
+//! file it makes reads as settings, holds each value as asked, and has not changed since the page read it; where the
+//! directory the file is in keeps it in git, the change is committed there, saying what changed, and nothing is written
+//! onto a file whose changes are not committed. The engine reads the file as it starts, and runs with what it read
+//! until it starts again, but for the slots: once a change of them is written, the engine takes them at once, as the
+//! file then gives them. Each key the engine runs at another value than the file gives, as the engine reads the file,
+//! is shown with that value beside it, the slots with those the engine holds now.
 //!
 //! The settings hold no secret: a token is given to the engine in a variable of its environment, which the file names.
 //! An account's token is taken in once, as it is added, and kept outside the engine; no answer of these routes holds

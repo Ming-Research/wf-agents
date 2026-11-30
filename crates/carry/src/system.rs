@@ -10,9 +10,8 @@
 //! prompt sent another way, and is kept beside it by the same means ([`Begun`]): a flow installed since reaches a
 //! session only as a new one (principle one-form-of-return-for-a-session). So a line begins a new session at its next
 //! round where its session began with another system prompt or form than a new one would begin with now, or where a
-//! new one cannot be made ([`changed`]; decision `a-changed-system-prompt-or-form-begins-a-new-session`). A file of
-//! the project is never read through a symbolic link ([`read_within`]). The engine fills four places of the texts
-//! ([`Filling`]): `{your_line}`, what the line may do in the worktree
+//! new one cannot be made ([`changed`]). A file of the project is never read through a symbolic link ([`read_within`]).
+//! The engine fills four places of the texts ([`Filling`]): `{your_line}`, what the line may do in the worktree
 //! ([`Permissions::told`](crate::permissions::Permissions::told)); `{store}`, what the engine's records
 //! hold, as [`crate::store`] gives it; `{named_checks}`, the checks an agent may name to
 //! `run_tests`, in the words its file gives for how the installation runs the project's CI; and `{measure}`, what that

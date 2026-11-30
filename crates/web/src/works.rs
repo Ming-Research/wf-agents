@@ -1281,8 +1281,8 @@ pub struct Version {
     pub read: bool,
 }
 
-/// Who wrote a version of a block, as a round is told it (decision a-version-is-told-by-the-line-that-wrote-it): the
-/// owner, by a person's write, by words to a cell or by an answer; the outside, or an act of the engine; or a cell.
+/// Who wrote a version of a block, as a round is told it: the owner, by a person's write, by words to a cell or by an
+/// answer; the outside, or an act of the engine; or a cell.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Writer {
@@ -2254,7 +2254,7 @@ pub struct NewItem {
     #[serde(default)]
     pub waits_for: Vec<u64>,
     /// Whether the owner follows it from the start: the command line sets it, so that what the architect adds is in the
-    /// items the owner follows; the owner's page does not (decision the-items-the-architect-adds-are-followed).
+    /// items the owner follows; the owner's page does not.
     #[serde(default)]
     pub follow: bool,
 }
@@ -4824,10 +4824,10 @@ pub(crate) mod tests {
         assert_eq!(said(&work)["how"], None);
     }
 
-    // Each version is named by who wrote it as a round is told it (decision a-version-is-told-by-the-line-that-wrote-it),
-    // worked out from the records as the engine writes them: what a person writes, the owner's words to a cell and the
-    // owner's answer by the owner; a question a cell's run asks by that run, as what it hands in is; the engine's own
-    // question, and what the outside writes, put into a round as main is taken in or not, by the outside.
+    // Each version is named by who wrote it as a round is told it, worked out from the records as the engine writes
+    // them: what a person writes, the owner's words to a cell and the owner's answer by the owner; a question a cell's
+    // run asks by that run, as what it hands in is; the engine's own question, and what the outside writes, put into a
+    // round as main is taken in or not, by the outside.
     #[test]
     fn each_version_is_named_by_who_wrote_it_as_a_round_is_told_it() {
         use decide::{Answered, Finished, PutIn, Questioned, Round, Started, Write};
@@ -4922,8 +4922,7 @@ pub(crate) mod tests {
 
     // What a return was sent back for is given as the key its words have in `sent_back.toml` and the values recorded,
     // each under the name of the field that holds it: a recorded block stays `block` where the file's words name the
-    // datum or group the cell watches, and a version is the number it has among its datum's versions (decision
-    // a-sent-back-reason-is-shown-by-its-key).
+    // datum or group the cell watches, and a version is the number it has among its datum's versions.
     #[test]
     fn a_return_sent_back_is_given_by_its_key_and_the_values_recorded() {
         let mut records = Records::default();
@@ -5366,12 +5365,11 @@ pub(crate) mod tests {
     }
 
     // The bar begins where the owner first let the work on, and draws each wait on the outside by its cause, live and as
-    // kept alike (principle state-from-records and decision the-bar-begins-when-the-work-is-first-let-on): the
-    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000 while the agents' wait
-    // held its round back, and its round began at 9000 and ended at 12_000. A usage limit held the agents' rounds from
-    // 4000 to 6000 and no network from 7000 to 8000; between, the work waited for a slot. Fails where the bar begins at
-    // the round, or the time the work stood paused is drawn, or a cause is drawn as another or as a slot, or the live
-    // bar and the kept differ.
+    // kept alike (principle state-from-records): the owner paused the work at once, a request was written at 1000, the
+    // owner let it on at 3000 while the agents' wait held its round back, and its round began at 9000 and ended at
+    // 12_000. A usage limit held the agents' rounds from 4000 to 6000 and no network from 7000 to 8000; between, the
+    // work waited for a slot. Fails where the bar begins at the round, or the time the work stood paused is drawn, or a
+    // cause is drawn as another or as a slot, or the live bar and the kept differ.
     #[test]
     fn the_bar_begins_where_the_work_was_first_let_on_and_draws_each_wait_on_the_outside_by_its_cause() {
         use decide::run::Failure;

@@ -1,9 +1,8 @@
 //! The questions the owner is asked about a plan's choices, on single works of the engineer's flow taken through `handle`
-//! step by step: one cell, on the line that wrote the plan, asks them once the plan's reviews passed it (decisions
-//! the-owner-is-asked-once-the-reviews-passed-the-plan and the-questions-wait-for-the-plans-verdicts). What an answer
-//! runs follows from the data alone (design document `data-and-context`, 5, 9, 28, 31, 32): the option the plan goes by
-//! runs nothing; another runs the cell that asked, which brings the plan to it, and the plan so changed runs its reviews,
-//! but never the cell that wrote it.
+//! step by step: one cell, on the line that wrote the plan, asks them once the plan's reviews passed it (decision
+//! the-owner-is-asked-once-the-reviews-passed-the-plan). What an answer runs follows from the data alone (design
+//! document `data-and-context`, 5, 9, 28, 31, 32): the option the plan goes by runs nothing; another runs the cell that
+//! asked, which brings the plan to it, and the plan so changed runs its reviews, but never the cell that wrote it.
 
 use decide::{CellId, Decision, Outsider, Pauser, RunId, Waited};
 use engine::{Came, Effect, Event, Question, Spent, Way};

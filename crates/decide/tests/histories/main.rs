@@ -859,12 +859,11 @@ impl History {
         Log { rounds, let_go, let_on }
     }
 
-    /// What the run's returns come to taken together, from the design's own words (decision
-    /// a-sent-back-return-is-completed-by-what-is-missing) and not from the deciding code: each return that came back
-    /// is completed by the ones after it, but for the blocks that the faults it was sent back for name; a return that
-    /// asks for calls holds only what stood before it, and where it follows one sent back, also not the blocks of a
-    /// verdict sent back for no point or of an answer in the tree that left the tree unchanged, which a return that
-    /// completes them would check again. What it deals with, what it writes, and whether it asks for calls.
+    /// What the run's returns come to taken together, from the design's own words and not from the deciding code: each
+    /// return that came back is completed by the ones after it, but for the blocks that the faults it was sent back for
+    /// name; a return that asks for calls holds only what stood before it, and where it follows one sent back, also not
+    /// the blocks of a verdict sent back for no point or of an answer in the tree that left the tree unchanged, which a
+    /// return that completes them would check again. What it deals with, what it writes, and whether it asks for calls.
     fn together(&self, run: RunId) -> (Vec<BlockId>, Vec<Write>, bool) {
         let (mut dealt, mut writes, mut calls) = (Vec::<BlockId>::new(), Vec::<Write>::new(), false);
         let mut before: Option<usize> = None;

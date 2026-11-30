@@ -178,7 +178,7 @@ describe('what a work does now, in words', () => {
     });
     expect(STATE.broken).not.toBe(STATE.halted);
     // A work that waits for the calls of tools the engine carries out is neither running nor done: it waits for each
-    // tool by its name, where it runs, in the yellow of a call (decision a-call-waited-for-is-no-run).
+    // tool by its name, where it runs, in the yellow of a call.
     const tool: Waited = { kind: 'call', call: 2, who: null, what: { kind: 'tool', name: 'ci', input: 'all' } };
     const calling = { now: { kind: 'waits', at: 'M1', on: [tool] } as Now, cells: [{ cell: 'M1', state: 'calling' as const, finished: 0, record: null, open: 1 }], waits: [] };
     expect(stateOf(calling)).toEqual({

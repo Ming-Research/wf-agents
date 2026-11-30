@@ -294,8 +294,8 @@ fn an_act_that_fails_for_want_of_its_hosts_network_holds_the_acts_alone_until_a_
 }
 
 // Once a look has let one act go first, the host's first answer to that act ends the acts' wait, not the act's end,
-// which may be an hour after: every other act begins at once (decision one-goes-first-after-a-wait). Fails where the
-// other acts wait for the first to come back. Milliseconds.
+// which may be an hour after: every other act begins at once. Fails where the other acts wait for the first to come
+// back. Milliseconds.
 #[test]
 fn the_acts_wait_is_over_once_the_host_answers_the_act_that_goes_first() {
     let (mut h, a, b) = two();
@@ -408,9 +408,9 @@ fn two_under_accounts() -> (H, WorkNumber, WorkNumber) {
 // The round that goes first after a check finds the outside well, failing for a cause of its own work, lets the next
 // go first: the wait holds no round for a cause the round's own work has, and that work is paused for it. The
 // reference is the account of the wait in crates/driver/src/outage.rs ("one that fails for a cause of its own work
-// lets the next go first") and decision `one-goes-first-after-a-wait`. Fails where every round goes at once after the
-// check, or where the other round stays held once the first has failed so. Milliseconds; the engineer's tests end the
-// first round by its coming back, its answer or the outside again, never by a cause of its own work.
+// lets the next go first"). Fails where every round goes at once after the check, or where the other round stays held
+// once the first has failed so. Milliseconds; the engineer's tests end the first round by its coming back, its answer
+// or the outside again, never by a cause of its own work.
 #[test]
 fn a_round_that_goes_first_and_fails_for_a_cause_of_its_own_lets_the_next_go() {
     for failure in OUTSIDE {

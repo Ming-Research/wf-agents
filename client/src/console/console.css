@@ -153,7 +153,7 @@
 
 /* The panel fades in and out over the page's short time for what the pointer does (`--hover-time`). Fading out, it
    takes the pointer no more from its first moment, and once faded it is hidden. As every animation of the page, it
-   plays whatever the system asks of motion (decision the-page-moves-whatever-the-system-asks). */
+   plays whatever the system asks of motion. */
 .console-help-panel {
   position: absolute;
   bottom: 100%;

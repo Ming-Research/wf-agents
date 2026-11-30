@@ -1,5 +1,4 @@
-//! What is new to the owner in a work's item (decisions an-item-is-followed-until-the-owner-says-not and
-//! what-is-new-in-an-item-is-counted-by-area), defined once: the item card's count, each version's mark in the item
+//! What is new to the owner in a work's item, defined once: the item card's count, each version's mark in the item
 //! window and the place the owner clears up to are all read from here, from the work's records alone (principle
 //! decide-purely).
 //!
@@ -8,14 +7,14 @@
 //! new version of it changed, each new reply of a cell, and each new message of the architect in the item's talk, an
 //! answer or a question alike. The item's standing (opened, done, cancelled, reopened or merged) is no area. Several new
 //! versions of one section are one area. A version with something in it is new whoever wrote it, a run or a person, the
-//! owner's page or the command line alike: what is new is not told apart by who did it (decision
-//! what-is-new-in-an-item-is-not-told-apart-by-who-did-it). What the outside wrote is not new: it is the engine's own
-//! record of something that came from elsewhere. Nor is what the owner said in the talk, as the owner's words to a cell
-//! are not: they are the owner's own. A message of the talk stands at a place in the order of what happened to the work
-//! as every other entry does (crate `work`, module `talk`), so that the one place the owner clears up to covers it.
+//! owner's page or the command line alike: what is new is not told apart by who did it. What the outside wrote is not
+//! new: it is the engine's own record of something that came from elsewhere. Nor is what the owner said in the talk, as
+//! the owner's words to a cell are not: they are the owner's own. A message of the talk stands at a place in the order
+//! of what happened to the work as every other entry does (crate `work`, module `talk`), so that the one place the
+//! owner clears up to covers it.
 //!
-//! A new section also says the version of its block at the place the engine counts as read (decision
-//! a-new-section-says-the-version-the-owner-has-read), so that the page can show only what changed in it since.
+//! A new section also says the version of its block at the place the engine counts as read, so that the page can show
+//! only what changed in it since.
 
 use decide::{BlockId, Records, Seq};
 use work::Work;

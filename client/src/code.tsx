@@ -1,6 +1,6 @@
 // The kind of each word of code the page draws, so that it is coloured by it: a keyword, a literal or a comment, read
-// by Prism in the language its file's name or its fence says (decision code-is-coloured-from-prisms-words). Prism only
-// reads the words: what it would write as markup is never taken. The languages are those most projects write.
+// by Prism in the language its file's name or its fence says. Prism only reads the words: what it would write as markup
+// is never taken. The languages are those most projects write.
 import Prism from 'prismjs';
 import { useMemo } from 'react';
 import 'prismjs/components/prism-markup';

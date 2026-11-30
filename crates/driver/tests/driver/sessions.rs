@@ -1001,9 +1001,8 @@ fn a_line_whose_session_began_with_what_a_new_one_would_begin_with_now_goes_on_i
 }
 
 // A line goes on in its session under another account: the session lives in the one directory of the agents' program,
-// and the service takes a session made under another account (decision
-// a-line-goes-on-in-its-session-under-another-account). Taken while a round waits, as the engine opens, and once the
-// line goes on, the account begins no session.
+// and the service takes a session made under another account. Taken while a round waits, as the engine opens, and once
+// the line goes on, the account begins no session.
 #[test]
 fn a_line_goes_on_in_its_session_after_another_account_is_taken() {
     let mut s = S::new();
