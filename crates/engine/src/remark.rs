@@ -56,7 +56,7 @@ pub(crate) fn write(
         return Err(NoRemark::Withdrawn(question));
     }
     let latest = number_of(flow, r, &standing.latest.cell, standing.latest.at);
-    if latest.is_none() {
+    if latest != Some(version) {
         return Err(NoRemark::NotTheLatest {
             question,
             version,
@@ -68,14 +68,6 @@ pub(crate) fn write(
         return Err(NoRemark::Answered { question, option });
     }
     let on = standing.latest.at;
-    let answered = work.tick();
-    work.records.answers.push(decide::Answered {
-        question: question.clone(),
-        version: on,
-        option: 1,
-        why: None,
-        at: answered,
-    });
     let at = work.tick();
     work.remarks.push(Remark {
         at,

@@ -760,7 +760,7 @@ fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
             (_, true) => lines.push(format!("{head} {first}")),
         }
     }
-    if let (false, Some(version)) = (q.remarked(), q.version) {
+    if let (true, false, Some(version)) = (open(q), q.remarked(), q.version) {
         lines.push(format!(
             "    no remark on it yet: wf-agents remark <work> {} {version} --text TEXT",
             q.name

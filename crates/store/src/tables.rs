@@ -802,7 +802,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     out.remarks = rows(
         db,
-        "SELECT at, question, version, trim(text, '。') FROM remarks WHERE work = ?1 ORDER BY at",
+        "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok(Remark {

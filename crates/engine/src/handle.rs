@@ -168,7 +168,8 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Time, event: E
     match event {
         // A call of a work that has ended is withdrawn, and is not held.
         Event::Held { .. } => {}
-        Event::Remarked { .. } if false => return Err(Refused::NoRemark(NoRemark::Ended)),
+        // A remark is refused for the end itself, whatever flow would number the versions it names.
+        Event::Remarked { .. } => return Err(Refused::NoRemark(NoRemark::Ended)),
         // What a round of a run abandoned came to is dropped, as [`take`] drops it; what it took is kept.
         Event::Returned { run, spent, .. } | Event::Failed { run, spent, .. } => {
             if began(work, run) == ended(work, run) {
