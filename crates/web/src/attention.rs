@@ -926,7 +926,7 @@ fn unremarked(driver: &Driver, item: &Item) -> Result<Vec<Unremarked>, Failed> {
         return Ok(Vec::new());
     }
     Ok((questions(driver, item)?.into_iter())
-        .filter(|(q, _)| !q.remarked())
+        .filter(|(q, _)| q.withdrawn.is_none() && !q.remarked())
         .filter_map(|(q, since)| {
             Some(Unremarked {
                 version: q.version?,
