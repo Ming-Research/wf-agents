@@ -253,6 +253,21 @@ fn the_implementations_doubt_handed_in_as_changing_nothing_is_sent_back_and_so_h
     assert_eq!(w.round().1, "R1", "the research takes the doubt");
 }
 
+// The same of the maker: the research's answer to the implementation's doubt, so marked, is sent back for that alone,
+// and the answer handed in as it is runs the implementation again.
+#[test]
+fn the_research_s_answer_to_a_doubt_handed_in_as_changing_nothing_is_sent_back() {
+    let mut w = W::planned();
+    let doubt = [("code", None), ("evidence", None), ("plan_doubts", None)];
+    assert!(w.hands_in_with("I1", &doubt, &[]).is_empty());
+    assert_eq!(w.round().1, "R1", "the research takes the doubt");
+    let answer = [("deep_needed", Some("no")), ("plan_doubts", None)];
+    assert_eq!(w.hands_in_with("R1", &answer, &["plan_doubts"]), ["unchanged_dialogue"]);
+    assert_eq!(w.round().1, "R1", "the return is sent back to the research");
+    assert!(w.hands_in_with("R1", &answer, &[]).is_empty());
+    assert_eq!(w.round().1, "I1", "the implementation takes the answer");
+}
+
 // The same of a judge: the points of the plan's review, handed in as changing nothing beside its fail, are sent back for
 // that alone.
 #[test]
