@@ -1502,6 +1502,8 @@ pub struct SentBackFaults {
     pub dealt_with_nothing: String,
     pub written_over: String,
     pub choice_changed: String,
+    pub unchanged_dialogue: String,
+    pub unchanged_first: String,
     pub asks_and_works: String,
     pub not_watched: String,
     pub not_a_tool: String,
