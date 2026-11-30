@@ -32,7 +32,7 @@ const pathOf = (hash: string): string => hash.replace(/^#/, '').replace(/\/+$/, 
 function decoded(part: string): string | null {
   try {
     return decodeURIComponent(part);
-  } catch {
+  } catch { // default: an address part that is not encoded text gives none, and the address then names no view
     return null;
   }
 }
@@ -69,6 +69,7 @@ function named(hash: string): Route | null {
 /// The view an address's hash names; nothing, or a hash the page does not know, is the console, which the page is
 /// centred on.
 export function routeOf(hash: string): Route {
+  // default: an empty address or one the page does not know opens the console, which the page is centred on.
   return named(hash) ?? { view: 'console' };
 }
 

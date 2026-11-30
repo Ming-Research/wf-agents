@@ -229,6 +229,8 @@ fn relocate(from: &Path, to: &Path) -> Result<(), String> {
 /// original is left as it was and what was copied is taken away.
 fn copy_then_remove(from: &Path, to: &Path) -> Result<(), String> {
     if let Err(e) = copy_whole(from, to) {
+        // default: the cleanup of a partial copy is best effort after the copy's own error, which is returned, and the
+        // original is left as it was.
         let _ = remove_whole(to);
         return Err(format!(
             "{} could not be moved to {}: {e}",
@@ -296,12 +298,16 @@ fn restore(from: &Path, to: &Path) {
         {
             return;
         }
+        // default: what cannot go back stays where it is, and `put_back` then gives where the files that could not go
+        // back still stand.
         let _ = relocate(from, to);
         return;
     }
     let directory = |at: &Path| at.symlink_metadata().is_ok_and(|meta| meta.is_dir());
     if directory(from)
         && directory(to)
+        // default: what cannot go back stays where it is, and `put_back` then gives where the files that could not go
+        // back still stand.
         && let Ok(entries) = std::fs::read_dir(from)
     {
         for entry in entries.flatten() {
@@ -321,12 +327,15 @@ pub(crate) fn put_back(dir: &Path, main: &str) -> Result<Vec<String>, String> {
         }
         prune(&root);
     }
+    // default: the directories that cannot be read or removed are left, and the result is read again from disk by
+    // `set_aside_for`.
     let _ = std::fs::remove_dir(aside_of(dir));
     set_aside_for(dir, main)
 }
 
 /// Takes away the directory and every directory under it that holds nothing.
 fn prune(at: &Path) {
+    // default: it takes away empty directories as a best effort and leaves any that is not empty.
     if let Ok(entries) = std::fs::read_dir(at) {
         for entry in entries.flatten() {
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -334,6 +343,7 @@ fn prune(at: &Path) {
             }
         }
     }
+    // default: it takes away empty directories as a best effort and leaves any that is not empty.
     let _ = std::fs::remove_dir(at);
 }
 

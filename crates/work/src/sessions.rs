@@ -168,6 +168,7 @@ pub fn began_at(work: &Work, run: RunId, number: usize) -> Option<Seq> {
 /// recorded after it, such as a new session the line begins as the carrier takes main in, before the round's first try.
 /// Where the records hold no such round, it is the next place.
 pub fn start(work: &Work, run: RunId, number: usize) -> Seq {
+    // default: documented as the next place where the records hold no such round, which a round not yet begun needs.
     began_at(work, run, number).unwrap_or_else(|| work.tick())
 }
 
@@ -177,6 +178,7 @@ pub fn start(work: &Work, run: RunId, number: usize) -> Seq {
 pub fn first_try_at(work: &Work, run: RunId, number: usize) -> Seq {
     (work.ran.iter())
         .find(|t| t.run == run && t.round == number)
+        // default: documented as the round's start where it has no try recorded.
         .map_or_else(|| start(work, run, number), |t| t.at)
 }
 
@@ -189,6 +191,7 @@ pub fn of_line<'a>(work: &'a Work, line: &'a str) -> impl Iterator<Item = &'a Se
 /// sessions with an id of their own were recorded before it.
 pub fn number_at(work: &Work, line: &str, at: Seq) -> u32 {
     let own = of_line(work, line).filter(|s| s.why.own_id() && s.at < at).count();
+    // default: the u32 clamp only meets a count of sessions beyond four billion, which cannot happen.
     u32::try_from(own).unwrap_or(u32::MAX)
 }
 
@@ -222,6 +225,7 @@ pub fn of_round(work: &Work, line: &str, on_line: impl Fn(RunId) -> bool, run: R
         *n += 1;
         began.insert((round.run, *n), round.at);
     }
+    // default: counters start at zero, and a round not yet begun is placed at the next place as `start` documents.
     let began_at = |r: RunId, n: usize| began.get(&(r, n)).copied().unwrap_or_else(|| work.tick());
     let at = began_at(run, number);
     let session = number_at(work, line, at);

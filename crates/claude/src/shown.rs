@@ -34,6 +34,7 @@ struct PrintedUsage {
 /// What a line at the end of the stream is: the result, a `system` line of the command line's own, a line that is no
 /// JSON, or anything else.
 pub fn ending(line: &[u8]) -> Ending {
+    // default: a line that is no JSON is `Ending::Unreadable`, which is named for what it is.
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
         return Ending::Unreadable;
     };
@@ -56,6 +57,8 @@ pub fn shown(printed: &[u8]) -> Result<Shown, String> {
         return Ok(Shown::Failed((!why.is_empty()).then(|| why.join(": "))));
     }
     let structured = printed.structured_output.filter(|value| !value.is_null());
+    // default: the `.ok()` only compares the result text with the structured return, and a text that is no JSON is
+    // simply not the same, so it is kept.
     let same = |text: &String| serde_json::from_str::<Value>(text).ok() == structured;
     let text = printed.result.filter(|text| structured.is_none() || !same(text));
     Ok(Shown::Returned {
@@ -82,6 +85,8 @@ pub fn done(line: &[u8]) -> Vec<Done> {
     if start.windows(GIVEN.len()).any(|w| w == GIVEN) {
         return Vec::new();
     }
+    // default: a line that is no JSON shows nothing of what the agent did, and the reader counts it in `unreadable`,
+    // which prices the round as not known.
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
         return Vec::new();
     };
@@ -89,6 +94,7 @@ pub fn done(line: &[u8]) -> Vec<Done> {
         Some("assistant") => (value["message"]["content"].as_array().into_iter().flatten())
             .filter_map(|content| match content["type"].as_str()? {
                 "tool_use" => Some(Done::Tool {
+                    // default: a tool use with no name is shown without one, in the feed that nothing else reads.
                     name: content["name"].as_str().unwrap_or_default().to_string(),
                     on: subject(&content["input"]).map(str::to_string),
                 }),

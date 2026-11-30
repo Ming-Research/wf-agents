@@ -182,7 +182,9 @@ impl Outage {
                 }),
             ) => Until::Well { at: *at },
             (Service::Agents, checked) => {
+                // default: no check taken yet means 0 taken.
                 let taken = self.checked.as_ref().map_or(0, |checked| checked.taken);
+                // default: with no check taken the wait's own met time is where it begins.
                 let from = checked.map_or(self.met, |checked| checked.at);
                 // Taken since the latest check, another account is checked at once.
                 let spaced = match self.switched {
@@ -191,6 +193,7 @@ impl Outage {
                 };
                 // The reset the later of the round and the check said: no check is taken before it.
                 Until::Checked {
+                    // default: a limit that names no reset time leaves the spaced time as it is.
                     at: self.reset().map_or(spaced, |reset| reset.max(spaced)),
                 }
             }
@@ -378,6 +381,7 @@ pub fn move_on(
     (candidates.iter())
         .filter_map(|(name, candidate)| due(candidate).map(|at| (at, name)))
         .min_by_key(|(at, _)| *at)
+        // default: with no account to take or check the engine stays, which is the documented result.
         .map_or(Move::Stay, |(at, name)| Move::Check { name: name.clone(), at })
 }
 
@@ -465,6 +469,8 @@ impl Rounds {
                 true => &mut rounds.agents,
                 false => &mut rounds.host,
             };
+            // default: a run with no recorded end has none to pair with its begins, and a round whose time the records
+            // lack is refused elsewhere.
             let ends = ended.get(&started.run).map_or(&[][..], Vec::as_slice);
             for (i, at) in began.get(&started.run).into_iter().flatten().enumerate() {
                 let key = (started.run, i + 1);

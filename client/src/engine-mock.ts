@@ -20,9 +20,10 @@ const FIRST: MockEngine = { paused: false, keepWarm: true, slots: 2 };
 
 function stored(): MockEngine {
   try {
+    // default: a mock, made-up state kept in this browser only, that is not kept starts at its first state.
     const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<MockEngine> | null;
     return { ...FIRST, ...kept };
-  } catch {
+  } catch { // default: a mock that cannot be read starts at its first state
     return FIRST;
   }
 }
@@ -35,7 +36,7 @@ export function useMockEngine(): [MockEngine, (change: Partial<MockEngine>) => v
       const now = { ...was, ...part };
       try {
         localStorage.setItem(KEY, JSON.stringify(now));
-      } catch {
+      } catch { // default: a browser that refuses the setting keeps it only where it lets it be
         // Kept only where the browser lets it be.
       }
       return now;

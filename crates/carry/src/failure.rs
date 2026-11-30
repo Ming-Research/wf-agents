@@ -29,6 +29,8 @@ pub struct Look(pub Arc<dyn Program>);
 
 impl service::Network for Look {
     fn reached(&self) -> bool {
+        // default: an unset or non-text environment variable is a setting that is not given, as the program's `service`
+        // takes it.
         reaches(&self.0.service(&|name| std::env::var(name).ok()))
     }
 }
@@ -46,6 +48,8 @@ impl service::Network for LookAt {
 
 /// Whether the `host:port` resolves and takes a connection within a few seconds.
 fn reaches(at: &str) -> bool {
+    // default: the function answers whether the host resolves and takes a connection, so a failure to resolve or
+    // connect is the answer "no".
     (at.to_socket_addrs().ok().and_then(|mut a| a.next()))
         .is_some_and(|a| TcpStream::connect_timeout(&a, LOOK_WAIT).is_ok())
 }
@@ -88,6 +92,8 @@ impl Class {
             Class::Limit => Failure::Unavailable,
             Class::Refused => (words)
                 .filter(|kind| !matches!(kind, Failure::Passing | Failure::Offline))
+                // default: a refusal whose words tell no kind is `Other`, which pauses the work with why, not
+                // `Passing`.
                 .unwrap_or(Failure::Other),
         }
     }
@@ -160,6 +166,8 @@ pub fn zone_offset(zone: Option<&str>) -> Option<i64> {
     if let Some(z) = zone {
         c.env("TZ", z);
     }
+    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
+    // reset not being known.
     let out = c.output().ok()?;
     let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let (sign, digits) = match t.split_at_checked(1)? {
@@ -167,7 +175,11 @@ pub fn zone_offset(zone: Option<&str>) -> Option<i64> {
         ("+", d) => (1, d),
         _ => return None,
     };
+    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
+    // reset not being known.
     let h: i64 = digits.get(..2)?.parse().ok()?;
+    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
+    // reset not being known.
     let m: i64 = digits.get(2..4)?.parse().ok()?;
     Some(sign * (h * 3600 + m * 60))
 }

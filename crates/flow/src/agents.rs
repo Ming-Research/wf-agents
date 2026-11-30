@@ -406,6 +406,7 @@ impl Agents {
     /// The path of a file of these, from the directory that holds the flows, with that directory's name before it, as
     /// a part names the file it comes from.
     pub fn source(&self, path: &str) -> String {
+        // default: a root with no UTF-8 file name gives an empty prefix, which only labels a file in a message.
         let root = self.root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         format!("{root}/{path}")
     }
@@ -607,6 +608,7 @@ impl Declaration {
 pub fn span(text: &str) -> Result<std::time::Duration, String> {
     let text = text.trim();
     let none = || format!("{text:?} is no time such as 90m or 2h");
+    // default: a text with no character that is not a digit is all number, and its missing unit is refused just below.
     let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len()));
     let number: u64 = number.parse().map_err(|_| none())?;
     let seconds: u64 = match unit {
@@ -1548,6 +1550,8 @@ impl SentBackFaults {
     /// The words of the thing wrong that `agents/return/sent_back.toml` keeps under this key, as they are written, with
     /// no place filled; none where it keeps none.
     pub fn text(&self, key: &str) -> Option<String> {
+        // default: `.ok()` is on serialising a struct of strings, which cannot fail, and none is the documented answer
+        // for a key the file keeps no words for.
         let fields = serde_json::to_value(self).ok()?;
         fields.get(key)?.as_str().map(str::to_string)
     }
@@ -2385,6 +2389,8 @@ pub fn pieces(text: &str) -> Vec<Piece<'_>> {
     let mut at = 0;
     while let Some(open) = text[at..].find('{').map(|o| at + o) {
         if text[open..].starts_with("{{") {
+            // default: a brace that opens no place is sent as written, as the doc says, for every reader of the
+            // engine's words.
             at = text[open..].find("}}").map_or(text.len(), |close| open + close + 2);
             continue;
         }
@@ -2446,6 +2452,7 @@ pub fn read(root: &Path) -> Result<Agents, String> {
     }
     let rules_file = root.join(RULES_FILE);
     let sets: BTreeMap<String, RuleSetFile> = file(&rules_file)?;
+    // default: a rules file under the root always has a parent, so the root is never the answer.
     let beside = rules_file.parent().unwrap_or(root);
     let mut rules = BTreeMap::new();
     for (name, set) in sets {
@@ -2489,6 +2496,8 @@ pub fn read(root: &Path) -> Result<Agents, String> {
     let message_file = at.join("message").join("message.toml");
     let message: Message = file(&message_file)?;
     for part in &message.parts {
+        // default: a part with no `order` names no list, and the context part is then faulted for not naming each list
+        // once.
         let order = part.order.as_deref().unwrap_or_default();
         let wrong = match part.part {
             Part::Context => {

@@ -29,8 +29,13 @@ tokio = { version = "1.53.1", features = ["macros", "net", "rt-multi-thread"] }
 web = { path = "../web" }
 
 [dev-dependencies]
+# The guard of defaults (`src/silent.rs`) reads each source with a Rust parser, with the line of each token, and the
+# project's declaration for which files are tests.
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+syn = { version = "3.0.10", features = ["full", "visit"] }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
+toml.workspace = true
 
 [lints]
 workspace = true

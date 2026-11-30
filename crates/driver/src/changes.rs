@@ -205,6 +205,8 @@ pub fn crowding(
 ) -> Result<Vec<Crowded>, Vec<Crowded>> {
     let past = |limit: usize| -> Vec<Crowded> {
         (after.iter())
+            // default: an item missing from the before counts has no open children, since open_children lists only
+            // items that have any.
             .filter(|(item, children)| **children > limit && **children > before.get(*item).copied().unwrap_or(0))
             .map(|(item, children)| Crowded {
                 item: (Some(*item) != added).then_some(*item),
@@ -490,6 +492,8 @@ fn way(
 
 /// What an item depends on, the last first, so that taking from its end takes them in the order of their numbers.
 fn reversed(on: Option<Vec<ItemNumber>>) -> Vec<ItemNumber> {
+    // default: an item outside the planned set has no dependencies listed, and every dependency named is checked to
+    // exist by judge_one.
     let mut on = on.unwrap_or_default();
     on.reverse();
     on

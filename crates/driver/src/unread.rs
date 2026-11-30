@@ -201,6 +201,7 @@ fn answer<'a>(template: Option<&str>, content: &'a str) -> &'a str {
     };
     (content.strip_prefix(before))
         .and_then(|rest| rest.strip_suffix(after))
+        // default: a content that does not read as the cell's reply text is the answer whole, as documented.
         .unwrap_or(content)
 }
 

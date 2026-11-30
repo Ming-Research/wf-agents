@@ -162,6 +162,8 @@ fn carry_keeping(
     // relative.
     let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
     let installation = session::installation(&data)?;
+    // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
+    // home directory to withhold from the agents' view.
     let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
         let making = program.making_token(&settings.program().command);
         Arc::new(keychain::Keychain::new(
@@ -240,6 +242,8 @@ fn carry_keeping(
                 )
             }
             Some(github) => {
+                // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means
+                // there is no home directory to withhold from the agents' view.
                 let env = |name: &str| std::env::var(name).ok();
                 let ci = declaration.ci.clone();
                 let merging = (declaration.pull_request.as_ref())

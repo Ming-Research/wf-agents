@@ -660,6 +660,8 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
 
     def.check_order(&mut faults);
     let mut limit = |field: &str, value: i64| {
+        // default: an out-of-range limit is read as 0 only after its fault is pushed, and a flow with a fault compiles
+        // to no flow.
         count(value).unwrap_or_else(|what| {
             faults.push(fault(FLOW_FILE, field, what));
             0
@@ -787,6 +789,8 @@ fn stage_and_number(id: &str) -> Option<(&str, u64)> {
     if !number.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
+    // default: `parse().ok()` gives none for a number too large for u64, and the callers then fault the id as no cell
+    // id.
     number.parse().ok().map(|n| (stage, n))
 }
 
@@ -912,6 +916,8 @@ impl Places {
     /// The file a line, block or named test of this name is written in, by the table that holds that kind of thing in
     /// the `flow.toml` of a flow written before it was laid out: its own, or `flow.toml`.
     fn file(&self, table: &'static str, name: &str) -> String {
+        // default: a name with no recorded file is placed in `flow.toml`, which only says where a fault is shown and is
+        // the right file for a flow not laid out.
         (self.files.get(&(table, name.to_string()))).map_or_else(|| FLOW_FILE.to_string(), String::clone)
     }
 
@@ -1010,6 +1016,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 tasks,
                 places,
                 rule_sets,
+                // default: a flow with no waits file has no waits, and an absent optional file is a legal empty value.
                 waits: files.waits.unwrap_or_default(),
                 faults,
                 card: whole.card,
@@ -1068,6 +1075,7 @@ const CELL: &str = "{cell}";
 fn shape<T: DeserializeOwned>(file: &str, text: &str, faults: &mut Vec<Fault>) -> Option<T> {
     toml::from_str(text)
         .map_err(|e| faults.push(unreadable(file.to_string(), &e)))
+        // default: the `.ok()` follows `map_err` that pushes the fault of the unreadable file, so the failure is said.
         .ok()
 }
 
@@ -1138,7 +1146,9 @@ impl From<LaidOutFlowFile> for FlowFile {
 
 /// The name of the thing a file laid out one thing to a file defines: its file's name without `.toml`.
 fn stem(path: &str) -> &str {
+    // default: a path with no slash is its own file name.
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    // default: a name with no `.toml` suffix is its own stem.
     name.strip_suffix(".toml").unwrap_or(name)
 }
 
@@ -1483,6 +1493,8 @@ impl<'a> Definition<'a> {
             (names.iter())
                 .map(|written| {
                     let blocks = match written.contains(EACH) {
+                        // default: an `{each}` name that no data file makes has no blocks, and `check_every_agent`
+                        // faults it as `NoSuchData`.
                         true => (parsed.own.made.get(&written.replace(EACH, CELL)).cloned()).unwrap_or_default(),
                         false => vec![written.clone()],
                     };
@@ -1658,6 +1670,7 @@ impl<'a> Definition<'a> {
             }
             // The values the engine writes into a block of the source: a choice that offers each.
             if let Some(source) = &block.outside {
+                // default: a block with no `values` offers none, which is a legal block.
                 let offered = block.values.as_deref().unwrap_or_default();
                 let values: Vec<String> = (has.values.get(source).into_iter().flatten())
                     .filter(|value| !offered.contains(value))
@@ -2002,12 +2015,16 @@ impl<'a> Definition<'a> {
             },
             system: (file.line.as_ref())
                 .and_then(|line| self.flow.lines.get(line))
+                // default: a missing line of an agent cell is faulted, so the empty system only stands for an engine
+                // cell.
                 .map_or_else(Vec::new, |line| line.system.clone()),
             returns: limits.returns,
             calls: limits.calls,
             effort: file.effort,
             levels_above: (file.line.as_ref())
                 .and_then(|line| self.flow.lines.get(line))
+                // default: a missing line of an agent cell is faulted, so zero levels above only stands for an engine
+                // cell.
                 .map_or(0, |line| line.levels_above),
             takes_main: file.kind == Kind::Agent && file.takes_main,
             takes_turn: file.takes_turn,
@@ -2141,6 +2158,7 @@ impl<'a> Definition<'a> {
             let test = (self.flow.tests.values())
                 .find(|t| t.kind == TestKind::NoneStanding && t.reads.contains(block) && t.is.is_some());
             if let (true, Some(test)) = (choice, test) {
+                // default: the test is found only where `is` is set, so the empty default of `is` cannot be reached.
                 out.push((i, block, test.is.clone().unwrap_or_default()));
             }
         }
@@ -2208,6 +2226,8 @@ impl<'a> Definition<'a> {
             };
             let what = FaultKind::NeverNew {
                 watched: watched.name.clone(),
+                // default: an unknown block or writer answers false so that no fault is raised for it, and unknown
+                // names are faulted by `check_watches`; the empty block label only fills the fault's text.
                 block: watched.blocks.first().map(BlockId::to_string).unwrap_or_default(),
                 needs: written(file),
                 writers: writers.iter().map(|&(w, f)| (w.to_string(), written(f))).collect(),
@@ -2306,6 +2326,8 @@ impl<'a> Definition<'a> {
         let mut give = |block: BlockId, kind: Option<InputKind>, list: Listed| {
             if !given.iter().any(|g| g.block == block) {
                 // A block given with no kind is a fault of the definition, which then compiles to nothing.
+                // default: a block given with no kind is read as `Latest` only where the definition is already faulted
+                // (`NoKind`), so it compiles to nothing.
                 let kind = kind.unwrap_or(InputKind::Latest);
                 given.push(Given { block, kind, list });
             }

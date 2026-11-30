@@ -92,6 +92,8 @@ pub(crate) fn changed(data: &Path, session: Uuid, make: impl Fn(Begun) -> Result
         match std::fs::read_to_string(kept_at(data, session, what)) {
             Ok(text) => kept.push((what, text)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // default: a kept file that cannot be read gives no change here because the round that reads it fails
+            // saying why (`of_session`), and a prompt that cannot be made counts as changed.
             Err(_) => return false,
         }
     }
@@ -111,6 +113,7 @@ pub(crate) fn read_within(root: &Path, path: &str) -> std::io::Result<String> {
     for component in within.components() {
         at.push(component);
         if git::a_link(&at) {
+            // default: the path is always under the root, so the prefix strip only shortens a name for the message.
             let link = at.strip_prefix(root).unwrap_or(&at).display().to_string();
             return Err(refused(format!(
                 "{link} is a symbolic link, which no file of the project is read through"
@@ -346,6 +349,8 @@ pub fn faults(settings: &Settings, beside: &Agents, declaration: &Declaration, f
         places: true,
     });
     for said in flow::system::flow_texts(flow).into_iter().chain(words) {
+        // default: a text whose settings all have values gives no names, and each name with no value is added as a
+        // fault.
         for name in named.named_in(&said.text).err().unwrap_or_default() {
             add(
                 format!("{}: names the setting `{name}`, which has no value", said.source),
@@ -421,6 +426,8 @@ pub fn project_files(project: &Project, beside: &Agents, declaration: &Declarati
                     break;
                 }
             };
+            // default: an empty listing is a file not on main, and each other mode, failure of git or missing head is
+            // made a fault with its words.
             let mode = listed.split_whitespace().next().unwrap_or_default().to_string();
             let last = step == *path;
             let fault = match mode.as_str() {

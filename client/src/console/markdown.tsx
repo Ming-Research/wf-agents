@@ -113,6 +113,7 @@ function blocksOf(lines: string[]): Block[] {
     }
     const heading = HEADING.exec(line);
     if (heading !== null) {
+      // default: a heading with no text, `#` alone, is an empty heading, a legal value of the markdown.
       out.push({ kind: 'heading', pieces: inline(heading[1] ?? '', PLAIN) });
       i += 1;
       continue;
@@ -179,8 +180,10 @@ function list(lines: string[], start: number, out: Block[]): number {
       m[1].length >= indent - 1 &&
       ordered(m[2]) === isOrdered
     ) {
+      // default: an item with no text after its marker is an empty list item, a legal value of the markdown.
       item = [m[3] ?? ''];
       items.push(item);
+      // default: an item with no text after its marker is an empty list item, a legal value of the markdown.
       content = m[0].length - (m[3] ?? '').length;
       afterBlank = false;
       i += 1;
@@ -218,6 +221,7 @@ function table(lines: string[], start: number, out: Block[]): number {
   let i = start + 2;
   for (; i < lines.length && !blank(lines[i]) && lines[i].includes('|'); i++) {
     const cells = cellsOf(lines[i]);
+    // default: a row with fewer cells than the head is filled with empty cells, as the table format says.
     rows.push(head.map((_, c) => inline(cells[c] ?? '', PLAIN)));
   }
   out.push({ kind: 'table', align, head: head.map((c) => inline(c, PLAIN)), rows });
@@ -251,6 +255,7 @@ function closing(text: string, from: number, sign: string): number {
       j += 1;
       continue;
     }
+    // default: past the end of the text there is no character, and none is a word character.
     if (sign[0] === '_' && WORDLIKE.test(text[j + run] ?? '')) continue;
     return j;
   }
@@ -314,6 +319,7 @@ function inline(text: string, marks: Marks): Inline[] {
       i += 2;
       continue;
     }
+    // default: a backslash at the end of the text has nothing to escape.
     if (c === '\\' && ESCAPED.test(text[i + 1] ?? '')) {
       buf += text[i + 1];
       i += 2;
@@ -352,9 +358,12 @@ function inline(text: string, marks: Marks): Inline[] {
     const pictureTarget = picture === null ? null : found(TARGET, text, i + picture[0].length);
     if (picture !== null && pictureTarget !== null) {
       const written = picture[0] + pictureTarget[0];
+      // default: a picture's address is written in angle brackets or without them, and the match gives the one that was
+      // written.
       const src = pictureTarget[1] ?? pictureTarget[2];
       if (pictureFrom(src)) {
         flush();
+        // default: a picture with no title has none.
         out.push({ kind: 'picture', src, alt: picture[1], title: pictureTarget[3] ?? null, ...marks });
       } else buf += written;
       i += written.length;
@@ -365,6 +374,8 @@ function inline(text: string, marks: Marks): Inline[] {
     if (link !== null && linkTarget !== null) {
       flush();
       // A link inside a link is its words.
+      // default: a link inside a link is its words, and the address of a link is written in angle brackets or without
+      // them.
       const href = marks.href ?? linkTo(linkTarget[1] ?? linkTarget[2]);
       const length = link[0].length + linkTarget[0].length;
       out.push(...inline(link[1], { ...marks, href }));
@@ -374,6 +385,7 @@ function inline(text: string, marks: Marks): Inline[] {
     const auto = found(AUTOLINK, text, i);
     if (auto !== null) {
       flush();
+      // default: an address inside a link keeps the address of that link.
       out.push({ kind: 'text', text: auto[1], ...marks, href: marks.href ?? auto[1] });
       i += auto[0].length;
       continue;
@@ -381,6 +393,8 @@ function inline(text: string, marks: Marks): Inline[] {
     // A run of marked words: the sign, words right after it, and the same sign closing them.
     const sign = found(SIGN, text, i)?.[0];
     if (sign !== undefined) {
+      // default: past the end of the text there is a space, which opens nothing, and before its start there is no word
+      // character.
       const opens = !/\s/.test(text[i + sign.length] ?? ' ') && !(sign[0] === '_' && WORDLIKE.test(text[i - 1] ?? ''));
       const end = opens ? closing(text, i + sign.length, sign) : -1;
       if (end < 0) {
@@ -573,10 +587,12 @@ function words(pieces: Inline[], pointers: Pointers | undefined, titles: Titles)
       } else if (p.kind === 'code') run.push(<code key={i}>{p.text}</code>);
       else if (p.kind === 'break') run.push(<br key={i} />);
       else if (p.kind === 'picture') {
+        // default: a picture with no title has no `title` attribute.
         run.push(<img key={i} src={p.src} alt={p.alt} title={p.title ?? undefined} />);
       } else {
         // A pointer in a link is its words: a link to its question cannot stand inside another.
         const to = p.href === null ? pointers?.link(p.name) : null;
+        // default: a pointer with no link is drawn as the text as written.
         run.push(<Fragment key={i}>{to ?? p.written}</Fragment>);
       }
     }
@@ -592,6 +608,7 @@ const says = (pieces: Inline[]) => pieces.some((p) => (p.kind === 'text' ? p.tex
 /// a list in them (`heldIn`, as the passage's pointers are found), to which the passage gives a card and which it has
 /// not drawn one for already.
 function holdsCard(blocks: Block[], pointers: Pointers | undefined, held: Set<string>): boolean {
+  // default: a text with no pointers, or a name no card is held under, holds no card.
   return heldIn(blocks).some((name) => !held.has(name) && (pointers?.hold(name) ?? null) !== null);
 }
 
@@ -675,6 +692,7 @@ function drawBlocks(
             <thead>
               <tr {...head}>
                 {block.head.map((cell, c) => (
+                  // default: a column with no alignment has none.
                   <th key={c} scope="col" className="label" style={{ textAlign: block.align[c] ?? undefined }}>
                     {words(cell, pointers, titles)}
                   </th>
@@ -685,6 +703,7 @@ function drawBlocks(
               {block.rows.map((row, r) => (
                 <tr key={r} {...edit(edits, edits.next++)}>
                   {row.map((cell, c) => (
+                    // default: a column with no alignment has none.
                     <td key={c} style={{ textAlign: block.align[c] ?? undefined }}>
                       {words(cell, pointers, titles)}
                     </td>
@@ -714,6 +733,7 @@ function drawBlocks(
         for (const piece of block.pieces) {
           const card =
             piece.kind === 'pointer' && piece.href === null && !held.has(piece.name)
+              // default: a text with no pointers, or a name no card is held under, holds no card.
               ? (pointers?.hold(piece.name) ?? null)
               : null;
           if (card === null || piece.kind !== 'pointer') {
@@ -744,6 +764,7 @@ export function Markdown({
 }) {
   const titles = useItemTitles();
   return (
+    // default: no item lit is none.
     <div className="cw-md">{drawBlocks(parse(text), pointers, new Set(), titles, { next: 0, lit: lit ?? null })}</div>
   );
 }

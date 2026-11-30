@@ -271,6 +271,8 @@ fn kept(about: &str) -> BTreeMap<String, Kept> {
         Ok(files) => (files.into_iter())
             .map(|(path, told)| (path, Kept::Told(told)))
             .collect(),
+        // default: a version of the engine's question that cannot be read as one is read by its lines, as the earlier
+        // one was.
         Err(_) => (about.lines().filter_map(|line| line.rsplit_once(' ')))
             .map(|(path, content)| (path.to_string(), Kept::Ends(content.to_string())))
             .collect(),
@@ -295,6 +297,8 @@ fn standing(work: &Work, words: &AskProtected) -> Option<Standing> {
     };
     Some(Standing {
         stands: q.stands(),
+        // default: a latest version of the engine's question that is not an ask has no change it is about, so the
+        // question does not stay and is asked again.
         of: of.unwrap_or_default(),
         reasons,
         answered: q.answer.is_some(),
@@ -398,6 +402,8 @@ fn asked(
     }
     let files: Vec<String> = (held.iter())
         .map(|file| {
+            // default: a file with no reason is shown with the engine's own words for none (`no_reason`), not as
+            // explained.
             let why = reasons.get(&file.path).unwrap_or(&words.no_reason);
             let (added, removed) = (file.added.to_string(), file.removed.to_string());
             let places = [
@@ -456,6 +462,8 @@ pub(crate) async fn look(
     let none = BTreeMap::new();
     let standing = standing(work, words);
     let held = held(work, words, &change);
+    // default: no given reasons means the round only asks for calls, which the doc states, and the unexplained files
+    // are then not held to it.
     let reasons = reasons(standing.as_ref(), &held, given.unwrap_or(&none));
     let unexplained: Vec<String> = (held.iter())
         .filter(|file| !reasons.contains_key(&file.path))

@@ -100,6 +100,7 @@ fn uncommented(line: &str) -> &str {
     if line.trim_start().starts_with('#') {
         return "";
     }
+    // default: a line with no comment is kept as it is.
     line.find(" #").map_or(line, |at| &line[..at]).trim_end()
 }
 

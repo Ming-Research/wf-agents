@@ -67,6 +67,8 @@ struct Seen<'a> {
 
 /// The stream kept at the path, read by the program it is of.
 fn read(path: &Path, program: &Arc<dyn Program>) -> Option<Stream> {
+    // default: a stream that cannot be read gives none, which both callers list as not kept or not read and never
+    // repair from.
     let bytes = std::fs::read(path).ok()?;
     let mut stream = Stream::of(program);
     for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
@@ -171,6 +173,8 @@ pub fn costs(data: &Path, rows: &Rows, programs: &Registry) -> Report {
                     continue;
                 };
                 let same: Vec<&Seen> = seen.iter().filter(|s| s.session.as_ref() == Some(session)).collect();
+                // default: the round is always among the rounds of its own session, so the position is always found and
+                // the `unwrap_or(0)` is never reached.
                 let at = same.iter().position(|s| std::ptr::eq(s.row, row)).unwrap_or(0);
                 let (Some(prev), Some(next)) = (at.checked_sub(1).map(|p| same[p]), same.get(at + 1)) else {
                     list(
@@ -245,6 +249,8 @@ fn forks(data: &Path, rows: &Rows, programs: &Registry, report: &mut Report) {
         let stem = base
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
+            // default: a path with no file name or no try file only leads to a count of streams that does not match,
+            // which is listed, and a missing program of the try is listed too.
             .unwrap_or_default();
         let streams: Vec<PathBuf> = (1..)
             .map(|n| base.with_file_name(format!("{stem}.fork.{n}.stream.jsonl")))
@@ -262,6 +268,8 @@ fn forks(data: &Path, rows: &Rows, programs: &Registry, report: &mut Report) {
         let last = (1..)
             .take_while(|n| kept::at(&base, *n).0.is_file())
             .last()
+            // default: a path with no file name or no try file only leads to a count of streams that does not match,
+            // which is listed, and a missing program of the try is listed too.
             .unwrap_or(1);
         let program = match kept::program_of_try(&base, last, programs) {
             Ok(program) => program,

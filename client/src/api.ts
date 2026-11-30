@@ -447,6 +447,7 @@ export async function load(name: string): Promise<{
 }> {
   const [definition, given] = await Promise.all([
     read<Definition>(flowPath(name)),
+    // default: a failed read of what an agent is sent is kept as `unread` with its reason, which the view shows.
     read<Given>(flowPath(name, '/given')).catch(
       (e: unknown): Given => ({ state: 'unread', why: e instanceof Error ? e.message : String(e) }),
     ),

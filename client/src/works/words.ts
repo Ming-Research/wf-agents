@@ -613,6 +613,7 @@ export function callsWaited(s: Pick<Summary, 'now' | 'cells'>): CallWaited[] {
   const now = s.now;
   if (now.kind === 'round') {
     const act = s.cells.some((c) => c.cell === now.cell && c.state === 'calling');
+    // default: `at` and `queuedFor` are optional on the wire: none when absent.
     return act ? [{ tool: null, ci: now.at ?? null, queued: now.queuedFor ?? null, machine: null, made: now.since }] : [];
   }
   if (now.kind !== 'waits') return [];
@@ -621,9 +622,12 @@ export function callsWaited(s: Pick<Summary, 'now' | 'cells'>): CallWaited[] {
       ? [
           {
             tool: w.what.name,
+            // default: `at` is optional on the wire: none when absent.
             ci: w.at ?? null,
+            // default: `queuedFor` is optional on the wire: none when absent.
             queued: w.queuedFor ?? null,
             machine: w.machine
+              // default: `behind` is optional on the wire: none when absent.
               ? { name: w.machine.machine, since: w.machine.since, behind: w.machine.behind ?? null }
               : null,
             made: w.made ? w.made : null,
@@ -638,10 +642,13 @@ export function callsWaited(s: Pick<Summary, 'now' | 'cells'>): CallWaited[] {
 /// the engine asks again later.
 export function callQueued(s: Pick<Summary, 'now'>): boolean {
   const now = s.now;
+  // default: `queuedFor` is optional on the wire: none when absent, which asks whether it is set.
   if (now.kind === 'round') return (now.queuedFor ?? null) !== null;
   if (now.kind !== 'waits') return false;
   const calls = now.on.filter(engineToolCall);
   const waitsTurn = (w: (typeof calls)[number]) =>
+    // default: `queuedFor`, `machine` and `held` are optional on the wire: none when absent, which asks whether they
+    // are set.
     (w.queuedFor ?? null) !== null || (w.machine ?? null) !== null || (w.held ?? null) !== null;
   return calls.length > 0 && calls.every(waitsTurn);
 }
@@ -740,6 +747,7 @@ export function stateOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date
       if (now.on.length > 0 && now.on.every((w) => w.kind === 'items')) {
         return { tone: 'quiet', word: STATE.items, which: 'items', cell: at };
       }
+      // default: a wait no one gives names no one, and the state then says only that it waits.
       const who = [...new Set(now.on.flatMap((w) => whoGives(w) ?? []))];
       return {
         tone: 'quiet',
@@ -776,10 +784,12 @@ export function stoppedAt(s: Pick<Summary, 'now' | 'cells' | 'waits'>): string |
   if (now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused') {
     return now.at;
   }
+  // default: where no cell is open the work stops at no cell.
   return s.cells.find((c) => c.open !== null)?.cell ?? null;
 }
 
 /// The first line of a text, for a line of a list or a notification.
+// default: `split` gives at least one part; the empty text is for the indexing type only.
 export const firstLine = (text: string): string => text.trim().split('\n')[0] ?? '';
 
 /// A text as a sentence: as it is where it ends as a sentence does, in English or in Chinese, else with a full stop; so
@@ -915,6 +925,7 @@ export const isOpen = (run: Pick<Run, 'end'>): boolean => run.end === null;
 
 /// How long a run took from its start: to its end, or until now while it is open.
 export function runTook(run: Pick<Run, 'time' | 'end'>, now: number): number {
+  // default: a run that has not ended has run until now.
   return (run.end?.time ?? now) - run.time;
 }
 
