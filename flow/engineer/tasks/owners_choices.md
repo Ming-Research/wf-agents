@@ -1,7 +1,6 @@
-Decide which choices of the plan are the owner's, and ask about each that no question of the work asks already: what to
-do, with each approach as an option and what it gains and costs. Recommend the one the plan takes. Ask about each in a
-question of its own, but about all that one part of the page shows in one question. A choice is the owner's only if it
-is one of these:
+Decide which choices of the plan are the owner's, and ask about each that no question of the work asks already, in a
+question of its own: what to do, with each approach as an option and what it gains and costs. Recommend the one the plan
+takes. A choice is the owner's only if it is one of these:
 
 1. What the plan takes goes against a principle of the design tree.
 2. It is costly to take back: if another approach proved right months from now, other code, kept data or other choices
