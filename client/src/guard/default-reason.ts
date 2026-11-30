@@ -5,8 +5,8 @@
 // code or in the comments that end on the line above it.
 //
 // What needs the reason: `??` and `??=`; `||` and `||=` whose right side is a literal, a signed number, a template
-// without a substitution, an array, an object, a `new` or `undefined`, which is how a default is written with `||`; a
-// `catch` whose body does not end in a `throw`; a `.catch` whose handler does not end in a `throw`, written `.catch` or
+// without a substitution, an array, an object, a `new`, `void 0` or `undefined`, which is how a default is written
+// with `||`; a `catch` whose body does not end in a `throw`; a `.catch` whose handler does not end in a `throw`, written `.catch` or
 // `['catch']`; a `.then` given two handlers. `?.` gives no value of its own and needs nothing.
 //
 // The comment above the code stands alone on its lines, or is the only thing in a JSX container, `{/* default: .. */}`,
@@ -107,7 +107,9 @@ const literalDefault = (node: Node | undefined): boolean => {
   if (node.type === 'Literal') return typeof node.value !== 'boolean';
   if (node.type === 'TemplateLiteral') return node.expressions?.length === 0;
   // A negative number is the operator `-` on a number.
+  // `void 0` is how `undefined` is written without the name.
   if (node.type === 'UnaryExpression') {
+    if (node.operator === 'void') return true;
     return (node.operator === '-' || node.operator === '+') && node.argument?.type === 'Literal';
   }
   return (
