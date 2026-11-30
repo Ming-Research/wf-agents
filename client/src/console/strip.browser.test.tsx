@@ -40,7 +40,6 @@ const working = (id: number, cells: CellNow[]): Shown => ({
   fresh: 'none',
   areasNew: 0,
   followed: false,
-  begun: true,
   underWay: true,
   shadow: false,
   stands: null,
