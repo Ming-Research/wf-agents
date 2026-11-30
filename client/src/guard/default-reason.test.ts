@@ -255,14 +255,56 @@ describe('the declaration and the listing the guard reads', () => {
   });
 });
 
-describe('the page’s sources that are not tests', () => {
-  it('take no missing value or failure for another without saying why beside the code', () => {
-    const found: string[] = [];
-    for (const file of sources(ROOT)) {
-      for (const problem of problems(readFileSync(file, 'utf8'), file.endsWith('x') ? 'source.tsx' : `source${file.slice(file.lastIndexOf('.'))}`)) {
-        found.push(`${file.slice(ROOT.length + 1)}:${problem.line}: ${problem.fatal ? 'does not parse: ' : ''}${problem.message}`);
-      }
+// The places in `files`, each under `root`, where a missing value or a failure is taken for another without a reason, or
+// where a source does not parse: one text for each, from the file's path under `root` and its line. A file is read as
+// the kind its extension says it is, so that a `.ts` source is not read as JSX.
+function findings(root: string, files: string[]): string[] {
+  const found: string[] = [];
+  for (const file of files) {
+    const name = file.endsWith('x') ? 'source.tsx' : `source${file.slice(file.lastIndexOf('.'))}`;
+    for (const problem of problems(readFileSync(file, 'utf8'), name)) {
+      found.push(`${file.slice(root.length + 1)}:${problem.line}: ${problem.fatal ? 'does not parse: ' : ''}${problem.message}`);
     }
+  }
+  return found;
+}
+
+describe('the scan of the sources', () => {
+  it('reads each file as its kind and gives the path and line of each place', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'default-reason-'));
+    try {
+      const write = (name: string, code: string): string => {
+        writeFileSync(join(dir, name), code);
+        return join(dir, name);
+      };
+      const files = [
+        // An angle-bracket assertion parses in a `.ts` source and not in a JSX one.
+        write('assertion.ts', 'const a = 1 as number | undefined;\nconst b = <number>a;\nconst x = a ?? 0;\n'),
+        write('view.tsx', 'export const F = ({ a }: { a?: string }) => (\n  <p>{a ?? ""}</p>\n);\n'),
+        write('script.mjs', "const a = process.argv[2];\nconst x = a || 'none';\n"),
+        write('clean.ts', 'export const k = 1;\n'),
+        write('last.js', 'const a = process.argv[2];\nconst x = a ?? 0;\n'),
+      ];
+      expect(findings(dir, files).map((f) => f.split(': ')[0])).toEqual([
+        'assertion.ts:3',
+        'view.tsx:2',
+        'script.mjs:2',
+        'last.js:2',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the page’s sources that are not tests', () => {
+  // The scan parses every source of the page, so its time grows with the page's code and stretches when the runner is
+  // busy with other jobs: 0.9 to 1.6 s on the fast workflow's runner, 2.3 s and 5.6 s on the full workflow's, where the
+  // five seconds the other tests of the unit project are given made it fail. A test that has read every file ends, so
+  // a minute, as the Rust tests and the browser project are given, costs nothing when it holds. Parsing is 0.50 to
+  // 0.66 s of it, and a `Linter` and configuration shared by the files took as long as a new one for each.
+  it('take no missing value or failure for another without saying why beside the code', { timeout: 60_000 }, () => {
+    const found = findings(ROOT, sources(ROOT));
     expect(found, `${found.length} places:\n${found.join('\n')}`).toEqual([]);
   });
 });
