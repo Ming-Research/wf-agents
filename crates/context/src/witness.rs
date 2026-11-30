@@ -662,7 +662,10 @@ impl Node {
                 Some(value) => value.clone(),
                 None => self.content(block.as_str()),
             };
-            let matters = value.is_some() || !(set(how.unmatters, place) && written);
+            // What a cell writes in a dialogue is never handed in as changing nothing: the return would be sent back.
+            let decided = &self.sim.flow.flow.cells()[self.sim.flow.flow.place(&cell.id).expect("the cell's place")];
+            let in_dialogue = decided.dialogues.contains_key(&block) || decided.judges.contains_key(&block);
+            let matters = value.is_some() || in_dialogue || !(set(how.unmatters, place) && written);
             writes.push(Handed {
                 block,
                 content,
