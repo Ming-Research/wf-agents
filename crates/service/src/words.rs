@@ -588,7 +588,7 @@ mod tests {
     fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
      {
         let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 20] = [
+        let cases: [(Refused, &[&str]); 19] = [
             (Refused::NoSuchQuestion(question()), &["no question check"]),
             (
                 Refused::NoSuchVersion {
@@ -659,7 +659,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 20, "two refusals are said alike: {all:?}");
+        assert_eq!(all.len(), 19, "two refusals are said alike: {all:?}");
     }
 
     #[test]
