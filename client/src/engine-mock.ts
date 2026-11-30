@@ -1,4 +1,4 @@
-// MOCK. What the bar shows of the engine that the engine does not give or do yet: the pause of every work, keeping
+// MOCK. What the bar shows of the engine that the engine does not give or do yet: every work paused together, keeping
 // waiting sessions warm, and how many slots the installation has. Each is kept in this browser only and changes
 // nothing in the engine. When the engine has them, this file is replaced by what it gives, and the bar's part
 // (Engine.tsx) reads that instead.
@@ -8,7 +8,7 @@ import { useCallback, useState } from 'react';
 const KEY = 'wf-agents.mock.engine';
 
 export interface MockEngine {
-  /// Every work is paused.
+  /// Every work is paused together, by the owner.
   paused: boolean;
   /// Waiting sessions are kept warm.
   keepWarm: boolean;

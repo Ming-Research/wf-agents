@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use flow::{Fault, FaultKind, Has, Source};
-use web::works::{Act, ChangeAsked, EngineAct, NewItem, SpokenTo};
+use web::works::{Act, ChangeAsked, NewItem, SpokenTo};
 
 use crate::talk::Asked;
 
@@ -250,7 +250,7 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says whether everything is paused and how many slots are taken, and lists the items that have not ended, each
+    /// Says how many works are paused together and how many slots are taken, and lists the items that have not ended, each
     /// with what its work does now, at most a hundred from the first given, and how many that ended it leaves out.
     List {
         /// Only the items that carry this tag.
@@ -473,8 +473,9 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Lets a work on: its rounds begin again. With --all, lifts the pause of everything instead: every work goes on
-    /// that its own pause does not hold.
+    /// Lets a work on: its rounds begin again. With --all, lets on every work whose latest pause is one of a batch's,
+    /// the one `pause --all` wrote or the engine's as it started with works going on, instead; a work paused or let on
+    /// by hand since stays as it is.
     Resume {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
@@ -486,8 +487,9 @@ enum Command {
     /// Pauses a work: no round of it begins but those of a run that answers a note, a person's words to its cell, and
     /// the one under way ends. The pause may say why it is kept, and the items it waits for to merge or be cancelled:
     /// `wf-agents list`, `show` and `candidates` say them, `wf-agents wait` says once that each has ended, and only
-    /// `wf-agents resume` lets the work on. With --all, pauses everything instead, until `wf-agents resume --all`; it
-    /// holds across a stop of the engine, and a work's own pause holds after it is lifted.
+    /// `wf-agents resume` lets the work on. With --all, pauses every work that is going on instead, each by its own pause,
+    /// together in one batch, until `wf-agents resume --all` or until each is let on with `wf-agents resume`; a work
+    /// that is paused or has ended is left as it is.
     Pause {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
@@ -625,7 +627,7 @@ enum Command {
     /// Waits for what needs whoever plans the work and says it, a line each, with how long each has stood: everything
     /// the owner's page shows as needing someone, counted as the page counts it, each thing a work waits on the owner
     /// for, by why, and each question the owner may answer ahead; a work at fault, stalled, or whose state cannot be
-    /// worked out; a project's red main, the pause of everything and the wait every work shares; and what holds work
+    /// worked out; a project's red main, the works paused together and the wait every work shares; and what holds work
     /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
     /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root and is
@@ -969,7 +971,7 @@ fn main() -> ExitCode {
         Command::Show { work, part, from, at } => talk::ask(at.port, Asked::Show { work, part, from }),
         Command::Resume { work, all, at } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
-            _ => talk::ask(at.port, Asked::Everything(EngineAct::Resume {})),
+            _ => talk::ask(at.port, Asked::StartAll),
         },
         Command::Pause {
             work,
@@ -979,7 +981,7 @@ fn main() -> ExitCode {
             at,
         } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Pause { why, waits_for })),
-            _ => talk::ask(at.port, Asked::Everything(EngineAct::Pause {})),
+            _ => talk::ask(at.port, Asked::PauseAll),
         },
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),

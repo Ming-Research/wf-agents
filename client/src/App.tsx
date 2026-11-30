@@ -241,8 +241,8 @@ export function Shell({ route, serves = 'all', children }: {
   // What waits on the owner, told of by the browser as it comes, on the engine's own page only.
   useNotifications(bar.items, serves === 'all' && !usesFixtures(window.location.search));
   const works = bar.items?.items.map((i) => i.work) ?? [];
-  // The red count is what each work waits on the owner for and what the installation does, which no work does: the
-  // engine's pause of every work, which the engine says in the items it gives.
+  // The red count is what each work waits on the owner for and what the installation does, which no work does: the works
+  // the engine paused together as it started, which the engine says in the items it gives.
   const waiting = waitingCount(works) + installationWaits(bar.items).length;
   const ahead = aheadCount(works);
   const unread = areasNewCount(works);

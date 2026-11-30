@@ -8,7 +8,6 @@ extern crate test_support;
 
 mod changing;
 mod delivering;
-mod everything;
 mod failing;
 mod forking;
 mod items;
@@ -17,6 +16,7 @@ mod pulling;
 mod starting;
 mod studying;
 mod talking;
+mod together;
 mod waiting;
 
 use std::io::{BufRead, BufReader, Read};

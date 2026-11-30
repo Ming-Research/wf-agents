@@ -227,9 +227,9 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
             ? 'not given'
             : stopping !== null
               ? `Stopping since ${clock(stopping.since)}${stopping.atOnce ? ', at once' : ''}: no round begins, and the engine ends once the rounds under way have ended${ends}`
-              : engine.paused === null
-                ? 'Every work goes on'
-                : `Every work paused since ${clock(engine.paused.since)}, by the ${engine.paused.by}: no work begins a round but to answer a note`}
+              : engine.pausedTogether.byOwner + engine.pausedTogether.byEngine === 0
+                ? `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on`
+                : `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on, ${engine.pausedTogether.byOwner + engine.pausedTogether.byEngine} paused together${engine.pausedTogether.byEngine > 0 ? `, ${engine.pausedTogether.byEngine} of them by the engine as it started again` : ''}${engine.pausedTogether.since === null ? '' : `, the earliest batch since ${clock(engine.pausedTogether.since)}`}: none of those begins a round but to answer a note`}
         </dd>
         <dt title="Rounds of agents under way, of how many may be at once: agents.slots">Slots</dt>
         <dd>{engine === null ? 'not given' : `${engine.taken} taken of ${engine.slots}`}</dd>

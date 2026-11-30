@@ -5,7 +5,7 @@
 //! What a summary is made from ([`Inputs`]) is cheap to read and holds none of the records' content: how far the
 //! work's records and its item's changes have come, which item's dependency on it is its main one, which a change of
 //! another item can move, where each of its round and calls under way stands as a CI run,
-//! the room the engine leaves it (the pause of everything, a slot, the turn), the items it waits for, and what holds
+//! the room the engine leaves it (a slot, the turn), the items it waits for, and what holds
 //! every work at once. One more thing changes it with no record: time, for a work with a round or a call under way,
 //! whose time bar counts what is under way to now; such a summary is worked out again once the bound has passed.
 //! [`Item::of`] is what a summary is worked out by, and stays the one reading of it: the cache only decides when to

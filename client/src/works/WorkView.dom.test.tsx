@@ -416,7 +416,6 @@ describe('the list of works', () => {
     // Not started is the state of a pause no round of the work has begun: it says the pause itself, and no `Paused` stands
     // beside it; a round under way under the pause is something else, and the pause is said beside it.
     expect(pauseDiffers(at({ kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null }, 'owner'))).toBe(false);
-    expect(pauseDiffers(at({ kind: 'everything', ran: false, at: 'plan', by: 'owner' }, 'owner'))).toBe(false);
     expect(pauseDiffers(at({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }, null))).toBe(false);
     const page = draw(<WorksTable items={fixtureItems()} />, fixtureSource());
     expect(page.querySelector('[data-work="46"] .now-paused')).toBeNull();

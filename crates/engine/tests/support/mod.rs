@@ -512,7 +512,7 @@ impl Driver {
                 self.note(format!("refused: {why:?}"));
                 assert_eq!(self.work, before, "a refused event changed the work");
                 match &why {
-                    Refused::NotPaused { .. } | Refused::HasEnded(_) if nothing.is_some() => {
+                    Refused::NotPaused | Refused::HasEnded(_) if nothing.is_some() => {
                         assert_eq!(
                             nothing,
                             Some(true),

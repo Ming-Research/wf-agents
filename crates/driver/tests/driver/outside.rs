@@ -174,7 +174,7 @@ fn a_head_of_main_that_cannot_be_read_is_kept_since_its_first_look_and_ended_by_
 
 // A head of main the watch could not read holds back no work and is in no line for the planner, and `wf-agents wait`
 // lists nothing for it: what the driver is to do, what it says to the planner, the work's records and decision, what holds
-// its next round back, what every work waits for at once (the pause of everything, a stop, the agents' wait and the acts'
+// its next round back, what every work waits for at once (the works paused in a batch, a stop, the agents' wait and the acts'
 // host wait, a taking in of main, the turn) and what the work and the installation wait on the owner for, which is what
 // `wf-agents wait` lists ([`owner::waits`]), all stand as they did, and nothing of the failure is written into the work.
 // Fails where the failure is written into the work (as a head was), where it holds the work back, where it makes a line,

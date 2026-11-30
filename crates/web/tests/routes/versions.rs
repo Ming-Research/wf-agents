@@ -55,6 +55,7 @@ fn kept(path: &Path) {
         by: decide::Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     };
     driver.happened(at(1500), first, paused).unwrap();
     let handed = engine::Handed {

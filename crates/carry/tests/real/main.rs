@@ -1178,8 +1178,8 @@ impl Real {
         self.lift_the_starts_pause();
     }
 
-    /// Starts the loop again on the same store with agents that drop every stop they are given, the owner lifting at
-    /// once the pause of everything it makes as it starts on works going on.
+    /// Starts the loop again on the same store with agents that drop every stop they are given, the owner letting on at
+    /// once the works it pauses as it starts on works going on.
     pub fn deafen(&mut self) {
         let (service, inbox) = open(
             &self.settings,
@@ -1194,17 +1194,16 @@ impl Real {
         self.lift_the_starts_pause();
     }
 
-    /// The owner lifts the pause of everything the loop made as it started on works going on, where it made one.
+    /// The owner presses Start all where the loop paused the works going on as it started.
     fn lift_the_starts_pause(&mut self) {
-        let paused = self.service.driver().everything_paused();
-        if !paused.is_some_and(|paused| paused.by == Pauser::Engine) {
+        if self.service.driver().paused_together().by_engine == 0 {
             return;
         }
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Everything { paused: false, reply })
+            .take(Message::Together { pause: false, reply })
             .expect("the loop takes it");
-        answer.try_recv().expect("answered").expect("the pause is lifted");
+        answer.try_recv().expect("answered").expect("the works are let on");
     }
 
     /// The question the work waits for the owner's answer to, by its name, with the version to answer by its number

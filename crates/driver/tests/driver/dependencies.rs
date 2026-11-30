@@ -264,10 +264,27 @@ fn an_item_added_after_its_dependency_merged_says_so_from_its_first_entry_and_st
 /// Two items, the second depending on the first and let on; the first's merge round under way, its end to be told to
 /// a driver whose store fails as the plan says.
 fn merging(plan: Plan) -> (H, WorkNumber, WorkNumber, Outcome<Vec<Todo>>) {
+    merging_with(plan, false)
+}
+
+/// As [`merging`], the dependent's work paused by the owner before the merge where `paused` says so: opening the driver
+/// pauses no work then, and the records of the work say the same history whether or not the opening failed.
+fn merging_with(plan: Plan, paused: bool) -> (H, WorkNumber, WorkNumber, Outcome<Vec<Todo>>) {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
     h.let_on(wb);
+    if paused {
+        h.on(
+            wb,
+            Event::Paused {
+                by: Pauser::Owner,
+                why: None,
+                waits_for: Vec::new(),
+                batch: None,
+            },
+        );
+    }
     h.let_on(wa);
     to_merge(&mut h, wa);
     let (run, ..) = h.round(wa);
@@ -438,9 +455,10 @@ fn a_block_left_to_bring_to_agree_on_a_store_that_fails_as_it_is_written_stops_t
         n: 2,
         on: false,
     };
-    let (mut h, _, wb, outcome) = merging(plan);
+    let (mut h, _, wb, outcome) = merging_with(plan, true);
     assert!(matches!(outcome, Outcome::Stopped { kept: true }));
-    // The first save as the driver opens is the write of the block, and it fails.
+    // The dependent is paused by the owner, so the driver pauses no work as it opens: the first save is the write of the
+    // block, and it fails.
     let now = Time(h.clock);
     let failing = Plan::Fail {
         op: Some(Op::Save),
@@ -459,11 +477,10 @@ fn a_block_left_to_bring_to_agree_on_a_store_that_fails_as_it_is_written_stops_t
         2,
         "a failed write was kept"
     );
-    // Opened on a store that works, and the pause of everything it made as it opened lifted at once by the owner, it
-    // ends as the same history with no failure: each entry added at the same time, the moments that the pause put
-    // apart aside, and the pause and its lifting kept beside.
+    // Opened on a store that works, it ends as the same history with no failure: each entry added at the same time, the
+    // moments that the stop put apart aside.
     h.restart();
-    let (straight, _, _, outcome) = merging(Plan::Never);
+    let (straight, _, _, outcome) = merging_with(Plan::Never, true);
     assert!(matches!(outcome, Outcome::Done(_)));
     h.check();
     straight.check();
@@ -472,7 +489,6 @@ fn a_block_left_to_bring_to_agree_on_a_store_that_fails_as_it_is_written_stops_t
             .map(|(head, work)| (head, by_time(&work)))
             .collect();
         state.file.remove("moments");
-        take_the_pauses_of_everything(&mut state.file);
         state
     };
     assert_eq!(

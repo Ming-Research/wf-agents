@@ -59,7 +59,7 @@ pub fn for_a_note(flow: &Flow, reading: &Reading, cell: &Cell, reasons: &[Reason
 }
 
 /// What must hold of each decision as it is taken in this room, `paused` saying whether the records have the work
-/// paused or the owner's pause of everything holds, which hold back the same.
+/// paused.
 pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, room: Room, paused: bool) {
     if !paused {
         return;
@@ -88,9 +88,9 @@ pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, r
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
-            let lifted = Room { paused: false, ..room };
-            if let Decision::Run { cell, .. } = decide_in(flow, &let_on, lifted) {
+            if let Decision::Run { cell, .. } = decide_in(flow, &let_on, room) {
                 v.count(HELD_PAUSED);
                 if cell != *held {
                     v.fail(
@@ -113,9 +113,9 @@ pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, r
 
 /// Whether a run at rest has its next round in this room, which the engine asks of `decide::hold_in`: never where its
 /// cell takes the turn and it is not the work's (`room::TURN_HOLDS`) or takes a slot and none is free
-/// (`room::SLOT_HOLDS`); otherwise, while the work is paused or the owner's pause
-/// of everything holds, where the run started for a note a person wrote, by the histories' own reading, and its last
-/// round did not fail in a way that paused the work with no letting on since (`failed`); and otherwise always. Says so
+/// (`room::SLOT_HOLDS`); otherwise, while the work is paused, where the run started for a note a person wrote, by the
+/// histories' own reading, and its last round did not fail in a way that paused the work with no letting on since
+/// (`failed`); and otherwise always. Says so
 /// where the two differ, and gives what the engine does.
 pub fn goes_on(v: &mut Verdict, flow: &Flow, reading: &Reading, run: decide::RunId, failed: bool, room: Room) -> bool {
     let hold = hold_in(flow, reading.records, run, room);
@@ -147,7 +147,7 @@ pub fn goes_on(v: &mut Verdict, flow: &Flow, reading: &Reading, run: decide::Run
         }
         return goes;
     }
-    if !decide::paused(reading.records) && !room.paused {
+    if !decide::paused(reading.records) {
         if !goes {
             v.fail(
                 ANSWERS,

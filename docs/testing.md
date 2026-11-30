@@ -166,7 +166,7 @@ of each part.
 18. The states are taken from the flow's definition and the engine's own kinds, never from what was seen: under way at
     each cell; waiting, at each cell that can, for each thing it can wait for (an answer, a call's result, the engine's
     own question, an item it depends on); at each limit; paused by the owner, by the engine for each kind of failure,
-    and by the pause of everything; stalled; merged by each way through the flow, merged outside the engine, and
+    and in a batch of Pause all; stalled; merged by each way through the flow, merged outside the engine, and
     cancelled at each point; never let on; and the installation's own states, such as the wait for a service and every
     slot taken. A change that adds a state the page can show adds it to the build in the same work.
 

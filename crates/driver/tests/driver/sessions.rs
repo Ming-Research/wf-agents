@@ -219,8 +219,8 @@ fn on(model: &str) -> RanOn {
     }
 }
 
-/// Opens the driver again on the store with this policy, and the owner lifts at once, at the time it opened, the pause
-/// of everything it made as it opened on the work going on: gives what both gave.
+/// Opens the driver again on the store with this policy, and the owner lets on at once, at the time it opened, the work
+/// it paused as it opened on the work going on: gives what both gave.
 fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     let now = Time(s.clock);
     let (mut driver, mut todos) = Driver::open(
@@ -232,11 +232,8 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
         now,
     )
     .expect("the driver opens again");
-    if driver
-        .everything_paused()
-        .is_some_and(|paused| paused.by == Pauser::Engine)
-    {
-        todos.extend(driver.pause_everything(now, false).expect("the pause is lifted"));
+    if driver.paused_together().by_engine > 0 {
+        todos.extend(driver.start_all(now).expect("the works are let on"));
     }
     s.driver = driver;
     todos
@@ -1422,8 +1419,8 @@ fn waiting(policy: Policy) -> (S, u64) {
     (s, at)
 }
 
-/// The driver is opened again on the store, with this policy, while the work goes on: it holds everything itself,
-/// until the owner has seen how things stand.
+/// The driver is opened again on the store, with this policy, while the work goes on: it pauses the work itself, until
+/// the owner has seen how things stand.
 fn opened_again(s: &mut S, policy: Policy) {
     let (driver, _) = Driver::open(
         Box::new(s.db.open()),
@@ -1436,10 +1433,8 @@ fn opened_again(s: &mut S, policy: Policy) {
     .expect("the driver opens again");
     s.driver = driver;
     assert!(
-        s.driver
-            .everything_paused()
-            .is_some_and(|paused| paused.by == Pauser::Engine),
-        "the engine holds everything as it opened"
+        s.driver.paused_together().by_engine > 0,
+        "the engine paused the work as it opened"
     );
 }
 
@@ -1960,10 +1955,11 @@ fn engine_pause(s: &S) -> Option<String> {
         .and_then(|pause| pause.why.clone())
 }
 
-/// Why the engine paused the work each time it did, in order.
+/// Why the engine paused the work each time it did for a reason of its own, in order: not the pause it writes in a batch
+/// as it opens on works going on.
 fn engine_pauses(s: &S) -> Vec<String> {
     (s.kept().records.pauses.iter())
-        .filter(|pause| pause.paused && pause.by == Pauser::Engine)
+        .filter(|pause| pause.paused && pause.by == Pauser::Engine && pause.batch.is_none())
         .filter_map(|pause| pause.why.clone())
         .collect()
 }
@@ -2156,11 +2152,31 @@ fn a_round_that_took_its_work_over_budget_and_missed_the_cache_has_one_pause_tha
         by: Pauser::Engine,
         why: Some(spending.to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     s.hands_in(1_000, true);
     let between = &s.flow.waits.paused.between;
     let both = format!("{spending}{between}{}", miss_said(&s, true, 100, 1_000));
     assert_eq!(engine_pause(&s), Some(both));
+}
+
+// The engine's pause of the works going on as it started, laid over a round under way, is no reason of that round's: the
+// miss's sentence stands alone. Fails where a pause in a batch is joined to it.
+#[test]
+fn the_engines_pause_in_a_batch_is_not_joined_to_the_miss_of_a_round_that_ended_under_it() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    let batch = store::Storage::keep_pause_batch(&mut s.db.open(), Time(s.clock)).expect("a batch is kept");
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The engine paused every work.".to_string()),
+        waits_for: Vec::new(),
+        batch: Some(batch),
+    });
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, true, 100, 1_000)));
 }
 
 // A pause of the engine that the owner has lifted is no reason of this round's: the miss's sentence stands alone.
@@ -2173,6 +2189,7 @@ fn a_pause_of_the_engine_the_owner_lifted_is_not_joined_to_the_miss_of_a_later_r
         by: Pauser::Engine,
         why: Some("An earlier reason.".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     s.on(Event::Resumed);
     measured(&mut s, 100, "a");
@@ -2214,10 +2231,10 @@ fn a_miss_of_a_round_whose_work_was_cancelled_pauses_nothing() {
 }
 
 #[test]
-fn a_session_is_pinged_while_the_engine_holds_everything_as_it_opened() {
+fn a_session_is_pinged_while_the_engine_holds_the_work_it_paused_as_it_opened() {
     let (mut s, at) = waiting(warm("opus"));
-    // The engine opens again on the work going on and holds everything until the owner has seen how things stand: the
-    // hold is on the work going on, and the session's cache is what the work has already paid for.
+    // The engine opens again on the work going on and pauses it until the owner has seen how things stand: the hold is
+    // on the work going on, and the session's cache is what the work has already paid for.
     opened_again(&mut s, warm("opus"));
     assert_eq!(
         s.driver.wake().map(|wake| wake.at.0),
@@ -2368,25 +2385,24 @@ fn a_round_of_another_line_begins_while_a_session_is_pinged() {
 }
 
 #[test]
-fn a_session_is_pinged_while_the_owners_pause_holds_everything_or_the_work_alone() {
-    for everything in [true, false] {
+fn a_session_is_pinged_while_the_owners_pause_holds_the_work_in_a_batch_or_alone() {
+    for together in [true, false] {
         let (mut s, at) = waiting(warm("opus"));
-        if everything {
-            s.driver
-                .pause_everything(Time(s.clock), true)
-                .expect("everything is paused");
+        if together {
+            s.driver.pause_all(Time(s.clock)).expect("the works are paused");
         } else {
             s.on(Event::Paused {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         let todos = s.driver.tick(Time(at), None, None).unwrap();
         assert_eq!(
             pings(&s, &todos),
             [("engineer".to_string(), 0)],
-            "everything paused: {everything}"
+            "paused together: {together}"
         );
     }
 }
@@ -2415,6 +2431,7 @@ fn no_session_of_a_work_the_engine_paused_for_spending_more_than_it_may_is_pinge
         by: Pauser::Engine,
         why: Some("it spent $1.20 of the $1.00 a work may spend".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert!(pings(&s, &todos).is_empty(), "a ping of a work past its budget");
@@ -2448,6 +2465,7 @@ fn a_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_cos
         by: Pauser::Engine,
         why: Some("a round of it failed".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(
@@ -2455,6 +2473,27 @@ fn a_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_cos
         [("engineer".to_string(), 0)],
         "a work whose cost is not all known is kept warm as one whose cost is"
     );
+}
+
+// The engine's pause of the works going on as it started is no refusal to let the work spend more, though the work has
+// spent more than its budget while it went on: its session is kept warm. Fails where a pause in a batch is read as the
+// pause for the budget.
+#[test]
+fn a_session_of_a_work_the_engine_paused_in_a_batch_as_it_started_is_pinged_though_it_spent_past_its_budget() {
+    let budget = Some(BUDGET);
+    let mut s = S::warmed(warm_within("opus", budget));
+    s.usd = 600_000;
+    s.hands_in(100, true);
+    s.asks(100);
+    let at = kept_warm_on(&s, &warm_within("opus", budget))
+        .first()
+        .expect("a session kept warm")
+        .at
+        .0;
+    // The engine opens again on the work going on and pauses it in a batch, as it does at each start.
+    opened_again(&mut s, warm_within("opus", budget));
+    let todos = s.driver.tick(Time(at), None, None).unwrap();
+    assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
 }
 
 #[test]
@@ -2475,6 +2514,7 @@ fn a_session_of_a_work_the_engine_paused_within_what_a_letting_on_allowed_is_pin
         by: Pauser::Engine,
         why: Some("it spent $1.20 of the $1.00 a work may spend".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     s.on(Event::Resumed);
     // Paused by the engine again, for a round of it that failed, it is under the $1.50 it may now spend: its session
@@ -2483,6 +2523,7 @@ fn a_session_of_a_work_the_engine_paused_within_what_a_letting_on_allowed_is_pin
         by: Pauser::Engine,
         why: Some("a round of it failed".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
@@ -2491,23 +2532,22 @@ fn a_session_of_a_work_the_engine_paused_within_what_a_letting_on_allowed_is_pin
 #[test]
 fn no_session_is_pinged_at_all_where_the_owner_switched_keeping_them_warm_off() {
     // Under each hold a waiting session is otherwise pinged under: none, the engine's as it opened, and the owner's
-    // over everything and over the work alone.
-    for hold in ["none", "the engine's as it opened", "everything", "the work"] {
+    // over every work and over the work alone.
+    for hold in ["none", "the engine's as it opened", "every work", "the work"] {
         let (mut s, at) = waiting(warm("opus"));
         s.driver
             .keep_warm(Time(s.clock), false)
             .expect("the owner switches it off");
         match hold {
             "the engine's as it opened" => opened_again(&mut s, warm("opus")),
-            "everything" => {
-                s.driver
-                    .pause_everything(Time(s.clock), true)
-                    .expect("everything is paused");
+            "every work" => {
+                s.driver.pause_all(Time(s.clock)).expect("the works are paused");
             }
             "the work" => s.on(Event::Paused {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             }),
             _ => {}
         }
@@ -2583,6 +2623,7 @@ fn no_ping_of_a_line_the_work_passed_for_good_while_its_pause_holds_it_at_anothe
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     s.hands_in(100, true);
     let shown = s.driver.view(s.work).expect("the work is shown").decision;

@@ -20,4 +20,3 @@ A round that ends after a miss that is wf-agents' fault or of unknown cause, how
 A call the program reports no cost of is priced from its earlier reports of the work's calls on the model; with none, its cost is kept and shown as not known, and the work waits for the owner.
 - replaced: Pricing such a call from a table of each model's list prices, by the model's name, and a model the table did not name at the dearest on it, was on main; the owner changed it, because models are upgraded and a table falls behind.
 - rejected: an agent proposed adding the new models to the table; the owner rejected it, because the table would fall behind again.
-- rejected: an agent proposed excepting a failure of a shared cause, such as the network or the usage limit, from the wait for the owner; the owner rejected it, because the rule stays one rule with no exception, and a round whose cost is not known is never tried again unseen.

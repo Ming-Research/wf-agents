@@ -71,7 +71,7 @@ export interface Source {
   /// it was given there.
   loadTalk(item: number): Promise<TalkPage>;
   sayInTalk(item: number, said: NewTalkMessage): Promise<TalkAdded | null>;
-  /// How the engine stands as a whole, and the owner's pause of everything; a source that has no engine has neither.
+  /// How the engine stands as a whole, and the works paused together; a source that has no engine has neither.
   loadEngine?(): Promise<Engine>;
   actOnEngine?(what: EngineAct): Promise<null>;
   /// Tells `onChanged` each time something happened, and `onOpened` each time the stream of changes opens again after

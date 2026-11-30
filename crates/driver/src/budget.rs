@@ -35,7 +35,10 @@ impl Budget {
         let mut for_the_budget = false;
         for pause in &work.records.pauses {
             match pause.paused {
-                true => for_the_budget = pause.by == Pauser::Engine && spent_by(work, pause.at) > bar,
+                true => {
+                    for_the_budget =
+                        pause.by == Pauser::Engine && pause.batch.is_none() && spent_by(work, pause.at) > bar
+                }
                 false => {
                     if for_the_budget {
                         bar = spent_by(work, pause.at).saturating_add(self.let_on);
@@ -96,6 +99,7 @@ mod tests {
                 by: *by,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         work
@@ -165,6 +169,21 @@ mod tests {
     }
 
     #[test]
+    fn the_engines_pause_in_a_batch_is_no_pause_for_the_budget_and_its_letting_on_allows_nothing() {
+        // The work spent $1.20 of its dollar as it went on, and the engine paused it with every work as it started:
+        // Start all after it is no letting-on of a work the engine paused for spending more than it may.
+        let rounds = [(10, 600_000), (20, 600_000)];
+        let mut batch = work(&rounds, &[(21, Pauser::Engine, true), (22, Pauser::Owner, false)]);
+        assert_eq!(
+            BUDGET.bar(&batch),
+            1_700_000,
+            "paused for the budget, it is allowed fifty cents more"
+        );
+        batch.records.pauses[0].batch = Some(1);
+        assert_eq!(BUDGET.bar(&batch), 1_000_000);
+    }
+
+    #[test]
     fn the_round_whose_end_pauses_the_work_counts_in_what_it_had_spent_at_that_pause() {
         // The engine records the pause of a work before the return of the round whose end pauses it, so that round's
         // spend is recorded after the pause: counted from where the round began, it is what the pause was for.
@@ -176,6 +195,7 @@ mod tests {
             by,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         };
         work.records.rounds.push(Round { run, at: Seq(1) });
         work.records.pauses.push(pause(true, 2, Pauser::Engine));

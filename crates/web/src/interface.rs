@@ -135,8 +135,8 @@ async fn engine_act(State(handle): State<Handle>, body: Bytes) -> Response {
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The act cannot be read: {e}.")),
     };
     let done = match act {
-        EngineAct::Pause {} => handle.pause_everything(true).await,
-        EngineAct::Resume {} => handle.pause_everything(false).await,
+        EngineAct::Pause {} => handle.pause_all().await,
+        EngineAct::Resume {} => handle.start_all().await,
         EngineAct::KeepWarm { on } => handle.keep_warm(on).await,
         EngineAct::Stop { now } => handle.stop(now).await,
     };

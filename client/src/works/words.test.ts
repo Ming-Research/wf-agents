@@ -91,7 +91,6 @@ describe('what a work does now, in words', () => {
     expect(nowWords(doing({ kind: 'round', cell: 'implement', run: 5, round: 2, since }))).toBe('Running · implement');
     // A paused or held work names the cell it would go on at, as the engine names it.
     expect(nowWords(doing({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }))).toBe('Paused · plan');
-    expect(nowWords(doing({ kind: 'everything', ran: true, at: 'plan', by: 'owner' }))).toBe('Paused · plan');
     // A stall is said as the engine says it, its names bare on the line.
     const stall = 'Nothing new runs this last cell, and no cell can write what runs it.';
     expect(nowWords(doing({ kind: 'stalled', at: 'M2', on: [], by: [], why: stall }))).toBe(
@@ -213,12 +212,9 @@ describe('what a work does now, in words', () => {
   // and does not work out from what else is shown (decision a-work-is-added-paused).
   it('says Not started of a pause no round of the work has begun, and Paused of one after a round', () => {
     const owner = (ran: boolean) => doing({ kind: 'paused', ran, at: 'plan', by: 'owner', why: null });
-    const everything = (ran: boolean) => doing({ kind: 'everything', ran, at: 'plan', by: 'owner' });
-    for (const now of [owner, everything]) {
-      expect(stateOf(now(false))).toEqual({ tone: 'quiet', word: STATE.notStarted, which: 'notStarted', cell: 'plan' });
-      expect(stateOf(now(true))).toEqual({ tone: 'quiet', word: STATE.paused, which: 'paused', cell: 'plan' });
-      expect(stateWords(now(false))).toBe('Not started · plan');
-    }
+    expect(stateOf(owner(false))).toEqual({ tone: 'quiet', word: STATE.notStarted, which: 'notStarted', cell: 'plan' });
+    expect(stateOf(owner(true))).toEqual({ tone: 'quiet', word: STATE.paused, which: 'paused', cell: 'plan' });
+    expect(stateWords(owner(false))).toBe('Not started · plan');
     expect(STATE.notStarted).not.toBe(STATE.paused);
   });
 
@@ -226,7 +222,6 @@ describe('what a work does now, in words', () => {
     expect(givenAgain({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null })).toBe(
       'to be given once the pause is lifted',
     );
-    expect(givenAgain({ kind: 'everything', ran: true, at: 'plan', by: 'owner' })).toBe('to be given once the pause is lifted');
     expect(givenAgain({ kind: 'next', cell: 'plan' })).toBe('to be given again');
   });
 
@@ -381,7 +376,6 @@ describe('what a work does now, in words', () => {
     expect(nowTone(doing({ kind: 'broken', words: 'x' }))).toBe('failed');
     expect(nowTone(doing({ kind: 'stalled', at: 'M2', on: [], by: [], why: 'x' }))).toBe('failed');
     expect(nowTone(doing({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }))).toBe('quiet');
-    expect(nowTone(doing({ kind: 'everything', ran: true, at: 'plan', by: 'owner' }))).toBe('quiet');
   });
 
   it('says a work that waits for the calls of tools by each tool and where it runs, and how long it has waited, the same wherever its state is said', () => {

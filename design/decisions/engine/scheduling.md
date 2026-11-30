@@ -1,11 +1,16 @@
 # Scheduling
 
-What lets works go on and what holds them back: each work's own pause, the pause of every work, the slots their agents' rounds take, and the turn of a project to check and merge.
+What lets works go on and what holds them back: each work's own pause, which Pause all and the engine's pause at start write for many works together, the slots their agents' rounds take, and the turn of a project to check and merge.
 
 ### decision a-work-is-added-paused
 An item and its one work are added in one transaction, with the work paused, and the work starts nothing until the owner lets it go on.
 - replaced: A work that started by itself once its item was added, within the free slots, was on main; the owner changed it, because starting by itself is a defect: starting and pausing stay manual, so that an urgent work can be put first.
 - rejected: an agent proposed starting an item as it is added when whoever adds it says so; the owner rejected it, because a work that starts by itself is a defect.
+
+### decision pause-all-is-a-pause-of-each-work
+Pause all and the engine's pause at start pause each work going on, as one batch; Start all lets on the works whose latest pause is a batch's; the installation has no pause of its own.
+- replaced: A pause of every work kept as one record of the installation, apart from each work's own pause, was on main; the owner changed it, because two stops laid over each other had arrangements no one could state or check, and he could not let one work go on without letting all go.
+- rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
 ### decision slots-in-the-scheduler
 The engine starts an agent's round only when a slot is free, and otherwise the work's walk says that the work waits for a slot; what carries out the rounds sets no limit of its own.

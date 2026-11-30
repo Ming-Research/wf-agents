@@ -47,6 +47,8 @@ pub enum Event {
         why: Option<String>,
         /// The items, by their numbers, that the pause waits for ([`decide::Pause::waits_for`]).
         waits_for: Vec<u64>,
+        /// The batch the pause is one of, where it is a pause of every work going on ([`decide::Pause::batch`]).
+        batch: Option<u64>,
     },
     /// The work's item came to be followed: by the command line as it was added (`added`), or because someone asked,
     /// who may say why. One already followed adds nothing. A work that has ended takes it too.
@@ -396,9 +398,8 @@ pub enum Refused {
     NoSuchLine(String),
     /// The work has not ended, or something of it is still under way: it has nothing to let go yet.
     NotToRelease,
-    /// No pause holds the work, so letting it on changes nothing: where `everything`, the owner's pause of everything
-    /// is what holds it back, and only lifting that lets it go on.
-    NotPaused { everything: bool },
+    /// No pause holds the work, so letting it on changes nothing.
+    NotPaused,
     /// The work has ended, so a pause of it holds nothing back, a letting on of it lets nothing on, and (where it
     /// merged) a block a person writes to it is read by no cell, ever: what is asked changes nothing.
     HasEnded(decide::End),

@@ -19,7 +19,7 @@
 //! - [`DoingPage`], [`Done`]: what the agent of a round did, as its carrier keeps it as it comes.
 //! - [`ChangesPage`], [`DiffPage`]: what a work changed, as git in its project's repository says.
 //! - [`Act`], [`NewItem`]: what the owner does on the pages.
-//! - [`Engine`], [`EngineAct`]: the engine as a whole, its slots, the pause of everything and whether the sessions of
+//! - [`Engine`], [`EngineAct`]: the engine as a whole, its slots, the works paused together and whether the sessions of
 //!   works that wait are kept warm, and what the owner does to it.
 //!
 //! A work whose records name what it does not hold, which the engine never writes, is not shown as something it is
@@ -373,6 +373,11 @@ pub struct Summary {
     /// Who paused the work, where it is paused: no round of it begins but those of a run that answers a note, a
     /// person's words to its cell. A round under way goes on, and what it hands in is taken.
     pub paused: Option<Pauser>,
+    /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's
+    /// pause as it started: the owner lets such a pause on with the work's switch, whoever pressed it, for it has no
+    /// card of the engine's to let it on by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<u64>,
     /// What the work does now.
     pub now: Now,
     /// The engine could not read the records the rest of this summary is made from, so `cells`, `spent`, `pinged`,
@@ -403,7 +408,7 @@ pub struct Summary {
     /// character each in order: `m` where an agent's rounds ran most of the cell, `t` where an engine cell's rounds or
     /// the tools' calls did; where less than half of it was run by either, what the work waited for at the cell's
     /// middle, on the records as they stood then: `o` where it waited on the owner, as the one definition of that says
-    /// ([`driver::owner`]), `p` where a pause held it, its own or the owner's pause of everything, `w` where it waited
+    /// ([`driver::owner`]), `p` where a pause held it, its own or the retired pause of everything, `w` where it waited
     /// for the items its item depends on, `q` where it waited for its project's turn to check and merge, `s` where it
     /// waited for a slot, where a cause outside every work held its round: `l` the account's usage limit, `n` no
     /// network, `u` the agents' service not serving, and where the engine held a call or an act's round for the host:
@@ -673,17 +678,6 @@ pub enum Now {
         waits_for: Vec<u64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         open: Vec<u64>,
-    },
-    /// The pause of everything holds it back, and what it would do next is begin a round at this cell; its own pause
-    /// does not hold it. `by` is who set it: the owner, or the engine as it started with works going on, which holds
-    /// every work until the owner lifts it. An engine of a build before the cell was said gives none, read as empty.
-    /// `ran` is as it is of [`Now::Paused`].
-    Everything {
-        #[serde(default)]
-        at: String,
-        by: Pauser,
-        #[serde(default = "ran")]
-        ran: bool,
     },
     /// It waits at this cell, for each of these.
     Waits { at: String, on: Vec<Waited> },
@@ -2271,7 +2265,7 @@ pub struct NewItem {
     pub follow: bool,
 }
 
-/// The engine as a whole: its slots, the pause of everything, and the stop it was asked for.
+/// The engine as a whole: its slots, the works paused together, and the stop it was asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
@@ -2279,8 +2273,10 @@ pub struct Engine {
     pub slots: u64,
     /// How many are under way; more than there are slots where the slots were fewer when the engine started again.
     pub taken: u64,
-    /// The pause of everything, while it holds; none while works go on.
-    pub paused: Option<EverythingPaused>,
+    /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
+    pub going: u64,
+    /// The works that stand paused in a batch, which Start all lets on.
+    pub paused_together: PausedTogether,
     /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches, on
     /// until they switch it off.
     pub keep_warm: bool,
@@ -2298,17 +2294,22 @@ pub struct Stopping {
     pub at_once: bool,
 }
 
-/// The pause of everything: when it began, and who set it, the owner, or the engine as it started with works going on,
-/// which holds everything until the owner has seen how things stand and lifts it as they lift their own.
+/// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
+/// works going on, which holds those works until the owner has seen how things stand and lets them on, all at once or
+/// one by one. A work paused or let on by hand since is none of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EverythingPaused {
-    pub since: u64,
-    pub by: Pauser,
+pub struct PausedTogether {
+    /// How many works stand paused in a batch the owner pressed.
+    pub by_owner: u64,
+    /// How many works stand paused in a batch the engine pressed.
+    pub by_engine: u64,
+    /// When the earliest batch that still holds a work was pressed, in milliseconds; none where none does.
+    pub since: Option<u64>,
 }
 
-/// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: the pause of
-/// everything and the switch that keeps sessions warm are the owner's on the pages, and the stop is asked for on the
+/// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: Pause all, Start
+/// all and the switch that keeps sessions warm are the owner's on the pages, and the stop is asked for on the
 /// command line alone, by whoever installs a new build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -2318,9 +2319,11 @@ pub struct EverythingPaused {
     deny_unknown_fields
 )]
 pub enum EngineAct {
-    /// Pauses everything: no work begins a round but those of a run that answers a note, until it is lifted.
+    /// Pauses every work that is going on, each by its own pause, together in one batch: none begins a round but those
+    /// of a run that answers a note, until it is let on.
     Pause {},
-    /// Lifts the pause of everything, the owner's or the engine's: every work goes on that its own pause does not hold.
+    /// Lets on every work whose latest pause is one of a batch's, the owner's or the engine's: a work paused or let on
+    /// by hand since, and one that has ended, are left as they are.
     Resume {},
     /// Keeps the sessions of works that wait warm, or keeps them so no longer, as `on` says: one act for a switch the
     /// owner sets either way, so that it says where the switch now stands and not which way it was moved.
@@ -2569,6 +2572,7 @@ impl Summary {
             delivers: delivers(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
+            batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             waits,
             ahead,
             followed: news.followed,
@@ -2613,6 +2617,7 @@ impl Summary {
             delivers: delivers(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
+            batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             now,
             unread: true,
             cells: Vec::new(),
@@ -2723,15 +2728,15 @@ fn levels_of(
     (level, round.map(|round| round.level), raise, held)
 }
 
-/// What holds every work at once, as the bar reads it at a moment: each stretch the pause of everything held, from the
-/// store's record of every pause set and lifted; each stretch a stop of the engine stood, from its record of each stop
+/// What holds every work at once, as the bar reads it at a moment: each stretch the retired pause of everything held,
+/// from the store's record of every pause set and lifted; each stretch a stop of the engine stood, from its record of each stop
 /// and each start after one; each stretch a cause every work shares held the rounds of a service, from the rounds that
 /// failed so and the next round of the service that began, the one that stands now included; and each stretch each
 /// work of a project held the turn to check and merge, by the project and the work, as the work kept it or as it is
 /// worked out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HeldAll {
-    pub(crate) everything: Vec<driver::Span>,
+    pub(crate) retired: Vec<driver::Span>,
     pub(crate) stops: Vec<driver::StopSpan>,
     pub(crate) outside: Vec<driver::OutsideSpan>,
     pub(crate) turns: Vec<(Option<String>, store::WorkNumber, Vec<work::TurnSpan>)>,
@@ -2740,7 +2745,7 @@ pub(crate) struct HeldAll {
 impl HeldAll {
     pub(crate) fn of(driver: &Driver) -> HeldAll {
         HeldAll {
-            everything: driver.everything_spans().to_vec(),
+            retired: driver.retired_spans().to_vec(),
             stops: driver.stop_spans(),
             outside: driver.outside_spans(),
             turns: driver.turn_spans(),
@@ -2778,7 +2783,7 @@ impl<'a> TimeOf<'a> {
         if kept.on.installed() {
             return TimeOf::Decided(Box::new(driver::time::Waits::new(
                 kept,
-                &all.everything,
+                &all.retired,
                 &all.stops,
                 &all.outside,
                 all.turns_of_others(&kept),
@@ -2932,9 +2937,7 @@ impl Now {
     pub(crate) fn cell(&self) -> Option<&str> {
         match self {
             Now::Round { cell, .. } | Now::Next { cell } => Some(cell.as_str()),
-            Now::Paused { at, .. } | Now::Everything { at, .. } | Now::Waits { at, .. } | Now::Stalled { at, .. } => {
-                Some(at.as_str())
-            }
+            Now::Paused { at, .. } | Now::Waits { at, .. } | Now::Stalled { at, .. } => Some(at.as_str()),
             Now::Fault { .. } | Now::Broken { .. } | Now::Merged { .. } | Now::Cancelled { .. } => None,
         }
     }
@@ -2967,8 +2970,7 @@ impl Now {
         ))
     }
 
-    /// What the work does now. Of what holds it back, its own pause is said first, then the owner's pause of
-    /// everything, then the stop of the engine, then the wait every work shares, then the turn to check and merge,
+    /// What the work does now. Of what holds it back, its own pause is said first, then the stop of the engine, then the wait every work shares, then the turn to check and merge,
     /// which `others` says whose it is and since when the work has wanted it, then a slot.
     pub(crate) fn of(
         kept: Kept<'_>,
@@ -2980,15 +2982,6 @@ impl Now {
     ) -> Result<Now, Broken> {
         let work = kept.work;
         let (waited_for, paused_for, turn) = (&others.waited_for[..], &others.paused_for[..], others.turn);
-        // Held by the pause of everything, which holds while the driver says it holds the work.
-        let everything = |at: &CellId| -> Result<Now, Broken> {
-            let by = (outages.everything).ok_or_else(|| Broken("the pause of everything holds no work".to_string()))?;
-            Ok(Now::Everything {
-                at: at.to_string(),
-                by,
-                ran: ran_a_round(work),
-            })
-        };
         // The wait that holds the rounds of a cell now: the agents' for an agent's, the host's for an act's.
         let holding = |cell: &CellId| {
             let agent = kept.cell(cell).is_some_and(|cell| cell.agent);
@@ -3056,12 +3049,10 @@ impl Now {
                     queued_for,
                 }
             }
-            Decision::Paused { cell } if held == Some(Holder::Everything) => everything(cell)?,
             Decision::Paused { cell } => Now::paused(work, cell, paused_for)?,
             // A run at rest that goes on holds its next round while something holds it back: the engine leaves a work
             // so only then, as when the run's last round failed and the work was paused.
             Decision::GoOn { cell, .. } if held == Some(Holder::Pause) => Now::paused(work, cell, paused_for)?,
-            Decision::GoOn { cell, .. } if held == Some(Holder::Everything) => everything(cell)?,
             // A cell that would run or go on, and does not, is held by the stop of the engine where one stands, else by
             // the wait every work shares, where it holds now and holds the cell's rounds: the engine leaves a work so
             // only then. Each is said before a slot.
@@ -3769,6 +3760,17 @@ impl NewItem {
     }
 }
 
+impl PausedTogether {
+    /// The works paused in a batch as the driver counts them.
+    pub fn of(together: driver::PausedTogether) -> PausedTogether {
+        PausedTogether {
+            by_owner: together.by_owner as u64,
+            by_engine: together.by_engine as u64,
+            since: together.since().map(|since| since.0),
+        }
+    }
+}
+
 impl Engine {
     /// The engine as the driver holds it.
     pub fn of(driver: &Driver) -> Engine {
@@ -3776,10 +3778,8 @@ impl Engine {
         Engine {
             slots: slots.slots as u64,
             taken: slots.taken as u64,
-            paused: driver.everything_paused().map(|paused| EverythingPaused {
-                since: paused.since.0,
-                by: Pauser::of(paused.by),
-            }),
+            going: driver.works_going_on() as u64,
+            paused_together: PausedTogether::of(driver.paused_together()),
             keep_warm: driver.keeping_warm(),
             stopping: driver.stopping().map(|stop| Stopping {
                 since: stop.since.0,
@@ -4247,8 +4247,6 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
 pub struct Outages {
     pub agents: Option<Outage>,
     pub host: Option<Outage>,
-    /// Who set the pause of everything, where it holds; none where it does not.
-    pub everything: Option<Pauser>,
     /// When the engine was asked to stop, where a stop stands; none where none does.
     pub stopping: Option<u64>,
 }
@@ -4261,7 +4259,6 @@ impl Outages {
         Outages {
             agents: at_once.agents.as_ref().map(|outage| Outage::of(outage, agents)),
             host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
-            everything: at_once.everything.map(|paused| Pauser::of(paused.by)),
             stopping: at_once.stopping.map(|stop| stop.since.0),
         }
     }
@@ -5147,7 +5144,7 @@ pub(crate) mod tests {
         let on = driver::On::NotKept { end: End::Merged };
         let kept = stored.kept(&flow, &on, &work);
         let all = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),
@@ -5413,8 +5410,8 @@ pub(crate) mod tests {
     // The bar of a work going on is the one it keeps as it ends (decision a-work-keeps-what-its-time-went-to): drawn
     // live, each cell less than half of which ran is decided at its middle alone, and drawn from what the work kept,
     // read in the stretch that holds the middle. Seven times the writer's round fails, the owner lets the work on while
-    // the agents' wait holds its round back, and pauses everything a while within that wait, each a little longer than
-    // the last, so that the waits begin and end within cells. Milliseconds; the one test that the two drawings agree.
+    // the agents' wait holds its round back, and the retired pause of everything held it a while within that wait, each a
+    // little longer than the last, so that the waits begin and end within cells. Milliseconds; the one test that the two drawings agree.
     #[test]
     fn the_bar_of_a_work_going_on_is_the_one_it_keeps_as_it_ends() {
         use decide::run::Failure;
@@ -5437,7 +5434,7 @@ pub(crate) mod tests {
         };
         let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
         let mut run = round(&effects).expect("the writer's round begins");
-        let mut everything = Vec::new();
+        let mut retired = Vec::new();
         let mut t = 0;
         for i in 0..7_u64 {
             t += 700 + 130 * i;
@@ -5453,10 +5450,9 @@ pub(crate) mod tests {
             t += 400 + 90 * i;
             let free = decide::Room::FREE;
             engine::handle_held(&flow, &mut work, Time(t), Event::Resumed, free, Gate::Agents).expect("it is let on");
-            everything.push(driver::Span {
+            retired.push(driver::Span {
                 from: Time(t + 150),
                 until: Some(Time(t + 350 + 50 * i)),
-                by: decide::Pauser::Owner,
             });
             t += 600 + 70 * i;
             let effects =
@@ -5465,7 +5461,7 @@ pub(crate) mod tests {
         }
         let now = Time(t + 500);
         let all = HeldAll {
-            everything,
+            retired,
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),
@@ -5475,7 +5471,7 @@ pub(crate) mod tests {
         let live = bar(stored.kept(&flow, &on, &work), &all, now);
         let stretches = driver::time::stretches(
             &stored.kept(&flow, &on, &work),
-            &all.everything,
+            &all.retired,
             &all.stops,
             &[],
             Vec::new(),
@@ -5512,6 +5508,7 @@ pub(crate) mod tests {
             by: decide::Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         };
         engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
@@ -5548,7 +5545,7 @@ pub(crate) mod tests {
             failures: vec![(Time(from), failure, "why".to_string())],
         };
         let all = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: vec![
                 span(4000, 6000, Failure::UsageLimit),
@@ -5718,7 +5715,7 @@ pub(crate) mod tests {
         engine::handle_held(&flow, &mut work, Time(6000), Event::Look, free, Gate::Open).expect("it is looked at");
         engine::handle(&flow, &mut work, Time(7000), failed()).expect("the round fails again");
         let held = |turns| HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns,
@@ -5799,7 +5796,6 @@ pub(crate) mod tests {
             let outages = Outages {
                 agents: None,
                 host: None,
-                everything: None,
                 stopping,
             };
             let others = Others {
@@ -5863,7 +5859,6 @@ pub(crate) mod tests {
         let outages = Outages {
             agents: None,
             host: None,
-            everything: None,
             stopping: None,
         };
         let others = Others {
@@ -6283,14 +6278,11 @@ pub(crate) mod tests {
     fn a_pause_written_before_ran_was_said_reads_as_one_of_a_work_that_ran() {
         let read = |said: serde_json::Value| serde_json::from_value::<Now>(said).expect("a state");
         let ran = |now: Now| match now {
-            Now::Paused { ran, .. } | Now::Everything { ran, .. } => ran,
+            Now::Paused { ran, .. } => ran,
             other => panic!("not a pause: {other:?}"),
         };
         assert!(ran(read(
             serde_json::json!({ "kind": "paused", "at": "plan", "by": "owner", "why": null })
-        )));
-        assert!(ran(read(
-            serde_json::json!({ "kind": "everything", "at": "plan", "by": "owner" })
         )));
         let said = serde_json::json!({ "kind": "paused", "at": "plan", "by": "owner", "ran": false, "why": null });
         assert!(!ran(read(said)));

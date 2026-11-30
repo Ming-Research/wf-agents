@@ -523,6 +523,25 @@ describe('the panel of the item selected', () => {
     ]);
   });
 
+  // A pause written in a batch has no card of its own to let the work on by: whoever pressed the batch, the work's
+  // switch shows it paused and starts it, as the owner's own pause of the work is. A pause the engine wrote for a failure
+  // is let on by its card, and the switch does not show it. Fails where the switch ignores the batch.
+  it('shows a work paused in a batch as paused, whoever pressed it, and starts it with its own switch', async () => {
+    const sent: Sent = [];
+    const i = itemOf(2);
+    const batched: Item = { ...i, work: { ...i.work, paused: 'engine', batch: 1, waits: [] } };
+    const el = draw(batched, answered(sent));
+    await act(async () => button(el, 'Pause').click());
+    expect(sent).toEqual([]);
+    await act(async () => button(el, 'Start').click());
+    expect(sent).toEqual([[2, { kind: 'resume' }]]);
+
+    const alone: Item = { ...i, work: { ...i.work, paused: 'engine', batch: null, waits: [] } };
+    const el2 = draw(alone, answered(sent));
+    await act(async () => button(el2, 'Start').click());
+    expect(sent).toEqual([[2, { kind: 'resume' }]]);
+  });
+
   it('sends what the owner does once: its buttons wait while it is under way', async () => {
     const { sent, answers, send } = held();
     const el = draw(2, send);
@@ -792,7 +811,6 @@ describe("the work's state line, one part for every state", () => {
     const states: [Now, CellNow[], string | null][] = [
       [{ kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null }, cellsAt('implement', 'resting'), 'implement'],
       [{ kind: 'paused', ran: true, at: 'check', by: 'engine', why: 'It failed.' }, cellsAt('check', 'failed'), 'check'],
-      [{ kind: 'everything', ran: true, at: 'implement', by: 'engine' }, cellsAt('implement', 'resting'), 'implement'],
       [{ kind: 'fault', words: 'Two entries at 3' }, cellsAt('implement', 'resting'), null],
     ];
     for (const [now, cells, cell] of states) {

@@ -435,16 +435,16 @@ export const STATE = {
   waiting: 'Waiting',
 } as const;
 
-/// When a round that is to be given again is given: once the work is let on, or, while a pause of it or of everything
-/// holds it, once that pause is lifted.
+/// When a round that is to be given again is given: once the work is let on, or, while its pause holds it, once that
+/// pause is lifted.
 export const givenAgain = (now: Now): string =>
-  now.kind === 'paused' || now.kind === 'everything' ? 'to be given once the pause is lifted' : 'to be given again';
+  now.kind === 'paused' ? 'to be given once the pause is lifted' : 'to be given again';
 
 /// What pointing at a work's card says where the engine has its run's last round to be given again and a pause holds
 /// it back, after the state's own words; none otherwise. The card does not tell whether the round failed or what it
 /// returned was sent back, and says what is true of both.
 function heldRoundWords(s: Pick<Summary, 'now' | 'cells'>): string | null {
-  const held = s.now.kind === 'paused' || s.now.kind === 'everything';
+  const held = s.now.kind === 'paused';
   const again = s.cells.some((c) => c.open !== null && c.state === 'failed');
   return held && again ? `its last round is ${givenAgain(s.now)}` : null;
 }
@@ -711,14 +711,14 @@ export interface WorkState {
 export type StateKey = keyof typeof STATE | 'calling';
 
 /// The state of a work. Whatever the engine's list of what waits on the owner holds waits for you; a fault and a stalled
-/// work are halted; a state the engine could not work out is broken; the owner's own pause, and the owner's pause of everything, are a pause, or not started where no round of the work has begun; an agent's round under way
+/// work are halted; a state the engine could not work out is broken; a pause of the work, by itself or in a batch, is a pause, or not started where no round of the work has begun; an agent's round under way
 /// is running; the calls of tools the engine carries out for a cell, and the act of an engine cell under way, which the
 /// engine carries out as it does a call and marks its cell so, are waited for, each by its tool and where it runs, in
 /// the yellow of a call, and are neither running nor done; anything else waits for whoever gives it.
 export function stateOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date.now()): WorkState {
   const now = s.now;
   const at =
-    now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused' || now.kind === 'everything'
+    now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused'
       ? now.at
       : now.kind === 'round' || now.kind === 'next'
         ? now.cell
@@ -746,7 +746,6 @@ export function stateOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>, time = Date
       };
     }
     case 'paused':
-    case 'everything':
       return now.ran
         ? { tone: 'quiet', word: STATE.paused, which: 'paused', cell: at }
         : { tone: 'quiet', word: STATE.notStarted, which: 'notStarted', cell: at };
@@ -771,7 +770,7 @@ export function stoppedAt(s: Pick<Summary, 'now' | 'cells' | 'waits'>): string |
   if (tone !== 'owner' && tone !== 'failed') return null;
   const now = s.now;
   if (now.kind === 'round' || now.kind === 'next') return now.cell;
-  if (now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused' || now.kind === 'everything') {
+  if (now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused') {
     return now.at;
   }
   return s.cells.find((c) => c.open !== null)?.cell ?? null;

@@ -19,13 +19,13 @@
 //! cache is kept by the calls it makes (`line_busy`).
 //!
 //! Whoever holds the work, its lines that can come back are pinged all the same: the engine as it opened, the owner's
-//! pause of everything or of the work alone, or a question the work waits on the owner for. A hold is on the work
-//! going on, and a session's cache is what the work has already paid for, which a hold is not there to let go of
-//! (principles `no-unseen-spending-loop` and `keep-what-was-paid-for`). Two exceptions, each for a reason of its own:
-//! not while the wait every work shares holds the agents' rounds, since a ping runs with the command line a round runs
-//! with and would fail as they do ([`crate::Driver::pings`]); and not for a work the engine paused because it spent
-//! more than it may, since a ping counts in the work's spend and the budget is the refusal to let that work spend
-//! more. Whether sessions are kept warm at all is the engine's own state, which the owner switches
+//! pause of the work, alone or with every work going on in a batch, or a question the work waits on the owner for. A
+//! hold is on the work going on, and a session's cache is what the work has already paid for, which a hold is not
+//! there to let go of (principles `no-unseen-spending-loop` and `keep-what-was-paid-for`). Two exceptions, each for a
+//! reason of its own: not while the wait every work shares holds the agents' rounds, since a ping runs with the command
+//! line a round runs with and would fail as they do ([`crate::Driver::pings`]); and not for a work the engine paused
+//! because it spent more than it may, since a ping counts in the work's spend and the budget is the refusal to let that
+//! work spend more. Whether sessions are kept warm at all is the engine's own state, which the owner switches
 //! ([`crate::Driver::keep_warm`]): switched off, no ping is given, whatever a work's state.
 //!
 //! A session's cache is the account's its calls ran under, and a ping runs under the account in use, as every round
@@ -185,7 +185,8 @@ fn over_budget(work: &Work, warm: &Warm) -> bool {
     let Some(budget) = warm.budget else {
         return false;
     };
-    let engine = (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine);
+    let engine =
+        (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine && pause.batch.is_none());
     engine && crate::history::totals(work).0 > budget.bar(work) as f64
 }
 

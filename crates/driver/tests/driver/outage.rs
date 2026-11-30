@@ -671,8 +671,8 @@ fn no_round_is_handed_out_under_an_account_whose_usage_limit_stands() {
                     0
                 }
                 6 => {
-                    // The engine opens anew, the owner lifting at once the pause of everything it makes on works going
-                    // on: what was under way is given again, under the account it was handed out with.
+                    // The engine opens anew, the owner letting on at once the works it pauses on works going on: what
+                    // was under way is given again, under the account it was handed out with.
                     reopened += 1;
                     let todos = h.restart();
                     handed_out(&mut h, &todos, &mut told)
@@ -825,7 +825,7 @@ fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_r
             let spans = d.outside_spans();
             let stretches = driver::time::stretches(
                 &kept,
-                d.everything_spans(),
+                d.retired_spans(),
                 &d.stop_spans(),
                 &spans,
                 Vec::new(),

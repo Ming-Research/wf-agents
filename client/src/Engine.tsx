@@ -1,8 +1,8 @@
 // The engine's part of the bar, at its right: how the engine stands, in a dot and a few words, stopping among them while
-// a stop it was asked for on the command line stands; the switch of every
-// work, "Pause all" while works go on and "Start all" while they are paused; the switch that keeps waiting sessions
-// warm; and the slots in use. All of them are the engine's own, and with the mocks shown (`mock-data.ts`) the made-up
-// ones of engine-mock.ts stand in for them.
+// a stop it was asked for on the command line stands, and how many works stand paused together; "Pause all" while works
+// go on and "Start all" while works stand paused together, each as its own condition says, so that both show where
+// some work was let on from a batch; the switch that keeps waiting sessions warm; and the slots in use. All of them are
+// the engine's own, and with the mocks shown (`mock-data.ts`) the made-up ones of engine-mock.ts stand in for them.
 
 import { useCallback, useState } from 'react';
 
@@ -11,6 +11,7 @@ import { mocksShown } from './mock-data';
 import { Button, Switch } from './parts';
 import type { EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
+import { clock } from './works/words';
 import { useChanges, useItems, useReading, useSource } from './works/source';
 
 /// The items read for the bar, and read again whenever something happened.
@@ -36,8 +37,13 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   // Why the engine refused the act the owner sent last, or why it could not be sent; none once another is sent.
   const [refused, setRefused] = useState<string | null>(null);
   const lost = useStreamLost();
-  // The engine's own pause of everything and its keep-warm; with the mocks, the made-up ones.
-  const paused = mocks ? mock.paused : real !== null && real.paused !== null;
+  // How many works go on and how many stand paused together, by who pressed; with the mocks, made-up ones.
+  const everyone = items?.items.length ?? 0;
+  const going = mocks ? (mock.paused ? 0 : everyone) : (real?.going ?? 0);
+  const byOwner = mocks ? (mock.paused ? everyone : 0) : (real?.pausedTogether.byOwner ?? 0);
+  const byEngine = mocks ? 0 : (real?.pausedTogether.byEngine ?? 0);
+  const together = byOwner + byEngine;
+  const since = mocks ? null : (real?.pausedTogether.since ?? null);
   const warm = mocks ? mock.keepWarm : real !== null && real.keepWarm;
   // Sends an act on the engine, once at a time. The engine is read again whether it took the act or not, and a refusal is
   // said beside the buttons until the next act.
@@ -58,12 +64,12 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
     }
     send({ kind: 'keepWarm', on });
   };
-  const toggle = () => {
+  const act = (kind: 'pause' | 'resume') => {
     if (mocks) {
-      change({ paused: !mock.paused });
+      change({ paused: kind === 'pause' });
       return;
     }
-    send({ kind: paused ? 'resume' : 'pause' });
+    send({ kind });
   };
   if (items === null || lost) {
     return (
@@ -79,19 +85,21 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
     );
   }
   const running = items.items.filter((i) => i.work.now.kind === 'round').length;
-  // Who holds every work is said here, where the pause of everything is: the engine's own, taken as it starts again on
-  // works that were going on, is told apart from the owner's.
-  const byEngine = !mocks && real?.paused?.by === 'engine';
   // A stop holds every work as a pause does, until the engine ends: it is drawn as a pause that rounds finish under.
   const stopping = !mocks && real?.stopping != null;
   const rounds = `${running} ${running === 1 ? 'round' : 'rounds'}`;
-  const [dot, words] = stopping
+  // The works paused together are said after how the engine stands, and the dot is the red of the engine's own pause
+  // while any work it paused as it started again stands paused, though a later batch was the owner's, as the one line
+  // that waits for the owner is.
+  const [dot, base] = stopping
     ? ['pausing', running > 0 ? `Stopping: ${rounds} finishing` : 'Stopping']
-    : !paused
-      ? ['run', running === 0 ? 'Running' : `Running: ${rounds}`]
-      : running > 0
-        ? ['pausing', `Pausing: ${rounds} finishing`]
-        : [byEngine ? 'held' : 'paused', byEngine ? 'Paused by the engine' : 'Paused by you'];
+    : [byEngine > 0 ? 'held' : byOwner > 0 ? 'paused' : 'run', running === 0 ? 'Running' : `Running: ${rounds}`];
+  const words = together > 0 ? `${base}, ${together} paused together` : base;
+  const mine = byOwner > 0 ? `${byOwner} by you with Pause all` : null;
+  const engines = byEngine > 0 ? `${byEngine} by the engine as it started again on works that were going on` : null;
+  const togetherTitle = `${together} ${together === 1 ? 'work stands' : 'works stand'} paused together: ${[mine, engines]
+    .filter((part) => part !== null)
+    .join(' and ')}.${since === null ? '' : ` The earliest batch was pressed at ${clock(since)}.`} None goes on by itself until you start it, all at once with Start all or one by one with its own switch.`;
   return (
     <div className="engine">
       <span
@@ -99,11 +107,9 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
         title={
           stopping
             ? 'The engine was asked to stop: no round begins, and it ends once the rounds under way have finished. The System view says how long that is expected to take.'
-            : !paused
-            ? undefined
-            : byEngine
-              ? 'The engine paused every work as it started again on works that were going on: no work goes on by itself until you start them.'
-              : 'Every work is paused: no work goes on by itself and no new work starts.'
+            : together > 0
+              ? togetherTitle
+              : undefined
         }
       >
         <span className={`engine-dot engine-dot-${dot}`} />
@@ -111,16 +117,22 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
       </span>
       {(mocks || real !== null) && (
         <>
-          <Button
-            title={
-              paused
-                ? 'Every work goes on again but those paused by themselves.'
-                : 'No work begins a round, except to answer a note, until every work is started again; a round under way finishes.'
-            }
-            onClick={toggle}
-          >
-            {paused ? 'Start all' : 'Pause all'}
-          </Button>
+          {going > 0 && (
+            <Button
+              title="Pauses each work that is going on, together; none begins a round, except to answer a note, until it is let on. A round under way finishes."
+              onClick={() => act('pause')}
+            >
+              Pause all
+            </Button>
+          )}
+          {together > 0 && (
+            <Button
+              title="Lets on each work that stands paused together, those of an earlier batch too; a work paused or let on by itself since stays as it is."
+              onClick={() => act('resume')}
+            >
+              Start all
+            </Button>
+          )}
           {(mocks || real !== null) && (
             <span className="engine-warm">
               <span className="muted">Keep warm</span>
