@@ -590,7 +590,7 @@ fn around(statement: &str) -> String {
 }
 
 /// Statements that default or drop an error, each written on one line.
-const DEFAULTS: [&str; 26] = [
+const DEFAULTS: [&str; 28] = [
     "o.unwrap_or(0);",
     "o.unwrap_or_default();",
     "o.unwrap_or_else(|| 0);",
@@ -604,9 +604,11 @@ const DEFAULTS: [&str; 26] = [
     "match r { Ok(v) => v, Err(..) => 0 };",
     "match r { Ok(v) => v, Err(_e) => 0 };",
     "match r { Ok(v) => v, Err(_) => return 0 };",
+    "match r { Ok(v) => v, Err(_) => return false };",
     "match r { Ok(v) => v, _ => 0 };",
     "match r { Ok(Err(_)) => 1, _ => 0 };",
     "let Ok(v) = r else { return };",
+    "let Ok(v) = r else { return Ok(()) };",
     "if let Ok(v) = r { use_it(v); }",
     "if let Ok(v) = r { use_it(v); } else { fallback(); }",
     "while let Ok(v) = r { use_it(v); }",
@@ -723,6 +725,28 @@ fn a_file_of_the_list_that_does_not_parse_is_named_and_stops_the_guard() {
     let file = dir.path().join("broken.rs");
     std::fs::write(&file, "fn f( {").unwrap_or_else(|e| panic!("{e}"));
     unreasoned(dir.path(), &[file]);
+}
+
+#[test]
+#[should_panic(expected = "no-such-source.rs")]
+fn a_file_of_the_list_that_cannot_be_read_is_named_and_stops_the_guard() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    unreasoned(dir.path(), &[dir.path().join("no-such-source.rs")]);
+}
+
+#[test]
+#[should_panic(expected = "wf-agents.toml")]
+fn a_declaration_that_cannot_be_read_stops_the_guard() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    sources(dir.path());
+}
+
+#[test]
+#[should_panic(expected = "wf-agents.toml: it has no `[tests]` with `paths`")]
+fn a_declaration_with_no_tests_stops_the_guard() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.path().join("wf-agents.toml"), "[ci]\nx = 1\n").unwrap_or_else(|e| panic!("{e}"));
+    sources(dir.path());
 }
 
 #[test]

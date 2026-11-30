@@ -10,7 +10,8 @@
 // the guard.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -211,7 +212,7 @@ describe('the declaration and the listing the guard reads', () => {
     expect(() => declaredTests('[tests]\nexpected = []\n')).toThrow('no `[tests]`');
     expect(() => declaredTests('[tests]\npaths = []\n')).toThrow('empty');
     expect(() => declaredTests('[tests]\npaths = [1]\n')).toThrow('not a text');
-    expect(() => declaredTests('[tests\n')).toThrow();
+    expect(() => declaredTests('[tests\n')).toThrow(/Invalid TOML/);
   });
 
   it('turn a pathspec of the declaration into the one that leaves it out', () => {
@@ -221,7 +222,18 @@ describe('the declaration and the listing the guard reads', () => {
 
   it('stop the guard where no source is listed, or the listing fails', () => {
     expect(() => tracked(ROOT, [':(glob)client/**/no-such-source-of-the-page.ts'])).toThrow('lists no source');
-    expect(() => tracked(join(ROOT, 'no-such-directory'), [':(glob)**/*.ts'])).toThrow();
+    expect(() => tracked(join(ROOT, 'no-such-directory'), [':(glob)**/*.ts'])).toThrow(/git/);
+  });
+
+  it('stop the guard where the declaration cannot be read or names no tests', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'default-reason-'));
+    try {
+      expect(() => sources(dir)).toThrow('wf-agents.toml');
+      writeFileSync(join(dir, 'wf-agents.toml'), '[ci]\nx = 1\n');
+      expect(() => sources(dir)).toThrow('no `[tests]`');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('read the page’s sources and leave out its tests', () => {
