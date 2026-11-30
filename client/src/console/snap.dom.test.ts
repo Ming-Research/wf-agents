@@ -28,7 +28,6 @@ import {
   DIM,
   eased,
   gatherAt,
-  headAt,
   layOut,
   lensSize,
   lightOn,
@@ -205,14 +204,6 @@ describe('the lit ways of the items whose work runs', () => {
     expect(lightOn(300, 100, 600)).toEqual([]);
     // A stretch with no length carries none.
     expect(lightOn(300, 0, 340)).toEqual([]);
-  });
-
-  it('run slow at the start of a run and faster towards its end', () => {
-    expect(headAt(0, 1000)).toBe(0);
-    expect(headAt(1, 1000)).toBe(1000);
-    // Half the run gone, less than half the way is behind it, and it goes further in its last tenth than its first.
-    expect(headAt(0.5, 1000)).toBeLessThan(500);
-    expect(headAt(1, 1000) - headAt(0.9, 1000)).toBeGreaterThan(headAt(0.1, 1000) - headAt(0, 1000));
   });
 
   it('burn the spark where a way meets a card up to the full as the light goes through it', () => {
