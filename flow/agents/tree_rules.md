@@ -63,11 +63,10 @@ approach that was considered and not taken:
 A decision records a choice the owner made, in an answer or in an item's background, that is costly to take back. A
 choice that goes against a principle changes the principle.
 
-The approach taken becomes the first line, of the decision that covers it or of a new one. Every approach not taken
-becomes a line under it: `replaced` if it was on main, `rejected` if it was not. This holds whichever approach the
-owner takes. Something done with no other approach considered has no decision. Keeping things as they are, or an option
-that would not work, is not another approach, whatever the record called it. Choosing which approach to do first turns
-down none of the others.
+Of such a choice, the approach taken becomes the first line, of the decision that covers it or of a new one, and every
+approach not taken becomes a line under it: `replaced` if it was on main, `rejected` if it was not. Something done with
+no other approach considered has no decision. Keeping things as they are, or an option that would not work, is not
+another approach, whatever the record called it. Choosing which approach to do first turns down none of the others.
 
 An approach that is simply better, with nothing given up, is no choice and leaves no line. Fixing a fault is not a
 choice: a test guards the fix. Where a choice rests on an experiment, which measures every approach with the same
