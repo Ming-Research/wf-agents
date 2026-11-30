@@ -47,9 +47,10 @@
 //!   twenty-five, handing in a block its cell may not
 //!   write beside the rest in one in twenty-five, and otherwise handing in what its cell may write: each choice in nine
 //!   of ten, its first value (yes) in a little over half of those; each other block in four of five, mattering in seven
-//!   of ten; but a block a cell before it reads, an opinion for that cell, in about a third, mattering; and beside a
-//!   value that stands with nothing but some blocks (`with_nothing_but`), those alone, and no question. A return that
-//!   hands in names as dealt with each thing its round was told ran it, by its name, as an agent writes it. Beside
+//!   of ten, and always where it is one the cell writes in a dialogue or has no version before, which may not be handed
+//!   in as changing nothing; but a block a cell before it reads, an opinion for that cell, in about a third, mattering;
+//!   and beside a value that stands with nothing but some blocks (`with_nothing_but`), those alone, and no question. A
+//!   return that hands in names as dealt with each thing its round was told ran it, by its name, as an agent writes it. Beside
 //!   such a hand-in, the agent of a cell an answer runs writes in the record of the questions a question of its own in
 //!   five of a hundred, which waits in one of two, the return then leaving out each block its cell must write in one of
 //!   two, as a return with a question the work waits for may; asks one of its own that stands anew in two of a hundred,
