@@ -591,6 +591,19 @@ impl World {
         });
     }
 
+    /// The owner pauses the work with every work going on, as one press of Pause all, in this batch.
+    pub fn pause_in_batch(&mut self, batch: u64) {
+        let at = self.tick();
+        self.records.pauses.push(Pause {
+            paused: true,
+            at,
+            by: Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+            batch: Some(batch),
+        });
+    }
+
     /// The engine pauses the work, for this reason: as when a round failed, or the work spent more than it may.
     pub fn engine_pauses(&mut self, why: &str) {
         let at = self.tick();

@@ -87,6 +87,12 @@ fn takes_turn(flow: &Flow, cell: &CellId) -> bool {
 /// own pause, the owner's or the engine's after rounds that failed, holds it once its round under way has ended. A pause
 /// set and lifted while the round was under way does not end it.
 ///
+/// A pause written in a batch (Pause all, or the engine's pause of the works going on as it starts) is no pause of the
+/// work's own here: it holds no other work up, and a stop of every work, or a restart, must not give the turn to another
+/// work between a check that passed and its merge, which would be a passed check done again (principle
+/// keep-what-was-paid-for). A work paused in a batch that holds the turn keeps it while it stands paused, and a work
+/// let on alone waits for it until that work is let on and has merged.
+///
 /// A work holds the turn only while this has held at every moment since its round of such a cell began: once it let go,
 /// its walk coming back to such a cell takes the turn back no more, and the hold begins again only with the work's next
 /// round of such a cell, which begins only where the turn is given to it.
@@ -117,17 +123,20 @@ pub fn keeps_turn(flow: &Flow, records: &Records) -> bool {
     let Some(end) = returned.get(began - 1).copied() else {
         return false;
     };
-    // Its own pause: one that held it as the round ended, or was set after.
-    let before = (records.pauses.iter())
+    // Its own pause: one that held it as the round ended, or was set after. A pause written in a batch is not read: it
+    // was written for every work going on, and holds no work up.
+    let own = || records.pauses.iter().filter(|pause| pause.batch.is_none());
+    let before = own()
         .filter(|pause| pause.at < end)
         .max_by_key(|pause| pause.at)
         .is_some_and(|pause| pause.paused);
-    let after = records.pauses.iter().any(|pause| pause.paused && pause.at > end);
+    let after = own().any(|pause| pause.paused && pause.at > end);
     if before || after {
         return false;
     }
     match decide(flow, records) {
-        Decision::Run { cell, .. } | Decision::GoOn { cell, .. } => takes_turn(flow, &cell),
+        // Held back by a pause only of a batch, for any other has been read above.
+        Decision::Run { cell, .. } | Decision::GoOn { cell, .. } | Decision::Paused { cell } => takes_turn(flow, &cell),
         Decision::Wait { at, on } => {
             takes_turn(flow, &at)
                 && !on.is_empty()
