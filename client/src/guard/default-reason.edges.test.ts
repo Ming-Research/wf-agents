@@ -4,13 +4,7 @@
 // item 3 and the head of `default-reason.ts`) say a reason is a comment, and that a doc comment is not one, as it is
 // not on the Rust side.
 
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
 import { Linter } from 'eslint';
-import { parse } from 'smol-toml';
 import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 
@@ -146,34 +140,5 @@ describe('the scripts of the page that are not TypeScript', () => {
     expect(scriptLines('const x = a ?? 0;\n', 'tool.mjs')).toEqual([1]);
     expect(scriptLines('// default: none is no count\nconst x = a ?? 0;\n', 'tool.js')).toEqual([]);
     expect(scriptLines('try { a(); } catch {}\n', 'tool.cjs')).toEqual([1]);
-  });
-
-  it('hold no default without its reason', () => {
-    const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-    const declared = parse(readFileSync(join(root, 'wf-agents.toml'), 'utf8')) as { tests?: { paths?: string[] } };
-    const paths = declared.tests?.paths ?? [];
-    expect(paths.length, 'the declaration names the tests').toBeGreaterThan(0);
-    const listed = execFileSync(
-      'git',
-      [
-        '-C',
-        root,
-        'ls-files',
-        '-z',
-        '--',
-        ':(glob)client/**/*.js',
-        ':(glob)client/**/*.jsx',
-        ':(glob)client/**/*.mjs',
-        ':(glob)client/**/*.cjs',
-        ...paths.map((p) => p.startsWith(':(') ? `:(exclude,${p.slice(2)}` : `:(exclude)${p}`),
-      ],
-      { encoding: 'utf8' },
-    );
-    const files = listed.split('\0').filter((f) => f !== '');
-    const places: string[] = [];
-    for (const file of files) {
-      for (const at of scriptLines(readFileSync(join(root, file), 'utf8'), file)) places.push(`${file}:${at}`);
-    }
-    expect(places, `${files.length} scripts read`).toEqual([]);
   });
 });

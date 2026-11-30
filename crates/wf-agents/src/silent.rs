@@ -25,12 +25,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Block, Expr, ExprIf, ExprLet, ExprMatch, ExprMethodCall, ExprWhile, ImplItem, Item, Local, Macro, Meta,
-    Pat, Stmt, TraitItem,
+    Attribute, Block, Expr, ExprAssign, ExprCall, ExprIf, ExprLet, ExprMatch, ExprMethodCall, ExprPath, ExprWhile,
+    ImplItem, Item, ItemMod, Local, Macro, Meta, Pat, Stmt, Token, TraitItem,
 };
 
 use crate::names::{root, text_of};
@@ -82,6 +83,74 @@ fn reasoned(lines: &[&str], line: usize) -> bool {
         above -= 1;
     }
     false
+}
+
+/// Blanks the text of every literal among the tokens, which holds no comment whatever it looks like.
+fn blank_literals(stream: TokenStream, rows: &mut [Vec<char>]) {
+    for token in stream {
+        match token {
+            TokenTree::Group(group) => blank_literals(group.stream(), rows),
+            TokenTree::Literal(literal) => {
+                if literal.to_string().starts_with(|c: char| c.is_ascii_digit()) {
+                    continue;
+                }
+                let span = literal.span();
+                let (from, to) = (span.start(), span.end());
+                if from.line == 0 || (to.line, to.column) < (from.line, from.column) {
+                    continue;
+                }
+                for line in from.line..=to.line {
+                    let Some(row) = rows.get_mut(line - 1) else { break };
+                    let begin = if line == from.line { from.column } else { 0 };
+                    let end = if line == to.line { to.column } else { row.len() };
+                    for c in row.iter_mut().take(end).skip(begin) {
+                        *c = ' ';
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Blanks the block comments, which nest, where they are not inside a line comment.
+fn blank_block_comments(rows: &mut [Vec<char>]) {
+    let mut depth = 0usize;
+    for row in rows.iter_mut() {
+        let mut at = 0;
+        while at < row.len() {
+            let pair = (row[at], row.get(at + 1).copied());
+            if depth == 0 && pair == ('/', Some('/')) {
+                break;
+            }
+            if pair == ('/', Some('*')) {
+                depth += 1;
+                row[at] = ' ';
+                row[at + 1] = ' ';
+                at += 2;
+            } else if depth > 0 && pair == ('*', Some('/')) {
+                depth -= 1;
+                row[at] = ' ';
+                row[at + 1] = ' ';
+                at += 2;
+            } else {
+                if depth > 0 {
+                    row[at] = ' ';
+                }
+                at += 1;
+            }
+        }
+    }
+}
+
+/// The lines of the source with what is not a comment blanked where it could look like one: the text of each literal,
+/// and the block comments. A source that cannot be read as tokens is said so.
+fn comment_lines(text: &str) -> Result<Vec<String>, String> {
+    let stream: TokenStream = text.parse().map_err(|e| format!("it does not lex: {e}"))?;
+    let mut rows: Vec<Vec<char>> = text.split('\n').map(|line| line.chars().collect()).collect();
+    blank_literals(stream, &mut rows);
+    blank_block_comments(&mut rows);
+    Ok(rows.into_iter().map(|row| row.into_iter().collect()).collect())
 }
 
 /// Whether the attributes mark a test: `#[test]`, a test attribute of a runtime (`#[tokio::test]`), or `#[cfg(test)]`
@@ -150,10 +219,15 @@ fn peeled(pat: &Pat) -> &Pat {
     }
 }
 
-/// Whether a pattern is that of the `Ok` case of a result.
+/// Whether a pattern is, or holds, that of the `Ok` case of a result: a result inside a tuple or an `Option` is one, and
+/// whatever the pattern does not take in, the error among it, goes the other way.
 fn ok_pattern(pat: &Pat) -> bool {
     match peeled(pat) {
-        Pat::TupleStruct(t) => last_is(&t.path, "Ok"),
+        Pat::TupleStruct(t) => last_is(&t.path, "Ok") || t.elems.iter().any(ok_pattern),
+        Pat::Tuple(t) => t.elems.iter().any(ok_pattern),
+        Pat::Slice(s) => s.elems.iter().any(ok_pattern),
+        Pat::Struct(s) => s.fields.iter().any(|field| ok_pattern(&field.pat)),
+        Pat::Type(t) => ok_pattern(&t.pat),
         Pat::Or(o) => o.cases.iter().any(ok_pattern),
         _ => false,
     }
@@ -188,6 +262,27 @@ fn discards(pat: &Pat) -> bool {
         Pat::Paren(p) => discards(&p.pat),
         _ => false,
     }
+}
+
+/// The method of `Option` or `Result` that defaults, when a path names it (`Option::unwrap_or`, `Result::ok` and
+/// `std::result::Result::ok`, called or handed on as a function).
+fn defaulting_path(path: &syn::Path) -> Option<&'static str> {
+    let at = path.segments.len().checked_sub(2)?;
+    let owner = &path.segments[at].ident;
+    if owner != "Option" && owner != "Result" {
+        return None;
+    }
+    let name = &path.segments[at + 1].ident;
+    [
+        "unwrap_or",
+        "unwrap_or_default",
+        "unwrap_or_else",
+        "map_or",
+        "map_or_else",
+        "ok",
+    ]
+    .into_iter()
+    .find(|method| name == method)
 }
 
 fn refusing_macro(mac: &Macro) -> bool {
@@ -243,7 +338,11 @@ fn lets<'a>(cond: &'a Expr, into: &mut Vec<&'a ExprLet>) {
 #[derive(Default)]
 struct Finder {
     found: Vec<(usize, String)>,
+    /// The modules declared as tests, each by its place under the source's own module: `outer/helper` for a
+    /// `#[cfg(test)] mod helper;` inside `mod outer { .. }`.
     test_mods: Vec<String>,
+    /// The inline modules the visit is inside.
+    inside: Vec<String>,
 }
 
 impl Finder {
@@ -259,7 +358,7 @@ impl Finder {
                 TokenTree::Group(group) => self.scan(group.stream()),
                 TokenTree::Punct(dot) if dot.as_char() == '.' => {
                     if let (Some(TokenTree::Ident(name)), Some(TokenTree::Group(args))) =
-                        (tokens.get(i + 1), tokens.get(i + 2))
+                        (tokens.get(i + 1), tokens.get(i + 2 + generics(&tokens, i + 2)))
                         && args.delimiter() == Delimiter::Parenthesis
                     {
                         let name_is = |wanted: &str| name == wanted;
@@ -269,6 +368,19 @@ impl Finder {
                         {
                             self.at(name, &format!("`{name}` in a macro"));
                         }
+                    }
+                }
+                TokenTree::Ident(blank) if blank == "_" => {
+                    let after_let = i
+                        .checked_sub(1)
+                        .and_then(|b| tokens.get(b))
+                        .is_some_and(|t| matches!(t, TokenTree::Ident(k) if k == "let"));
+                    if !after_let
+                        && let Some(TokenTree::Punct(next)) = tokens.get(i + 1)
+                        && next.as_char() == '='
+                        && next.spacing() == Spacing::Alone
+                    {
+                        self.at(blank, "`_ =` in a macro");
                     }
                 }
                 TokenTree::Ident(keyword) if keyword == "let" => {
@@ -283,6 +395,30 @@ impl Finder {
             }
         }
     }
+}
+
+/// How many tokens the generic arguments of a method take (`::<u8, _>`) where the tokens from `from` begin them.
+fn generics(tokens: &[TokenTree], from: usize) -> usize {
+    let mark = |at: usize, wanted: char| matches!(tokens.get(at), Some(TokenTree::Punct(p)) if p.as_char() == wanted);
+    if !(mark(from, ':') && mark(from + 1, ':') && mark(from + 2, '<')) {
+        return 0;
+    }
+    let mut depth = 0usize;
+    for (at, token) in tokens.iter().enumerate().skip(from + 2) {
+        if let TokenTree::Punct(p) = token {
+            match p.as_char() {
+                '<' => depth += 1,
+                '>' if !mark(at - 1, '-') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return at + 1 - from;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    0
 }
 
 /// Whether a token is `_`, which the parser of tokens gives as a name or as a mark.
@@ -319,11 +455,23 @@ impl<'ast> Visit<'ast> for Finder {
             if let Item::Mod(m) = i
                 && m.content.is_none()
             {
-                self.test_mods.push(m.ident.to_string());
+                let mut place = self.inside.clone();
+                place.push(m.ident.to_string());
+                self.test_mods.push(place.join("/"));
             }
             return;
         }
         visit::visit_item(self, i);
+    }
+
+    fn visit_item_mod(&mut self, i: &'ast ItemMod) {
+        if i.content.is_some() {
+            self.inside.push(i.ident.to_string());
+            visit::visit_item_mod(self, i);
+            self.inside.pop();
+        } else {
+            visit::visit_item_mod(self, i);
+        }
     }
 
     fn visit_impl_item(&mut self, i: &'ast ImplItem) {
@@ -378,6 +526,36 @@ impl<'ast> Visit<'ast> for Finder {
         visit::visit_expr_method_call(self, i);
     }
 
+    fn visit_expr_assign(&mut self, i: &'ast ExprAssign) {
+        if matches!(&*i.left, Expr::Infer(_)) {
+            self.at(&*i.left, "`_ =` drops what it is given");
+        }
+        visit::visit_expr_assign(self, i);
+    }
+
+    fn visit_expr_call(&mut self, i: &'ast ExprCall) {
+        if let Expr::Path(p) = &*i.func
+            && defaulting_path(&p.path) == Some("unwrap_or_else")
+        {
+            let refuses = matches!(i.args.iter().nth(1), Some(Expr::Closure(c)) if refusal(&c.body));
+            if !refuses {
+                self.at(&p.path, "`unwrap_or_else` takes a value for a failure or an absence");
+            }
+            for arg in &i.args {
+                self.visit_expr(arg);
+            }
+            return;
+        }
+        visit::visit_expr_call(self, i);
+    }
+
+    fn visit_expr_path(&mut self, i: &'ast ExprPath) {
+        if let Some(name) = defaulting_path(&i.path) {
+            self.at(&i.path, &format!("`{name}` takes a value for a failure or an absence"));
+        }
+        visit::visit_expr_path(self, i);
+    }
+
     fn visit_expr_match(&mut self, i: &'ast ExprMatch) {
         let has_ok = i.arms.iter().any(|arm| ok_pattern(&arm.pat));
         for arm in &i.arms {
@@ -418,8 +596,16 @@ impl<'ast> Visit<'ast> for Finder {
         visit::visit_expr_while(self, i);
     }
 
+    /// A macro whose arguments read as a list of expressions is read as one; the tokens of any other are searched.
     fn visit_macro(&mut self, i: &'ast Macro) {
-        self.scan(i.tokens.clone());
+        match i.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
+            Ok(args) => {
+                for arg in &args {
+                    self.visit_expr(arg);
+                }
+            }
+            Err(_) => self.scan(i.tokens.clone()),
+        }
         visit::visit_macro(self, i);
     }
 }
@@ -446,12 +632,13 @@ fn scan(text: &str) -> Result<Scan, String> {
     }
     let mut finder = Finder::default();
     finder.visit_file(&file);
-    let lines: Vec<&str> = text.lines().collect();
+    let owned = comment_lines(text)?;
+    let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
     let mut missing: Vec<(usize, String)> = (finder.found.into_iter())
         .filter(|(line, _)| !reasoned(&lines, *line))
         .collect();
     missing.sort();
-    missing.dedup();
+    missing.dedup_by_key(|(line, _)| *line);
     Ok(Scan {
         missing,
         test_mods: finder.test_mods,
@@ -533,9 +720,14 @@ fn unreasoned(root: &Path, files: &[PathBuf]) -> Vec<String> {
     }
     let mut test_files: Vec<PathBuf> = Vec::new();
     for (path, one) in &scanned {
+        // A crate root (the file of a target) and a `mod.rs` look for the modules they declare in their own directory.
         let own = path
             .file_name()
-            .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs");
+            .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs" || n == "build.rs")
+            || path
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|d| d == "bin" || d == "examples" || d == "benches");
         let base = if own {
             path.parent().map(Path::to_path_buf)
         } else {
@@ -829,3 +1021,5 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
         assert!(!relative.iter().any(|p| p == left_out), "{left_out} is not read");
     }
 }
+
+mod tests;

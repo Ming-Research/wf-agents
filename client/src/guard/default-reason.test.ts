@@ -33,7 +33,7 @@ interface Problem {
 // What the rule, and nothing else, finds in a source: the lines of its reports, or the failure to read it.
 function problems(code: string, file = 'source.tsx'): Problem[] {
   const config: Linter.Config = {
-    files: ['**/*.ts', '**/*.tsx'],
+    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
     languageOptions: {
       parser: tseslint.parser as unknown as Linter.Parser,
       parserOptions: { ecmaFeatures: { jsx: true } },
@@ -199,10 +199,13 @@ function tracked(root: string, specs: string[]): string[] {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-// Every TypeScript source of the page that the declaration does not name as tests.
+// Every TypeScript or script source of the page that the declaration does not name as tests.
 function sources(root: string): string[] {
   const tests = declaredTests(readFileSync(join(root, 'wf-agents.toml'), 'utf8'));
-  return tracked(root, [':(glob)client/**/*.ts', ':(glob)client/**/*.tsx', ...tests.map(excluding)]);
+  return tracked(root, [
+    ...['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs'].map((extension) => `:(glob)client/**/*.${extension}`),
+    ...tests.map(excluding),
+  ]);
 }
 
 describe('the declaration and the listing the guard reads', () => {
@@ -238,7 +241,12 @@ describe('the declaration and the listing the guard reads', () => {
 
   it('read the page’s sources and leave out its tests', () => {
     const files = sources(ROOT).map((f) => f.slice(ROOT.length + 1));
-    for (const read of ['client/vite.config.ts', 'client/build/stamp.ts', 'client/src/guard/default-reason.ts']) {
+    for (const read of [
+      'client/vite.config.ts',
+      'client/build/stamp.ts',
+      'client/eslint.config.js',
+      'client/src/guard/default-reason.ts',
+    ]) {
       expect(files, read).toContain(read);
     }
     for (const left of ['client/src/guard/default-reason.test.ts', 'client/src/testing.ts']) {
@@ -251,7 +259,7 @@ describe('the page’s sources that are not tests', () => {
   it('take no missing value or failure for another without saying why beside the code', () => {
     const found: string[] = [];
     for (const file of sources(ROOT)) {
-      for (const problem of problems(readFileSync(file, 'utf8'), file.endsWith('x') ? 'source.tsx' : 'source.ts')) {
+      for (const problem of problems(readFileSync(file, 'utf8'), file.endsWith('x') ? 'source.tsx' : `source${file.slice(file.lastIndexOf('.'))}`)) {
         found.push(`${file.slice(ROOT.length + 1)}:${problem.line}: ${problem.fatal ? 'does not parse: ' : ''}${problem.message}`);
       }
     }

@@ -4,10 +4,10 @@
 // and the two read the reason alike: a comment that begins `default:` and goes on to say something, on the line of the
 // code or in the comments that end on the line above it.
 //
-// What needs the reason: `??` and `??=`; `||` and `||=` whose right side is a literal, an array, an object or
-// `undefined`, which is how a default is written with `||`; a `catch` whose body does not end in a `throw`; a `.catch`
-// whose handler does not end in a `throw`; a `.then` given two handlers. `?.` gives no value of its own and needs
-// nothing.
+// What needs the reason: `??` and `??=`; `||` and `||=` whose right side is a literal, a signed number, a template
+// without a substitution, an array, an object, a `new` or `undefined`, which is how a default is written with `||`; a
+// `catch` whose body does not end in a `throw`; a `.catch` whose handler does not end in a `throw`, written `.catch` or
+// `['catch']`; a `.then` given two handlers. `?.` gives no value of its own and needs nothing.
 //
 // The comment above the code stands alone on its lines, or is the only thing in a JSX container, `{/* default: .. */}`,
 // which is how a comment is written among the children of an element.
@@ -44,6 +44,8 @@ interface Node {
   property?: Node;
   computed?: boolean;
   arguments?: Node[];
+  expressions?: Node[];
+  argument?: Node;
   value?: unknown;
   name?: string;
   // The statements of a block, or the one body of a function or a catch clause.
@@ -103,11 +105,25 @@ const endsInThrow = (node: Node | undefined): boolean => {
 const literalDefault = (node: Node | undefined): boolean => {
   if (node === undefined) return false;
   if (node.type === 'Literal') return typeof node.value !== 'boolean';
+  if (node.type === 'TemplateLiteral') return node.expressions?.length === 0;
+  // A negative number is the operator `-` on a number.
+  if (node.type === 'UnaryExpression') {
+    return (node.operator === '-' || node.operator === '+') && node.argument?.type === 'Literal';
+  }
   return (
     node.type === 'ArrayExpression' ||
     node.type === 'ObjectExpression' ||
+    node.type === 'NewExpression' ||
     (node.type === 'Identifier' && node.name === 'undefined')
   );
+};
+
+// The name a method is called by: `catch` in `p.catch` and in `p['catch']`.
+const methodName = (callee: Node): string | undefined => {
+  const property = callee.property;
+  if (property === undefined) return undefined;
+  if (callee.computed !== true) return property.name;
+  return property.type === 'Literal' && typeof property.value === 'string' ? property.value : undefined;
 };
 
 export const defaultReason = {
@@ -144,12 +160,13 @@ export const defaultReason = {
       },
       CallExpression(node: Node) {
         const callee = node.callee;
-        if (callee?.type !== 'MemberExpression' || callee.computed === true || callee.property === undefined) return;
+        if (callee?.type !== 'MemberExpression' || callee.property === undefined) return;
+        const method = methodName(callee);
         // default: the parser gives every call its list of arguments, so the empty list only stands for a field the type marks optional.
         const args = node.arguments ?? [];
-        if (callee.property.name === 'catch' && !endsInThrow(args[0])) {
+        if (method === 'catch' && !endsInThrow(args[0])) {
           check(callee.property.loc.start, 'a `.catch` whose handler does not end in a `throw` drops the failure');
-        } else if (callee.property.name === 'then' && args.length >= 2) {
+        } else if (method === 'then' && args.length >= 2) {
           check(callee.property.loc.start, 'a `.then` with a handler for the failure takes a value for it');
         }
       },
