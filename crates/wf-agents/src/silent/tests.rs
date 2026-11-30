@@ -290,3 +290,67 @@ fn a_module_declared_as_a_test_leaves_out_the_directory_of_its_own_modules_too()
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found.iter().all(|f| f.starts_with("kept")), "{found:?}");
 }
+
+#[test]
+fn the_text_of_a_string_that_ends_on_the_line_above_is_no_reason_for_the_code_below() {
+    // Rust Reference, "String literals": a string may hold line breaks and its text is no comment.
+    let text = "fn f(o: Option<u8>) {\n    let _s = \"\n// default: the text of a string\";\n    o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(text), vec![4]);
+}
+
+#[test]
+fn the_text_of_a_block_comment_is_no_reason_whatever_it_holds() {
+    // Rust Reference, "Comments": inside `/* .. */` a `//` begins nothing.
+    let beside = "fn f(o: Option<u8>) {\n    /* // default: none is no count */ o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(beside), vec![2]);
+    let above = "fn f(o: Option<u8>) {\n    /*\n    // default: none is no count\n    */\n    o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(above), vec![5]);
+}
+
+#[test]
+fn a_character_or_a_lifetime_beside_a_reason_does_not_hide_it() {
+    let text = "fn f<'a>(o: Option<&'a u8>, c: char) {\n    let _x = c == '\"' || c == '/';\n    // default: none is no count\n    o.unwrap_or(&0);\n    o.unwrap_or(&1); // default: none is no count\n}\n";
+    assert_eq!(missing(text), Vec::<usize>::new());
+}
+
+#[test]
+fn a_macro_whose_arguments_are_not_a_list_of_expressions_is_searched_for_what_defaults() {
+    let inside = [
+        "vec![o.unwrap_or(0); 3];",
+        "my_macro! { _ = g(); }",
+        "my_macro! { let _ = g(); }",
+        "my_macro! { r.ok(); }",
+        "my_macro! { o.map_or::<u8, _>(0, |v| v); }",
+    ];
+    assert_eq!(missed(&inside), Vec::<String>::new());
+    assert_eq!(flagged_with_reason(&inside), Vec::<String>::new());
+}
+
+#[test]
+fn a_test_module_declared_deeper_inside_inline_modules_and_in_a_bin_or_example_root_is_found_by_its_place() {
+    let (dir, files) = written(&[
+        (
+            "lib.rs",
+            "mod a {\n    mod b {\n        #[cfg(test)]\n        mod t;\n    }\n}\nmod t;\n",
+        ),
+        ("a/b/t.rs", BARE),
+        ("t.rs", BARE),
+        ("bin/tool.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
+        ("bin/checks.rs", BARE),
+        ("examples/demo.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
+        ("examples/checks.rs", BARE),
+    ]);
+    let found = unreasoned(dir.path(), &files);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("t.rs:2:"), "{found:?}");
+}
+
+#[test]
+fn a_result_inside_other_patterns_is_not_found_where_every_other_case_is_matched() {
+    let matched = [
+        "match x { Some(Ok(v)) => v, Some(Err(e)) => return Err(e), None => return Err(E) };",
+        "match (a, b) { (Ok(x), Ok(y)) => x + y, (Err(e), _) => return Err(e), (_, Err(e)) => return Err(e) };",
+        "match r { Ok(v) => v, Err(e) => return Err(e) };",
+    ];
+    assert_eq!(flagged(&matched), Vec::<String>::new());
+}

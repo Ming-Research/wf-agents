@@ -62,6 +62,7 @@ describe('a default written with `||` is found whatever literal it is', () => {
         'const x = [a] || new Map();',
         'const x = [a] || new Set();',
         'let y = a; y ||= -1;',
+        'const x = a || void 0;',
       ]),
     ).toEqual([]);
   });
