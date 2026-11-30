@@ -34,7 +34,7 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, Block, Expr, ExprAssign, ExprCall, ExprIf, ExprLet, ExprMatch, ExprMethodCall, ExprPath, ExprWhile,
-    ImplItem, Item, ItemMod, Local, Macro, Meta, Pat, Stmt, Token, TraitItem,
+    ImplItem, Item, ItemMod, Local, Macro, Meta, Pat, Stmt, Token, TraitItem, Type,
 };
 
 use crate::names::{root, text_of};
@@ -276,6 +276,30 @@ fn defaulting_path(path: &syn::Path) -> Option<&'static str> {
         return None;
     }
     let name = &path.segments[at + 1].ident;
+    [
+        "unwrap_or",
+        "unwrap_or_default",
+        "unwrap_or_else",
+        "map_or",
+        "map_or_else",
+        "ok",
+    ]
+    .into_iter()
+    .find(|method| name == method)
+}
+
+/// The same for the path of an expression, which may also name the type as `<Option<u8>>::unwrap_or`.
+fn defaulting_expr(path: &ExprPath) -> Option<&'static str> {
+    let Some(qself) = &path.qself else {
+        return defaulting_path(&path.path);
+    };
+    let Type::Path(owner) = &*qself.ty else {
+        return None;
+    };
+    if qself.position != 0 || !(last_is(&owner.path, "Option") || last_is(&owner.path, "Result")) {
+        return None;
+    }
+    let name = &path.path.segments.last()?.ident;
     [
         "unwrap_or",
         "unwrap_or_default",
@@ -538,7 +562,7 @@ impl<'ast> Visit<'ast> for Finder {
 
     fn visit_expr_call(&mut self, i: &'ast ExprCall) {
         if let Expr::Path(p) = &*i.func
-            && defaulting_path(&p.path) == Some("unwrap_or_else")
+            && defaulting_expr(p) == Some("unwrap_or_else")
         {
             let refuses = matches!(i.args.iter().nth(1), Some(Expr::Closure(c)) if refusal(&c.body));
             if !refuses {
@@ -553,7 +577,7 @@ impl<'ast> Visit<'ast> for Finder {
     }
 
     fn visit_expr_path(&mut self, i: &'ast ExprPath) {
-        if let Some(name) = defaulting_path(&i.path) {
+        if let Some(name) = defaulting_expr(i) {
             self.at(&i.path, &format!("`{name}` takes a value for a failure or an absence"));
         }
         visit::visit_expr_path(self, i);
@@ -785,7 +809,7 @@ fn around(statement: &str) -> String {
 }
 
 /// Statements that default or drop an error, each written on one line.
-const DEFAULTS: [&str; 28] = [
+const DEFAULTS: [&str; 29] = [
     "o.unwrap_or(0);",
     "o.unwrap_or_default();",
     "o.unwrap_or_else(|| 0);",
@@ -804,6 +828,7 @@ const DEFAULTS: [&str; 28] = [
     "match r { Ok(Err(_)) => 1, _ => 0 };",
     "let Ok(v) = r else { return };",
     "let Ok(v) = r else { return Ok(()) };",
+    "<Option<u8>>::unwrap_or(o, 0);",
     "if let Ok(v) = r { use_it(v); }",
     "if let Ok(v) = r { use_it(v); } else { fallback(); }",
     "while let Ok(v) = r { use_it(v); }",
