@@ -1398,6 +1398,7 @@ pub(crate) fn requires<'a>(
         told,
         answered_by,
         dialogues: &flow.flow.cells()[place].dialogues,
+        judges: &flow.flow.cells()[place].judges,
         questions: asked::questions_of(flow, &spec.id),
         words: spoken::words_of(flow, &spec.id),
         stuck,

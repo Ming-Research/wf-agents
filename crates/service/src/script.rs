@@ -95,8 +95,8 @@
 //! when it has one, unless that cell never runs where this one does, its condition wanting another value of a block
 //! than this one's, which this one does not write: by default it has none, so that a script that says nothing of a judging cell has it content and
 //! does not send the work round until its limit; one the cell must write each time it writes all the same, so that the
-//! round is not sent back, and, where the block had a version as the run started, says the change does not matter, so
-//! that the work is not sent round for it either. Beside a value that stands with nothing but some blocks
+//! round is not sent back, and, where the block had a version as the run started and is none the cell writes in a
+//! dialogue, says the change does not matter, so that the work is not sent round for it either. Beside a value that stands with nothing but some blocks
 //! (`with_nothing_but`), it hands in those alone, so that it is not sent back for the rest. A block handed in with no
 //! content or no value is given them the same way. The engine's own acts take no cost and no tokens. What a round
 //! returns depends on nothing but its flow, cell, run and round, and the versions its run started from, which its
@@ -496,7 +496,8 @@ impl Script {
                 let outputs = place.map_or(&[][..], |place| &flow.flow.cells()[place].outputs);
                 // An output an earlier cell reads is a way back, an opinion on what that cell did: an agent writes one
                 // only when it has one, and by default it has none, unless the cell must write it each time; then,
-                // once the block has a version, it is written as a change that does not matter. An earlier cell whose
+                // once the block has a version, and where it is none the cell writes in a dialogue, it is written as a
+                // change that does not matter. An earlier cell whose
                 // condition wants another value of a block than this cell's does, one this cell does not write, never
                 // runs where this one does, and reads nothing of it as a way back.
                 let wants = |c: &decide::Cell| -> Vec<(BlockId, String)> {
@@ -524,12 +525,19 @@ impl Script {
                         |reader| matches!((flow.flow.place(reader), place), (Some(r), Some(p)) if r < p && !apart(r)),
                     )
                 };
+                // What is written in a dialogue is never handed in as changing nothing.
+                let in_dialogue = |block: &BlockId| {
+                    place.is_some_and(|p| {
+                        let cell = &flow.flow.cells()[p];
+                        cell.dialogues.contains_key(block) || cell.judges.contains_key(block)
+                    })
+                };
                 let handed: Vec<Handed> = (outputs.iter())
                     .filter(|block| !back(block) || cell.must_write.contains(block))
                     .map(|block| Handed {
                         block: block.clone(),
                         content: content(block.as_str()),
-                        matters: !back(block) || !basis.get(block).is_some_and(Option::is_some),
+                        matters: !back(block) || !basis.get(block).is_some_and(Option::is_some) || in_dialogue(block),
                         value: value(block.as_str()),
                     })
                     .collect();

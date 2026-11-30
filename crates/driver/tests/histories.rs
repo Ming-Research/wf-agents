@@ -58,7 +58,7 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
 
-use decide::{CallId, Decision, End, Outsider, Pauser, RunId, Waited};
+use decide::{BlockId, CallId, Decision, End, Outsider, Pauser, RunId, Waited};
 use driver::attention::Heed;
 use driver::{Asked, FirstWrite, NewItem, Todo};
 use engine::{Ask, Call, Came, Effect, Event, Handed, Spent, Time};
@@ -792,6 +792,14 @@ impl History {
         }
         let place = flow.flow.place(&cell.into()).expect("the cell is in the flow");
         let outputs = flow.flow.cells()[place].outputs.clone();
+        // A block may be handed in as changing nothing in meaning only where that can be true: it is none the cell writes
+        // in a dialogue, and has a version before. A return that meets the flow does not mark any other so.
+        let decided = &flow.flow.cells()[place];
+        let may_stand: BTreeSet<BlockId> = (outputs.iter())
+            .filter(|b| !decided.dialogues.contains_key(*b) && !decided.judges.contains_key(*b))
+            .filter(|b| kept.work.records.next_number([*b]) > 1)
+            .cloned()
+            .collect();
         match self.rng.below(20) {
             0..=9 => {
                 let mut handed = Vec::new();
@@ -802,10 +810,11 @@ impl History {
                     let value = (flow.blocks.get(&block))
                         .and_then(|b| b.values.clone())
                         .map(|values| values[self.rng.below(values.len())].clone());
+                    let matters = self.rng.chance(70) || !may_stand.contains(&block);
                     handed.push(Handed {
                         content: format!("{block} by {cell} at {}", self.step),
                         block,
-                        matters: self.rng.chance(70),
+                        matters,
                         value,
                     });
                 }
