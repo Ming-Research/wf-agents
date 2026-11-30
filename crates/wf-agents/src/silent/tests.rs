@@ -1,0 +1,356 @@
+//! Tests of the guard of defaults at the edges of what it reads as a default, a refusal, a reason and a test. A case
+//! takes its verdict from the language, not from the guard's own output: the Rust Reference says what `_ = x`, a path
+//! call, a nested pattern, a string and a module's file are; the guard's own head (`silent.rs`) says what a reason and
+//! a refusal are.
+
+use super::*;
+
+/// Of the statements, those the guard does not find on the second line of a function around each.
+fn missed(statements: &[&str]) -> Vec<String> {
+    (statements.iter())
+        .filter(|s| missing(&around(s)) != vec![2])
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Of the statements, those the guard finds anywhere in a function around each.
+fn flagged(statements: &[&str]) -> Vec<String> {
+    (statements.iter())
+        .filter(|s| !missing(&around(s)).is_empty())
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Of the statements, those the guard finds where a reason is on the line above them.
+fn flagged_with_reason(statements: &[&str]) -> Vec<String> {
+    (statements.iter())
+        .filter(|s| {
+            !missing(&format!(
+                "fn f() {{\n    // default: the case is an empty answer\n    {s}\n}}\n"
+            ))
+            .is_empty()
+        })
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// A directory with the files written, each at its place under it, and the paths of the files.
+fn written(files: &[(&str, &str)]) -> (tempfile::TempDir, Vec<PathBuf>) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let paths = (files.iter())
+        .map(|(name, text)| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+            path
+        })
+        .collect();
+    (dir, paths)
+}
+
+const BARE: &str = "fn f(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n";
+
+/// A result inside another pattern is still a result: an error that the other case takes in is dropped as one is
+/// where the pattern is `Ok(..)` alone.
+const NESTED_OK: [&str; 8] = [
+    "match (r, r) { (Ok(a), Ok(b)) => a + b, _ => 0 };",
+    "match x { Some(Ok(v)) => v, _ => 0 };",
+    "match x { Some(Ok(())) => None, _ => other() };",
+    "let Some(Ok(v)) = x else { return };",
+    "let (Ok(a), Ok(b)) = (r, r) else { return };",
+    "if let Some(Ok(v)) = x { use_it(v); }",
+    "if let (Ok(a), Ok(b)) = (r, r) { use_it(a + b); }",
+    "while let Some(Ok(v)) = x.next() { use_it(v); }",
+];
+
+/// The same shapes where the other case refuses.
+const NESTED_OK_REFUSED: [&str; 6] = [
+    "match (r, r) { (Ok(a), Ok(b)) => a + b, _ => panic!(\"x\") };",
+    "match x { Some(Ok(v)) => v, Some(Err(e)) => return Err(e), None => return Err(E) };",
+    "match x { Some(Ok(v)) => v, _ => std::process::exit(1) };",
+    "let Some(Ok(v)) = x else { return Err(E) };",
+    "let (Ok(a), Ok(b)) = (r, r) else { unreachable!() };",
+    "if let Some(Ok(v)) = x { use_it(v); } else { return Err(E); }",
+];
+
+#[test]
+fn a_result_inside_a_tuple_or_an_option_is_a_result_where_the_other_case_carries_on() {
+    assert_eq!(missed(&NESTED_OK), Vec::<String>::new());
+}
+
+#[test]
+fn a_result_inside_a_tuple_or_an_option_needs_no_reason_where_the_other_case_refuses() {
+    assert_eq!(flagged(&NESTED_OK_REFUSED), Vec::<String>::new());
+}
+
+#[test]
+fn a_result_inside_a_tuple_or_an_option_is_passed_with_its_reason_above_it() {
+    assert_eq!(flagged_with_reason(&NESTED_OK), Vec::<String>::new());
+}
+
+#[test]
+fn an_assignment_to_the_underscore_drops_a_value_as_a_let_of_it_does() {
+    let drops = ["_ = g();", "_ = r;", "_ = o.take();"];
+    assert_eq!(missed(&drops), Vec::<String>::new());
+    assert_eq!(flagged_with_reason(&drops), Vec::<String>::new());
+}
+
+#[test]
+fn a_method_called_by_its_path_defaults_as_the_method_called_on_a_value_does() {
+    let calls = [
+        "Option::unwrap_or(o, 0);",
+        "Option::unwrap_or_default(o);",
+        "Option::unwrap_or_else(o, || 0);",
+        "Option::map_or(o, 0, |v| v);",
+        "Option::map_or_else(o, || 0, |v| v);",
+        "Result::ok(r);",
+        "std::result::Result::ok(r);",
+        "let _v: Vec<u8> = rs.into_iter().filter_map(Result::ok).collect();",
+        "let _v: Vec<Option<u8>> = rs.into_iter().map(Result::ok).collect();",
+    ];
+    assert_eq!(missed(&calls), Vec::<String>::new());
+    assert_eq!(flagged_with_reason(&calls), Vec::<String>::new());
+}
+
+#[test]
+fn a_method_called_by_its_path_that_refuses_or_gives_no_value_needs_no_reason() {
+    let calls = [
+        "Option::unwrap_or_else(o, || panic!(\"none\"));",
+        "Option::ok_or(o, E);",
+        "Option::is_some_and(o, |v| v > 1);",
+    ];
+    assert_eq!(flagged(&calls), Vec::<String>::new());
+}
+
+#[test]
+fn the_text_of_a_reason_in_a_string_is_not_a_reason() {
+    let strings = [
+        "o.unwrap_or(\"// default: this is a text\");",
+        "o.map_or(\"// default: this is a text\", |v| v);",
+        "o.unwrap_or(r#\"// default: this is a text\"#);",
+        "let _ = \"// default: this is a text\";",
+    ];
+    assert_eq!(missed(&strings), Vec::<String>::new());
+}
+
+#[test]
+fn an_error_arm_among_the_arguments_of_a_macro_is_found_as_it_is_outside_one() {
+    let inside = [
+        "println!(\"{}\", match r { Ok(v) => v, Err(_) => 0 });",
+        "format!(\"{}\", match r { Ok(v) => v, Err(..) => 0 });",
+        "format!(\"{}\", match r { Ok(v) => v, _ => 0 });",
+        "vec![match r { Ok(v) => v, Err(_e) => 0 }];",
+        "format!(\"{}\", if let Ok(v) = r { v } else { 0 });",
+        "assert_eq!(1, { let Ok(v) = r else { return }; v });",
+    ];
+    assert_eq!(missed(&inside), Vec::<String>::new());
+    assert_eq!(flagged_with_reason(&inside), Vec::<String>::new());
+}
+
+#[test]
+fn an_error_arm_among_the_arguments_of_a_macro_needs_no_reason_where_it_refuses_or_is_a_pattern() {
+    let inside = [
+        "println!(\"{}\", match r { Ok(v) => v, Err(_) => panic!(\"x\") });",
+        "format!(\"{}\", match r { Ok(v) => v, Err(_) => return Err(E) });",
+        "matches!(r, Err(_));",
+        "assert!(matches!(r, Err(_)));",
+        "assert!(matches!(r, Ok(_)));",
+    ];
+    assert_eq!(flagged(&inside), Vec::<String>::new());
+}
+
+#[test]
+fn a_method_with_a_turbofish_defaults_inside_a_macro_as_it_does_outside_one() {
+    let calls = [
+        "o.map_or::<u8, _>(0, |v| v);",
+        "format!(\"{}\", o.map_or::<u8, _>(0, |v| v));",
+        "format!(\"{}\", o.map_or_else::<u8, _, _>(|| 0, |v| v));",
+    ];
+    assert_eq!(missed(&calls), Vec::<String>::new());
+}
+
+#[test]
+fn the_body_of_a_macro_the_source_defines_is_read_as_the_code_it_stands_for() {
+    for (statement, line) in [
+        ("$e.unwrap_or(0)", 3),
+        ("$e.ok()", 3),
+        ("$e.unwrap_or_else(|_| 0)", 3),
+        ("let _ = $e;", 3),
+    ] {
+        let text = format!("macro_rules! m {{\n    ($e:expr) => {{\n        {statement}\n    }};\n}}\n");
+        assert_eq!(missing(&text), vec![line], "{statement}");
+        let reasoned = format!(
+            "macro_rules! m {{\n    ($e:expr) => {{\n        // default: an empty answer\n        {statement}\n    }};\n}}\n"
+        );
+        assert_eq!(missing(&reasoned), Vec::<usize>::new(), "{statement}");
+    }
+}
+
+#[test]
+fn a_failure_that_is_refused_on_only_some_of_its_ways_is_not_refused() {
+    let carries_on = [
+        "o.unwrap_or_else(|e| { log(e); 0 });",
+        "o.unwrap_or_else(|| if c() { panic!(\"x\") } else { 0 });",
+        "match r { Ok(v) => Ok(v), Err(_) => Ok(()) };",
+        "match r { Ok(v) => v, Err(_) => { if c() { return Err(E); } 0 } };",
+        "match r { Ok(v) => v, Err(_) => if c() { panic!(\"a\") } else { 0 } };",
+        "match r { Ok(v) => v, Err(_) if c() => 0, Err(e) => return Err(e) };",
+        "let Ok(v) = r else { if c() { panic!(\"x\"); } return };",
+        "if let Ok(v) = r { use_it(v); } else if c() { return Err(E); }",
+    ];
+    assert_eq!(missed(&carries_on), Vec::<String>::new());
+}
+
+#[test]
+fn a_failure_that_is_refused_on_every_way_it_can_end_needs_no_reason() {
+    let refuses = [
+        "match r { Ok(v) => v, Err(_) => { return Err(E); } };",
+        "match r { Ok(v) => v, Err(_) => if c() { panic!(\"a\") } else { panic!(\"b\") } };",
+        "o.unwrap_or_else(|| { eprintln!(\"x\"); std::process::exit(1) });",
+        "match r { Ok(v) => v, Err(_) => match c() { true => panic!(\"a\"), false => unreachable!() } };",
+        "let Ok(v) = r else { log(); todo!() };",
+        "let Ok(v) = r else { return Err(E) };",
+    ];
+    assert_eq!(flagged(&refuses), Vec::<String>::new());
+}
+
+#[test]
+fn what_is_built_outside_the_tests_is_read_whatever_its_attributes_say() {
+    for attribute in [
+        "#[cfg(not(test))]",
+        "#[cfg(feature = \"test\")]",
+        "#[cfg(any(test, debug_assertions))]",
+        "#[cfg_attr(test, allow(unused))]",
+        "#[allow(dead_code)]",
+        "#[tester]",
+    ] {
+        let text = format!("{attribute}\nfn t(o: Option<u8>) {{\n    o.unwrap_or(0);\n}}\n");
+        assert_eq!(missing(&text), vec![3], "{attribute}");
+    }
+}
+
+#[test]
+fn what_is_marked_as_a_test_by_an_attribute_inside_it_is_passed_over() {
+    let inner_of_a_module = "mod m {\n    #![cfg(test)]\n    fn t(o: Option<u8>) { o.unwrap_or(0); }\n}\n";
+    assert_eq!(missing(inner_of_a_module), Vec::<usize>::new());
+    let with_others = "#[allow(dead_code)]\n#[cfg(test)]\nfn t(o: Option<u8>) { o.unwrap_or(0); }\n";
+    assert_eq!(missing(with_others), Vec::<usize>::new());
+    let in_a_trait = "trait T {\n    #[cfg(test)]\n    fn t(&self, o: Option<u8>) { o.unwrap_or(0); }\n}\n";
+    assert_eq!(missing(in_a_trait), Vec::<usize>::new());
+}
+
+#[test]
+fn a_source_with_windows_line_ends_has_its_reason_beside_the_code_as_one_with_unix_ones() {
+    let reasoned = "fn f(o: Option<u8>) {\r\n    // default: none is no count\r\n    o.unwrap_or(0);\r\n}\r\n";
+    assert_eq!(missing(reasoned), Vec::<usize>::new());
+    let beside = "fn f(o: Option<u8>) {\r\n    o.unwrap_or(0); // default: none is no count\r\n}\r\n";
+    assert_eq!(missing(beside), Vec::<usize>::new());
+    let bare = "fn f(o: Option<u8>) {\r\n    o.unwrap_or(0);\r\n}\r\n";
+    assert_eq!(missing(bare), vec![2]);
+}
+
+#[test]
+fn a_module_declared_as_a_test_inside_a_module_is_the_file_under_that_module() {
+    // Rust Reference, "Module source filenames": the `mod helper;` of a block `mod outer { .. }` in `lib.rs` is the file
+    // `outer/helper.rs`; the file `helper.rs` is the one `mod helper;` outside it names.
+    let (dir, files) = written(&[
+        (
+            "lib.rs",
+            "mod outer {\n    #[cfg(test)]\n    mod helper;\n}\nmod helper;\n",
+        ),
+        ("outer/helper.rs", BARE),
+        ("helper.rs", BARE),
+    ]);
+    let found = unreasoned(dir.path(), &files);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("helper.rs:2:"), "{found:?}");
+}
+
+#[test]
+fn a_module_declared_as_a_test_in_a_crate_root_that_is_not_main_or_lib_is_the_file_beside_it() {
+    // Rust Reference, "Module source filenames": a crate root (a `build.rs`, a file of `src/bin`) looks for its modules
+    // in its own directory, as `main.rs` and `lib.rs` do.
+    let (dir, files) = written(&[
+        ("build.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
+        ("checks.rs", BARE),
+    ]);
+    assert_eq!(unreasoned(dir.path(), &files), Vec::<String>::new());
+}
+
+#[test]
+fn a_module_declared_as_a_test_leaves_out_the_directory_of_its_own_modules_too() {
+    let (dir, files) = written(&[
+        ("lib.rs", "#[cfg(test)]\nmod tests;\nmod kept;\n"),
+        ("tests.rs", "mod inner;\n"),
+        ("tests/inner.rs", BARE),
+        ("kept.rs", BARE),
+        ("kept/part.rs", BARE),
+    ]);
+    let found = unreasoned(dir.path(), &files);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|f| f.starts_with("kept")), "{found:?}");
+}
+
+#[test]
+fn the_text_of_a_string_that_ends_on_the_line_above_is_no_reason_for_the_code_below() {
+    // Rust Reference, "String literals": a string may hold line breaks and its text is no comment.
+    let text = "fn f(o: Option<u8>) {\n    let _s = \"\n// default: the text of a string\";\n    o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(text), vec![4]);
+}
+
+#[test]
+fn the_text_of_a_block_comment_is_no_reason_whatever_it_holds() {
+    // Rust Reference, "Comments": inside `/* .. */` a `//` begins nothing.
+    let beside = "fn f(o: Option<u8>) {\n    /* // default: none is no count */ o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(beside), vec![2]);
+    let above = "fn f(o: Option<u8>) {\n    /*\n    // default: none is no count\n    */\n    o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(above), vec![5]);
+}
+
+#[test]
+fn a_character_or_a_lifetime_beside_a_reason_does_not_hide_it() {
+    let text = "fn f<'a>(o: Option<&'a u8>, c: char) {\n    let _x = c == '\"' || c == '/';\n    // default: none is no count\n    o.unwrap_or(&0);\n    o.unwrap_or(&1); // default: none is no count\n}\n";
+    assert_eq!(missing(text), Vec::<usize>::new());
+}
+
+#[test]
+fn a_macro_whose_arguments_are_not_a_list_of_expressions_is_searched_for_what_defaults() {
+    let inside = [
+        "vec![o.unwrap_or(0); 3];",
+        "my_macro! { _ = g(); }",
+        "my_macro! { let _ = g(); }",
+        "my_macro! { r.ok(); }",
+        "my_macro! { o.map_or::<u8, _>(0, |v| v); }",
+    ];
+    assert_eq!(missed(&inside), Vec::<String>::new());
+    assert_eq!(flagged_with_reason(&inside), Vec::<String>::new());
+}
+
+#[test]
+fn a_test_module_declared_deeper_inside_inline_modules_and_in_a_bin_or_example_root_is_found_by_its_place() {
+    let (dir, files) = written(&[
+        (
+            "lib.rs",
+            "mod a {\n    mod b {\n        #[cfg(test)]\n        mod t;\n    }\n}\nmod t;\n",
+        ),
+        ("a/b/t.rs", BARE),
+        ("t.rs", BARE),
+        ("bin/tool.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
+        ("bin/checks.rs", BARE),
+        ("examples/demo.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
+        ("examples/checks.rs", BARE),
+    ]);
+    let found = unreasoned(dir.path(), &files);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("t.rs:2:"), "{found:?}");
+}
+
+#[test]
+fn a_result_inside_other_patterns_is_not_found_where_every_other_case_is_matched() {
+    let matched = [
+        "match x { Some(Ok(v)) => v, Some(Err(e)) => return Err(e), None => return Err(E) };",
+        "match (a, b) { (Ok(x), Ok(y)) => x + y, (Err(e), _) => return Err(e), (_, Err(e)) => return Err(e) };",
+        "match r { Ok(v) => v, Err(e) => return Err(e) };",
+    ];
+    assert_eq!(flagged(&matched), Vec::<String>::new());
+}

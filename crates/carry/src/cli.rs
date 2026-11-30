@@ -529,6 +529,8 @@ impl Stream {
     /// nothing where it made none, and not known where it made none but holds lines that could not be read, which may
     /// have held calls.
     pub fn spent(&self) -> Spent {
+        // default: `NOTHING` stands only for a stream every line of which was read, and a stream with a line that
+        // cannot be read is not known.
         self.took_or_not_known().unwrap_or(Spent::NOTHING)
     }
 
@@ -610,6 +612,8 @@ impl Stream {
             .map(|result| result.since.is_some())
             .collect();
         (self.reader.calls().iter())
+            // default: a call whose span has no result before it was not priced by a result, so `false` is the true
+            // answer for "told", and the unread or unpriced call is then flagged.
             .filter(|call| !told.get(call.span).copied().unwrap_or(false))
             .any(|call| call.unread || self.price(call).is_none())
     }

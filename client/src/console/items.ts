@@ -164,6 +164,7 @@ const drawn = (w: Summary) => {
 export const NO_PROJECT = 'No project';
 
 /// The project an item is of, as the console names it.
+// default: an item with no project is of `NO_PROJECT`, the name the console gives them.
 export const projectOf = (i: Item): string => i.project ?? NO_PROJECT;
 
 /// Whether the owner follows an item, as the engine says: a followed item stands in the tree whatever the boxes say.
@@ -194,6 +195,8 @@ export function withReads(data: Items, read: ReadonlyMap<number, number>): Items
     ...data,
     items: data.items.map((i) => {
       const upto = read.get(i.number);
+      // default: `seen` and `news` are optional wire fields: a work with none seen is not past the place seen, and one
+      // with no news has none.
       if (upto === undefined || (i.work.seen ?? -Infinity) > upto || (i.work.news ?? []).length === 0) return i;
       return { ...i, work: { ...i.work, news: [] } };
     }),
@@ -271,9 +274,11 @@ export function shownTree(
     for (const d of new Set(i.dependsOn)) {
       if (!byId.has(d) || d === i.number) continue;
       if (main.get(d) !== i.number) {
+        // default: the first item beside another has none before it.
         besides.set(i.number, [...(besides.get(i.number) ?? []), d]);
         continue;
       }
+      // default: the first item under another has none before it.
       under.set(i.number, [...(under.get(i.number) ?? []), d]);
       above.add(d);
     }
@@ -285,6 +290,7 @@ export function shownTree(
     if (known !== undefined) return known;
     const own = shown.has(standing(id)) || follows.has(id);
     kept.set(id, own);
+    // default: an item with no items under it has none.
     const children = (under.get(id) ?? []).map(keep);
     const k = own || children.some((c) => c);
     kept.set(id, k);
@@ -304,24 +310,30 @@ export function shownTree(
       mocksShown() &&
       w !== undefined &&
       !started(w) &&
+      // default: an item with no items under it has none.
       (under.get(id) ?? []).some((c) => keep(c) && !making.has(c));
+    // default: an item with no items under it has none.
     const children = [...(under.get(id) ?? [])]
       .filter((c) => keep(c) && !making.has(c))
       .sort((a, b) => a - b)
       .map(make);
+    // default: an item with no shadows beside it has none.
     const shadows = [...(besides.get(id) ?? [])]
       .filter(keep)
       .sort((a, b) => a - b)
       .map(shadow);
     const shown: Shown = {
       id,
+      // default: every id walked comes from `byId`, so its item is there; the empty title is for the type only.
       title: i?.title ?? '',
       standing: standing(id),
       asks: w === undefined ? 0 : asksOf(w),
       // Only a work that goes on has questions to answer.
       ahead: w === undefined ? 0 : aheadOf(w),
       deliver: deliverable || w?.delivers === true,
+      // default: a work with no news from the engine has nothing fresh.
       fresh: mock?.fresh ?? 'none',
+      // default: a work with no news from the engine has no new areas.
       areasNew: mock?.areasNew ?? 0,
       followed: follows.has(id),
       underWay: w !== undefined && underWay(w),
@@ -333,17 +345,25 @@ export function shownTree(
               number: w.number,
               now: w.now,
               paused: w.paused,
+              // default: `batch` is an optional wire field: none when absent.
               batch: w.batch ?? null,
               cells: w.cells,
               waits: waitsOf(w),
+              // default: `from` is an optional wire field: none when absent.
               from: w.from ?? null,
+              // default: `bar` is an optional wire field: empty when absent.
               bar: w.bar ?? '',
+              // default: `sentBack` is an optional wire field: 0 when absent.
               sentBack: w.sentBack ?? 0,
               usdMicros: w.spent.usdMicros,
               last: w.last,
+              // default: `level` is an optional wire field: none when absent.
               level: w.level ?? null,
+              // default: `raise` is an optional wire field: 0 when absent.
               raise: w.raise ?? 0,
+              // default: `cellLevel` is an optional wire field: none when absent.
               cellLevel: w.cellLevel ?? null,
+              // default: `held` is an optional wire field: none when absent.
               held: w.held ?? null,
               lines: linesOf(w),
             }
@@ -359,6 +379,7 @@ export function shownTree(
   };
   const shadow = (id: number): Shown => ({
     id,
+    // default: every id walked comes from `byId`, so its item is there; the empty title is for the type only.
     title: byId.get(id)?.title ?? '',
     standing: standing(id),
     asks: 0,
@@ -451,10 +472,13 @@ function foldOf(own: ItemStanding, children: Shown[], shadows: number, chosen: b
   const under: Under = { open: 0, done: 0, cancelled: 0, elsewhere: shadows };
   for (const c of children) {
     under[c.standing] += 1;
+    // default: a child with no fold has nothing under it.
     for (const s of STANDINGS) under[s] += c.fold?.under[s] ?? 0;
+    // default: a child with no fold has nothing under it.
     under.elsewhere += c.fold?.under.elsewhere ?? 0;
   }
   const followed = children.some((c) => c.followed || followedUnder(c));
+  // default: an item the owner has not folded or opened is folded by what stands under it.
   return { folded: chosen ?? (own !== 'open' && under.open === 0 && !followed), under };
 }
 

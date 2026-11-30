@@ -181,6 +181,8 @@ impl Stop {
 
     fn says(&self) -> MutexGuard<'_, Says> {
         // What is kept stays whole whatever panicked while it was held: each change is one assignment.
+        // default: `unwrap_or_else(PoisonError::into_inner)` takes the lock of a mutex a panicking thread poisoned,
+        // whose data are plain says that a panic cannot leave half written.
         self.says.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -245,6 +247,7 @@ impl<K: Ord + Copy, R> Held<K, R> {
 
     fn slots(&self) -> MutexGuard<'_, BTreeMap<K, Slot<R>>> {
         // What is held stays whole whatever panicked while it was held: each change is one insert, take or remove.
+        // default: a poisoned lock is taken as it is because each change to the slots is one insert, take or remove.
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -311,6 +314,8 @@ impl<K: Ord + Copy, R> Held<K, R> {
         };
         match slot.stop.take().map(|stop| stop.send(true)) {
             Some(Ok(())) => None,
+            // default: a stop that cannot be sent has no receiver: what carried it out has ended, and the reply still
+            // held is the one given, as the comment above says.
             _ => slot.reply.take().map(|reply| (reply, true)),
         }
     }

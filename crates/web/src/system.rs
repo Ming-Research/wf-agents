@@ -243,6 +243,8 @@ impl Rest {
 pub fn rest_of_rounds(under_way: &[UnderWay]) -> Rest {
     (under_way.iter())
         .filter_map(|under_way| match under_way {
+            // default: a round with no rest is taken as longer than any before, which is documented and the cautious
+            // end.
             UnderWay::Round { rest, .. } => Some(rest.unwrap_or(Rest::Longer {})),
             UnderWay::Call { .. } => None,
         })
@@ -637,6 +639,7 @@ const DAY: u64 = 86_400_000;
 /// The day a time falls in ([`ShortDay`]): counted in whole days from the start of the latest week given that begins at
 /// it or before, or from 1970 where none is given.
 fn day_of(weeks: &[u64], at: u64) -> u64 {
+    // default: with no week at or before the time, days are counted from 1970 as the doc says.
     let from = weeks.iter().copied().filter(|start| *start <= at).max().unwrap_or(0);
     from + (at - from) / DAY * DAY
 }
@@ -1229,6 +1232,7 @@ fn held_slots(kept: Kept<'_>, runs: &[Run]) -> (Spans, Spans) {
 
 /// The stretches, joined where they overlap or touch, in order; an end of none is a stretch still going on.
 fn joined(mut stretches: Vec<(u64, Option<u64>)>) -> Vec<(u64, Option<u64>)> {
+    // default: an open stretch sorts last and joins to an open end, which is its meaning.
     stretches.sort_by_key(|(from, until)| (*from, until.unwrap_or(u64::MAX)));
     let mut out: Vec<(u64, Option<u64>)> = Vec::new();
     for (from, until) in stretches {
@@ -1309,10 +1313,13 @@ impl Parts {
                         .expect("what held every work is kept where a part is worked out");
                     // What the part before it decided at the places of the records stays decided: the records are only
                     // added to.
+                    // default: a work with no part before has decided nothing.
                     let decided = before.map(|(_, _, part)| part.decided).unwrap_or_default();
                     let part = Part::of(driver, work, at_once, held, now, decided)?;
                     self.worked_out += 1;
                     // A work with no revision is worked out again at every read: no revision given is nought.
+                    // default: a work with no revision is worked out again at every read, so no revision given is
+                    // nought.
                     kept.insert(number, (revision.unwrap_or_default(), self.generation, part));
                 }
             }
@@ -1465,6 +1472,7 @@ impl System {
                 }
                 for round in &run.rounds {
                     let of_round = judged.rounds.get(&(number, RunId(run.run), round.number));
+                    // default: a round with no judgment is unjudged.
                     let shown = of_round.map_or_else(Judged::default, Judged::of);
                     match round.ended {
                         None => system.under_way.push(UnderWay::Round {
@@ -1589,6 +1597,7 @@ impl System {
         let starts: Vec<u64> = weeks.to_vec();
         for week in &mut system.weeks {
             let next = starts.iter().find(|start| **start > week.start).copied();
+            // default: the last week runs to now.
             week.waited = WeekWaited::of(held(), (week.start, next.unwrap_or(now.0)), now.0, &crowds, slots);
         }
         system.by_project = (by_project.into_iter())
@@ -1696,6 +1705,7 @@ fn ci_tally<'p>(parts: impl Iterator<Item = &'p Part>, window: (u64, u64)) -> Ta
 fn slots_in(history: &[store::SlotsRecord], window: (u64, u64)) -> (Option<usize>, bool) {
     let mut most = None;
     for (i, record) in history.iter().enumerate() {
+        // default: the last record of the slots runs on with no end.
         let until = history.get(i + 1).map_or(u64::MAX, |next| next.at.0);
         if record.at.0 < window.1 && until > window.0 {
             most = most.max(Some(record.slots));
@@ -1716,6 +1726,7 @@ impl Crowd {
     fn of(stretches: impl Iterator<Item = (u64, Option<u64>)>, now: u64) -> Crowd {
         let mut moves: Vec<(u64, i64)> = Vec::new();
         for (from, until) in stretches {
+            // default: a stretch with no end is going on, which is until now.
             let until = until.unwrap_or(now);
             if until > from {
                 moves.push((from, 1));
@@ -1802,6 +1813,8 @@ impl WaitedFor {
                     .flat_map(|part| part.running.iter().flatten().map(|(from, _)| *from)),
             )
             .min();
+        // default: where no span is given the window starts at the earliest thing done, and with none it is empty at
+        // now.
         let window = (from.or(begins).unwrap_or(now), now);
         let mut by = tallies(parts.clone(), window, now);
         let ci_parts = ci_tally(parts.clone(), window).stopped();
@@ -1815,9 +1828,11 @@ impl WaitedFor {
                 .iter()
                 .map(|reason| WaitedBy {
                     reason: *reason,
+                    // default: a cause with no stops tallies nothing.
                     stopped: by.remove(&Cause::Wait(*reason)).unwrap_or_default().stopped(),
                 })
                 .collect(),
+            // default: a cause with no stops tallies nothing.
             unseparated: by.remove(&Cause::Unseparated).unwrap_or_default().stopped(),
             ci: CiWaited {
                 waited: ci_parts,
@@ -1845,6 +1860,7 @@ impl WeekWaited {
         let mut by = tallies(parts.clone(), window, now);
         let mut total_ms = [0; 5];
         for (i, reason) in WaitReason::ALL.iter().enumerate() {
+            // default: a cause that no stop of the week has waited no milliseconds.
             total_ms[i] = by.remove(&Cause::Wait(*reason)).map_or(0, |tally| tally.total);
         }
         WeekWaited {
@@ -1925,6 +1941,7 @@ pub(crate) async fn system(
     };
     let read = move |driver: &Driver, now| {
         // Each part kept is that of a work at its revision, whatever a read before did, so a read goes on from them.
+        // default: a poisoned lock over parts that each stand at their own revision is taken over.
         let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
         System::kept(driver, now, &weeks, &mut parts)
     };

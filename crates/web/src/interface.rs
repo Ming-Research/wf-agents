@@ -339,6 +339,8 @@ async fn search(State(handle): State<Handle>, query: Result<Query<Searched>, Que
             "A search looks for a text, and this one has none.".to_string(),
         );
     }
+    // default: the limit is an optional query parameter, and a failure of the search itself is now said as a 500 (the
+    // change is in `Hits::of`).
     let limit = query.limit.unwrap_or(HITS).max(1);
     match handle.read(move |driver| Hits::of(driver, &query.text, limit)).await {
         Ok(Ok(hits)) => Json(hits).into_response(),
@@ -378,6 +380,7 @@ async fn graph(
             );
         }
     };
+    // default: the depth is an optional query parameter.
     let depth = query.depth.unwrap_or(3).max(1);
     match handle.read(move |driver| Graph::of(driver, item, way, depth)).await {
         Ok(Some(graph)) => Json(graph).into_response(),
@@ -720,6 +723,8 @@ async fn changes(State(handle): State<Handle>) -> Response {
         }
         let changed = match listener.recv().await {
             Ok(changed) => Changed::of(&changed),
+            // default: when the engine's loop refuses the reread after a lag, the stream ends, which the page sees as
+            // the stream closing.
             Err(RecvError::Lagged(_)) => everything(&handle).await.ok()?,
             Err(RecvError::Closed) => return None,
         };

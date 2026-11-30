@@ -125,11 +125,17 @@ fn reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<std::
 fn waited(child: &mut Child) -> Option<std::process::ExitStatus> {
     let until = Instant::now() + WAIT;
     loop {
+        // default: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill and
+        // wait after the time is up are a best-effort clean-up of a process already given up on.
         if let Ok(Some(status)) = child.try_wait() {
             return Some(status);
         }
         if Instant::now() >= until {
+            // default: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill
+            // and wait after the time is up are a best-effort clean-up of a process already given up on.
             let _ = child.kill();
+            // default: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill
+            // and wait after the time is up are a best-effort clean-up of a process already given up on.
             let _ = child.wait();
             return None;
         }
@@ -181,6 +187,7 @@ impl Tokens for Keychain {
             return Err(Keychain::said(&output, None));
         }
         let text = String::from_utf8(output.stdout).map_err(|_| "the token kept is not text".to_string())?;
+        // default: only a trailing newline is stripped, and an empty or non-text token is refused.
         let secret = text.strip_suffix('\n').unwrap_or(&text).to_string();
         if secret.is_empty() {
             return Err("the token kept is empty".to_string());

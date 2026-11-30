@@ -66,6 +66,7 @@ export function endedWords(stopped: Stopped): string | undefined {
 export function waitedBy(waited: Waited): WaitedBy[] {
   return WAIT_REASONS.map(
     (reason) =>
+      // default: the engine leaves out a cause with no stops, whose figures are then none, not nothing said.
       waited.by.find((by) => by.reason === reason) ?? { reason, stops: 0, totalMs: 0, medianMs: null, longestMs: null },
   );
 }
@@ -103,5 +104,6 @@ export function takingTitle(o: Occupancy): string {
 
 /// What a week's row of the table says of each cause, in the order of `WAIT_REASONS`, as how long, or none.
 export function weekCells(week: Week): string[] {
+  // default: the engine gives a total for every cause, a cause with no waits being 0; the 0 is for the indexing type.
   return WAIT_REASONS.map((_, i) => (week.waited === undefined ? '' : took(week.waited.totalMs[i] ?? 0)));
 }

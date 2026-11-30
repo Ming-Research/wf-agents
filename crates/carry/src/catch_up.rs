@@ -50,6 +50,8 @@ impl CaughtUp {
                 name,
                 main: main.clone(),
                 files: (changes.lines())
+                    // default: a status line shorter than its two letters and a space is shown whole as the file name,
+                    // which only adds text.
                     .map(|line| line.get(3..).unwrap_or(line).trim().to_string())
                     .collect(),
                 merging: *merging,

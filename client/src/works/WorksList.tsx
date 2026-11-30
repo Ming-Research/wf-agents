@@ -119,10 +119,13 @@ function useOneSetOfColumns(list: RefObject<HTMLElement | null>, drawn: unknown)
       for (const c of FITTED) el.style.removeProperty(fitName(c));
       const widest = new Map<string, number>();
       for (const th of el.querySelectorAll<HTMLElement>('table.works > thead th[data-column]')) {
+        // default: the widest of a column starts from nothing, and a column with no width measured sets none.
         const key = th.dataset.column ?? '';
+        // default: the widest of a column starts from nothing, and a column with no width measured sets none.
         widest.set(key, Math.max(widest.get(key) ?? 0, th.getBoundingClientRect().width));
       }
       for (const c of FITTED) {
+        // default: the widest of a column starts from nothing, and a column with no width measured sets none.
         const width = widest.get(c.key) ?? 0;
         if (width > 0) el.style.setProperty(fitName(c), `${Math.ceil(width)}px`);
       }
@@ -155,6 +158,7 @@ function Head({ column, order, onOrder, onWidth }: {
     <Edge
       side="right"
       label={`Drag the width of the column ${name}`}
+      // default: a drag of a column's edge starts from its least width where the head is not mounted.
       start={() => head.current?.getBoundingClientRect().width ?? least}
       onDrag={onWidth}
       onReset={() => onWidth(null)}

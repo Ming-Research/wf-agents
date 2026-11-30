@@ -66,6 +66,7 @@ function Head({ column, onWidth }: { column: Column; onWidth: (width: number | n
       <Edge
         side="right"
         label={`Drag the width of the column ${name}`}
+        // default: a drag of a column's edge starts from its least width where the head is not mounted.
         start={() => head.current?.getBoundingClientRect().width ?? least}
         onDrag={onWidth}
         onReset={() => onWidth(null)}
@@ -94,6 +95,8 @@ const addressOf = (row: FlowRow) => hashOf({ view: 'flow', name: row.name });
 function FlowRowView({ row }: { row: FlowRow }) {
   const compiled = row.state === 'compiled' ? row : null;
   const tools = compiled === null ? '' : compiled.tools.length === 0 ? NO_TOOLS : compiled.tools.join(', ');
+  // default: a flow that does not compile or cannot be read has an empty lines column, because its row says so in the
+  // cells column.
   const lines = compiled?.lines.join(', ') ?? '';
   const limits = compiled === null ? '' : limitsKeys(compiled.limits);
   return (
@@ -130,6 +133,7 @@ function FlowRowView({ row }: { row: FlowRow }) {
 export function FlowsList({ loadFlows = readFlows }: { loadFlows?: () => Promise<Listed> }) {
   const [listed, setListed] = useState<Listed | { failed: string } | null>(null);
   useEffect(() => {
+    // default: a failed read is kept as `failed` and drawn.
     loadFlows().then(setListed, (e: unknown) => setListed({ failed: e instanceof Error ? e.message : String(e) }));
   }, [loadFlows]);
   const [widths, setWidth] = useKeptWidths(WIDTH_KEYS.flowsColumns, WIDTHS.least, WIDTHS.most);

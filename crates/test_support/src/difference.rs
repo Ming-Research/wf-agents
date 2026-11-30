@@ -181,6 +181,7 @@ impl Place<'_> {
             ));
         }
         // Lines of white space shorter than the columns left out say nothing.
+        // default: a line shorter than the columns left out shows as empty, which is what is left of it.
         let shown = |line: &str| line.get(self.strip..).unwrap_or("").to_string();
         if !self.enclosing.is_empty() {
             text.push_str("\ninside:");
@@ -235,6 +236,7 @@ fn first_difference(left: &str, right: &str, budget: usize) -> String {
     let at = common_prefix(left, right);
     let before = &left[..at];
     let line = before.matches('\n').count();
+    // default: a text with no newline before the difference starts it at its first column.
     let start = before.rfind('\n').map_or(0, |i| i + 1);
     let column = before[start..].chars().count();
     let ends = if at == left.len() {
@@ -255,6 +257,8 @@ fn first_difference(left: &str, right: &str, budget: usize) -> String {
         .flatten()
         .map(|l| indent(l))
         .max()
+        // default: neither side has the line that differs only when one text ends first, and a depth of 0 then asks for
+        // no enclosing lines.
         .unwrap_or(0);
     for above in left_lines[..line.min(left_lines.len())].iter().rev() {
         if enclosing.len() == ENCLOSING_LINES || wanted == 0 {
@@ -274,6 +278,7 @@ fn first_difference(left: &str, right: &str, budget: usize) -> String {
         .filter(|l| !l.trim().is_empty())
         .map(|l| indent(l))
         .min()
+        // default: no line left to show gives no columns to strip, which is 0.
         .unwrap_or(0);
     let place = Place {
         line,

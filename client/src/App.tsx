@@ -197,6 +197,7 @@ function OneFlow({ name, active, loadFlow }: {
 }) {
   const [loaded, setLoaded] = useState<Loaded | { failed: string } | null>(null);
   useEffect(() => {
+    // default: a failed read is kept as `failed` and drawn.
     loadFlow(name).then(setLoaded, (e: unknown) => setLoaded({ failed: e instanceof Error ? e.message : String(e) }));
   }, [name, loadFlow]);
   if (!loaded) return <p className="message muted">Reading the flow</p>;
@@ -240,6 +241,8 @@ export function Shell({ route, serves = 'all', children }: {
   const [bar, setBar] = useState<BarItems>({ items: null, failed: null });
   // What waits on the owner, told of by the browser as it comes, on the engine's own page only.
   useNotifications(bar.items, serves === 'all' && !usesFixtures(window.location.search));
+  // default: before the items are read the bar counts no works, and the engine's part beside the bar says a failed read
+  // of them.
   const works = bar.items?.items.map((i) => i.work) ?? [];
   // The red count is what each work waits on the owner for and what the installation does, which no work does: the works
   // the engine paused together as it started, which the engine says in the items it gives.
@@ -252,6 +255,7 @@ export function Shell({ route, serves = 'all', children }: {
   const address = hashOf(route);
   useEffect(() => write(`${CHOICE_KEYS.tabAddress}${here}`, address), [here, address]);
   const views = TABS.map((t) => {
+    // default: a tab with no address kept leads to its own first view.
     const href = t.href === here ? t.href : (read(`${CHOICE_KEYS.tabAddress}${t.href}`) ?? t.href);
     return t.href === '#/console'
       ? {

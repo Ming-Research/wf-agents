@@ -34,6 +34,7 @@ export const INTERFACE: ObservationsSource = { load: loadObservations };
 /// The fixtures, of as many projects as the address asks for or else of their own number of them, loaded only when
 /// asked for.
 export const fixturesOf = (projects: number | null): ObservationsSource => ({
+  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
   load: async () => (await import('./fixtures')).fixtureObservations(projects ?? undefined),
 });
 
@@ -55,6 +56,7 @@ const HANDLED = {
 
 export function ObservationsView({ source: given }: { source?: ObservationsSource }) {
   // The page's own source is made once for the view, so that it is not read again for each drawing.
+  // default: the page's own source stands where none is given.
   const source = useMemo(() => given ?? sourceOfPage(), [given]);
   const load = useCallback(() => source.load(), [source]);
   const { value: page, failed, read } = useReading(load);

@@ -94,6 +94,7 @@ pub fn line(fields: &mut Fields, line: &Value) {
         let name = name.as_str()?;
         table.iter().find(|(n, _)| *n == name).map(|(_, kind)| *kind)
     };
+    // default: a status that does not fit a u16 is not known, and none says so.
     let status = |line: &Value| (line["api_error_status"].as_u64()).and_then(|s| u16::try_from(s).ok());
     match line["type"].as_str() {
         // Each message of the main loop says whether it is an error: one that is not ends what an earlier one said,
@@ -252,6 +253,8 @@ const JUST_PASSED: i64 = 60 * 60;
 pub fn resets_at(report: &str, now: u64, offset: &dyn Fn(Option<&str>) -> Option<i64>) -> Option<u64> {
     if let Some((_, rest)) = report.split_once('|') {
         let digits: String = rest.trim().chars().take_while(char::is_ascii_digit).collect();
+        // default: digits that read as no number, or are too few for a time, fall through to the words of the report
+        // below, and no time is made up.
         if let Ok(n) = digits.parse::<u64>()
             && digits.len() >= 9
         {
@@ -273,6 +276,7 @@ pub fn resets_at(report: &str, now: u64, offset: &dyn Fn(Option<&str>) -> Option
     }
     let mut date = None;
     if let Some(month) = month_of(word) {
+        // default: a day that reads as no number gives no time, as the doc says for a report that cannot be read.
         let day: i64 = words.next()?.parse().ok()?;
         date = Some((month, day));
         word = words.next()?;
@@ -286,6 +290,7 @@ pub fn resets_at(report: &str, now: u64, offset: &dyn Fn(Option<&str>) -> Option
         .and_then(|i| report[i + 1..].split_once(')').map(|(z, _)| z.trim()))
         .filter(|z| z.contains('/'));
     let off = offset(zone)?;
+    // default: a clock that does not fit gives no time, as the doc says for a report that cannot be read.
     let local = i64::try_from(now / 1000).ok()? + off;
     let today = local.div_euclid(86_400);
     let time = hour * 3600 + minute * 60;
@@ -316,6 +321,7 @@ pub fn resets_at(report: &str, now: u64, offset: &dyn Fn(Option<&str>) -> Option
     };
     // One just passed is now.
     let at = at.max(local);
+    // default: a reset time out of range gives none, never a made-up time.
     u64::try_from((at - off) * 1000).ok()
 }
 
@@ -323,11 +329,13 @@ pub fn resets_at(report: &str, now: u64, offset: &dyn Fn(Option<&str>) -> Option
 /// `12:30`, `17:00`.
 fn clock_of(word: &str) -> Option<(i64, i64)> {
     let hour_text: String = word.chars().take_while(char::is_ascii_digit).collect();
+    // default: a word that does not read as an hour gives no clock, so no reset time is made from it.
     let mut hour: i64 = hour_text.parse().ok()?;
     let rest = &word[hour_text.len()..];
     let (minute, rest) = match rest.strip_prefix(':') {
         Some(r) => {
             let m: String = r.chars().take_while(char::is_ascii_digit).collect();
+            // default: a word that does not read as minutes gives no clock, so no reset time is made from it.
             (m.parse::<i64>().ok()?, &r[m.len()..])
         }
         None => (0, rest),
@@ -388,6 +396,7 @@ fn weekday_of_day(day: i64) -> i64 {
 /// The days from the start of 1970 to a date, where the date is one (Howard Hinnant's `days_from_civil`).
 fn days(year: i64, month: i64, day: i64) -> Option<i64> {
     let lengths = [31, 28 + i64::from(leap(year)), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    // default: a month outside 1 to 12 gives no date, so no reset time is made from it.
     let length = *lengths.get(usize::try_from(month - 1).ok()?)?;
     if !(1..=length).contains(&day) {
         return None;

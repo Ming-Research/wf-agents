@@ -64,19 +64,24 @@ pub struct Panics {
 impl Panics {
     /// Takes the hold, waiting for the test that has it.
     pub fn hold() -> Self {
+        // default: a lock poisoned by a test that panicked still guards what it guarded, which is all the hook needs.
         Self::install(HOLD.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Puts the hook in place of the one there, while `hold` is held.
     fn install(hold: MutexGuard<'static, ()>) -> Self {
+        // default: a lock poisoned by a test that panicked still guards what it guarded, which is all the hook needs.
         *ORIGINAL.write().unwrap_or_else(PoisonError::into_inner) = Some(panic::take_hook());
         panic::set_hook(Box::new(|info| {
             if CATCHING.with(Cell::get) {
+                // default: a panic that gives no location is told as an unknown place, which only labels the message.
                 let place = info.location().map_or_else(
                     || "an unknown place".to_string(),
                     |at| format!("{}:{}", at.file(), at.line()),
                 );
                 PLACE.with(|cell| *cell.borrow_mut() = Some(place));
+            // default: a lock poisoned by a test that panicked still guards what it guarded, which is all the hook
+            // needs.
             } else if let Some(original) = ORIGINAL.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
                 original(info);
             }
@@ -95,9 +100,11 @@ impl Panics {
                 .downcast_ref::<String>()
                 .cloned()
                 .or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).to_string()))
+                // default: a panic that carried neither kind of text is told as such in the message.
                 .unwrap_or_else(|| "a panic that carried no text".to_string());
             let place = PLACE
                 .with(|cell| cell.borrow_mut().take())
+                // default: a panic with no place recorded is told as an unknown place, which only labels the message.
                 .unwrap_or_else(|| "an unknown place".to_string());
             Panicked { place, message }
         })
@@ -119,6 +126,7 @@ impl Drop for Panics {
 
 /// Gives the process the hook that was there before the hold.
 fn put_the_hook_back() {
+    // default: a lock poisoned by a test that panicked still guards what it guarded, which is all the hook needs.
     let original = ORIGINAL.write().unwrap_or_else(PoisonError::into_inner).take();
     drop(panic::take_hook());
     if let Some(original) = original {
@@ -200,6 +208,7 @@ impl Cases {
             let then = if cases.iter().any(|case| std::ptr::eq(*case, shortest)) {
                 format!("the shortest, seed {}, is shown below", shortest.seed)
             } else {
+                // default: a case with no message has no first line to show.
                 cases[0].message.lines().next().unwrap_or("").to_string()
             };
             let named = &seeds[..seeds.len().min(SEEDS_NAMED)];

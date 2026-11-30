@@ -1069,6 +1069,7 @@ impl Speaking {
                 let chosen = engine::spoken::receiver(kept.flow, kept.work, &to.clone().taken());
                 Speaking {
                     to,
+                    // default: the cell is none where the receiver is refused, and the refusal is given beside it.
                     cell: chosen.as_ref().ok().map(|cell| cell.to_string()),
                     refused: chosen.err().map(|why| service::no_one_words(&why)),
                 }
@@ -2414,6 +2415,7 @@ impl Item {
         };
         let work = match viewed_at(driver, number, &every.at_once) {
             Ok(view) => Summary::of(kept, &view, driver, every, levels, now)
+                // default: a state that cannot be worked out is given as `Broken` with the reason.
                 .unwrap_or_else(|broken| Summary::broken(kept, broken, levels, waits_of(&view))),
             Err(broken) => Summary::broken(kept, broken, levels, Vec::new()),
         };
@@ -2712,11 +2714,15 @@ fn levels_of(
     flow: &flow::Compiled,
     now: &Now,
 ) -> (Option<String>, Option<String>, Option<u32>, Option<Held>) {
+    // default: an item level that is not a level shows no level (not a made-up one), and the refusal in words is given
+    // where a round is run.
     let level = levels.of_round(item, 0).ok().map(|round| round.level);
     let cell = now
         .cell()
         .and_then(|cell| (flow.cells.iter()).find(|spec| spec.id.as_str() == cell));
     let agent = cell.filter(|spec| spec.kind == Kind::Agent);
+    // default: an item level that is not a level shows no level (not a made-up one), and the refusal in words is given
+    // where a round is run.
     let round = agent.and_then(|spec| levels.of_round(item, spec.levels_above).ok());
     let held = (round.as_ref())
         .filter(|round| round.asks > round.raised)
@@ -2791,6 +2797,7 @@ impl<'a> TimeOf<'a> {
             )));
         }
         let tried = |run: RunId| work.ran.iter().any(|ran| ran.run == run);
+        // default: `Item::of` gives a work whose summary cannot be worked out as `Now::Broken` with the reason.
         let end = work.moments.last().map_or(now, |moment| moment.at);
         TimeOf::Ran(driver::time::ran(work, &tried, end))
     }
@@ -2824,6 +2831,7 @@ impl<'a> TimeOf<'a> {
             TimeOf::Decided(waits) => waits.at(at),
             TimeOf::Ran(_) => return '?',
         };
+        // default: `.` is what the bar says where nothing is waited for, and `?` says what is not known.
         went.map_or('.', mark)
     }
 }
@@ -2945,6 +2953,7 @@ impl Now {
     /// What the work does now where it could be worked out, else [`Now::Broken`] with what it could not be worked out
     /// by, so that one work whose state cannot be read does not keep the others from being shown.
     pub(crate) fn or_broken(worked: Result<Now, Broken>) -> Now {
+        // default: a state that cannot be worked out is given as `Now::Broken` with the words.
         worked.unwrap_or_else(|Broken(words)| Now::Broken { words })
     }
 
@@ -3507,6 +3516,7 @@ impl WorkPage {
             steps.push(Step::Reopened {
                 at: at.0,
                 time: time(work, *at)?,
+                // default: a reopen always has its entry of why in `why_reopened`.
                 why: work.why_reopened.get(at).cloned().unwrap_or_default(),
             });
         }
@@ -3944,6 +3954,7 @@ fn held_call(work: &Work, call: CallId) -> Result<Option<HeldCall>, Broken> {
     };
     Ok(Some(HeldCall {
         until: until.0,
+        // default: the count of holds clamps at the largest u32, which only a count beyond four billion reaches.
         failed: u32::try_from(records.holds(call)).unwrap_or(u32::MAX),
         obstacle: Obstacle::of(held.obstacle),
     }))
@@ -4051,6 +4062,8 @@ fn in_detail(
         }
         for round in &mut r.rounds {
             let number = round.number;
+            // default: a round or call with no judgment of its history is unjudged, and the line of a cell is none
+            // where its version puts it on none.
             round.judged = (judged.rounds.get(&(of_work, run, number))).map_or_else(Judged::default, Judged::of);
             round.estimated = work::measured::of_round(&work.measured, run, number).is_some_and(|m| m.priced);
             round.missed = (misses.iter())
@@ -4171,6 +4184,7 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
                 back,
                 spent,
                 context: took.and_then(|t| t.context_tokens),
+                // default: a round under way has no spend yet, so it has taken no compactions.
                 compactions: took.map_or(0, |t| t.compactions),
                 session: None,
                 tries: Vec::new(),

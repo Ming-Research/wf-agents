@@ -60,6 +60,8 @@ export const interfaceSource: Source = {
 export function pageSource(): Source {
   const search = window.location.search;
   const states = new URLSearchParams(search).has('states');
+  // default: `projects=` not asked in the address is one made-up project, as the comment says, and only for the made-up
+  // source.
   return usesFixtures(search) ? fixtureSource(Date.now(), projectsAsked(search) ?? 1, states) : interfaceSource;
 }
 
@@ -72,6 +74,7 @@ export function inOrder() {
   return <T>(read: Promise<T>, then: (value: T) => void, failed: (why: string) => void) => {
     begun += 1;
     const n = begun;
+    // default: a failure counts as an answer and is told by `failed`, as the comment above says.
     read.then(
       (value) => {
         if (n <= shown) return;

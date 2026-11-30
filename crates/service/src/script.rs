@@ -426,7 +426,10 @@ impl Script {
         let entry = (script.into_iter())
             .flat_map(|script| &script.rounds)
             .find(|r| r.cell == cell.id.as_str() && r.run == run && r.round == number);
+        // default: a round the script says nothing of took nothing.
         let took = entry.map(|entry| entry.took).unwrap_or_default();
+        // default: the script is the tests' stand-in that gives its own named defaults (cost, tokens, time, text,
+        // failure kind) where its entry for a round says nothing.
         let or = |round: Option<u64>, script: Option<u64>, default: u64| round.or(script).unwrap_or(default);
         let written = or(
             took.cache_written_tokens,
@@ -461,6 +464,8 @@ impl Script {
                 return Planned {
                     ends: Ends::Fails {
                         why: why.clone(),
+                        // default: the script is the tests' stand-in that gives its own named defaults (cost, tokens,
+                        // time, text, failure kind) where its entry for a round says nothing.
                         failure: failure.unwrap_or_default(),
                         resets: resets.map(Time),
                     },
@@ -476,6 +481,8 @@ impl Script {
                 (handed.iter())
                     .map(|h| Handed {
                         block: BlockId(h.block.clone()),
+                        // default: the script is the tests' stand-in that gives its own named defaults (cost, tokens,
+                        // time, text, failure kind) where its entry for a round says nothing.
                         content: h.content.clone().unwrap_or_else(|| content(&h.block)),
                         matters: h.matters,
                         value: h.value.clone().or_else(|| value(&h.block)),
@@ -485,6 +492,7 @@ impl Script {
             _ => {
                 said_nothing = true;
                 let place = flow.flow.place(&cell.id);
+                // default: a cell with no place has no outputs.
                 let outputs = place.map_or(&[][..], |place| &flow.flow.cells()[place].outputs);
                 // An output an earlier cell reads is a way back, an opinion on what that cell did: an agent writes one
                 // only when it has one, and by default it has none, unless the cell must write it each time; then,
@@ -499,6 +507,7 @@ impl Script {
                         })
                         .collect()
                 };
+                // default: a cell with no place wants nothing.
                 let own = place.map(|p| wants(&flow.flow.cells()[p])).unwrap_or_default();
                 let apart = |reader: usize| {
                     let theirs = wants(&flow.flow.cells()[reader]);
@@ -578,7 +587,9 @@ impl Script {
     /// What the tool answers when run on this, and how long it takes, in milliseconds.
     pub fn tool(&self, name: &str, input: &str) -> (String, u64) {
         let script = self.tools.get(name);
+        // default: a tool the script says nothing of answers with the script's stated default text and time.
         let answer = (script.and_then(|s| s.answer.clone())).unwrap_or_else(|| format!("{name} ran on: {input}"));
+        // default: a tool the script says nothing of answers with the script's stated default text and time.
         (answer, script.and_then(|s| s.ms).unwrap_or(TOOL_MS))
     }
 }

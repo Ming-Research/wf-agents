@@ -121,6 +121,7 @@ fn covered(rows: &[Row], who: Who) -> u64 {
         .filter(|(_, _, by, _)| *by == who.other())
         .map(|(_, _, _, after)| *after)
         .max()
+        // default: where the other side has said nothing, no message is answered, so 0; the doc says so.
         .unwrap_or(0)
 }
 

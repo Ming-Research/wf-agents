@@ -186,6 +186,7 @@ fn entries_of(format: &TreeFormat, text: &str) -> Vec<(String, String, String)> 
         .collect();
     let mut entries = Vec::new();
     for (n, (start, kind, name)) in begins.iter().enumerate() {
+        // default: the lines that are no heading are skipped by design and the last entry ends at the file's end.
         let end = begins.get(n + 1).map_or(lines.len(), |(next, ..)| *next);
         let mut whole = &lines[*start..end];
         while let [rest @ .., last] = whole
@@ -333,6 +334,8 @@ async fn formed(dir: &Path, tree: &str, rules: &Tree, commit: &str) -> Result<Ve
         .map(|((kind, path), text)| forms::Source {
             path,
             kind,
+            // default: a file with no bytes or that is not text becomes a source with no text, which `forms::read`
+            // turns into a fault at its path (`What::NotText`).
             text: text.and_then(|text| String::from_utf8(text).ok()),
         })
         .collect();
