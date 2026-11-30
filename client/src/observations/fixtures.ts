@@ -24,6 +24,7 @@ function of(project: string, itemTitle: string, work: number, item: number, cell
     project,
     reportedBy: project,
     round: { work, item, itemTitle, cell, run, round },
+    engineWork: null,
   };
 }
 
@@ -41,6 +42,7 @@ export function fixtureObservations(projects?: number): ObservationsPage {
     project: projectOf(ITEM.cancelled),
     reportedBy: projectOf(ITEM.whitefoot),
     round: null,
+    engineWork: null,
     kept: AT + 4 * MINUTE,
     // An item whose work was cancelled took it in: it is not handled.
     takenInBy: ITEM.cancelled,

@@ -926,7 +926,10 @@ fn what_a_program_left_running_is_kept_and_given_in_the_system_view() {
     assert!(
         matches!(
             driver.happened(work::Time(START + 13_600), work, fork_of(2)),
-            Err(driver::Failed::Refused(engine::Refused::NoSuchRound { run, round: 2 })) if run == build
+            Err(driver::Failed::Refused {
+                refused: engine::Refused::NoSuchRound { run, round: 2 },
+                ..
+            }) if run == build
         ),
         "a fork of a round that never began is refused"
     );
@@ -949,7 +952,7 @@ fn what_a_program_left_running_is_kept_and_given_in_the_system_view() {
     };
     happened(&mut driver, START + 16_000, asked, of_call(call));
     let refused = |driver: &mut driver::Driver, at: u64, event| match driver.happened(work::Time(at), asked, event) {
-        Err(driver::Failed::Refused(refused)) => refused,
+        Err(driver::Failed::Refused { refused, .. }) => refused,
         other => panic!("not refused: {other:?}"),
     };
     let never = decide::CallId(call.0 + 100);

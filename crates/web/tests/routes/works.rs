@@ -264,12 +264,12 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 {
                     "to": { "kind": "line", "line": "engineer" },
                     "cell": null,
-                    "refused": "no cell of the line engineer has words of its own",
+                    "refused": "no cell of the line `engineer` has words of its own",
                 },
                 {
                     "to": { "kind": "line", "line": "reviewer" },
                     "cell": null,
-                    "refused": "no cell of the line reviewer has words of its own",
+                    "refused": "no cell of the line `reviewer` has words of its own",
                 },
             ],
         })
