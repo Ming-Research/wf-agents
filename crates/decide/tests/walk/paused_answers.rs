@@ -308,6 +308,11 @@ fn a_letting_on_of_a_pause_written_in_a_batch_is_no_letting_on_of_the_work() {
     w.pause();
     w.resume();
     assert_eq!(decide::lettings_on(&w.records).len(), own + 2);
+    // A pause by hand laid over a batch's is lifted by the owner, and that is a letting on too.
+    w.pause_in_batch(4);
+    w.pause();
+    w.resume();
+    assert_eq!(decide::lettings_on(&w.records).len(), own + 3);
 }
 
 #[test]

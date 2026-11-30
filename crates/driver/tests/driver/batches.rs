@@ -254,3 +254,152 @@ fn a_work_paused_in_a_batch_is_drawn_paused_from_the_time_its_next_round_was_hel
         .collect();
     assert_eq!(paused, [(held, began)]);
 }
+
+// Start all under a stop of the engine lets the works on and begins no round, as the stop holds every work (the
+// comment of the table `stops` in db/schema.sql: while a stop stands no round of any work begins). The work let on
+// before the stop is asked for begins its round, which shows that these works would begin theirs but for the stop.
+#[test]
+fn start_all_under_a_stop_of_the_engine_lets_the_works_on_and_begins_no_round() {
+    let mut h = H::with_slots(flows(), 8);
+    let (_, a) = h.add_let_on(new_item("a", &[], "plain"));
+    let (_, b) = h.add_let_on(new_item("b", &[], "plain"));
+    let (_, c) = h.add_let_on(new_item("c", &[], "plain"));
+    h.pause_all();
+    for work in [a, b, c] {
+        assert_eq!(
+            rounds(&h.hands_in(work, &[("text", None)])),
+            [],
+            "paused, no round follows"
+        );
+    }
+    assert_eq!(
+        rounds(&h.let_on(c)).len(),
+        1,
+        "a work let on with no stop standing begins its round"
+    );
+    let now = h.now();
+    h.dm().ask_to_stop(now, false).expect("the stop is kept");
+    assert_eq!(rounds(&h.start_all()), [], "no round begins under the stop");
+    assert_eq!(pause_of(&h, a), None);
+    assert_eq!(pause_of(&h, b), None);
+    assert_eq!(h.d().paused_together(), driver::PausedTogether::default());
+    assert!(matches!(h.decision(a), Decision::Run { .. }), "{:?}", h.decision(a));
+}
+
+// A restart leaves what the owner paused together as the owner's: it writes a batch of the engine's only for the works
+// going on, those let on since, and pauses nothing already paused (the decision pause-all-is-a-pause-of-each-work and
+// the owner's wait, which is the engine's batch only).
+#[test]
+fn a_restart_leaves_the_owners_batch_the_owners_and_the_engines_batch_holds_only_the_works_let_on_since() {
+    let mut h = H::with_slots(flows(), 8);
+    let numbers: Vec<WorkNumber> = (0..3)
+        .map(|n| h.add_let_on(new_item(&format!("{n}"), &[], "plain")).1)
+        .collect();
+    h.pause_all();
+    h.reopen();
+    assert_eq!(
+        h.reader.pause_batches().expect("the batches are read").len(),
+        1,
+        "none went on: no batch"
+    );
+    let together = h.d().paused_together();
+    assert_eq!((together.by_owner, together.by_engine), (3, 0));
+    assert_eq!(installation_wait(&h), None, "the owner's batch is no wait");
+    h.let_on(numbers[0]);
+    h.reopen();
+    assert_eq!(pause_of(&h, numbers[0]), Some((Pauser::Engine, Some(2))));
+    assert_eq!(pause_of(&h, numbers[1]), Some((Pauser::Owner, Some(1))));
+    assert_eq!(pause_of(&h, numbers[2]), Some((Pauser::Owner, Some(1))));
+    let together = h.d().paused_together();
+    assert_eq!((together.by_owner, together.by_engine), (2, 1));
+    assert!(
+        installation_wait(&h)
+            .expect("the engine's batch stands")
+            .0
+            .ends_with("1.")
+    );
+}
+
+// Two restarts with works let on between them: the engine's wait says how many stand in both batches and since the
+// earlier batch, which the owner has not yet looked after.
+#[test]
+fn the_engines_wait_counts_the_works_of_both_batches_since_the_earlier_one() {
+    let mut h = H::with_slots(flows(), 8);
+    let numbers: Vec<WorkNumber> = (0..3)
+        .map(|n| h.add_let_on(new_item(&format!("{n}"), &[], "plain")).1)
+        .collect();
+    h.reopen();
+    let first = Time(h.clock);
+    h.now();
+    h.let_on(numbers[0]);
+    h.now();
+    h.reopen();
+    assert_eq!(pause_of(&h, numbers[0]), Some((Pauser::Engine, Some(2))));
+    assert_eq!(pause_of(&h, numbers[1]), Some((Pauser::Engine, Some(1))));
+    let (why, since) = installation_wait(&h).expect("both batches stand");
+    assert!(why.ends_with("3."), "{why}");
+    assert_eq!(since, first, "since the earlier batch");
+    let together = h.d().paused_together();
+    assert_eq!((together.by_owner, together.by_engine), (0, 3));
+    assert_eq!(together.engine_since, Some(first));
+}
+
+// A work that ends while it stands paused in the engine's batch leaves the count and the wait, and Start all does not
+// touch it (acceptance: an ended work is none of the batch's).
+#[test]
+fn a_work_cancelled_while_paused_in_a_batch_leaves_the_count_and_the_wait() {
+    let mut h = H::with_slots(flows(), 8);
+    let numbers: Vec<WorkNumber> = (0..3)
+        .map(|n| h.add_let_on(new_item(&format!("{n}"), &[], "plain")).1)
+        .collect();
+    h.reopen();
+    assert!(installation_wait(&h).expect("three stand").0.ends_with("3."));
+    h.on(numbers[0], Event::Cancelled { why: None });
+    assert_eq!(h.d().paused_together().by_engine, 2);
+    assert!(installation_wait(&h).expect("two stand").0.ends_with("2."));
+    h.start_all();
+    assert_eq!(h.decision(numbers[0]), Decision::Ended(End::Cancelled));
+    assert_eq!(pause_of(&h, numbers[1]), None);
+    assert_eq!(pause_of(&h, numbers[2]), None);
+    assert_eq!(installation_wait(&h), None);
+}
+
+// The engine's pause of a work for a failed round, laid over its pause in a batch, is a pause for the work alone: Start
+// all lets on the works of the batch and leaves this one for the owner, who is told by the work's own wait.
+#[test]
+fn start_all_leaves_a_work_the_engine_paused_for_a_failure_over_its_pause_in_a_batch() {
+    let mut h = H::with_slots(flows(), 8);
+    let (_, failed) = h.add_let_on(new_item("failed", &[], "plain"));
+    let (_, other) = h.add_let_on(new_item("other", &[], "plain"));
+    h.pause_all();
+    h.on(failed, failed_pause());
+    assert_eq!(
+        h.d().paused_together().by_owner,
+        1,
+        "the failed work is no longer a batch's"
+    );
+    h.start_all();
+    assert_eq!(pause_of(&h, other), None);
+    assert_eq!(pause_of(&h, failed), Some((Pauser::Engine, None)));
+    let d = h.d();
+    let at_once = d.at_once();
+    let view = d.view_at(failed, &at_once).expect("the work is shown");
+    let held = d.held_at(failed, &at_once);
+    assert_eq!(d.waits_on_owner_at(failed, &view, held, &at_once).len(), 1);
+}
+
+// A work added paused and never let on is paused by no batch, and Start all lets on none of the sort (decision
+// a-work-is-added-paused: such a work starts nothing until the owner lets it go on).
+#[test]
+fn start_all_does_not_start_a_work_that_was_added_paused_and_never_let_on() {
+    let mut h = H::with_slots(flows(), 8);
+    let (_, never) = h.add(new_item("never", &[], "plain"));
+    let (_, a) = h.add_let_on(new_item("a", &[], "plain"));
+    let before = pause_of(&h, never);
+    h.pause_all();
+    h.reopen();
+    assert_eq!(pause_of(&h, never), before);
+    assert_eq!(rounds(&h.start_all()), []);
+    assert_eq!(pause_of(&h, never), before);
+    assert_eq!(pause_of(&h, a), None);
+}
