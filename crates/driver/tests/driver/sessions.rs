@@ -2482,9 +2482,8 @@ fn a_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_cos
 fn no_session_of_a_work_past_its_budget_is_pinged_for_one_of_its_rounds_having_a_cost_not_known() {
     let budget = Some(BUDGET);
     let mut s = S::warmed(warm_within("opus", budget));
-    s.usd = 600_000;
+    s.usd = 1_200_000;
     s.hands_in(100, true);
-    s.asks(100);
     let ask = Ask::Tool {
         name: "read".to_string(),
         input: "request".to_string(),
