@@ -9,6 +9,7 @@
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
+//! - `silent`, a test: no source takes a failed or missing value for a default without saying why beside the code.
 
 #[cfg(test)]
 #[macro_use]
@@ -20,6 +21,8 @@ mod names;
 mod reference;
 mod repair;
 mod running;
+#[cfg(test)]
+mod silent;
 mod situations;
 mod talk;
 
