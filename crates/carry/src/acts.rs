@@ -799,7 +799,7 @@ pub(crate) async fn check(
         checked.asks = protected::asking(gate.work, ask, &change, &Default::default());
         let held = protected::held(gate.work, ask, &change);
         if !held.is_empty() {
-            let files: Vec<&str> = change.files.iter().map(|file| file.path.as_str()).collect();
+            let files: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
             let failed = fill(
                 &words.found.protected,
                 &[("question", &ask.name), ("files", &files.join("\n"))],
