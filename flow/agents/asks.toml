@@ -29,7 +29,7 @@ file = '''
 {diff}
 ```'''
 no_reason = "it gives none."
-withdrawn = "The work no longer changes a file the project protects."
+withdrawn = "The work changes no protected file that the owner has not let merge."
 merges = 1
 
 [[protected.options]]
