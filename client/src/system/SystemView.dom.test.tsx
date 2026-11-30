@@ -354,7 +354,7 @@ describe('the System view', () => {
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const now = part(container, 'Now');
-    expect(texts(now, 'dd')[0]).toBe('Every work goes on');
+    expect(texts(now, 'dd')[0]).toBe('2 works go on');
     expect(texts(now.querySelectorAll('table')[0], 'thead th')).toEqual(['Work', 'Item', 'Project', 'Cell', 'Since', ...CALLS]);
   });
 
