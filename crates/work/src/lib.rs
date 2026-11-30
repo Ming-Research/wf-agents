@@ -18,6 +18,7 @@ pub mod filled;
 pub mod flows;
 pub mod measured;
 pub mod observations;
+pub mod remark;
 pub mod sessions;
 pub mod talk;
 pub mod time;
@@ -27,6 +28,7 @@ pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use measured::{BesideKind, Forked, Measured, Measures, Pinged, SpentBeside};
 pub use observations::Observed;
+pub use remark::Remark;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
 pub use time::{KeptTime, Stretch, TurnSpan, Went};
@@ -94,6 +96,8 @@ pub struct Work {
     pub kept_time: Vec<KeptTime>,
     /// Each message said in its item's talk between the owner and the architect, in order (module [`talk`]).
     pub talked: Vec<Talked>,
+    /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
+    pub remarks: Vec<Remark>,
 }
 
 impl Work {
@@ -151,6 +155,7 @@ impl Work {
             .chain(self.flows.iter().map(|f| f.at))
             .chain(self.kept_time.iter().map(|k| k.at))
             .chain(self.talked.iter().map(|t| t.at))
+            .chain(self.remarks.iter().map(|r| r.at))
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
@@ -614,6 +619,33 @@ mod tests {
         assert_eq!(work.tick(), Seq(7), "a message's place");
         assert_eq!(talk::latest(&work), 1);
         assert_eq!(talk::Who::Architect.other(), talk::Who::Owner);
+    }
+
+    // A remark is a place in the order of what happened as any other entry is; the last on a version stands for it, and
+    // the last on the question, of whichever version, is its latest. Fails where an earlier remark on a version stands,
+    // where one on another version or another question is taken for it, or where a remark takes no place.
+    #[test]
+    fn a_remark_is_a_place_the_next_entry_follows_and_the_last_on_a_version_stands() {
+        let made = |at: u64, question: &str, version: u64, text: &str| Remark {
+            at: Seq(at),
+            question: question.into(),
+            version: Seq(version),
+            text: text.into(),
+        };
+        let mut work = Work::default();
+        assert_eq!(remark::latest(&work, "which"), None, "a question with no remark");
+        work.remarks = vec![
+            made(6, "which", 4, "Take 1."),
+            made(7, "scope", 5, "Take 3."),
+            made(8, "which", 4, "Take 2."),
+        ];
+        assert_eq!(work.tick(), Seq(9), "a remark's place");
+        assert_eq!(remark::on_version(&work, Seq(4)), Some(&work.remarks[2]));
+        assert_eq!(remark::on_version(&work, Seq(5)), Some(&work.remarks[1]));
+        assert_eq!(remark::latest(&work, "which"), Some(&work.remarks[2]));
+        // Asked anew, the new version has none of its own, and the latest is still the one on the version before.
+        assert_eq!(remark::on_version(&work, Seq(9)), None);
+        assert_eq!(remark::latest(&work, "which").map(|r| r.version), Some(Seq(4)));
     }
 
     // A round under way, of an open run or one abandoned, and a tool's call with no result may each change what the

@@ -312,7 +312,7 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
 
 /// The trial flow with a cell of words of its own: the plan has `plan_words`, and its first round hands in the plan and
 /// a reply, and the item's card shows the plan.
-fn trial_with_words() -> (flow::Compiled, service::Script) {
+pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
     // A cell that can be spoken to may ask, so the plan has its questions beside its words.
     let own = "[blocks.plan]\n\n[blocks.plan_questions]\noutside = \"answer\"\nshown = true\n\
         [blocks.plan_questions.writes]\n\

@@ -862,7 +862,9 @@ fn the_real_store_opened_to_agents_is_listed_in_the_system_prompt_by_its_tables_
         let comment: String = table.comment.chars().take(40).collect();
         assert!(!comment.is_empty() && !listed.contains(&comment), "{}", table.name);
     }
-    assert!(!listed.contains("item_talk"), "{listed}");
+    for hidden in ["item_talk", "remarks"] {
+        assert!(!listed.contains(hidden), "{listed}");
+    }
     for (table, hidden) in HIDDEN_COLUMNS {
         let line = listed
             .lines()

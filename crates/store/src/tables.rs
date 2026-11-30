@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
     Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn,
-    SaidSession, Session, Spent, Talked, Time, Timed, Work,
+    Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber};
@@ -795,6 +795,19 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             text,
         });
     }
+    out.remarks = rows(
+        db,
+        "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(Remark {
+                at: Seq(row.get(0)?),
+                question: row.get(1)?,
+                version: Seq(row.get(2)?),
+                text: row.get(3)?,
+            })
+        },
+    )?;
     // In the order they were kept, which their numbers keep.
     out.observed = rows(
         db,
@@ -899,6 +912,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     })?;
     let on_flow = grown("on_flow", &held.flows, &given.flows, |f| Entry::At(f.at))?;
     let kept_time = grown("kept_time", &held.kept_time, &given.kept_time, |k| Entry::At(k.at))?;
+    let remarks = grown("remarks", &held.remarks, &given.remarks, |r| Entry::At(r.at))?;
     let talked = grown("item_talk", &held.talked, &given.talked, |t| Entry::At(t.at))?;
     // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
     // work's item.
@@ -1036,6 +1050,12 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         db.execute(
             "INSERT INTO answers (work, at, question, version, option, why) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, a.at.0, a.question, a.version.0, a.option, a.why],
+        )?;
+    }
+    for r in remarks {
+        db.execute(
+            "INSERT INTO remarks (work, at, question, version, text) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, r.at.0, r.question, r.version.0, r.text],
         )?;
     }
     for e in let_go {

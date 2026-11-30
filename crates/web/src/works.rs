@@ -1099,6 +1099,8 @@ pub struct QuestionPage {
     pub recommends: Option<u64>,
     /// The owner's answer to the latest version.
     pub answer: Option<AnswerPage>,
+    /// The architect's remark on it, the latest, on whichever of its versions; none while it has none.
+    pub remark: Option<RemarkPage>,
     /// Why its cell does not run now, said as a stalled work says it, where its condition does not hold; none while it
     /// does. A question of a cell that does not run holds the work at no cell.
     #[serde(default)]
@@ -1122,21 +1124,40 @@ pub struct AnswerPage {
     pub why: Option<String>,
 }
 
+/// The architect's remark on a question: the version it is on, by its number among the versions of the questions of the
+/// cell the question belongs to, none where that version is another cell's; when it was written, in milliseconds since
+/// the start of 1970; and what it says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemarkPage {
+    pub version: Option<u64>,
+    pub at: u64,
+    pub text: String,
+}
+
 impl QuestionPage {
-    /// How many of `questions` stand to be answered and hold the work at nothing that `waits` lists: each not withdrawn,
-    /// asking something, of a version an answer names and not answered, with no wait of the key `answer-<name>`. The
-    /// item window reads a question so, from the work's page and the work's waits, to draw it as holding the work or not.
+    /// How many of `questions` the owner may answer ahead ([`QuestionPage::is_ahead`]).
     pub(crate) fn ahead(questions: &[QuestionPage], waits: &[Wait]) -> usize {
-        QuestionPage::ahead_of(questions, waits).len()
+        (questions.iter()).filter(|q| q.is_ahead(waits)).count()
     }
 
-    /// The questions of `questions` [`QuestionPage::ahead`] counts, in their order: what `wf-agents wait` names of
-    /// them is what the page counts.
-    pub(crate) fn ahead_of<'a>(questions: &'a [QuestionPage], waits: &[Wait]) -> Vec<&'a QuestionPage> {
-        let open =
-            |q: &&QuestionPage| q.withdrawn.is_none() && q.ask.is_some() && q.version.is_some() && q.answer.is_none();
-        let holds = |q: &QuestionPage| (waits.iter()).any(|w| w.key == format!("answer-{}", q.name));
-        (questions.iter()).filter(open).filter(|q| !holds(q)).collect()
+    /// Whether the owner may answer it ahead: it stands to be answered ([`QuestionPage::open`]) and holds the work at
+    /// nothing that `waits` lists, with no wait of the key `answer-<name>`. The item window reads a question so, from the
+    /// work's page and the work's waits, to draw it as holding the work or not; what `wf-agents wait` names of them is
+    /// what the page counts.
+    pub(crate) fn is_ahead(&self, waits: &[Wait]) -> bool {
+        self.open() && !(waits.iter()).any(|w| w.key == format!("answer-{}", self.name))
+    }
+
+    /// Whether it stands to be answered, now or ahead: it is not withdrawn, asks something, and is of a version an
+    /// answer names and not answered.
+    pub(crate) fn open(&self) -> bool {
+        self.withdrawn.is_none() && self.ask.is_some() && self.version.is_some() && self.answer.is_none()
+    }
+
+    /// Whether its latest version has a remark of the architect's.
+    pub fn remarked(&self) -> bool {
+        (self.remark.as_ref()).is_some_and(|remark| remark.version.is_some() && remark.version == self.version)
     }
 
     /// Each question of the work, as it stands, numbered as the version the work is on names each cell's questions.
@@ -1181,6 +1202,21 @@ impl QuestionPage {
                     }
                     _ => None,
                 };
+                let remark = match work::remark::latest(work, name) {
+                    Some(remark) => Some(RemarkPage {
+                        version: kept.question_version(&q.latest.cell, remark.version),
+                        at: (work.time_of(remark.at))
+                            .ok_or_else(|| {
+                                Broken(format!(
+                                    "the work has no time its remark on the question {name} was written at, at place {}",
+                                    remark.at.0
+                                ))
+                            })?
+                            .0,
+                        text: remark.text.clone(),
+                    }),
+                    None => None,
+                };
                 Ok(QuestionPage {
                     name: name.to_string(),
                     cell: q.latest.cell.to_string(),
@@ -1196,6 +1232,7 @@ impl QuestionPage {
                         at: a.at.0,
                         why: a.why.clone(),
                     }),
+                    remark,
                     skipped,
                 })
             })
@@ -2083,8 +2120,9 @@ pub struct CallPage {
     pub result: Option<String>,
 }
 
-/// What the owner does to a work on the pages. Each kind is a struct, those with no field too, so that a field it
-/// does not know is refused: a kind with no field at all would take any.
+/// What the owner does to a work on the pages, and what the owner or the architect does to it by a command. Each kind is
+/// a struct, those with no field too, so that a field it does not know is refused: a kind with no field at all would
+/// take any.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -2131,6 +2169,13 @@ pub enum Act {
     /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's
     /// page shows (`speaking`), and which the act answers with ([`Said`]).
     Say { to: SpokenTo, words: String },
+    /// Writes the architect's remark on a version of a question, by its number among the versions of its cell's
+    /// questions, for the owner to read with it.
+    Remark {
+        question: String,
+        version: u64,
+        text: String,
+    },
     /// Follows the work's item, saying why where a reason is given: what is written to it from now on is new to the
     /// owner. An item followed already is left as it is.
     Follow {
@@ -3718,6 +3763,15 @@ impl Act {
                 option,
             },
             Act::Say { to, words } => service::Act::Say { to: to.taken(), words },
+            Act::Remark {
+                question,
+                version,
+                text,
+            } => service::Act::Remark {
+                question,
+                version,
+                text,
+            },
             Act::Follow { why } => service::Act::Follow { why },
             Act::Unfollow { why } => service::Act::Unfollow { why },
             Act::Clear { upto } => service::Act::Clear { upto },
@@ -4380,6 +4434,38 @@ pub(crate) mod tests {
         );
     }
 
+    /// A remark is on the question's latest version where the two have one number: not one on an earlier version, not one
+    /// on a version that has no number among the questions of the question's cell, and none of a question of no number.
+    #[test]
+    fn a_question_is_remarked_on_while_its_remark_is_on_its_latest_version() {
+        let remarked = |latest: Option<u64>, on: Option<Option<u64>>| {
+            QuestionPage {
+                name: "scope".to_string(),
+                cell: "plan".to_string(),
+                version: latest,
+                engine: false,
+                waits: false,
+                withdrawn: None,
+                ask: Some("Which scope?".to_string()),
+                options: Vec::new(),
+                recommends: None,
+                answer: None,
+                remark: on.map(|version| RemarkPage {
+                    version,
+                    at: 1,
+                    text: "Take 1.".to_string(),
+                }),
+                skipped: None,
+            }
+            .remarked()
+        };
+        assert!(remarked(Some(2), Some(Some(2))));
+        assert!(!remarked(Some(2), None), "no remark at all");
+        assert!(!remarked(Some(2), Some(Some(1))), "on the version before");
+        assert!(!remarked(Some(2), Some(None)), "on a version of another cell's questions");
+        assert!(!remarked(None, Some(None)), "of no number to be on");
+    }
+
     /// A question is one to answer ahead while it stands unanswered and no wait of the work names it: not once it is
     /// answered or withdrawn, and not while the work waits for it, where the waits alone count it.
     #[test]
@@ -4395,6 +4481,7 @@ pub(crate) mod tests {
             options: Vec::new(),
             recommends: None,
             answer: None,
+            remark: None,
             skipped: None,
         };
         let answered = QuestionPage {

@@ -9,9 +9,9 @@
 //! versions of one section are one area. A version with something in it is new whoever wrote it, a run or a person, the
 //! owner's page or the command line alike: what is new is not told apart by who did it. What the outside wrote is not
 //! new: it is the engine's own record of something that came from elsewhere. Nor is what the owner said in the talk, as
-//! the owner's words to a cell are not: they are the owner's own. A message of the talk stands at a place in the order
-//! of what happened to the work as every other entry does (crate `work`, module `talk`), so that the one place the
-//! owner clears up to covers it.
+//! the owner's words to a cell are not: they are the owner's own. Nor is the architect's remark on a question, which the
+//! owner reads with the question. A message of the talk stands at a place in the order of what happened to the work as
+//! every other entry does (crate `work`, module `talk`), so that the one place the owner clears up to covers it.
 //!
 //! A new section also says the version of its block at the place the engine counts as read, so that the page can show
 //! only what changed in it since.
@@ -552,6 +552,25 @@ mod tests {
         );
         run(&mut work, "r1_words", 9, false);
         assert_eq!(news_of(&work).regions, [reply(7), reply(9)]);
+    }
+
+    // Reference: principle one-count-of-what-waits and the module's own words: the architect's remark on a question is no
+    // area of what is new, the question it is on being what the owner is to see; its place is one the owner's clear
+    // covers as any other. Fails where a remark counts as new in a followed item, or where the place cleared up to leaves
+    // it out.
+    #[test]
+    fn a_remark_of_the_architect_is_no_area_and_is_covered_by_a_clear() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        work.remarks.push(work::Remark {
+            at: Seq(4),
+            question: "scope".to_string(),
+            version: Seq(2),
+            text: "Take 1.".to_string(),
+        });
+        let news = news_of(&work);
+        assert_eq!(news.regions, [], "a remark is new to the owner");
+        assert_eq!(news.seen, Seq(4));
     }
 
     // Reference: #556 as the owner settled it: a new message of the architect in the item's talk, an answer or a question

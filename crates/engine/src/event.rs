@@ -8,6 +8,7 @@ use flow::{Compiled, Kind};
 
 use work::{Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Why};
 
+use crate::remark::NoRemark;
 use crate::spoken::{NoOne, Telling, To};
 
 /// One thing that happened to a work.
@@ -123,6 +124,15 @@ pub enum Event {
         question: String,
         version: u64,
         option: u64,
+    },
+    /// The architect remarks this on the version of the question, by its number among the versions of its cell's
+    /// questions, for the owner to read with it: kept, and nothing of the work changes by it (crate module `remark`). A
+    /// remark on anything but the latest version of a question that stands unanswered, one that says nothing and one on
+    /// a work that has ended are refused ([`Refused::NoRemark`]).
+    Remarked {
+        question: String,
+        version: u64,
+        text: String,
     },
     /// A new session of the line began, or is to begin with the line's next round, for this reason.
     Anew { line: String, why: Why },
@@ -419,6 +429,8 @@ pub enum Refused {
     NoSuchVersion { question: String, version: u64 },
     /// The version of the question has no option of this number.
     NotAnOption { question: String, option: u64 },
+    /// The architect's remark on a question is not taken, for this reason.
+    NoRemark(NoRemark),
     /// The work has no entry at or after this place: a clear cannot reach what is not written yet.
     NoSuchPlace { upto: u64 },
     /// A message of the item's talk says nothing.
