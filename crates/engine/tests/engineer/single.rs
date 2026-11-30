@@ -222,7 +222,7 @@ impl W {
         let effects = self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
         (effects.iter())
             .find_map(|effect| match effect {
