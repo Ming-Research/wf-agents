@@ -107,20 +107,21 @@ describe('the rule finds each way to take a value for what is missing or to drop
 });
 
 describe('the reason must stand on the line or in the comments that end directly above it', () => {
-  const cases: [string, string, boolean][] = [
-    ['// default: none is no count', '', true],
-    ['// default: none is no count\n  // and the caller says so', '', true],
-    ['// the caller says so\n  // default: none is no count', '', true],
-    ['// default: none is no count', '\n', false],
-    ['// default: none is no count\n  const k = 1;', '', false],
-    ['// default:', '', false],
-    ['// default:   ', '', false],
-    ['// the caller says so', '', false],
-    ['// Default: none is no count', '', false],
-    ['const k = 1; // default: none is no count', '', false],
+  // Each case is named in plain words, so that `run_tests` can name it: a title with a backslash in it cannot be.
+  const cases: [string, string, string, boolean][] = [
+    ['a reason on the line directly above', '// default: none is no count', '', true],
+    ['a reason first in a run of comment lines above', '// default: none is no count\n  // and the caller says so', '', true],
+    ['a reason last in a run of comment lines above', '// the caller says so\n  // default: none is no count', '', true],
+    ['a reason with a blank line between it and the code', '// default: none is no count', '\n', false],
+    ['a reason with code between it and the code', '// default: none is no count\n  const k = 1;', '', false],
+    ['an empty reason', '// default:', '', false],
+    ['a reason of blanks only', '// default:   ', '', false],
+    ['a comment that gives no reason', '// the caller says so', '', false],
+    ['a marker that begins with a capital letter', '// Default: none is no count', '', false],
+    ['a reason after code on the line above', 'const k = 1; // default: none is no count', '', false],
   ];
-  for (const [comment, between, passes] of cases) {
-    it(`${JSON.stringify(comment)} then ${JSON.stringify(between)} ${passes ? 'passes' : 'is found'}`, () => {
+  for (const [title, comment, between, passes] of cases) {
+    it(`${title} ${passes ? 'passes' : 'is found'}`, () => {
       const code = `function f(a: number | undefined) {\n  ${comment}\n${between}  const x = a ?? 0;\n}\n`;
       const last = code.split('\n').length - 2;
       expect(lines(code)).toEqual(passes ? [] : [last]);
