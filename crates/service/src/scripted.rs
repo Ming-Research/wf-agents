@@ -53,6 +53,9 @@ impl Scripted {
         }
     }
 
+    /// The project the engine's own observations are of, in the carriers of the tests.
+    pub const ENGINE_PROJECT: &'static str = "engine";
+
     /// The carriers of every kind, all following the script, with as many slots as it says.
     pub fn carriers(&self) -> Carriers {
         Carriers {
@@ -61,6 +64,7 @@ impl Scripted {
             tools: Arc::new(self.clone()),
             // default: a script with no `slots` has the test carriers' default count, `SLOTS`.
             slots: self.inner.script.slots.unwrap_or(crate::script::SLOTS),
+            engine_project: Scripted::ENGINE_PROJECT.to_string(),
             children: None,
             outside: Arc::new(self.clone()),
             host: Some(Arc::new(self.clone())),

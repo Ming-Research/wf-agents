@@ -107,6 +107,14 @@ impl Storage for Failing {
         self.store.keep_stop(record)
     }
 
+    fn add_observation(&mut self, new: &store::NewObservation, at: Time) -> Result<u64, store::Fault> {
+        self.store.add_observation(new, at)
+    }
+
+    fn engine_observations(&self) -> Result<Vec<store::Observation>, store::Fault> {
+        self.store.engine_observations()
+    }
+
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
         self.store.slots_set()
     }

@@ -2,10 +2,15 @@
 //! it writes is empty, which the compiler checks against what the engine has ([`driver::texts`]), and the words beside
 //! the flows. A flow that lacks one is not run, and the fault names the file that holds the block's words.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use decide::{BlockId, CallId, CellId, Decision, End, Outsider, RunId};
 use driver::DEPENDENCIES;
+use engine::Refused;
+use engine::remark::NoRemark;
+use engine::spoken::NoOne;
 use flow::{Compiled, Fault, FaultKind, Has};
 use tempfile::TempDir;
 
@@ -289,12 +294,101 @@ fn a_pause_reason_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_al
     }
 }
 
+/// The keys of the table `table` of the file beside the flows, in the order written.
+fn keys_of(root: &Path, file: &str, table: &str) -> Vec<String> {
+    let text = fs::read_to_string(root.join(file)).unwrap();
+    let head = format!("[{table}]");
+    let mut keys = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            inside = line.trim() == head;
+        } else if inside
+            && !line.starts_with('#')
+            && let Some((key, _)) = line.split_once(" = ")
+        {
+            keys.push(key.trim().to_string());
+        }
+    }
+    keys
+}
+
+/// The file beside the flows, with the text of the line that begins `key = ` in the table `table` made empty.
+fn emptied_in(root: &Path, file: &str, table: &str, key: &str) {
+    let path = root.join(file);
+    let text = fs::read_to_string(&path).unwrap();
+    let (head, begins) = (format!("[{table}]"), format!("{key} = "));
+    let mut inside = false;
+    let mut done = false;
+    let lines: Vec<String> = (text.lines())
+        .map(|line| {
+            if line.starts_with('[') {
+                inside = line.trim() == head;
+            } else if inside && line.starts_with(&begins) {
+                done = true;
+                return format!("{key} = \"\"");
+            }
+            line.to_string()
+        })
+        .collect();
+    assert!(done, "{file} has a line {begins} in {head}");
+    fs::write(path, lines.join("\n")).unwrap();
+}
+
+// The words of why the engine paused a work for what it refused, and of what it adds as an observation for a work that
+// had ended, are each a fault where their text is empty, and each is named alone: a pause with an empty reason would be
+// shown as no reason. Every key of these tables is tried, as it is read from the file, so that a key added to the file
+// and left out of the driver's list fails here.
+#[test]
+fn a_refusal_word_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
+    let tables = ["refused_from", "refused_why", "stray_todo", "stray_why", "observed"];
+    let read = copied();
+    let mut each: Vec<(&str, Vec<String>)> =
+        vec![("paused", ["refused", "unsaved", "stray"].map(String::from).to_vec())];
+    each.extend(tables.map(|table| (table, keys_of(read.path(), "agents/waits.toml", table))));
+    let mut tried = 0;
+    for (table, keys) in each {
+        assert!(!keys.is_empty(), "the table {table} has keys");
+        for key in keys {
+            let dir = copied();
+            emptied_in(dir.path(), "agents/waits.toml", table, &key);
+            let faults = driver::faults(&engineer(dir.path()));
+            assert_eq!(faults.len(), 1, "{table}.{key}: {faults:?}");
+            assert!(faults[0].contains("../agents/waits.toml"), "{}", faults[0]);
+            assert!(
+                faults[0].ends_with(&format!("must give {table}.{key}")),
+                "{}",
+                faults[0]
+            );
+            tried += 1;
+        }
+    }
+    assert!(tried > 40, "{tried} words tried");
+}
+
+// What begins a work is written with no value: a flow whose block of the source `start` is a choice would refuse every
+// start, and is a fault that names the block.
+#[test]
+fn a_start_block_that_is_a_choice_is_a_fault_naming_it() {
+    let faults = driver::faults(&super::choosing());
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(
+        faults[0].contains("the block start (from start) is a choice"),
+        "{}",
+        faults[0]
+    );
+    assert!(faults[0].contains("written with no value"), "{}", faults[0]);
+}
+
 // A key the file lacks is refused as the flow is read, before the driver has anything to check.
 #[test]
 fn a_pause_reason_the_words_beside_the_flows_lack_is_refused_as_the_flow_is_read() {
     for key in [
         "failed",
         "no_model",
+        "refused",
+        "unsaved",
+        "stray",
         "cache_miss_fault",
         "cache_miss_unknown",
         "between",
@@ -330,4 +424,214 @@ fn a_flow_written_before_flows_were_laid_out_takes_the_words_beside_it_and_witho
     let words = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/agents/waits.toml")).unwrap();
     let beside = flow::compile(&source(&[(flow::waits_file(), words)]), &has).expect("the flow compiles");
     assert_eq!(driver::faults(&beside), Vec::<String>::new());
+}
+
+// A refusal is told by one clause, the flow's: what a person is told whose request the work refused, on the owner's page
+// and in the command line, and the reason of the pause of a work that refused what a carrier gave, are filled from the
+// same words. Every refusal, each reason no cell takes the owner's words and each reason a remark is not taken, has a
+// clause of the repository's own words that says what it is about, that has no place left unfilled, and that no other
+// has the words of. The reasons that name a line, a cell or a question the flow or the work lacks are said as the
+// refusals of the same cause are.
+#[test]
+fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_is_about_and_no_two_are_alike() {
+    let read = copied();
+    let flow = engineer(read.path());
+    let (code, cell, line, question) = (
+        BlockId::from("code"),
+        CellId::from("R9"),
+        "planner".to_string(),
+        "check".to_string(),
+    );
+    let no_one = |why| Refused::NoOneSpokenTo(why);
+    let no_remark = |why| Refused::NoRemark(why);
+    let cases: Vec<(Refused, &[&str])> = vec![
+        (Refused::NoSuchBlock(code.clone()), &["no block `code`"]),
+        (
+            Refused::NotTheirs {
+                block: code.clone(),
+                by: Outsider::Person,
+            },
+            &["people do not write", "`code`"],
+        ),
+        (
+            Refused::NotTheirs {
+                block: code.clone(),
+                by: Outsider::Outside,
+            },
+            &["nothing outside the work writes", "`code`"],
+        ),
+        (
+            Refused::NoValue { block: code.clone() },
+            &["`code` is a choice", "no value"],
+        ),
+        (
+            Refused::NotAValue {
+                block: code.clone(),
+                value: "maybe".to_string(),
+            },
+            &["`maybe`", "`code`"],
+        ),
+        (Refused::NotAChoice { block: code.clone() }, &["`code` is no choice"]),
+        (Refused::NoSuchCell(cell.clone()), &["no cell `R9`"]),
+        (
+            Refused::NotAtItsLimit(cell.clone()),
+            &["`R9` is not at its limit", "waits at it for the owner"],
+        ),
+        (Refused::NoRoundUnderWay(RunId(3)), &["run 3", "under way"]),
+        (
+            Refused::NoSuchRound {
+                run: RunId(3),
+                round: 5,
+            },
+            &["run 3 has no round 5"],
+        ),
+        (Refused::NoSuchCall(CallId(8)), &["no call 8"]),
+        (Refused::AlreadyDone(CallId(8)), &["call 8 has its result already"]),
+        (Refused::NoSuchLine(line.clone()), &["line `planner`"]),
+        (Refused::NotToRelease, &["has not ended"]),
+        (Refused::NoSuchQuestion(question.clone()), &["no question `check`"]),
+        (
+            Refused::NoSuchVersion {
+                question: question.clone(),
+                version: 3,
+            },
+            &["`check`", "no version 3"],
+        ),
+        (
+            Refused::NotAnOption {
+                question: question.clone(),
+                option: 4,
+            },
+            &["`check`", "no option 4"],
+        ),
+        (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared"]),
+        (Refused::SaysNothing, &["says nothing"]),
+        (
+            Refused::ReadTooFar { after: 4, latest: 2 },
+            &["up to message 4", "holds 2"],
+        ),
+        (Refused::NotCancelled, &["not cancelled", "no cancel to reopen"]),
+        (
+            Refused::AlreadyStopped,
+            &["stopped already", "merge outside the engine"],
+        ),
+        (Refused::NotInstalled, &["not installed"]),
+        (Refused::NotPaused, &["not paused", "changes nothing"]),
+        (
+            Refused::HasEnded(End::Cancelled),
+            &["cancelled", "reopening it pauses it again"],
+        ),
+        (Refused::HasEnded(End::Merged), &["has merged", "no cell reads"]),
+        (
+            Refused::NotTheLatest {
+                question: question.clone(),
+                version: 1,
+                latest: Some(2),
+            },
+            &["version 1 of the question `check`", "latest, which is version 2"],
+        ),
+        (
+            Refused::NotTheLatest {
+                question: question.clone(),
+                version: 1,
+                latest: None,
+            },
+            &["version 1 of the question `check`", "withdrawn"],
+        ),
+        (
+            Refused::AlreadyAnswered {
+                question: question.clone(),
+                option: 2,
+            },
+            &["question `check`", "option 2 already"],
+        ),
+        (
+            Refused::RunLacks {
+                run: RunId(2),
+                what: "its start",
+            },
+            &["run 2", "lack its start", "cannot be carried on"],
+        ),
+        (
+            Refused::WithoutEnd(Decision::Ended(End::Merged)),
+            &["without end", "Ended(Merged)"],
+        ),
+        (no_remark(NoRemark::Ended), &["has ended", "no question of it waits"]),
+        (no_remark(NoRemark::Empty), &["remark says nothing"]),
+        (
+            no_remark(NoRemark::Withdrawn(question.clone())),
+            &["question `check` was withdrawn", "takes no remark"],
+        ),
+        (
+            no_remark(NoRemark::NotTheLatest {
+                question: question.clone(),
+                version: 1,
+                latest: Some(2),
+            }),
+            &[
+                "version 1 of the question `check`",
+                "which is version 2",
+                "remark on that",
+            ],
+        ),
+        (
+            no_remark(NoRemark::NotTheLatest {
+                question: question.clone(),
+                version: 1,
+                latest: None,
+            }),
+            &[
+                "version 1 of the question `check`",
+                "no version of its cell's questions",
+            ],
+        ),
+        (
+            no_remark(NoRemark::Answered {
+                question: question.clone(),
+                option: 2,
+            }),
+            &["question `check` is answered already", "option 2", "takes no remark"],
+        ),
+        (no_one(NoOne::Ended), &["has ended"]),
+        (
+            no_one(NoOne::NoneOfTheLine(line.clone())),
+            &["`planner`", "words of its own"],
+        ),
+        (no_one(NoOne::NotReached(line.clone())), &["`planner`", "has run"]),
+        (
+            no_one(NoOne::NotSpokenTo(cell.clone())),
+            &["`R9`", "no words of its own"],
+        ),
+        (no_one(NoOne::Skipped(cell.clone())), &["`R9`", "does not apply"]),
+    ];
+    let mut all = BTreeSet::new();
+    for (refused, parts) in &cases {
+        let words = driver::refused_clause(&flow.waits, refused);
+        for part in *parts {
+            assert!(
+                words.contains(part),
+                "{refused:?} is said {words:?}, which lacks {part:?}"
+            );
+        }
+        assert!(
+            !words.contains(['{', '}']),
+            "{refused:?} is said {words:?}, which has a place left unfilled"
+        );
+        all.insert(words);
+    }
+    assert_eq!(all.len(), cases.len(), "two refusals are said alike: {all:?}");
+    // A line or a cell the flow lacks is refused as the flow lacks it, whether it was named to a work or to its words.
+    for (named, refused) in [
+        (no_one(NoOne::NoSuchLine(line.clone())), Refused::NoSuchLine(line)),
+        (no_one(NoOne::NoSuchCell(cell.clone())), Refused::NoSuchCell(cell)),
+        (
+            no_remark(NoRemark::NoSuchQuestion(question.clone())),
+            Refused::NoSuchQuestion(question),
+        ),
+    ] {
+        assert_eq!(
+            driver::refused_clause(&flow.waits, &named),
+            driver::refused_clause(&flow.waits, &refused)
+        );
+    }
 }

@@ -219,8 +219,7 @@ mod tests {
         }
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(1)));
         let kept = held.work.clone();
-        held.hold_at_fault(kept, None)
-            .expect("the held work is held at its fault");
+        held.hold_at_fault(kept, None);
         assert_eq!(held.standing, Standing::AtFault);
         assert!(!held.turned.holds);
         assert_eq!(held.turned.wants, None);
