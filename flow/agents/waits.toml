@@ -42,10 +42,10 @@ stray = "The engine handed out {todo} for the work, which the work lacks. The ca
 # engine's look at the work; `dependencies` its write of what the work's item depends on; `slot` its look at the work
 # as it gave out the turn to check and merge, or a slot; `together` its pause or letting on of every work going on,
 # together; `start` its reading of the work's records as it started; `outside_write` the write of what a source outside
-# the works says, `{block}` the block; `round` what a carrier gave of a round of run `{run}`; `call` what it gave of the result of
-# call `{call}`; `fork` what it gave of a fork of run `{run}`, round `{round}`; `ping` of a keep-warm ping of the line
-# `{line}`; `host` what the host of the project's repository said of a run's times or of a pull request; `carrier` any
-# other thing a carrier gave.
+# the works says, `{block}` the block; `round` what a carrier gave of a round of run `{run}`; `call` what it gave of the
+# result of call `{call}`; `fork` what it gave of a fork of run `{run}`, round `{round}`; `ping` of a keep-warm ping of
+# the line `{line}`; `host` what the host of the project's repository said of a run's times or of a pull request;
+# `carrier` any other thing a carrier gave.
 [refused_from]
 look = "The engine's look at the work"
 dependencies = "The engine's write of what the work's item depends on"
@@ -65,8 +65,9 @@ carrier = "What a carrier gave"
 # a line of cells, `{run}` a run, `{round}` a round of it, `{call}` a call, `{question}` a question, `{version}` its
 # version, `{option}` its option, `{place}` a place in the work's records, `{after}` the message of an item's talk that
 # a message says it read up to, `{latest}` the latest message the talk holds or the latest version of a question,
-# `{lack}` what a run's records lack, `{decision}` the last decision of a walk that goes round without end. A person whose request the work refuses is told by the same clause, on the owner's page
-# and in the command line, so that a refusal has these words and no others.
+# `{lack}` what a run's records lack, `{decision}` the last decision of a walk that goes round without end. A person
+# whose request the work refuses is told by the same clause, on the owner's page and in the command line, so that a
+# refusal has these words and no others.
 [refused_why]
 no_such_block = "the flow has no block `{block}`"
 not_theirs_person = "people do not write the block `{block}`"
