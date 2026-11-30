@@ -28,6 +28,7 @@ mod pending;
 mod questions;
 mod rebuilt;
 mod refused;
+mod remarking;
 mod room;
 mod sessions;
 mod stalling;

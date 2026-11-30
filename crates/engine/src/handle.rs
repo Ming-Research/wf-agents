@@ -14,6 +14,7 @@ use flow::{Compiled, Kind};
 use crate::asked;
 use crate::event::{Effect, Event, Gate, Hold, Refused};
 use crate::handed_in;
+use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
     Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, SaidSession,
@@ -167,6 +168,8 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Time, event: E
     match event {
         // A call of a work that has ended is withdrawn, and is not held.
         Event::Held { .. } => {}
+        // A remark is refused for the end itself, whatever flow would number the versions it names.
+        Event::Remarked { .. } => return Err(Refused::NoRemark(NoRemark::Ended)),
         // What a round of a run abandoned came to is dropped, as [`take`] drops it; what it took is kept.
         Event::Returned { run, spent, .. } | Event::Failed { run, spent, .. } => {
             if began(work, run) == ended(work, run) {
@@ -603,6 +606,11 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             asked::answer(flow, work, question, version, option)?;
             asked::tell(flow, work);
         }
+        Event::Remarked {
+            question,
+            version,
+            text,
+        } => remark::write(flow, work, question, version, text).map_err(Refused::NoRemark)?,
         Event::Said { to, words } => spoken::said(flow, work, to, words, effects)?,
         Event::SaidToRound { run, versions } => spoken::heard(flow, work, run, versions)?,
         Event::Anew { line, why } => {
