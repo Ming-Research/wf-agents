@@ -2,7 +2,8 @@
 //! agents go on at once than there are slots, a work whose round ends keeping its slot for its next round, and a slot
 //! that comes free going to the works that wait for one in the engine's order; the slots the owner sets take effect at
 //! once, those added given away as they are and none begun while more are under way than the slots allow; and the
-//! owner's pause of everything, kept in the store, holds back what each work's own pause would until it is lifted.
+//! owner's Pause all, a pause of each work going on kept in the store, holds back what the work's own pause would until
+//! it is let on, Start all letting on every work of a batch.
 
 use decide::Holder;
 use driver::{Asked, NewItem};
@@ -243,7 +244,7 @@ fn the_time_a_work_waited_for_a_slot_is_what_its_time_went_to_as_a_wait_for_one(
     let kept = d.work(one).expect("the work is there");
     let stretches = driver::time::stretches(
         &kept,
-        d.everything_spans(),
+        d.retired_spans(),
         &d.stop_spans(),
         &d.outside_spans(),
         Vec::new(),
@@ -452,95 +453,153 @@ fn a_work_whose_pause_waited_for_an_item_that_ended_begins_nothing_until_it_is_l
 }
 
 #[test]
-fn the_pause_of_everything_holds_back_every_work_and_lifted_lets_on_all_but_those_paused_themselves() {
-    let mut h = H::with_slots(flows(), 2);
-    assert_eq!(h.pause_everything(true), []);
-    assert!(h.d().everything_paused().is_some());
-    let (_, going) = h.add_let_on(new_item("going", &[], "plain"));
-    let (_, held) = h.add(new_item("held", &[], "plain"));
-    assert_eq!(rounds(&h.d().pending()), []);
-    assert!(matches!(h.decision(going), Decision::Paused { .. }));
-    assert_eq!(h.d().held(going), Some(Holder::Everything));
-    assert_eq!(h.d().held(held), None, "never started, it would begin no round");
-    // Set again, it changes nothing, and is kept once.
-    h.arm(Plan::Never);
-    assert_eq!(h.pause_everything(true), []);
-    assert_eq!(h.ops(), []);
-    let todos = h.pause_everything(false);
-    assert_eq!(rounds(&todos), [(going, "write".to_string(), 1)]);
-    assert!(
-        matches!(h.decision(held), Decision::Stalled { .. }),
-        "{:?}",
-        h.decision(held)
+fn pause_all_pauses_each_work_going_on_and_start_all_lets_on_all_but_those_let_on_or_paused_by_hand() {
+    let mut h = H::with_slots(flows(), 3);
+    let (_, a) = h.add_let_on(new_item("a", &[], "judged"));
+    let (_, b) = h.add_let_on(new_item("b", &[], "judged"));
+    let (_, never) = h.add(new_item("never let on", &[], "plain"));
+    let (_, theirs) = h.add_let_on(new_item("paused by hand", &[], "judged"));
+    h.on(
+        theirs,
+        Event::Paused {
+            by: Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+        },
     );
-    assert!(h.d().everything_paused().is_none());
+    assert_eq!(rounds(&h.hands_in(theirs, &[("text", None)])), []);
+    // The rounds under way go on; each work going on, and only those, is paused, in one batch.
+    assert_eq!(h.pause_all(), []);
+    assert_eq!(h.d().paused_together().by_owner, 2);
+    assert_eq!(h.d().held(never), None, "never started, it would begin no round");
+    // What the rounds hand in is taken, and the next round of each work begins when it is let on.
+    assert_eq!(rounds(&h.hands_in(a, &[("text", None)])), []);
+    assert_eq!(h.d().held(a), Some(Holder::Pause));
+    // A work let on by hand since is no longer one of the batch's.
+    assert_eq!(h.let_on(b), []);
+    assert_eq!(h.d().paused_together().by_owner, 1);
+    assert_eq!(rounds(&h.hands_in(b, &[("text", None)])), [(b, "judge".to_string(), 1)]);
+    let todos = h.start_all();
+    assert_eq!(rounds(&todos), [(a, "judge".to_string(), 1)]);
+    assert_eq!(h.d().paused_together(), driver::PausedTogether::default());
+    assert!(
+        matches!(h.decision(never), Decision::Stalled { .. }),
+        "{:?}",
+        h.decision(never)
+    );
+    assert!(
+        matches!(h.decision(theirs), Decision::Paused { .. }),
+        "{:?}",
+        h.decision(theirs)
+    );
 }
 
 #[test]
-fn a_round_under_way_goes_on_under_the_pause_of_everything_and_what_it_hands_in_is_taken() {
+fn a_round_under_way_goes_on_under_pause_all_and_what_it_hands_in_is_taken() {
     let mut h = H::with_slots(flows(), 2);
     let (_, work) = h.add_let_on(new_item("work", &[], "judged"));
-    h.pause_everything(true);
+    assert_eq!(h.pause_all(), []);
     let todos = h.hands_in(work, &[("text", None)]);
     assert_eq!(rounds(&todos), []);
     assert!(h.d().work(work).expect("the work").work.records.finished.len() == 1);
-    assert_eq!(h.d().held(work), Some(Holder::Everything));
-    assert_eq!(rounds(&h.pause_everything(false)), [(work, "judge".to_string(), 1)]);
+    assert_eq!(h.d().held(work), Some(Holder::Pause));
+    assert_eq!(rounds(&h.start_all()), [(work, "judge".to_string(), 1)]);
 }
 
 #[test]
-fn the_pause_of_everything_holds_across_a_stop_and_the_store_keeps_it() {
+fn a_batch_of_the_owner_holds_across_a_stop_and_the_store_keeps_it() {
     let mut h = H::with_slots(flows(), 2);
-    h.pause_everything(true);
-    let paused = h.d().everything_paused();
     let (_, work) = h.add_let_on(new_item("work", &[], "plain"));
-    assert_eq!(h.reopen(), []);
-    assert_eq!(h.d().everything_paused(), paused, "the owner's pause is kept as it was");
+    h.pause_all();
+    let paused = h.d().paused_together();
+    assert_eq!(paused.by_owner, 1);
+    let pending = h.d().pending();
+    assert_eq!(h.reopen(), pending);
+    assert_eq!(h.d().paused_together(), paused, "the owner's batch is kept as it was");
+    h.hands_in(work, &[("text", None)]);
     assert!(matches!(h.decision(work), Decision::Paused { .. }));
-    let todos = h.pause_everything(false);
-    assert_eq!(rounds(&todos), [(work, "write".to_string(), 1)]);
-    // Opened again with no work going on, the driver pauses nothing.
+    let todos = h.start_all();
+    assert_eq!(todos.len(), 1, "the merge is carried out once the work is let on");
+    // Opened again with no work paused together, the driver pauses nothing.
     h.on(
         work,
         Event::Paused {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     h.reopen();
-    assert_eq!(h.d().everything_paused(), None);
+    assert_eq!(h.d().paused_together(), driver::PausedTogether::default());
+    assert!(!h.ops().contains(&Op::PauseBatch));
 }
 
 #[test]
-fn opened_again_the_driver_gives_the_free_slots_in_its_order() {
-    let mut h = H::with_slots(flows(), 1);
-    h.pause_everything(true);
+fn start_all_gives_the_free_slots_in_the_engines_order() {
+    let mut h = H::with_slots(flows(), 3);
     let works: Vec<WorkNumber> = (0..3)
-        .map(|i| h.add_let_on(new_item(&format!("{i}"), &[], "plain")).1)
+        .map(|i| h.add_let_on(new_item(&format!("{i}"), &[], "judged")).1)
         .collect();
+    h.pause_all();
+    // Each round ends and none begins the next, so no work holds a slot; then there is one slot to give.
+    for work in &works {
+        assert_eq!(rounds(&h.hands_in(*work, &[("text", None)])), []);
+    }
+    h.set_slots(1);
     h.reopen();
-    let todos = h.pause_everything(false);
-    assert_eq!(rounds(&todos), [(works[0], "write".to_string(), 1)]);
+    let todos = h.start_all();
+    assert_eq!(rounds(&todos), [(works[0], "judge".to_string(), 1)]);
     assert_eq!(h.decision(works[1]), waits_for_a_slot());
     assert_eq!(h.decision(works[2]), waits_for_a_slot());
 }
 
 #[test]
-fn a_pause_of_everything_the_store_fails_to_keep_stops_the_driver_and_is_not_kept() {
+fn a_pause_all_the_store_fails_to_keep_stops_the_driver_and_is_not_kept() {
     let mut h = H::with_slots(flows(), 2);
+    h.add_let_on(new_item("work", &[], "plain"));
     h.arm(Plan::Fail {
-        op: Some(Op::PauseEverything),
+        op: Some(Op::PauseBatch),
         n: 1,
         on: false,
     });
     let now = h.now();
-    assert!(matches!(
-        h.try_pause_everything(now, true),
-        Outcome::Stopped { kept: false }
-    ));
+    assert!(matches!(h.try_pause_all(now), Outcome::Stopped { kept: false }));
     h.reopen();
-    assert!(h.d().everything_paused().is_none());
+    let together = h.d().paused_together();
+    assert_eq!(
+        (together.by_owner, together.by_engine),
+        (0, 1),
+        "the engine paused it as it opened"
+    );
+}
+
+#[test]
+fn a_pause_all_the_store_fails_to_keep_whole_is_kept_as_far_as_it_got() {
+    let mut h = H::with_slots(flows(), 2);
+    let (_, first) = h.add_let_on(new_item("first", &[], "plain"));
+    let (_, second) = h.add_let_on(new_item("second", &[], "plain"));
+    // The batch and the first work's pause are kept; the second work's is not.
+    h.arm(Plan::Fail {
+        op: Some(Op::Save),
+        n: 2,
+        on: false,
+    });
+    let now = h.now();
+    assert!(matches!(h.try_pause_all(now), Outcome::Stopped { kept: true }));
+    h.reopen();
+    let by_hand = |h: &H, work| {
+        h.d()
+            .work(work)
+            .and_then(|kept| decide::pause(&kept.work.records).map(|p| (p.by, p.batch)))
+    };
+    assert_eq!(by_hand(&h, first), Some((Pauser::Owner, Some(1))));
+    assert_eq!(
+        by_hand(&h, second),
+        Some((Pauser::Engine, Some(2))),
+        "the engine paused the rest as it opened"
+    );
 }
 
 // A work that waits for a slot and is paused by the owner meanwhile waited for the slot until the pause and again from
@@ -564,6 +623,7 @@ fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     let paused = Time(h.clock);
@@ -581,7 +641,7 @@ fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_
     let kept = d.work(one).expect("the work is there");
     let stretches = driver::time::stretches(
         &kept,
-        d.everything_spans(),
+        d.retired_spans(),
         &d.stop_spans(),
         &d.outside_spans(),
         Vec::new(),

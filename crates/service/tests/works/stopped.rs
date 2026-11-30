@@ -58,16 +58,20 @@ impl Storage for Failing {
         self.store.load(work)
     }
 
-    fn everything_paused(&self) -> Result<Option<store::EverythingPaused>, store::Fault> {
-        self.store.everything_paused()
+    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
+        self.store.keep_pause_batch(at)
     }
 
-    fn pause_everything(&mut self, paused: bool, by: decide::Pauser, at: Time) -> Result<(), store::Fault> {
-        self.store.pause_everything(paused, by, at)
+    fn pause_batches(&self) -> Result<Vec<store::PauseBatch>, store::Fault> {
+        self.store.pause_batches()
     }
 
-    fn everything_pauses(&self) -> Result<Vec<store::PauseOfEverything>, store::Fault> {
-        self.store.everything_pauses()
+    fn retired_pauses(&self) -> Result<Vec<store::RetiredPause>, store::Fault> {
+        self.store.retired_pauses()
+    }
+
+    fn end_retired_pause(&mut self, at: Time) -> Result<(), store::Fault> {
+        self.store.end_retired_pause(at)
     }
 
     fn keeping_warm(&self) -> Result<bool, store::Fault> {

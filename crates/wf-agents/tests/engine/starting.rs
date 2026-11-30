@@ -186,7 +186,7 @@ fn a_command_with_no_engine_to_talk_to_says_so() {
 }
 
 #[test]
-fn started_again_on_a_work_going_on_the_engine_holds_everything_until_the_owner_lets_it_on() {
+fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it_on() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     engine.says(&[
@@ -207,8 +207,11 @@ fn started_again_on_a_work_going_on_the_engine_holds_everything_until_the_owner_
     drop(engine);
 
     let engine = Engine::start(&place);
-    let held = "The engine started with works going on and holds every work until the owner has looked: none begins \
-                a round but to answer a note, until `wf-agents resume --all`";
+    let held = "1 paused together by the engine as it started with works going on; none begins a round but to answer a \
+                note, until `wf-agents resume --all` or each is let on";
+    let waiting = "The engine started with works going on and paused them together until the owner has looked: 1 still \
+                   wait, and none begins a round but to answer a note, until `wf-agents resume --all` or each is let on. \
+                   For ";
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
@@ -219,13 +222,13 @@ fn started_again_on_a_work_going_on_the_engine_holds_everything_until_the_owner_
     // `wait` says first, of what stands, that the engine waits for the owner.
     let said = engine.says(&["wait", "--for", "0"]);
     assert!(
-        (said.lines().nth(1)).is_some_and(|line| line.starts_with(&format!("{held}, for "))),
+        (said.lines().nth(1)).is_some_and(|line| line.starts_with(waiting)),
         "{said}"
     );
-    // The answer is taken, and the plan's next round waits for the owner to let everything on.
+    // The answer is taken, and the plan's next round waits for the owner to let the work on.
     engine.says(&["let-go", "1", "--call", "2"]);
     engine.until(&["list"], |line| {
-        plain_line(line).ends_with("held back at plan by the pause of everything")
+        plain_line(line).contains("paused at plan by the engine.")
     });
     assert!(engine.says(&["resume", "--all"]).starts_with("Works go on; "));
     engine.until(&["list", "--all"], |line| plain_line(line).ends_with(": merged"));

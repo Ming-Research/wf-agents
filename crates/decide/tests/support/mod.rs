@@ -587,6 +587,7 @@ impl World {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         });
     }
 
@@ -599,6 +600,7 @@ impl World {
             by: Pauser::Engine,
             why: Some(why.to_string()),
             waits_for: Vec::new(),
+            batch: None,
         });
     }
 
@@ -618,6 +620,7 @@ impl World {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         });
     }
 

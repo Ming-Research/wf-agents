@@ -34,11 +34,10 @@
 //! answers the owner, and lets nothing else a person writes pass. Such a run has its rounds while the work is paused
 //! ([`hold`]), and once it has finished what it wrote waits, as anything else does, for the work to be let on.
 //!
-//! The owner's pause of everything holds back what the work's own pause does, and the walk reads it, as it reads
-//! whether a slot is free and whether it is the work's turn to check and merge, from what the scheduler gives it
-//! ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers a note as
-//! much as any other; where it is not the work's turn, a cell that takes the turn waits for it, and the turn is asked
-//! after the pause and before the slot.
+//! The walk reads whether a slot is free and whether it is the work's turn to check and merge from what the scheduler
+//! gives it ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers a
+//! note as much as any other; where it is not the work's turn, a cell that takes the turn waits for it, and the turn is
+//! asked after the pause and before the slot.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -245,9 +244,8 @@ pub fn ended_at(end: End, records: &Records) -> Option<Seq> {
     }
 }
 
-/// What the work does next, in the room the engine leaves it: under the owner's pause of everything it begins what it
-/// would begin were it paused itself, where it is not the work's turn a cell that takes the turn waits for it, and
-/// where no slot is free a cell that takes one waits for it.
+/// What the work does next, in the room the engine leaves it: where it is not the work's turn a cell that takes the
+/// turn waits for it, and where no slot is free a cell that takes one waits for it.
 pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     if let Err(fault) = check(records) {
         return Decision::Fault(fault);
@@ -281,7 +279,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     }
     // A round under way is dealt with only for a cell before it that the owner turned to.
     if let Some(run) = walk.runs.values().find(|r| r.under_way()) {
-        if let Some((turned_to, block, version)) = walk.stopping(run, room) {
+        if let Some((turned_to, block, version)) = walk.stopping(run) {
             // An agent's round is told to hand in what it has, and its cell runs again later. An act of the engine's
             // has nothing to be told, and the last cell's finish ends the work, with no later run: each is stopped.
             let tells = (walk.flow.place(&run.started.cell)).is_some_and(|i| i + 1 < cells.len() && cells[i].slot);
@@ -372,7 +370,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
         }
         // A pause holds back the run, unless it is for a note a person wrote or the owner turning to the cell:
         // everything before this is decided whether or not the work is paused.
-        if (paused(records) || room.paused) && !walk.for_a_note(i, &because, None) {
+        if paused(records) && !walk.for_a_note(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
         }
         if cell.turn && !room.turn {
@@ -715,7 +713,7 @@ pub fn hold(flow: &Flow, records: &Records, run: RunId) -> Hold {
 
 /// What holds back the run's rounds in the room the engine leaves the work: every round, where its cell takes the turn
 /// and it is not the work's, or takes a slot and none is free; otherwise what the pause of the work would hold back
-/// ([`hold`]), where the work is paused or the owner's pause of everything holds.
+/// ([`hold`]), where the work is paused.
 pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
     let walk = Walk::new(flow, records);
     let Some(r) = walk.runs.get(&run) else {
@@ -727,7 +725,7 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
     if !room.slot && (flow.place(&r.started.cell)).is_none_or(|i| flow.cells()[i].slot) {
         return Hold::Rounds;
     }
-    if !paused(records) && !room.paused {
+    if !paused(records) {
         return Hold::Nothing;
     }
     match flow.place(&r.started.cell) {
@@ -1463,9 +1461,9 @@ impl<'a> Walk<'a> {
     /// has. Of the cells before the run's that apply, the first to which something that
     /// [interrupts](Flow::interrupts) is new, whose preconditions hold, that is at no limit, that the pause lets run,
     /// and that has no run at rest of its own.
-    fn stopping(&self, run: &RunView<'a>, room: Room) -> Option<(CellId, BlockId, Seq)> {
+    fn stopping(&self, run: &RunView<'a>) -> Option<(CellId, BlockId, Seq)> {
         let place = self.flow.place(&run.started.cell)?;
-        let paused = paused(self.records) || room.paused;
+        let paused = paused(self.records);
         (0..place).filter(|&j| self.applies(j)).find_map(|j| {
             let cell = &self.flow.cells()[j];
             if self.runs.values().any(|r| r.open() && r.started.cell == cell.id) {

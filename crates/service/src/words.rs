@@ -329,13 +329,7 @@ pub fn refused_words(refused: &Refused) -> String {
         Refused::NotToRelease => {
             "the work has not ended, or something of it is under way: it has nothing to let go".to_string()
         }
-        Refused::NotPaused { everything: false } => {
-            "the work is not paused, so letting it on changes nothing".to_string()
-        }
-        Refused::NotPaused { everything: true } => {
-            "the work is not paused itself: the pause of every work holds it back, and only lifting that lets it go on"
-                .to_string()
-        }
+        Refused::NotPaused => "the work is not paused, so letting it on changes nothing".to_string(),
         Refused::HasEnded(End::Cancelled) => {
             "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again"
                 .to_string()
@@ -629,14 +623,7 @@ mod tests {
                 Refused::ReadTooFar { after: 4, latest: 2 },
                 &["up to message 4", "holds 2"],
             ),
-            (
-                Refused::NotPaused { everything: false },
-                &["not paused", "changes nothing"],
-            ),
-            (
-                Refused::NotPaused { everything: true },
-                &["not paused itself", "pause of every work", "lifting that"],
-            ),
+            (Refused::NotPaused, &["not paused", "changes nothing"]),
             (
                 Refused::HasEnded(End::Cancelled),
                 &["cancelled", "reopening it pauses it again"],

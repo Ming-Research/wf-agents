@@ -10,7 +10,7 @@ use service::{Act, Acted, Carriers, Message, Round, RoundReply, Rounds, Script, 
 use store::Store;
 use work::{Back, Call, Handed, Spent, Time, Work};
 
-use crate::{START, Trial, act_on, add_to, new_item, trial_dir, trial_flow};
+use crate::{START, Trial, act_on, add_to, as_kept_by_time, new_item, trial_dir, trial_flow};
 
 const WHY: &str = "The agent's program could not start.";
 
@@ -102,8 +102,9 @@ async fn a_restart_while_the_work_is_paused_hands_out_nothing_and_the_owners_res
 }
 
 /// Everything kept of the work but when each thing happened, which a stop puts off, and so the time until which a
-/// wait of the engine's is.
-fn kept_but_times(work: &Work) -> Work {
+/// wait of the engine's is, told as a text that says the same whether or not the process stopped on the way
+/// ([`as_kept_by_time`]).
+fn kept_but_times(work: &Work) -> String {
     let calls = (work.calls.iter())
         .map(|(call, what)| {
             let what = match what {
@@ -116,21 +117,17 @@ fn kept_but_times(work: &Work) -> Work {
             (*call, what)
         })
         .collect();
-    Work {
-        moments: Vec::new(),
-        calls,
-        ..work.clone()
-    }
+    as_kept_by_time(&Work { calls, ..work.clone() })
 }
 
 /// The trial work with the failing script taken to its end, the owner letting it on whenever the engine paused it,
 /// with the process stopped and started again after each of these steps.
-async fn history(stops: &[usize]) -> (Work, usize) {
+async fn history(stops: &[usize]) -> (String, usize) {
     history_of(failing(), stops).await
 }
 
 /// The trial work with this script taken to its end, as [`history`] takes it.
-async fn history_of(script: Script, stops: &[usize]) -> (Work, usize) {
+async fn history_of(script: Script, stops: &[usize]) -> (String, usize) {
     let mut trial = Trial::with(script);
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();

@@ -14,8 +14,7 @@
 //! - [`questions`]: the questions put to the owner and the answers, as they stand.
 //! - [`walk`]: the decision: which cell runs, which run goes on.
 //! - [`run`]: what a run that goes on does next.
-//! - [`room`]: what the engine as a whole leaves a work room for: the owner's pause of everything, the slots, and the
-//!   turn of a project.
+//! - [`room`]: what the engine as a whole leaves a work room for: the slots and the turn of a project.
 //! - [`view`](mod@view): a work as it is now, for whoever shows it.
 
 pub mod flow;

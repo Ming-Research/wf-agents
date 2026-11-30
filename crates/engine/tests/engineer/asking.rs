@@ -270,6 +270,7 @@ fn a_work_past_its_plans_reviews_as_the_flow_is_installed_is_asked_about_once_an
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
     w.flow = engineer();

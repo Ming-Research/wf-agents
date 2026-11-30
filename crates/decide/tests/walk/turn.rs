@@ -9,9 +9,8 @@ use decide::{Room, Test, TestKind, comes_to_turn, decide_in, hold_in, keeps_turn
 
 use super::*;
 
-/// Another work of the project holds the turn, a slot free, nothing paused.
+/// Another work of the project holds the turn, a slot free.
 const NOT_OURS: Room = Room {
-    paused: false,
     slot: true,
     turn: false,
 };
@@ -67,7 +66,6 @@ fn where_it_is_not_the_works_turn_a_cell_that_takes_it_waits_and_one_that_takes_
 fn the_pause_comes_before_the_turn_and_the_turn_before_the_slot() {
     let w = planned();
     let neither = Room {
-        paused: false,
         slot: false,
         turn: false,
     };
@@ -78,12 +76,10 @@ fn the_pause_comes_before_the_turn_and_the_turn_before_the_slot() {
             on: vec![Waited::Turn],
         }
     );
-    let paused_too = Room {
-        paused: true,
-        ..neither
-    };
+    let mut paused = planned();
+    paused.pause();
     assert!(matches!(
-        decide_in(&w.flow, &w.records, paused_too),
+        decide_in(&paused.flow, &paused.records, neither),
         Decision::Paused { cell } if cell.as_str() == "check"
     ));
 }

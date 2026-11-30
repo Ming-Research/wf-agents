@@ -2879,6 +2879,7 @@ mod tests {
             by,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         }
     }
 

@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 69);
+    assert_eq!(tables.len(), 70);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -136,6 +136,7 @@ fn kept_before() -> Work {
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     d.wrote("request", Outsider::Person, None);
     d.on(Event::Resumed);
@@ -362,6 +363,44 @@ fn a_file_of_version_43_is_migrated_and_each_of_its_tries_reads_as_run_with_clau
     }
     before.said_sessions.clear();
     assert_eq!(loaded, before, "the rest is read as it was kept");
+}
+
+// A file of version 46 is migrated: each pause it kept is carried as it was and names no batch, and the table of the
+// batches is added, empty. Fails where the migration changes a pause, puts one in a batch, or leaves the table out.
+// Milliseconds.
+#[test]
+fn a_file_of_version_46_is_migrated_keeping_each_pause_as_it_was_in_no_batch_and_with_a_table_for_batches() {
+    let mut d = Driver::new();
+    history(&mut d);
+    let work = d.work;
+    let (old, new) = kept_in(46, &work);
+    let before = dump(&old.path);
+    assert!(!before["pauses"].is_empty(), "the work was paused");
+    assert!(
+        !before.contains_key("pause_batches"),
+        "a file of version 46 has no batches"
+    );
+    let store = old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    let after = dump(&old.path);
+    let mut in_no_batch: Vec<Vec<String>> = (before["pauses"].iter())
+        .map(|row| {
+            let mut row = row.clone();
+            row.push("Null".to_string());
+            row
+        })
+        .collect();
+    in_no_batch.sort();
+    assert_eq!(after["pauses"], in_no_batch);
+    assert_eq!(after["pause_batches"], Vec::<Vec<String>>::new());
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert!(loaded.records.pauses.iter().all(|pause| pause.batch.is_none()));
+    assert_eq!(loaded, work, "the rest is read as it was kept");
 }
 
 #[test]
@@ -774,7 +813,12 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
     let after = dump(&old.path);
     let spends = ["spent", "pinged", "forked"];
     for (table, rows) in &before {
-        if table == "schema_version" || table == "ran" || table == "items" || spends.contains(&table.as_str()) {
+        if table == "schema_version"
+            || table == "ran"
+            || table == "items"
+            || table == "pauses"
+            || spends.contains(&table.as_str())
+        {
             continue;
         }
         // Version 45 drops the table of the readings of the observations, which no row was ever written to.
@@ -823,6 +867,17 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         told_apart.sort();
         assert_eq!(after[table], told_apart, "the rows of {table}");
     }
+    // Each pause's row is carried whole, and names no batch: the column a later version added to it holds none.
+    assert!(!before["pauses"].is_empty(), "the work was paused");
+    let mut in_no_batch: Vec<Vec<String>> = (before["pauses"].iter())
+        .map(|row| {
+            let mut row = row.clone();
+            row.push("Null".to_string());
+            row
+        })
+        .collect();
+    in_no_batch.sort();
+    assert_eq!(after["pauses"], in_no_batch);
     // Each item's row is carried whole, and continues nothing: the column a later version added to it holds none.
     assert!(!before["items"].is_empty(), "the work has an item");
     let mut continuing_nothing: Vec<Vec<String>> = (before["items"].iter())

@@ -1,17 +1,15 @@
 //! What the engine as a whole leaves a work room for, beside the work's own records.
 //!
-//! Three things hold back every work at once, and none is a cell or a block: the owner's pause of everything, the
-//! slots, which bound how many rounds of
+//! Two things hold back every work at once, and neither is a cell or a block: the slots, which bound how many rounds of
 //! agents go on at once, and the turn of a project, which lets one work of a project at a time check and merge. The
 //! scheduler works them out, from the records it keeps of the installation, the settings and the records of every work,
 //! and the walk reads them as given ([`Room`]), so that what a work does next is still a function of what it is given
-//! alone (principle `decide-purely`).
+//! alone (principle `decide-purely`). No pause is among them: every pause is a work's own, and the walk reads it from
+//! the work's records.
 //!
-//! The pause of everything holds back what the work's own pause holds back, and nothing else: a run that answers a
-//! note, a person's words to its cell, still has its rounds. A slot is wanted by every round of a cell that takes one,
-//! a round that answers a note among them, and by nothing that begins no round: what a round handed in is taken, and
-//! the calls it asked for are made, whether a slot is free or not. The turn is wanted by every round of a cell that
-//! takes it, and likewise by nothing else.
+//! A slot is wanted by every round of a cell that takes one, a round that answers a note among them, and by nothing
+//! that begins no round: what a round handed in is taken, and the calls it asked for are made, whether a slot is free
+//! or not. The turn is wanted by every round of a cell that takes it, and likewise by nothing else.
 //!
 //! The turn is a function of the records of the works of a project: a work holds it from a round of a cell that takes
 //! it for as long as its walk stays at such cells, and the work that has wanted it longest is the one to have it next.
@@ -27,8 +25,6 @@ use crate::walk::{Decision, Waited, decide, ended, read_runs};
 /// What the engine leaves room for, as the scheduler gives it to the walk of one work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Room {
-    /// Whether the owner's pause of everything holds.
-    pub paused: bool,
     /// Whether a slot is free for the work, were it to begin a round of a cell that takes one.
     pub slot: bool,
     /// Whether it is the work's turn to check and merge, were it to begin a round of a cell that takes the turn: no
@@ -37,12 +33,8 @@ pub struct Room {
 }
 
 impl Room {
-    /// Room for everything: nothing is paused, a slot is free, and it is the work's turn.
-    pub const FREE: Room = Room {
-        paused: false,
-        slot: true,
-        turn: true,
-    };
+    /// Room for everything: a slot is free, and it is the work's turn.
+    pub const FREE: Room = Room { slot: true, turn: true };
 }
 
 impl Default for Room {
@@ -56,8 +48,6 @@ impl Default for Room {
 pub enum Holder {
     /// The work's own pause, by the owner or by the engine.
     Pause,
-    /// The owner's pause of everything.
-    Everything,
     /// No slot is free.
     Slot,
     /// It is not the work's turn: another work of its project holds the turn, or has wanted it longer.
@@ -95,8 +85,7 @@ fn takes_turn(flow: &Flow, cell: &CellId) -> bool {
 /// failed and is tried again, and the merge that follows a check that passed are one hold; the work lets go as its walk
 /// stands anywhere else (it was sent back, waits for main, for an answer or for the owner's word, has ended), and as its
 /// own pause, the owner's or the engine's after rounds that failed, holds it once its round under way has ended. A pause
-/// set and lifted while the round was under way does not end it; the owner's pause of everything is no pause of the
-/// work's own, and does not.
+/// set and lifted while the round was under way does not end it.
 ///
 /// A work holds the turn only while this has held at every moment since its round of such a cell began: once it let go,
 /// its walk coming back to such a cell takes the turn back no more, and the hold begins again only with the work's next

@@ -295,11 +295,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         println!("The owner's pages are at {}", works_page(address));
         println!("wf-agents {}", crate::VERSION);
-        let held = web::works::Engine::of(service.driver()).paused.map(|paused| paused.by);
-        if held == Some(web::works::Pauser::Engine) {
+        if web::works::Engine::of(service.driver()).stopped.by_engine > 0 {
             println!(
-                "Works were going on when the engine stopped: every work is held until the owner has looked and lets \
-                 them go on with `wf-agents resume --all`."
+                "Works were going on when the engine stopped: each is paused until the owner has looked and lets them \
+                 go on with `wf-agents resume --all`."
             );
         }
         match loop_and_server(service.run(inbox), web::serve(listener, router)).await {

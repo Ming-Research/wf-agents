@@ -157,6 +157,7 @@ fn pauses(h: &mut H, work: WorkNumber) {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         },
     );
 }
@@ -280,14 +281,14 @@ fn a_work_of_another_project_is_not_held_by_the_turn_of_this_one() {
 }
 
 #[test]
-fn the_pause_of_everything_keeps_the_work_that_holds_the_turn_its_turn() {
+fn pause_all_keeps_the_work_that_holds_the_turn_its_turn() {
     let (mut h, works, _) = due(2);
     let (a, b) = (works[0], works[1]);
-    h.pause_everything(true);
+    h.pause_all();
     // What the round under way hands in is taken, and the merge does not begin while the pause holds.
     assert_eq!(finishes(&mut h, a, "verdict"), []);
-    // Lifted, the holder goes on to its merge and the other work does not begin its check.
-    assert_eq!(begun(&h.pause_everything(false)), [(a, "land".to_string(), 1)]);
+    // Let on, the holder goes on to its merge and the other work does not begin its check.
+    assert_eq!(begun(&h.start_all()), [(a, "land".to_string(), 1)]);
     assert_eq!(h.d().held(b), Some(Holder::Turn));
 }
 
@@ -382,7 +383,7 @@ fn a_work_that_waited_for_a_work_that_ended_still_draws_the_wait_once_another_ve
             .collect();
         let stretches = driver::time::stretches(
             &kept,
-            driver.everything_spans(),
+            driver.retired_spans(),
             &driver.stop_spans(),
             &driver.outside_spans(),
             turns,

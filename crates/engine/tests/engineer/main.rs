@@ -835,6 +835,7 @@ impl Random {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         if !(d.paused && self.paused_it && !checking) {
@@ -1252,6 +1253,7 @@ impl Random {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             };
         }
         if paused && passed_before_merge(d, &self.roles) {
@@ -1358,6 +1360,7 @@ impl Random {
                     by: Pauser::Owner,
                     why: None,
                     waits_for: Vec::new(),
+                    batch: None,
                 }
             }),
             // A person commits on the work's branch, outside any round: nothing is written until a carrier reads it.

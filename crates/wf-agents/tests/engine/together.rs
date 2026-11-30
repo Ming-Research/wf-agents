@@ -1,44 +1,30 @@
-//! The owner's pause of everything from the command line: set and lifted, said with the slots by `list`, holding back a
-//! work the owner let on, which then goes on by itself once it is lifted. And the stop of the engine, which is asked for
-//! on the command line alone.
+//! Pause all and Start all from the command line: pressed, said with the slots by `list`; a work going on is paused with
+//! the others in the batch and goes on again once `resume --all` lets it on. And the stop of the engine, which is asked
+//! for on the command line alone.
 
 use crate::{Engine, Place, SCRIPT, plain};
 
 #[test]
-fn everything_is_paused_and_let_on_again_from_the_command_line() {
+fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_command_line() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    let paused = "Every work is paused: none begins a round but to answer a note, until `wf-agents resume --all`";
-    assert_eq!(
-        engine.says(&["pause", "--all"]),
-        format!("{paused}; 0 of 2 slots taken.\n")
-    );
-    assert_eq!(
-        engine.says(&[
-            "add",
-            "--title",
-            "Greet the user",
-            "--flow",
-            "trial",
-            "--project",
-            "script",
-            "--write",
-            "request=Greet the user, please."
-        ]),
-        "Added item #1 with its work W1, paused: let it on with `wf-agents resume 1`.\n"
-    );
-    // A work let on under the pause of everything is said to be held back still.
-    assert_eq!(
-        engine.says(&["resume", "1"]),
-        "Work W1 is let on, and held back by the pause of everything until `wf-agents resume --all`.\n"
-    );
-    assert_eq!(
-        plain(&engine.says(&["list"])),
-        format!(
-            "{paused}; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: held back at plan by the \
-             pause of everything\n"
-        )
-    );
+    // No work is going on, so nothing is paused.
+    assert_eq!(engine.says(&["pause", "--all"]), "Works go on; 0 of 2 slots taken.\n");
+    engine.says(&[
+        "add",
+        "--title",
+        "Greet the user",
+        "--flow",
+        "trial",
+        "--project",
+        "script",
+        "--write",
+        "request=Greet the user, please.",
+    ]);
+    assert_eq!(engine.says(&["resume", "1"]), "Work W1 goes on.\n");
+    let paused = "1 paused together by you; each is let on by `wf-agents resume --all` or by itself; ";
+    assert!(engine.says(&["pause", "--all"]).starts_with(paused));
+    assert!(plain(&engine.says(&["list"])).starts_with(paused));
     assert!(engine.says(&["resume", "--all"]).starts_with("Works go on; "));
     engine.until(&["list"], |line| {
         line.starts_with("#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan")

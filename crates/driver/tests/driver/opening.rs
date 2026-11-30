@@ -156,16 +156,36 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     assert_eq!(got, expected, "{pending:?}");
     let todos = h.reopen();
     assert_eq!(todos, pending);
-    // Works were going on: the driver paused everything as it opened, and holds otherwise nothing.
-    let held = EverythingPaused {
-        since: Time(h.clock),
-        by: Pauser::Engine,
-    };
-    assert_eq!(h.d().everything_paused(), Some(held));
-    let mut after = h.state();
-    let rows = take_the_pauses_of_everything(&mut after.file);
-    assert_eq!(rows.len(), 1, "the driver paused everything once: {rows:?}");
-    assert_eq!(after, before, "opened again, the driver holds otherwise");
+    // Works were going on: the driver paused each as it opened, in one batch, and holds otherwise nothing: of the
+    // works, the three going on grew by their pauses, and the file by those, the batch and the moments of the works.
+    assert_eq!(h.d().paused_together().by_engine, 3);
+    assert_eq!(h.d().paused_together().engine_since, Some(Time(h.clock)));
+    let after = h.state();
+    assert_eq!(after.items, before.items);
+    assert_eq!(after.pending, before.pending);
+    assert_eq!(after.fault, before.fault);
+    for ((head, was), (_, now)) in before.works.iter().zip(&after.works) {
+        let paused = [a, b, d].contains(&head.number);
+        let pauses = was.records.pauses.len() + usize::from(paused);
+        assert_eq!(
+            now.records.pauses.len(),
+            pauses,
+            "work {} is paused once",
+            head.number.0
+        );
+    }
+    let more = appended(&before.file, &after.file);
+    assert_eq!(
+        more.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["moments", "pause_batches", "pauses"],
+        "{more:?}"
+    );
+    assert_eq!(
+        more["pause_batches"].len(),
+        1,
+        "one batch for the works paused together"
+    );
+    assert_eq!(more["pauses"].len(), 3, "one pause for each work going on");
     // Never started by the owner, it has nothing new to run its first cell.
     assert!(matches!(h.decision(e), Decision::Stalled { .. }), "{:?}", h.decision(e));
     assert_eq!(h.decision(f), Decision::Ended(End::Merged));
@@ -173,32 +193,30 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
 
 #[test]
 fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_what_is_pending() {
-    let mut h = H::new();
-    let (a, wa) = h.add(new_item("a", &[], "short"));
-    let (_, wb) = h.add(new_item("b", &[a], "judged"));
-    h.let_on(wa);
-    h.let_on(wb);
-    let pending = h.d().pending();
-    // Lifts, behind the driver's back, the pause of everything an opening made on these works going on, so that each
-    // opening finds the store as the first did.
-    let lift = |h: &mut H| {
-        let clock = Time(h.clock);
-        (h.reader)
-            .pause_everything(false, Pauser::Owner, clock)
-            .expect("the pause is lifted");
+    // Two works going on, the second depending on the first's item.
+    let going = || {
+        let mut h = H::new();
+        let (a, wa) = h.add(new_item("a", &[], "short"));
+        let (_, wb) = h.add(new_item("b", &[a], "judged"));
+        h.let_on(wa);
+        h.let_on(wb);
+        (h, wa, wb)
     };
-    // How many calls a store is asked as the driver opens, the keeping of its pause of everything among them.
+    let (mut h, ..) = going();
+    // How many calls a store is asked as the driver opens, the keeping of a batch of pauses among them.
     let (opened, calls) = open_on(&h.db, Time(h.clock));
     assert!(opened.is_ok());
     let ops = calls.lock().expect("the calls are noted").ops.clone();
     assert!(
-        ops.contains(&Op::PauseEverything),
+        ops.contains(&Op::PauseBatch),
         "opening on works going on paused nothing: {ops:?}"
     );
     let n = ops.len();
     assert!(n >= 3, "opening asked the store only {n} times");
-    lift(&mut h);
     for at in 1..=n {
+        // What a failed opening wrote stays: each opening is tried on a store of its own, with the same works going on.
+        let (h, wa, wb) = going();
+        let pending = h.d().pending();
         let (store, calls) = Failing::new(h.db.open());
         calls.lock().expect("the calls are noted").plan = Plan::Fail {
             op: None,
@@ -211,12 +229,22 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
         let (driver, todos) =
             Driver::open(Box::new(store), flows(), SLOTS, None, None, Time(h.clock)).expect("the driver opens");
         assert_eq!(todos, pending, "opened after the call {at} failed");
+        // Each work going on is paused by the engine, in the batch of the failed opening where it got so far, or in the
+        // one of this: none is left going on, none is paused twice.
         assert_eq!(
-            driver.everything_paused().map(|p| p.by),
-            Some(Pauser::Engine),
+            driver.paused_together().by_engine,
+            2,
             "opened after the call {at} failed"
         );
-        lift(&mut h);
+        for number in [wa, wb] {
+            let records = &driver.work(number).expect("the work").work.records;
+            assert_eq!(
+                records.pauses.iter().filter(|pause| pause.paused).count(),
+                1,
+                "work {} was paused once, opened after the call {at} failed",
+                number.0
+            );
+        }
     }
     h.reopen();
     h.check();
