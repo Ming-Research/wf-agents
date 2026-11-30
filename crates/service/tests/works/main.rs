@@ -20,6 +20,7 @@ mod failing;
 mod figures;
 mod forking;
 mod going;
+mod main_unread;
 mod moving_on;
 mod pausing;
 mod pinging;
@@ -283,7 +284,7 @@ impl Trial {
         let (_, reply) = pings.lock().expect("the pings").remove(0);
         reply.ended(Spent {
             cached_tokens: 14_000,
-            ..Spent::default()
+            ..Spent::NOTHING
         });
     }
 

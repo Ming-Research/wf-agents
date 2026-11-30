@@ -400,8 +400,14 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
         // Asked of git's list rather than read from what it answers, which is in the language of the machine's locale.
         let listed = git(repo, &["worktree", "list", "--porcelain"]).await?;
         let mut ours = false;
-        for listed in listed.lines().filter_map(|line| line.strip_prefix("worktree ")) {
-            ours |= tokio::fs::canonicalize(listed).await.is_ok_and(|listed| listed == dir);
+        for named in listed.lines().filter_map(|line| line.strip_prefix("worktree ")) {
+            ours |= match tokio::fs::canonicalize(named).await {
+                Ok(there) => there == dir,
+                // A worktree git still names whose directory is gone is not the one that is here.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                // Whether it is this one is not known, and taking it away or leaving it would be a guess.
+                Err(e) => return Err(format!("{named}: {e}")),
+            };
         }
         if ours {
             let removed = git(repo, &["worktree", "remove", "--force", &text(place_dir)]).await;
@@ -626,6 +632,15 @@ pub(crate) fn attributes_of(main: &str) -> String {
     format!("--attr-source={main}")
 }
 
+/// What a merge that failed said, with what taking it back said where taking it back failed too: the worktree then stands
+/// in the merge, which the failure says.
+fn with_abort(why: String, abort: Result<String, String>) -> String {
+    match abort {
+        Ok(_) => why,
+        Err(abort) => format!("{why}\nThe merge could not be taken back, and is still under way: {abort}"),
+    }
+}
+
 /// Merges main's head at `main` into the branch checked out in the worktree, which merges it without a conflict, as a
 /// commit of the engine's made with these words, by whom `commits` says, and with main's attributes
 /// ([`attributes_of`]), and gives the branch's head after it; a merge that fails is taken back. A file git does not
@@ -655,16 +670,27 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
         Ok(()) => git_with(dir, &with, &args).await,
         Err(why) => Err(why),
     };
-    if let Err(why) = merged {
-        if said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
-            .await
-            .is_ok_and(|merging| merging.ok)
-        {
-            let _ = git(dir, &["merge", "--abort"]).await;
+    if let Err(mut why) = merged {
+        // Where the merge is under way and cannot be taken back, the worktree stands in it, which is said.
+        match said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await {
+            Ok(merging) if merging.ok => {
+                why = with_abort(why, git(dir, &["merge", "--abort"]).await);
+            }
+            Ok(_) => {}
+            Err(look) => why = format!("{why}\nWhether the merge is still under way could not be read: {look}"),
         }
         let had = set_aside_for(dir, main);
         let left = aside::put_back(dir, main);
-        return Err(failed_with(why, had.len(), &left));
+        return Err(match (had, left) {
+            (Ok(had), Ok(left)) => failed_with(why, had.len(), &left),
+            (had, left) => {
+                let unread: Vec<String> = [had.err(), left.err()].into_iter().flatten().collect();
+                format!(
+                    "{why}\nWhat the engine set aside for the merge could not be read, so whether it is back where it was is not known: {}",
+                    unread.join("; ")
+                )
+            }
+        });
     }
     git(dir, &["rev-parse", "HEAD"]).await
 }
@@ -828,9 +854,9 @@ pub async fn merge(
     let words = fill(&project.commits.merge, &[("branch", &place.branch), ("name", name)]);
     let message = whose.ending(&project.commits, &words);
     let args = ["merge", "--no-ff", "-m", &message, &head];
-    if let Err(why) = git(repo, &args).await {
+    if let Err(mut why) = git(repo, &args).await {
         if merging().await? {
-            let _ = git(repo, &["merge", "--abort"]).await;
+            why = with_abort(why, git(repo, &["merge", "--abort"]).await);
         }
         return Err(why.into());
     }

@@ -361,6 +361,7 @@ pub fn deliver() -> Compiled {
     let source = flow::read(&dir).expect("the deliver flow is read");
     let has = Has {
         sources: [DEPENDENCIES.to_string()].into(),
+        texts: driver::texts(),
         acts: ["deliver".to_string()].into(),
         ..Default::default()
     };
@@ -2523,7 +2524,7 @@ pub fn spent(n: u64) -> Spent {
         uncached_tokens: 11 * n,
         cached_tokens: 13 * n,
         output_tokens: 17 * n,
-        ..Default::default()
+        ..Spent::NOTHING
     }
 }
 

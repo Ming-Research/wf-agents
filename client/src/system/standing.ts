@@ -200,6 +200,8 @@ export function summed(list: { spent: Spent | null }[]): Spent {
     sum.outputTokens += spent.outputTokens;
     sum.workingMs += spent.workingMs;
     sum.rounds += spent.rounds;
+    // What was spent is more than `usdMicros` says, by an amount not known, wherever any of what is summed says so.
+    if (spent.unpriced) sum.unpriced = (sum.unpriced ?? 0) + spent.unpriced;
   }
   return sum;
 }

@@ -538,7 +538,7 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
 /// The datum in the words its definition gives (`texts`, its `writes`), each filled with the facts and none written
 /// here.
 pub fn render(facts: &Facts, texts: &Texts) -> String {
-    let says = |name: &str| texts.get(name).unwrap_or_default();
+    let says = |name: &str| texts.must(name);
     match facts {
         Facts::NoTimes => says("no_times").to_string(),
         Facts::NoneRead => says("none_read").to_string(),
@@ -623,7 +623,7 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
 /// where the tool's `given` says, with the datum's own `cut` words, which name no file, and the bytes the record holds
 /// as its size. Nothing of the result is read here.
 pub fn runs(work: &Work, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
-    let says = |name: &str| texts.get(name).unwrap_or_default();
+    let says = |name: &str| texts.must(name);
     let asked = work
         .records
         .done

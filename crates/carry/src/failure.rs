@@ -208,7 +208,7 @@ mod tests {
     // crashed, and is tried again.
     #[test]
     fn an_error_nothing_tells_the_kind_of_is_not_taken_as_passing() {
-        let none = Some(&work::Spent::default());
+        let none = Some(&work::Spent::NOTHING);
         let unknown = "the command line's result is an error: Something no version said before";
         assert_eq!(of(unknown, &printed(serde_json::json!({})), none), Failure::Other);
         let typed_unknown =
@@ -225,7 +225,7 @@ mod tests {
     // rate limit, the words tell the kind.
     #[test]
     fn the_status_the_service_answered_with_tells_the_class_and_the_words_the_kind_within_it() {
-        let none = Some(&work::Spent::default());
+        let none = Some(&work::Spent::NOTHING);
         let at = |status: u16| printed(serde_json::json!({ "api_error_status": status }));
         let api = "the command line's result is an error: API Error";
         for status in [408, 500, 502, 503, 504, 529] {
@@ -264,7 +264,7 @@ mod tests {
     // crash of the command line as it ran, a bound reached.
     #[test]
     fn why_the_round_ended_tells_its_kind() {
-        let none = Some(&work::Spent::default());
+        let none = Some(&work::Spent::NOTHING);
         let ended = |reason: &str| printed(serde_json::json!({ "terminal_reason": reason }));
         let api = "the command line's result is an error: API Error";
         // Given up on, the return is sent back whatever the words, and the words of another kind are not taken.
@@ -297,7 +297,7 @@ mod tests {
             uncached_tokens: 10,
             cached_tokens: 0,
             output_tokens: 5,
-            ..work::Spent::default()
+            ..work::Spent::NOTHING
         };
         let none = Fields::default();
         let report = "the command line's result is an error: grep: notes.md: No such file or directory";
@@ -307,7 +307,7 @@ mod tests {
             Failure::Passing
         );
         // A result that spent nothing may say either.
-        assert_eq!(of(report, &none, Some(&work::Spent::default())), Failure::CannotRun);
+        assert_eq!(of(report, &none, Some(&work::Spent::NOTHING)), Failure::CannotRun);
         assert_eq!(of("You've hit your limit", &none, Some(&spent)), Failure::UsageLimit);
     }
 
@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(of("Prompt is too long", &began, None), Failure::PromptTooLong);
         let spent = work::Spent {
             uncached_tokens: 10,
-            ..work::Spent::default()
+            ..work::Spent::NOTHING
         };
         let none = Fields::default();
         assert_eq!(
@@ -374,7 +374,7 @@ mod tests {
     // usage limit, a throttle that shares its error makes the service unavailable, and an expired sign-in cannot run.
     #[test]
     fn the_fields_the_command_line_names_an_error_in_tell_its_kind_before_its_words() {
-        let none = Some(&work::Spent::default());
+        let none = Some(&work::Spent::NOTHING);
         let info =
             serde_json::json!({ "status": "rejected", "resetsAt": 1_793_394_000_u64, "rateLimitType": "seven_day" });
         let limit = said(&[refusal("rate_limit", Some("usage_limit_reached"), info)]);
@@ -418,7 +418,7 @@ mod tests {
             }
             serde_json::json!({ "type": "rate_limit_event", "rate_limit_info": info })
         };
-        let none = Some(&work::Spent::default());
+        let none = Some(&work::Spent::NOTHING);
         for carried in [
             serde_json::json!({ "overageStatus": "allowed" }),
             serde_json::json!({ "overageStatus": "allowed_warning" }),
@@ -450,14 +450,14 @@ mod tests {
         let spent = work::Spent {
             uncached_tokens: 10,
             output_tokens: 5,
-            ..work::Spent::default()
+            ..work::Spent::NOTHING
         };
         assert_eq!(
             of("API Error: Connection error.", &said, Some(&spent)),
             Failure::Passing
         );
         assert_eq!(
-            of("API Error: Connection error.", &said, Some(&work::Spent::default())),
+            of("API Error: Connection error.", &said, Some(&work::Spent::NOTHING)),
             Failure::Offline
         );
     }
@@ -465,7 +465,7 @@ mod tests {
     // What is one session's or one model's holds no other work: its work pauses, saying why.
     #[test]
     fn a_cause_of_one_session_or_one_model_is_no_wait_every_work_shares() {
-        let none = Some(&work::Spent::default());
+        let none = Some(&work::Spent::NOTHING);
         let long = said(&[refusal(
             "rate_limit",
             Some("long_context_credits_required"),

@@ -2787,10 +2787,18 @@ fn duration(ms: u64) -> String {
     }
 }
 
-/// The time now, in milliseconds since the start of 1970, to say how long ago what is given happened.
+/// The time now, in milliseconds since the start of 1970, to say how long ago what is given happened. A clock set before
+/// 1970, or past what a count of milliseconds holds, stops the command saying so: every "ago" of a report is worked out
+/// from it, and one worked out from time 0 would be wrong without a word.
 fn clock() -> u64 {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+    millis(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+}
+
+/// The milliseconds of a time since the start of 1970, as [`clock`] reads them; the command stops where there is no such
+/// time.
+fn millis(since: Result<std::time::Duration, std::time::SystemTimeError>) -> u64 {
+    let since = since.expect("the system clock is set before 1970, so no report of how long ago is made");
+    u64::try_from(since.as_millis()).expect("the system clock is past what a count of milliseconds holds")
 }
 
 /// Why the run's last round failed, where it did: nothing came back of it.
@@ -3501,6 +3509,15 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
             utc(stop.since)
         ));
     }
+    // A head of main the engine could not read is not a main it found well: it is said, as the page says it.
+    for unread in &system.unread_main {
+        lines.push(format!(
+            "The head of the main branch of {} could not be read since {}: {}",
+            unread.project,
+            utc(unread.since),
+            unread.why
+        ));
+    }
     if system.under_way.is_empty() {
         lines.push("Nothing is under way.".to_string());
     } else {
@@ -3749,6 +3766,20 @@ mod tests {
 
     use super::*;
 
+    // The clock is read as the milliseconds since 1970, and a clock set before 1970 stops the command saying so, where it
+    // was read as time 0. Fails where the failed reading is taken as 0.
+    #[test]
+    fn the_clock_is_read_as_milliseconds_since_1970_and_one_set_before_it_stops_the_command() {
+        assert_eq!(millis(Ok(std::time::Duration::from_millis(1_234))), 1_234);
+        let before = std::time::UNIX_EPOCH
+            .duration_since(std::time::UNIX_EPOCH + std::time::Duration::from_secs(5))
+            .expect_err("a time before 1970");
+        let stopped = std::panic::catch_unwind(|| millis(Err(before)));
+        let said = stopped.expect_err("the command stops");
+        let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(said.contains("set before 1970"), "{said}");
+    }
+
     // What rounds took is said with the part of it that is not known, never as if what is known were all of it.
     #[test]
     fn a_spend_some_of_whose_cost_is_not_known_says_so() {
@@ -3823,6 +3854,7 @@ mod tests {
                 held: None,
                 pull: None,
                 changed: None,
+                look_failed: None,
                 unread: false,
                 followed: false,
                 news: Vec::new(),
@@ -4423,6 +4455,7 @@ mod tests {
             short_of_time: vec![day(2 * 86_400_000, 1), day(86_400_000, 4), day(0, 2)],
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 2);
@@ -4471,6 +4504,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor {
                 by: vec![
                     by(
@@ -4609,6 +4643,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -5879,6 +5914,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -5892,6 +5928,51 @@ mod tests {
         );
         assert_eq!(lines[12], "  And 2 more: wf-agents system --days 7 --limit 12");
         assert_eq!(lines[13], "Nothing is under way.");
+    }
+
+    // A project whose main's head the engine could not read is said with since when and why, in the report as on the
+    // page; one whose head is read is said nothing of.
+    #[test]
+    fn a_head_of_main_the_engine_could_not_read_is_said_with_since_when_and_why() {
+        let system = |unread_main: Vec<web::system::UnreadMain>| System {
+            now: 0,
+            from: Some(0),
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            weeks: Vec::new(),
+            by_project: Vec::new(),
+            by_cell: Vec::new(),
+            by_model: Vec::new(),
+            by_work: Vec::new(),
+            merged: Vec::new(),
+            cancelled: Vec::new(),
+            added: Vec::new(),
+            sent_back: Vec::new(),
+            failed: Vec::new(),
+            past: Vec::new(),
+            under_way: Vec::new(),
+            tests: Vec::new(),
+            left_behind: Vec::new(),
+            short_of_time: Vec::new(),
+            stopping: None,
+            red_main: Vec::new(),
+            unread_main,
+            waited: WaitedFor::default(),
+        };
+        let unread = web::system::UnreadMain {
+            project: "Firn-wf".to_string(),
+            since: 3_600_000,
+            why: "GitHub answered 502".to_string(),
+        };
+        let said = system_said(&system(vec![unread]), &[], 7, 10);
+        assert!(
+            said.contains(
+                "The head of the main branch of Firn-wf could not be read since 1970-01-01 01:00 UTC: GitHub answered 502\n"
+            ),
+            "{said}"
+        );
+        let said = system_said(&system(Vec::new()), &[], 7, 10);
+        assert!(!said.contains("could not be read"), "{said}");
     }
 
     // What a project's merged checks say of time is bounded as every list of the report is: the slowed tests and the
@@ -6019,6 +6100,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let going = [Going {
@@ -6090,6 +6172,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let listed =
@@ -6193,6 +6276,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);

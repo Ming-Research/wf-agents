@@ -197,7 +197,8 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
     let warm = policy.warm.as_ref()?;
     let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
     let session = work::sessions::number_at(work, line, work.tick());
-    // The session's latest round that called the model, by the place it ended.
+    // The session's latest round that called the model, by the place it ended. A round whose cost is not known may
+    // have called it, and its session is kept warm.
     let r = &work.records;
     let mut counted: Vec<RunId> = Vec::new();
     let mut last_round: Option<(decide::Seq, RunId, usize)> = None;
@@ -211,7 +212,7 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
         let called = work
             .spent
             .get(&(round.run, k))
-            .is_some_and(|s| s.cached_tokens + s.uncached_tokens > 0);
+            .is_some_and(|s| s.unpriced || s.cached_tokens + s.uncached_tokens > 0);
         let began = work::sessions::start(work, round.run, k);
         if let Some(ended) = ended
             && called

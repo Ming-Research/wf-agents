@@ -1043,7 +1043,7 @@ mod tests {
         fn reader(&self) -> Box<dyn program::Reader> {
             claude::Claude.reader()
         }
-        fn last_message(&self, stream: &[u8]) -> Option<String> {
+        fn last_message(&self, stream: &[u8]) -> Result<Option<String>, String> {
             claude::Claude.last_message(stream)
         }
         fn ending(&self, line: &[u8]) -> program::Ending {

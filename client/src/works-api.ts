@@ -384,6 +384,9 @@ export interface Summary {
   /// nothing of it is there to tell, as before its branch is made, and where git could not say. Absent from made-up
   /// data, as none.
   changed?: Diffstat | null;
+  /// Why git could not say what the work changed, where the engine's last look at its repository failed; none where the
+  /// look ended well, or none has ended. Absent from made-up data, as none.
+  lookFailed?: string | null;
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the

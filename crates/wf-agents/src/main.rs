@@ -1142,6 +1142,9 @@ fn has(dir: &Path) -> Has {
     let system = (beside.and_then(Result::ok)).map(|beside| flow::system::reserved(&beside));
     Has {
         sources: names(&SOURCES),
+        texts: driver::texts(),
+        cell_texts: driver::cell_texts(),
+        values: driver::values(),
         acts: names(&ACTS),
         tools: names(&TOOLS),
         system: system.into_iter().flatten().collect(),
@@ -1156,6 +1159,17 @@ fn check(dir: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Where there is an `agents` directory beside the flows, what is in it names the parts of the system prompt the
+    // definition may use: where it cannot be read, the parts are not checked, which the check does not say as it passes.
+    if let Some(beside) = dir.parent().filter(|beside| beside.join("agents").is_dir())
+        && let Err(why) = flow::agents::read(beside)
+    {
+        eprintln!(
+            "{}: what is beside the flows cannot be read, so the parts of the system prompt are not checked: {why}",
+            beside.display()
+        );
+        return ExitCode::FAILURE;
+    }
     match flow::compile(&source, &has(dir)) {
         Ok(compiled) => {
             let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -1312,6 +1326,14 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::UnknownSource { block, source } => {
             format!("{block} is written by the source {source}, which the engine does not have")
         }
+        F::MissingValue { block, source, values } => format!(
+            "{block} is written by the source {source}, which writes {}, and it does not offer them as a choice",
+            values.join(", ")
+        ),
+        F::MissingText { block, source, keys } => format!(
+            "{block} is written by the source {source}, whose texts the engine fills, and its writes do not give {}",
+            keys.join(", ")
+        ),
         F::NotAChoice { block } => format!("a condition or a test reads {block}, which is not a choice"),
         F::NotAValue { block, is } => {
             format!("a condition or a test waits for {block} to be {is}, which is not one of its values")
@@ -1384,6 +1406,28 @@ fn words(what: &FaultKind, field: &str) -> String {
 /// the flow alone.
 fn flow_page(address: SocketAddr) -> String {
     format!("http://{address}/#/flow")
+}
+
+/// The address a listener bound at `asked` is at, which is not `asked` where the port asked for is 0; why where the
+/// address it is bound to cannot be read, and the one asked for is not printed in its place.
+fn bound(asked: SocketAddr, read: std::io::Result<SocketAddr>) -> Result<SocketAddr, String> {
+    read.map_err(|e| format!("{asked} is bound, and the address it is bound to cannot be read: {e}"))
+}
+
+#[test]
+fn an_address_a_listener_cannot_say_is_why_and_not_the_one_asked_for() {
+    let asked = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 7490));
+    assert_eq!(
+        bound(asked, Ok(at)),
+        Ok(at),
+        "the address it is bound to is the one printed"
+    );
+    let why = bound(asked, Err(std::io::Error::other("no such socket"))).unwrap_err();
+    assert_eq!(
+        why,
+        "127.0.0.1:0 is bound, and the address it is bound to cannot be read: no such socket"
+    );
 }
 
 #[test]
@@ -1495,7 +1539,13 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
             }
         };
         // The address bound, which is not the one asked for where the port asked for is 0.
-        let address = listener.local_addr().unwrap_or(address);
+        let address = match bound(address, listener.local_addr()) {
+            Ok(bound) => bound,
+            Err(why) => {
+                eprintln!("{why}");
+                return ExitCode::FAILURE;
+            }
+        };
         println!("The flow page of {shown} is at {}", flow_page(address));
         match web::serve(listener, web::router(flows)).await {
             Ok(()) => ExitCode::SUCCESS,

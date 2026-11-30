@@ -2414,3 +2414,28 @@ describe('the console page, when a work cannot be read', () => {
     container.remove();
   });
 });
+
+describe('the console page, when the installation\'s projects cannot be read', () => {
+  it('says so, and that the list holds only the projects of the items', async () => {
+    const source = fixtureSource();
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; inset: 0; display: flex';
+    document.body.append(container);
+    delete (window as { consoleScene?: SnapScene }).consoleScene;
+    const root = createRoot(container);
+    root.render(
+      <ConsolePage
+        source={{ ...source, projects: () => Promise.reject(new Error('/api/v1/projects answered 500')) }}
+      />,
+    );
+    await expect.poll(() => (window as { consoleScene?: SnapScene }).consoleScene?.stats.items ?? 0).toBeGreaterThan(0);
+    const said = () => container.querySelector('.console-message')?.textContent ?? null;
+    await expect
+      .poll(said)
+      .toBe(
+        "The page could not read the installation's projects: /api/v1/projects answered 500. A project with no item yet is not listed.",
+      );
+    root.unmount();
+    container.remove();
+  });
+});

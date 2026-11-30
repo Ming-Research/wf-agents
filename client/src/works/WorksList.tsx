@@ -38,6 +38,7 @@ import {
   duration,
   fullTime,
   itemName,
+  projectsUnread,
   waitCount,
 } from './words';
 
@@ -52,7 +53,7 @@ const orderOfKey = (k: OrderKey): Order => {
 
 export function WorksList() {
   const { value: items, failed } = useItems();
-  const projects = useProjects();
+  const { names: projects, failed: projectsFailed } = useProjects();
 
   if (!items) {
     return failed ? (
@@ -62,7 +63,7 @@ export function WorksList() {
     );
   }
   // Where the projects cannot be read, or are not yet, the groups are those of the projects the items name.
-  return <WorksTable items={items} projects={projects} failed={failed} />;
+  return <WorksTable items={items} projects={projects} projectsFailed={projectsFailed} failed={failed} />;
 }
 
 const open = (work: number) => {
@@ -203,10 +204,12 @@ const worksCounted = (n: number) => `${n} ${n === 1 ? 'work' : 'works'}`;
 /// No project named, the same list at every drawing, so that the groups are not worked out again for nothing.
 const NO_PROJECTS: string[] = [];
 
-export function WorksTable({ items, projects = NO_PROJECTS, failed = null }: {
+export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = null, failed = null }: {
   items: Items;
   /// The projects the installation names, in order of their names.
   projects?: string[];
+  /// Why the projects could not be read, where they could not: the list then holds only the projects of its rows.
+  projectsFailed?: string | null;
   failed?: string | null;
 }) {
   // The order the owner last picked, kept in this browser as its column and whether it was turned.
@@ -263,6 +266,11 @@ export function WorksTable({ items, projects = NO_PROJECTS, failed = null }: {
           <Legend marks={STRIP_MARKS} />
         </span>
       </div>
+      {projectsFailed !== null && (
+        <p className="read-failed" role="alert">
+          {projectsUnread(projectsFailed)}
+        </p>
+      )}
       {failed !== null && (
         <p className="read-failed" role="alert">
           The works could not be read again: {failed}. What is shown is from before.

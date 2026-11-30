@@ -136,7 +136,7 @@ fn a_work_goes_from_cell_to_cell_as_each_hands_in_and_rests_at_the_merge_for_the
             Event::Returned {
                 run: write,
                 came,
-                spent: Spent::default(),
+                spent: Spent::NOTHING,
             },
         )
         .unwrap(),
@@ -151,7 +151,7 @@ fn a_work_goes_from_cell_to_cell_as_each_hands_in_and_rests_at_the_merge_for_the
         Event::Returned {
             run: judge,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         },
     )
     .unwrap();
@@ -191,7 +191,7 @@ fn what_is_handed_in_that_the_flow_does_not_allow_is_sent_back_with_why() {
             Event::Returned {
                 run: write,
                 came,
-                spent: Spent::default(),
+                spent: Spent::NOTHING,
             },
         )
         .unwrap(),

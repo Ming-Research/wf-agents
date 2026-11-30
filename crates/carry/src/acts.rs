@@ -188,18 +188,22 @@ pub const WATCH: Duration = Duration::from_secs(60);
 
 /// The watch of main: it looks at the head of main on the host, every so often and right after each merge of the
 /// acts', and says what it found, for the loop to write into the block of main of each work ([`MAIN`]). A head that
-/// could not be read is said on the standard error, once until it can be again.
+/// could not be read is said too, with why, at each look until it can be: the loop keeps it for the owner's page, and
+/// main's block keeps the last head that was read.
 pub struct Watch(Box<dyn FnOnce(Say) -> Watching + Send>);
 
+/// What one look of the watch found: main's head, or why it could not be read.
+pub type Head = Result<String, String>;
+
 /// What the watch says what it found to.
-type Say = Box<dyn Fn(String) + Send + Sync>;
+type Say = Box<dyn Fn(Head) + Send + Sync>;
 
 /// The watch under way.
 type Watching = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl Watch {
-    /// Watches until the process ends, saying each look's head to `say`.
-    pub async fn run(self, say: impl Fn(String) + Send + Sync + 'static) {
+    /// Watches until the process ends, saying what each look found to `say`.
+    pub async fn run(self, say: impl Fn(Head) + Send + Sync + 'static) {
         (self.0)(Box::new(say)).await;
     }
 }
@@ -239,35 +243,47 @@ impl<H: Host> Rounds for Acts<H> {
             match done {
                 Ok(Done::HandsIn(came)) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(*came, Spent::default());
+                        reply.ended(*came, Spent::NOTHING);
                     }
                 }
                 Ok(Done::Stopped) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(Came::hands_in(Vec::new()), Spent::default());
+                        reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
                     }
                 }
                 Err(failed) => {
                     // The network to the act's own host is looked at, off the loop.
                     let host = inner.look.clone();
+                    // A look that panicked is not taken for a host out of reach: it is said with the failure.
+                    let broke = std::sync::Mutex::new(None::<String>);
                     let look = async || {
                         let host = host?;
-                        Some(
-                            tokio::task::spawn_blocking(move || host.reached())
-                                .await
-                                .unwrap_or(false),
-                        )
+                        match looked_at(host).await {
+                            Ok(reached) => Some(reached),
+                            Err(e) => {
+                                *broke.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
+                                Some(false)
+                            }
+                        }
                     };
                     let kind = failing::kind(&failed, look).await;
+                    let broke = broke.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let failed = match broke {
+                        Some(e) => Failed {
+                            why: format!("{}\n(the look at the host failed: {e})", failed.why),
+                            ..failed
+                        },
+                        None => failed,
+                    };
                     // What kept the host from the act is told only of a round kept from running, not of one that
                     // waits with every work because the look found the host out of reach.
                     let hindrance = failed.hindrance.filter(|_| kind == Failure::Held);
                     match inner.held.fail(key) {
                         // An act of the engine's takes no cost and no tokens, failed or not.
                         Some(Failing::Fail(reply)) => {
-                            reply.failed_as(kind, None, hindrance, failed.why, Spent::default())
+                            reply.failed_as(kind, None, hindrance, failed.why, Spent::NOTHING)
                         }
-                        Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::default()),
+                        Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING),
                         None => {}
                     }
                 }
@@ -279,7 +295,7 @@ impl<H: Host> Rounds for Acts<H> {
         prune(&self.inner.held, &round);
         let key = (round.work, round.run, round.number);
         if let Some(reply) = self.inner.held.stop(key, reply) {
-            reply.ended(Came::hands_in(Vec::new()), Spent::default());
+            reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
         }
     }
 
@@ -360,7 +376,7 @@ impl<H: Host> Inner<H> {
         match act {
             "start" => {
                 let started = start(project, &host, &branch, &self.repository).await?;
-                looking().tell(&started.place, teller, false).await;
+                looking().tell(&started.place, teller, false).await?;
                 let (reference, worktree) = (started.place.reference(), started.place.dir.display().to_string());
                 let mut parts = vec![
                     ("branch", reference.as_str()),
@@ -414,7 +430,7 @@ impl<H: Host> Inner<H> {
                 match checked.await {
                     Ok(Some(checked)) => {
                         // The check may have taken main in.
-                        looking.tell(&place, teller, false).await;
+                        looking.tell(&place, teller, false).await?;
                         let handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
                         // A check that holds the work waits for main to move: the work waits for main, not the owner.
                         let waits_for = checked.held.as_ref().and_then(|_| main_block(&round.flow));
@@ -536,11 +552,11 @@ fn merged_or_failed(
 }
 
 impl<H: Host> Inner<H> {
-    /// Looks at main's head every so often and after each merge, saying each head it reads as it reads it, the
+    /// Looks at main's head every so often and after each merge, saying what each look finds as it finds it, the
     /// repository held: a check tells its round of the head it reads the same way, so that the two are said in the
-    /// order they were read, and main's block never goes back to an older head.
+    /// order they were read, and main's block never goes back to an older head. A look that cannot read the head says
+    /// why: it is not taken for a head, nor left unsaid.
     async fn watch(&self, every: Duration, say: Say) {
-        let mut failing: Option<String> = None;
         loop {
             {
                 let _held = self.repository.lock().await;
@@ -548,17 +564,7 @@ impl<H: Host> Inner<H> {
                     Ok(()) => self.host.main().await,
                     Err(why) => Err(why),
                 };
-                match head {
-                    Ok(head) => {
-                        failing = None;
-                        say(head);
-                    }
-                    Err(why) if failing.as_ref() != Some(&why) => {
-                        eprintln!("The head of {} could not be read: {why}", self.project.main);
-                        failing = Some(why);
-                    }
-                    Err(_) => {}
-                }
+                say(head);
             }
             tokio::select! {
                 () = tokio::time::sleep(every) => {}
@@ -733,7 +739,7 @@ pub(crate) async fn check(
         // What the engine moved out of the worktree for its merge is read where it stands, so that a check made again
         // after the engine stopped says it as the first did.
         let set_aside = if took_in {
-            git::set_aside_for(&dir, &main)
+            git::set_aside_for(&dir, &main)?
         } else {
             Vec::new()
         };
@@ -829,32 +835,26 @@ fn main_block(flow: &Compiled) -> Option<BlockId> {
 }
 
 /// What the block of main of the flow says of main's head, as the watch writes it ([`MAIN`]): the block, and its
-/// content at each head; none where the flow has no block of main, or one that gives no words for it.
+/// content at each head; none where the flow has no block of main. The compiler refuses a block of main that gives no
+/// words for it ([`driver::texts`]).
 fn main_at<'a>(flow: &'a Compiled, main: &'a str) -> impl Fn(&str) -> Option<(BlockId, String)> + 'a {
     let block = (flow.blocks.iter()).find(|(_, block)| block.writers.outside.as_deref() == Some(MAIN));
-    let says = block.and_then(|(id, block)| Some((id, block.writes.get("text")?)));
+    let says = block.map(|(id, block)| (id, block.writes.must(driver::TEXT)));
     move |head| says.map(|(id, text)| (id.clone(), fill(text, &[("main", main), ("head", head)])))
 }
 
 /// What is wrong with the flow for the watch of main, each in words with the file that says what is written there: the
-/// block of [`MAIN`] gives in its `writes` the `text` the watch fills, so that none is written empty, and that text
-/// holds the head (`{head}`), which is how the driver tells whether a run of the tests was on the head main has now
-/// ([`driver::red_main`]). A flow with any of these is not run, whatever carries its works out.
+/// text of the block of [`MAIN`] holds the head (`{head}`), which is how the driver tells whether a run of the tests was
+/// on the head main has now ([`driver::red_main`]). That the block gives the text is checked as the flow is compiled
+/// ([`driver::texts`]). A flow with any of these is not run, whatever carries its works out.
 pub fn main_faults(flow: &Compiled) -> Vec<String> {
     let mut faults = Vec::new();
     for (name, block) in (flow.blocks.iter()).filter(|(_, block)| block.writers.outside.as_deref() == Some(MAIN)) {
-        let fault = |what: &str| {
-            format!(
-                "the flow {}, {}: the block {name} (from {MAIN}): {what}",
+        if !block.writes.must(driver::TEXT).contains("{head}") {
+            faults.push(format!(
+                "the flow {}, {}: the block {name} (from {MAIN}): its text must say the head of main, as {{head}}",
                 flow.name, block.file
-            )
-        };
-        match block.writes.get("text") {
-            None => faults.push(fault("its writes must give text")),
-            Some(text) if !text.contains("{head}") => {
-                faults.push(fault("its text must say the head of main, as {head}"));
-            }
-            Some(_) => {}
+            ));
         }
     }
     faults
@@ -1112,6 +1112,14 @@ fn passed(flow: &Compiled, work: &Work, words: &CheckWords) -> Result<Option<Str
     }
 }
 
+/// Whether the host the acts run on is reached, the look made off the loop; why, where the look itself panicked or was
+/// cancelled, which is not a host out of reach.
+async fn looked_at(host: Arc<dyn service::Network>) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || host.reached())
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1143,6 +1151,34 @@ mod tests {
         }
     }
 
+    /// A host whose look panics.
+    struct Panics;
+
+    impl service::Network for Panics {
+        fn reached(&self) -> bool {
+            panic!("the look at the host broke");
+        }
+    }
+
+    /// A host that is not reached.
+    struct Out;
+
+    impl service::Network for Out {
+        fn reached(&self) -> bool {
+            false
+        }
+    }
+
+    // A look at the acts' host that panics is why, and a host that is not reached is no why: the first is said with the
+    // act's failure, the second is a host out of reach. Fails where a panic of the look reads as `false`, a host out of
+    // reach. A few milliseconds, one thread of the blocking pool; no other test holds the look.
+    #[tokio::test]
+    async fn a_look_at_the_acts_host_that_panics_is_why_and_not_a_host_out_of_reach() {
+        let said = looked_at(Arc::new(Panics)).await.expect_err("the look panicked");
+        assert!(said.contains("panicked"), "{said}");
+        assert_eq!(looked_at(Arc::new(Out)).await, Ok(false));
+    }
+
     #[test]
     fn the_merge_reads_back_the_commit_the_check_wrote_in_the_repository_s_words() {
         assert_eq!(word_faults(&words().check), Vec::<String>::new());
@@ -1165,8 +1201,9 @@ mod tests {
         }
     }
 
-    /// A flow that watches main, its block of main given as the TOML after `[blocks.main]`'s own line.
-    fn watched(main: &str) -> Compiled {
+    /// A flow that watches main, its block of main given as the TOML after `[blocks.main]`'s own line, compiled against
+    /// what the engine has, or why it is refused.
+    fn compiling(main: &str) -> Result<Compiled, Vec<flow::Fault>> {
         let source = flow::Source {
             flow: format!(
                 "name = \"watched\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n\
@@ -1182,20 +1219,33 @@ mod tests {
         };
         let has = flow::Has {
             sources: ["main".to_string()].into(),
+            texts: driver::texts(),
             acts: ["merge".to_string()].into(),
             ..Default::default()
         };
-        flow::compile(&source, &has).expect("the flow compiles")
+        flow::compile(&source, &has)
     }
 
+    fn watched(main: &str) -> Compiled {
+        compiling(main).expect("the flow compiles")
+    }
+
+    // The block of main gives the words the watch fills as the flow is compiled, so that none is written empty; the
+    // words must say the head, which is how the driver tells which head a run of the tests was on.
     #[test]
-    fn a_block_of_main_that_gives_no_words_for_the_watch_is_a_fault_of_its_file() {
+    fn a_block_of_main_that_gives_no_words_for_the_watch_is_refused_and_words_without_the_head_are_a_fault_of_its_file()
+    {
         let given = watched("writes = { text = \"Main is at {head}.\" }\n");
         assert_eq!(main_faults(&given), Vec::<String>::new());
-        let faults = main_faults(&watched(""));
+        let refused = compiling("").expect_err("a block of main with no words is refused");
+        assert_eq!(refused.len(), 1, "{refused:?}");
         assert_eq!(
-            faults,
-            ["the flow watched, flow.toml: the block main (from main): its writes must give text"]
+            refused[0].what,
+            flow::FaultKind::MissingText {
+                block: "main".to_string(),
+                source: "main".to_string(),
+                keys: vec!["text".to_string()],
+            }
         );
         // Words that do not say the head leave the driver unable to tell which head a run of the tests was on.
         let faults = main_faults(&watched("writes = { text = \"Main moved.\" }\n"));
@@ -2399,7 +2449,11 @@ mod tests {
         );
         let said = std::fs::read_to_string(dir.join("weather.txt"));
         assert_eq!(said.as_deref().ok(), Some("Mine.\n"));
-        assert!(git::set_aside_for(dir, &main).is_empty());
+        assert!(
+            git::set_aside_for(dir, &main)
+                .expect("the aside directory is read")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -2826,7 +2880,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_watch_reads_nothing_of_a_repository_whose_configuration_is_refused() {
+    async fn the_watch_says_why_it_reads_nothing_of_a_repository_whose_configuration_is_refused() {
         let repo = Repo::new("true");
         run(&repo.project.repo, &["config", "core.pager", "less"]);
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
@@ -2841,9 +2895,46 @@ mod tests {
         let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(move |head| {
             let _ = said.send(head);
         }));
-        let waited = tokio::time::timeout(Duration::from_millis(500), heard.recv()).await;
-        assert!(waited.is_err(), "the watch said {waited:?}");
+        let waited = tokio::time::timeout(Duration::from_secs(10), heard.recv())
+            .await
+            .expect("the look says something");
+        let why = waited.expect("the watch says").expect_err("no head is read");
+        assert!(why.contains("core.pager"), "{why}");
         assert_eq!(acts.inner.host.asked(), [], "the host was not asked");
+        watching.abort();
+    }
+
+    // A head the host cannot give is said with why, at each look, and a head it gives after is said as it is: the loop
+    // is told both, so that main's block keeps the last head read and the owner is told what is not read.
+    #[tokio::test]
+    async fn the_watch_says_why_mains_head_cannot_be_read_at_each_look_and_the_head_once_it_can() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Arc::new(Fake::new(&main));
+        host.unreadable(Some("GitHub is not reached"));
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(move |head| {
+            let _ = said.send(head);
+        }));
+        let within = Duration::from_secs(10);
+        for look in 0..2 {
+            let found = tokio::time::timeout(within, heard.recv()).await.expect("said at once");
+            assert_eq!(found, Some(Err("GitHub is not reached".to_string())), "look {look}");
+            if look == 0 {
+                acts.inner.merged.notify_one();
+            }
+        }
+        host.unreadable(None);
+        acts.inner.merged.notify_one();
+        let found = tokio::time::timeout(within, heard.recv()).await.expect("said after");
+        assert_eq!(found, Some(Ok(main)));
         watching.abort();
     }
 
@@ -2864,7 +2955,7 @@ mod tests {
         }));
         let within = Duration::from_secs(10);
         let first = tokio::time::timeout(within, heard.recv()).await.expect("said at once");
-        assert_eq!(first, Some(main.clone()));
+        assert_eq!(first, Some(Ok(main.clone())));
         acts.inner.merged.notify_one();
         let again = tokio::time::timeout(within, heard.recv())
             .await

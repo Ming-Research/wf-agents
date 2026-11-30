@@ -275,7 +275,7 @@ mod tests {
             });
             let spent = Spent {
                 uncached_tokens: *tokens,
-                ..Spent::default()
+                ..Spent::NOTHING
             };
             work.spent.insert((RunId(1), n), spent);
         }
@@ -379,7 +379,7 @@ mod tests {
         }
         let tokens = Spent {
             uncached_tokens: 10,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         for key in [(one, 1), (one, 2), (two, 1)] {
             w.spent.insert(key, tokens);

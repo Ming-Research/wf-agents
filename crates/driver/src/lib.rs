@@ -161,6 +161,7 @@ use work::{Ask, Call, KeptTime, Moment, Time, TurnSpan, Work};
 
 pub use budget::Budget;
 pub use changes::{Asked, Children, Crowded, NotMade, NotMain, Planned, Unchangeable};
+pub use engine::{BETWEEN, TEXT};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, Warm};
 pub use store::Detour;
@@ -184,53 +185,59 @@ pub const START: &str = "start";
 /// project's items that has not ended is told the head, and the check before its merge runs again on it.
 pub const MAIN: &str = "main";
 
-/// What is wrong with the flow for what the engine writes, each in words with the file that says what it writes into
-/// the block: a block of [`DEPENDENCIES`], of [`START`], of [`timed::TEST_TIMES`], of [`timed::TEST_RUNS`], of
-/// [`engine::asked::ASKED`] or of [`engine::handed_in::HANDED_IN`], and each cell's own words and questions, which the
-/// sources of the owner's words and of the answers write and the cell writes too, gives in its `writes` each text the
-/// engine fills, so that none is written empty; and the words beside the flows ([`flow::waits_file`]) give every reason
-/// the engine says to the owner. A flow with any of these is not run.
-pub fn faults(flow: &Compiled) -> Vec<String> {
+/// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
+/// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
+/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the two values and `between` of
+/// [`engine::asked::ASKED`], and the words of the datum of the tests' times and of the calls of `run_tests`.
+pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
-    let needs: [(&str, &[&str]); 6] = [
-        (DEPENDENCIES, &[MERGED, WAITING, "between"]),
-        (START, &["text"]),
-        (ASKED, &[ANSWERED, UNANSWERED, "between"]),
-        (HANDED_IN, &["text"]),
-        (timed::TEST_TIMES, &timed::WORDS),
-        (timed::TEST_RUNS, &timed::RUNS_WORDS),
+    let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+    let sources: [(&str, Vec<String>); 7] = [
+        (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
+        (START, keys(&[TEXT])),
+        (MAIN, keys(&[TEXT])),
+        (ASKED, keys(&[ANSWERED, UNANSWERED, BETWEEN])),
+        (HANDED_IN, keys(&[TEXT])),
+        (timed::TEST_TIMES, keys(&timed::WORDS)),
+        (timed::TEST_RUNS, keys(&timed::RUNS_WORDS)),
     ];
-    // The dialogues the sources of the owner's turning write versions of, each a cell's own: its words, the owner's
-    // versions and the cell's answers; its questions, each kind of version.
-    let records: [(&str, &[&str]); 2] = [
-        (flow::WORDS, &[engine::spoken::OWNER, engine::spoken::REPLY]),
-        (flow::ANSWER, &engine::asked::ENTRIES),
-    ];
+    sources
+        .into_iter()
+        .map(|(source, keys)| (source.to_string(), keys))
+        .collect()
+}
+
+/// The values the engine writes into the blocks of each source it writes as choices, which a block of that source
+/// offers (what [`flow::Has::values`] holds): the two of [`engine::asked::ASKED`] and the yes of
+/// [`engine::handed_in::HANDED_IN`], the only one the engine writes. The two of [`DEPENDENCIES`] are held to as the
+/// driver opens ([`Driver::open`]), which holds the block to being written by the driver alone as well.
+pub fn values() -> BTreeMap<String, Vec<String>> {
+    use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
+    use engine::handed_in::{HANDED_IN, YES};
+    let values = |values: &[&str]| values.iter().map(|value| value.to_string()).collect::<Vec<_>>();
+    BTreeMap::from([
+        (ASKED.to_string(), values(&[ANSWERED, UNANSWERED])),
+        (HANDED_IN.to_string(), values(&[YES])),
+    ])
+}
+
+/// The texts the engine fills for the blocks of a source outside a work only where a cell writes the block (what
+/// [`flow::Has::cell_texts`] holds): the owner's words and the cell's answers of a cell's own words, and each kind of
+/// version of a cell's questions.
+pub fn cell_texts() -> BTreeMap<String, Vec<String>> {
+    let words = [engine::spoken::OWNER, engine::spoken::REPLY];
+    let words: Vec<String> = words.iter().map(|key| key.to_string()).collect();
+    let questions: Vec<String> = engine::asked::Entry::ALL.iter().map(|e| e.key().to_string()).collect();
+    BTreeMap::from([(flow::WORDS.to_string(), words), (flow::ANSWER.to_string(), questions)])
+}
+
+/// What is wrong with the flow for the words the engine says to the owner, each in words with the file that says them:
+/// the words beside the flows ([`flow::waits_file`]) give every reason the engine says to the owner, and every reason
+/// it pauses a work with. The texts it writes into the blocks of a flow are checked as the flow is compiled
+/// ([`texts`], [`cell_texts`]). A flow with any of these is not run.
+pub fn faults(flow: &Compiled) -> Vec<String> {
     let mut faults = Vec::new();
-    for (name, block) in &flow.blocks {
-        let found = needs
-            .iter()
-            .find(|(source, _)| block.writers.outside.as_deref() == Some(*source));
-        let written = !block.writers.cells.is_empty();
-        let record = (records.iter()).find(|(source, _)| block.writers.outside.as_deref() == Some(*source) && written);
-        let Some((source, keys)) = found.or(record) else {
-            continue;
-        };
-        let missing: Vec<&str> = keys
-            .iter()
-            .copied()
-            .filter(|key| block.writes.get(key).is_none())
-            .collect();
-        if !missing.is_empty() {
-            faults.push(format!(
-                "the flow {}, {}: the block {name} (from {source}): its writes must give {}",
-                flow.name,
-                block.file,
-                missing.join(", ")
-            ));
-        }
-    }
     // What the engine says to the owner of why a work waits on them, and why it paused one, is beside the flows: a flow
     // run without it would show every such reason empty (principle nothing-passes-for-normal).
     let waits = &flow.waits;
@@ -349,6 +356,11 @@ pub struct Driver {
     /// last did not: the time by the loop's clock, with the runner. Kept only in memory with [`Driver::along`]: lost in
     /// a stop, it is taken again from the first time it is said after.
     queued: BTreeMap<(WorkNumber, Under), (String, Time)>,
+    /// Each project whose main's head its watch could not read at its latest look, with the time of the first look of
+    /// the run of looks that could not, and why the latest could not: what the outside says at a moment, kept only in
+    /// memory and read by nothing that decides. A head read ends it ([`Driver::outside`]); lost in a stop, it is said
+    /// again at the next look.
+    unread_main: BTreeMap<String, (Time, String)>,
     /// What the agents' service last said of each account's usage, and the looks under way ([`usage`]). What the
     /// outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is said again
     /// at the next call under each account, or the next look.
@@ -362,6 +374,14 @@ pub struct Driver {
     /// How many open children an act may leave an item with, as it was given ([`Driver::hold_children`]); none where
     /// it was given none, when no act is held to a number of them.
     children: Option<Children>,
+}
+
+/// A project whose main's head could not be read: since when, and why ([`Driver::main_unread`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadMain {
+    pub project: String,
+    pub since: Time,
+    pub why: String,
 }
 
 /// The merged checks of a project as they were last worked out ([`timed::history`]), with what they say once it was
@@ -887,6 +907,7 @@ impl Driver {
             tests_tool,
             checked: BTreeMap::new(),
             looked_at_host: None,
+            unread_main: BTreeMap::new(),
             ticked: None,
             answered: BTreeSet::new(),
             pinging: BTreeSet::new(),
@@ -990,6 +1011,7 @@ impl Driver {
                 driver.store.save(head.number, &work).map_err(Fault::Store)?;
             }
             let passed = versions::passed(&work, &outlines);
+            let number = head.number;
             let held = Held::new(
                 head,
                 item,
@@ -998,7 +1020,8 @@ impl Driver {
                 passed,
                 work,
                 driver.policy.as_ref(),
-            );
+            )
+            .map_err(|refused| Fault::Refused { work: number, refused })?;
             driver.works.insert(held.head.number, held);
         }
         driver.keep_times(now)?;
@@ -1170,7 +1193,8 @@ impl Driver {
             Vec::new(),
             work,
             self.policy.as_ref(),
-        );
+        )
+        .map_err(Failed::Refused)?;
         let todos = effects.into_iter().map(|effect| held.todo(effect)).collect();
         self.works.insert(number, held);
         self.of_item.insert(item, number);
@@ -1366,7 +1390,7 @@ impl Driver {
             };
             let done =
                 handle_then(&held.flow, &mut held.work, now, event, room, gate, &then).map_err(Failed::Refused)?;
-            held.update(policy);
+            held.update(policy).map_err(Failed::Refused)?;
             effects.extend(done.into_iter().map(|effect| held.todo(effect)));
         }
         if items.is_empty() && works.is_empty() {
@@ -2180,13 +2204,17 @@ impl Driver {
         let (Some(policy), Some(held)) = (&self.policy, self.works.get(&work)) else {
             return history::Lines::default();
         };
-        let model = ((policy.model)(&held.item, cell))
-            .map(|model| (policy.model_of)(&policy.program, &model))
-            .unwrap_or_default();
+        // A cell whose level has no model has no round to judge: the round's start is refused for it
+        // (`paused.no_model`), so that none of its rounds is under way and no line is given.
+        let Some(model) = ((policy.model)(&held.item, cell)).map(|model| (policy.model_of)(&policy.program, &model))
+        else {
+            return history::Lines::default();
+        };
         let mut lines = history::Lines::of(&self.history(&held.head.flow), &cell.id, &model, policy.samples);
         // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
         let others: Vec<(f64, f64)> = (self.works.iter())
             .filter(|(number, other)| **number != work && other.head.flow == held.head.flow)
+            .filter(|(_, other)| !history::has_unpriced(&other.work))
             .map(|(_, other)| history::totals(&other.work))
             .filter(|(spent, _)| *spent > 0.0)
             .collect();
@@ -2693,6 +2721,26 @@ impl Driver {
         }
     }
 
+    /// Takes that the watch of the main branch of the project of this name could not read its head, for this reason,
+    /// at the time the caller's clock gives. It holds back no work and writes nothing: the block of main keeps the
+    /// last head that was read. The time it has not been read since is that of the first look of the run of looks that
+    /// could not, and the reason is the latest's.
+    pub fn main_unread(&mut self, now: Time, project: &str, why: &str) {
+        let since = self.unread_main.get(project).map_or(now, |(since, _)| *since);
+        self.unread_main.insert(project.to_string(), (since, why.to_string()));
+    }
+
+    /// Each project whose main's head its watch could not read at its latest look, in the order of their names.
+    pub fn unread_main(&self) -> Vec<UnreadMain> {
+        (self.unread_main.iter())
+            .map(|(project, (since, why))| UnreadMain {
+                project: project.clone(),
+                since: *since,
+                why: why.clone(),
+            })
+            .collect()
+    }
+
     /// Takes what a source outside the works says now of the project of this name, such as the head of its main
     /// branch, at the time the caller's clock gives: it is written into the block of that source of each work of an
     /// item of that project that has not ended, where the block does not say it already, as a change of its meaning;
@@ -2705,6 +2753,10 @@ impl Driver {
         }
         if source == DEPENDENCIES || source == START {
             return Ok(Vec::new());
+        }
+        // A head said is a head read: what it could not be is over.
+        if source == MAIN {
+            self.unread_main.remove(project);
         }
         let mut todos = Vec::new();
         let (mut failed, mut written) = (None, false);
@@ -3226,7 +3278,7 @@ impl Driver {
     fn block(&self, flow: &Compiled, depends_on: &[ItemNumber], work: &Work) -> Option<Event> {
         let (block, declared) =
             (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(DEPENDENCIES))?;
-        let says = |name: &str| declared.writes.get(name).unwrap_or_default();
+        let says = |name: &str| declared.writes.must(name);
         let waited: Vec<String> = (self.waited_for(depends_on).into_iter())
             .map(|on| on.to_string())
             .collect();
@@ -3235,7 +3287,7 @@ impl Driver {
         } else {
             (
                 WAITING,
-                fill(says(WAITING), &[("items", &waited.join(says("between")))]),
+                fill(says(WAITING), &[("items", &waited.join(says(engine::BETWEEN)))]),
             )
         };
         let versions = decide::versions(&work.records);
@@ -3269,7 +3321,7 @@ impl Held {
         passed: Vec<Arc<flow::Outline>>,
         work: Work,
         policy: Option<&Policy>,
-    ) -> Held {
+    ) -> Result<Held, Refused> {
         let mut held = Held {
             head,
             item,
@@ -3285,21 +3337,22 @@ impl Held {
             part: judged::Part::default(),
             revision: 0,
         };
-        held.update(policy);
-        held
+        held.update(policy)?;
+        Ok(held)
     }
 
     /// The work as the store keeps it, held at fault by the driver: nothing more is decided of it, so it no longer holds
     /// the turn of its project and wants none, and the works that wait for the turn go on. Its rounds are read as the
     /// store keeps them.
-    fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
+    fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) -> Result<(), Refused> {
         self.work = kept;
         self.standing = Standing::AtFault;
         self.turned.clear();
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work);
+        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
         self.warm.clear();
         self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
+        Ok(())
     }
 
     /// What the work adds to the judgments of its flow, as it is held now ([`judged::Part::of`]).
@@ -3318,13 +3371,13 @@ impl Held {
     /// Works out again how the work stands, its rounds that are history, its rounds as the waits every work shares
     /// read them, the sessions it keeps warm and what it adds to the judgments of its flow, as it grew, and gives it a
     /// new revision: how it stands by its end alone where no flow decides it now.
-    fn update(&mut self, policy: Option<&Policy>) {
+    fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
         self.standing = match self.on.end() {
             Some(end) => Standing::Ended(end),
             None => standing_of(&self.flow, &self.work),
         };
         self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work);
+        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned
                 .update(&self.flow.flow, &self.work, self.standing == Standing::Going);
@@ -3334,6 +3387,7 @@ impl Held {
         self.warm_again(policy);
         self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
+        Ok(())
     }
 
     /// Works out again the sessions the work keeps warm as its records, its item and the policy say: none of a work
@@ -3440,7 +3494,7 @@ fn step(
         let grew = held.work.tick() != before;
         if grew {
             store.save(held.head.number, &held.work).map_err(Halt::Store)?;
-            held.update(policy);
+            held.update(policy).map_err(Halt::Refused)?;
         }
         return Ok((effects, grew));
     }
@@ -3463,7 +3517,7 @@ fn step(
         Err(engine::Refused::WithoutEnd(_)) => {
             let mut kept = store.load(held.head.number).map_err(Halt::Store)?;
             kept.read_through(&held.work.readings);
-            held.hold_at_fault(kept, policy);
+            held.hold_at_fault(kept, policy).map_err(Halt::Refused)?;
             return Ok((Vec::new(), true));
         }
         Err(refused) => return Err(Halt::Refused(refused)),
@@ -3471,7 +3525,7 @@ fn step(
     let grew = held.work.tick() != before;
     if grew {
         store.save(held.head.number, &held.work).map_err(Halt::Store)?;
-        held.update(policy);
+        held.update(policy).map_err(Halt::Refused)?;
     }
     Ok((effects, grew))
 }
@@ -3553,7 +3607,7 @@ fn start(flow: &Compiled, work: &Work) -> Option<Event> {
     (started && fresh).then(|| Event::Wrote {
         block: block.clone(),
         by: Outsider::Outside,
-        content: declared.writes.get("text").unwrap_or_default().to_string(),
+        content: declared.writes.must(engine::TEXT).to_string(),
         matters: true,
         value: None,
     })
@@ -3771,7 +3825,7 @@ mod tests {
         let returned = Event::Returned {
             run,
             came: engine::Came::hands_in(vec![handed]),
-            spent: engine::Spent::default(),
+            spent: engine::Spent::NOTHING,
         };
         (driver.happened(*now, work, returned)).expect("the return is taken");
     }
@@ -4069,7 +4123,7 @@ mod tests {
         let returned = Event::Returned {
             run,
             came: engine::Came::default(),
-            spent: engine::Spent::default(),
+            spent: engine::Spent::NOTHING,
         };
         (driver.happened(now, work, returned)).expect("the return is taken");
         assert_eq!(

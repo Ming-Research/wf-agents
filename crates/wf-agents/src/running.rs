@@ -185,10 +185,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // What the block of main says as a watch reads its head, in the words its definition gives: the same in every
         // flow, whose engine's data are shared. Filled with the name of the project's main branch, which the settings give.
-        let main_says = (flows.iter().flat_map(|flow| flow.blocks.values()))
+        // The compiler refuses a block of main that gives none; where no flow has a block of main, the head is said as it
+        // is, and no block takes it.
+        let main_says: Option<String> = (flows.iter().flat_map(|flow| flow.blocks.values()))
             .find(|block| block.writers.outside.as_deref() == Some(carry::MAIN))
-            .and_then(|block| block.writes.get("text").map(str::to_string))
-            .unwrap_or_default();
+            .map(|block| block.writes.must(driver::TEXT).to_string());
         // The copies of the database are kept where the real carriers are, as the settings say; a script keeps none.
         let mut copies: Option<Keeping> = None;
         // The settings as the page shows them, beside those the engine runs with; a script has none.
@@ -239,12 +240,21 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         // The watch of each project's main writes, through the loop, the block of main of each work of its items: the
-        // check before a merge then runs again when main has moved since it passed.
+        // check before a merge then runs again when main has moved since it passed. A head it cannot read is said to the
+        // loop as well, which keeps it for the owner's page.
         for carry::ProjectWatch { project, main, watch } in watches {
             let (handle, main_says) = (service.handle(), main_says.clone());
-            tokio::spawn(watch.run(move |head| {
-                let says = flow::agents::fill(&main_says, &[("main", &main), ("head", &head)]);
-                handle.outside(&project, carry::MAIN, &says);
+            tokio::spawn(watch.run(move |head| match head {
+                Ok(head) => {
+                    let says = match &main_says {
+                        Some(text) => flow::agents::fill(text, &[("main", &main), ("head", &head)]),
+                        None => head,
+                    };
+                    handle.outside(&project, carry::MAIN, &says);
+                }
+                // The block of main keeps the last head that was read, which holds back no work: what is not read is
+                // kept for the owner's page.
+                Err(why) => handle.main_unread(&project, &why),
             }));
         }
         // The page lays out what an agent is sent as a cell is entered, read from beside each flow, with the project's own

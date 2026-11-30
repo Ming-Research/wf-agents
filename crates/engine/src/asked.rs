@@ -35,20 +35,53 @@ pub const ASKED: &str = "asked";
 pub const WAITING: &str = "waiting";
 /// The value of an [`ASKED`] block while every question that stands has the owner's answer to its latest version.
 pub const ANSWERED: &str = "answered";
-/// The texts of a cell's questions that the engine fills, one for each kind of version and each part of one: an
-/// answer, `text`; a question asked, `asked`, or asked anew, `asked_anew`, with `option`, `recommends`, and `waits` or
-/// `goes_on`; a question withdrawn, `withdrawn`, with `why`.
-pub const ENTRIES: [&str; 9] = [
-    "text",
-    "why",
-    "asked",
-    "asked_anew",
-    "option",
-    "recommends",
-    "waits",
-    "goes_on",
-    "withdrawn",
-];
+/// A text of a cell's questions that the engine fills, one for each kind of version and each part of one: an answer,
+/// `text`; a question asked, `asked`, or asked anew, `asked_anew`, with `option`, `recommends`, and `waits` or `goes_on`;
+/// a question withdrawn, `withdrawn`, with `why`. The block of a flow whose source is [`flow::ANSWER`]
+/// gives each of them in its `writes`, which the compiler checks ([`flow::Has::cell_texts`]), and the engine looks
+/// each up by this, so that a text it fills and a text the compiler asks for are the same list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Text,
+    Why,
+    Asked,
+    AskedAnew,
+    Option,
+    Recommends,
+    Waits,
+    GoesOn,
+    Withdrawn,
+}
+
+impl Entry {
+    /// Every text, in the order the module names them.
+    pub const ALL: [Entry; 9] = [
+        Entry::Text,
+        Entry::Why,
+        Entry::Asked,
+        Entry::AskedAnew,
+        Entry::Option,
+        Entry::Recommends,
+        Entry::Waits,
+        Entry::GoesOn,
+        Entry::Withdrawn,
+    ];
+
+    /// The key of the text in the `writes` of the block.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Entry::Text => crate::TEXT,
+            Entry::Why => "why",
+            Entry::Asked => "asked",
+            Entry::AskedAnew => "asked_anew",
+            Entry::Option => "option",
+            Entry::Recommends => "recommends",
+            Entry::Waits => "waits",
+            Entry::GoesOn => "goes_on",
+            Entry::Withdrawn => "withdrawn",
+        }
+    }
+}
 
 /// The cell's own questions: the block among its outputs that the engine's source of answers writes, which the cell
 /// watches; none where the flow has no such cell or it may not ask.
@@ -117,7 +150,7 @@ pub(crate) fn record(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId
 /// withdrawn, `withdrawn`, with `{was}` the version withdrawn and `{reason}` why, as `why` says it. Each version is told
 /// by its number among the versions of the cell's questions.
 fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u64>) -> String {
-    let text = |name: &str| writes.get(name).unwrap_or_default();
+    let text = |entry: Entry| writes.must(entry.key());
     let version = version.to_string();
     let was = was.map_or_else(String::new, |was| was.to_string());
     match question {
@@ -137,14 +170,14 @@ fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u6
                         ("does", way.does.as_str()),
                         ("follows", way.follows.as_str()),
                     ];
-                    fill(text("option"), &places)
+                    fill(text(Entry::Option), &places)
                 })
                 .collect();
             let recommends = recommends.map_or_else(String::new, |r| {
-                fill(text("recommends"), &[("option", r.to_string().as_str())])
+                fill(text(Entry::Recommends), &[("option", r.to_string().as_str())])
             });
-            let waits = text(if *waits { "waits" } else { "goes_on" });
-            let asked = if was.is_empty() { "asked" } else { "asked_anew" };
+            let waits = text(if *waits { Entry::Waits } else { Entry::GoesOn });
+            let asked = if was.is_empty() { Entry::Asked } else { Entry::AskedAnew };
             let places = [
                 ("question", name.as_str()),
                 ("version", version.as_str()),
@@ -157,14 +190,14 @@ fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u6
             fill(text(asked), &places)
         }
         Question::Withdrawn { name, why } => {
-            let reason = fill(text("why"), &[("why", why.as_str())]);
+            let reason = fill(text(Entry::Why), &[("why", why.as_str())]);
             let places = [
                 ("question", name.as_str()),
                 ("version", version.as_str()),
                 ("was", was.as_str()),
                 ("reason", reason.as_str()),
             ];
-            fill(text("withdrawn"), &places)
+            fill(text(Entry::Withdrawn), &places)
         }
     }
 }
@@ -283,7 +316,7 @@ impl Said<'_> {
             ("does", self.way.does.as_str()),
             ("follows", self.way.follows.as_str()),
         ];
-        fill(writes.get("text").unwrap_or_default(), &places)
+        fill(writes.must(Entry::Text.key()), &places)
     }
 }
 
@@ -302,10 +335,10 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
         .collect();
     let writes = &declared.writes;
     let (value, content) = if waiting.is_empty() {
-        (ANSWERED, writes.get(ANSWERED).unwrap_or_default().to_string())
+        (ANSWERED, writes.must(ANSWERED).to_string())
     } else {
-        let between = writes.get("between").unwrap_or_default();
-        let text = writes.get(WAITING).unwrap_or_default();
+        let between = writes.must(crate::BETWEEN);
+        let text = writes.must(WAITING);
         (WAITING, fill(text, &[("questions", &waiting.join(between))]))
     };
     let latest = (work.records.written.iter())

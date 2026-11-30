@@ -91,8 +91,8 @@ impl program::Program for StandIn {
         Box::new(Read::default())
     }
 
-    fn last_message(&self, _: &[u8]) -> Option<String> {
-        None
+    fn last_message(&self, _: &[u8]) -> Result<Option<String>, String> {
+        Ok(None)
     }
 
     fn ending(&self, line: &[u8]) -> Ending {
@@ -286,6 +286,7 @@ impl Reader for Read {
                 model: call["model"].as_str().unwrap_or_default().to_string(),
                 tokens,
                 span: self.results.len(),
+                unread: false,
             });
         }
         let result = value
@@ -311,6 +312,7 @@ impl Reader for Read {
                 total: None,
                 usage,
                 unreadable: None,
+                uncounted: false,
             });
             match result {
                 Ok(returned) => self.returned = Some(returned),
@@ -322,6 +324,10 @@ impl Reader for Read {
 
     fn is_empty(&self) -> bool {
         self.lines == 0
+    }
+
+    fn unreadable(&self) -> usize {
+        0
     }
 
     fn calls(&self) -> &[Call] {
