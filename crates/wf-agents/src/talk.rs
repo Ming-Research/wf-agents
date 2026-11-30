@@ -3759,6 +3759,7 @@ mod tests {
                 delivers: false,
                 added: 0,
                 paused: None,
+                batch: None,
                 now: if merged {
                     Now::Merged { time: None }
                 } else {
