@@ -48,8 +48,8 @@ pub struct Observation {
     pub reported_by: Option<String>,
     /// Where a run kept it; none for one an architect or the engine added.
     pub round: Option<FromRound>,
-    /// The work the engine added it for, a work that had ended and had no pause to say what was refused it; none for
-    /// every other observation.
+    /// The work the engine added it for, a work that had ended or whose records it could not read as it started, which
+    /// had no pause to say what happened to it; none for every other observation.
     pub engine_work: Option<WorkNumber>,
     /// When it was kept: as its run finished, or as it was added.
     pub kept: Time,
