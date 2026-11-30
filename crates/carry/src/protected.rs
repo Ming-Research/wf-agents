@@ -196,10 +196,13 @@ pub(crate) async fn change(
     Ok(Change { files })
 }
 
+/// A file `git diff --raw -z` printed: the blobs it had and has, and its path.
+type RawFile<'a> = ((&'a str, &'a str), &'a str);
+
 /// The old and the new blob and the path of each file that `git diff --raw -z` printed: `:<mode> <mode> <blob> <blob>
 /// <status>` and the path, each ended by a NUL. An entry that has no blobs, or a field with no path after it, is an
 /// error: the file it names would be left out of what the owner is asked.
-fn raw_files(raw: &str) -> Result<Vec<((&str, &str), &str)>, String> {
+fn raw_files(raw: &str) -> Result<Vec<RawFile<'_>>, String> {
     let mut parts = raw.split('\0');
     let mut files = Vec::new();
     while let Some(fields) = parts.next() {
