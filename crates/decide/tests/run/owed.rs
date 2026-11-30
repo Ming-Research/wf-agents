@@ -20,6 +20,7 @@ fn judge() -> Spec {
     let mut s = spec();
     s.outputs.push("opinions".into());
     s.told.woken_to_judge = vec!["opinions".into()];
+    s.judges = BTreeMap::from([("opinions".into(), vec!["plan".into()])]);
     let verdict = Verdict {
         fails: "no".to_string(),
         dialogue: "opinions".into(),

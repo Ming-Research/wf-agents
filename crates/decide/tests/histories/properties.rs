@@ -329,7 +329,17 @@ pub fn next_word(v: &mut Verdict, flow: &Flow, reading: &Reading, s: &Started, c
     let cell = &flow.cells()[i];
     // A block the return writes so that what it says changes, by the reading's own rule: one handed in as changing
     // nothing is new to no cell, and answers nothing, changes nothing the other side watches and brings no point (9).
-    let wrote = |b: &BlockId| (came.writes.iter()).any(|w| &w.block == b && reading.would_change(s.run, w));
+    // Where such a mark is not allowed, on a dialogue the cell writes or on a block with no version before, the return
+    // is sent back for the mark, and the write is read as one that matters (decision
+    // `unchanged-is-refused-where-it-cannot-hold`).
+    let refused = |w: &Write| {
+        w.meaning_unchanged
+            && (cell.dialogues.contains_key(&w.block)
+                || cell.judges.contains_key(&w.block)
+                || reading.current(&w.block).is_none())
+    };
+    let wrote =
+        |b: &BlockId| (came.writes.iter()).any(|w| &w.block == b && (refused(w) || reading.would_change(s.run, w)));
     // A return that writes over a version its round was not told of is sent back for that, whatever it says (the walk's
     // own comment on the rule): the word it owes is judged on the return that follows, and the reading's rule of what
     // changes meaning, which compares the version the round started from, does not hold what it says to account.
