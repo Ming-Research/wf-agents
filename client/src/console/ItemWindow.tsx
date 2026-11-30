@@ -1640,7 +1640,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
         ) : (
           <Options options={p.options} chosen={p.chosen} recommended={p.recommended} pick={pick} />
         ))}
-      {open && p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
+      {open ? p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : <div className="cw-remark" /> : null}
       {foot ? (
         <div className="cw-choice-foot">
           {messages.length > 0 ? (

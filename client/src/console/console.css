@@ -593,6 +593,10 @@
   border-width: var(--hairline) 0;
 }
 
+.cw-remark p {
+  color: var(--text);
+}
+
 .cw-remark .status-line {
   margin: 0;
 }

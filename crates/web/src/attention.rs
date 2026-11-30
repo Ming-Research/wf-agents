@@ -921,12 +921,12 @@ fn unremarked(driver: &Driver, item: &Item) -> Result<Vec<Unremarked>, Failed> {
     // The records say whether there can be one, and most works have none: the page of a work's questions is worked out
     // of the whole work, and is not, for every work at every read, where there can be none.
     let kept = kept_of(driver, item)?;
-    let lacks = |q: &Standing<'_>| q.unanswered() && work::remark::on_version(kept.work, q.latest.at).is_none();
+    let lacks = |q: &Standing<'_>| work::remark::on_version(kept.work, q.latest.at).is_none();
     if !decide::questions::questions(&kept.work.records).values().any(lacks) {
         return Ok(Vec::new());
     }
     Ok((questions(driver, item)?.into_iter())
-        .filter(|(q, _)| q.open() && !q.remarked())
+        .filter(|(q, _)| !q.remarked())
         .filter_map(|(q, since)| {
             Some(Unremarked {
                 version: q.version?,
