@@ -372,6 +372,8 @@ fn start_all_leaves_a_work_the_engine_paused_for_a_failure_over_its_pause_in_a_b
     let (_, failed) = h.add_let_on(new_item("failed", &[], "plain"));
     let (_, other) = h.add_let_on(new_item("other", &[], "plain"));
     h.pause_all();
+    // Its round under way ends first, as the round whose failure the pause is for does.
+    assert_eq!(rounds(&h.hands_in(failed, &[("text", None)])), []);
     h.on(failed, failed_pause());
     assert_eq!(
         h.d().paused_together().by_owner,
