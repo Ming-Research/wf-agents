@@ -940,8 +940,7 @@ pub(crate) mod tests {
     }
 
     // Main changing the file the work's change is in, above it and below it, asks nothing again, whether the question
-    // stands unanswered or the owner let the change merge; a line of the work's own change that is another does. Of 153
-    // answers of the owner's, 36 were to the very lines he had let merge, asked again as main had changed the file.
+    // stands unanswered or the owner let the change merge; a line of the work's own change that is another does.
     #[tokio::test]
     async fn main_changing_the_same_file_elsewhere_asks_nothing_again_and_another_line_of_the_works_change_does() {
         let (repo, place) = started_on("flow/cell.toml", &lines_with(&[])).await;
