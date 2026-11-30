@@ -51,7 +51,8 @@ export default defineConfig({
           // had not yet read its work and by a hover that had not yet tinted a choice; single tests took 13.5 s and
           // 12.7 s in one busy run (the page job of run 44449839225), against the 15 s a browser test is given by
           // default, which a poll of ten seconds would have met first. Only this project: the unit project polls
-          // nothing, and its tests are given five seconds.
+          // nothing, and its tests are given five seconds, except the scan of the page's sources, whose limit and
+          // reason stand beside it.
           expect: { poll: { timeout: 10_000 } },
           testTimeout: 60_000,
           browser: {
