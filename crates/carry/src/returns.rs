@@ -80,16 +80,15 @@ enum QuestionIn {
     Withdrawn(WithdrawnIn),
 }
 
-/// A question asked, as the agent writes it. Whether the option taken goes into the design tree, `tree`, is read
-/// where it is written: the form of every session begun since questions said it holds the agent to it, and a session
-/// begun before keeps a form that has no `tree` and takes none, whose question is kept as one not marked.
+/// A question asked, as the agent writes it. A session begun while questions said whether the option taken goes into the
+/// design tree keeps a form that has that mark, `tree`: it is taken, so that the return is read, and kept nowhere.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AskedIn {
     name: String,
     waits: bool,
-    #[serde(default)]
-    tree: Option<bool>,
+    #[serde(default, rename = "tree")]
+    _tree: Option<bool>,
     recommends: u64,
     ask: String,
     options: Vec<WayIn>,
@@ -419,7 +418,6 @@ fn question(q: QuestionIn) -> Question {
         QuestionIn::Asked(q) => Question::Asked {
             name: q.name,
             waits: q.waits,
-            tree: q.tree,
             recommends: Some(q.recommends),
             ask: q.ask,
             options: (q.options.into_iter())
