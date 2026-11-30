@@ -85,7 +85,7 @@ struct Told {
 impl Told {
     /// Whether the two are one change: the same lines, and, where main's file is the same, the same content at the end.
     fn is(&self, other: &Told) -> bool {
-        self.lines == other.lines
+        self.lines == other.lines && (self.from != other.from || self.to == other.to)
     }
 }
 
@@ -101,7 +101,7 @@ fn told(diff: &[u8]) -> Vec<&[u8]> {
         match line.first() {
             Some(b'@') => hunk = true,
             Some(b'+' | b'-') if hunk => {
-                lines.push(line.trim_ascii_end());
+                lines.push(line);
                 signed = true;
             }
             Some(b'\\') if hunk => lines.extend(signed.then_some(line)),
@@ -374,7 +374,7 @@ fn asked(
     if standing.is_some_and(|s| s.of_all(held) && !s.answered && s.reasons == reasons) {
         return None;
     }
-    let files: Vec<String> = (change.files.iter())
+    let files: Vec<String> = (held.iter())
         .map(|file| {
             let why = reasons.get(&file.path).unwrap_or(&words.no_reason);
             let (added, removed) = (file.added.to_string(), file.removed.to_string());
