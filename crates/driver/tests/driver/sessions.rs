@@ -2475,6 +2475,39 @@ fn a_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_cos
     );
 }
 
+// A cost that is not known does not hide a total that is known to be past the bar: the work spent $1.20 of the $1.00 it
+// may, in rounds whose cost is read, and one more round of it has a cost that is not known; the engine's pause for the
+// budget still stops the pings. Fails where a cost not known makes the known total not count.
+#[test]
+fn no_session_of_a_work_past_its_budget_is_pinged_for_one_of_its_rounds_having_a_cost_not_known() {
+    let budget = Some(BUDGET);
+    let mut s = S::warmed(warm_within("opus", budget));
+    s.usd = 600_000;
+    s.hands_in(100, true);
+    s.asks(100);
+    let ask = Ask::Tool {
+        name: "read".to_string(),
+        input: "request".to_string(),
+    };
+    s.ends_having(Came::asks(vec![ask]), Spent::not_known());
+    let at = kept_warm_on(&s, &warm_within("opus", budget))
+        .first()
+        .expect("a session kept warm")
+        .at
+        .0;
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("it spent $1.20 of the $1.00 a work may spend".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    let todos = s.driver.tick(Time(at), None, None).unwrap();
+    assert!(
+        pings(&s, &todos).is_empty(),
+        "a ping of a work known to be past its budget"
+    );
+}
+
 // The engine's pause of the works going on as it started is no refusal to let the work spend more, though the work has
 // spent more than its budget while it went on: its session is kept warm. Fails where a pause in a batch is read as the
 // pause for the budget.

@@ -1333,3 +1333,93 @@ async fn a_200_whose_body_is_whole_json_or_a_fault_beyond_a_cut_is_not_held() {
         }
     }
 }
+
+// A list that is a whole number of pages long is read by exactly that many pages: GitHub's `total_count` is the
+// reference, and a page asked for after the last is a request for nothing (it is also a page GitHub answers empty,
+// which `listed` refuses), so a 200-job run must be read whole without a third look.
+#[tokio::test]
+async fn a_run_of_jobs_that_fill_whole_pages_is_read_whole_without_a_page_after_the_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = |from: u64, to: u64| {
+        let jobs: Vec<Value> = (from..=to).map(passed_job).collect();
+        answer("200 OK", &json!({ "total_count": 200, "jobs": jobs }).to_string())
+    };
+    let gh = gh_with_pages(
+        dir.path(),
+        &[
+            page(1, 100),
+            page(101, 200),
+            answer("200 OK", r#"{"total_count":200,"jobs":[]}"#),
+        ],
+    );
+    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+        panic!("the jobs are listed");
+    };
+    assert_eq!(jobs.len(), 200);
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert!(!asked.lines().any(|look| look.contains("page=3")), "{asked}");
+}
+
+// A page that holds more than the page size asked for is not GitHub's answer to that request, so the list is refused,
+// not read with the extra entries.
+#[tokio::test]
+async fn a_page_longer_than_the_page_size_asked_for_refuses_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = |from: u64, to: u64, total: u64| {
+        let list: Vec<Value> = (from..=to).map(passed_job).collect();
+        answer("200 OK", &json!({ "total_count": total, "jobs": list }).to_string())
+    };
+    let refused = gh_with_pages(dir.path(), &[jobs(1, 100, 300), jobs(101, 201, 300)])
+        .jobs(9, None)
+        .await
+        .expect_err("a page of 101 where a page holds 100");
+    assert!(refused.why.contains("page=2"), "{}", refused.why);
+}
+
+// Every page of a list is checked as the first is: a job on a later page that gives no name refuses the whole list,
+// where a check that only read the first page would let it pass as a list of fewer jobs.
+#[tokio::test]
+async fn a_job_with_no_name_on_a_later_page_refuses_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let first: Vec<Value> = (1..=100).map(passed_job).collect();
+    let second = json!([{ "id": 101, "status": "queued" }]);
+    let gh = gh_with_pages(
+        dir.path(),
+        &[
+            answer("200 OK", &json!({ "total_count": 101, "jobs": first }).to_string()),
+            answer("200 OK", &json!({ "total_count": 101, "jobs": second }).to_string()),
+        ],
+    );
+    let refused = gh.jobs(9, None).await.expect_err("a job with no name on page 2");
+    assert!(
+        refused.why.contains("1 of its 101") || refused.why.contains("name"),
+        "{}",
+        refused.why
+    );
+}
+
+// The runs of a workflow are paged as the jobs are, by 50: 120 runs are three pages, all read, in the order GitHub
+// gives them.
+#[tokio::test]
+async fn the_runs_of_a_workflow_that_fill_more_than_a_page_are_all_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |id: u64| {
+        json!({ "id": id, "display_title": format!("fast {id}"), "status": "completed", "conclusion": "success",
+            "html_url": format!("https://github.com/o/r/actions/runs/{id}") })
+    };
+    let page = |from: u64, to: u64| {
+        let runs: Vec<Value> = (from..=to).map(run).collect();
+        answer(
+            "200 OK",
+            &json!({ "total_count": 120, "workflow_runs": runs }).to_string(),
+        )
+    };
+    let gh = gh_with_pages(dir.path(), &[page(1, 50), page(51, 100), page(101, 120)]);
+    let Listed::Runs { runs, .. } = gh.runs("fast.yml", "main", None).await.expect("the runs") else {
+        panic!("the runs are listed");
+    };
+    assert_eq!(
+        runs.iter().map(|r| r.id).collect::<Vec<_>>(),
+        (1..=120).collect::<Vec<_>>()
+    );
+}
