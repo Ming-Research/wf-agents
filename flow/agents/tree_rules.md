@@ -60,18 +60,8 @@ approach that was considered and not taken:
 - `rejected`: an approach someone proposed that was turned down.
 - `replaced`: an approach that was on main, in the code or in the tree, and was changed.
 
-A decision records a choice the owner made. An approval the owner gave to several choices at once is a choice of each,
-as each was written then. These choices are the owner's:
-
-1. an approach that goes against what a decision says;
-2. two or more approaches that would each work, where each gives up something the owner cares about, such as cost,
-   time, or what the owner sees or does, each looked into far enough to say why the others lost;
-3. a change that no decision covers to what the owner sees or does, where more than one approach would work and the page
-   has no look already for the same meaning.
-
-The agent decides the rest itself and says why in its plan: what the item already asks, what a principle or a decision
-settles, the only approach that would work, the look the page already has for the same meaning, or how to make the
-code correct.
+A decision records a choice the owner made that is costly to take back. An approval the owner gave to several choices at
+once is a choice of each, as each was written then. A choice that goes against a principle changes the principle.
 
 The approach taken becomes the first line, of the decision that covers it or of a new one. Every approach not taken
 becomes a line under it: `replaced` if it was on main, `rejected` if it was not. This holds whichever approach the
@@ -79,10 +69,9 @@ owner takes. Something done with no other approach considered has no decision. K
 that would not work, is not another approach, whatever the record called it. Choosing which approach to do first turns
 down none of the others.
 
-For case 2: an approach that is simply better, with nothing given up, is no choice of the owner's and leaves no line.
-But an approach an experiment measured is always the owner's choice. An experiment measures every approach
-with the same measure under the same conditions, and its numbers are kept in the repository. Looking at how something
-looks or behaves is not an experiment. Fixing a fault is not a choice: a test guards the fix.
+An approach that is simply better, with nothing given up, is no choice and leaves no line. Fixing a fault is not a
+choice: a test guards the fix. Where a choice rests on an experiment, which measures every approach with the same
+measure under the same conditions, its numbers are kept in the repository.
 
 The tree change follows from the owner's choice. Update every entry the change makes untrue, and delete decisions about
 things that no longer exist.

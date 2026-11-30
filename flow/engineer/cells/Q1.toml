@@ -1,0 +1,38 @@
+# Why this cell exists: so that the owner is asked about the choices of the plan that are the owner's, and about no
+# other. It asks once the plan's reviews passed the plan, on the line that wrote it, which knows where the plan is least
+# sure; what is asked, and how often, is tuned in its task alone. It brings the plan to an option the owner takes that
+# is not the plan's own.
+title = "The owner's choices"
+kind = "agent"
+line = "engineer"
+effort = "high"
+task = { file = "tasks/owners_choices.md" }
+when = { deep_needed = "no" }
+# Asked only on a plan its reviews passed, and the implementation comes after (decision
+# the-questions-wait-for-the-plans-verdicts).
+requires = { plan_ok = "yes", tree_ok = "yes" }
+watches = ["plan", "q1_questions", "q1_words"]
+reads = ["background", "better_found", "plan_review", "tree_review", "plan_doubts", "tree", "tree_entries"]
+outputs = ["plan_owner", "plan_agent", "acceptance", "tree_entries", "q1_questions", "q1_words"]
+
+# What the cell does when each datum it watches is new; a datum with none is the task's alone.
+[do]
+plan = """Look at what changed since the version you last worked from (all of it, if you have worked from none): ask about each new choice of the owner's that it makes, ask anew what changed, and withdraw what it no longer makes."""
+q1_questions = """The owner answered one of your questions with an option other than the one you recommended, or one you waited for: where the plan still makes that choice, bring it to the option taken, `tree_entries` included where it reaches further, and say in `plan_owner` what the option goes against in the design tree, if anything."""
+q1_words = """The owner has written to you in `q1_words`: deal with that first. Go through each point: change the plan or the questions only where it applies, or say why not, and answer in `q1_words`."""
+
+# `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
+# questions and words are of the kind every agent cell takes them in.
+[kinds]
+# Given as the files that changed since the tree this session read.
+tree = "last_and_latest"
+# The entries of the design tree the plan was worked from, whole.
+tree_entries = "latest"
+background = "latest"
+plan_owner = "last_and_latest"
+plan_agent = "last_and_latest"
+acceptance = "last_and_latest"
+better_found = "all"
+plan_review = "all"
+tree_review = "all"
+plan_doubts = "all"

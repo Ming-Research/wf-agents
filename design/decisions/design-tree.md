@@ -48,7 +48,9 @@ A principle is its rule, in one or two sentences of at most 300 characters, and 
 - rejected: an agent proposed a Rests on line naming what a principle rests on; the owner rejected it, because 26 of 28 principles had one without telling agents anything more.
 
 ### decision a-decision-comes-from-a-choice-put-to-the-owner
-A decision comes only from a choice put to the owner: an approach against a decision, two or more approaches that would each work, or a change to an important mechanism no decision covers.
+A decision comes only from a choice put to the owner that is costly to take back; which choices are put to him is not the tree's rules' to say.
+- replaced: Every choice put to the owner making a decision was on main; the owner changed it, because the tree is for major choices, and one that takes little work to overturn need not be recorded.
+- replaced: The tree's rules listing which choices are the owner's was on main; the owner changed it, because what to ask him, what the tree records and which files a project protects are three things, and the list made agents ask him trifles.
 - replaced: Every change no decision covers to what the owner sees or does being the owner's choice was on main; the owner changed it, because agents then asked him about a look the page already had for the same meaning, against an option that did not do what the item asked.
 - replaced: A decision entering when an agent that had read the code and the principles would still change it wrongly was on main; the owner changed it, because that bar, asked of agents in their prompt, failed: agents copied the entries beside them and invented.
 - replaced: Decisions entering through the work that makes them true without the owner's yes, which only principles waited for, was on main; the owner changed it, because questions and the tree become one, so the tree's gate is the gate of questions.
@@ -63,13 +65,13 @@ A decision comes only from a choice put to the owner: an approach against a deci
 - rejected: an agent proposed a sentence, separate from the kinds, on what is not written; the owner rejected it, because whether a thing enters is said in the definitions of a principle and a decision, and nowhere else.
 
 ### decision a-choice-weighs-ways-that-would-each-do
-Two approaches make a choice only when each would work and each was properly researched or tried; an approach that is simply better is taken without asking, unless an experiment showed it.
+Two approaches make a choice only when each would work and each was properly researched or tried; an approach that is simply better makes none, whether or not an experiment showed it.
+- replaced: An approach that an experiment showed to be better always being the owner's choice was on main; the owner changed it, because a measured cost too small to matter then went to him, such as a check a few seconds slower.
 - replaced: A card of at least three viable approaches, never doing against not doing, was on main; the owner changed it, because often only two approaches are real, and forcing a third makes up options nobody would pick.
 - rejected: an agent proposed keeping a list of the approaches looked at and found not to be options; the owner rejected it, because an approach that is no option has no value, and one properly explored is an option turned down.
 - rejected: an agent proposed that an approach with pros and cons of its own makes a choice; the owner rejected it, because a choice is a trade-off between the approaches, and an approach beaten in every respect makes none.
 - rejected: a reviewer agent proposed that a choice is real only when a changed premise would turn a rejected approach into the chosen one; the owner rejected it, because a choice weighs the approaches' pros and cons whether or not any premise changes.
 - rejected: an agent proposed counting an approach that breaks an article of the constitution as an option with a cost; the owner rejected it, because an approach against the constitution is no option at all.
-- rejected: an agent proposed that an approach the data shows to be simply better be taken with no question and no line; the owner rejected it, because whatever a serious experiment, such as a performance test, showed to be better enters, and looking in a browser is no experiment.
 
 ### decision a-decision-is-what-holds-and-the-ways-not-taken
 A decision is a first line saying what is true now and one or more lines under it, each an approach considered and not taken: rejected if it was proposed, replaced if it was on main.
@@ -88,7 +90,8 @@ A line says only what happened and names no work, item or date, which the file's
 - rejected: an agent proposed dropping the rule that an entry be read without its source, which keeps out words tied to their moment; the owner rejected it, because such words and cell numbers lost their meaning at each renumbering, which was once a great problem.
 
 ### decision a-choice-brings-its-change-of-the-tree
-A choice is put with the change to the tree it brings, in substance, and the tree takes the change as the answer settles it, rewriting what it makes untrue and deleting what is gone.
+The tree takes the change a choice brings as the answer settles it, rewriting what it makes untrue and deleting what is gone.
+- replaced: A choice being put with the change to the tree it brings, in substance, was on main; the owner changed it, because a question should be about what to do, and the tree change is only its result.
 - replaced: Putting only reviewed text to the owner, and writing what he confirms word for word, was on main; the owner changed it, because a choice needs to carry the change to the tree only in substance, and a later check holds the tree's content to it.
 - replaced: A tree that only grew, deleting nothing and making a dropped feature a decision of its own, was on main; the owner changed it, because overturned decisions recalled beside the ones in force only mislead.
 - rejected: the owner proposed keeping overturned decisions in an archive beside the tree; the owner rejected it, because agents would still read them in.

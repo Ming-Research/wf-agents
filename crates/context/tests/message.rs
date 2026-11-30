@@ -761,11 +761,10 @@ fn a_return_whose_run_changed_a_file_that_is_no_test_on_a_line_of_tests_is_sent_
     );
 }
 
-// A return the engine found handing in the change while a question marked `tree` has the owner's answer and the
-// change leaves the design tree as main has it is sent back naming the question, in the words of the files beside the
-// flows.
+// A return kept as sent back because its change left out of the design tree the answer to a question marked to go there,
+// while questions said so, is told in the next round naming the question, in the words of the files beside the flows.
 #[test]
-fn a_return_that_hands_in_the_change_without_an_answer_marked_tree_in_the_tree_is_sent_back_naming_the_question() {
+fn a_return_kept_as_sent_back_for_an_answer_not_in_the_tree_is_told_naming_the_question() {
     let mut sim = support::small();
     sim.writes("request", "Greet the user.");
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
