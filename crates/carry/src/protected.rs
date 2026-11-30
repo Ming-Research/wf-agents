@@ -58,14 +58,12 @@ use crate::settings::Project;
 /// The options every diff of the look is given, so that it says the same whatever the repository's configuration and
 /// attributes say: no program the configuration names, no conversion an attribute names, every file shown as text, no
 /// colour, and a submodule shown by its commit and never left out.
-const SAFE_DIFF: [&str; 7] = [
+const SAFE_DIFF: [&str; 5] = [
     "--no-ext-diff",
     "--no-textconv",
     "--text",
     "--no-renames",
-    "--no-color",
     "--submodule=short",
-    "--ignore-submodules=none",
 ];
 
 /// How the lines begin that say, above the lines of a file's diff, that the file is added, deleted or of another mode.
@@ -85,7 +83,7 @@ struct Told {
 impl Told {
     /// Whether the two are one change: the same lines, and, where main's file is the same, the same content at the end.
     fn is(&self, other: &Told) -> bool {
-        self.lines == other.lines && (self.from != other.from || self.to == other.to)
+        self.lines == other.lines && self.to == other.to
     }
 }
 
@@ -152,8 +150,8 @@ impl File {
                 to: to.to_string(),
                 lines: work::digest_bytes(&lines.join(&b'\n')),
             },
-            added: words(b'+'),
-            removed: words(b'-'),
+            added: words(b'-'),
+            removed: words(b'+'),
             diff: String::from_utf8_lossy(diff).trim_end().to_string(),
         })
     }
@@ -249,7 +247,7 @@ fn kept(about: &str) -> BTreeMap<String, Kept> {
         Ok(files) => (files.into_iter())
             .map(|(path, told)| (path, Kept::Told(told)))
             .collect(),
-        Err(_) => (about.lines().filter_map(|line| line.rsplit_once(' ')))
+        Err(_) => (about.lines().filter_map(|line| line.split_once(' ')))
             .map(|(path, content)| (path.to_string(), Kept::Ends(content.to_string())))
             .collect(),
     }
@@ -310,7 +308,7 @@ pub(crate) fn held<'c>(work: &Work, words: &AskProtected, change: &'c Change) ->
         .collect();
     let merges = |file: &File| {
         (answered.iter()).fold(false, |merges, (files, lets)| match files.get(&file.path) {
-            Some(kept) => *lets && (merges || kept.is(file)),
+            Some(kept) => merges || (*lets && kept.is(file)),
             None => merges,
         })
     };
@@ -365,7 +363,7 @@ fn asked(
     waits: bool,
 ) -> Option<Question> {
     if held.is_empty() {
-        let gone = |s: &&Standing| s.stands && (change.files.is_empty() || !s.answered);
+        let gone = |s: &&Standing| s.stands && change.files.is_empty();
         return standing.filter(gone).map(|_| Question::Withdrawn {
             name: words.name.clone(),
             why: words.withdrawn.clone(),

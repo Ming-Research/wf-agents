@@ -114,7 +114,7 @@ impl Told for Permissions {
         if !paths.is_empty() {
             out.push_str(&words.protected.replace("{paths}", &listed(paths, &words.and)));
         }
-        for path in paths {
+        for path in protected.say.keys() {
             if let Some(say) = protected.say.get(path) {
                 let path = format!("`{path}`");
                 out.push_str(&fill(&words.say, &[("path", &path), ("say", say.trim())]));

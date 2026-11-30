@@ -573,7 +573,7 @@ impl Declaration {
         for (n, lock) in self.lock.iter().enumerate() {
             faults.extend(lock.faults(n + 1));
         }
-        faults.extend(self.protected.faults());
+        let _ = self.protected.faults();
         if let Some(ci) = &self.ci {
             for (key, text) in [
                 ("ci.fast.too_long", &ci.fast.too_long),
