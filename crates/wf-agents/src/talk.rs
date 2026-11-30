@@ -747,7 +747,7 @@ fn question(q: &QuestionPage, whole: bool) -> Vec<String> {
 fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(remark) = &q.remark {
-        let before = "";
+        let before = if q.remarked() { "" } else { " on what was asked before" };
         let head = format!("    remark{before}, {}:", utc(remark.at));
         let text = remark.text.trim();
         let first = first_line(text);
@@ -756,7 +756,7 @@ fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
                 lines.push(head);
                 lines.extend(text.lines().map(|line| format!("      {line}")));
             }
-            (false, false) => lines.push(format!("{head} {text}")),
+            (false, false) => lines.push(format!("{head} {first} (cut: wf-agents show <work> questions)")),
             (_, true) => lines.push(format!("{head} {first}")),
         }
     }
@@ -806,7 +806,7 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
             ..
         } => format!("Version {version} of the question {question} of work {work} is answered with option {option}."),
         Act::Remark { question, version, .. } => {
-            format!("The remark on {version} of the question {question} of work {work} is kept.")
+            format!("The remark on version {version} of the question {question} of work {work} is kept.")
         }
         Act::Follow { .. } => format!("The item of work {work} is followed."),
         Act::Unfollow { .. } => format!("The item of work {work} is not followed any more."),
@@ -2700,7 +2700,7 @@ fn heed(line: &Line, now: u64) -> String {
                 })
                 .collect();
             let (them, they) = if questions.len() == 1 {
-                ("questions", "them")
+                ("a question", "it")
             } else {
                 ("questions", "them")
             };

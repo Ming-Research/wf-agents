@@ -589,7 +589,7 @@
 .cw-remark {
   margin: var(--space-12) 0;
   padding: var(--space-12) 0;
-  border: solid var(--line);
+  border: solid var(--stop-colour);
   border-width: var(--hairline) 0;
 }
 

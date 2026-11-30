@@ -320,14 +320,15 @@ CREATE TABLE answers (
 
 -- The architect's remark on a version of a question (`version`, its place), such as which option to take and why, for
 -- the owner to read with the question; the last on a version is the one that stands. It answers nothing.
--- A remark is no cell's input.
+-- Hidden from agents: a remark is no cell's input and no agent's to read.
 CREATE TABLE remarks (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     question TEXT NOT NULL,
     version INTEGER NOT NULL,
     text TEXT NOT NULL,
-    PRIMARY KEY (work, at)
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, version) REFERENCES questions (work, at)
 );
 
 -- The owner let a cell go on after it reached its limit.
