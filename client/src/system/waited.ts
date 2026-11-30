@@ -20,7 +20,7 @@ export const WAIT_WORDS: Record<WaitReason, { name: string; title: string }> = {
     name: 'For its turn',
     title: "A work stopped for the turn of its project to check and merge, which another work of the project held",
   },
-  paused: { name: 'Paused', title: "A pause held the work: its own, the pause of everything, or a stop of the engine" },
+  paused: { name: 'Paused', title: "A pause held the work, by itself or together with others, or a stop of the engine" },
 };
 
 /// The words the part says besides: its tiles that are not a cause, its table's heads, and what it says where it does not

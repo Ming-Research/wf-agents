@@ -68,8 +68,8 @@ describe('the page on a server that gives the flow alone', () => {
 
 describe('the red count beside Console', () => {
   const stopped: InstallationWait = {
-    key: 'everything',
-    why: 'The engine paused every work as it started again.',
+    key: 'batch',
+    why: 'The engine paused 3 works as it started again.',
     ends: { kind: 'resume' },
     since: 5000,
   };

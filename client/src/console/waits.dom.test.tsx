@@ -180,7 +180,6 @@ const OWNERS: [string, Now, Wait][] = [
 /// What the engine's list leaves out, which is not the owner's to end whatever the work does.
 const NOT_OWNERS: [string, Now][] = [
   ['a pause of the owner', { kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }],
-  ['a pause of everything by the owner', { kind: 'everything', ran: true, at: 'plan', by: 'owner' }],
   ['a fault', { kind: 'fault', words: 'Two entries at 3' }],
   ['a state the engine could not work out', { kind: 'broken', words: 'the driver names no turn' }],
   ['a free slot', { kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }],
@@ -338,7 +337,6 @@ describe("the work's state line", () => {
       cell: 'plan',
       keys: null,
     });
-    expect(said({ kind: 'everything', ran: true, at: 'plan', by: 'owner' })).toEqual({ word: 'Paused', cell: 'plan', keys: null });
     expect(said(OWNERS[2][1], [OWNERS[2][2]])).toEqual({ word: 'Waiting for you', cell: 'plan', keys: null });
     expect(said(OWNERS[1][1], [OWNERS[1][2]])).toEqual({ word: 'Waiting for you', cell: 'plan', keys: null });
     expect(said({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, since: 0 }] })).toEqual({
@@ -354,9 +352,16 @@ describe("the work's state line", () => {
   });
 });
 
-describe('the pause of every work', () => {
-  it('is no card of a work it holds, and no wait of its own: the bar says it and lifts it', () => {
-    const container = draw({ kind: 'everything', ran: true, at: 'plan', by: 'engine' }, [], undefined, none);
+describe('a pause written in a batch', () => {
+  it('is no card of a work it holds, and no wait of its own: the bar says the works stand paused together and lets them on', () => {
+    const pause: Now = {
+      kind: 'paused',
+      ran: true,
+      at: 'plan',
+      by: 'engine',
+      why: 'The engine paused every work that was going on as it started again, together, as batch 1: none goes on until you start it.',
+    };
+    const container = draw(pause, [], undefined, none);
     expect(container.querySelector('.cw-waits')).toBeNull();
     expect(container.textContent).not.toContain('Resume all');
   });

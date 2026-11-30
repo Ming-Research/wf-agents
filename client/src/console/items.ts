@@ -29,6 +29,9 @@ export type ShownWork = {
   now: Now;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
+  /// The batch its pause was written in, where it is one of a press of Pause all or of the engine's pause as it started
+  /// again with works going on; whoever pressed it, the work's own switch lets it on.
+  batch?: number | null;
   cells: CellNow[];
   /// What it waits on the owner for, as the engine's one list of it says.
   waits: Wait[];
@@ -332,6 +335,7 @@ export function shownTree(
               number: w.number,
               now: w.now,
               paused: w.paused,
+              batch: w.batch ?? null,
               cells: w.cells,
               waits: waitsOf(w),
               from: w.from ?? null,

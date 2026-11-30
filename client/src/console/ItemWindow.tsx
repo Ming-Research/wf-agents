@@ -943,7 +943,7 @@ function ItemView({
           <Progress w={work} page={read} />
         </ItemLine>
         <WorkLine w={work} page={read} />
-        {!ended(work) && <Acts paused={work.paused === 'owner'} act={send} />}
+        {!ended(work) && <Acts paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />}
         <StopCards work={work} act={send} />
         <div className="drawer-body">
           <div className="cw-tabs">

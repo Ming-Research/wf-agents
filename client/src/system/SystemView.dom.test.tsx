@@ -26,7 +26,9 @@ afterEach(() => {
 
 /// The works' fixtures with an engine, and the system's, each read counted; the parts that listen are told of a change
 /// when the test says.
-function sources(engine: Engine = { slots: 2, taken: 1, paused: null, keepWarm: true }) {
+function sources(
+  engine: Engine = { slots: 2, taken: 1, going: 2, stopped: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true },
+) {
   const listening = new Set<{ onChanged: (c: Changed) => void; onOpened: () => void }>();
   const asked: number[][] = [];
   const goingRead = { count: 0 };
@@ -166,14 +168,15 @@ describe('the System view', () => {
     expect(container.textContent).not.toContain('could not be read');
   });
 
-  it('says how the engine stands now: its pause, its slots, the copies, the works by where they stand, the rounds under way', async () => {
-    const s = sources({ slots: 3, taken: 1, paused: { since: Date.now(), by: 'owner' }, keepWarm: true });
+  it('says how the engine stands now: the works paused together, its slots, the copies, the works by where they stand, the rounds under way', async () => {
+    const s = sources({ slots: 3, taken: 1, going: 4, stopped: { byOwner: 5, byEngine: 0, since: Date.now() }, keepWarm: true });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     expect(container.querySelector('.view-facts')).toBeNull();
     const now = part(container, 'Now');
     const pairs = texts(now, 'dd');
-    expect(pairs[0]).toContain('Every work paused since');
+    expect(pairs[0]).toContain('4 works go on, 5 paused together');
+    expect(pairs[0]).toContain('the earliest batch since');
     expect(pairs[1]).toBe('1 taken of 3');
     expect(pairs[2]).toBe('none');
     expect(pairs[3]).toContain('The newest copy of the database was taken');
@@ -275,7 +278,14 @@ describe('the System view', () => {
   });
 
   it('says, while a stop of the engine stands, when the engine is expected to end and how long each round has to go', async () => {
-    const s = sources({ slots: 3, taken: 1, paused: null, keepWarm: true, stopping: { since: Date.now(), atOnce: false } });
+    const s = sources({
+      slots: 3,
+      taken: 1,
+      going: 2,
+      stopped: { byOwner: 0, byEngine: 0, since: null },
+      keepWarm: true,
+      stopping: { since: Date.now(), atOnce: false },
+    });
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round');
     expect(running.length).toBeGreaterThan(0);
     s.system.loadSystem = async (weeks) => ({
