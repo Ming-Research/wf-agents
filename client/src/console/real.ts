@@ -13,6 +13,7 @@
 //   write, with no fixed values, that one cell reads) is the owner's, to that cell. In the order of their times.
 // - A ruling: for each block the engine's list of what waits on the owner says the owner may write, its latest version's
 //   content (`readRulings`).
+// Whether a version holds anything is the engine's word (`Version.empty`); the page judges none of its own.
 // Nothing, with the mocks off: an item's open questions, tier and verdicts; a work's tier. Whether the owner follows an
 // item and what is new in it are the engine's, with the mocks too (`Summary.followed`, `Summary.news`).
 
@@ -66,9 +67,9 @@ function contentOf(load: LoadVersion, work: number, block: string, number: numbe
   return kept;
 }
 
-/// The versions of a block that have content, in the order they were written.
+/// The versions of a block that hold something, as the engine says (`Version.empty`), in the order they were written.
 const versionsOf = (page: WorkPage, block: string): Version[] =>
-  (page.blocks.find((b) => b.name === block)?.versions ?? []).filter((v) => v.chars > 0).sort((a, b) => a.at - b.at);
+  (page.blocks.find((b) => b.name === block)?.versions ?? []).filter((v) => !v.empty).sort((a, b) => a.at - b.at);
 
 /// What fills each place of an entry of the record, by the place's name, as the engine wrote the entry from one of the
 /// record's texts, `owner` or `reply`: the words between the text's own, the last place taking the rest; none where the
@@ -101,16 +102,32 @@ function quoted(content: string): { quote: string | null; text: string } {
 /// The item's body and messages, from its work's blocks as the page read them.
 export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body> {
   const work = page.summary.number;
-  // The current version of a block, as one passage; none where it has none or it is empty. Whether it is new to the
-  // owner is the engine's word (`Summary.news`).
+  // The current version of a block that holds something, as one passage; none where it has none, or where it holds a
+  // value and no words. Whether it is new to the owner is the engine's word (`Summary.news`).
   const current = async (block: string): Promise<Part[]> => {
     const last = versionsOf(page, block).at(-1);
     if (last === undefined) return [];
     const text = await contentOf(load, work, block, last.number);
-    return text.trim() === '' ? [] : [{ kind: 'text', text }];
+    return text === '' ? [] : [{ kind: 'text', text }];
+  };
+  // The text of the version of a block the engine counts as read, where it says the block is new in a section that had
+  // a version then: what the section is compared with to light what changed in it.
+  const before = async (block: string): Promise<{ before: string } | Record<string, never>> => {
+    const area = (page.summary.news ?? []).find((r) => r.kind === 'section' && r.block === block);
+    if (area?.kind !== 'section' || area.read === null) return {};
+    const read = versionsOf(page, block).find((v) => v.at === area.read);
+    if (read === undefined) {
+      throw new Error(`${block} has no version at place ${area.read}, which the engine says is read`);
+    }
+    return { before: await contentOf(load, work, block, read.number) };
   };
   // A section for each datum the card of the version the work runs on names, in its order and by its name.
-  const sections = await Promise.all(page.outline.card.map(async (title) => ({ title, parts: await current(title) })));
+  const sections = await Promise.all(
+    page.outline.card.map(async (title) => {
+      const [parts, earlier] = await Promise.all([current(title), before(title)]);
+      return { title, parts, ...earlier };
+    }),
+  );
   // Each cell's own words, as that version names them: the owner's versions, to the cell, and the cell's answers, to
   // the owner.
   const words = page.outline.cells.flatMap((c) => {
@@ -190,7 +207,7 @@ export async function readRulings(page: WorkPage, waits: Wait[], load: LoadVersi
         values,
         now: v?.value ?? null,
         holding: ends.value,
-        text: v !== undefined && v.chars > 0 ? await contentOf(load, work, ends.block, v.number) : '',
+        text: v !== undefined && !v.empty ? await contentOf(load, work, ends.block, v.number) : '',
       });
       return [read()];
     }),

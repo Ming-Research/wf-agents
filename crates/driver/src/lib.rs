@@ -156,9 +156,10 @@ pub use versions::{Misread, On};
 use work::{Ask, Call, KeptTime, Moment, Time, TurnSpan, Work};
 
 pub use budget::Budget;
-pub use changes::{Asked, Children, Crowded, NotMade, Planned, Unchangeable};
+pub use changes::{Asked, Children, Crowded, NotMade, NotMain, Planned, Unchangeable};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, Warm};
+pub use store::Detour;
 pub use usage::{LOOK_AFTER_MS, Said, Usage, Usages, Window};
 
 /// The source of the blocks the driver writes: whether the items the work's item depends on have merged or were
@@ -346,6 +347,9 @@ pub struct Driver {
     /// The merged checks of each project as they were last worked out from the works' records, by the project's name
     /// ([`Driver::checks`]): worked out again only once a work merged, or a merged work changed, since.
     checks: RefCell<BTreeMap<Option<String>, Checks>>,
+    /// How each work stands for whoever plans the work, and since when, as the reads of it worked it out
+    /// ([`Driver::attention`]): worked out again only of a work whose revision changed since.
+    stood: RefCell<BTreeMap<WorkNumber, attention::Stood>>,
     /// How many open children an act may leave an item with, as it was given ([`Driver::hold_children`]); none where
     /// it was given none, when no act is held to a number of them.
     children: Option<Children>,
@@ -728,6 +732,14 @@ pub enum Failed {
     /// An item was to be added, or changes asked together were to be made, that would leave each of these items with
     /// more open children than it has, and more than the most ([`Children`]). Nothing was changed.
     Crowded(Vec<Crowded>),
+    /// An item was to be added, or changes asked together were to be made, that would leave each of these main
+    /// dependencies going round, which they did not before (decision `an-items-main-dependency-does-not-go-round`).
+    /// Nothing was changed.
+    Detour(Vec<Detour>),
+    /// Changes asked together were to be made that ask for each of these main dependencies and leave another, or none,
+    /// in its place: the store keeps no main dependency on a cancelled item beside another that is not, and none on an
+    /// item that no longer depends on the item. Nothing was changed.
+    NotMain(Vec<NotMain>),
     /// The driver has no such work. Nothing was changed.
     NoSuchWork(WorkNumber),
     /// The driver was given no flow of this name. Nothing was changed.
@@ -852,6 +864,7 @@ impl Driver {
             queued: BTreeMap::new(),
             usage: Usages::default(),
             checks: RefCell::default(),
+            stood: RefCell::default(),
             children: None,
         };
         let items = driver.store.items().map_err(Fault::Store)?;
@@ -1014,6 +1027,7 @@ impl Driver {
     /// it begins no round until the owner lets it on. What is kept of it from its start is, in this order, its pause,
     /// what the driver says of the item's dependencies, what people wrote, and what follows from looking at it then.
     /// An item that would leave an item with more open children than the most is refused ([`Failed::Crowded`]).
+    /// So is one that would leave a main dependency going round that did not before ([`Failed::Detour`]).
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
@@ -1098,7 +1112,7 @@ impl Driver {
         };
         // The item to be added has no number yet: one past every item's stands for it, as the store gives the next.
         let adding = ItemNumber(self.of_item.keys().next_back().map_or(1, |last| last.0 + 1));
-        let crowded = self.crowding(Some(adding), |items, ended, _| {
+        let crowded = self.held_to_what_it_leaves(Some(adding), |items, ended, _| {
             items.push(Item::new(adding, now, first.clone(), Vec::new()));
             ended.insert(adding, None);
         })?;
@@ -1156,24 +1170,23 @@ impl Driver {
             .collect()
     }
 
-    /// What an act does to the open children of the items, held to how many it may leave them with. `act` makes, on
-    /// copies of every item and of how each one's work has ended (none for one that has not), what the act leaves them
-    /// as, and gives the main dependencies the act chooses, each by the item it is on, in the order chosen; the main
-    /// dependencies are worked out from them as the store will once the act is kept ([`store::settled`]). Refused with
-    /// each item left past the most; else each left past the warning, `added` the item the act adds, said as none
-    /// ([`changes::crowding`]). Nothing, and no copy made, where the driver holds no act to them.
+    /// What an act does to the items, held to what it may leave: `act` makes, on copies of every item and of how each
+    /// one's work has ended (none for one that has not), what the act leaves them as, and gives the main dependencies
+    /// the act chooses, each by the item it is on, in the order chosen; the main dependencies are worked out from them
+    /// as the store will once the act is kept ([`store::settled`]). Refused, with each main dependency the act leaves
+    /// going round that did not before ([`changes::new_detours`]); else with each main dependency it asks for and does
+    /// not leave ([`changes::not_main`]); else, where the driver holds the act to how many open
+    /// children it may leave an item with, refused with each item left past the most; else each left past the warning,
+    /// `added` the item the act adds, said as none ([`changes::crowding`]).
     #[allow(clippy::type_complexity)]
-    fn crowding(
+    fn held_to_what_it_leaves(
         &self,
         added: Option<ItemNumber>,
         act: impl FnOnce(&mut Vec<Item>, &mut BTreeMap<ItemNumber, Option<End>>, &mut Vec<(ItemNumber, ItemNumber)>),
     ) -> Result<Vec<Crowded>, Failed> {
-        let Some(limits) = self.children else {
-            return Ok(Vec::new());
-        };
         let standing = self.ends();
-        let before = changes::open_children(&self.mains, |item| standing.get(&item).is_some_and(Option::is_none));
-        let mut items: Vec<Item> = self.works.values().map(|held| held.item.clone()).collect();
+        let before: Vec<Item> = self.works.values().map(|held| held.item.clone()).collect();
+        let mut items = before.clone();
         let (mut ended, mut chosen) = (standing.clone(), Vec::new());
         act(&mut items, &mut ended, &mut chosen);
         let cancelled: BTreeSet<ItemNumber> = (ended.iter())
@@ -1181,8 +1194,20 @@ impl Driver {
             .map(|(item, _)| *item)
             .collect();
         let mut wanted = self.mains.clone();
-        wanted.extend(chosen);
+        wanted.extend(chosen.iter().copied());
         let mains = store::settled(&items, &cancelled, &wanted);
+        let detours = changes::new_detours((&before, &self.mains), (&items, &mains));
+        if !detours.is_empty() {
+            return Err(Failed::Detour(detours));
+        }
+        let not_main = changes::not_main(&chosen, &mains);
+        if !not_main.is_empty() {
+            return Err(Failed::NotMain(not_main));
+        }
+        let Some(limits) = self.children else {
+            return Ok(Vec::new());
+        };
+        let before = changes::open_children(&self.mains, |item| standing.get(&item).is_some_and(Option::is_none));
         let after = changes::open_children(&mains, |item| ended.get(&item).is_some_and(Option::is_none));
         changes::crowding(&before, &after, limits, added).map_err(Failed::Crowded)
     }
@@ -1192,7 +1217,10 @@ impl Driver {
     /// nothing. The changes are refused where [`changes::judge`] refuses any, and a level is one whoever asks has
     /// checked against the installation's levels. They are refused too where they would leave an item with more open
     /// children than it has and than the most, and give each they leave so past the warning
-    /// ([`Driver::hold_children`]). Everything the changes keep is kept in one transaction before
+    /// ([`Driver::hold_children`]), and where they would leave a main dependency going round that did not before
+    /// ([`Failed::Detour`]), and where they ask for a main dependency that they do not leave ([`Failed::NotMain`]),
+    /// both judged by what all the changes leave. Everything the changes keep is kept in one
+    /// transaction before
     /// anything follows from it: the changes of the items, as their own records, and each cancel, each end as merged
     /// outside the engine and each reopen, as the records of the item's work, the work cancelled or merged outside the
     /// engine ending and abandoning what it had under way, the work reopened being paused by the owner, as a work added
@@ -1233,7 +1261,7 @@ impl Driver {
         // How many open children the changes leave each item with, each that changes its item made as the store keeps
         // it: a change of an item at this time, a cancel, an end as merged outside the engine and a reopen in how the
         // item's work has ended.
-        let crowded = self.crowding(None, |items, ended, chosen| {
+        let crowded = self.held_to_what_it_leaves(None, |items, ended, chosen| {
             let at: BTreeMap<ItemNumber, usize> =
                 (items.iter().enumerate()).map(|(at, item)| (item.number, at)).collect();
             for ((item, asked), _) in asked.iter().zip(&changed).filter(|(_, changes)| **changes) {
@@ -3751,6 +3779,150 @@ mod tests {
             (0, 1),
             "the project's checks are worked out once after a work of it merged"
         );
+    }
+
+    /// A writer that waits for the items its item depends on, and a merge.
+    fn waiting() -> Compiled {
+        let text = r#"
+            name = "waiting"
+            order = ["write", "merge"]
+            [limits]
+            runs = 2
+            returns = 2
+            calls = 3
+            [lines.main]
+            [blocks.request]
+            people = true
+            [blocks.deps]
+            values = ["waiting", "merged"]
+            outside = "dependencies"
+            writes = { merged = "They merged.", waiting = "Waits for {items}.", between = ", " }
+            [blocks.text]
+            [blocks.merged]
+            shown = true
+        "#;
+        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                     requires = { deps = \"merged\" }\nwatches = [\"request\"]\noutputs = [\"text\"]\n\
+                     [kinds]\nrequest = \"last_and_latest\"\n";
+        let merge =
+            "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+        let source = Source {
+            flow: text.to_string(),
+            cells: [("write", write), ("merge", merge)]
+                .iter()
+                .map(|(id, text)| (id.to_string(), text.to_string()))
+                .collect(),
+            files: [(
+                flow::waits_file(),
+                include_str!("../../../flow/agents/waits.toml").to_string(),
+            )]
+            .into(),
+            ..Source::default()
+        };
+        let has = Has {
+            sources: [DEPENDENCIES.to_string()].into(),
+            acts: ["merge".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the definition compiles")
+    }
+
+    // A read of what needs the planner decides how a work stands only where the work changed since the read before it,
+    // and at a moment only once, and works out since when each work has stood so once, however many ways lead to it from
+    // the works that wait for it. Here works wait for one the owner has not let on and that has stood paused through
+    // many moments: two on each rung of a ladder, each for both of the rung below, so that every rung doubles the ways
+    // down from the top. Fails where a read decides again a work nothing happened to, or all the moments of one
+    // something did, or reads a work once for each way to it.
+    #[test]
+    fn a_read_of_what_needs_the_planner_decides_only_what_changed_and_each_work_once() {
+        const RUNGS: usize = 8;
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, _) =
+            Driver::open(Box::new(store), vec![waiting()], 10, None, None, now).expect("the driver opens");
+        let add = |driver: &mut Driver, now: &mut Time, depends_on: Vec<ItemNumber>| -> (ItemNumber, WorkNumber) {
+            now.0 += 1_000;
+            let new = NewItem {
+                title: "Work".to_string(),
+                level: "1".to_string(),
+                project: "small".to_string(),
+                depends_on,
+                tags: Vec::new(),
+                continues: None,
+                flow: "waiting".to_string(),
+                writes: Vec::new(),
+                why: None,
+                waits_for: Vec::new(),
+                follow: false,
+            };
+            let (item, work, _, _) = driver.add(*now, new).expect("the item is added");
+            (item, work)
+        };
+        let asks = |driver: &mut Driver, now: &mut Time, work: WorkNumber| {
+            now.0 += 1_000;
+            let wrote = Event::Wrote {
+                block: "request".into(),
+                by: Outsider::Person,
+                content: format!("Asked at {}.", now.0),
+                matters: true,
+                value: None,
+            };
+            driver.happened(*now, work, wrote).expect("the write is taken");
+        };
+        let (foot, paused) = add(&mut driver, &mut now, Vec::new());
+        for _ in 0..20 {
+            asks(&mut driver, &mut now, paused);
+        }
+        let mut below = vec![foot];
+        let mut rungs = Vec::new();
+        for _ in 0..RUNGS {
+            let pair: Vec<(ItemNumber, WorkNumber)> =
+                (0..2).map(|_| add(&mut driver, &mut now, below.clone())).collect();
+            below = pair.iter().map(|(item, _)| *item).collect();
+            rungs.extend(pair.into_iter().map(|(_, work)| work));
+        }
+        for work in &rungs {
+            now.0 += 1_000;
+            driver.happened(now, *work, Event::Resumed).expect("it is let on");
+        }
+        let decided = || attention::DECIDED.with(|decided| decided.replace(0));
+        let since = || attention::SINCE.with(|since| since.replace(0));
+        // A read, with how many standings it decided and for how many works it worked out since when they stood so.
+        let read = |driver: &Driver| {
+            decided();
+            since();
+            let lines = driver.attention().expect("the driver answers");
+            let cost = (decided(), since());
+            assert_eq!(lines, driver.attention_afresh().expect("the driver answers"));
+            (lines, cost)
+        };
+        let works = 2 * RUNGS + 1;
+        let moments: usize = driver.works().map(|kept| kept.work.moments.len()).sum();
+        let (first, (decisions, read_since)) = read(&driver);
+        assert_eq!(first.len(), 2 * RUNGS, "every work of the ladder is idle: {first:?}");
+        assert!(
+            decisions <= works + moments,
+            "{decisions} standings decided for {works} works of {moments} moments"
+        );
+        assert_eq!(read_since, works, "each work was read once");
+        let (again, (decisions, _)) = read(&driver);
+        assert_eq!(again, first);
+        assert_eq!(decisions, 0, "nothing happened since the first read");
+        // The work at the foot is written to three times and stands as it did: it is decided as it stands, and at the
+        // two moments that came between the reads, and no other work is.
+        for _ in 0..3 {
+            asks(&mut driver, &mut now, paused);
+        }
+        let (written, (decisions, _)) = read(&driver);
+        assert_eq!(written, first);
+        assert_eq!(decisions, 3, "the one work that changed, and only what came since");
+        // The owner lets it on, and it goes on: no work is idle.
+        now.0 += 1_000;
+        driver.happened(now, paused, Event::Resumed).expect("it is let on");
+        let (let_on, (decisions, _)) = read(&driver);
+        assert_eq!(let_on, Vec::new());
+        assert_eq!(decisions, 1, "the one work that changed");
     }
 
     // The merged checks of a project are those of the works the engine merged: a work whose item was ended as merged

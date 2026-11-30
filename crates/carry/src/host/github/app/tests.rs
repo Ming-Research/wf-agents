@@ -270,6 +270,36 @@ async fn no_call_is_made_without_the_installations_token_and_why_is_said() {
     assert_eq!(stand_in::calls(&other), Vec::new(), "GitHub was not asked");
 }
 
+// GitHub's answer to the request for a token whose body ends before its value does was cut as it came: no token is
+// given and the call that needed it is held as the network's, to be asked again; a body that is empty or not JSON for
+// another reason is a refusal as it was. A key made for the test and a stand-in for GitHub; a second or so.
+#[tokio::test]
+async fn a_cut_answer_to_the_request_for_a_token_is_held_as_the_networks_and_other_bodies_are_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _) = stand_in::app(dir.path(), Set::at(NOON));
+    let gh = Gh::new(
+        &dir.path().join("gh").display().to_string(),
+        "o/r",
+        Credential::App(app.clone()),
+        dir.path(),
+    );
+    std::fs::write(dir.path().join("expires"), "2026-11-26T13:00:00Z").unwrap();
+    for (body, held) in [
+        (r#"{"token":"ghs_cut","expires_at":"2026-11-26T13:0"#, true),
+        (r#"{"token":"ghs_cut""#, true),
+        ("", false),
+        ("  \n", false),
+        (r#"{"token" "ghs_cut"}"#, false),
+    ] {
+        std::fs::write(dir.path().join("body"), body).unwrap();
+        let failed = gh.pulls("work-1").await.expect_err("no token");
+        assert!(failed.why.contains("its answer is not JSON"), "{body:?}: {failed}");
+        let expected = held.then_some(decide::Obstacle::Network);
+        assert_eq!(failed.hindrance.map(|h| h.obstacle), expected, "{body:?}: {failed:?}");
+        assert_eq!(failed.kind, held.then_some(Failure::Held), "{body:?}: {failed:?}");
+    }
+}
+
 // A key that is not there, or is no file, keeps the App from being made, saying where it was looked for and by which
 // setting. Milliseconds.
 #[test]
