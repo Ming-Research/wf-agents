@@ -188,27 +188,36 @@ fn a_question_of_the_plan_s_choices_that_waits_holds_the_work_before_it_is_built
     assert_eq!(w.round().1, "I1");
 }
 
-// The deep research takes the plan over after a question about the first plan was asked: the cell that asked it no
-// longer applies, and the owner's other option reaches the one on the deep research's line, with the plan, once the
-// reviews passed that plan (28). The question holds nothing meanwhile (32).
+// The deep research takes the plan over while a question about the first plan that the work waits for stands with no
+// answer: the cell that asked it no longer applies, so the question holds nothing from then on (32), and the work goes
+// past that cell to the build of the new plan. The owner's answer then reaches the cell that asks on the deep research's
+// line (28), before the build's round under way, and the cell that asked it does not run.
 #[test]
 fn an_answer_about_a_plan_the_deep_research_took_over_reaches_the_cell_that_asks_on_its_line() {
-    let (mut w, _) = building_with_a_question();
+    let mut w = W::passed_plan();
+    w.asks("Q1", &[], vec![choice("naming", true)]);
+    assert!(matches!(w.decision(), Decision::Wait { at, .. } if at.as_str() == "Q1"));
     w.on(wrote("background", Outsider::Person, None));
-    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
     w.hands_in("R0", &[("tree_entries", None)], Vec::new());
     w.hands_in("R1", &[("deep_needed", Some("yes")), ("found", None)], Vec::new());
-    assert_eq!(w.round().1, "D1");
     assert!(!decide::applies(&w.flow.flow, &w.work.records, &CellId::from("Q1")));
-    answers(&mut w, "naming", 2);
     let plan = [("plan_owner", None), ("plan_agent", None), ("acceptance", None)];
     w.hands_in("D1", &plan, Vec::new());
     w.hands_in("D2", &[], Vec::new());
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
     let (cell, told) = entered(&w);
-    let both = vec!["plan".to_string(), "q1_questions".to_string()];
-    assert_eq!((cell.as_str(), told), ("Q2", both));
+    assert_eq!((cell.as_str(), told), ("Q2", vec!["plan".to_string()]));
+    w.hands_in("Q2", &[], Vec::new());
+    let (building, cell) = w.round();
+    assert_eq!(
+        cell, "I1",
+        "the question of the cell that no longer applies holds nothing"
+    );
+    let effects = answers(&mut w, "naming", 2);
+    hands_in_what_it_has(&mut w, building, &effects);
+    let (cell, told) = entered(&w);
+    assert_eq!((cell.as_str(), told), ("Q2", vec!["q1_questions".to_string()]));
     w.hands_in("Q2", &[], Vec::new());
     assert_eq!(w.round().1, "I1");
     assert_eq!(runs(&w, "Q1"), 1);

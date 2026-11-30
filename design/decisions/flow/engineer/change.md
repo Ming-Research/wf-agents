@@ -7,13 +7,13 @@ Where the plan does not hold, I1 does not work around it: it says where and why 
 - replaced: A list in which the implementation declared where it departed from the design was on main; the owner changed it, because an implementation that knows it departs from the design should fix that, not leave it for the review to challenge.
 
 ### decision the-implementation-writes-the-tree-from-the-owners-choices
-I1 writes into the tree each choice asked about in Q1's or Q2's questions that the tree's rules record; an entry may follow main's tree in wording and place, but never in meaning.
+I1 writes into the tree each choice that a question of the work asks about and that the tree's rules record; an entry may follow main's tree in wording and place, but never in meaning.
 - replaced: I1 writing only the option taken in each answered question marked `tree` was on main; the owner changed it, because the tree is to hold the design's choices faithfully, with no gate, and the review of the change judges it.
 - replaced: I1 writing into `design/` what `tree_edits` held was on main; the owner changed it, because a change to the tree is only the result of the owner's answer.
 - rejected: an agent proposed that the engine write the approved entries mechanically, sending the work back when main's text no longer matched; the owner rejected it, because a mechanical rule is too strict, and the review of the change catches any drift.
 
 ### decision the-review-alone-checks-that-the-tree-holds-the-choices
-That the tree holds the choices asked about is checked by T3 alone: no question is marked for it, and neither the engine's look at a return nor the check before the merge asks it.
+That the tree holds the choices asked about is checked by T3 alone, and one asked after T3 ran is not: no question is marked for it, and neither the engine nor the check before the merge looks.
 - replaced: A mark on each question whose answer goes into the tree, with the change sent back and the check failing while the tree did not change, was on main; the owner changed it, because the design tree is to have no gate, and the review of the change judges what it says.
 - replaced: Leaving it to the implementation to judge which answers settled a choice the tree's rules give the owner was on main; the owner changed it, because an answered choice could go unwritten with nothing to catch it, as a question of where his page shows an abnormal tool call showed.
 - rejected: the owner proposed that the engine also send back a change of the tree that no question marked yes asked for; the owner rejected it, because mending an entry the change made untrue changes the tree with no question.
@@ -47,7 +47,7 @@ T1 asks whether each change to a file the project protects is one the work needs
 - replaced: No review of changes to protected files, with the plan's tree review looking only for a principle changed without asking, was on main; the owner changed it, because the reviews must judge such changes too.
 
 ### decision the-design-tree-review-of-the-change-asks-three-things
-T3 asks what in the tree the change goes against and the plan does not say, whether each choice asked about is written faithfully and each other tree change mends an entry, and what is left untrue.
+T3 asks what in the tree the change goes against unasked, whether each choice asked about is written faithfully and each other tree change mends an entry, and what is left untrue.
 - replaced: T3 also asking what the work chose that the tree's rules gave the owner and no question put to him was on main; the owner changed it, because what to ask is settled in one cell, and a review that looks for what was not asked brings the trifles back.
 - replaced: Checking the entries against `tree_edits`, and looking for an approach turned down, something done on purpose or a relation between two places left unrecorded, was on main; the owner changed it, because every choice of his goes into the tree, and nothing else does.
 - rejected: an agent proposed that T3 also ask whether an entry is longer than it needs to be; the owner rejected it, because a work goes back from T3 no further than I1, while R1 and D1 write `tree_edits`, so the writer must know what to leave out.
