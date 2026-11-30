@@ -5,8 +5,7 @@ line = "deep_researcher"
 effort = "high"
 task = { file = "tasks/owners_choices.md" }
 when = { deep_needed = "yes" }
-# Asked only on a plan its reviews passed, and the implementation comes after (decision
-# the-questions-wait-for-the-plans-verdicts).
+# Asked only on a plan its reviews passed, and the implementation comes after.
 requires = { plan_ok = "yes", tree_ok = "yes" }
 watches = ["plan", "q1_questions", "q2_questions", "q2_words"]
 reads = ["background", "better_found", "plan_review", "tree_review", "plan_doubts", "tree", "tree_entries"]

@@ -265,9 +265,8 @@ fn the_check_waits_for_the_answer_to_an_early_protected_question() {
 }
 
 // The owner rules the plan no while the tree's review is judging, as the owner may in a judge's place: the work waits
-// for the plan's verdicts before the owner is asked of its choices (decision the-questions-wait-for-the-plans-verdicts),
-// and the check, behind that, runs on no move of main. The tree's review, whose return could not end that wait, is
-// taken.
+// for the plan's verdicts before the owner is asked of its choices, and the check, behind that, runs on no move of
+// main. The tree's review, whose return could not end that wait, is taken.
 #[test]
 fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
     let mut w = W::started();

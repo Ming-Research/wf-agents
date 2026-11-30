@@ -1,7 +1,7 @@
-// What of a passage changed since an earlier version of it (`changedSince`, decision
-// what-is-new-stands-on-a-ground-of-its-own): the blocks of the new text that the old text does not have, found one block
-// at a time (a paragraph, a heading, a list item, a row of a table, a block of code), so that a block that is the same
-// is not lit, one changed or added is, and one removed is nowhere. Each case would give another set were its rule broken.
+// What of a passage changed since an earlier version of it (`changedSince`): the blocks of the new text that the old
+// text does not have, found one block at a time (a paragraph, a heading, a list item, a row of a table, a block of
+// code), so that a block that is the same is not lit, one changed or added is, and one removed is nowhere. Each case
+// would give another set were its rule broken.
 import { describe, expect, it } from 'vitest';
 
 import { changedSince } from './markdown';

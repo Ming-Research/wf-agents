@@ -917,10 +917,10 @@ const P1_HOLDS: [&str; 2] = [
 ];
 
 // The rules of which blocks a return holds are told every round, though the session holds the cell's blocks and task
-// already (decision the-rules-of-a-return-are-told-every-round): R1, entered again for the design review's points in
-// the session of its first round, is told that it hands `deep_needed` in every time and what `yes` stands with; the
-// review, entered again for the research's answer, that it hands `plan_ok` in every time and where its points go when
-// it fails, and nothing of a pass, which the check reads nothing of.
+// already: R1, entered again for the design review's points in the session of its first round, is told that it hands
+// `deep_needed` in every time and what `yes` stands with; the review, entered again for the research's answer, that it
+// hands `plan_ok` in every time and where its points go when it fails, and nothing of a pass, which the check reads
+// nothing of.
 #[test]
 fn a_cell_entered_again_in_a_session_that_holds_its_blocks_is_told_the_rules_of_its_return() {
     let (mut sim, review) = until("P1");
@@ -1051,10 +1051,10 @@ fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told
 }
 
 // A round whose cell still waits, entered for the owner's words, is held to no block its cell hands in every time and
-// to no verdict, and is told neither (decision a-return-hands-in-what-its-cell-must-every-time): the research, which
-// asked for the tests and is spoken to before their results, or whose question waits, is still told what `yes` stands
-// with, which the check holds every return to. No judge of the engineer's flow has words of its own, so none is entered
-// while it waits; such a round of the design review is told nothing.
+// to no verdict, and is told neither: the research, which asked for the tests and is spoken to before their results, or
+// whose question waits, is still told what `yes` stands with, which the check holds every return to. No judge of the
+// engineer's flow has words of its own, so none is entered while it waits; such a round of the design review is told
+// nothing.
 #[test]
 fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdict() {
     let (mut sim, research) = until("R1");
@@ -1603,10 +1603,10 @@ fn a_group_is_told_by_its_versions_among_the_groups_with_the_one_that_changed_th
     assert_eq!((new.last, new.changed.clone()), (Some(1), vec![2]));
 }
 
-// The research hands the work to the deep research with what it found and nothing else (decision
-// the-research-hands-over-with-what-it-found-alone): a return of it that writes `deep_needed` yes and asks a question the
-// work waits for, as one was seen to, is sent back, and its next round is told why in the words beside the flows; the
-// question is not asked. Its next return, with what it found alone, is taken, and the deep research runs.
+// The research hands the work to the deep research with what it found and nothing else: a return of it that writes
+// `deep_needed` yes and asks a question the work waits for, as one was seen to, is sent back, and its next round is
+// told why in the words beside the flows; the question is not asked. Its next return, with what it found alone, is
+// taken, and the deep research runs.
 #[test]
 fn the_research_s_hand_over_holding_a_question_is_sent_back_saying_what_else_it_held() {
     let (mut sim, research) = until("R1");
@@ -1649,10 +1649,9 @@ fn the_research_s_hand_over_holding_a_question_is_sent_back_saying_what_else_it_
 }
 
 // A return that meets everything else but would leave the work unable to go on is sent back, naming the blocks of its
-// cell that would end it (decision a-return-that-leaves-the-work-stuck-is-sent-back): the research that says no deeper
-// look is needed and hands in no plan, which nothing would run the reviews of, so that what comes after them waits for
-// them for good. Its next return completes what stood, giving the plan, and the work goes on to the reviews'
-// predecessor.
+// cell that would end it: the research that says no deeper look is needed and hands in no plan, which nothing would run
+// the reviews of, so that what comes after them waits for them for good. Its next return completes what stood, giving
+// the plan, and the work goes on to the reviews' predecessor.
 #[test]
 fn a_research_that_says_no_deeper_look_and_hands_in_no_plan_is_sent_back_naming_the_plan() {
     let (mut sim, research) = until("R1");
@@ -1743,8 +1742,8 @@ fn a_research_that_answers_a_point_without_writing_the_plan_it_wrote_before_is_t
     assert_ne!(next.run, research.run, "the return was sent back");
 }
 
-// What a return sent back said stands where the next return asks for calls, which ends the run (decision
-// a-sent-back-return-is-completed-by-what-is-missing): the engine wrote it, the deep research did not hand it in again.
+// What a return sent back said stands where the next return asks for calls, which ends the run: the engine wrote it,
+// the deep research did not hand it in again.
 #[test]
 fn what_a_sent_back_return_left_standing_is_written_when_the_next_return_asks_for_calls() {
     let (mut sim, deep) = deeply_until("D1");
@@ -1775,10 +1774,10 @@ fn what_a_sent_back_return_left_standing_is_written_when_the_next_return_asks_fo
     }
 }
 
-// Reference: decision a-sent-back-return-is-completed-by-what-is-missing (what a return sent back left standing is
-// written where the next return asks for calls, which ends the run dealing with nothing) and the walk's rule that what
-// a run did not deal with runs its cell again: the research sent back for leaving the work stuck, whose next return only
-// asks for a call, leaves its choice written and the research to run again, so the work is not left without a plan.
+// Reference: what a return sent back left standing is written where the next return asks for calls, which ends the run
+// dealing with nothing; and the walk's rule that what a run did not deal with runs its cell again: the research sent
+// back for leaving the work stuck, whose next return only asks for a call, leaves its choice written and the research
+// to run again, so the work is not left without a plan.
 #[test]
 fn a_research_sent_back_for_stalling_whose_next_return_asks_for_calls_is_run_again_with_its_choice_written() {
     let (mut sim, research) = until("R1");
@@ -1814,9 +1813,9 @@ const ONLY_WHAT_IS_LISTED: &str =
     "Return again with only what is listed here. What you returned before and is not listed stands.";
 const WHOLE_AGAIN: &str = "Return again, with everything this return should say in one return.";
 
-// A return that asks for calls stands for nothing of what the one after it gives (decision
-// a-sent-back-return-is-completed-by-what-is-missing), so a return sent back that asked for a call, or that could not be
-// read, is told to be given whole again, and one that did the cell's work to give only what is listed.
+// A return that asks for calls stands for nothing of what the one after it gives, so a return sent back that asked for
+// a call, or that could not be read, is told to be given whole again, and one that did the cell's work to give only
+// what is listed.
 #[test]
 fn a_return_that_asked_for_calls_or_could_not_be_read_is_told_to_be_given_whole_again() {
     let (mut sim, research) = until("R1");

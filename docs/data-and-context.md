@@ -155,10 +155,9 @@ new session lacks it.
 24. `AGENTS.md` is not data. It is in the system prompt of every session (decision
     the-projects-files-as-the-work-has-them): no cell watches or reads it, and none runs because of it. A session that
     was open when it changed does not receive the change: its line begins a new session at its next round, which begins
-    with the new one (decision a-changed-system-prompt-or-form-begins-a-new-session). Giving it as
-    data, so that an open session was told what changed, was turned down: that case is rare, while the datum was
-    listed in the first message of every cell, and an agent copied it whole into what it dealt with and had its return
-    sent back (judgment on how rare the case is, not measured).
+    with the new one. Giving it as data, so that an open session was told what changed, was turned down: that case is
+    rare, while the datum was listed in the first message of every cell, and an agent copied it whole into what it dealt
+    with and had its return sent back (judgment on how rare the case is, not measured).
 
 25. The design tree is read by the agent, which chooses what bears on the problem. The cell that reads it for the work
     at its start names in `tree_entries` each entry of the tree that bears on the item, one to a line, and the cell that
@@ -302,8 +301,7 @@ new session lacks it.
 42. The engine sends back a return that plainly leaves the word owed on the one that handed it in: the maker's, woken
     by a point, that answers no point, changes nothing its judge watches and asks no question the work waits for; a
     judge's fail that brings no point. So too a maker's, woken by `check`, that leaves nothing that runs the check
-    again (40). A return with a question the work waits for is not sent back for a block it leaves out (decision
-    a-return-hands-in-what-its-cell-must-every-time).
+    again (40). A return with a question the work waits for is not sent back for a block it leaves out.
 
 43. A maker woken by anything else, such as what the item asks, an answer or a session reopened, that finds nothing to
     change hands in nothing, and no judge runs (9). Woken by the owner's words, it answers them (35).

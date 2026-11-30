@@ -8,10 +8,10 @@
 //! round of the session is given those it began with, whatever the work's branch or the flow installed has changed
 //! since; a round whose system prompt or form cannot be made, as for a file of the project's that is not in the
 //! worktree, fails, saying why. Where a new session of a line would begin with other ones now, or with ones that cannot
-//! be made, the policy the agents give says so, and the line begins a new session at its next round (decision
-//! `a-changed-system-prompt-or-form-begins-a-new-session`). What came back is read against the cell the round was
-//! entered for ([`returns`](crate::returns)). How many run at once is the engine's to bound: it gives at most as many
-//! rounds at once as the settings give slots, and holds the others back in its own order.
+//! be made, the policy the agents give says so, and the line begins a new session at its next round. What came back is
+//! read against the cell the round was entered for ([`returns`](crate::returns)). How many run at once is the engine's
+//! to bound: it gives at most as many rounds at once as the settings give slots, and holds the others back in its own
+//! order.
 //!
 //! A round is run with the project of its work's item ([`crate::projects`]): its declaration, the settings its texts
 //! name filled from it, and main's head as its host last gave it. A round of a work whose item has no project the

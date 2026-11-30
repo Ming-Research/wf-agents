@@ -8,9 +8,8 @@ import { cellSays, everyIs, everyMarkWords, everySays, markWords } from './words
 
 // The edges of the Flow page drawn on what each cell `watches` and `reads`: groups that share a block, and what a cell's
 // own file says of a datum `[every_agent]` names. A cell that takes a block by two names, by itself and through a group
-// or through two groups, the compiler refuses (decision a-cell-names-a-block-once). Each is held against the design
-// (design document `data-and-context`, 5 to 12; decisions a-way-back-is-the-only-line-along-a-row and
-// every-agent-is-a-band-of-its-own) and against the flowchart, which counts the names its arrows carry.
+// or through two groups, the compiler refuses. Each is held against the design (design document `data-and-context`, 5
+// to 12) and against the flowchart, which counts the names its arrows carry.
 
 type M = ReturnType<typeof matrix>;
 

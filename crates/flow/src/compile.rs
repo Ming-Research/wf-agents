@@ -1266,8 +1266,7 @@ impl LaidOut {
 
     /// Makes each datum each cell has its own of that a cell of the order names among what it watches, reads or writes,
     /// or as a key of its condition or its preconditions, and that the flow does not define otherwise: a name a file of
-    /// `../data/of_a_cell/` makes of the id of a cell of the order, in small letters (decision
-    /// a-datum-of-a-cell-s-own-is-made-where-a-cell-names-it).
+    /// `../data/of_a_cell/` makes of the id of a cell of the order, in small letters.
     /// Each is declared in the file that makes it.
     fn own(&self, cells: &BTreeMap<String, CellFile>, flow: &mut FlowFile, places: &mut Places) -> Own {
         let mut own = Own::default();
@@ -2281,7 +2280,7 @@ impl<'a> Definition<'a> {
 
     /// The faults of what a cell names that it watches and reads: an agent cell that nothing runs; a datum or group
     /// named twice, or both watched and read; one the flow does not have; a block taken by two names, by itself and
-    /// through a group or through two groups (decision a-cell-names-a-block-once); one an engine cell reads; a block an
+    /// through a group or through two groups; one an engine cell reads; a block an
     /// agent cell is given whose kind it does not say; a kind of a block it is not given, or other than its latest, of
     /// a block whose lines name entries of the design tree; what it does for a datum it does not watch; a kind or what
     /// it does, of an engine cell.

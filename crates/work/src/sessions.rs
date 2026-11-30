@@ -56,8 +56,8 @@ pub struct SaidSession {
 }
 
 /// A program the engine ran for the work ended by itself and left processes running in its process group, which its
-/// carrier stopped before it gave the program's end (decision `what-a-program-leaves-is-stopped`): which program, and
-/// how many it stopped. No one read what they would have printed, and what they took is counted nowhere else.
+/// carrier stopped before it gave the program's end: which program, and how many it stopped. No one read what they
+/// would have printed, and what they took is counted nowhere else.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftBehind {
     /// The place of the entry in the order of what happened to the work.
@@ -122,14 +122,12 @@ pub enum Why {
     Model { was: String },
     /// What a new session of the line would begin with now, its system prompt or its form of return, is not what its
     /// session began with, or cannot be made: a flow installed since, main taken in or the work's own commits changed
-    /// what it is made of, and a session keeps what it began with (decision
-    /// `a-changed-system-prompt-or-form-begins-a-new-session`). It holds the tokens of context of the session left,
+    /// what it is made of, and a session keeps what it began with. It holds the tokens of context of the session left,
     /// as its latest round or ping that told one ended; none where none told one.
     Changed { context: Option<u64> },
     /// The line's rounds run under another account than its session's. No session is begun for another account any
-    /// longer, a line going on in its session under the account in use (decision
-    /// `a-line-goes-on-in-its-session-under-another-account`): the records kept before hold sessions begun for it,
-    /// which are read and shown as they were.
+    /// longer, a line going on in its session under the account in use: the records kept before hold sessions begun for
+    /// it, which are read and shown as they were.
     Account { was: Option<String> },
     /// The owner asked for one. No session is begun at the owner's asking any longer, the act having been taken off
     /// the work's page: the records kept before hold sessions begun so, which are read and shown as they were.

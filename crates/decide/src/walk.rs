@@ -17,13 +17,13 @@
 //! what is new (decision the-walk-goes-from-the-first-cell); the rest are passed. A precondition that only a source
 //! outside the work can make hold, of a cell a run of which has finished, does not stop the walk at its cell: it
 //! holds back the run the walk comes to after it, and the work waits at that cell, for it and for whatever else holds
-//! that cell (decision dependencies-hold-a-started-work-where-it-would-run). A work that waits only for what
-//! cells write, and in which nothing new runs a cell, nothing is under way and no one is waited for, is stalled: every
-//! cell before where it stands was passed and every one after it is held, so no cell will write what it waits for, and
-//! it goes on only once a person or a source outside the work writes what runs a cell ([`Decision::Stalled`]). One
-//! round of a work is under way at a time: a round of a cell after one the owner turned to, by words or by an answer,
-//! is told, once for each version, to hand in what it has now ([`Decision::Hurry`]), or, where it is an act of the
-//! engine's, which has nothing to hand in, or the last cell, whose finish ends the work, is stopped; nothing else begins until it has ended, and what it left
+//! that cell. A work that waits only for what cells write, and in which nothing new runs a cell, nothing is under way
+//! and no one is waited for, is stalled: every cell before where it stands was passed and every one after it is held,
+//! so no cell will write what it waits for, and it goes on only once a person or a source outside the work writes what
+//! runs a cell ([`Decision::Stalled`]). One round of a work is under way at a time: a round of a cell after one the
+//! owner turned to, by words or by an answer, is told, once for each version, to hand in what it has now
+//! ([`Decision::Hurry`]), or, where it is an act of the engine's, which has nothing to hand in, or the last cell, whose
+//! finish ends the work, is stopped; nothing else begins until it has ended, and what it left
 //! undealt with is still new to its cell, which runs again later. A work has ended when its last
 //! cell has a record or its item is cancelled and not reopened since; a reopened work is walked from its records as any
 //! other, what its cancel abandoned leaving no record.
@@ -321,7 +321,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
         }
     }
     // What only a source outside the work can make hold, of the cells passed, which holds back whatever the walk comes
-    // to after them (decision dependencies-hold-a-started-work-where-it-would-run).
+    // to after them.
     let mut held: Vec<Waited> = Vec::new();
     for (i, cell) in cells.iter().enumerate() {
         // A cell that is skipped holds nothing, its questions included: nothing runs it to take the answer.

@@ -162,8 +162,7 @@ function stillChanged(draft: Draft, keys: Changeable[]): Draft {
 /// What a request said: done, with what, or refused, with why.
 type Said = { ok: true; saved: Saved; keys: string[] } | { ok: false; why: string } | null;
 
-/// The key whose saved value the engine takes at once (decision the-slots-change-at-once); every other waits for the
-/// engine to start again.
+/// The key whose saved value the engine takes at once; every other waits for the engine to start again.
 const AT_ONCE = 'agents.slots';
 
 /// What a save says of when the engine takes what it saved, by the keys it set.

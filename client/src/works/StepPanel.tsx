@@ -104,8 +104,7 @@ function CallLine({ row, reader, abandoned }: { row: CallRow; reader: Reader; ab
 }
 
 /// Why a return was sent back, each reason as the key its words have in `[faults]` of `agents/return/sent_back.toml` and
-/// the values recorded of it, each under the name of its field, with no sentence of the page's own (decision
-/// a-sent-back-reason-is-shown-by-its-key).
+/// the values recorded of it, each under the name of its field, with no sentence of the page's own.
 export function Reasons({ unmet }: { unmet: Unmet[] }) {
   return (
     <ul className="reasons">

@@ -1,7 +1,7 @@
-//! A merge outside the engine (decision an-item-may-end-by-a-merge-outside-the-engine): the work's item was done in a
-//! session and its pull request merged there, so nothing of the work goes on. As a cancel does, it abandons each open
-//! run, stopping the round under way, withdraws the calls a cell waits for, and lets go of what the work holds once
-//! nothing is under way; but it ends as that and not as a cancel, and a work takes only one of the two.
+//! A merge outside the engine: the work's item was done in a session and its pull request merged there, so nothing of
+//! the work goes on. As a cancel does, it abandons each open run, stopping the round under way, withdraws the calls a
+//! cell waits for, and lets go of what the work holds once nothing is under way; but it ends as that and not as a
+//! cancel, and a work takes only one of the two.
 
 use super::*;
 
