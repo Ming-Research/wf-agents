@@ -1,20 +1,21 @@
 # What the engine itself asks the owner, from what it finds of a work. None of it is an agent's word, and it recommends
 # the option `merges` names (principle a-question-is-a-choice).
 
-# Asked where the work's own change touches a path the project's declaration protects (`[protected]`): by the check before the
-# merge, which does not pass while that change is not one the owner let merge by the option `merges` names, and as a
-# round of a cell that may change the work ends, so that the owner is asked early, once the work says why each file of
-# the change is needed (`protected_changes`, `return/fields/`). A question of the cell the flow names for what the engine
-# asks (`engine_asks_in` in its `flow.toml`): asked early, it does not hold the work, which goes on to its reviews, and
-# the check before the merge waits while it stands unanswered; asked by the check itself, it holds the work at that cell
-# until the owner answers. It is of each file of the change that the owner did not let merge as it is: a yes to a file's
-# change holds for that change in whichever version of the question it was given, and a file changed again is asked
-# anew, the others not. Asked again under its name where a file is another change, or the work gives another reason for
-# it before the owner answered, or it was answered with another option than `merges`; withdrawn, with `withdrawn`, where
-# the work no longer touches such a path, or touches none the owner has not let merge. In `ask`, `{files}` is the files
-# it asks of, each as `file` says, a blank line between two: `{path}` its path, `{why}` why the work says the change is
-# needed, in its agent's words, or `no_reason` where it says nothing, as where the check finds a change no round
-# explained, and `{diff}` the file's change itself, against where the work's branch left main.
+# Asked where the work's own change touches a path the project's declaration protects (`[protected]`), of each file of
+# it whose change the owner has not let merge by the option `merges` names: by the check before the merge, which does
+# not pass while there is such a file, and as a round of a cell that may change the work ends, so that the owner is
+# asked early, once the work says why the change of each is needed (`protected_changes`, `return/fields/`). A question
+# of the cell the flow names for what the engine asks (`engine_asks_in` in its `flow.toml`): asked early, it does not
+# hold the work, which goes on to its reviews, and the check before the merge waits while it stands unanswered; asked by
+# the check itself, it holds the work at that cell until the owner answers. Asked again under its name where those files
+# or their changes are others, or the work gives another reason for one before the owner answered, or it was answered
+# with another option than `merges`; withdrawn, with `withdrawn`, where the work no longer touches such a path, or,
+# while it stands unanswered, touches none but what the owner let merge. A file's change is the same while the lines it
+# removes and adds are, whatever main changes elsewhere in the file. In `ask`, `{files}` is those files, each as `file`
+# says, a blank line between two: `{path}` its path, `{added}` and `{removed}` how many words the lines its change adds
+# and those it removes hold, as the engine counts them, `{why}` why the work says the change is needed, in its agent's
+# words, or `no_reason` where it says nothing, as where the check finds a change no round explained, and `{diff}` the
+# file's change itself, against where the work's branch left main.
 [protected]
 name = "protected_files"
 ask = '''
@@ -22,13 +23,13 @@ This work changes files the project protects.
 
 {files}'''
 file = '''
-`{path}`: {why}
+`{path}` (+{added} −{removed} words): {why}
 
 ```diff
 {diff}
 ```'''
 no_reason = "it gives none."
-withdrawn = "The work no longer changes a file the project protects that you have not let merge."
+withdrawn = "The work changes no protected file that the owner has not let merge."
 merges = 1
 
 [[protected.options]]

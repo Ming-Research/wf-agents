@@ -587,6 +587,33 @@ impl World {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
+        });
+    }
+
+    /// The owner pauses the work with every work going on, as one press of Pause all, in this batch.
+    pub fn pause_in_batch(&mut self, batch: u64) {
+        let at = self.tick();
+        self.records.pauses.push(Pause {
+            paused: true,
+            at,
+            by: Pauser::Owner,
+            why: None,
+            waits_for: Vec::new(),
+            batch: Some(batch),
+        });
+    }
+
+    /// The engine pauses the work with every work going on as it starts, in this batch.
+    pub fn engine_pauses_in_batch(&mut self, why: &str, batch: u64) {
+        let at = self.tick();
+        self.records.pauses.push(Pause {
+            paused: true,
+            at,
+            by: Pauser::Engine,
+            why: Some(why.to_string()),
+            waits_for: Vec::new(),
+            batch: Some(batch),
         });
     }
 
@@ -599,6 +626,7 @@ impl World {
             by: Pauser::Engine,
             why: Some(why.to_string()),
             waits_for: Vec::new(),
+            batch: None,
         });
     }
 
@@ -618,6 +646,7 @@ impl World {
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         });
     }
 

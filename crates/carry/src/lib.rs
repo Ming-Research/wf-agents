@@ -34,6 +34,10 @@
 //!   of the account in use, the program's directory, and the usage its stream says.
 //! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod account;
 mod acts;
 mod agents;
@@ -78,7 +82,7 @@ use service::{Carriers, Rounds, Tools as ToolsTrait};
 use settings::Project;
 use tools::Tools;
 
-pub use acts::{MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
+pub use acts::{Head, MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, UPLOAD_RATE};
@@ -158,6 +162,8 @@ fn carry_keeping(
     // relative.
     let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
     let installation = session::installation(&data)?;
+    // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
+    // home directory to withhold from the agents' view.
     let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
         let making = program.making_token(&settings.program().command);
         Arc::new(keychain::Keychain::new(
@@ -172,8 +178,8 @@ fn carry_keeping(
     // The hook that ends the agents' commits with the item and the work, which each round's git is given.
     commit_lines::install(&data)?;
     // The program reads its own settings there with every command: one that gives it a credential of no account's, or
-    // names a permission mode it would ignore, keeps the engine from starting (decisions
-    // the-programs-directory-is-the-engines and permissions-are-rules-not-a-mode).
+    // names a permission mode it would ignore, keeps the engine from starting (decision
+    // the-programs-directory-is-the-engines).
     let faults = program.directory_faults(&profile);
     if !faults.is_empty() {
         return Err(faults.join("; "));
@@ -236,6 +242,8 @@ fn carry_keeping(
                 )
             }
             Some(github) => {
+                // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means
+                // there is no home directory to withhold from the agents' view.
                 let env = |name: &str| std::env::var(name).ok();
                 let ci = declaration.ci.clone();
                 let merging = (declaration.pull_request.as_ref())

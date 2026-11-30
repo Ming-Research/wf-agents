@@ -159,6 +159,20 @@ mod tests {
         assert_eq!((refused.hindrance, refused.kind), (None, None));
     }
 
+    // A push that git gives up on a connection too slow (the engine's own `http.lowSpeedLimit`) says so beside the lost
+    // connection: it is the network's by words the list has already, as the engine's records of 2026-11-23 show it.
+    #[test]
+    fn a_push_given_up_for_being_too_slow_is_held_as_the_networks() {
+        let slow = told_by_its_words(
+            "the push of 0123456789abcdef to the branch wf-try/work-81-26e0fade/call/46 on GitHub was refused: error: \
+             RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec transferred the last 60 seconds\n\
+             send-pack: unexpected disconnect while reading sideband packet"
+                .to_string(),
+        );
+        assert_eq!(slow.kind, Some(Failure::Held));
+        assert_eq!(slow.hindrance.map(|held| held.obstacle), Some(Obstacle::Network));
+    }
+
     // A failure that says what it is, a fault of GitHub's own or a refusal, is left as it is though its words name what the
     // network's do.
     #[test]

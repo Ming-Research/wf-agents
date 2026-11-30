@@ -7,10 +7,10 @@ effort = "high"
 task = '''
 You review the plan against the design tree, in a session that did not write it. Read the design tree as its rules
 say, beyond `tree_entries`, for each part of the plan it leaves out, and read the code the plan changes. The plan is
-`plan_owner`, `plan_agent` and `acceptance`, with the questions its writer asked the owner.
+`plan_owner`, `plan_agent` and `acceptance`.
 
 Judge whether the plan goes against the design tree: an article of the constitution, a principle or a decision.
-Going against an entry is no fault where a question asks the owner about that change.
+Going against a principle or a decision is no fault where `plan_owner` says that the plan does, and why.
 
 In the why of `tree_ok`, say what you found, or none. Write everything the writer must deal with in `tree_review`, all
 at once. If `tree_ok` is yes, leave `tree_review` out of your return. Leave out anything you are not sure of.

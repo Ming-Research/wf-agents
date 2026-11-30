@@ -50,6 +50,8 @@ impl CaughtUp {
                 name,
                 main: main.clone(),
                 files: (changes.lines())
+                    // default: a status line shorter than its two letters and a space is shown whole as the file name,
+                    // which only adds text.
                     .map(|line| line.get(3..).unwrap_or(line).trim().to_string())
                     .collect(),
                 merging: *merging,
@@ -135,7 +137,7 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
     {
         // This run's merge, made before the engine stopped and before what came of it was kept.
         if let Some((merge, _)) = git::merged_as(&dir, &main, &message, &project.commits).await? {
-            let set_aside = git::set_aside_for(&dir, &main);
+            let set_aside = git::set_aside_for(&dir, &main)?;
             return Ok(Outcome::TookIn { main, merge, set_aside });
         }
         return Ok(Outcome::Holds { main });
@@ -145,7 +147,7 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
         return Ok(Outcome::Conflict { main, files });
     }
     let merge = git::merge_as(&dir, &main, &message, &project.commits).await?;
-    let set_aside = git::set_aside_for(&dir, &main);
+    let set_aside = git::set_aside_for(&dir, &main)?;
     Ok(Outcome::TookIn { main, merge, set_aside })
 }
 
@@ -331,7 +333,12 @@ mod tests {
         assert!(changes.contains("greeting.txt"), "{changes}");
         let kept = std::fs::read_to_string(place.dir.join("weather.txt"));
         assert_eq!(kept.as_deref().ok(), Some("Mine.\n"), "the file is where it was");
-        assert!(git::set_aside_for(&place.dir, &main).is_empty(), "nothing was moved");
+        assert!(
+            git::set_aside_for(&place.dir, &main)
+                .expect("the aside directory is read")
+                .is_empty(),
+            "nothing was moved"
+        );
     }
 
     #[test]

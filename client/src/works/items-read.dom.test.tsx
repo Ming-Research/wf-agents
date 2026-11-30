@@ -268,7 +268,7 @@ describe('the items the page holds', () => {
 
   it("carry what the installation waits on the owner for as the last read gave it, the same list while it is the same, and none once it is gone", async () => {
     const [a, b] = base;
-    const stopped: InstallationWait = { key: 'everything', why: 'The engine paused every work.', ends: { kind: 'resume' }, since: 5000 };
+    const stopped: InstallationWait = { key: 'batch', why: 'The engine paused 2 works.', ends: { kind: 'resume' }, since: 5000 };
     const w = wire((since) =>
       since === undefined
         ? { cursor: 'p.1', full: true, items: [a, b], outage: null, waits: [stopped], againAfterMs: AGAIN }

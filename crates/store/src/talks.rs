@@ -121,6 +121,7 @@ fn covered(rows: &[Row], who: Who) -> u64 {
         .filter(|(_, _, by, _)| *by == who.other())
         .map(|(_, _, _, after)| *after)
         .max()
+        // default: where the other side has said nothing, no message is answered, so 0; the doc says so.
         .unwrap_or(0)
 }
 
@@ -222,7 +223,13 @@ impl Talks {
         let mut listed = Vec::new();
         for (item, rows) in talks {
             let number = ItemNumber(item);
-            let (Some(standing), Some((title, project))) = (standing_of(number, &rows), items.get(&number)) else {
+            let Some((title, project)) = items.get(&number) else {
+                return Err(Fault::Value {
+                    table: "item_talk",
+                    message: format!("the talk of item {item} is of an item the store does not hold"),
+                });
+            };
+            let Some(standing) = standing_of(number, &rows) else {
                 continue;
             };
             listed.push(TalkListed {

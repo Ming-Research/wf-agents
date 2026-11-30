@@ -32,6 +32,9 @@
 //! the one cell of an act with a precondition on an outside block, which those do not draw. The engineer's histories
 //! (`engineer/`) need a check and judges, which this flow has none of, so they are not run on it.
 
+#[macro_use]
+extern crate test_support;
+
 #[allow(dead_code)]
 mod support;
 
@@ -191,7 +194,7 @@ fn a_work_waits_at_its_cell_until_its_items_have_merged_then_runs_it_once_and_ha
         Event::Returned {
             run: *run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         },
     );
     assert_eq!(effects, vec![Effect::Release { end: End::Merged }]);
@@ -250,6 +253,7 @@ impl Part for Deliverable {
                         by: Pauser::Owner,
                         why: None,
                         waits_for: Vec::new(),
+                        batch: None,
                     }
                 }
             }
@@ -340,6 +344,7 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Seen) {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         let value = if merged_at_first {
@@ -443,11 +448,12 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Seen) {
 
 #[test]
 fn whole_works_on_the_deliver_flow_wait_for_their_items_deliver_once_and_come_to_rest_with_and_without_stops() {
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Seen::default();
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (stopped, s) = one_history(seed, true, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, &mut quiet);
@@ -455,7 +461,7 @@ fn whole_works_on_the_deliver_flow_wait_for_their_items_deliver_once_and_come_to
             let (again, _) = one_history(seed, true, &mut quiet);
             assert_eq!(again, stopped, "the same history ended otherwise the second time");
             s
-        }));
+        });
         match outcome {
             Ok(s) => {
                 seen.waited += s.waited;
@@ -468,22 +474,12 @@ fn whole_works_on_the_deliver_flow_wait_for_their_items_deliver_once_and_come_to
                 seen.merged += s.merged;
                 seen.background += s.background;
             }
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     let every = seen.waited > 0
         && seen.started > 0

@@ -41,11 +41,14 @@ export function FlowChart({ flow, dataArrows = false, chosen, onChoose, covered 
     const edges = new Map(chart.edges.map((e) => [e.id, e]));
     layoutChart(
       chart,
+      // default: a node the measuring did not size is given 40 by 20 only for the layout's own ask, as `sizes` sizes
+      // every node of the chart.
       (id) => measured.size.get(id) ?? { width: 40, height: 20 },
       (id) => {
         const e = edges.get(id);
         return e && (e.kind === 'arrow' || e.kind === 'step') ? labelSize(e) : null;
       },
+    // default: a failed layout is kept in `failed` and shown as `The chart could not be laid out`.
     ).then(
       (l) => {
         if (live) setLaid({ chart, laid: l });
@@ -141,10 +144,13 @@ export function FlowChart({ flow, dataArrows = false, chosen, onChoose, covered 
           <Sheet
             flow={flow}
             chart={chart}
+            // default: a chart not laid out over yet is drawn as the one laid out now.
             laid={over?.laid ?? current}
             measured={measured}
             pad={PAD}
+            // default: the empty drawing stands before the routes are worked out.
             dataLabels={over?.labels ?? []}
+            // default: the empty drawing stands before the routes are worked out.
             aside={over?.aside ?? null}
             chosen={chosen}
             onChoose={onChoose}

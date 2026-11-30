@@ -334,6 +334,7 @@ impl Cell {
 /// group's name, the group's blocks, as the cell's groups ([`Cell::groups`]) hold them; of a datum, the block of that
 /// name.
 pub fn stands_on<'a>(groups: &'a BTreeMap<BlockId, Vec<BlockId>>, named: &'a BlockId) -> &'a [BlockId] {
+    // default: a name that is no group is the datum of that name, as the doc says.
     groups.get(named).map_or(std::slice::from_ref(named), Vec::as_slice)
 }
 
@@ -348,7 +349,7 @@ pub fn ran<'a>(stands_on: &'a [BlockId], ran_by: &'a [BlockId]) -> impl Iterator
 /// One key of a cell's condition or of its preconditions, every one of which holds where the cell runs, or goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Condition {
-    /// The block's current value is this one (decision conditions-are-values-of-blocks).
+    /// The block's current value is this one.
     Is { block: BlockId, value: String },
     /// The named test of the flow holds.
     Test(TestName),

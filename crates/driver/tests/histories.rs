@@ -10,13 +10,15 @@
 //! began a run while its block said it waited; no work that waits for its dependencies merged while one of them had
 //! not ended; and a work never let on has started none. When the driver stops, what it says was kept is what the
 //! store holds. A round or a call of a tool that ended is judged against the lines of its history as it was when first
-//! seen, however the history grew since.
+//! seen, however the history grew since. What needs the planner, read from what the reads before kept of each work, is
+//! what working it out afresh gives; where the lines' sessions are kept warm it is read after one step in four alone, so
+//! that several things happen between two reads.
 //!
 //! Once people stop, the works left paused are let on as their last act, and the rounds, the tools' calls, the
 //! withdrawals and the stops are answered until nothing more is given: within a bound each work then waits, saying for
 //! what and for whom, or has ended, and what is pending is only what people are to answer (property
-//! a-work-comes-to-rest). A history with stops and failures, the owner lifting at once the pause of everything the
-//! driver makes as it opens on works going on, ends as the same history with none, each entry added at the same time.
+//! a-work-comes-to-rest). A history with stops and failures, the owner letting on at once the works the driver pauses
+//! as it opens on works going on, ends as the same history with none, each entry added at the same time.
 //!
 //! What a step is, roughly. In the first 0 to 79 steps people act at a step with a chance of one in four; otherwise,
 //! and always once they stop, one of the things given to be done is answered, each with an equal chance:
@@ -41,10 +43,13 @@
 //!
 //! The driver has two slots. Every item is added paused; one in three is let on by the owner at once as it is added,
 //! drawn by a generator of its own, and the others are let on later, as before; and, drawn by another, the owner sets
-//! or lifts the pause of everything before a step with a chance of one in twenty while people act, and lifts it as
-//! people stop.
+//! presses Pause all or Start all before a step with a chance of one in twenty while people act, and presses Start all
+//! as people stop.
 //!
 //! A failing case prints its seed and the steps it took; `one_history(seed, ..)` replays it.
+
+#[macro_use]
+extern crate test_support;
 
 #[allow(dead_code)]
 #[path = "support/mod.rs"]
@@ -53,9 +58,10 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
 
-use decide::{CallId, Decision, End, Outsider, Pauser, RunId, Waited};
+use decide::{BlockId, CallId, Decision, End, Outsider, Pauser, RunId, Waited};
+use driver::attention::Heed;
 use driver::{Asked, FirstWrite, NewItem, Todo};
-use engine::{Ask, Call, Came, Effect, Event, Handed, Spent, Time, Work};
+use engine::{Ask, Call, Came, Effect, Event, Handed, Spent, Time};
 use store::{ItemChange, ItemNumber, WorkHead, WorkNumber};
 use support::*;
 
@@ -123,10 +129,10 @@ struct Seen {
     /// Steps after which a work had never been let on.
     never_let_on: usize,
     /// Items let on as they were added, steps after which a work waited for a slot, and steps after which one was held
-    /// back by the pause of everything.
+    /// back by a pause written in a batch.
     let_on_as_added: usize,
     waited_for_a_slot: usize,
-    held_by_everything: usize,
+    held_by_a_batch: usize,
     /// Steps after which a work waited for the turn of its project to check and merge, and steps after which a work held
     /// it.
     waited_for_the_turn: usize,
@@ -139,14 +145,21 @@ struct Seen {
     /// Changes of an item the driver made, and those it refused or that changed nothing.
     changed: usize,
     change_refused: usize,
+    /// Changes refused for a main dependency that would go round, and for one asked for that the change does not leave.
+    detours_refused: usize,
+    not_main_refused: usize,
     /// Works reopened, their items cancelled before.
     reopened: usize,
-    /// Openings on works going on, at which the driver paused everything until the owner lifted it.
+    /// Openings on works going on, at which the driver paused them until the owner let them on.
     held_at_start: usize,
     /// Keep-warm pings given.
     pinged: usize,
     /// Judgments of a round or a call of a tool that ended, seen again unchanged after a later step.
     judged: usize,
+    /// Lines for the planner, read from what was kept and worked out afresh alike, after the steps it was read after: of
+    /// works waiting for items none of which is going on, and of works waiting on the owner.
+    idle: usize,
+    for_a_person: usize,
 }
 
 /// The model every agent's round of the histories runs on.
@@ -187,8 +200,8 @@ struct History {
     /// Draws which items are deliverables alone, so that the other draws keep the order they had before the deliver
     /// flow was among the flows.
     delivers: Rng,
-    /// Draws which items are added going on, and when the owner sets or lifts the pause of everything, alone, so
-    /// that the other draws keep the order they had before.
+    /// Draws which items are added going on, and when the owner presses Pause all or Start all, alone, so that the
+    /// other draws keep the order they had before.
     room: Rng,
     /// Draws when an item is changed, and how, alone, so that the other draws keep the order they had before.
     changes: Rng,
@@ -206,13 +219,16 @@ struct History {
     seen: Seen,
     /// What each round and call of a tool that ended was judged as when first seen, by its name.
     judged: BTreeMap<String, String>,
+    /// Draws when what needs the planner is read, where it is not read after every step, alone, so that the other draws
+    /// keep the order they had before.
+    reads: Rng,
 }
 
 /// How a history ended: every work with its head and all that is kept of it, what each does next, and every round and
 /// call given and answered.
 #[derive(Debug, PartialEq)]
 struct Ending {
-    works: Vec<(WorkHead, Work, Decision)>,
+    works: Vec<(WorkHead, String, Decision)>,
     ever: BTreeSet<String>,
     undone: BTreeSet<String>,
     answered: BTreeSet<String>,
@@ -294,6 +310,7 @@ impl History {
     fn new(seed: u64, faults: bool, warming: bool) -> Self {
         let mut h = H::with_policy(every_flow(), 2, warming.then_some(warm as fn() -> driver::Policy));
         if warming {
+            h.reads_attention = false;
             h.add_account(ACCOUNT);
             h.take_account(ACCOUNT);
         }
@@ -312,6 +329,7 @@ impl History {
             log: Vec::new(),
             seen: Seen::default(),
             judged: BTreeMap::new(),
+            reads: Rng::new(seed ^ 0x0000_A77E_4710_0000),
         }
     }
 
@@ -408,8 +426,58 @@ impl History {
         }
     }
 
-    /// Whoever plans the work changes items, one or two together: a title or a level, what one depends on, a cancel
-    /// or the reopening of a cancelled one, which may be refused.
+    /// A change that would make a main dependency go round, where the items stand so that one can: an item that
+    /// depends on the main dependent of another item is made to depend on that other item too. None where no item
+    /// stands so. Without this the draws all but never make the main dependency of an item reach another item that
+    /// depends on it.
+    fn round_about(&mut self) -> Option<(ItemNumber, Asked)> {
+        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.d().works())
+            .map(|k| (k.head.item, k.item.depends_on.clone()))
+            .collect();
+        let mut made = Vec::new();
+        for (of, main) in self.h.d().mains() {
+            for other in depends.get(main).into_iter().flatten().filter(|other| *other != of) {
+                if !depends.get(other).is_some_and(|on| on.contains(of)) {
+                    made.push((*other, *of));
+                }
+            }
+        }
+        if made.is_empty() {
+            return None;
+        }
+        let (item, on) = made[self.changes.below(made.len())];
+        Some((item, Asked::Item(ItemChange::DependsOn(on))))
+    }
+
+    /// A change that asks for a main dependency the store would not keep, where the items stand so that one can: the
+    /// dependency of a cancelled item on an item that another item that is not cancelled depends on, made the main
+    /// one. None where no item stands so.
+    fn main_on_a_cancelled_item(&mut self, cancelled: &[ItemNumber]) -> Option<(ItemNumber, Asked)> {
+        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.d().works())
+            .map(|k| (k.head.item, k.item.depends_on.clone()))
+            .collect();
+        let mut asked = Vec::new();
+        for cancel in cancelled {
+            for on in depends.get(cancel).into_iter().flatten() {
+                let beside = depends
+                    .iter()
+                    .any(|(other, of)| other != cancel && of.contains(on) && !cancelled.contains(other));
+                if beside {
+                    asked.push((*cancel, *on));
+                }
+            }
+        }
+        if asked.is_empty() {
+            return None;
+        }
+        let (item, on) = asked[self.changes.below(asked.len())];
+        Some((item, Asked::Item(ItemChange::Main(on))))
+    }
+
+    /// Whoever plans the work changes items, one or two together: a title or a level, what one depends on, which of the
+    /// items depending on one is its main one, a cancel or the reopening of a cancelled one, which may be refused; and,
+    /// three times in ten, a change that would make a main dependency go round, and, one time in six, one that asks for
+    /// a main dependency of a cancelled item, where the items stand so.
     fn change(&mut self) {
         let items: Vec<ItemNumber> = self.h.d().works().map(|k| k.head.item).collect();
         if items.is_empty() {
@@ -421,13 +489,25 @@ impl History {
             .collect();
         let mut asked = Vec::new();
         for _ in 0..1 + usize::from(self.changes.chance(25)) {
+            if self.changes.chance(30)
+                && let Some(round_about) = self.round_about()
+            {
+                asked.push(round_about);
+                continue;
+            }
+            if self.changes.chance(15)
+                && let Some(main) = self.main_on_a_cancelled_item(&cancelled)
+            {
+                asked.push(main);
+                continue;
+            }
             let item = items[self.changes.below(items.len())];
             let on = items[self.changes.below(items.len())];
             let depends_on = (self.h.d().works())
                 .find(|k| k.head.item == item)
                 .map(|k| k.item.depends_on.clone())
                 .unwrap_or_default();
-            let change = match self.changes.below(12) {
+            let change = match self.changes.below(13) {
                 0..=2 => Asked::Item(ItemChange::Title(format!("retitled at step {}", self.step))),
                 3 => Asked::Item(ItemChange::Level(["1", "2"][self.changes.below(2)].to_string())),
                 4..=6 => Asked::Item(ItemChange::DependsOn(on)),
@@ -436,6 +516,10 @@ impl History {
                     some => some[self.changes.below(some.len())],
                 })),
                 9 => Asked::Cancel,
+                10 => Asked::Item(ItemChange::Main(match depends_on.as_slice() {
+                    [] => on,
+                    some => some[self.changes.below(some.len())],
+                })),
                 _ => match cancelled.as_slice() {
                     [] => Asked::Reopen,
                     some => {
@@ -452,7 +536,11 @@ impl History {
             })
         };
         let before = counts(&self.h);
-        if self.act(Act::Change(asked)).is_some() {
+        let (refused, not_left) = (self.h.detours_refused, self.h.not_main_refused);
+        let acted = self.act(Act::Change(asked));
+        self.seen.detours_refused += self.h.detours_refused - refused;
+        self.seen.not_main_refused += self.h.not_main_refused - not_left;
+        if acted.is_some() {
             let after = counts(&self.h);
             if after.1 > before.1 {
                 self.seen.reopened += after.1 - before.1;
@@ -477,9 +565,9 @@ impl History {
             self.h.check();
             self.seen.reopens += 1;
             self.seen.given_again += todos.len();
-            if self.h.d().everything_paused().is_some_and(|p| p.by == Pauser::Engine) {
+            if self.h.d().paused_together().by_engine > 0 {
                 self.log
-                    .push("the owner lifts the pause of everything the driver made as it opened".into());
+                    .push("the owner lets on the works the driver paused as it opened".into());
                 self.seen.held_at_start += 1;
                 self.h.lift_the_starts_pause();
             }
@@ -502,8 +590,8 @@ impl History {
     fn step(&mut self, people: bool) -> bool {
         self.maybe_fault();
         if people && self.room.chance(5) {
-            let paused = self.h.d().everything_paused().is_none();
-            self.act(Act::Everything(paused));
+            let pause = self.h.d().paused_together().all() == 0;
+            self.act(Act::All(pause));
         }
         if people && self.changes.chance(8) {
             self.change();
@@ -567,6 +655,16 @@ impl History {
                 }
             }
         }
+        if !self.warming || self.reads.chance(25) {
+            self.h.attention_is_as_afresh();
+            for line in d.attention().expect("the driver answers") {
+                match line.heed {
+                    Heed::Idle { .. } => self.seen.idle += 1,
+                    Heed::ForAPerson { .. } => self.seen.for_a_person += 1,
+                    _ => {}
+                }
+            }
+        }
         // The works of a project take turns to check and merge: of the works that have not ended, one holds the turn at
         // most, whatever stopped or failed before, the turn being worked out from the records alone. A work holds it
         // where the last stretch it held it is open.
@@ -589,7 +687,9 @@ impl History {
             }
             match d.held(number) {
                 Some(decide::Holder::Slot) => self.seen.waited_for_a_slot += 1,
-                Some(decide::Holder::Everything) => self.seen.held_by_everything += 1,
+                Some(decide::Holder::Pause) if decide::pause(&kept.work.records).is_some_and(|p| p.batch.is_some()) => {
+                    self.seen.held_by_a_batch += 1
+                }
                 _ => {}
             }
             // A work that waits for the turn is told whose it is and since when it has wanted it, as the page shows it.
@@ -692,6 +792,14 @@ impl History {
         }
         let place = flow.flow.place(&cell.into()).expect("the cell is in the flow");
         let outputs = flow.flow.cells()[place].outputs.clone();
+        // A block may be handed in as changing nothing in meaning only where that can be true: it is none the cell writes
+        // in a dialogue, and has a version before. A return that meets the flow does not mark any other so.
+        let decided = &flow.flow.cells()[place];
+        let may_stand: BTreeSet<BlockId> = (outputs.iter())
+            .filter(|b| !decided.dialogues.contains_key(*b) && !decided.judges.contains_key(*b))
+            .filter(|b| kept.work.records.next_number([*b]) > 1)
+            .cloned()
+            .collect();
         match self.rng.below(20) {
             0..=9 => {
                 let mut handed = Vec::new();
@@ -702,10 +810,11 @@ impl History {
                     let value = (flow.blocks.get(&block))
                         .and_then(|b| b.values.clone())
                         .map(|values| values[self.rng.below(values.len())].clone());
+                    let matters = self.rng.chance(70) || !may_stand.contains(&block);
                     handed.push(Handed {
                         content: format!("{block} by {cell} at {}", self.step),
                         block,
-                        matters: self.rng.chance(70),
+                        matters,
                         value,
                     });
                 }
@@ -737,7 +846,7 @@ impl History {
             uncached_tokens: self.step as u64,
             cached_tokens: 0,
             output_tokens: 1,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     }
 
@@ -783,6 +892,7 @@ impl History {
                         by: Pauser::Owner,
                         why: None,
                         waits_for: Vec::new(),
+                        batch: None,
                     }
                 }
             }
@@ -853,6 +963,22 @@ impl History {
         self.act(Act::On(work, event));
     }
 
+    /// The owner lets the work on: where a pause holds it, that is taken; where none does, as where it was let on as it
+    /// was added, the driver refuses it, leaving everything as it was.
+    fn lets_on(&mut self, work: WorkNumber) {
+        let paused = (self.h.d().work(work)).is_some_and(|kept| decide::paused(&kept.work.records));
+        if paused {
+            self.act(Act::On(work, Event::Resumed));
+            return;
+        }
+        self.log.push(format!(
+            "{}: a letting on of work {}, which no pause holds, refused",
+            self.step, work.0
+        ));
+        self.h.refused(|d, now| d.happened(now, work, Event::Resumed).map(drop));
+        self.seen.refused += 1;
+    }
+
     /// Something the driver must refuse, leaving the driver and the store as they were.
     fn refuse(&mut self) {
         let works: Vec<WorkNumber> = self.h.d().works().map(|k| k.head.number).collect();
@@ -887,7 +1013,7 @@ impl History {
                 let returned = Event::Returned {
                     run: RunId(10_000),
                     came: Came::asks(vec![]),
-                    spent: Spent::default(),
+                    spent: Spent::NOTHING,
                 };
                 d.happened(now, work, returned).map(drop)
             }
@@ -925,7 +1051,7 @@ impl History {
 
     fn ending(&self) -> Ending {
         let works = (self.h.d().works())
-            .map(|k| (k.head.clone(), by_time(k.work), self.h.decision(k.head.number)))
+            .map(|k| (k.head.clone(), as_kept_by_time(k.work), self.h.decision(k.head.number)))
             .collect();
         Ending {
             works,
@@ -947,17 +1073,17 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
         let works: Vec<WorkNumber> = x.h.d().works().map(|k| k.head.number).collect();
         for work in works {
             if x.rng.chance(70) {
-                x.act(Act::On(work, Event::Resumed));
+                x.lets_on(work);
             }
         }
         let people = x.rng.below(PEOPLE);
         for _ in 0..people {
             x.step(true);
         }
-        // The last acts of people: the pause of everything is lifted, and every work left paused is let on.
+        // The last acts of people: Start all is pressed, and every work left paused is let on.
         x.log.push("people stop".into());
-        if x.h.d().everything_paused().is_some() {
-            x.act(Act::Everything(false));
+        if x.h.d().paused_together().all() > 0 {
+            x.act(Act::All(false));
         }
         for work in x.going() {
             let kept = x.h.d().work(work).expect("the work is there");
@@ -1014,14 +1140,12 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
 
 #[test]
 fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() {
-    // The hook is the whole process's: this test must stay alone in its binary, or it hides the panics of the others.
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Seen::default();
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (stopped, mut s) = one_history(seed, true, false, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, false, &mut quiet);
@@ -1030,8 +1154,10 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
             let (_, warm) = one_history(seed, false, true, &mut log);
             s.pinged += warm.pinged;
             s.judged += warm.judged;
+            s.idle += warm.idle;
+            s.for_a_person += warm.for_a_person;
             s
-        }));
+        });
         match outcome {
             Ok(s) => {
                 seen.stops.kept += s.stops.kept;
@@ -1049,7 +1175,7 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
                 seen.never_let_on += s.never_let_on;
                 seen.let_on_as_added += s.let_on_as_added;
                 seen.waited_for_a_slot += s.waited_for_a_slot;
-                seen.held_by_everything += s.held_by_everything;
+                seen.held_by_a_batch += s.held_by_a_batch;
                 seen.waited_for_the_turn += s.waited_for_the_turn;
                 seen.held_the_turn += s.held_the_turn;
                 seen.rested_waiting += s.rested_waiting;
@@ -1057,28 +1183,21 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
                 seen.given_again += s.given_again;
                 seen.changed += s.changed;
                 seen.change_refused += s.change_refused;
+                seen.detours_refused += s.detours_refused;
+                seen.not_main_refused += s.not_main_refused;
                 seen.reopened += s.reopened;
                 seen.held_at_start += s.held_at_start;
                 seen.pinged += s.pinged;
                 seen.judged += s.judged;
+                seen.idle += s.idle;
+                seen.for_a_person += s.for_a_person;
             }
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     let counts = [
         ("kept as the driver stopped", seen.stops.kept),
@@ -1086,9 +1205,14 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
         ("the process stopped after a call", seen.stops.deaths),
         ("opened anew between steps", seen.reopens),
         ("given again by an opening", seen.given_again),
-        ("openings that paused everything for works going on", seen.held_at_start),
+        ("openings that paused works going on", seen.held_at_start),
         ("keep-warm pings given", seen.pinged),
         ("judgments of what ended seen again unchanged", seen.judged),
+        (
+            "works waiting for items none of which goes on, for the planner",
+            seen.idle,
+        ),
+        ("works waiting on the owner, for the planner", seen.for_a_person),
         ("refused", seen.refused),
         ("added while people acted", seen.added),
         ("cancelled", seen.cancels),
@@ -1101,7 +1225,7 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
         ("works never let on", seen.never_let_on),
         ("items let on as they were added", seen.let_on_as_added),
         ("works waiting for a slot", seen.waited_for_a_slot),
-        ("works held back by the pause of everything", seen.held_by_everything),
+        ("works held back by a pause written in a batch", seen.held_by_a_batch),
         (
             "works waiting for the turn to check and merge",
             seen.waited_for_the_turn,
@@ -1112,6 +1236,14 @@ fn many_works_keep_the_drivers_properties_with_and_without_stops_and_failures() 
         ("items changed", seen.changed),
         ("items reopened", seen.reopened),
         ("changes of items refused or changing nothing", seen.change_refused),
+        (
+            "changes refused for a main dependency that would go round",
+            seen.detours_refused,
+        ),
+        (
+            "changes refused for a main dependency asked for and not left",
+            seen.not_main_refused,
+        ),
     ];
     let never: Vec<&str> = counts.iter().filter(|(_, n)| *n == 0).map(|(what, _)| *what).collect();
     assert!(never.is_empty(), "never put to the test: {never:?} ({seen:?})");

@@ -1,4 +1,4 @@
 # What the engine's act `mergeable` writes into the block its cell writes: no words of its own. Where it finds that the
-# branch does not merge into main without a conflict, or that the work's change to the design tree is not as the tree's
-# rules ask, it says each in the words of `found` in `check.toml` (`conflict`, `tree_unchanged`, `tree_form`), joined as
-# the check joins them; where it finds nothing it writes nothing.
+# branch does not merge into main without a conflict, or that the tree of the merge it works out has files of the
+# design tree that are not in the forms the tree's rules give, it says it in the words of `found` in `check.toml`
+# (`conflict`, `tree_form`); where it finds nothing it writes nothing.

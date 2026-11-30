@@ -5,32 +5,37 @@
 //! is kept as a record of its own after the item's others, and what the item stands as is worked out of them (crate
 //! `store`, [`store::Item`]); a cancel and a reopen are the work's own records.
 //!
-//! Every change but a reopen is refused once the item's work has ended: nothing of the work goes on, and the item is
-//! what it ended as. Its title, level, tags and what it depends on change until then, and what it continues only
-//! until its work's branch is made; a work that depends on an item that has not ended waits for it where it stands
-//! (decision `an-items-dependencies-change-until-its-work-ends`). A cancel takes away no dependency on the item, and
-//! an item may come to depend on a cancelled one: a dependency on a cancelled item holds as one on a merged item does
-//! (decision `a-cancelled-item-keeps-its-place`). One relation between items holds whatever is changed: an item that
-//! has merged depends on no item that has not ended. A work whose last cell has a run open, which merges as it
-//! finishes, is held to it as if it had merged: it is not made to depend on an item that has not ended, and an item it
-//! depends on is not reopened (decision `a-cancelled-item-is-not-reopened-under-a-merged-item`).
+//! Every change but a reopen and making a dependency the main one is refused once the item's work has ended: nothing of
+//! the work goes on, and the item is what it ended as. Which dependency is the main one changes only where the tree
+//! draws the item depended on, and an item that ended may be the one that item is to stand under. Its title, level,
+//! tags and what it depends on change until then, and what it continues only until its work's branch is made; a work
+//! that depends on an item that has not ended waits for it where it stands. A cancel takes away no dependency on the
+//! item, and an item may come to depend on a cancelled one: a dependency on a cancelled item holds as one on a merged
+//! item does. One relation between items holds whatever is changed: an item that has merged depends on no item that has
+//! not ended. A work whose last cell has a run open, which merges as it finishes, is held to it as if it had merged: it
+//! is not made to depend on an item that has not ended, and an item it depends on is not reopened.
 //!
-//! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]) until the item's work ends:
-//! the store keeps which one is main, and moves it as the dependencies and the cancels move it (crate `store`,
-//! [`store::Mains`]).
+//! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]): the store keeps which one
+//! is main, and moves it as the dependencies and the cancels move it (crate `store`, [`store::Mains`]). An act is
+//! refused where it leaves a main dependency that goes round, one that did not before ([`new_detours`]); it is judged
+//! by what the whole act leaves, so that a dependency and the main dependency it makes right can be asked together. So
+//! is the main dependency an act asks for: it is the one the act leaves, or the act is refused ([`not_main`]). The
+//! store keeps the main dependency of a cancelled item only where every item that depends on the item is cancelled, and
+//! moves it from an item that no longer depends on it, so one asked for on such an item beside another that stands
+//! would be reported as made and not stand.
 //!
 //! An item's children are the items whose main dependency is on it, which the owner's page draws under it; a child is
 //! open while its work has neither merged, in the engine or outside it, nor been cancelled. An act, an item added or
 //! changes asked together, is held to how many open children it leaves each item with ([`Children`], [`crowding`]):
 //! past the most, it is refused; past the warning, it is done and warned of. Only an item the act leaves with more
 //! open children than it had counts, so that an act that lowers a count, or leaves an item already past a limit no
-//! higher, is never refused (decision `an-item-has-few-open-children`).
+//! higher, is never refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::End;
 use flow::Compiled;
-use store::{Continues, Item, ItemChange, ItemNumber, Mains};
+use store::{Continues, Detour, Item, ItemChange, ItemNumber, Mains};
 use work::Work;
 
 pub use store::TAG_CHARS;
@@ -42,8 +47,8 @@ pub enum Asked {
     Item(ItemChange),
     /// Its work is cancelled, and ends.
     Cancel,
-    /// Its work ends as merged by this pull request, which was merged outside the engine (decision
-    /// `an-item-may-end-by-a-merge-outside-the-engine`). The reason asked with it is kept with it.
+    /// Its work ends as merged by this pull request, which was merged outside the engine. The reason asked with it is
+    /// kept with it.
     MergedOutside(u64),
     /// It is reopened: it was cancelled, and its work goes on again once it is let on.
     Reopen,
@@ -145,12 +150,14 @@ pub fn judge(
     let mut refused = Vec::new();
     for (at, (item, asked)) in changes.iter().enumerate() {
         match judge_one(&items, *item, asked) {
-            Ok(changes) => {
-                if changes {
-                    made(&mut items, *item, asked);
-                }
-                changed.push(changes);
-            }
+            Ok(changes) => match if changes {
+                made(&mut items, *item, asked)
+            } else {
+                Ok(())
+            } {
+                Ok(()) => changed.push(changes),
+                Err(why) => refused.push(NotMade { at, item: *item, why }),
+            },
             Err(why) => refused.push(NotMade { at, item: *item, why }),
         }
     }
@@ -198,6 +205,8 @@ pub fn crowding(
 ) -> Result<Vec<Crowded>, Vec<Crowded>> {
     let past = |limit: usize| -> Vec<Crowded> {
         (after.iter())
+            // default: an item missing from the before counts has no open children, since open_children lists only
+            // items that have any.
             .filter(|(item, children)| **children > limit && **children > before.get(*item).copied().unwrap_or(0))
             .map(|(item, children)| Crowded {
                 item: (Some(*item) != added).then_some(*item),
@@ -212,6 +221,46 @@ pub fn crowding(
     } else {
         Err(refused)
     }
+}
+
+/// The main dependencies that go round in what an act leaves and did not before it, each with the item the one it is of
+/// is to stand under ([`store::detours`]): `before` and `after` are the items and the main dependencies as they stand and
+/// as the act leaves them. A main dependency that went round before and still does is not new, so that an act that
+/// leaves one alone is not refused for it.
+pub fn new_detours(before: (&[Item], &Mains), after: (&[Item], &Mains)) -> Vec<Detour> {
+    let now = store::detours(after.0, after.1);
+    if now.is_empty() {
+        return now;
+    }
+    let was = store::detours(before.0, before.1);
+    (now.into_iter())
+        .filter(|now| !was.iter().any(|was| (was.of, was.main) == (now.of, now.main)))
+        .collect()
+}
+
+/// A main dependency an act asks for and does not leave: the item depended on, the item whose dependency on it was to
+/// be the main one, and the item whose dependency the act leaves as the main one instead, none where the act leaves no
+/// item depending on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotMain {
+    pub of: ItemNumber,
+    pub asked: ItemNumber,
+    pub instead: Option<ItemNumber>,
+}
+
+/// Each main dependency an act asks for that the main dependencies it leaves do not hold. `asked` are those it asks
+/// for, each by the item it is on, in the order asked: a later one over an earlier one on the same item, which the act
+/// asks to move on, and so does not miss. `mains` are the main dependencies the act leaves, as the store will keep them.
+pub fn not_main(asked: &[(ItemNumber, ItemNumber)], mains: &Mains) -> Vec<NotMain> {
+    let last: BTreeMap<ItemNumber, ItemNumber> = asked.iter().copied().collect();
+    (last.into_iter())
+        .filter(|(of, by)| mains.get(of) != Some(by))
+        .map(|(of, by)| NotMain {
+            of,
+            asked: by,
+            instead: mains.get(&of).copied(),
+        })
+        .collect()
 }
 
 /// Whether the tag is one an item may carry; why not, where it is not.
@@ -309,7 +358,11 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
         }
         return Ok(true);
     }
-    if let Some(end) = planned.ended {
+    // Which dependency of an item is the main one of the item depended on changes where the tree draws that item, and
+    // nothing of the item it is made of, which an item that ended may be.
+    if let Some(end) = planned.ended
+        && !matches!(asked, Asked::Item(ItemChange::Main(_)))
+    {
         return refused(Unchangeable::Ended(end));
     }
     match asked {
@@ -367,8 +420,10 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
     }
 }
 
-/// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened.
-fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) {
+/// Makes what the change does to the items as they are judged: the item changed, its work cancelled, or reopened. An item
+/// the items do not hold is refused, and the change made to the others before that is no part of an outcome: a refusal
+/// leaves no change made.
+fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) -> Result<(), Refused> {
     // Which dependency is the main one of an item is known while no change takes it away; a dependency made the main
     // one is known to be. What the store makes of it otherwise is not judged here.
     for other in items.values_mut() {
@@ -383,7 +438,7 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
         }
     }
     let Some(planned) = items.get_mut(&number) else {
-        return;
+        return Err(Refused::NoSuchItem(number));
     };
     match asked {
         Asked::Item(change) => planned.item.is(change),
@@ -400,6 +455,7 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
         }
         Asked::Reopen => planned.ended = None,
     }
+    Ok(())
 }
 
 /// A way from one item to another through what each depends on, both included, where there is one: the first found,
@@ -436,6 +492,8 @@ fn way(
 
 /// What an item depends on, the last first, so that taking from its end takes them in the order of their numbers.
 fn reversed(on: Option<Vec<ItemNumber>>) -> Vec<ItemNumber> {
+    // default: an item outside the planned set has no dependencies listed, and every dependency named is checked to
+    // exist by judge_one.
     let mut on = on.unwrap_or_default();
     on.reverse();
     on

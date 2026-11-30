@@ -12,6 +12,7 @@ fn a_return_handed_in_during_a_pause_finishes_the_run_and_the_next_cells_round_w
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         }),
         vec![]
     );
@@ -40,6 +41,7 @@ fn a_judge_whose_round_ends_during_a_pause_finishes_and_once_let_on_the_writer_r
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     let (effects, r2) = w.person_writes("request");
     assert_eq!(effects, vec![]);
@@ -68,6 +70,7 @@ fn calls_asked_for_during_a_pause_are_made_and_the_round_given_their_results_wai
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     let calls = calls_of(&w.returns(write, Came::asks(vec![tool("a")])));
     assert_eq!(
@@ -90,6 +93,7 @@ fn a_return_sent_back_during_a_pause_is_given_back_once_the_work_is_let_on() {
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     assert_eq!(w.returns(write, wanting()), vec![]);
     assert_eq!(
@@ -107,6 +111,7 @@ fn the_engine_says_it_would_send_back_a_return_the_pause_holds_back_and_not_one_
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     // A round under way returned nothing yet.
     assert!(!engine::sends_back(&w.flow, &w.work, write));
@@ -125,6 +130,7 @@ fn the_engine_says_it_would_send_back_a_return_the_pause_holds_back_and_not_one_
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     let calls = calls_of(&w.returns(write, Came::asks(vec![tool("a")])));
     assert_eq!(w.done(calls[0].0), vec![]);
@@ -141,6 +147,7 @@ fn the_owner_is_asked_at_a_limit_during_a_pause() {
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     let calls = calls_of(&w.returns(write, wanting()));
     assert_eq!(
@@ -157,6 +164,7 @@ fn a_cell_that_waits_for_a_calls_result_during_a_pause_is_entered_for_it_and_wha
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     let (effects, request) = w.person_writes("request");
     assert_eq!(effects, vec![]);
@@ -187,6 +195,7 @@ fn the_engine_pausing_a_work_with_a_reason_as_its_round_ends_lets_the_return_be_
         by: Pauser::Engine,
         why: Some("The work spent more than it may.".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     };
     assert_eq!(w.on(paused), vec![]);
     assert_eq!(w.returns(write, hands_in(&[("text", None)])), vec![]);
@@ -212,6 +221,7 @@ fn the_engines_pause_of_a_work_that_has_ended_adds_nothing() {
         by: Pauser::Engine,
         why: Some("The work spent more than it may.".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     };
     let before = w.work.records.clone();
     assert_eq!(w.on(paused), vec![]);

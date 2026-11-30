@@ -212,8 +212,8 @@ fn no_entry() -> Unmet {
     }
 }
 
-// Reference: decision a-sent-back-return-is-completed-by-what-is-missing, and the item's own case: a return was sent
-// back, its next asks for calls, the run ends, and what was not named wrong is written all the same.
+// Reference: the item's own case: a return was sent back, its next asks for calls, the run ends, and what was not named
+// wrong is written all the same.
 #[test]
 fn a_run_that_ends_in_a_call_after_a_return_was_sent_back_writes_what_the_send_back_did_not_name() {
     let before = told(vec![no_entry()], handed_in(vec![prose("plan"), prose("entries")]));
@@ -393,9 +393,8 @@ fn what_the_next_return_completes_is_what_the_last_was_sent_back_for_not_naming(
     assert_eq!(carried(&after, None), completes);
 }
 
-// Reference: decision a-sent-back-return-is-completed-by-what-is-missing (what a send-back does not name stands, what it
-// names is left out and given again), and the send-back's own words, which tell the cell it must hold none of the blocks
-// a `NothingBut` fault lists.
+// Reference: what a send-back does not name stands, what it names is left out and given again; and the send-back's own
+// words, which tell the cell it must hold none of the blocks a `NothingBut` fault lists.
 #[test]
 fn a_return_sent_back_for_a_choice_that_allows_nothing_beside_it_gives_up_the_blocks_beside_it_too() {
     let wrong = vec![Unmet::NothingBut {

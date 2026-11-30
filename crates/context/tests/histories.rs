@@ -40,6 +40,9 @@
 //! rounds of one session, what random steps reach too seldom; each says where the work stands if it does not come to
 //! the round it is for.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -494,6 +497,14 @@ impl History {
         text
     }
 
+    /// Whether the work has merged, which takes no block a person writes.
+    fn merged(&self) -> bool {
+        matches!(
+            decide(&self.sim.flow.flow, &self.sim.work.records),
+            Decision::Ended(decide::End::Merged | decide::End::MergedOutside)
+        )
+    }
+
     /// Whether the work has ended.
     fn ended(&self) -> bool {
         matches!(decide(&self.sim.flow.flow, &self.sim.work.records), Decision::Ended(_))
@@ -559,6 +570,10 @@ impl History {
         } else {
             Outsider::Outside
         };
+        // A person's block written to a work that merged is refused: no cell reads it.
+        if by == Outsider::Person && self.merged() {
+            return;
+        }
         match declared.values.clone() {
             Some(values) => {
                 let value = &values[self.rng.below(values.len())];
@@ -575,6 +590,9 @@ impl History {
             true => Outsider::Person,
             false => Outsider::Outside,
         };
+        if by == Outsider::Person && self.merged() {
+            return;
+        }
         self.sim.wrote(block, value, Some(value), by);
     }
 
@@ -1095,7 +1113,7 @@ impl History {
                 let content = value.clone().unwrap_or_else(|| self.content(block.as_str()));
                 let matters = match listed {
                     Some(matters) => matters || value.is_some(),
-                    None => self.matters(&block, value.as_deref()),
+                    None => self.matters(place, &block, value.as_deref()),
                 };
                 writes.push(Handed {
                     block,
@@ -1118,7 +1136,7 @@ impl History {
                     let percent = self.prefer.get(block.as_str()).copied().unwrap_or(self.writes);
                     if !writes.iter().any(|w| w.block == *block) && self.rng.chance(percent) {
                         let content = self.content(block.as_str());
-                        let matters = self.matters(block, None);
+                        let matters = self.matters(place, block, None);
                         writes.push(Handed {
                             block: block.clone(),
                             content,
@@ -1189,10 +1207,10 @@ impl History {
         came
     }
 
-    /// Whether a block a return hands in changes its meaning: a block that is no choice, written before, is handed in
-    /// as changing nothing in meaning as often as the history says, and the datum the run is steered at, where the
-    /// history says so, as often as not, a first version included, which says nothing and is new to no cell.
-    fn matters(&mut self, block: &BlockId, value: Option<&str>) -> bool {
+    /// Whether a block a return hands in changes its meaning: a block that is no choice, written before, and that the
+    /// cell at this place writes in no dialogue, is handed in as changing nothing in meaning as often as the history
+    /// says.
+    fn matters(&mut self, place: usize, block: &BlockId, value: Option<&str>) -> bool {
         if value.is_some() {
             return true;
         }
@@ -1202,7 +1220,11 @@ impl History {
         let written = decide::versions(&self.sim.work.records)
             .get(block)
             .is_some_and(|versions| !versions.is_empty());
-        !(written && self.rng.chance(self.unmatters))
+        let unmatters = written && self.rng.chance(self.unmatters);
+        // What a cell writes in a dialogue is never handed in as changing nothing: the return would be sent back.
+        let cell = &self.sim.flow.flow.cells()[place];
+        let in_dialogue = cell.dialogues.contains_key(block) || cell.judges.contains_key(block);
+        !unmatters || in_dialogue
     }
 
     /// A question of the cell's own in one return of twelve, where its cell takes the owner's answers: it waits for the
@@ -1228,7 +1250,6 @@ impl History {
             ask: format!("Which way for {name}?"),
             name,
             waits,
-            tree: None,
             recommends: Some(1),
             options: vec![
                 way("the short way", "less to read"),
@@ -1545,7 +1566,11 @@ impl History {
                 Stands::Unread => {
                     let sent = sent.expect("the tree the session has read none of");
                     let text = as_written(&sent.pieces);
-                    assert!(text.contains("this session has read none of it"), "{text}");
+                    assert!(
+                        text.contains("this session has read none of it"),
+                        "{}",
+                        test_support::cut(&text, 2_000)
+                    );
                     reached.unread += 1;
                 }
             }

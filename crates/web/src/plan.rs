@@ -63,7 +63,12 @@ impl Standing {
             Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
             Decision::Ended(End::Cancelled) => Standing::Cancelled,
             Decision::Fault(_) => Standing::Fault,
-            _ => match decide::pause(&kept.work.records).map(|p| p.by) {
+            // A work paused together with others, by Pause all or by the engine as it started, is one of the line that
+            // says so, and goes on for the planner, as it did while one pause held them all.
+            _ => match decide::pause(&kept.work.records)
+                .filter(|p| p.batch.is_none())
+                .map(|p| p.by)
+            {
                 Some(Pauser::Owner) => Standing::Paused,
                 Some(Pauser::Engine) => Standing::Held,
                 None => Standing::Going,
@@ -153,6 +158,7 @@ impl Plan {
             Way::Up => self.on.get(&from),
             Way::Down => self.by.get(&from),
         };
+        // default: an item nothing depends on, or that depends on nothing, has an empty list of neighbours.
         next.map(Vec::as_slice).unwrap_or_default()
     }
 
@@ -214,6 +220,7 @@ impl Candidates {
             .into_iter()
             .map(|row| Candidate {
                 row: row.clone(),
+                // default: a candidate is in the map of every work the driver holds, so false means it has not started.
                 started: started.get(&row.item).copied().unwrap_or(false),
                 waited_by: (plan.reach(row.item, Way::Down).into_iter())
                     .filter(|n| !plan.rows[n].standing.ended())
@@ -413,14 +420,15 @@ pub enum Field {
 }
 
 impl Hits {
-    /// The hits of the text, at most `limit`; none for a text of no words.
-    pub fn of(driver: &Driver, text: &str, limit: usize) -> Hits {
+    /// The hits of the text, at most `limit`; none for a text of no words. Why not, where a work's records keep no time
+    /// for the entry that gives a reason: it is not shown as at the start of 1970.
+    pub fn of(driver: &Driver, text: &str, limit: usize) -> Result<Hits, String> {
         let needle = text.to_lowercase();
         if needle.trim().is_empty() {
-            return Hits {
+            return Ok(Hits {
                 hits: Vec::new(),
                 more: 0,
-            };
+            });
         }
         let mut found: Vec<(u8, std::cmp::Reverse<u64>, Hit)> = Vec::new();
         for kept in driver.works() {
@@ -459,24 +467,30 @@ impl Hits {
                     place(2, Field::Why { time: change.at.0 }, why);
                 }
             }
+            let timed = |at: decide::Seq| {
+                (kept.work.time_of(at).map(|time| time.0)).ok_or_else(|| {
+                    format!(
+                        "the records of the work of item {item} keep no time for the entry at place {}",
+                        at.0
+                    )
+                })
+            };
             let whys = (kept.work.why_cancelled.iter()).chain(kept.work.why_reopened.iter());
             for (at, why) in whys {
-                let time = kept.work.time_of(*at).map_or(0, |t| t.0);
-                place(2, Field::Why { time }, why);
+                place(2, Field::Why { time: timed(*at)? }, why);
             }
             for merge in &kept.work.records.outside_merges {
                 if let Some(why) = &merge.why {
-                    let time = kept.work.time_of(merge.at).map_or(0, |t| t.0);
-                    place(2, Field::Why { time }, why);
+                    place(2, Field::Why { time: timed(merge.at)? }, why);
                 }
             }
         }
         found.sort_by_key(|(rank, item, _)| (*rank, *item));
         let more = found.len().saturating_sub(limit);
-        Hits {
+        Ok(Hits {
             hits: found.into_iter().take(limit).map(|(_, _, hit)| hit).collect(),
             more,
-        }
+        })
     }
 }
 
@@ -601,6 +615,7 @@ impl PlanMark {
             part.parse().map_err(|_| unreadable())
         };
         let mut parts = text.trim().split(',');
+        // default: the first piece of a split always exists, and an empty piece is refused as unreadable.
         let highest = number(parts.next().unwrap_or_default())?;
         let mut read = BTreeMap::new();
         for part in parts {
@@ -655,6 +670,7 @@ impl PlanChanges {
     /// their own orders, each from where the mark left it: a clock that went back changes which come first, and never
     /// which were given.
     pub fn of(driver: &Driver, since: Option<&PlanMark>) -> Result<PlanChanges, Unreadable> {
+        // default: no mark reads from the start of the plan.
         let since = since.cloned().unwrap_or_default();
         let held: BTreeSet<u64> = driver.works().map(|kept| kept.item.number.0).collect();
         let named = std::iter::once(since.highest).chain(since.read.keys().copied());
@@ -668,6 +684,7 @@ impl PlanChanges {
         for kept in driver.works() {
             let number = kept.item.number.0;
             let r = &kept.work.records;
+            // default: an item the mark does not name has had nothing read of it.
             let read = since.read.get(&number).copied().unwrap_or((0, 0));
             if read.0 > kept.item.changes.len() || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len() {
                 return Err(Unreadable(format!(
@@ -710,7 +727,12 @@ impl PlanChanges {
             ends.sort();
             let ends = (ends.into_iter().skip(read.1))
                 .map(|(at, pull, cancel)| {
-                    let time = kept.work.time_of(at).map_or(0, |t| t.0);
+                    let time = (kept.work.time_of(at).map(|t| t.0)).ok_or_else(|| {
+                        Unreadable(format!(
+                            "the records of the work of item {number} keep no time for the entry at place {}",
+                            at.0
+                        ))
+                    })?;
                     let (why, what) = match (pull, cancel) {
                         (Some(pull), _) => (
                             (r.outside_merges.iter().find(|merge| merge.at == at)).and_then(|merge| merge.why.clone()),
@@ -719,9 +741,9 @@ impl PlanChanges {
                         (None, true) => (kept.work.why_cancelled.get(&at).cloned(), PlanChange::Cancelled),
                         (None, false) => (kept.work.why_reopened.get(&at).cloned(), PlanChange::Reopened),
                     };
-                    (time, line(time, why, what))
+                    Ok((time, line(time, why, what)))
                 })
-                .collect();
+                .collect::<Result<_, Unreadable>>()?;
             for (kind, left) in [(0, adding), (1, changes), (2, ends)] {
                 queues.push(Queue {
                     item: number,

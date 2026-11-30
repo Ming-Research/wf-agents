@@ -7,6 +7,9 @@
 //! the crates the command runs hold no unordered map or set and no thread in their sources, so nothing that makes two
 //! runs differ depends on the size of the flow.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -91,4 +94,18 @@ fn a_flow_is_written_the_same_situations_each_time_it_is_run() {
     let all = files(first.path());
     assert!(!all.is_empty());
     assert_eq!(all, files(second.path()));
+}
+
+// A cell's directory that cannot be read is refused naming it, and is not taken for one that holds no files and written
+// over: here a file stands where it would be. Fails where the unreadable directory is taken as empty, which writes into
+// it. The command stops before the search, so it takes about as long as reading the flow.
+#[test]
+fn a_cells_directory_that_cannot_be_read_is_refused_naming_it() {
+    let out = tempfile::tempdir().expect("a directory");
+    let at = out.path().join("R1");
+    fs::write(&at, "not a directory").expect("a file");
+    let ran = situations(&engineer(), out.path(), Some("R1"));
+    assert!(!ran.status.success());
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(said.contains(&at.display().to_string()), "{said}");
 }

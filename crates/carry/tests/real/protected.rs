@@ -6,7 +6,7 @@ use decide::run::Unmet;
 use service::Act;
 use work::{Given, Question};
 
-use crate::{Fake, On, Real, ended, git_in};
+use crate::{Fake, Real, ended};
 
 #[tokio::test]
 async fn a_build_that_changes_the_guide_is_sent_back_until_it_says_why_and_the_owner_is_asked_with_the_reason() {
@@ -44,7 +44,7 @@ async fn a_build_that_changes_the_guide_is_sent_back_until_it_says_why_and_the_o
     let Some(Question::Asked { ask, reasons, .. }) = kept.question(asked[0]) else {
         panic!("the question is not asked: {:?}", kept.question(asked[0]));
     };
-    let said = "`AGENTS.md`: The build needs the line.\n\n```diff\n";
+    let said = "`AGENTS.md` (+5 −0 words): The build needs the line.\n\n```diff\n";
     let (why, line) = (
         ask.find(said).expect(ask),
         ask.find("+A line the build added.").expect(ask),
@@ -97,44 +97,4 @@ async fn a_return_sent_back_for_another_fault_keeps_the_reason_it_gave_for_the_g
         .filter(|q| q.name == "protected_files")
         .count();
     assert_eq!(asked, 1, "asked once");
-}
-
-/// A check that fails the first time, moving main as it does by a line put first in the guide, away from where the work
-/// changes it, and passes after.
-const PUTS_A_LINE_FIRST_IN_THE_GUIDE_ONCE: &str = "test -f ../moved || { touch ../moved; \
-    r=$(dirname \"$(git rev-parse --path-format=absolute --git-common-dir)\"); \
-    { printf 'A line main put first.\\n'; cat \"$r/AGENTS.md\"; } > \"$r/AGENTS.md.first\"; \
-    mv \"$r/AGENTS.md.first\" \"$r/AGENTS.md\"; git -C \"$r\" add AGENTS.md; \
-    git -C \"$r\" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main put a line first'; exit 1; }";
-
-// The owner let the work's change to the guide merge; main then edited the same file away from that change and the
-// work took main in. The change is the same, so the engine asks nothing again, and the work merges. Reference: git
-// itself: the diff of the work's line against where it left main, before and after, is the same added line with the
-// same lines around it (`git diff -U3`).
-#[tokio::test]
-async fn main_editing_the_guide_away_from_the_works_change_after_the_owner_let_it_merge_asks_nothing_again() {
-    let fake = Fake {
-        build_changes_guide: true,
-        ..Fake::default()
-    };
-    let mut real = Real::open(On::Asking, fake, None, PUTS_A_LINE_FIRST_IN_THE_GUIDE_ONCE);
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| real.unanswered_question(work).is_some()).await;
-    let (name, _) = real.unanswered_question(work).expect("the owner is asked");
-    assert_eq!(name, "protected_files");
-    real.answer(work);
-    real.until(|real| ended(&real.decision(work))).await;
-    // The check may run once before the owner's answer, and then fails for it; it ends in the merge.
-    let finished = real.finished(work);
-    assert_eq!(finished.last().map(String::as_str), Some("merge"), "{finished:?}");
-    let kept = real.work(work);
-    let asked = (kept.records.questions.iter())
-        .filter(|q| q.name == "protected_files")
-        .count();
-    assert_eq!(asked, 1, "the change is asked once, whatever main did to the file");
-    // Both lines are in the guide on main: the work's, and main's own.
-    let guide = git_in(&real.repo, &["show", "main:AGENTS.md"]);
-    assert!(guide.contains("A line the build added."), "{guide}");
-    assert!(guide.contains("A line main put first."), "{guide}");
 }

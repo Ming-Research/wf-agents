@@ -88,7 +88,7 @@ fn took() -> Spent {
         cache_written_tokens: Some(100),
         cached_tokens: 25_800,
         output_tokens: 30,
-        ..Spent::default()
+        ..Spent::NOTHING
     }
 }
 

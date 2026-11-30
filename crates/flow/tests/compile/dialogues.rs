@@ -42,7 +42,8 @@ fn engineer() -> Source {
 }
 
 fn compiled(source: &Source) -> Compiled {
-    flow::compile(source, &has()).unwrap_or_else(|faults| panic!("the engineer's flow should compile: {faults:#?}"))
+    flow::compile(source, &has())
+        .unwrap_or_else(|faults| panic!("the engineer's flow should compile: {}", test_support::short(&faults)))
 }
 
 /// What the other side watches, of each dialogue the cell holds as the maker, in order.
@@ -51,6 +52,32 @@ fn dialogues(compiled: &Compiled, id: &str) -> Vec<(String, Vec<String>)> {
     (compiled.flow.cells()[i].dialogues.iter())
         .map(|(d, watched)| (d.to_string(), watched.iter().map(BlockId::to_string).collect()))
         .collect()
+}
+
+// A cell's own words and questions are datums the cells write: the engine fills a text for each kind of version of
+// them (`Has::cell_texts`), so each cell's datum of the source that lacks one is refused, at its file's `writes`.
+#[test]
+fn a_cells_own_datum_that_lacks_a_text_the_engine_fills_for_the_cells_that_write_it_is_refused() {
+    let needs = Has {
+        cell_texts: [("words".to_string(), vec!["owner".to_string(), "nonesuch".to_string()])].into(),
+        ..has()
+    };
+    let faults = faults_with(&engineer(), &needs);
+    let blocks: Vec<&str> = faults
+        .iter()
+        .map(|fault| match &fault.what {
+            MissingText { block, keys, .. } => {
+                assert_eq!(keys, &["nonesuch".to_string()], "{block}");
+                block.as_str()
+            }
+            other => panic!("a fault of another kind: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        blocks,
+        ["d1_words", "i1_words", "q1_words", "q2_words", "r1_words"],
+        "{faults:#?}"
+    );
 }
 
 // The research and the deep research both make the plan: each watches something else the other writes, and neither
@@ -89,6 +116,20 @@ fn the_cells_that_look_for_a_better_way_judge_the_plan_in_their_dialogue_with_it
             .collect();
         assert_eq!(judges, [("better_found".to_string(), plan.clone())], "{looker}");
         assert_eq!(dialogues(&compiled, looker), [], "{looker}");
+    }
+}
+
+// The cells that ask the owner of the plan's choices write the plan too, which they watch as one group, as its reviews
+// do: they bring it to the option the owner took, hold no dialogue with whoever else writes or judges it, and judge
+// nothing.
+#[test]
+fn the_cells_that_ask_of_the_plan_s_choices_hold_no_dialogue_and_judge_nothing() {
+    let compiled = compiled(&engineer());
+    for asker in ["Q1", "Q2"] {
+        let i = compiled.flow.place(&asker.into()).expect("the cell");
+        let cell = &compiled.flow.cells()[i];
+        assert_eq!(dialogues(&compiled, asker), [], "{asker}");
+        assert!(cell.judges.is_empty() && cell.verdicts.is_empty(), "{asker}");
     }
 }
 
