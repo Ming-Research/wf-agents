@@ -36,20 +36,9 @@ A question is an entry in its cell's questions, not in a text: a text the cell w
 - rejected: an agent proposed keeping each question in the text of the cell where it arises; the owner rejected it, because some cells cannot or should not change their text, and a changed text runs every cell that depends on it again.
 - rejected: an agent proposed that a question name the block and the section it belongs to; the owner rejected it, because only a text embeds a question, and the text refers to the question anyway, so no reference both ways is needed.
 
-### decision the-engines-questions-are-asked-in-the-cell-the-flow-names
-What the engine itself asks of a work is asked in the questions of the cell its flow names (`engine_asks_in`), the implementation in the engineer flow, whatever round it is asked with.
-- rejected: an agent proposed asking it in the questions of the cell whose round made what it asks about; the owner rejected it, because that routes by who wrote what, which the design has no place for.
-- replaced: Keeping the engine's questions in the work's one record of questions and answers was on main; the owner changed it, because the implementation can change the work as the answer asks, and the owner can speak to it to ask why it was asked.
-
 ### decision the-check-holds-a-protected-change-until-the-owner-lets-it-merge
 The engine asks the owner to let each file a work changes under protected paths merge, recommending it: asked as a round ends it holds nothing; the check before the merge needs his yes to each.
 - replaced: Nothing stopping a change to the protected paths was on main; the owner changed it, because such a change should wait for his yes before the merge, as one more question waited for like the others.
 - rejected: the owner proposed a cell of its own that checks a change to the protected paths; the owner rejected it, because the engine asking a question about it needs no cell of its own.
 - replaced: The question asked when a round changed protected files, holding the work until the owner answered, was on main; the owner changed it, because the check holds to the change he let merge and a later change is asked about again, so a stop midway only made the work wait.
 - rejected: an agent proposed that the question recommend no option, with the work going on as if the change may merge; the owner rejected it, because going on by that option before the answer is recommending it.
-
-### decision a-protected-change-is-asked-with-the-work-s-reason-for-each-file
-The engine asks about protected files only once the work says why each is needed; the question shows each one the owner has not let merge: its path, words added and removed, reason and diff.
-- replaced: The question with only the diff was on main; the owner changed it, because where a change to a protected file is really needed, the agent should say why.
-- replaced: A question that opened by asking whether the work's change to files that govern the agents may merge, with the full diff after it, was on main; the owner changed it, because he could not read it, and he knows what protected files are.
-- rejected: an agent proposed a first sentence counting the files, a line for each, the diffs folded behind a link, and shorter options; the owner rejected it, because that was more than needed: the question should say that protected files changed, then the agent's reasons, then each change.

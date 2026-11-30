@@ -2574,8 +2574,7 @@ mod tests {
     }
 
     // The checkout registers a worktree in the repository, as the acts' own worktrees are, so it is made holding the
-    // repository (decision the-repository-is-worked-in-one-act-at-a-time): nothing of it begins while another act
-    // holds the lock.
+    // repository: nothing of it begins while another act holds the lock.
     #[tokio::test]
     async fn the_local_check_makes_its_checkout_holding_the_repository() {
         let (repo, host, place, commit, [started, release, _]) = waiting_check().await;

@@ -366,9 +366,8 @@ fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
     );
 }
 
-// A datum of a cell's own that a cell names only in its condition is made for that cell (decision
-// a-datum-of-a-cell-s-own-is-made-where-a-cell-names-it): the better-way cells' `handed_in`, which the engine writes and
-// no cell watches, reads or writes, and of no other cell.
+// A datum of a cell's own that a cell names only in its condition is made for that cell: the better-way cells'
+// `handed_in`, which the engine writes and no cell watches, reads or writes, and of no other cell.
 #[test]
 fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");

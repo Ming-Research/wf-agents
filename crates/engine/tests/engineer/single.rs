@@ -230,8 +230,7 @@ pub(super) fn wrote(block: &str, by: Outsider, value: Option<&str>) -> Event {
 
 // Every plan is reviewed before it is built, for its design and against the tree (principle
 // every-plan-is-reviewed-before-it-is-built): a plan the research wrote, with no deep research, goes through the design
-// review and the review against the tree before the owner is asked of its choices (decision
-// the-questions-wait-for-the-plans-verdicts).
+// review and the review against the tree before the owner is asked of its choices.
 #[test]
 fn both_reviews_of_the_plan_run_on_a_plan_the_research_wrote() {
     let mut w = W::started();
@@ -490,7 +489,7 @@ fn written_by(w: &W, run: RunId, block: &str) -> Option<decide::Seq> {
 // Each review's point on the plan goes to the research before the next review judges the plan (decision
 // the-walk-goes-from-the-first-cell): the review against the tree first judges the plan the design review's point led
 // to, never the plan that point was about, and the design review judges again each plan the research changes. The
-// better-way cell, having handed in once, looks no more (decision the-better-way-is-looked-for-once).
+// better-way cell, having handed in once, looks no more.
 #[test]
 fn each_review_s_point_on_the_plan_goes_to_the_research_before_the_next_review_judges_it() {
     let mut w = W::started();
@@ -624,8 +623,8 @@ fn a_code_review_s_point_runs_the_implementation_before_the_test_review_which_th
 }
 
 // The better-way cell runs once a work: the engine writes that it handed in as its first run that dealt with something
-// finishes, and the cell is skipped from then on, though the plan changes (decision the-better-way-is-looked-for-once).
-// A round that failed and a run that only asked for a tool dealt with nothing, and do not count.
+// finishes, and the cell is skipped from then on, though the plan changes. A round that failed and a run that only
+// asked for a tool dealt with nothing, and do not count.
 #[test]
 fn the_better_way_cell_runs_until_it_has_handed_in_once() {
     let handed_in = |w: &W| {

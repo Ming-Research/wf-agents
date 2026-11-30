@@ -51,11 +51,10 @@
 //!   value that stands with nothing but some blocks (`with_nothing_but`), those alone, and no question. A return that
 //!   hands in names as dealt with each thing its round was told ran it, by its name, as an agent writes it. Beside
 //!   such a hand-in, the agent of a cell an answer runs writes in the record of the questions a question of its own in
-//!   five of a hundred, which waits in one of two, the return then leaving out each block its cell must write in one
-//!   of two, as the decision a-return-hands-in-what-its-cell-must-every-time lets it; asks one of its own that stands
-//!   anew in two of a hundred, and withdraws one in two of a hundred. In one history of
-//!   five the agents are sloppy: half their returns ask for nothing and are sent back, so that runs reach their limit
-//!   of returns;
+//!   five of a hundred, which waits in one of two, the return then leaving out each block its cell must write in one of
+//!   two, as a return with a question the work waits for may; asks one of its own that stands anew in two of a hundred,
+//!   and withdraws one in two of a hundred. In one history of five the agents are sloppy: half their returns ask for
+//!   nothing and are sent back, so that runs reach their limit of returns;
 //! - an act of the engine's own hands in every block its cell may write: each choice with the value a precondition of
 //!   kind `all` looks for in three of five (the check passing), another otherwise; an opinion for a cell before it only
 //!   when a choice did not have that value (the check failing says why);
@@ -1154,9 +1153,8 @@ impl Random {
                     true => self.questions(d, i, cell, force),
                     false => Vec::new(),
                 };
-                // A return whose question waits hands in as much of what its cell must write as the draw gives
-                // (decision a-return-hands-in-what-its-cell-must-every-time): each such block is left out in one of
-                // two.
+                // A return whose question waits hands in as much of what its cell must write as the draw gives: each
+                // such block is left out in one of two.
                 if questions
                     .iter()
                     .any(|q| matches!(q, Question::Asked { waits: true, .. }))

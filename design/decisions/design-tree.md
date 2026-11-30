@@ -42,11 +42,6 @@ A principle is a rule for everything of one kind, including things not built yet
 - rejected: an agent proposed as a principle a rule for one place in the code; the owner rejected it, because a rule that governs one place is too narrow to be a principle.
 - rejected: an agent proposed that a principle be one that every agent working in its scope needs; the owner rejected it, because who reads a principle is a criterion for its use, not for what enters.
 
-### decision a-principle-is-its-rule-and-its-why
-A principle is its rule, in one or two sentences of at most 300 characters, and its reason after `Why:`, of at most 300 characters.
-- rejected: an agent proposed writing a principle as When, Do and Why lines; the owner rejected it, because When and Do split one thing and read badly.
-- rejected: an agent proposed a Rests on line naming what a principle rests on; the owner rejected it, because 26 of 28 principles had one without telling agents anything more.
-
 ### decision a-decision-comes-from-a-choice-put-to-the-owner
 A decision comes only from a choice put to the owner that is costly to take back; which choices are put to him is not the tree's rules' to say.
 - replaced: Every choice put to the owner making a decision was on main; the owner changed it, because the tree is for major choices, and one that takes little work to overturn need not be recorded.
@@ -79,55 +74,12 @@ A decision is a first line saying what is true now and one or more lines under i
 - rejected: an agent proposed a first line opening with Because, putting the need or the given before what is true; the owner rejected it, because the form must state what happened, which agents cannot invent as they can a need or an approach.
 - rejected: an agent proposed a third kind of line, tried, for an approach tried and dropped; the owner rejected it, because rejected and replaced alone are clearer, and what was researched without being done does not count as tried.
 
-### decision the-owner-settles-every-choice
-In a rejected line the one who proposed an approach is the owner, an agent or a reviewer agent, and in every line the one who rejected or changed it is the owner.
-- rejected: an agent proposed naming an agent by its cell, such as R1, and the work an approach was weighed in; the owner rejected it, because an agent need not understand what a cell is, and the tree must not be tied to the flow's cells.
-- rejected: an agent proposed naming an agent as the one who settled an approach when the owner did not answer; the owner rejected it, because nothing merges without his yes, so whichever approach he takes, he decided it.
-- rejected: an agent proposed a line only when the owner's answer chose between the two approaches it names; the owner rejected it, because most of his answers are given in batches.
-
-### decision a-line-names-no-moment
-A line says only what happened and names no work, item or date, which the file's history keeps, and a reason that rests on data ends with the repository file that keeps the data.
-- rejected: an agent proposed dropping the rule that an entry be read without its source, which keeps out words tied to their moment; the owner rejected it, because such words and cell numbers lost their meaning at each renumbering, which was once a great problem.
-
-### decision a-choice-brings-its-change-of-the-tree
-The tree takes the change a choice brings as the answer settles it, rewriting what it makes untrue and deleting what is gone.
-- replaced: A choice being put with the change to the tree it brings, in substance, was on main; the owner changed it, because a question should be about what to do, and the tree change is only its result.
-- replaced: Putting only reviewed text to the owner, and writing what he confirms word for word, was on main; the owner changed it, because a choice needs to carry the change to the tree only in substance, and a later check holds the tree's content to it.
-- replaced: A tree that only grew, deleting nothing and making a dropped feature a decision of its own, was on main; the owner changed it, because overturned decisions recalled beside the ones in force only mislead.
-- rejected: the owner proposed keeping overturned decisions in an archive beside the tree; the owner rejected it, because agents would still read them in.
-
-### decision the-tree-keeps-no-log
-The tree keeps no log of its changes: what changed when, and in which work, is in the history of its files.
-- replaced: A log line with the owner's approval for each change to the tree, checked before a merge, was on main; the owner changed it, because the log was kept so that an agent could not make up his approval, and in the flow the owner has ruled on whatever merges.
-- replaced: A log of the tree's changes, each with what changed, why and the ruling, was on main; the owner changed it, because every part of it has another home: the change in the diff, the why in the entry, the ruling in the pull request.
-
-### decision comments-are-not-the-code
-Comments are not part of the code, and where a comment and an entry disagree, the entry is right.
-- replaced: Counting a comment as part of what the code shows, so that a reason for one place was written as its comment and not in the tree, was on main; the owner changed it, because a comment can say anything, so no rule could rest on it.
-- rejected: an agent proposed rules telling apart what goes into a comment and what goes into the tree, with one place being one file; the owner rejected it, because the README is not about comments, which may say anything as long as they do not go against the tree.
-
-### decision the-rules-hold-the-standards-alone
-The tree's rules text holds only the tree's standards: no example, nothing specific to one project, and no step of a flow by which a change is asked for, written or reviewed.
-- replaced: Steps in which a decision's plan states it, its change writes it and its review checks it was on main; the owner changed it, because the rules set the tree's standards and the flow sets how they are kept: here it is a question, elsewhere it need not be.
-- rejected: an agent proposed naming examples in the rules, and the owner's rulings on border cases as precedents; the owner rejected it, because the tree is not built for this project alone, and for another project every example fails.
-
 ### decision the-trees-rules-are-wf-agents-own
 The tree's rules are a text in wf-agents' flow files, the same for every project, which the flow gives every agent and the repository's guide points to.
 - replaced: The tree's rules as a README in each project's tree, named in its declaration, was on main; the owner changed it, because with each project writing its own, agents had to learn them again in each project, and the checks differed.
 - replaced: The tree's rules as a skill in a submodule of each project was on main; the owner changed it, because a skill is not always active, and the tree is needed most of the time.
 - rejected: the owner proposed giving the tree's rules only as a rule of the flow, with AGENTS.md saying nothing about the tree; the owner rejected it, because agents that work in the repository outside the flow read AGENTS.md and found no rules for the tree.
 - rejected: an agent proposed writing the tree's own rules as entries at the top of the tree; the owner rejected it, because the tree is about the project, and rules about the tree are not in it.
-
-### decision limits-stand-only-where-the-check-holds-them
-The tree's rules set a limit on an entry only where its form or the check enforces it: a first line of at most 200 characters, and every other line of at most 300.
-- replaced: Rules and limits in the README's prose, such as no identifier from the code and a reason resting on judgment saying so, was on main; the owner changed it, because a limit in the README is of no use unless a machine checks it, since agents copy the entries that are there.
-
-### decision the-engine-checks-the-trees-forms
-The engine checks the forms of the tree's files with Rust code that shares the code that finds an entry; no project carries a check of its own.
-- replaced: A Python script beside each project's tree, which its CI ran and agents ran by hand, was on main; the owner changed it, because the check is wf-agents' and must be the same for every project.
-- replaced: The full CI's lint job running the Python script was on main; the owner changed it, because a change of only the tree should run only the checks of the tree, and the lint job compiles Rust.
-- replaced: The tree's forms kept only by its README and the reviews, with no check, was on main; the owner changed it, because a limit holds only under a mechanical check, and CI costs a lot, so an agent checks the tree before CI does.
-- rejected: an agent proposed the Python script carried with the flow and run by the engine; the owner rejected it, because every host would need python3, each check starts a process, the tree is read in two languages kept alike by hand, and its tests stay outside cargo.
 
 ### decision the-tree-is-written-in-english
 The tree is written in English, as AGENTS.md says everything in the repository is.

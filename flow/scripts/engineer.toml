@@ -21,7 +21,7 @@ ms = 6000
 [[flows.engineer.rounds]]
 cell = "R0"
 hands_in = [
-    { block = "tree_entries", content = "principle measure-speed-and-cost\ndecision a-miss-is-told-from-the-records" },
+    { block = "tree_entries", content = "principle measure-speed-and-cost" },
 ]
 
 # Research: what it found, which needs deep research, and nothing else.

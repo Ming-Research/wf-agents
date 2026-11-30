@@ -408,8 +408,7 @@ export const markName = (key: MarkKey): string => MARKS[key].name;
 
 /// The looks of the level a work's cell really runs at, its item's level raised as far as the cell's line gets it,
 /// lowest first: the first muted, the second in the text's colour, the third in the accent, and each above it in the
-/// accent and strong. Each colour is a token's name, as small text takes it (decision
-/// a-level-looks-as-the-level-it-runs-at).
+/// accent and strong. Each colour is a token's name, as small text takes it.
 export const LEVEL_LOOKS = [
   { colour: '--muted', strong: false },
   { colour: '--text', strong: false },

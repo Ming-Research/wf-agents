@@ -827,7 +827,7 @@ pub fn question_holds(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decis
 /// no cell before it that applies has a run of its own at rest, anything to be entered for, calls it waits for, or a
 /// precondition that does not hold, by the histories' own reading, whoever wrote what is new to it. A precondition only
 /// the outside makes hold, of a cell that has finished a run, holds back the cell the walk comes to and not the cells it
-/// passes (decision dependencies-hold-a-started-work-where-it-would-run).
+/// passes.
 fn first_entered(v: &mut Verdict, flow: &Flow, reading: &Reading, i: usize) {
     let now = Seq(u64::MAX);
     let cells = flow.cells();
@@ -880,9 +880,9 @@ fn held_back(reading: &Reading, cell: &decide::CellId, key: &Condition) -> bool 
         && (reading.records.started.iter()).any(|s| &s.cell == cell && reading.finished.contains_key(&s.run))
 }
 
-/// A further property, of the work held back for what only the outside makes hold (decision
-/// dependencies-hold-a-started-work-where-it-would-run): where the work waits at a cell on [`ITEMS_MERGED`], the
-/// precondition is of that cell or of a cell before it that applies and has finished a run, never of a cell after it.
+/// A further property, of the work held back for what only the outside makes hold: where the work waits at a cell on
+/// [`ITEMS_MERGED`], the precondition is of that cell or of a cell before it that applies and has finished a run, never
+/// of a cell after it.
 fn holds_back(v: &mut Verdict, flow: &Flow, reading: &Reading, i: usize, test: &decide::TestName) {
     if test.as_str() != ITEMS_MERGED {
         return;

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-// The blocks of a passage that are lit as what changed (decision what-is-new-stands-on-a-ground-of-its-own): each is
-// marked on the element it is drawn as, a list item that is one block alone on the item, a block of code on a wrapper,
-// and the card of a question a paragraph is cut by is none of them. Which blocks are lit is `changedSince`
-// (`markdown.test.ts`); here the drawing is held to the blocks it was given.
+// The blocks of a passage that are lit as what changed: each is marked on the element it is drawn as, a list item that
+// is one block alone on the item, a block of code on a wrapper, and the card of a question a paragraph is cut by is
+// none of them. Which blocks are lit is `changedSince` (`markdown.test.ts`); here the drawing is held to the blocks it
+// was given.
 import '../dom-setup';
 
 import { act } from 'react';

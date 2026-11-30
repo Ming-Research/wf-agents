@@ -5,7 +5,7 @@
 //! A work's records are read through each of its moves in turn (decision `a-move-is-read-through-the-renumberings`).
 //! A work that ended stays on the version it ended on, and is held by its end alone where that version is not the one
 //! installed; every other work is put on the installed version. The driver does not start while the installed table
-//! of earlier ids would misread a version a work is on (decision `a-table-that-misreads-a-kept-version-is-refused`).
+//! of earlier ids would misread a version a work is on.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -47,8 +47,7 @@ pub enum On {
         end: End,
         reading: Reading,
     },
-    /// None kept: the work ended so before the engine kept versions (decision
-    /// `a-work-kept-before-the-versions-is-on-none`).
+    /// None kept: the work ended so before the engine kept versions.
     NotKept { end: End },
 }
 
@@ -233,7 +232,7 @@ pub(crate) fn ended_unkept(records: &Records) -> End {
 /// where it was on none kept: what it recorded before reads through the renumberings between the two. The move is all
 /// that is recorded: a line whose session began with another system prompt or form than a new one would begin with on
 /// the installed version begins a new session as the driver next follows the work's sessions, as for any other change
-/// of them (decision `a-changed-system-prompt-or-form-begins-a-new-session`).
+/// of them.
 pub(crate) fn put_on(work: &mut Work, now: Time, from: Option<&Outline>, to: &Installed) {
     let reading = from.map_or_else(Reading::default, |outline| {
         flow::reading(&to.outline, outline.earlier_ids.len())

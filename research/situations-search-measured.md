@@ -1,11 +1,10 @@
 # What the situations search and the tests' build profile cost, measured from 2026-11-24
 
 Item #45. These are the numbers the work rests on for two choices of the owner: whether CI builds the crates `context`,
-`engine`, `decide` and `work` at opt-level 3 (decision `wf-agents-tests-build-dependencies-optimized`), and how far
-`wf-agents flow situations` can reach the lines real rounds stand in within 30 s (decision
-`the-situations-tool-writes-the-situations-a-search-reached`). It serves the implementation of #45 and the reviews that
-judge those two decisions. It is kept as long as the two decisions cite it, and replaced by the numbers of the change
-that changes either.
+`engine`, `decide` and `work` at opt-level 3, and how far `wf-agents flow situations` can reach the lines real rounds
+stand in within 30 s (decision `the-situations-tool-writes-the-situations-a-search-reached`). It serves the
+implementation of #45 and the reviews that judge those two choices. It is kept as long as that decision cites it, and
+replaced by the numbers of the change that changes either choice.
 
 Each claim says how it is known: (measured) on CI, with the run; (read) from source; (inferred) from measurements, not
 tried.

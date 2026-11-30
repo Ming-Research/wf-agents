@@ -801,8 +801,7 @@ fn an_answer_to_no_question_to_no_version_or_with_no_such_option_is_refused() {
 }
 
 // A return sent back is completed by the next, which gives only what the send-back lists: a question the first asked
-// and the send-back did not name stands, and the owner answers it as the question the finished run asked
-// (decision a-sent-back-return-is-completed-by-what-is-missing).
+// and the send-back did not name stands, and the owner answers it as the question the finished run asked.
 #[test]
 fn a_question_asked_in_a_return_sent_back_and_completed_by_the_next_is_answered_as_asked() {
     let (mut w, run) = researching();

@@ -8,9 +8,8 @@
 //!   cancelled, and none of any other item;
 //! - no call leaves a main dependency going round that did not before, by walking what each item depends on apart from
 //!   the store's own working out; and a change refused for one names only main dependencies that the change would have
-//!   left going round, by the same walk (decision `an-items-main-dependency-does-not-go-round`); a change refused
-//!   for asking for a main dependency it does not leave names only those whose item the change leaves cancelled
-//!   beside another that is not, or no longer depending on the item;
+//!   left going round, by the same walk; a change refused for asking for a main dependency it does not leave names only
+//!   those whose item the change leaves cancelled beside another that is not, or no longer depending on the item;
 //! - what the driver gives to be done, that store already says is to be done;
 //! - no round and no call is given twice, and nothing answered is given again;
 //! - what was given and not yet answered is exactly what the driver says is pending;

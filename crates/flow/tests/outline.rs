@@ -1,7 +1,7 @@
 //! What is kept of a version of a flow for reading a work on it later: its outline, made from the compiled flow, read
 //! back as kept, a part an outline kept before lacks reading as absent; and how a work's records read on a later
-//! version, through the renumberings after the one it was recorded on (decisions
-//! `a-version-is-kept-as-its-files-and-its-outline` and `a-datum-made-for-a-cell-follows-its-cell`).
+//! version, through the renumberings after the one it was recorded on (decision
+//! `a-version-is-kept-as-its-files-and-its-outline`).
 
 #[macro_use]
 extern crate test_support;

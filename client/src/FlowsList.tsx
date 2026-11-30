@@ -1,10 +1,10 @@
 // The list of the flows: every flow the engine runs, one to a row, in the order the engine was given them, each as what
-// its definition writes of it and nothing the engine counts as it runs (decision `the-flow-view-is-a-list-of-the-flows`).
-// A row says the flow's name, the version of its files the engine runs it on, its cells in the order of the walk, its
-// lines, its tools and its limits; it opens the flow, at an address that holds its name. A flow whose definition does
-// not compile, or whose directory cannot be read, is a row too, which says so in the place of its cells and leaves the
-// cells that would hold what its definition writes empty: what is not known is not drawn as nothing (principle
-// `nothing-passes-for-normal`). The owner drags the width of each column by its head's right edge, kept in the browser.
+// its definition writes of it and nothing the engine counts as it runs. A row says the flow's name, the version of its
+// files the engine runs it on, its cells in the order of the walk, its lines, its tools and its limits; it opens the
+// flow, at an address that holds its name. A flow whose definition does not compile, or whose directory cannot be read,
+// is a row too, which says so in the place of its cells and leaves the cells that would hold what its definition writes
+// empty: what is not known is not drawn as nothing (principle `nothing-passes-for-normal`). The owner drags the width
+// of each column by its head's right edge, kept in the browser.
 
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 
@@ -16,7 +16,7 @@ import { WIDTH_KEYS, useKeptWidths } from './sizes';
 import { NO_TOOLS, UNREADABLE, faultsCounted, flowsCounted, limitsKeys } from './words';
 
 /// The version of the flow the engine runs, by the start of its digest; and, where the files in the directory read
-/// differ from it, the mark that says so (decision `the-flow-view-says-which-flow-the-engine-runs`).
+/// differ from it, the mark that says so.
 export function InstalledVersion({ installed }: { installed: Installed }) {
   return (
     <span className="view-installed">

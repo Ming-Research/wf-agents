@@ -397,7 +397,7 @@ impl<'a> Reading<'a> {
     /// While one has no result, or a question of its that it waits for holds it, only the owner turning to it (a block
     /// that interrupts: the owner's words or answer) enters it, by a version no run of the cell started before the
     /// place and not abandoned before it was told; once every result is in, a cell its question holds is entered for
-    /// them with every version of the owner's turning to it new to it (decision a-question-that-waits-holds-its-cell).
+    /// them with every version of the owner's turning to it new to it.
     pub fn entering(&self, flow: &Flow, cell: &Cell, place: Seq) -> Vec<Reason> {
         let mut reasons = self.reasons(cell, place);
         let owed = self.owed(&cell.id, place);
@@ -598,11 +598,10 @@ impl Reading<'_> {
     /// question it waits for holds the work, the owner turning to it excepted; a precondition that does not hold holds
     /// the work at its cell, whether or not something new runs it; and a cell with something new runs, at its limit
     /// waiting for the owner. A work held at a precondition is stalled where each block it waits for is written by
-    /// cells alone, and none of them said what it wrote waits for a source outside the work (decisions
-    /// a-work-no-cell-can-move-is-stalled and what-a-run-wrote-may-wait-for-the-outside). A precondition that only a
+    /// cells alone, and none of them said what it wrote waits for a source outside the work. A precondition that only a
     /// source outside the work can make hold, of a cell a run of which has finished, does not stop the walk at its
     /// cell: it holds back what the walk comes to after it, which waits where it stands, for whatever else it waits for
-    /// besides (decision dependencies-hold-a-started-work-where-it-would-run).
+    /// besides.
     pub fn rest(&self, flow: &Flow) -> Rest {
         let now = Seq(u64::MAX);
         let cells = flow.cells();

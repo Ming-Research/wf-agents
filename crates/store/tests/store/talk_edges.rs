@@ -71,9 +71,9 @@ fn the_table_of_the_talk_refuses_a_side_that_is_neither_a_repeated_number_or_pla
     assert_eq!(insert(1, 2, "Architect", Some(2)), Ok(1));
 }
 
-// Reference: decision migrations-are-named-by-their-minute and the store's own rule that a file not at this version of the
-// schema is refused (`Talks::open` says so): a file made at an earlier version is not given talks, and its fault names the
-// version it found. Fails where the talks open on a file of another version, or fail without naming it.
+// Reference: the store's own rule that a file not at this version of the schema is refused (`Talks::open` says so): a
+// file made at an earlier version is not given talks, and its fault names the version it found. Fails where the talks
+// open on a file of another version, or fail without naming it.
 #[test]
 fn the_talks_are_refused_a_file_of_another_version_of_the_schema() {
     let db = Db::new();

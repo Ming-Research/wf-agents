@@ -263,11 +263,10 @@ const NEVER: &[(&str, &str)] = &[
     ),
     (
         "R2 ran back on plan, written by a cell after it",
-        "R2 runs until it has handed in, r2_handed_in = no in its condition (decision \
-         the-better-way-is-looked-for-once). The research's first plan runs it before any cell after it, whose \
-         plan-writing cells, the deep research and the cells that ask of the plan's choices, come only past it, and its \
-         first run that deals with that plan has the engine write r2_handed_in = yes: no later version of the plan runs \
-         it.",
+        "R2 runs until it has handed in, r2_handed_in = no in its condition. The research's first plan runs it before \
+         any cell after it, whose plan-writing cells, the deep research and the cells that ask of the plan's choices, \
+         come only past it, and its first run that deals with that plan has the engine write r2_handed_in = yes: no \
+         later version of the plan runs it.",
     ),
     (
         "D2 ran back on plan, written by a cell after it",
@@ -287,11 +286,11 @@ const NEVER: &[(&str, &str)] = &[
     ),
     (
         "D1 ran on r1_questions",
-        "The research hands the work to the deep research with what it found alone and asks nothing as it does \
-         (decision the-research-hands-over-with-what-it-found-alone), so an answer to its question reaches D1 only once \
-         the research has written yes after the owner answered it: a return other than its content after a write from \
-         outside, past the bound. That the cell in charge takes an answer to the questions of the cell it took charge \
-         from is the context test's, on the plan's second looks (crates/context/tests/engineer.rs).",
+        "The research hands the work to the deep research with what it found alone and asks nothing as it does, so an \
+         answer to its question reaches D1 only once the research has written yes after the owner answered it: a return \
+         other than its content after a write from outside, past the bound. That the cell in charge takes an answer to \
+         the questions of the cell it took charge from is the context test's, on the plan's second looks \
+         (crates/context/tests/engineer.rs).",
     ),
     (
         "the work waited at M1 on the test settled",
