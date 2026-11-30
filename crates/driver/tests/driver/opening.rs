@@ -160,7 +160,6 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     let held = EverythingPaused {
         since: Time(h.clock),
         by: Pauser::Engine,
-        let_through: Vec::new(),
     };
     assert_eq!(h.d().everything_paused(), Some(held));
     let mut after = h.state();

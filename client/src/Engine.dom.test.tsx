@@ -6,8 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { Engine } from './Engine';
-import type { Everything } from './everything';
-import type { Changed, EngineAct, Engine as EngineState } from './works-api';
+import type { Changed, Engine as EngineState } from './works-api';
 import { fixtureItems } from './works/fixtures';
 import { type Source, SourceContext } from './works/source';
 
@@ -18,19 +17,10 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-/// The bar's engine part, on an engine that stands so, and the fixtures' items; what the owner does to the engine is
-/// kept in `acts`, and what the part tells the page of the pause of everything in `told`.
-async function drawn(
-  engine: EngineState,
-  acts: EngineAct[] = [],
-  told: Everything[] = [],
-): Promise<HTMLElement> {
+/// The bar's engine part, on an engine that stands so, and the fixtures' items.
+async function drawn(engine: EngineState): Promise<HTMLElement> {
   const source = {
     loadEngine: async () => engine,
-    actOnEngine: async (what: EngineAct) => {
-      acts.push(what);
-      return null;
-    },
     changes: () => () => undefined,
   } as unknown as Source;
   const container = document.createElement('div');
@@ -39,7 +29,7 @@ async function drawn(
   act(() =>
     root.render(
       <SourceContext.Provider value={source}>
-        <Engine items={fixtureItems()} failed={null} onEverything={(everything) => told.push(everything)} />
+        <Engine items={fixtureItems()} failed={null} />
       </SourceContext.Provider>,
     ),
   );
@@ -49,9 +39,6 @@ async function drawn(
   });
   return container;
 }
-
-/// The words of each button of the part.
-const buttons = (el: HTMLElement) => [...el.querySelectorAll('button')].map((b) => b.textContent ?? '');
 
 describe("the bar's engine part", () => {
   // The stop is asked for on the command line alone: the bar only says that it stands, where the engine's state is
@@ -76,41 +63,6 @@ describe("the bar's engine part", () => {
 
     const going = await drawn({ slots: 3, taken: 1, paused: null, keepWarm: true });
     expect(going.querySelector('.engine-words')?.textContent).toMatch(/^Running/);
-  });
-
-  // The works let through the pause of everything are counted in the state's words and named on pointing at it, Pause
-  // all stands beside Start all while there are any, and presses clear them, as the pause set again; with none let
-  // through, Start all stands alone, as before. The pause is told to the page as the engine says it. Fails where the
-  // bar says nothing of the works let through, offers no way to clear them, or offers both buttons with none.
-  it('counts the works let through the pause of everything, names them, and offers Pause all beside Start all', async () => {
-    const acts: EngineAct[] = [];
-    const told: Everything[] = [];
-    const letThrough = [
-      { work: 46, title: 'Greet the user' },
-      { work: 51, title: 'Fix the list' },
-    ];
-    const letting = await drawn(
-      { slots: 3, taken: 1, paused: { since: 1, by: 'owner', letThrough }, keepWarm: true },
-      acts,
-      told,
-    );
-    expect(letting.querySelector('.engine-words')?.textContent).toMatch(/^Paused by you, 2 let through/);
-    expect(letting.querySelector('.engine-dot-pausing')).toBeNull();
-    expect(letting.querySelector('.engine-state')?.getAttribute('title')).toContain(
-      'Let through it: W46 Greet the user, W51 Fix the list.',
-    );
-    expect(buttons(letting).filter((b) => b === 'Start all' || b === 'Pause all')).toEqual(['Start all', 'Pause all']);
-    expect(told.at(-1)).toEqual({ paused: true, letThrough });
-    const pauseAll = [...letting.querySelectorAll('button')].find((b) => b.textContent === 'Pause all') as HTMLElement;
-    await act(async () => pauseAll.click());
-    expect(acts).toEqual([{ kind: 'pause' }]);
-    const startAll = [...letting.querySelectorAll('button')].find((b) => b.textContent === 'Start all') as HTMLElement;
-    await act(async () => startAll.click());
-    expect(acts).toEqual([{ kind: 'pause' }, { kind: 'resume' }]);
-
-    const alone = await drawn({ slots: 3, taken: 1, paused: { since: 1, by: 'owner', letThrough: [] }, keepWarm: true });
-    expect(buttons(alone).filter((b) => b === 'Start all' || b === 'Pause all')).toEqual(['Start all']);
-    expect(alone.querySelector('.engine-words')?.textContent).not.toContain('let through');
   });
 
   // What the calls of the rounds under way have come to changes with every call and holds nothing the engine's state

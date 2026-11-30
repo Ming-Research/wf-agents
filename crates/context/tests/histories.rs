@@ -40,6 +40,9 @@
 //! rounds of one session, what random steps reach too seldom; each says where the work stands if it does not come to
 //! the round it is for.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -494,6 +497,14 @@ impl History {
         text
     }
 
+    /// Whether the work has merged, which takes no block a person writes.
+    fn merged(&self) -> bool {
+        matches!(
+            decide(&self.sim.flow.flow, &self.sim.work.records),
+            Decision::Ended(decide::End::Merged | decide::End::MergedOutside)
+        )
+    }
+
     /// Whether the work has ended.
     fn ended(&self) -> bool {
         matches!(decide(&self.sim.flow.flow, &self.sim.work.records), Decision::Ended(_))
@@ -559,6 +570,10 @@ impl History {
         } else {
             Outsider::Outside
         };
+        // A person's block written to a work that merged is refused: no cell reads it.
+        if by == Outsider::Person && self.merged() {
+            return;
+        }
         match declared.values.clone() {
             Some(values) => {
                 let value = &values[self.rng.below(values.len())];
@@ -575,6 +590,9 @@ impl History {
             true => Outsider::Person,
             false => Outsider::Outside,
         };
+        if by == Outsider::Person && self.merged() {
+            return;
+        }
         self.sim.wrote(block, value, Some(value), by);
     }
 
@@ -1208,7 +1226,6 @@ impl History {
             ask: format!("Which way for {name}?"),
             name,
             waits,
-            tree: None,
             recommends: Some(1),
             options: vec![
                 way("the short way", "less to read"),
@@ -1525,7 +1542,11 @@ impl History {
                 Stands::Unread => {
                     let sent = sent.expect("the tree the session has read none of");
                     let text = as_written(&sent.pieces);
-                    assert!(text.contains("this session has read none of it"), "{text}");
+                    assert!(
+                        text.contains("this session has read none of it"),
+                        "{}",
+                        test_support::cut(&text, 2_000)
+                    );
                     reached.unread += 1;
                 }
             }

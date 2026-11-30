@@ -9,6 +9,9 @@
 //!
 //! The tests are kept in modules by subject, so that a new test goes into the module of what it tests.
 
+#[macro_use]
+extern crate test_support;
+
 mod accounts;
 mod budget;
 mod catching_up;
@@ -147,10 +150,6 @@ pub struct Fake {
     pub build_loses_its_branch: bool,
     /// Whether every call says, before its result, how much of the account's week is used: [`USED`].
     pub says_usage: bool,
-    /// Whether the build's question, where it asks one (`question_first`), is marked `tree`, the owner's answer going
-    /// into the design tree; and whether a round of the build told that its change holds nothing of that answer in the
-    /// tree commits a file of the tree with its own.
-    pub tree_question: bool,
     /// Whether the plan names entries of the design tree in `entries` ([`On::Entries`]): with them a line that names
     /// none, [`NO_SUCH_ENTRY`], until a round of it is told its return was sent back for that line; and whether the
     /// build rewrites the entry the plan names, [`GREETING_ENTRY`], committing it with its file.
@@ -167,9 +166,6 @@ pub struct Fake {
     /// Whether the review, which only reads, commits a decision of the design tree that is not in the forms of the tree's
     /// rules.
     pub review_commits_an_ill_formed_tree: bool,
-    /// Whether the build, once told its return was sent back for a change not committed, takes the change back and
-    /// returns nothing else, whatever else it was told: what it returned before is to stand for the rest.
-    pub build_mends_the_edit_and_nothing_else: bool,
 }
 
 /// The lines of [`long_said`].
@@ -267,13 +263,11 @@ impl Default for Fake {
             review_leaves_an_edit: false,
             build_loses_its_branch: false,
             says_usage: false,
-            tree_question: false,
             names_entries: false,
             says_tests: false,
             says_long: false,
             ill_formed_tree: false,
             review_commits_an_ill_formed_tree: false,
-            build_mends_the_edit_and_nothing_else: false,
         }
     }
 }
@@ -533,11 +527,6 @@ fn compiled(on: On) -> Compiled {
         let mut whole = toml::Table::new();
         whole.insert("blocks".to_string(), blocks.into());
         source.flow = (source.flow).replacen("\n[limits]", "\nengine_asks_in = \"build\"\n\n[limits]", 1);
-        // Its code is handed in only with the owner's answers to its questions marked `tree` in the design tree, as the
-        // implementation's is in the engineer's flow.
-        let code = "\n[blocks.code]\n";
-        assert!(source.flow.contains(code), "the trial flow has the block of the code");
-        source.flow = (source.flow).replacen(code, "\n[blocks.code]\nanswers_in_the_tree = true\n", 1);
         source.flow.push('\n');
         source
             .flow
@@ -661,10 +650,7 @@ ill_formed_tree() {{
     fi
 }}
 leaves() {{
-    # Where the build also mends the edit and nothing else, it leaves the edit only in a round that has the results of
-    # its calls: the rounds before, which ask a question or a call, are not what the test is about.
-    if [ '{leaves_edit}' = yes ] && ! grep -q 'changes to tracked files that are not committed' "$log/$n.stdin" \
-        && {{ [ '{mends_only}' = no ] || grep -q 'The results of what you asked for' "$log/$n.stdin"; }}; then
+    if [ '{leaves_edit}' = yes ] && ! grep -q 'changes to tracked files that are not committed' "$log/$n.stdin"; then
         echo "$n" >> greeting.txt
     fi
     if [ '{leaves_merge}' = yes ] && ! grep -q 'A merge is under way in the worktree and is not committed' "$log/$n.stdin"; then
@@ -761,24 +747,10 @@ case "$first" in
         grep -q 'not in the forms the tree' "$log/$n.stdin" && sent_back=yes
         answered=no
         awk '{{gsub(/\\n/, "\n"); print}}' "$log/$n.stdin" | sed -n '/^## Why you are run$/,$p' | grep -q '^- `build_questions`' && answered=yes
-        if [ '{mends_only}' = yes ] && [ "$sent_back" = yes ] && [ ! -f "$log/mended" ] \
-            && grep -q 'changes nothing in the design tree' "$log/$n.stdin"; then
-            # Told its return was sent back for a change not committed and for the answer not being in the tree, it takes
-            # the change back, as every round of it does first, and returns nothing: its earlier return stands for what
-            # it wrote and dealt with, and the answer is left for the round after.
-            touch "$log/mended"
-            dealt=''
-        elif [ '{tree_question}' = yes ] && grep -q 'changes nothing in the design tree' "$log/$n.stdin"; then
-            # Told that its change holds nothing of the owner's answer in the design tree, it writes the answer there.
-            mkdir -p design
-            echo 'The owner chose the first name.' > design/answered.md
-            git add design/answered.md
-            built
-            out="\"code\":\"A greeting, the answer written into the tree.\""
-        elif [ "$results" = no ] && [ "$answered" = no ] && [ '{question}' = yes ]; then
+        if [ "$results" = no ] && [ "$answered" = no ] && [ '{question}' = yes ]; then
             # It leaves all that ran it for after the answer.
             dealt=''
-            out='"build_questions":[{{"name":"which_name","waits":true,"tree":{tree_mark},"recommends":1,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
+            out='"build_questions":[{{"name":"which_name","waits":true,"recommends":1,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
         elif [ "$results" = no ] && [ "$sent_back" = no ] && [ '{then_asks}' = yes ]; then
             ill_formed_tree
             built
@@ -919,8 +891,6 @@ fi
         review_leaves = yes(fake.review_leaves_an_edit),
         loses_branch = yes(fake.build_loses_its_branch),
         says_usage = yes(fake.says_usage),
-        tree_question = yes(fake.tree_question),
-        tree_mark = fake.tree_question,
         names_entries = yes(fake.names_entries),
         says_tests = yes(fake.says_tests),
         says_long = yes(fake.says_long),
@@ -929,7 +899,6 @@ fi
         ill_formed = yes(fake.ill_formed_tree),
         review_commits_tree = yes(fake.review_commits_an_ill_formed_tree),
         formed_file = FORMED_FILE,
-        mends_only = yes(fake.build_mends_the_edit_and_nothing_else),
         entry = GREETING_ENTRY,
         no_such_entry = NO_SUCH_ENTRY,
         entry_file = GREETING_FILE,

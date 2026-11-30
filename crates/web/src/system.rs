@@ -2095,12 +2095,11 @@ mod tests {
         assert_eq!((stops, live), (None, false), "a work that kept nothing, on no version");
     }
 
-    // A work's time begins where the owner first let it on (decision the-bar-begins-when-the-work-is-first-let-on), and
-    // the stops are counted from the same stretches: the time the work stood paused before is no stop, and what it waited
-    // for between that and its first round is one. The owner paused the work at once, a request was written at 1000, the
-    // owner let it on at 3000, its first round began at 9000 and failed at 12_000; with nothing in the way, it waited for
-    // a slot from 3000 to 9000. Milliseconds. Fails where the stops begin at the first round, or the pause before the
-    // letting on is counted.
+    // A work's time begins where the owner first let it on, and the stops are counted from the same stretches: the time
+    // the work stood paused before is no stop, and what it waited for between that and its first round is one. The
+    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000, its first round began
+    // at 9000 and failed at 12_000; with nothing in the way, it waited for a slot from 3000 to 9000. Milliseconds.
+    // Fails where the stops begin at the first round, or the pause before the letting on is counted.
     #[test]
     fn a_wait_before_the_first_round_is_a_stop_from_the_time_the_work_was_first_let_on() {
         use engine::{Event, Gate};

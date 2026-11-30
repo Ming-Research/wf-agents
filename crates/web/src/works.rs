@@ -1092,8 +1092,6 @@ pub struct QuestionPage {
     /// The engine itself asked it, and not the cell's agent.
     pub engine: bool,
     pub waits: bool,
-    /// Its latest version is marked `tree`: the option taken goes into the design tree.
-    pub tree: bool,
     /// The latest version withdraws it, for this reason; none while it stands.
     pub withdrawn: Option<String>,
     /// What it asks, its options and the one it recommends, counted from one; of a question withdrawn, none.
@@ -1148,12 +1146,11 @@ impl QuestionPage {
         let skipped = decide::skipped(&kept.flow.flow, &work.records);
         (decide::questions::questions(&work.records).into_iter())
             .map(|(name, q)| {
-                let (ask, options, recommends, withdrawn, tree) = match work.question(q.latest) {
+                let (ask, options, recommends, withdrawn) = match work.question(q.latest) {
                     Some(work::Question::Asked {
                         ask,
                         options,
                         recommends,
-                        tree,
                         ..
                     }) => {
                         let options = (options.iter())
@@ -1162,10 +1159,10 @@ impl QuestionPage {
                                 follows: o.follows.clone(),
                             })
                             .collect();
-                        (Some(ask.clone()), options, *recommends, None, *tree == Some(true))
+                        (Some(ask.clone()), options, *recommends, None)
                     }
-                    Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone()), false),
-                    None => (None, Vec::new(), None, None, false),
+                    Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone())),
+                    None => (None, Vec::new(), None, None),
                 };
                 // Why its cell does not run says why a question that stands holds nothing: one answered or withdrawn
                 // holds nothing and has nothing to be answered, so it says none.
@@ -1184,7 +1181,6 @@ impl QuestionPage {
                     version: kept.question_version(&q.latest.cell, q.latest.at),
                     engine: q.latest.engine,
                     waits: q.latest.waits,
-                    tree,
                     withdrawn: withdrawn.or_else(|| q.latest.withdrawn.then(String::new)),
                     ask,
                     options,
@@ -1285,8 +1281,8 @@ pub struct Version {
     pub read: bool,
 }
 
-/// Who wrote a version of a block, as a round is told it (decision a-version-is-told-by-the-line-that-wrote-it): the
-/// owner, by a person's write, by words to a cell or by an answer; the outside, or an act of the engine; or a cell.
+/// Who wrote a version of a block, as a round is told it: the owner, by a person's write, by words to a cell or by an
+/// answer; the outside, or an act of the engine; or a cell.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Writer {
@@ -2258,13 +2254,13 @@ pub struct NewItem {
     #[serde(default)]
     pub waits_for: Vec<u64>,
     /// Whether the owner follows it from the start: the command line sets it, so that what the architect adds is in the
-    /// items the owner follows; the owner's page does not (decision the-items-the-architect-adds-are-followed).
+    /// items the owner follows; the owner's page does not.
     #[serde(default)]
     pub follow: bool,
 }
 
 /// The engine as a whole: its slots, the pause of everything, and the stop it was asked for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
     /// How many rounds of agents may go on at once.
@@ -2291,25 +2287,12 @@ pub struct Stopping {
 }
 
 /// The pause of everything: when it began, and who set it, the owner, or the engine as it started with works going on,
-/// which holds everything until the owner has seen how things stand and lifts it as they lift their own; and the works
-/// the owner let through it, which it does not hold, in the order they were let through. This is the one place the
-/// pages read which works those are.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// which holds everything until the owner has seen how things stand and lifts it as they lift their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EverythingPaused {
     pub since: u64,
     pub by: Pauser,
-    #[serde(default)]
-    pub let_through: Vec<LetThrough>,
-}
-
-/// A work the owner let through the pause of everything, with its item's title, which is what the pages name it by
-/// where they list the works let through.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LetThrough {
-    pub work: u64,
-    pub title: String,
 }
 
 /// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: the pause of
@@ -2323,14 +2306,10 @@ pub struct LetThrough {
     deny_unknown_fields
 )]
 pub enum EngineAct {
-    /// Pauses everything: no work begins a round but those of a run that answers a note and those of a work let
-    /// through it, until it is lifted. A pause set again lets no work through.
+    /// Pauses everything: no work begins a round but those of a run that answers a note, until it is lifted.
     Pause {},
     /// Lifts the pause of everything, the owner's or the engine's: every work goes on that its own pause does not hold.
     Resume {},
-    /// Lets this work through the pause of everything that holds, the owner's or the engine's: the work goes on as if
-    /// it were not paused, the other works stay held, until the pause is set again or lifted.
-    LetThrough { work: u64 },
     /// Keeps the sessions of works that wait warm, or keeps them so no longer, as `on` says: one act for a switch the
     /// owner sets either way, so that it says where the switch now stands and not which way it was moved.
     KeepWarm { on: bool },
@@ -3781,15 +3760,6 @@ impl Engine {
             paused: driver.everything_paused().map(|paused| EverythingPaused {
                 since: paused.since.0,
                 by: Pauser::of(paused.by),
-                let_through: (paused.let_through.iter())
-                    .map(|(work, _)| LetThrough {
-                        work: work.0,
-                        title: driver
-                            .work(*work)
-                            .map(|kept| kept.item.title.clone())
-                            .unwrap_or_default(),
-                    })
-                    .collect(),
             }),
             keep_warm: driver.keeping_warm(),
             stopping: driver.stopping().map(|stop| Stopping {
@@ -4264,7 +4234,7 @@ impl Outages {
         Outages {
             agents: at_once.agents.as_ref().map(|outage| Outage::of(outage, agents)),
             host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
-            everything: at_once.everything.as_ref().map(|paused| Pauser::of(paused.by)),
+            everything: at_once.everything.map(|paused| Pauser::of(paused.by)),
             stopping: at_once.stopping.map(|stop| stop.since.0),
         }
     }
@@ -4396,7 +4366,6 @@ pub(crate) mod tests {
             version: Some(1),
             engine: false,
             waits: false,
-            tree: false,
             withdrawn: None,
             ask: Some("Let it merge?".to_string()),
             options: Vec::new(),
@@ -4855,10 +4824,10 @@ pub(crate) mod tests {
         assert_eq!(said(&work)["how"], None);
     }
 
-    // Each version is named by who wrote it as a round is told it (decision a-version-is-told-by-the-line-that-wrote-it),
-    // worked out from the records as the engine writes them: what a person writes, the owner's words to a cell and the
-    // owner's answer by the owner; a question a cell's run asks by that run, as what it hands in is; the engine's own
-    // question, and what the outside writes, put into a round as main is taken in or not, by the outside.
+    // Each version is named by who wrote it as a round is told it, worked out from the records as the engine writes
+    // them: what a person writes, the owner's words to a cell and the owner's answer by the owner; a question a cell's
+    // run asks by that run, as what it hands in is; the engine's own question, and what the outside writes, put into a
+    // round as main is taken in or not, by the outside.
     #[test]
     fn each_version_is_named_by_who_wrote_it_as_a_round_is_told_it() {
         use decide::{Answered, Finished, PutIn, Questioned, Round, Started, Write};
@@ -4953,8 +4922,7 @@ pub(crate) mod tests {
 
     // What a return was sent back for is given as the key its words have in `sent_back.toml` and the values recorded,
     // each under the name of the field that holds it: a recorded block stays `block` where the file's words name the
-    // datum or group the cell watches, and a version is the number it has among its datum's versions (decision
-    // a-sent-back-reason-is-shown-by-its-key).
+    // datum or group the cell watches, and a version is the number it has among its datum's versions.
     #[test]
     fn a_return_sent_back_is_given_by_its_key_and_the_values_recorded() {
         let mut records = Records::default();
@@ -5359,7 +5327,6 @@ pub(crate) mod tests {
                 from: Time(t + 150),
                 until: Some(Time(t + 350 + 50 * i)),
                 by: decide::Pauser::Owner,
-                let_through: Vec::new(),
             });
             t += 600 + 70 * i;
             let effects =
@@ -5398,12 +5365,11 @@ pub(crate) mod tests {
     }
 
     // The bar begins where the owner first let the work on, and draws each wait on the outside by its cause, live and as
-    // kept alike (principle state-from-records and decision the-bar-begins-when-the-work-is-first-let-on): the
-    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000 while the agents' wait
-    // held its round back, and its round began at 9000 and ended at 12_000. A usage limit held the agents' rounds from
-    // 4000 to 6000 and no network from 7000 to 8000; between, the work waited for a slot. Fails where the bar begins at
-    // the round, or the time the work stood paused is drawn, or a cause is drawn as another or as a slot, or the live
-    // bar and the kept differ.
+    // kept alike (principle state-from-records): the owner paused the work at once, a request was written at 1000, the
+    // owner let it on at 3000 while the agents' wait held its round back, and its round began at 9000 and ended at
+    // 12_000. A usage limit held the agents' rounds from 4000 to 6000 and no network from 7000 to 8000; between, the
+    // work waited for a slot. Fails where the bar begins at the round, or the time the work stood paused is drawn, or a
+    // cause is drawn as another or as a slot, or the live bar and the kept differ.
     #[test]
     fn the_bar_begins_where_the_work_was_first_let_on_and_draws_each_wait_on_the_outside_by_its_cause() {
         use decide::run::Failure;
@@ -5909,8 +5875,9 @@ pub(crate) mod tests {
 
     // What a return was sent back for reaches the page as the key its words have and every value the reason records,
     // each under the name of its field and in the order the reason holds them: a list is one value for each of its
-    // elements, and what a gate or a dialogue names, the changes a round left and the answer marked `tree` that changed
-    // nothing of the tree are given as the page reads them (`Unmet` of `client/src/works-api.ts`). Milliseconds.
+    // elements, and what a gate or a dialogue names, the changes a round left and, of a return kept before, the question
+    // whose answer it left out of the tree are given as the page reads them (`Unmet` of `client/src/works-api.ts`).
+    // Milliseconds.
     #[test]
     fn each_reason_a_return_was_sent_back_reaches_the_page_by_its_key_with_every_value_it_records() {
         let block = |name: &str| BlockId::from(name);

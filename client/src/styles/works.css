@@ -114,8 +114,7 @@
   color: var(--red-text);
 }
 
-.now-paused,
-.now-let-through {
+.now-paused {
   flex: none;
   color: var(--muted);
   font-size: var(--size-label);

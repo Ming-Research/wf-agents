@@ -524,6 +524,27 @@ impl S {
         self.ends(context, Came::asks(vec![ask]));
     }
 
+    /// The round under way fails of this kind, having ended with this context.
+    fn fails(&mut self, failure: decide::run::Failure, context: u64) {
+        let (run, _) = self.round();
+        self.began();
+        let spent = Spent {
+            uncached_tokens: 10,
+            context_tokens: Some(context),
+            usd_micros: self.usd,
+            compactions: self.compactions,
+            ..Default::default()
+        };
+        self.on(Event::Failed {
+            run,
+            why: "the round failed".to_string(),
+            failure,
+            resets: None,
+            hindrance: None,
+            spent,
+        });
+    }
+
     fn sessions(&self) -> Vec<(String, Why)> {
         (self.kept().sessions.iter())
             .map(|s: &Session| (s.line.clone(), s.why.clone()))
@@ -980,9 +1001,8 @@ fn a_line_whose_session_began_with_what_a_new_one_would_begin_with_now_goes_on_i
 }
 
 // A line goes on in its session under another account: the session lives in the one directory of the agents' program,
-// and the service takes a session made under another account (decision
-// a-line-goes-on-in-its-session-under-another-account). Taken while a round waits, as the engine opens, and once the
-// line goes on, the account begins no session.
+// and the service takes a session made under another account. Taken while a round waits, as the engine opens, and once
+// the line goes on, the account begins no session.
 #[test]
 fn a_line_goes_on_in_its_session_after_another_account_is_taken() {
     let mut s = S::new();
@@ -1732,7 +1752,9 @@ fn a_round_that_went_on_in_its_session_within_the_caches_life_and_read_less_than
     assert_eq!(miss.written(), 900);
     assert!(!miss.expected(), "nothing before the messages differed");
     assert!(miss.fault(), "both rounds hold the program's report: a fault");
-    // After the cache's life, its next round writes the session again by design: no miss.
+    // After the cache's life, its next round writes the session again by design: no miss. The miss paused the work, which
+    // the owner lets on.
+    s.on(Event::Resumed);
     s.clock += 2 * 3_600_000;
     let call = s.kept().records.called.last().expect("the build's call").call;
     s.on(Event::Done {
@@ -1822,13 +1844,19 @@ fn measured_under(s: &mut S, read: u64, account: Option<&str>) {
 /// this of its first call and this of what the round spent, so that what the second round's miss is told by is the
 /// first call's alone.
 fn goes_on(first: &[(&str, &str)], then: &[(&str, &str)], read: u64, context: u64, compactions: u32) -> Vec<Miss> {
+    let s = goes_on_in(first, then, read, context, compactions);
+    s.driver.misses(s.work)
+}
+
+/// The driver as the second round has ended, as [`goes_on`] has it.
+fn goes_on_in(first: &[(&str, &str)], then: &[(&str, &str)], read: u64, context: u64, compactions: u32) -> S {
     let mut s = S::with(warm("opus"), None);
     measured_as(&mut s, 0, 2_000, first);
     s.hands_in(1_000, true);
     measured_as(&mut s, read, context, then);
     s.compactions = compactions;
     s.asks(1_000);
-    s.driver.misses(s.work)
+    s
 }
 
 // The shape of work 35 run 36: the program compacted the session before the round's first call, which went on in the
@@ -1902,6 +1930,266 @@ fn a_miss_where_the_call_before_holds_no_report_of_the_program_is_of_unknown_cau
     let misses = s.driver.misses(s.work);
     assert_eq!(misses.len(), 1, "{misses:?}");
     assert_eq!(misses[0].cause, Cause::Unknown);
+}
+
+/// Why the engine paused the work, where it did, as the work's records keep it.
+fn engine_pause(s: &S) -> Option<String> {
+    decide::pause(&s.kept().records)
+        .filter(|pause| pause.by == Pauser::Engine)
+        .and_then(|pause| pause.why.clone())
+}
+
+/// Why the engine paused the work each time it did, in order.
+fn engine_pauses(s: &S) -> Vec<String> {
+    (s.kept().records.pauses.iter())
+        .filter(|pause| pause.paused && pause.by == Pauser::Engine)
+        .filter_map(|pause| pause.why.clone())
+        .collect()
+}
+
+/// Whether a round of the work is under way or to begin.
+fn a_round_is_pending(s: &S) -> bool {
+    (s.driver.pending().iter()).any(|todo| todo.work == s.work && matches!(todo.effect, Effect::Round { .. }))
+}
+
+/// The words the engine pauses a work with for a miss of the cache that read this of the tokens the session held: a
+/// fault of wf-agents, or of a cause the records do not say.
+fn miss_said(s: &S, fault: bool, read: u64, held: u64) -> String {
+    let words = &s.flow.waits.paused;
+    let text = if fault {
+        &words.cache_miss_fault
+    } else {
+        &words.cache_miss_unknown
+    };
+    let said = flow::agents::fill(text, &[("read", &read.to_string()), ("held", &held.to_string())]);
+    assert!(!said.contains('{'), "a place of the words was left unfilled: {said}");
+    said
+}
+
+// A round whose first call read under half of what its session held, within the cache's life, with nothing that comes
+// before the session's messages changed and both calls holding the program's report, is a fault of wf-agents: it wrote
+// the whole session into the cache again, and the work does not go on before the owner has seen it. The round's return
+// is taken as from any round, and the owner lets the work on as from any pause. Red before the change: nothing paused
+// the work, and the review's round began.
+#[test]
+fn a_round_that_missed_the_cache_for_a_fault_of_wf_agents_pauses_its_work_as_it_ends() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), None, "the load missed nothing: it began its session");
+    let (build, _) = s.round();
+    measured(&mut s, 100, "a");
+    s.hands_in(1_000, true);
+    let said = miss_said(&s, true, 100, 1_000);
+    assert!(said.contains("100 tokens") && said.contains("1000 tokens"), "{said}");
+    assert_eq!(engine_pause(&s), Some(said));
+    let kept = s.kept();
+    assert!(
+        kept.records.finished.iter().any(|f| f.run == build),
+        "its return was taken"
+    );
+    assert!(kept.back.contains_key(&(build, 1)));
+    assert!(!a_round_is_pending(&s), "a round begins after the miss");
+    s.on(Event::Resumed);
+    assert_eq!(s.round().1, "review", "the work goes on once the owner lets it on");
+}
+
+// The same where the records do not say why the cache was missed: the call before holds none of the program's report.
+#[test]
+fn a_round_that_missed_the_cache_for_a_cause_the_records_do_not_say_pauses_its_work_as_it_ends() {
+    let model = [("model", "a"), REPORT[0], REPORT[1]];
+    let kept_earlier = [("model", "a"), ("effort", "high"), ("tools", "x")];
+    let mut s = S::with(warm("opus"), None);
+    measured_as(&mut s, 0, 2_000, &kept_earlier);
+    s.hands_in(1_000, true);
+    measured_as(&mut s, 400, 2_000, &model);
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, false, 400, 1_000)));
+    assert!(!a_round_is_pending(&s));
+}
+
+// Each of these is no miss or one the program makes by design, and pauses nothing: what comes before the session's
+// messages changed (the model), a first call that read the session whole, a session the program compacted before the
+// first call. The control, which is a fault, pauses, so that no case passes for being unobserved.
+#[test]
+fn a_round_that_hit_the_cache_or_missed_it_by_the_programs_design_pauses_nothing() {
+    let a = [("model", "a"), REPORT[0], REPORT[1]];
+    let b = [("model", "b"), REPORT[0], REPORT[1]];
+    let control = goes_on_in(&a, &a, 100, 2_000, 0);
+    assert!(engine_pause(&control).is_some(), "the control, a fault, pauses");
+    let cases = [
+        ("the model changed", goes_on_in(&a, &b, 0, 2_000, 0)),
+        ("a hit", goes_on_in(&a, &a, 990, 2_000, 0)),
+        ("compacted before the first call", goes_on_in(&a, &a, 100, 500, 1)),
+    ];
+    for (name, s) in cases {
+        assert!(
+            !decide::paused(&s.kept().records),
+            "{name}: paused: {:?}",
+            engine_pause(&s)
+        );
+    }
+}
+
+// A round whose first call came after the cache's life wrote the session again by design, though the round began within
+// it, and a driver whose program keeps no cache has no miss: neither pauses its work.
+#[test]
+fn a_round_after_the_caches_life_and_a_program_that_keeps_no_cache_pause_nothing() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.clock += 2 * 3_600_000;
+    s.asks(1_000);
+    assert!(!decide::paused(&s.kept().records), "a round after the cache's life");
+    let mut s = S::with(policy("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.hands_in(1_000, true);
+    assert!(!decide::paused(&s.kept().records), "a program that keeps no cache");
+    assert_eq!(s.round().1, "review");
+}
+
+// A miss in the work's records pauses it only as its round ends: the owner let the work on, and neither the events that
+// follow, nor the call's result, nor the engine's opening again, pause it for what was already seen.
+#[test]
+fn a_miss_in_the_records_pauses_the_work_as_its_round_ends_and_never_again() {
+    let a = [("model", "a"), REPORT[0], REPORT[1]];
+    let mut s = goes_on_in(&a, &a, 100, 2_000, 0);
+    assert!(decide::paused(&s.kept().records), "the miss paused the work");
+    s.on(Event::Resumed);
+    let call = s.kept().records.called.last().expect("the build's call").call;
+    s.on(Event::Look);
+    s.on(pinged(Spent::default(), None));
+    s.on(Event::Done {
+        call,
+        result: "the request".to_string(),
+    });
+    s.on(Event::Look);
+    s.on(pinged(Spent::default(), None));
+    assert!(
+        !decide::paused(&s.kept().records),
+        "an event that is no round's end paused the work"
+    );
+    assert_eq!(engine_pauses(&s).len(), 1);
+    reopened(&mut s, warm("opus"));
+    assert!(!decide::paused(&s.kept().records), "opening again paused the work");
+    assert_eq!(engine_pauses(&s).len(), 1);
+}
+
+// A round that failed is judged as one that came back: what it missed it paid for. One that failed in passing, which no
+// failure pauses the work for, is paused for the miss alone, and one that did not miss is not paused.
+#[test]
+fn a_round_that_failed_in_passing_after_a_miss_pauses_its_work_for_the_miss() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.fails(decide::run::Failure::Passing, 1_000);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, true, 100, 1_000)));
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 990, "a");
+    s.fails(decide::run::Failure::Passing, 1_000);
+    assert!(
+        !decide::paused(&s.kept().records),
+        "a failure in passing that missed nothing"
+    );
+}
+
+// A round that failed for a cause the engine pauses the work for, and missed the cache, has one latest pause that says
+// both, the failure's sentence first and the miss's after it, joined by the words beside the flows.
+#[test]
+fn a_round_that_failed_for_a_pausing_cause_and_missed_the_cache_has_one_pause_that_says_both() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.fails(decide::run::Failure::PromptTooLong, 1_000);
+    let pauses = engine_pauses(&s);
+    assert_eq!(pauses.len(), 2, "{pauses:?}");
+    assert!(
+        pauses[0].starts_with("Running the round again cannot help."),
+        "{pauses:?}"
+    );
+    let between = &s.flow.waits.paused.between;
+    assert_eq!(
+        pauses[1],
+        format!("{}{between}{}", pauses[0], miss_said(&s, true, 100, 1_000))
+    );
+    assert_eq!(engine_pause(&s), Some(pauses[1].clone()), "the latest pause says both");
+}
+
+// A round that took its work over its budget, which its carrier says before the round's end, and missed the cache has
+// one latest pause that says both, in the same words.
+#[test]
+fn a_round_that_took_its_work_over_budget_and_missed_the_cache_has_one_pause_that_says_both() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    let spending = "It has spent $1.20, over its budget of $1.00.";
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some(spending.to_string()),
+        waits_for: Vec::new(),
+    });
+    s.hands_in(1_000, true);
+    let between = &s.flow.waits.paused.between;
+    let both = format!("{spending}{between}{}", miss_said(&s, true, 100, 1_000));
+    assert_eq!(engine_pause(&s), Some(both));
+}
+
+// A pause of the engine that the owner has lifted is no reason of this round's: the miss's sentence stands alone.
+#[test]
+fn a_pause_of_the_engine_the_owner_lifted_is_not_joined_to_the_miss_of_a_later_round() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("An earlier reason.".to_string()),
+        waits_for: Vec::new(),
+    });
+    s.on(Event::Resumed);
+    measured(&mut s, 100, "a");
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, true, 100, 1_000)));
+}
+
+// The round of a work cancelled while it ran, whose run was abandoned, has come back after the work ended: a work that
+// ended takes no pause of the engine, and the round's end is taken all the same.
+#[test]
+fn a_miss_of_a_round_whose_work_was_cancelled_pauses_nothing() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    let (run, _) = s.round();
+    measured(&mut s, 100, "a");
+    s.began();
+    s.on(Event::Cancelled { why: None });
+    let spent = Spent {
+        context_tokens: Some(1_000),
+        ..Default::default()
+    };
+    s.on(Event::Returned {
+        run,
+        came: Came::hands_in(Vec::new()),
+        spent,
+    });
+    // The round did miss, for a cause that pauses a work that has not ended: only that the work ended keeps the pause.
+    let misses = s.driver.misses(s.work);
+    assert!(
+        matches!(misses.as_slice(), [miss] if miss.run == run && miss.fault()),
+        "{misses:?}"
+    );
+    assert!(engine_pauses(&s).is_empty(), "{:?}", engine_pauses(&s));
+    assert!(
+        s.kept().records.returned.iter().any(|r| r.run == run),
+        "the round's end was taken"
+    );
 }
 
 #[test]

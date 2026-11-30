@@ -13,7 +13,7 @@ of each part.
    judged otherwise: a cell's words on real works (10), the page by the owner (16 to 21), what rounds cost in trials
    (22 to 32). A look guards nothing until what it found is a test.
    How long each test and job of a merged check took is kept with its work, and a test's time and the CI's growth are
-   judged by that history, not by a number set by hand (decision the-ci-grows-by-medians-of-its-merged-checks).
+   judged by that history, not by a number set by hand.
 
 2. A fault, wherever it is found (by a review, in a trial, by the owner on the page), is first written as a test that
    fails on it, at the layer below that catches its kind, and only then fixed. Where that layer checks properties, it
@@ -50,6 +50,14 @@ of each part.
    to catch a fault that needs an order of events nobody wrote down: a stop between two steps, a write while a round
    is under way, a return after a send-back.
 
+   What such a test says when histories fail is one report, written by the crate `test_support` for every test of
+   histories: a line for each place where a property broke (how many histories, the first seeds, how it began), the
+   whole failure message of the one shortest history that failed, and the last of its steps; in all at most 4,000
+   bytes. A comparison that fails says only where the two sides first differ: the crate's `assert_eq!` and
+   `assert_ne!` take the standard library's names, each crate takes them in at its root with `#[macro_use] extern
+   crate test_support;`, and `clippy.toml` forbids the standard library's, so a root without the line fails the lint.
+   A message that prints a whole value another way goes through `test_support::short`.
+
 5. **The flows as the repository defines them.** The flow's routing is kept right by tests in the suite, which run at
    every change, not by trying the flow once; a cell's words are tried apart (10), not its routing. A trial goes
    one way through the flow; the next change then meets a way no one ever ran.
@@ -64,8 +72,7 @@ of each part.
    each script, run again, carries out a round in the same situation, the message the page shows for it is what the
    engine sent, and every line a round of the histories stood in, on the small flow of its tests, is one a written
    situation stands in; for that flow the search has bounds of its own, wider than the tool's, since the tool's end
-   it before it has found all its histories reach (decision the-small-flows-search-test-has-bounds-of-its-own;
-   research/situations-search-measured.md, section 9). On the
+   it before it has found all its histories reach (research/situations-search-measured.md, section 9). On the
    engineer's flow the lines a round stood in and the search left out are printed by cell,
    with the steps before the first round that stood in each, and do not fail the test: some need two passes through the
    flow, which the search does not reach in the 30 s the tool has (decision
@@ -159,7 +166,7 @@ of each part.
 18. The states are taken from the flow's definition and the engine's own kinds, never from what was seen: under way at
     each cell; waiting, at each cell that can, for each thing it can wait for (an answer, a call's result, the engine's
     own question, an item it depends on); at each limit; paused by the owner, by the engine for each kind of failure,
-    and by the pause of everything, and let through it; stalled; merged by each way through the flow, merged outside the engine, and
+    and by the pause of everything; stalled; merged by each way through the flow, merged outside the engine, and
     cancelled at each point; never let on; and the installation's own states, such as the wait for a service and every
     slot taken. A change that adds a state the page can show adds it to the build in the same work.
 
@@ -214,14 +221,13 @@ of each part.
 
 27. What an agent thinks of a cell is asked after its round, in a fork of its session, nothing of the work changed:
     `wf-agents fork` asks it through the engine, on the command line of the session's last round, every use of a tool
-    refused (decision a-fork-keeps-the-sessions-tools); the round itself runs as usual, and the agent is not told it is
-    being tested. The fork is asked only about the cell's text: which words can be read another way, what is missing or
-    unneeded, how to fix each, quoting the text. An agent that knows it is being tested does not do what it would in
-    real work (an inference, not measured). The return cannot show which words can be read another way; the fork,
-    holding everything the round saw, can. Asking why it acted as it did is refused whole by the model's safety check
-    (it happened on 2026-11-08). Each fork is sent a first message, the same for every fork of the round, before its
-    question, so that the first fork writes the session's history to the prompt cache and the forks asked after it read
-    it (decision a-fork-begins-with-a-message-every-fork-of-the-round-shares); what a fork cost is kept with the work,
+    refused; the round itself runs as usual, and the agent is not told it is being tested. The fork is asked only about
+    the cell's text: which words can be read another way, what is missing or unneeded, how to fix each, quoting the
+    text. An agent that knows it is being tested does not do what it would in real work (an inference, not measured).
+    The return cannot show which words can be read another way; the fork, holding everything the round saw, can. Asking
+    why it acted as it did is refused whole by the model's safety check (it happened on 2026-11-08). Each fork is sent a
+    first message, the same for every fork of the round, before its question, so that the first fork writes the
+    session's history to the prompt cache and the forks asked after it read it; what a fork cost is kept with the work,
     in what it spent.
 
     Where an agent did what its cell did not mean, the words are traced before they change. Each guess at which
@@ -239,9 +245,9 @@ of each part.
     return, what was sent back and why, and the engine's reason for what runs next, on the work's page; what its agent
     reported in `observations`, in the Observations view; its numbers on the same panel, and each against the line of
     its own history (principle judged-by-own-history) in the data the page is given, with what went past those lines in
-    the System data and in `wf-agents system`, none of it drawn on the page (decision
-    what-went-past-its-line-is-given-in-data-only); and in the engine's log, what the engine met outside any work. The
-    assistant reads the same through the commands that show a work (principle a-look-brings-back-little).
+    the System data and in `wf-agents system`, none of it drawn on the page; and in the engine's log, what the engine
+    met outside any work. The assistant reads the same through the commands that show a work (principle
+    a-look-brings-back-little).
 
 29. Every return sent back, and every way round between the same two cells after the first, is a finding (principles
     converging-fixes and report-all-at-once). Each finding is recorded at once, as an observation or an item. A fault of

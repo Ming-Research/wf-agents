@@ -15,7 +15,8 @@ use crate::spoken::{NoOne, Telling, To};
 pub enum Event {
     /// Nothing new is recorded: the work is looked at again. A new work, or a changed flow.
     Look,
-    /// A person or the outside wrote a block.
+    /// A person or the outside wrote a block. A person's write to a work that merged is refused
+    /// ([`Refused::HasEnded`]).
     Wrote {
         block: BlockId,
         by: Outsider,
@@ -39,7 +40,8 @@ pub enum Event {
     /// ([`Refused::NotAtItsLimit`]).
     LetGo { cell: CellId },
     /// The work was paused: by the owner, who may say why and the items it waits for, or by the engine itself, for this
-    /// reason, as when it spent more than it may. A round that fails pauses its work by [`Event::Failed`] instead.
+    /// reason, as when it spent more than it may. A round that fails pauses its work by [`Event::Failed`] instead. The
+    /// owner's pause of a work that has ended is refused ([`Refused::HasEnded`]).
     Paused {
         by: Pauser,
         why: Option<String>,
@@ -59,15 +61,16 @@ pub enum Event {
     /// The owner or the architect said this in the work's item's talk, as having read it up to the message numbered
     /// `after` (none, 0): the message is the talk's next, at a place of its own ([`work::talk`]). Where the owner said it
     /// and the item is not followed, the item comes to be followed from then on, so that what the architect answers is
-    /// new to the owner (decision an-item-is-followed-until-the-owner-says-not). A message that says nothing is refused
-    /// ([`Refused::SaysNothing`]), and so is one said as having read more than the talk holds ([`Refused::ReadTooFar`]).
-    /// A work that has ended takes it too.
+    /// new to the owner. A message that says nothing is refused ([`Refused::SaysNothing`]), and so is one said as
+    /// having read more than the talk holds ([`Refused::ReadTooFar`]). A work that has ended takes it too.
     Talked {
         who: work::talk::Who,
         after: u64,
         text: String,
     },
-    /// The work was let on again.
+    /// The work was let on again. Where no pause holds it, it is refused ([`Refused::NotPaused`]); so is a work that has
+    /// ended, but where letting go of what it holds failed and waits for the owner, which this lets go of again
+    /// ([`Refused::HasEnded`]).
     Resumed,
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
@@ -111,7 +114,9 @@ pub enum Event {
     /// program's own tools: these versions, which the engine gave its carrier to tell the round ([`Effect::Tell`]), are put into it.
     SaidToRound { run: RunId, versions: Vec<(BlockId, Seq)> },
     /// The owner answers this version of the question, by its number among the versions of its cell's questions,
-    /// taking this option, counted from one, and nothing else (design document `data-and-context`, 30).
+    /// taking this option, counted from one, and nothing else (design document `data-and-context`, 30). An answer to a
+    /// version that is not the question's latest is refused ([`Refused::NotTheLatest`]), and so is one taking the
+    /// option the latest version is answered with already ([`Refused::AlreadyAnswered`]).
     Answer {
         question: String,
         version: u64,
@@ -391,8 +396,23 @@ pub enum Refused {
     NoSuchLine(String),
     /// The work has not ended, or something of it is still under way: it has nothing to let go yet.
     NotToRelease,
+    /// No pause holds the work, so letting it on changes nothing: where `everything`, the owner's pause of everything
+    /// is what holds it back, and only lifting that lets it go on.
+    NotPaused { everything: bool },
+    /// The work has ended, so a pause of it holds nothing back, a letting on of it lets nothing on, and (where it
+    /// merged) a block a person writes to it is read by no cell, ever: what is asked changes nothing.
+    HasEnded(decide::End),
     /// The work has no question of this name.
     NoSuchQuestion(String),
+    /// The version of the question is not its latest, which was asked again or withdrawn since, so an answer to it
+    /// answers no question that stands. `latest` is the number of the latest version, none where it was withdrawn.
+    NotTheLatest {
+        question: String,
+        version: u64,
+        latest: Option<u64>,
+    },
+    /// The latest version of the question is answered with this option already, so the answer changes nothing.
+    AlreadyAnswered { question: String, option: u64 },
     /// The question has no version of this number that asks it: none of its versions has that number among the
     /// versions of its cell's questions, or the one that has withdrew the question.
     NoSuchVersion { question: String, version: u64 },

@@ -124,9 +124,8 @@ async fn a_run_that_waits_where_no_runner_of_its_kind_is_online_is_cancelled_say
 // Two full runs that no runner takes are each cancelled as never started, once, after the one window both waited: the
 // check asks for both and watches both from their asking, so that it is over after about one window, not two, and the
 // run of the second workflow is not left queued behind the first's refusal. The failure said is the first workflow's
-// in declared order. Reference: decisions `a-queued-run-is-cancelled-only-where-no-runner-is-online` (each run is
-// cancelled where none of its label is online) and `the-check-before-the-merge-is-the-full-workflows-once`. Real time:
-// about one second.
+// in declared order. Reference: each run is cancelled where no runner of its label is online; and decision
+// `the-check-before-the-merge-is-the-full-workflows-once`. Real time: about one second.
 #[tokio::test]
 async fn two_full_runs_no_runner_takes_are_each_cancelled_as_never_started_after_one_window_not_two() {
     let window = Duration::from_millis(600);

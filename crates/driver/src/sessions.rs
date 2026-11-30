@@ -8,10 +8,9 @@
 //! would begin with now, its system prompt or its form of return, as the carriers make it from the flow and the work's
 //! worktree, is not what its session began with, or cannot be made ([`Policy::changed`]): a session keeps what it
 //! began with, so a flow installed since, main taken in or the work's own change of the project's files reaches the
-//! line only in a new session (decision `a-changed-system-prompt-or-form-begins-a-new-session`). No line begins one for
-//! the account its rounds run under: the session lives in the one directory of the program's, and the service takes a
-//! session made under another account, so the line goes on in it, its next round writing its context to that account's
-//! cache (decision a-line-goes-on-in-its-session-under-another-account). Nor for the context its session holds: the
+//! line only in a new session. No line begins one for the account its rounds run under: the session lives in the one
+//! directory of the program's, and the service takes a session made under another account, so the line goes on in it,
+//! its next round writing its context to that account's cache. Nor for the context its session holds: the
 //! agents' program compacts the session at the installation's own number, given it on every round's command line, and
 //! the line goes on in it (decision `a-session-is-compacted-at-the-installations-number`). A new session is recorded at
 //! once, as the next thing that happens to the work is taken; a round of the line under way then goes on in the session
@@ -123,8 +122,7 @@ fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a st
 /// session of it would begin
 /// with another system prompt or form of return than its session began with, or with one that cannot be made, the
 /// record holding the context of the session it leaves where one was told. One whose rounds ran under another account
-/// goes on (decision a-line-goes-on-in-its-session-under-another-account), and a session past the installation's
-/// context is compacted by the agents' program and goes on (decision
+/// goes on, and a session past the installation's context is compacted by the agents' program and goes on (decision
 /// `a-session-is-compacted-at-the-installations-number`).
 pub fn due(
     flow: &Compiled,

@@ -36,7 +36,6 @@ describe('what the window draws as new to the owner', () => {
   });
 });
 
-// Reference: decision what-holds-nothing-new-starts-folded (design/decisions/frontend/item-window.md).
 describe('what the window folds as it opens an item', () => {
   it('folds each section that holds nothing new where something is new and nothing waits on the owner', () => {
     const shut = shutAtFirst([{ kind: 'talk', n: 3 }], false);

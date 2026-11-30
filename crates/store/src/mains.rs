@@ -8,9 +8,9 @@
 //! - A dependency chosen as the main one ([`ItemChange::Main`](crate::ItemChange::Main)) takes the place of the one
 //!   before it.
 //! - The main one goes when its dependency is taken away, or the item it is of is cancelled, and one of those left is
-//!   chosen. A cancel takes no dependency away (decision `a-cancelled-item-keeps-its-place`): where every item that
-//!   depends on the item is cancelled, the main one stays where it was, and goes as soon as an item not cancelled comes
-//!   to depend on the item, or one that does is reopened.
+//!   chosen. A cancel takes no dependency away: where every item that depends on the item is cancelled, the main one
+//!   stays where it was, and goes as soon as an item not cancelled comes to depend on the item, or one that does is
+//!   reopened.
 //!
 //! Where one is chosen, it is of the dependencies on the item one that goes round no other ([`detours`]), then one of
 //! an item not cancelled before one of a cancelled item, then one of an item of the item's own project before one of
@@ -18,10 +18,10 @@
 //! number ([`settled`]).
 //!
 //! A main dependency goes round where the item it is of reaches the item depended on through another item that depends
-//! on it too and is of the same project: the item would stand beside the one it waits for, under the same item (decision
-//! `an-items-main-dependency-does-not-go-round`). Some dependent of an item never goes round, as there is no cycle, so
-//! the choice always has one to take. A main dependency that stays is not looked at again, so one that goes round stays
-//! until it is changed: the driver refuses an act that would make one, and the store keeps what it is given.
+//! on it too and is of the same project: the item would stand beside the one it waits for, under the same item. Some
+//! dependent of an item never goes round, as there is no cycle, so the choice always has one to take. A main dependency
+//! that stays is not looked at again, so one that goes round stays until it is changed: the driver refuses an act that
+//! would make one, and the store keeps what it is given.
 //!
 //! The store keeps a row each time the main dependency of an item changes (`mains`), so that its rows are only added
 //! to: the latest row of an item names its main dependency, or none once nothing depends on it.

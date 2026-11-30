@@ -2,6 +2,9 @@
 //! entry in the session of its line names each datum the session holds already, with its version; and the owner's
 //! words reach the cell the engine chooses, as a version of that cell's own words.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use context::Stands;
@@ -21,9 +24,9 @@ fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_
     let mut sim = support::sim_of(engineer(), beside);
     sim.wrote("dependencies", "", Some("merged"), Outsider::Outside);
     sim.writes("background", "Greet the user by name.");
-    // The start, the reading, the plan with no deep research and no edit of the tree, the plan thought through again,
-    // and both reviews of the plan finding nothing to change, each as the engine hands it out, until the implementation
-    // is entered.
+    // The start, the reading, the plan with no deep research, the plan thought through again, both reviews of the plan
+    // finding nothing to change, and none of its choices being the owner's, each as the engine hands it out, until the
+    // implementation is entered.
     let round = loop {
         let round = sim.round().expect("a round is given");
         let id = sim.cell(&round).id.as_str().to_string();
@@ -39,6 +42,7 @@ fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_
             "R2" => &[],
             "P1" => &[("plan_ok", "", Some("yes"))],
             "P2" => &[("tree_ok", "", Some("yes"))],
+            "Q1" => &[],
             "I1" => break round,
             other => panic!("{other} is entered before the implementation"),
         };
@@ -59,7 +63,11 @@ fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_
             continue;
         }
         let named = format!("## `{block}`, version {}", sim.number(block));
-        assert!(entered.text.contains(&named), "{named} is not in:\n{}", entered.text);
+        assert!(
+            entered.text.contains(&named),
+            "{named} is not in:\n{}",
+            test_support::cut(&entered.text, 2_000)
+        );
     }
     for block in ["background", "plan_owner", "plan_agent", "acceptance"] {
         assert_eq!(entered.situation.data[block], Stands::HoldsNew, "{block}");
@@ -82,8 +90,16 @@ fn the_first_message_of_an_agent_s_cell_names_no_guide() {
     // As the session begins, and as one reopened, which holds nothing, is given everything from the top.
     for anew in [sim.begins(&round), true] {
         let entered = sim.enter(&round, anew);
-        assert!(entered.text.contains("`background`"), "{}", entered.text);
-        assert!(!entered.text.contains("guide"), "{}", entered.text);
+        assert!(
+            entered.text.contains("`background`"),
+            "{}",
+            test_support::cut(&entered.text, 2_000)
+        );
+        assert!(
+            !entered.text.contains("guide"),
+            "{}",
+            test_support::cut(&entered.text, 2_000)
+        );
         assert!(
             !entered.situation.data.contains_key("guide"),
             "{:?}",
@@ -92,16 +108,16 @@ fn the_first_message_of_an_agent_s_cell_names_no_guide() {
     }
 }
 
-/// A work of the engineer's flow, carried out with the plan written by the research, nothing better found and the
-/// plan's reviews content, until the round of this cell is given, which is not carried out: gives the work and that
-/// round.
+/// A work of the engineer's flow, carried out with the plan written by the research, nothing better found, the plan's
+/// reviews content and nothing asked of the owner, until the round of this cell is given, which is not carried out:
+/// gives the work and that round.
 fn until(id: &str) -> (Sim, support::Given) {
     carried_until(id, false)
 }
 
-/// A work of the engineer's flow, carried out with the plan written by the deep research, nothing better found and the
-/// plan's reviews content, until the round of this cell is given, which is not carried out: gives the work and that
-/// round.
+/// A work of the engineer's flow, carried out with the plan written by the deep research, nothing better found, the
+/// plan's reviews content and nothing asked of the owner, until the round of this cell is given, which is not carried
+/// out: gives the work and that round.
 fn deeply_until(id: &str) -> (Sim, support::Given) {
     carried_until(id, true)
 }
@@ -149,7 +165,7 @@ fn carried_on(flow: Compiled, id: &str, deep: bool, tree: Option<&str>) -> (Sim,
             ],
             "R1" => [("deep_needed", "", Some("no"))].into_iter().chain(plan).collect(),
             "D1" => plan.to_vec(),
-            "R2" | "D2" => vec![],
+            "R2" | "D2" | "Q1" | "Q2" => vec![],
             "P1" => vec![("plan_ok", "", Some("yes"))],
             "P2" => vec![("tree_ok", "", Some("yes"))],
             "I1" => vec![("code", "abc", None)],
@@ -205,7 +221,6 @@ fn words_to_r1_while_its_question_waits_reach_it_and_its_message_holds_them_unde
     let asked = Question::Asked {
         name: "naming".to_string(),
         waits: true,
-        tree: None,
         recommends: Some(1),
         ask: "Which name does the greeting use?".to_string(),
         options: vec![
@@ -253,18 +268,26 @@ fn words_to_r1_while_its_question_waits_reach_it_and_its_message_holds_them_unde
     // The words are a version of R1's own, and, as R1 is given them, name no cell.
     assert_eq!(sim.versions("r1_words").len(), 1);
     let entry = "The owner:\n\nWhy not the name the item gives?";
-    assert!(entered.text.contains("## `r1_words`, version "), "{}", entered.text);
+    assert!(
+        entered.text.contains("## `r1_words`, version "),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert!(
         entered.text.contains(entry),
         "the owner's words are not in R1's message:\n{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
     let given = record_given(&entered.text, "r1_words");
     assert!(
         !given.is_empty() && !given.iter().any(|g| names_a_cell(&sim.flow, g)),
         "{given:?}"
     );
-    assert!(entered.text.contains("- `r1_words`"), "{}", entered.text);
+    assert!(
+        entered.text.contains("- `r1_words`"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 
     // R1 answers in its words, held to nothing its cell must write while its question waits; the answer is their next
     // version.
@@ -310,8 +333,16 @@ fn words_to_a_line_go_to_its_cell_under_way_and_stay_new_to_it_until_its_round_w
     let again = sim.round().expect("a round is given");
     assert_eq!(again.cell.as_str(), "I1");
     let entered = sim.enter(&again, sim.begins(&again));
-    assert!(entered.text.contains("Keep the greeting short."), "{}", entered.text);
-    assert!(entered.text.contains("- `i1_words`"), "{}", entered.text);
+    assert!(
+        entered.text.contains("Keep the greeting short."),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        entered.text.contains("- `i1_words`"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 #[test]
@@ -388,7 +419,11 @@ fn a_compacted_session_of_the_implementation_is_given_the_entries_and_runs_no_re
     // The round given again in the compacted session, which holds nothing.
     let again = sim.enter(&round, true);
     assert_eq!(again.situation.data["tree_entries"], Stands::Lacks);
-    assert!(again.text.contains(ENTRIES), "{}", again.text);
+    assert!(
+        again.text.contains(ENTRIES),
+        "{}",
+        test_support::cut(&again.text, 2_000)
+    );
     // The round asks for a tool, and the run entered for its result is the implementation's, not the reading's.
     let ask = engine::Ask::Tool {
         name: "query".to_string(),
@@ -401,7 +436,11 @@ fn a_compacted_session_of_the_implementation_is_given_the_entries_and_runs_no_re
     assert_eq!(next.cell.as_str(), "I1");
     let entered = sim.enter(&next, sim.begins(&next));
     assert_eq!(entered.situation.data["tree_entries"], Stands::Lacks);
-    assert!(entered.text.contains(ENTRIES), "{}", entered.text);
+    assert!(
+        entered.text.contains(ENTRIES),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     let readings = (sim.work.records.started.iter())
         .filter(|s| s.cell.as_str() == "R0")
         .count();
@@ -424,11 +463,19 @@ fn a_work_with_no_entries_has_each_cell_that_reads_the_tree_read_it_for_itself()
         let entered = sim.enter(&round, true);
         let text = entered.text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert_eq!(entered.situation.data["tree_entries"], Stands::Unwritten, "{id}");
-        assert!(!text.contains("## `tree_entries`"), "{id}: {text}");
+        assert!(
+            !text.contains("## `tree_entries`"),
+            "{id}: {}",
+            test_support::cut(&text, 2_000)
+        );
         assert_eq!(entered.situation.data["tree"], Stands::Unread, "{id}");
-        assert!(text.contains("this session has read none of it"), "{id}: {text}");
+        assert!(
+            text.contains("this session has read none of it"),
+            "{id}: {}",
+            test_support::cut(&text, 2_000)
+        );
         let reading = "Read the design tree as its rules say, beyond `tree_entries`";
-        assert!(text.contains(reading), "{id}: {text}");
+        assert!(text.contains(reading), "{id}: {}", test_support::cut(&text, 2_000));
     }
 }
 
@@ -449,11 +496,11 @@ fn words_to_an_earlier_cell_tell_the_round_under_way_to_hand_in_what_it_has_and_
     let own = tellings(&effects);
     assert_eq!(own.len(), 1, "the implementation under way is told: {effects:?}");
     assert!(!own[0].hurry, "its own words are no hurry");
-    // Words to the deep research, before the implementation, tell the implementation's round to hand in what it has:
-    // the round is not stopped.
+    // Words to the deep research's line, whose last cell to run asked of the plan's choices, before the implementation,
+    // tell the implementation's round to hand in what it has: the round is not stopped.
     assert_eq!(
         receiver(&sim, To::Line("deep_researcher".into())),
-        Ok(CellId::from("D1"))
+        Ok(CellId::from("Q2"))
     );
     let effects = sim.take(Event::Said {
         to: To::Line("deep_researcher".into()),
@@ -463,7 +510,7 @@ fn words_to_an_earlier_cell_tell_the_round_under_way_to_hand_in_what_it_has_and_
     let hurry = tellings(&effects);
     assert_eq!(hurry.len(), 1, "{effects:?}");
     assert!(hurry[0].hurry);
-    assert_eq!(hurry[0].block.as_str(), "d1_words");
+    assert_eq!(hurry[0].block.as_str(), "q2_words");
     // The hook gave the implementation both before its round ended.
     for versions in [own[0].versions.clone(), hurry[0].versions.clone()] {
         sim.take(Event::SaidToRound {
@@ -472,25 +519,25 @@ fn words_to_an_earlier_cell_tell_the_round_under_way_to_hand_in_what_it_has_and_
         });
     }
     // It hands in what it has, dealing with none of what ran its round, as it was told to: its own words, which it
-    // does not answer, stay new to it, and nothing more is asked of it now. The deep research is entered for its words
-    // next.
+    // does not answer, stay new to it, and nothing more is asked of it now. The cell of the deep research's line is
+    // entered for its words next.
     let came = Came::works(vec![], vec![handed("code", "abc", None)]);
     sim.returns(&implement, came, 0);
     let finished = (sim.work.records.finished.iter()).any(|f| f.run == implement.run);
     assert!(finished, "the implementation's hand-in is taken, not sent back");
     let rethought = sim.round().expect("a round is given");
-    assert_eq!(rethought.cell.as_str(), "D1");
-    // Its session holds the deep research's words, which the round was told: they were put into it.
+    assert_eq!(rethought.cell.as_str(), "Q2");
+    // The implementation's session holds that cell's words, which its round was told: they were put into it.
     let put_in = (sim.work.records.put_in.iter())
         .filter(|p| p.run == implement.run)
         .map(|p| p.block.as_str())
         .collect::<Vec<_>>();
     assert!(
-        put_in.contains(&"d1_words") && put_in.contains(&"i1_words"),
+        put_in.contains(&"q2_words") && put_in.contains(&"i1_words"),
         "{put_in:?}"
     );
     // Each cell's words hold what was said to it.
-    assert_eq!((sim.versions("i1_words").len(), sim.versions("d1_words").len()), (1, 1));
+    assert_eq!((sim.versions("i1_words").len(), sim.versions("q2_words").len()), (1, 1));
 }
 
 /// What the effects tell the rounds under way, each telling as the engine gives it.
@@ -519,13 +566,17 @@ fn a_cell_is_told_how_to_write_a_block_only_where_it_writes_it() {
         assert!(
             entered.text.contains(told.trim()),
             "{told} is not in:\n{}",
-            entered.text
+            test_support::cut(&entered.text, 2_000)
         );
     }
     let (sim, review) = until("T1");
     let entered = sim.enter(&review, sim.begins(&review));
     for told in [&questions, &discussion] {
-        assert!(!entered.text.contains(told.trim()), "{told} is in:\n{}", entered.text);
+        assert!(
+            !entered.text.contains(told.trim()),
+            "{told} is in:\n{}",
+            test_support::cut(&entered.text, 2_000)
+        );
     }
 }
 
@@ -534,7 +585,6 @@ fn naming() -> Question {
     Question::Asked {
         name: "naming".to_string(),
         waits: true,
-        tree: None,
         recommends: Some(1),
         ask: "Which name does the greeting use?".to_string(),
         options: vec![
@@ -549,57 +599,6 @@ fn naming() -> Question {
         ],
         about: None,
         reasons: Default::default(),
-    }
-}
-
-// A question marked `tree` says so in its version of the cell's questions, which every agent cell is given, so that
-// whoever writes the tree and whoever reviews it knows which answers go there; one marked no, or one kept before
-// questions said `tree`, says nothing of it.
-#[test]
-fn a_question_marked_tree_says_so_in_its_version_and_one_not_marked_says_nothing_of_it() {
-    let (mut sim, round) = until("R1");
-    tried(&mut sim, &round);
-    let Question::Asked {
-        recommends,
-        ask,
-        options,
-        about,
-        reasons,
-        ..
-    } = naming()
-    else {
-        unreachable!("the question is asked");
-    };
-    let marked = |name: &str, tree: Option<bool>| Question::Asked {
-        name: name.to_string(),
-        waits: true,
-        tree,
-        recommends,
-        ask: ask.clone(),
-        options: options.clone(),
-        about: about.clone(),
-        reasons: reasons.clone(),
-    };
-    let came = Came {
-        said: Said {
-            questions: vec![
-                marked("naming", Some(true)),
-                marked("colour", Some(false)),
-                marked("before", None),
-            ],
-            ..Said::default()
-        },
-        ..Came::default()
-    };
-    sim.returns(&round, came, 0);
-    let entries = sim.versions("r1_questions");
-    assert_eq!(entries.len(), 3, "each question is a version");
-    let text = |i: usize| sim.content("r1_questions", entries[i]).to_string();
-    let mark = "\nMarked `tree`: the option taken goes into the design tree.";
-    assert!(text(0).ends_with(mark), "{}", text(0));
-    for i in [1, 2] {
-        assert!(!text(i).contains("Marked `tree`"), "{}", text(i));
-        assert!(text(i).ends_with("The work waits for the answer."), "{}", text(i));
     }
 }
 
@@ -663,7 +662,11 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
         q.is_some() && a.is_some() && q < a
     };
     let entered = sim.enter(&round, sim.begins(&round));
-    assert!(given_with_its_question(&entered.text), "{}", entered.text);
+    assert!(
+        given_with_its_question(&entered.text),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     sim.tries(&round, 1, entered.fills);
     sim.hands_in(
         &round,
@@ -680,17 +683,21 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
         let round = sim.round().expect("a round is given");
         let blocks: &[(&str, &str, Option<&str>)] = match round.cell.as_str() {
             "T1" => break round,
-            "R2" => &[],
+            "R2" | "Q1" => &[],
             "P1" => &[("plan_ok", "", Some("yes"))],
             "P2" => &[("tree_ok", "", Some("yes"))],
             "I1" => &[("code", "abc", None)],
-            other => panic!("{other} comes between: only the plan's looks and the implementation do"),
+            other => panic!("{other} comes between: only the plan's looks, its choices and the implementation do"),
         };
         tried(&mut sim, &round);
         sim.hands_in(&round, blocks);
     };
     let entered = sim.enter(&round, sim.begins(&round));
-    assert!(given_with_its_question(&entered.text), "{}", entered.text);
+    assert!(
+        given_with_its_question(&entered.text),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 // An answer to the owner is a version of the cell's own words, which replaces none before it: a cell that answers while
@@ -699,8 +706,8 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
 fn an_answer_added_while_another_cell_was_spoken_to_in_its_round_is_taken() {
     let (mut sim, implement) = deeply_until("I1");
     tried(&mut sim, &implement);
-    // Words to the deep research tell the implementation to hand in what it has, and the deep research is entered for
-    // them once it has.
+    // Words to the deep research's line tell the implementation to hand in what it has, and the line's last cell to
+    // run, which asked of the plan's choices, is entered for them once it has.
     let effects = sim.take(Event::Said {
         to: To::Line("deep_researcher".into()),
         words: "Shorter, please.".to_string(),
@@ -715,7 +722,7 @@ fn an_answer_added_while_another_cell_was_spoken_to_in_its_round_is_taken() {
     });
     sim.hands_in(&implement, &[("code", "abc", None)]);
     let rethought = sim.round().expect("a round is given");
-    assert_eq!(rethought.cell.as_str(), "D1");
+    assert_eq!(rethought.cell.as_str(), "Q2");
     tried(&mut sim, &rethought);
     // While it runs, the owner speaks to the implementation, after it: no round of it is under way to be told.
     assert_eq!(receiver(&sim, To::Line("engineer".into())), Ok(CellId::from("I1")));
@@ -729,9 +736,9 @@ fn an_answer_added_while_another_cell_was_spoken_to_in_its_round_is_taken() {
             .any(|e| matches!(e, Effect::Stop { run } if *run == rethought.run))
     );
     let came = Came {
-        dealt_with: Some(vec![BlockId::from("d1_words")]),
+        dealt_with: Some(vec![BlockId::from("q2_words")]),
         writes: vec![Handed {
-            block: BlockId::from("d1_words"),
+            block: BlockId::from("q2_words"),
             content: "Shorter it is.".to_string(),
             matters: true,
             value: None,
@@ -741,7 +748,7 @@ fn an_answer_added_while_another_cell_was_spoken_to_in_its_round_is_taken() {
     sim.returns(&rethought, came, 0);
     let finished = (sim.work.records.finished.iter()).any(|f| f.run == rethought.run);
     assert!(finished, "the answer is taken, not sent back");
-    assert_eq!(last_entry(&sim, "d1_words"), "An agent:\n\nShorter it is.");
+    assert_eq!(last_entry(&sim, "q2_words"), "An agent:\n\nShorter it is.");
 }
 
 // What the owner reads is written in the owner's language: a cell whose list of what it returns has a block the owner
@@ -752,12 +759,20 @@ fn a_cell_that_returns_what_the_owner_reads_is_told_its_language_once_with_the_l
     let (sim, reading) = until("R0");
     let told = sim.words.returns.outputs.owner_reads.trim().to_string();
     let entered = sim.enter(&reading, sim.begins(&reading));
-    assert!(!entered.text.contains(&told), "{}", entered.text);
+    assert!(
+        !entered.text.contains(&told),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     let (sim, research) = until("R1");
     let entered = sim.enter(&research, sim.begins(&research));
     assert_eq!(entered.text.matches(&told).count(), 1, "{}", entered.text);
     let list = entered.text.find("## What this cell returns").expect("the list");
-    assert!(entered.text[list..].contains(&told), "{}", entered.text);
+    assert!(
+        entered.text[list..].contains(&told),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 // The engine's words stand around the option's own words and put no stop of its own after them: an option written in
@@ -773,7 +788,6 @@ fn an_answer_to_an_option_written_with_a_full_stop_of_its_own_is_not_given_a_sec
     let question = Question::Asked {
         name: "naming".to_string(),
         waits: true,
-        tree: None,
         recommends: Some(1),
         ask: "\u{7528}\u{54ea}\u{4e2a}\u{540d}\u{5b57}\u{ff1f}".to_string(),
         options: vec![
@@ -820,7 +834,7 @@ fn what_a_marked_block_is_is_told_only_to_a_cell_that_has_one_and_what_it_means_
         entered
             .text
             .find(part)
-            .unwrap_or_else(|| panic!("{part} is not in {}", entered.text))
+            .unwrap_or_else(|| panic!("{part} is not in {}", test_support::cut(&entered.text, 2_000)))
     };
     let (list, asks, rules, every) = (
         at("## What this cell returns"),
@@ -828,7 +842,11 @@ fn what_a_marked_block_is_is_told_only_to_a_cell_that_has_one_and_what_it_means_
         at(HOLDS),
         at(&said),
     );
-    assert!(list < asks && asks < rules && rules < every, "{}", entered.text);
+    assert!(
+        list < asks && asks < rules && rules < every,
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     for leave_out in [
         "A return with a question you wait for may leave out the blocks marked",
         "That return may leave out the blocks marked",
@@ -842,12 +860,20 @@ fn what_a_marked_block_is_is_told_only_to_a_cell_that_has_one_and_what_it_means_
     }
     let (sim, build) = until("I1");
     let entered = sim.enter(&build, sim.begins(&build));
-    assert!(!entered.text.contains(mark), "{}", entered.text);
-    assert!(!entered.text.contains(&every_time(&sim)), "{}", entered.text);
+    assert!(
+        !entered.text.contains(mark),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains(&every_time(&sim)),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert!(
         entered.text.contains("`i1_questions`: what you ask"),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
     let (sim, review) = until("T1");
     let entered = sim.enter(&review, sim.begins(&review));
@@ -855,7 +881,7 @@ fn what_a_marked_block_is_is_told_only_to_a_cell_that_has_one_and_what_it_means_
     assert!(
         !entered.text.contains("may leave out the blocks marked"),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
 }
 
@@ -869,7 +895,7 @@ fn holds(entered: &context::Entered) -> Option<Vec<String>> {
         .iter()
         .find(|s| s.part == flow::agents::Part::HandsIn.name())?;
     let text = context::text::as_written(&part.pieces);
-    assert!(text.starts_with(HOLDS), "{text}");
+    assert!(text.starts_with(HOLDS), "{}", test_support::cut(&text, 2_000));
     Some(
         text.lines()
             .filter(|l| l.starts_with("- "))
@@ -891,10 +917,10 @@ const P1_HOLDS: [&str; 2] = [
 ];
 
 // The rules of which blocks a return holds are told every round, though the session holds the cell's blocks and task
-// already (decision the-rules-of-a-return-are-told-every-round): R1, entered again for the design review's points in
-// the session of its first round, is told that it hands `deep_needed` in every time and what `yes` stands with; the
-// review, entered again for the research's answer, that it hands `plan_ok` in every time and where its points go when
-// it fails, and nothing of a pass, which the check reads nothing of.
+// already: R1, entered again for the design review's points in the session of its first round, is told that it hands
+// `deep_needed` in every time and what `yes` stands with; the review, entered again for the research's answer, that it
+// hands `plan_ok` in every time and where its points go when it fails, and nothing of a pass, which the check reads
+// nothing of.
 #[test]
 fn a_cell_entered_again_in_a_session_that_holds_its_blocks_is_told_the_rules_of_its_return() {
     let (mut sim, review) = until("P1");
@@ -912,8 +938,8 @@ fn a_cell_entered_again_in_a_session_that_holds_its_blocks_is_told_the_rules_of_
     let entered = sim.enter(&research, false);
     assert!(
         entered.situation.holds.iter().any(|h| h == "outputs"),
-        "{:?}",
-        entered.situation
+        "{}",
+        test_support::short(&entered.situation)
     );
     assert_eq!(
         holds(&entered),
@@ -924,7 +950,7 @@ fn a_cell_entered_again_in_a_session_that_holds_its_blocks_is_told_the_rules_of_
     // The rules come before what ran the round.
     let rules = entered.text.find(HOLDS).expect("the rules are told");
     let why = entered.text.find("## Why you are run").expect("what ran it is told");
-    assert!(rules < why, "{}", entered.text);
+    assert!(rules < why, "{}", test_support::cut(&entered.text, 2_000));
     sim.tries(&research, 1, entered.fills);
     sim.hands_in(
         &research,
@@ -967,7 +993,11 @@ fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told
     let (sim, build) = until("I1");
     let entered = sim.enter(&build, sim.begins(&build));
     assert_eq!(holds(&entered), None, "{}", entered.text);
-    assert!(!entered.text.contains(HOLDS), "{}", entered.text);
+    assert!(
+        !entered.text.contains(HOLDS),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 
     let (mut sim, research) = until("R1");
     tried(&mut sim, &research);
@@ -982,11 +1012,15 @@ fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told
     let again = sim.round().expect("the research is entered again");
     assert_eq!((again.cell.as_str(), again.run), ("R1", research.run));
     let entered = sim.enter(&again, sim.begins(&again));
-    assert!(entered.situation.completes, "{:?}", entered.situation);
+    assert!(
+        entered.situation.completes,
+        "{}",
+        test_support::short(&entered.situation)
+    );
     assert!(
         entered.text.contains("`deep_needed` is not handed in"),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
     assert_eq!(holds(&entered), None, "{}", entered.text);
 
@@ -1005,8 +1039,8 @@ fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told
     let entered = sim.enter(&again, sim.begins(&again));
     assert!(
         entered.situation.whole && !entered.situation.completes,
-        "{:?}",
-        entered.situation
+        "{}",
+        test_support::short(&entered.situation)
     );
     assert_eq!(
         holds(&entered),
@@ -1017,10 +1051,10 @@ fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told
 }
 
 // A round whose cell still waits, entered for the owner's words, is held to no block its cell hands in every time and
-// to no verdict, and is told neither (decision a-return-hands-in-what-its-cell-must-every-time): the research, which
-// asked for the tests and is spoken to before their results, or whose question waits, is still told what `yes` stands
-// with, which the check holds every return to. No judge of the engineer's flow has words of its own, so none is entered
-// while it waits; such a round of the design review is told nothing.
+// to no verdict, and is told neither: the research, which asked for the tests and is spoken to before their results, or
+// whose question waits, is still told what `yes` stands with, which the check holds every return to. No judge of the
+// engineer's flow has words of its own, so none is entered while it waits; such a round of the design review is told
+// nothing.
 #[test]
 fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdict() {
     let (mut sim, research) = until("R1");
@@ -1040,7 +1074,7 @@ fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdi
         .expect("the research is entered for the owner's words while its call is made");
     assert_eq!(round.cell.as_str(), "R1");
     let entered = sim.enter(&round, sim.begins(&round));
-    assert!(entered.situation.waits, "{:?}", entered.situation);
+    assert!(entered.situation.waits, "{}", test_support::short(&entered.situation));
     assert_eq!(holds(&entered), Some(vec![R1_HOLDS[1].to_string()]), "{}", entered.text);
 
     let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
@@ -1085,7 +1119,7 @@ fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdi
         .round()
         .expect("R1 is entered for the owner's words while its question waits");
     let entered = sim.enter(&round, sim.begins(&round));
-    assert!(entered.situation.waits, "{:?}", entered.situation);
+    assert!(entered.situation.waits, "{}", test_support::short(&entered.situation));
     assert_eq!(holds(&entered), Some(vec![R1_HOLDS[1].to_string()]), "{}", entered.text);
 }
 
@@ -1141,7 +1175,8 @@ fn a_value_that_stands_with_nothing_beside_it_is_told_so() {
             R1_HOLDS[0],
             "- With `deep_needed` `yes`, the return holds nothing else."
         ],
-        "{text}"
+        "{}",
+        text
     );
 }
 
@@ -1425,7 +1460,11 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
     );
     let e = Seq(sim.version("plan_review"));
     check(&sim, &mut failures, &[a_and_b, a_and_c, d], &[answer, e], d, e);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{}",
+        test_support::cut(&failures.join("\n"), 3_000)
+    );
 }
 
 /// A question the work does not wait for, which recommends its first option.
@@ -1433,7 +1472,6 @@ fn recommended(name: &str) -> Question {
     Question::Asked {
         name: name.to_string(),
         waits: false,
-        tree: None,
         recommends: Some(1),
         ask: format!("Which {name}?"),
         options: vec![
@@ -1497,8 +1535,16 @@ fn entered_for_answers(options: [u64; 3]) -> context::Entered {
 fn of_several_answers_in_at_once_the_line_names_the_one_that_changed_the_meaning_and_not_the_latest() {
     let entered = entered_for_answers([2, 1, 1]);
     let line = "\n- `r1_questions`, version 4 changed its meaning: ";
-    assert!(entered.text.contains(line), "{}", entered.text);
-    assert!(!entered.text.contains("version 6 changed"), "{}", entered.text);
+    assert!(
+        entered.text.contains(line),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains("version 6 changed"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert_eq!(entered.run.new["r1_questions"].changed, vec![4]);
 }
 
@@ -1507,7 +1553,11 @@ fn of_several_answers_in_at_once_the_line_names_the_one_that_changed_the_meaning
 fn each_answer_that_changed_the_meaning_is_named_in_order() {
     let entered = entered_for_answers([2, 1, 2]);
     let line = "\n- `r1_questions`, versions 4, 6 changed their meaning: ";
-    assert!(entered.text.contains(line), "{}", entered.text);
+    assert!(
+        entered.text.contains(line),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert_eq!(entered.run.new["r1_questions"].changed, vec![4, 6]);
 }
 
@@ -1523,7 +1573,7 @@ fn a_group_is_told_by_its_versions_among_the_groups_with_the_one_that_changed_th
     assert!(
         entered.text.contains("\n- `plan`, version 1 changed its meaning: "),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
     tried(&mut sim, &review);
     sim.hands_in(
@@ -1547,16 +1597,16 @@ fn a_group_is_told_by_its_versions_among_the_groups_with_the_one_that_changed_th
             .text
             .contains("\n- `plan`, new since version 1, version 2 changed its meaning: "),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
     let new = &entered.run.new["plan"];
     assert_eq!((new.last, new.changed.clone()), (Some(1), vec![2]));
 }
 
-// The research hands the work to the deep research with what it found and nothing else (decision
-// the-research-hands-over-with-what-it-found-alone): a return of it that writes `deep_needed` yes and asks a question the
-// work waits for, as one was seen to, is sent back, and its next round is told why in the words beside the flows; the
-// question is not asked. Its next return, with what it found alone, is taken, and the deep research runs.
+// The research hands the work to the deep research with what it found and nothing else: a return of it that writes
+// `deep_needed` yes and asks a question the work waits for, as one was seen to, is sent back, and its next round is
+// told why in the words beside the flows; the question is not asked. Its next return, with what it found alone, is
+// taken, and the deep research runs.
 #[test]
 fn the_research_s_hand_over_holding_a_question_is_sent_back_saying_what_else_it_held() {
     let (mut sim, research) = until("R1");
@@ -1575,10 +1625,22 @@ fn the_research_s_hand_over_holding_a_question_is_sent_back_saying_what_else_it_
     assert!(sim.versions("r1_questions").is_empty(), "the question was asked");
     let entered = sim.enter(&again, sim.begins(&again));
     let said = "- `deep_needed` is `yes`, and a return with that value must hold none of `r1_questions`.";
-    assert!(entered.text.contains(said), "{}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     // The return did the cell's work, and the next completes it: what is listed alone is asked of it.
-    assert!(entered.text.contains(ONLY_WHAT_IS_LISTED), "{}", entered.text);
-    assert!(!entered.text.contains(WHOLE_AGAIN), "{}", entered.text);
+    assert!(
+        entered.text.contains(ONLY_WHAT_IS_LISTED),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains(WHOLE_AGAIN),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     sim.tries(&again, 1, entered.fills);
     sim.returns(&again, Came::hands_in(hand_over()), 0);
     let deep = sim.round().expect("the deep research is given a round");
@@ -1587,9 +1649,9 @@ fn the_research_s_hand_over_holding_a_question_is_sent_back_saying_what_else_it_
 }
 
 // A return that meets everything else but would leave the work unable to go on is sent back, naming the blocks of its
-// cell that would end it (decision a-return-that-leaves-the-work-stuck-is-sent-back): the research that says no deeper
-// look is needed and hands in no plan, which nothing would run the reviews of, so that the implementation waits for them
-// for good. Its next return completes what stood, giving the plan, and the work goes on to the reviews' predecessor.
+// cell that would end it: the research that says no deeper look is needed and hands in no plan, which nothing would run
+// the reviews of, so that what comes after them waits for them for good. Its next return completes what stood, giving
+// the plan, and the work goes on to the reviews' predecessor.
 #[test]
 fn a_research_that_says_no_deeper_look_and_hands_in_no_plan_is_sent_back_naming_the_plan() {
     let (mut sim, research) = until("R1");
@@ -1612,8 +1674,16 @@ fn a_research_that_says_no_deeper_look_and_hands_in_no_plan_is_sent_back_naming_
     );
     let entered = sim.enter(&again, sim.begins(&again));
     let said = "none of these blocks has a version yet: `plan_owner`, `plan_agent`, `acceptance`.";
-    assert!(entered.text.contains(said), "{}", entered.text);
-    assert!(entered.text.contains(ONLY_WHAT_IS_LISTED), "{}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        entered.text.contains(ONLY_WHAT_IS_LISTED),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     sim.tries(&again, 1, entered.fills);
     let plan = vec![
         handed("plan_owner", "Greet by name.", None),
@@ -1643,7 +1713,11 @@ fn a_deep_research_that_hands_in_no_plan_is_sent_back_naming_the_plan() {
     assert_eq!((again.cell.as_str(), again.run, again.number), ("D1", deep.run, 2));
     let entered = sim.enter(&again, sim.begins(&again));
     let said = "`plan_owner`, `plan_agent`, `acceptance`";
-    assert!(entered.text.contains(said), "{}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 // Where the plan has a version, the research that answers a point of the plan's review without writing the plan again
@@ -1668,8 +1742,8 @@ fn a_research_that_answers_a_point_without_writing_the_plan_it_wrote_before_is_t
     assert_ne!(next.run, research.run, "the return was sent back");
 }
 
-// What a return sent back said stands where the next return asks for calls, which ends the run (decision
-// a-sent-back-return-is-completed-by-what-is-missing): the engine wrote it, the deep research did not hand it in again.
+// What a return sent back said stands where the next return asks for calls, which ends the run: the engine wrote it,
+// the deep research did not hand it in again.
 #[test]
 fn what_a_sent_back_return_left_standing_is_written_when_the_next_return_asks_for_calls() {
     let (mut sim, deep) = deeply_until("D1");
@@ -1700,10 +1774,10 @@ fn what_a_sent_back_return_left_standing_is_written_when_the_next_return_asks_fo
     }
 }
 
-// Reference: decision a-sent-back-return-is-completed-by-what-is-missing (what a return sent back left standing is
-// written where the next return asks for calls, which ends the run dealing with nothing) and the walk's rule that what
-// a run did not deal with runs its cell again: the research sent back for leaving the work stuck, whose next return only
-// asks for a call, leaves its choice written and the research to run again, so the work is not left without a plan.
+// Reference: what a return sent back left standing is written where the next return asks for calls, which ends the run
+// dealing with nothing; and the walk's rule that what a run did not deal with runs its cell again: the research sent
+// back for leaving the work stuck, whose next return only asks for a call, leaves its choice written and the research
+// to run again, so the work is not left without a plan.
 #[test]
 fn a_research_sent_back_for_stalling_whose_next_return_asks_for_calls_is_run_again_with_its_choice_written() {
     let (mut sim, research) = until("R1");
@@ -1739,9 +1813,9 @@ const ONLY_WHAT_IS_LISTED: &str =
     "Return again with only what is listed here. What you returned before and is not listed stands.";
 const WHOLE_AGAIN: &str = "Return again, with everything this return should say in one return.";
 
-// A return that asks for calls stands for nothing of what the one after it gives (decision
-// a-sent-back-return-is-completed-by-what-is-missing), so a return sent back that asked for a call, or that could not be
-// read, is told to be given whole again, and one that did the cell's work to give only what is listed.
+// A return that asks for calls stands for nothing of what the one after it gives, so a return sent back that asked for
+// a call, or that could not be read, is told to be given whole again, and one that did the cell's work to give only
+// what is listed.
 #[test]
 fn a_return_that_asked_for_calls_or_could_not_be_read_is_told_to_be_given_whole_again() {
     let (mut sim, research) = until("R1");
@@ -1758,12 +1832,20 @@ fn a_return_that_asked_for_calls_or_could_not_be_read_is_told_to_be_given_whole_
     let again = sim.round().expect("the research is entered again");
     assert_eq!((again.cell.as_str(), again.run, again.number), ("R1", research.run, 2));
     let entered = sim.enter(&again, sim.begins(&again));
-    assert!(entered.text.contains(WHOLE_AGAIN), "{}", entered.text);
-    assert!(!entered.text.contains(ONLY_WHAT_IS_LISTED), "{}", entered.text);
+    assert!(
+        entered.text.contains(WHOLE_AGAIN),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains(ONLY_WHAT_IS_LISTED),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert!(
         entered.situation.whole,
-        "the situation says it: {:?}",
-        entered.situation
+        "the situation says it: {}",
+        test_support::short(&entered.situation)
     );
     sim.tries(&again, 1, entered.fills);
     // What could not be read stands for nothing either, and a return that did the cell's work after it is told so
@@ -1772,12 +1854,20 @@ fn a_return_that_asked_for_calls_or_could_not_be_read_is_told_to_be_given_whole_
     let third = sim.round().expect("the research is entered for the third time");
     assert_eq!((third.cell.as_str(), third.number), ("R1", 3));
     let entered = sim.enter(&third, sim.begins(&third));
-    assert!(entered.text.contains(WHOLE_AGAIN), "{}", entered.text);
-    assert!(!entered.text.contains(ONLY_WHAT_IS_LISTED), "{}", entered.text);
+    assert!(
+        entered.text.contains(WHOLE_AGAIN),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains(ONLY_WHAT_IS_LISTED),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert!(
         entered.situation.whole,
-        "the situation says it: {:?}",
-        entered.situation
+        "the situation says it: {}",
+        test_support::short(&entered.situation)
     );
 }
 
@@ -1815,7 +1905,6 @@ fn an_answer_to_the_questions_of_a_cell_since_skipped_runs_the_cell_in_charge() 
     came.said.questions = vec![Question::Asked {
         name,
         waits: false,
-        tree: None,
         recommends,
         ask,
         options,

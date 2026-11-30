@@ -308,36 +308,6 @@ fn nothing_moves_while_everything_is_paused_and_the_account_found_well_is_taken_
     assert_eq!(h.d().moves().len(), 1);
 }
 
-// While everything is paused and a work is let through the pause, the work runs, so the engine moves at its usage limit
-// as it does with nothing paused: a check is asked for, and the account found well is taken at once, for that work
-// alone; with none let through nothing is asked for, as above. Fails where the pause of everything holds the move back
-// though a work is let through it.
-#[test]
-fn a_work_let_through_the_pause_of_everything_moves_the_agents_at_its_usage_limit() {
-    let (mut h, a, b) = under(&["first", "second"]);
-    h.set_moving_on(true);
-    let resets = Time(h.clock + 3 * HOUR);
-    fails(&mut h, a, Failure::UsageLimit, Some(resets));
-    h.pause_everything(true);
-    assert_eq!(
-        asked(&h),
-        None,
-        "no check is asked for while everything is paused and none let through"
-    );
-    h.let_through(a);
-    let (at, account) = asked(&h).expect("a check is asked for once a work is let through");
-    assert_eq!(account, "second");
-    let todos = h.tick_candidate(at, "second", Found::Well);
-    assert_eq!(h.d().accounts().in_use(), Some("second"));
-    assert_eq!(
-        agents_rounds(&todos),
-        vec![(a, "write".to_string(), 2)],
-        "the work let through, and no other"
-    );
-    assert_eq!(h.d().moves().len(), 1);
-    let _ = b;
-}
-
 // An account found well in one wait is not taken in a later wait: a check speaks of the wait it was taken in
 // ([`driver::Driver::tick`]), and a wait ends when a round that began after its latest failed round comes back, so the
 // limit met again after that is a new wait, in which the account is checked again.

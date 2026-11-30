@@ -79,10 +79,6 @@ impl Storage for Unreadable {
         self.store.pause_everything(paused, by, at)
     }
 
-    fn let_work_through(&mut self, work: WorkNumber, at: Time) -> Result<(), Fault> {
-        self.store.let_work_through(work, at)
-    }
-
     fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {
         self.store.everything_pauses()
     }

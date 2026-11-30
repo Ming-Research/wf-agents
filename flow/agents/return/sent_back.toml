@@ -9,12 +9,11 @@ earlier = "## Round {round} of this run: what you returned was sent back"
 item = "- {text}"
 # Between two names where a text names several, as the values of a choice.
 between = ", "
-# What the round is told to do about the list: what it returned and is not listed stands (decision
-# a-sent-back-return-is-completed-by-what-is-missing).
+# What the round is told to do about the list: what it returned and is not listed stands.
 again = "Return again with only what is listed here. What you returned before and is not listed stands."
 # What follows the list where what the return sent back holds itself stands for nothing of what the next gives: it
 # asked for calls, or it could not be read. Such a return is given whole again, as a return that asks for calls asks for
-# nothing else (decision a-sent-back-return-is-completed-by-what-is-missing).
+# nothing else.
 again_whole = "Return again, with everything this return should say in one return."
 
 # The words of each thing that can be wrong. In a text, `{block}` is a block's name; `{name}` a name as the return wrote
@@ -68,9 +67,8 @@ not_a_test = "`{path}` is not one of the project's tests, which are the only fil
 # not committed. A file git does not track is none.
 uncommitted = "The worktree has changes to tracked files that are not committed:\n{changes}\nCommit what belongs to your change, and take back the rest."
 merging = "A merge is under way in the worktree and is not committed:\n{changes}\nFinish the merge and commit it, or take it back."
-# A question of the work, `{name}`, marked `tree`, with the owner's answer to its latest version, where the return
-# writes a block whose file says `answers_in_the_tree` and the work's change against main changes nothing in the
-# project's design tree.
+# Of a return read before the design tree had no gate of its own: a question, `{name}`, marked `tree`, whose answer the
+# work's change had not written into the tree.
 tree_unchanged = "`{name}` is marked `tree` and has the owner's answer, but the work's change against main changes nothing in the design tree: write the option taken into the tree, as its rules say."
 # A line, `{line}`, of a block whose file says `names_tree_entries`, that is not written as the tree's format
 # (`agents/tree.toml`) refers to an entry, or that names one the design tree at the head of the work's branch does not

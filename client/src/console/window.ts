@@ -34,8 +34,6 @@ export type Part =
       /// Why the cell that asked it does not run now, where its condition does not hold: the question holds the work at
       /// no cell.
       skipped?: string;
-      /// Its answer goes into the design tree: the question is marked `tree`.
-      tree?: boolean;
     };
 
 export type Choice = Extract<Part, { kind: 'choice' }>;

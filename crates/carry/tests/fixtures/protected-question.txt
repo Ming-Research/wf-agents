@@ -1,6 +1,6 @@
 This work changes files the project protects.
 
-`design/principles/flow.md`: 原则 `the-flow-gives-the-trees-rules` 里"规则是数据，和 guide 一样"已与代码不符，且 guide 不再是数据，改为"在每个会话的 system prompt 里给"；你在问题 `principle_wording` 里选了同意。
+`design/principles/flow.md` (+58 −62 words): 原则 `the-flow-gives-the-trees-rules` 里"规则是数据，和 guide 一样"已与代码不符，且 guide 不再是数据，改为"在每个会话的 system prompt 里给"；你在问题 `principle_wording` 里选了同意。
 
 ```diff
 diff --git a/design/principles/flow.md b/design/principles/flow.md
@@ -22,7 +22,7 @@ index fdf38c577..efdd261eb 100644
  guide.
 ```
 
-`flow/agents/session.toml`: system prompt 的第一个 part 由 `datum = "guide"` 改为 `project = "guide"`，AGENTS.md 仍排在最前，从该 work 的 worktree 读，并去掉不再有的 `datum` 这种 part 的说明。
+`flow/agents/session.toml` (+123 −179 words): system prompt 的第一个 part 由 `datum = "guide"` 改为 `project = "guide"`，AGENTS.md 仍排在最前，从该 work 的 worktree 读，并去掉不再有的 `datum` 这种 part 的说明。
 
 ```diff
 diff --git a/flow/agents/session.toml b/flow/agents/session.toml
@@ -59,7 +59,7 @@ index 590af4a69..7ef79d5b8 100644
    { line = "rules" },
 ```
 
-`flow/data/guide.toml`: 删除：`guide` 不再是数据，AGENTS.md 只放在每个会话的 system prompt 里（item #11，background v5）。
+`flow/data/guide.toml` (+0 −67 words): 删除：`guide` 不再是数据，AGENTS.md 只放在每个会话的 system prompt 里（item #11，background v5）。
 
 ```diff
 diff --git a/flow/data/guide.toml b/flow/data/guide.toml
@@ -75,7 +75,7 @@ index eeb352e96..000000000
 -from = "guide"
 ```
 
-`flow/engineer/flow.toml`: 从 `data` 和 `[every_agent]` 里去掉 `guide`（watches、kinds、do），`[every_agent]` 只剩 `reads` 和 `kinds`；每个代理格子不再关注它，消息里不再出现它。
+`flow/engineer/flow.toml` (+57 −149 words): 从 `data` 和 `[every_agent]` 里去掉 `guide`（watches、kinds、do），`[every_agent]` 只剩 `reads` 和 `kinds`；每个代理格子不再关注它，消息里不再出现它。
 
 ```diff
 diff --git a/flow/engineer/flow.toml b/flow/engineer/flow.toml

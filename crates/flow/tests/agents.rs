@@ -1,5 +1,8 @@
 //! What the engine says to every agent, read from its files beside the flows into their shapes.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -91,6 +94,7 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
     );
     assert_eq!(read.your_line.tests_only, " Tests only: {paths}.");
     assert_eq!(read.your_line.protected_read, " Read protected: {paths}.");
+    assert_eq!(read.your_line.say, " Of {path} say {say}.");
 
     let rules: Vec<(&str, &str, &str)> = (read.rules.iter())
         .map(|(name, set)| (name.as_str(), set.file.as_str(), set.text.as_str()))
@@ -214,6 +218,10 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
     assert_eq!(declaration.files["constitution"].path, "design/constitution.md");
     assert_eq!(declaration.project["research"], "research/");
     assert_eq!(declaration.protected.paths, ["AGENTS.md", "flow/"]);
+    assert!(
+        declaration.protected.say.is_empty(),
+        "a declaration need not have a work say more than why"
+    );
     assert_eq!(declaration.heavy.commands, ["cargo", "npm"]);
     assert!(declaration.local.is_none() && declaration.pull_request.is_none() && declaration.ci.is_none());
 }
@@ -298,6 +306,29 @@ fn a_lock_entry_that_names_nothing_or_a_file_outside_the_checkout_is_refused_wit
     ))
     .expect_err("the second is blank");
     assert!(second.contains("lock[2].command: names a command"), "{second}");
+}
+
+// What a work says of a change under a protected path stands by that very path: words for a path that is not one of
+// them, such as a file under one or one misspelled, would be told to nobody, and words that say nothing ask for
+// nothing; each is refused, all at once, with where the declaration was read.
+#[test]
+fn what_a_work_says_of_a_change_stands_by_a_path_that_is_protected_and_says_something() {
+    let text = declaration_text();
+    let paths = "[protected]\npaths = [\"AGENTS.md\", \"flow/\"]\n";
+    assert!(text.contains(paths), "{text}");
+    let saying = |say: &str| declared(&text.replace(paths, &format!("{paths}\n[protected.say]\n{say}\n")));
+    let read = saying("\"flow/\" = \"how it was tried\"").expect("a path it protects");
+    assert_eq!(
+        read.protected.say.into_iter().collect::<Vec<_>>(),
+        [("flow/".to_string(), "how it was tried".to_string())]
+    );
+    let refused = saying("\"flow\" = \"how\"\n\"flow/cell.toml\" = \"how\"\n\"AGENTS.md\" = \" \"")
+        .expect_err("none is a path it protects that says something");
+    assert_eq!(
+        refused,
+        "main:wf-agents.toml: protected.say: \"AGENTS.md\" says nothing; protected.say: \"flow\" is none of \
+         protected.paths; protected.say: \"flow/cell.toml\" is none of protected.paths"
+    );
 }
 
 // A merge method the host does not take, a check that names no command, a key the declaration does not know and a

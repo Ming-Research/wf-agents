@@ -6,7 +6,6 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { age } from '../console/items';
-import { type Everything, EverythingProvider } from '../everything';
 import { levelWords } from '../marks';
 import type { Act, Changed, Items, Now, Pauser, Wait, WorkPage } from '../works-api';
 import {
@@ -206,7 +205,7 @@ describe('the list of works', () => {
     const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
     const rows = [...page.querySelectorAll('tbody tr.work-row')] as HTMLElement[];
     // The list is the record of every work, ordered by when something last happened; a work's state orders it only by
-    // its own column (decision the-list-is-ordered-by-a-column).
+    // its own column.
     expect(rows.map((r) => Number(r.dataset.work))).toEqual([42, 50, 43, 44, 45, 46, 49, 41, 47, 48]);
     expect(rows.map((r) => r.classList.contains('for-owner'))).toEqual([
       false,
@@ -423,29 +422,6 @@ describe('the list of works', () => {
     expect(page.querySelector('[data-work="46"] .now-paused')).toBeNull();
   });
 
-  // The works the engine says are let through the pause of everything have the word beside their state, as a pause of the
-  // owner's does, and no other work has it; with no pause holding, nothing is let through, though the list says so.
-  // Fails where the word stands on a work not in the list, or where the list is not read while no pause holds.
-  it('says Let through beside the state of each work let through the pause of everything, and of no other', () => {
-    const listed = [{ work: 46, title: 'Greet the user' }];
-    const rows = (everything: Everything) => {
-      const page = draw(
-        <EverythingProvider value={everything}>
-          <WorksTable items={fixtureItems()} />
-        </EverythingProvider>,
-        fixtureSource(),
-      );
-      return [...page.querySelectorAll<HTMLElement>('.now-let-through')].map((tag) => [
-        tag.closest('tr')?.getAttribute('data-work'),
-        tag.textContent,
-        tag.getAttribute('title')?.startsWith('The owner let this work through'),
-      ]);
-    };
-    expect(rows({ paused: true, letThrough: listed })).toEqual([['46', 'Let through', true]]);
-    expect(rows({ paused: false, letThrough: listed })).toEqual([]);
-    expect(rows({ paused: true, letThrough: [] })).toEqual([]);
-  });
-
   it('keeps the list when a read fails, says so, and reads again when the stream opens again', async () => {
     let fail = false;
     const source = fixtureSource();
@@ -581,7 +557,7 @@ describe('the history of a work', () => {
     expect(page.querySelectorAll('thead .row-label')).toHaveLength(0);
     const rows = runRows(page);
     // A run is a row, and a write is none: the owner's request and words and what the outside wrote woke the runs
-    // whose rows name them (decision a-row-is-a-run).
+    // whose rows name them.
     expect(rows).toHaveLength(12);
     expect(rows.map((r) => texts(r, '.step-lead .block-name').join(' '))).toEqual([
       'request',

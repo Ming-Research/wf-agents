@@ -516,7 +516,7 @@ pub enum FollowCause {
     Talked,
 }
 
-/// The work's item came to be followed, or ceased to be (design decision an-item-is-followed-until-the-owner-says-not).
+/// The work's item came to be followed, or ceased to be.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Follow {
     pub at: Seq,
@@ -527,9 +527,8 @@ pub struct Follow {
     pub baseline: Option<Seq>,
 }
 
-/// The work's item was ended as merged by a pull request outside the engine (decision
-/// an-item-may-end-by-a-merge-outside-the-engine): the pull request's number on the host, and why where whoever ended
-/// it said.
+/// The work's item was ended as merged by a pull request outside the engine: the pull request's number on the host, and
+/// why where whoever ended it said.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsideMerge {
     pub at: Seq,

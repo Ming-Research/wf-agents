@@ -220,3 +220,47 @@ async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
     let let_go: Vec<&str> = kept.records.let_go.iter().map(|l| l.cell.as_str()).collect();
     assert_eq!(let_go, ["build"]);
 }
+
+/// What the owner's act is refused for, as the loop says it.
+fn refused(why: Refused) -> Refusal {
+    Refusal::Failed(Failed::Refused(why))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_letting_on_of_a_work_no_pause_holds_is_refused_naming_the_pause_of_everything_where_that_holds_it() {
+    let mut trial = Trial::open();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let records = trial.work(work).records.clone();
+    assert_eq!(
+        trial.act(work, Act::Resume),
+        Err(refused(Refused::NotPaused { everything: false }))
+    );
+    // Held by the pause of everything alone, it is not paused itself: the refusal says that is what holds it.
+    trial.everything(true);
+    assert_eq!(
+        trial.act(work, Act::Resume),
+        Err(refused(Refused::NotPaused { everything: true }))
+    );
+    assert_eq!(trial.work(work).records, records, "a refused letting on keeps nothing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pause_of_a_cancelled_work_and_its_letting_on_are_refused_and_keep_nothing() {
+    let mut trial = Trial::open();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Cancel { why: None }).unwrap();
+    assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
+    let records = trial.work(work).records.clone();
+    let pause = Act::Pause {
+        why: None,
+        waits_for: Vec::new(),
+    };
+    assert_eq!(trial.act(work, pause), Err(refused(Refused::HasEnded(End::Cancelled))));
+    // The pause the work had as it was added holds nothing back of it now, and letting it on changes nothing.
+    assert_eq!(
+        trial.act(work, Act::Resume),
+        Err(refused(Refused::HasEnded(End::Cancelled)))
+    );
+    assert_eq!(trial.work(work).records, records);
+}

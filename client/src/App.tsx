@@ -11,7 +11,6 @@ import { type Definition, type Flow, type Given, type Listed, load, loadFlows } 
 import { Chart, type Chosen, MATRIX_OWN } from './Chart';
 import { LazyConsolePage } from './console/lazy';
 import { type BarItems, Engine, useBarItems } from './Engine';
-import { type Everything, EverythingProvider } from './everything';
 import { FlowsList, InstalledVersion } from './FlowsList';
 import { ItemTitlesProvider } from './itemNumbers';
 import { aheadCount, installationWaits, areasNewCount, waitingCount } from './works/waiting';
@@ -239,8 +238,6 @@ export function Shell({ route, serves = 'all', children }: {
 }) {
   const [theme, setTheme] = useTheme();
   const [bar, setBar] = useState<BarItems>({ items: null, failed: null });
-  // The pause of everything and the works let through it, as the bar reads them from the engine.
-  const [everything, setEverything] = useState<Everything>({ paused: false, letThrough: [] });
   // What waits on the owner, told of by the browser as it comes, on the engine's own page only.
   useNotifications(bar.items, serves === 'all' && !usesFixtures(window.location.search));
   const works = bar.items?.items.map((i) => i.work) ?? [];
@@ -277,7 +274,7 @@ export function Shell({ route, serves = 'all', children }: {
         current={here}
         end={
           <>
-            {serves === 'all' && <BarEngine onRead={setBar} onEverything={setEverything} />}
+            {serves === 'all' && <BarEngine onRead={setBar} />}
             <Switch<Theme>
             label="Light or dark"
             value={theme}
@@ -291,26 +288,17 @@ export function Shell({ route, serves = 'all', children }: {
           </>
         }
       />
-      {/* The items the bar reads give every view the titles for the numbers of items in its texts, and what it reads of
-          the engine the works let through the pause of everything. */}
-      <EverythingProvider value={everything}>
-        <ItemTitlesProvider items={bar.items}>{children}</ItemTitlesProvider>
-      </EverythingProvider>
+      {/* The items the bar reads give every view the titles for the numbers of items in its texts. */}
+      <ItemTitlesProvider items={bar.items}>{children}</ItemTitlesProvider>
     </div>
   );
 }
 
 /// The engine's part of the bar, with the items it reads, which it tells the bar for the console's count.
-function BarEngine({
-  onRead,
-  onEverything,
-}: {
-  onRead: (bar: BarItems) => void;
-  onEverything: (everything: Everything) => void;
-}) {
+function BarEngine({ onRead }: { onRead: (bar: BarItems) => void }) {
   const { items, failed } = useBarItems();
   useEffect(() => onRead({ items, failed }), [items, failed, onRead]);
-  return <Engine items={items} failed={failed} onEverything={onEverything} />;
+  return <Engine items={items} failed={failed} />;
 }
 
 /// What `[every_agent]` names, after its key, as `flow.toml` writes it: ` reads {each}_questions, {each}_words`.

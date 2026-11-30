@@ -153,7 +153,7 @@
 
 /* The panel fades in and out over the page's short time for what the pointer does (`--hover-time`). Fading out, it
    takes the pointer no more from its first moment, and once faded it is hidden. As every animation of the page, it
-   plays whatever the system asks of motion (decision the-page-moves-whatever-the-system-asks). */
+   plays whatever the system asks of motion. */
 .console-help-panel {
   position: absolute;
   bottom: 100%;
@@ -450,13 +450,6 @@
   margin-inline-start: var(--space-8);
   padding: 0 var(--space-4);
   font-size: var(--size-small);
-}
-
-/* A question whose answer goes into the design tree says so after who asked it: the key `tree` as the page's tag, in
-   the accent, so that such a question is told from the others at a glance. */
-.cw-choice-tree {
-  margin-inline-start: var(--space-8);
-  background: var(--accent);
 }
 
 /* A question folded shows the first lines of what it asks and nothing else, cut off into the card's ground so that the

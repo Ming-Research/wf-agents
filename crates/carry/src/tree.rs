@@ -4,13 +4,6 @@
 //! between the version a cell last worked from and the latest are one `git diff --name-only` of the two commits
 //! ([`changed`]), which a round is given as what changed in the datum.
 //!
-//! As a round ends whose return writes a block handed in only with the owner's answers in the tree
-//! (`answers_in_the_tree` of its file), the engine also looks whether the work's own change against main changes the
-//! tree at all, where a question of the work marked `tree` has the owner's answer ([`unwritten`]): the return is sent
-//! back for each such question while it does not. The check before the merge makes the same look, and fails while it
-//! does not (`crate::acts`): an answer given after the change was handed in, taking the recommended option to a
-//! question that does not wait, runs no cell, so no return is held to it.
-//!
 //! A block whose lines name entries of the tree (`names_tree_entries` of its file) is read by the tree's format
 //! (`agents/tree.toml`), which says how an entry is found and referred to: a return that writes it is sent back for
 //! each line that names no entry the tree holds at the head of the work's branch ([`unknown`]), and a round that lacks
@@ -24,9 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use decide::questions::{Standing, questions};
 use flow::agents::{Entries, Tree, TreeFormat, fill};
-use work::{Question, Work};
 
 use crate::git::{self, Place};
 use crate::settings::Project;
@@ -276,50 +267,11 @@ pub(crate) async fn unknown(
         .collect())
 }
 
-/// The name of each question of the work whose answer the design tree in this directory of the checkout does not hold,
-/// as a round ends whose return writes a block handed in only with the answers there (`answers_in_the_tree` of its
-/// file), the return saying this beside its work, or as the check before the merge looks, with no return, which says
-/// nothing: each question marked `tree` that has the owner's answer to its latest version ([`answered`]), where the
-/// work's own change against main, at `main`, changes no file of the tree; none where it changes one. `rewritten` names
-/// the questions the return, with what it completes, asks anew or withdraws. In the order of their names. A question
-/// kept before questions said `tree` is marked by none.
-pub(crate) async fn unwritten(
-    project: &Project,
-    place: &Place,
-    main: &str,
-    tree: &str,
-    work: &Work,
-    rewritten: &[String],
-) -> Result<Vec<String>, String> {
-    let answered = answered(work, rewritten);
-    if answered.is_empty() || changed_by_the_work(project, place, main, tree).await? {
-        return Ok(Vec::new());
-    }
-    Ok(answered)
-}
-
-/// Each question of the work marked `tree` that has the owner's answer to its latest version, by its name, in the order
-/// of the names: but one that the return saying this asks anew or withdraws, which has no answer to its latest version
-/// once the return is taken.
-fn answered(work: &Work, rewritten: &[String]) -> Vec<String> {
-    let marked = |q: &Standing<'_>| matches!(work.question(q.latest), Some(Question::Asked { tree: Some(true), .. }));
-    let rewritten = |name: &str| rewritten.iter().any(|q| q == name);
-    (questions(&work.records).into_iter())
-        .filter(|(name, q)| q.stands() && q.answer.is_some() && marked(q) && !rewritten(name))
-        .map(|(name, _)| name.to_string())
-        .collect()
-}
-
 /// Whether the work's own change against main, from where its branch left main as `main` names it, a reference or a
 /// commit, to the branch's head, changes a file of the design tree in this directory of the checkout. Git is run as the
 /// look at the protected paths runs it: the configuration that could make it run a program is refused first, and no
 /// external diff or conversion is run.
-pub(crate) async fn changed_by_the_work(
-    project: &Project,
-    place: &Place,
-    main: &str,
-    tree: &str,
-) -> Result<bool, String> {
+async fn changed_by_the_work(project: &Project, place: &Place, main: &str, tree: &str) -> Result<bool, String> {
     git::configuration(project, place).await?;
     let head = place.reference();
     let base = git::git(&place.dir, &["merge-base", main, head.as_str()]).await?;
@@ -406,4 +358,4 @@ fn plain(path: &str) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

@@ -341,10 +341,6 @@ pub struct Block {
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more of
     /// what its cell may write, as its file says (`with_nothing_but`); none where it says none.
     pub with_nothing_but: BTreeMap<String, Vec<BlockId>>,
-    /// A return that writes it is sent back while a question of the work marked `tree` has the owner's answer to its
-    /// latest version and the work's change against main changes nothing in the project's design tree, as its file
-    /// says (`answers_in_the_tree`).
-    pub answers_in_the_tree: bool,
     /// Its lines name entries of the project's design tree, one to a line, as its file says (`names_tree_entries`): a
     /// return that writes it is held to lines that each name an entry the tree on the work's branch holds, and a round
     /// that lacks its latest version is given each entry named whole in its place, as the tree's latest version has
@@ -1270,8 +1266,7 @@ impl LaidOut {
 
     /// Makes each datum each cell has its own of that a cell of the order names among what it watches, reads or writes,
     /// or as a key of its condition or its preconditions, and that the flow does not define otherwise: a name a file of
-    /// `../data/of_a_cell/` makes of the id of a cell of the order, in small letters (decision
-    /// a-datum-of-a-cell-s-own-is-made-where-a-cell-names-it).
+    /// `../data/of_a_cell/` makes of the id of a cell of the order, in small letters.
     /// Each is declared in the file that makes it.
     fn own(&self, cells: &BTreeMap<String, CellFile>, flow: &mut FlowFile, places: &mut Places) -> Own {
         let mut own = Own::default();
@@ -2285,7 +2280,7 @@ impl<'a> Definition<'a> {
 
     /// The faults of what a cell names that it watches and reads: an agent cell that nothing runs; a datum or group
     /// named twice, or both watched and read; one the flow does not have; a block taken by two names, by itself and
-    /// through a group or through two groups (decision a-cell-names-a-block-once); one an engine cell reads; a block an
+    /// through a group or through two groups; one an engine cell reads; a block an
     /// agent cell is given whose kind it does not say; a kind of a block it is not given, or other than its latest, of
     /// a block whose lines name entries of the design tree; what it does for a datum it does not watch; a kind or what
     /// it does, of an engine cell.
@@ -2667,7 +2662,6 @@ impl<'a> Definition<'a> {
                     with_nothing_but: (declared.with_nothing_but.iter())
                         .map(|(value, blocks)| (value.clone(), blocks.iter().map(|b| BlockId(b.clone())).collect()))
                         .collect(),
-                    answers_in_the_tree: declared.answers_in_the_tree,
                     names_tree_entries: declared.names_tree_entries,
                     holds_test_results: declared.holds_test_results,
                     writers: Writers {

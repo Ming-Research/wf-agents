@@ -10,6 +10,10 @@
 //!   the flow found it in.
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 mod carried;
 #[cfg(test)]
 mod names;
@@ -479,22 +483,11 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Lets works through the pause of everything, each alone: while it holds, they go on as if nothing paused
-    /// everything and the other works stay held, until `wf-agents pause --all` sets it again or `wf-agents resume
-    /// --all` lifts it, which leave none let through; a work's own pause still holds it. Says each work let through,
-    /// or why it is refused, as when no pause of everything holds.
-    LetThrough {
-        #[arg(required = true)]
-        works: Vec<u64>,
-        #[command(flatten)]
-        at: At,
-    },
     /// Pauses a work: no round of it begins but those of a run that answers a note, a person's words to its cell, and
     /// the one under way ends. The pause may say why it is kept, and the items it waits for to merge or be cancelled:
     /// `wf-agents list`, `show` and `candidates` say them, `wf-agents wait` says once that each has ended, and only
     /// `wf-agents resume` lets the work on. With --all, pauses everything instead, until `wf-agents resume --all`; it
-    /// holds across a stop of the engine, and a work's own pause holds after it is lifted. Setting it again clears the
-    /// works let through it.
+    /// holds across a stop of the engine, and a work's own pause holds after it is lifted.
     Pause {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
@@ -988,7 +981,6 @@ fn main() -> ExitCode {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Pause { why, waits_for })),
             _ => talk::ask(at.port, Asked::Everything(EngineAct::Pause {})),
         },
-        Command::LetThrough { works, at } => talk::ask(at.port, Asked::LetThrough(works)),
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),
         Command::Follow { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Follow { why })),

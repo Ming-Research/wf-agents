@@ -693,9 +693,8 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
         held.versions.entry(block.clone()).or_default().insert(at);
     };
     // What the session took in at a place before a move it holds only where each move since left the datum's name as it
-    // was: a datum a move renamed, or whose name it gave another's, is given again whole (decision
-    // a-datum-a-move-renamed-is-given-again-whole). What was filled keeps the name it was filled under; what was put in
-    // and handed in is read through the moves, by the name it has now.
+    // was: a datum a move renamed, or whose name it gave another's, is given again whole. What was filled keeps the
+    // name it was filled under; what was put in and handed in is read through the moves, by the name it has now.
     let since = |at: Seq| {
         (work.readings.iter())
             .filter(move |read| at < read.at)

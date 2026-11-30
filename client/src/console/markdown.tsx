@@ -1,16 +1,16 @@
 // A passage of Markdown as the item window shows it, drawn with the page's own parts by a parser of its own (decision
 // the-page-draws-markdown-itself): headings, each a small heading whatever its level (principle
-// an-agents-heading-is-small); paragraphs; lists, every one numbered (decision every-list-is-drawn-numbered), each item
-// holding blocks of its own; quotes; tables, in the page's table; rules; and blocks of code between fences, a change of
+// an-agents-heading-is-small); paragraphs; lists, every one numbered, each item holding blocks of its own; quotes;
+// tables, in the page's table; rules; and blocks of code between fences, a change of
 // files among them drawn as the text it changes (`diff.tsx`), a diagram drawn (`diagram.tsx`), and the words of one in
 // a language the page knows coloured by their kind (`code.tsx`). In a line: `code`, **strong**, *stressed* and
 // ~~struck~~ words, links, pictures, breaks, and a pointer to a question of the work, `{{name}}`, as the words of a
-// cell's questions tell its agent to write one (decision a-question-stands-where-a-text-points-to-it). The number of
-// an item in words that stand in no link is a link to the item (`itemNumbers.tsx`). What stands in code is text, a
-// pointer too. Nothing written becomes markup the page did not mean (principle agent-writing-is-data):
-// a link leads only to the web or to a view of the page, a picture is drawn only from the web or the page's own
-// server, and any other is shown as it was written. Given the text an earlier version of the passage had, it can say
-// which of its blocks are not in it (`changedSince`) and draw those as lit (`Markdown`'s `lit`).
+// cell's questions tell its agent to write one. The number of an item in words that stand in no link is a link to the
+// item (`itemNumbers.tsx`). What stands in code is text, a pointer too. Nothing written becomes markup the page did not
+// mean (principle agent-writing-is-data): a link leads only to the web or to a view of the page, a picture is drawn
+// only from the web or the page's own server, and any other is shown as it was written. Given the text an earlier
+// version of the passage had, it can say which of its blocks are not in it (`changedSince`) and draw those as lit
+// (`Markdown`'s `lit`).
 
 import { Fragment, type ReactNode } from 'react';
 

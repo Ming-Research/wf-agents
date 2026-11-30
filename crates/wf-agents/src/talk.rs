@@ -55,8 +55,6 @@ pub enum Asked {
     },
     /// The owner's pause of everything set, or lifted.
     Everything(EngineAct),
-    /// These works let through the pause of everything, each said let through or refused with why.
-    LetThrough(Vec<u64>),
     /// The engine stopped: once what is under way has ended, or, where `now`, at once, which cuts that off and is done
     /// only where `yes` confirms it, having said without it what it would cut off.
     Stop {
@@ -301,23 +299,6 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let engine: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
                 Ok(standing(&engine))
             }
-            Asked::LetThrough(works) => {
-                let mut said = Vec::new();
-                let mut refused = false;
-                for work in works {
-                    let act = EngineAct::LetThrough { work };
-                    let number = work_number(work);
-                    match send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await {
-                        Ok(()) => said.push(format!("Work {number} is let through the pause of everything.")),
-                        Err(why) => {
-                            refused = true;
-                            said.push(format!("Work {number} is not let through: {why}"));
-                        }
-                    }
-                }
-                let said = said.join("\n");
-                if refused { Err(said) } else { Ok(said) }
-            }
             Asked::Stop { now, yes } => {
                 // What is under way is read first: what a stop at once would cut off, and what one waits for.
                 let path = format!("/api/v1/system?weeks={}", clock());
@@ -373,11 +354,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
                 Ok(match page.summary.now {
                     Now::Everything { .. } => {
-                        let number = work_number(work);
-                        format!(
-                            "Work {number} is let on, and held back by the pause of everything until `wf-agents resume --all`, \
-                             or `wf-agents let-through {work}` lets it through alone."
-                        )
+                        let work = work_number(work);
+                        format!("Work {work} is let on, and held back by the pause of everything until `wf-agents resume --all`.")
                     }
                     _ => done,
                 })
@@ -884,25 +862,14 @@ fn standing(engine: &Engine) -> String {
             engine.taken, engine.slots
         );
     }
-    let paused = match engine.paused.as_ref().map(|paused| paused.by) {
+    let paused = match engine.paused.map(|paused| paused.by) {
         Some(Pauser::Owner) => {
             "Every work is paused: none begins a round but to answer a note, until `wf-agents resume --all`"
         }
         Some(Pauser::Engine) => STARTED_HELD,
         None => "Works go on",
     };
-    let let_through = (engine.paused.as_ref())
-        .map(|paused| &paused.let_through)
-        .filter(|works| !works.is_empty())
-        .map(|works| {
-            let named: Vec<String> = works.iter().map(|let_through| work_number(let_through.work)).collect();
-            format!(", but {} let through", named.join(", "))
-        })
-        .unwrap_or_default();
-    format!(
-        "{paused}{let_through}; {} of {} slots taken.",
-        engine.taken, engine.slots
-    )
+    format!("{paused}; {} of {} slots taken.", engine.taken, engine.slots)
 }
 
 /// What the engine's own pause of everything, as it started with works going on, is, in words.
@@ -5420,7 +5387,6 @@ mod tests {
                 version: Some(n),
                 engine: false,
                 waits: true,
-                tree: false,
                 withdrawn: None,
                 ask: Some(format!("Which way, {n}?")),
                 options: Vec::new(),

@@ -1,5 +1,5 @@
-// The kind of each word of code the page colours, as Prism reads it in the language a file's name or a fence names
-// (decision code-is-coloured-from-prisms-words), and the words drawn as the page's own parts, never as markup.
+// The kind of each word of code the page colours, as Prism reads it in the language a file's name or a fence names, and
+// the words drawn as the page's own parts, never as markup.
 
 import Prism from 'prismjs';
 import { renderToStaticMarkup } from 'react-dom/server';

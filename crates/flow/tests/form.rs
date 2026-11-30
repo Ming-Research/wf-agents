@@ -3,6 +3,9 @@
 //! line write, each in its shape; and the tools the flow names, in the kind that asks for tools and nothing beside them;
 //! with no choice at its top, and the same for every cell of the line.
 
+#[macro_use]
+extern crate test_support;
+
 // The compile's tests use all of the support; these use what builds a definition and compiles it.
 #[allow(dead_code)]
 #[path = "support/mod.rs"]
@@ -156,34 +159,6 @@ fn engineer() -> Compiled {
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
     };
     flow::compile(&source, &has).expect("the engineer's flow compiles")
-}
-
-// Every question a cell asks says in `tree` whether the option taken goes into the design tree: a yes or no the form
-// requires, with no default, so that the asking cell judges it each time and the agents' program holds each return of
-// a session given the form to it. The change is handed in only with the answers so marked in the tree.
-#[test]
-fn every_question_says_whether_its_answer_goes_into_the_tree_and_the_change_is_held_to_those_answers() {
-    let flow = engineer();
-    let shape = flow.blocks[&BlockId::from("r1_questions")]
-        .shape
-        .clone()
-        .expect("the questions' shape")
-        .0;
-    let shape = serde_json::to_value(&shape).expect("the shape is JSON");
-    let asked = &shape["items"]["anyOf"][0];
-    assert_eq!(asked["properties"]["tree"], json!({ "type": "boolean" }), "{asked}");
-    let required = asked["required"].as_array().expect("what it requires");
-    assert!(required.contains(&json!("tree")), "{asked}");
-    assert!(
-        required.contains(&json!("ask")),
-        "the shape is the question asked: {asked}"
-    );
-    // The change of the engineer's flow is handed in only with those answers in the tree: its `code`, and no other.
-    let held: Vec<&str> = (flow.blocks.iter())
-        .filter(|(_, block)| block.answers_in_the_tree)
-        .map(|(name, _)| name.as_str())
-        .collect();
-    assert_eq!(held, ["code"]);
 }
 
 // A cell's questions are in the form of its line, in the shape their file gives, and in no other line's: a cell of a

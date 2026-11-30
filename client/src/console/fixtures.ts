@@ -705,7 +705,6 @@ export function stateItems(start = Date.now()): {
       version: 1,
       engine: q.engine,
       waits: true,
-      tree: false,
       withdrawn: null,
       ask: q.ask,
       options: q.options.map(([does, follows]) => ({ does, follows })),
@@ -728,7 +727,7 @@ export function stateItems(start = Date.now()): {
     改了受保护文件等你批准: asking('merge', 'This work changes files the project protects.', {
       name: 'protected_files',
       engine: true,
-      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md`: it gives none.',
+      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md` (+12 −9 words): it gives none.',
       options: [
         ['Let it merge', 'the change merges with the work as it stands.'],
         [
@@ -1032,7 +1031,6 @@ const QUESTIONS: Record<number, Question[]> = {
       version: 2,
       engine: false,
       waits: true,
-      tree: true,
       withdrawn: null,
       ask: 'Should a stale run be abandoned at once or kept a day?',
       options: [
@@ -1048,7 +1046,6 @@ const QUESTIONS: Record<number, Question[]> = {
       version: 1,
       engine: false,
       waits: false,
-      tree: false,
       withdrawn: null,
       ask: 'How long may a run rest before it is stale?',
       options: [

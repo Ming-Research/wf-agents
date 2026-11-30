@@ -5,12 +5,10 @@ import { act } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type Everything, EverythingProvider } from '../everything';
 import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
 import { outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
-import { type Source, SourceContext } from '../works/source';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
   MESSAGE_BOX,
@@ -26,7 +24,6 @@ import {
 import type {
   Act,
   CellNow,
-  EngineAct,
   Item,
   Items,
   NewTalkMessage,
@@ -242,8 +239,8 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.drawer-belongs')).toEqual(['wf-agents']);
     const [itemLine, workLine] = lines(el);
     // The item's line says where it stands, then the level its work's cell runs at, a dash where the engine gives none,
-    // then when it was added, and at its right the cell the work stands at, by its id, before the strip (decision
-    // a-level-looks-as-the-level-it-runs-at); what it waits for is its work's line's to say.
+    // then when it was added, and at its right the cell the work stands at, by its id, before the strip; what it waits
+    // for is its work's line's to say.
     expect(itemLine).toBe('Open – Added 1.1d ago review_plan');
     expect(workLine).toContain('Waiting for you review_plan Review the plan');
     expect(noKeys(el)).toBe(true);
@@ -351,8 +348,7 @@ describe('the panel of the item selected', () => {
     // A button for each line that can ask the owner a question, and none for the review's line, which cannot: its line
     // and the cell the engine would give the words to, by its id, or the line alone where it has none.
     expect(text(el, '.cw-to .switch-choice')).toEqual(['builder · I1', 'D1']);
-    // A line no cell of which can take the words cannot be picked, and says why on pointing at it (decision
-    // only-a-line-that-takes-words-is-picked).
+    // A line no cell of which can take the words cannot be picked, and says why on pointing at it.
     expect(button(el, 'D1').title).toBe(`No cell takes the words: ${SPEAKING[1].refused}`);
     expect(button(el, 'D1').disabled).toBe(true);
     expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · I1']);
@@ -538,61 +534,6 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Cancel').disabled).toBe(false);
   });
 
-  // While the pause of everything holds, the window offers to let the work through it, as an act on the engine; once the
-  // work is let through, the button is the one that cannot be pressed, with why; no pause, no button. Fails where the
-  // button stands while no pause holds, where a work let through can be let through again, or where a refusal is not said.
-  it('lets a work through the pause of everything while that holds, and only then', async () => {
-    const sent: EngineAct[] = [];
-    const letting = (n: number, everything: Everything, engine: (what: EngineAct) => Promise<null>) => {
-      const item = itemOf(n);
-      container = document.createElement('div');
-      document.body.append(container);
-      root = createRoot(container);
-      const r = root;
-      act(() =>
-        r.render(
-          <SourceContext.Provider value={{ actOnEngine: engine } as unknown as Source}>
-            <EverythingProvider value={everything}>
-              <ItemTitlesProvider items={null}>
-                <ItemPanel
-                  item={item}
-                  page={pageOf(item)}
-                  act={answered([])}
-                  loadTalk={SILENT.loadTalk}
-                  sayInTalk={SILENT.sayInTalk}
-                  onTitle={() => undefined}
-                />
-              </ItemTitlesProvider>
-            </EverythingProvider>
-          </SourceContext.Provider>,
-        ),
-      );
-      return { el: container, work: item.work.number };
-    };
-    const taken = async (what: EngineAct) => {
-      sent.push(what);
-      return null;
-    };
-    // Nothing paused everything: no button.
-    const none = letting(2, { paused: false, letThrough: [] }, taken);
-    expect(button(none.el, 'Let through')).toBeUndefined();
-    // Paused, the work not let through: the button is pressed, and sends the act on the engine, for this work.
-    const held = letting(2, { paused: true, letThrough: [{ work: 99, title: 'Another' }] }, taken);
-    expect(button(held.el, 'Let through').disabled).toBe(false);
-    await act(async () => button(held.el, 'Let through').click());
-    expect(sent).toEqual([{ kind: 'letThrough', work: held.work }]);
-    // Let through already: the button cannot be pressed, and says why on pointing at it.
-    const through = letting(2, { paused: true, letThrough: [{ work: held.work, title: 'This' }] }, taken);
-    expect(button(through.el, 'Let through').disabled).toBe(true);
-    expect(button(through.el, 'Let through').title).toContain('Pause all clears it');
-    await act(async () => button(through.el, 'Let through').click());
-    expect(sent).toHaveLength(1);
-    // Refused, why is said under the item it was for.
-    const refused = letting(2, { paused: true, letThrough: [] }, () => Promise.reject(new Error('The work has ended')));
-    await act(async () => button(refused.el, 'Let through').click());
-    expect(text(refused.el, '.cw-acts .failed')).toEqual(['The work has ended']);
-  });
-
   it('sends a message once: Send waits while it is under way', async () => {
     const { sent, answers, send } = held();
     const el = draw(12, send, undefined, true);
@@ -699,7 +640,6 @@ const question = (name: string, o: Partial<Question> = {}): Question => ({
   version: 30,
   engine: false,
   waits: false,
-  tree: false,
   withdrawn: null,
   ask: `What of ${name}?`,
   options: [
@@ -806,8 +746,8 @@ describe("the work's state line, one part for every state", () => {
       },
       cellsAt('implement', 'calling'),
     );
-    // It waits for the tool, neither running nor done, in the yellow of a call (decision a-call-waited-for-is-no-run),
-    // linked to the run of CI it runs as, with how long it has waited, then the cell.
+    // It waits for the tool, neither running nor done, in the yellow of a call, linked to the run of CI it runs as,
+    // with how long it has waited, then the cell.
     expect(el.querySelector('.cw-item > .status-line:nth-of-type(2) .dot')?.className).toBe('dot dot-calling');
     expect(lines(el)[1]).toMatch(/^Waiting for run_tests in CI 13m \d+s implement Implement /);
     expect(el.querySelector('.cw-item > .status-line:nth-of-type(2) .status-word a')?.getAttribute('href')).toBe(link);
@@ -1147,13 +1087,13 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
 
   it("shows the engine's question of a protected change with each file, the reason given for it and its change", async () => {
     const sent: Sent = [];
-    // As the engine fills its words of the question (`flow/agents/asks.toml`): each file by its path and why, and its
-    // diff.
+    // As the engine fills its words of the question (`flow/agents/asks.toml`): each file by its path, how many words
+    // its change adds and removes, and why, and its diff.
     const ask = [
       'This work changes files the project protects.',
-      '`flow/agents/tools/run_tests.toml`: The tool needs a longer timeout.',
+      '`flow/agents/tools/run_tests.toml` (+2 −2 words): The tool needs a longer timeout.',
       '```diff\n-ms = 1000\n+ms = 2000\n```',
-      '`wf-agents.toml`: it gives none.',
+      '`wf-agents.toml` (+2 −0 words): it gives none.',
       '```diff\n+name = "x"\n```',
     ].join('\n\n');
     const protectedFiles = question('protected_files', {
@@ -1184,8 +1124,8 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(card.className).toBe('cw-choice cw-choice-holds');
     expect(text(card, '.cw-choice-q p code')).toEqual(['flow/agents/tools/run_tests.toml', 'wf-agents.toml']);
     expect(text(card, '.cw-choice-q p').slice(1)).toEqual([
-      'flow/agents/tools/run_tests.toml: The tool needs a longer timeout.',
-      'wf-agents.toml: it gives none.',
+      'flow/agents/tools/run_tests.toml (+2 −2 words): The tool needs a longer timeout.',
+      'wf-agents.toml (+2 −0 words): it gives none.',
     ]);
     openDiffs(card);
     expect(diffLines(card)).toEqual(['ms = -[1000] +[2000]', '+[name = "x"]']);
@@ -1575,8 +1515,7 @@ describe('what is new to the owner, in the window', () => {
   });
 });
 
-// Reference: #556 as the owner settled it, and decision the-talk-with-the-architect-stands-before-agents
-// (design/decisions/frontend/item-window.md): the item's talk with the architect is a section of its own, Architect,
+// Reference: #556 as the owner settled it: the item's talk with the architect is a section of its own, Architect,
 // before Agents, its messages drawn with the parts of Agents' messages, a new message of the architect as a new reply is
 // and counted among the areas new; the owner's words go at once, follow the item, and the box keeps what was not taken.
 describe('the talk with the architect in the window', () => {
@@ -1798,7 +1737,6 @@ describe('the talk with the architect in the window', () => {
   });
 });
 
-// Reference: decision what-holds-nothing-new-starts-folded (design/decisions/frontend/item-window.md).
 describe('what the window folds as it opens an item', () => {
   /// Each section of the Item tab by its head's words, with whether it is open.
   const heads = (el: HTMLElement) =>

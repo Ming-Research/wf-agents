@@ -2,7 +2,8 @@
 //! `data-and-context`, 32 to 36): agents ask, ask anew and withdraw questions at any step, waiting for them
 //! or not, and now and then ask for a tool; the engine asks one of its own beside a round now and then, and the owner answers at any step, a version
 //! that is the latest or an earlier one, with the option the work goes by or another, or with no such option. The
-//! driver is `support`'s; at any step the engine may stop.
+//! driver is `support`'s, which holds an answer to be refused exactly where it adds nothing; at any step the engine may
+//! stop.
 //!
 //! What is checked after every step, beside what the driver checks; of a run started or an answer, once, at the step
 //! that adds it, since what it is checked against, the records before its place, no later step changes:
@@ -13,16 +14,20 @@
 //! - an answer is the next version of the questions of the cell whose question it answers: the asking cell for a
 //!   question of an agent's, the cell the flow names for one of the engine's, whichever round it was asked with; it
 //!   changes their meaning, and so runs the cells that watch them, exactly where it answers the question's latest
-//!   version with another option than the one the work went by; an answer to an earlier version changes nothing.
+//!   version with another option than the one the work went by; an answer to an earlier version, and one that takes
+//!   again the option the latest version is answered with, are refused, and none is kept.
 //!
 //! Once people stop, the work comes to rest within a bound, whatever its agents asked for: a cell entered for an answer
 //! that asks for a tool first is not entered again for the same answer before the tool's result.
 //!
-//! The histories must reach answers that run the cell, answers that run nothing, answers to an earlier version, a
-//! question asked anew and one withdrawn, a question of the engine's, a waiting cell let go on by its answer, and the
+//! The histories must reach answers that run the cell, answers that run nothing, answers refused for an earlier version
+//! and for taking an option again, a question asked anew and one withdrawn, a question of the engine's, a waiting cell let go on by its answer, and the
 //! merge begun after `asked` was `waiting`: each is counted, and a test of no history reaching one fails.
 //!
 //! A failing case prints its seed and the steps it took.
+
+#[macro_use]
+extern crate test_support;
 
 // The driver's counts of the engine's own histories are not read here.
 #[allow(dead_code)]
@@ -128,7 +133,8 @@ fn asking() -> Compiled {
         acts: ["merge".to_string()].into(),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+    compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 /// The question the engine itself asks in these histories.
@@ -152,7 +158,6 @@ fn asked(name: &str, waits: bool, recommends: Option<u64>, n: usize) -> Question
     Question::Asked {
         name: name.to_string(),
         waits,
-        tree: None,
         recommends,
         ask: format!("Which way for {name}, the {n}th time?"),
         options: vec![way("the short way"), way("the long way")],
@@ -166,7 +171,10 @@ fn asked(name: &str, waits: bool, recommends: Option<u64>, n: usize) -> Question
 struct Reached {
     ran: usize,
     ran_nothing: usize,
-    earlier: usize,
+    /// Answers refused, each to a version that is not the question's latest.
+    not_latest: usize,
+    /// Answers refused, each taking again the option the latest version is answered with.
+    again: usize,
     asked_anew: usize,
     withdrawn: usize,
     engines: usize,
@@ -392,6 +400,19 @@ fn check(work: &Work, checked: &mut Checked) {
         let standing = questions(&before);
         let asking = standing.get(answer.question.as_str());
         let latest = asking.is_some_and(|q| q.latest.at == answer.version);
+        assert!(
+            latest,
+            "an answer to an earlier version of {} was kept",
+            answer.question
+        );
+        let previous = (before.answers.iter())
+            .filter(|a| a.question == answer.question && a.version == answer.version)
+            .max_by_key(|a| a.at);
+        assert!(
+            previous.is_none_or(|p| p.option != answer.option),
+            "an answer that takes again the option {} was kept",
+            answer.option
+        );
         // The question's own version says whose questions it is in: the asking cell's for an agent's, the
         // implementation's, which the flow names, for the engine's, asked beside the round of any cell.
         let answering = asking.map(|q| {
@@ -427,7 +448,7 @@ fn check(work: &Work, checked: &mut Checked) {
         let turned = wrote.iter().any(|w| w.matters);
         assert_eq!(
             turned,
-            latest && went_by != Some(answer.option),
+            went_by != Some(answer.option),
             "the answer at {:?} to version {:?} of {}, option {}, the work going by {went_by:?}",
             answer.at,
             answer.version,
@@ -482,26 +503,25 @@ fn one_history(seed: u64, stops: bool, log: &mut Vec<String>) -> (Work, Reached)
     if let Err(e) = result {
         panic::resume_unwind(e);
     }
-    let reached = reached(&d.work);
+    let reached = reached(&d.work, &d.seen);
     (d.work, reached)
 }
 
 /// What the history reached, read from its records.
-fn reached(work: &Work) -> Reached {
+fn reached(work: &Work, seen: &support::Seen) -> Reached {
     let r = &work.records;
-    let mut reached = Reached::default();
+    let mut reached = Reached {
+        not_latest: seen.answer_not_latest,
+        again: seen.answer_again,
+        ..Reached::default()
+    };
     for answer in &r.answers {
-        let before = r.before(answer.at);
-        let latest = questions(&before)
-            .get(answer.question.as_str())
-            .is_some_and(|q| q.latest.at == answer.version);
         let next = Seq(answer.at.0 + 1);
         let same = !work.moments.iter().any(|m| m.from == next);
         let turned = same && (r.written.iter()).any(|w| w.at == next && w.matters);
-        match (latest, turned) {
-            (false, _) => reached.earlier += 1,
-            (true, true) => reached.ran += 1,
-            (true, false) => reached.ran_nothing += 1,
+        match turned {
+            true => reached.ran += 1,
+            false => reached.ran_nothing += 1,
         }
     }
     for q in &r.questions {
@@ -527,53 +547,42 @@ fn reached(work: &Work) -> Reached {
 
 #[test]
 fn questions_and_answers_at_any_step_keep_the_waits_and_the_merge_gate() {
-    // The hook is the whole process's: this test must stay alone in its binary, or it hides the panics of the others.
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let mut failures = Vec::new();
+    let panics = test_support::Panics::hold();
+    let mut cases = test_support::Cases::default();
     let mut seen = Reached::default();
     for seed in 0..SEEDS {
         let mut log = Vec::new();
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        let outcome = panics.catch(|| {
             let (stopped, s) = one_history(seed, true, &mut log);
             let mut quiet = Vec::new();
             let (straight, _) = one_history(seed, false, &mut quiet);
             assert_eq!(stopped, straight, "the history with stops ended otherwise than without");
             s
-        }));
+        });
         match outcome {
             Ok(s) => {
                 seen.ran += s.ran;
                 seen.ran_nothing += s.ran_nothing;
-                seen.earlier += s.earlier;
+                seen.not_latest += s.not_latest;
+                seen.again += s.again;
                 seen.asked_anew += s.asked_anew;
                 seen.withdrawn += s.withdrawn;
                 seen.engines += s.engines;
                 seen.let_go += s.let_go;
                 seen.merged_after_waiting += s.merged_after_waiting;
             }
-            Err(e) => {
-                let message = (e.downcast_ref::<String>().cloned())
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
-                    .unwrap_or_default();
-                failures.push((seed, message, log));
-            }
+            Err(panicked) => cases.add_panic(seed, &panicked, log),
         }
     }
-    panic::set_hook(hook);
-    if let Some((seed, message, log)) = failures.first() {
-        let seeds: Vec<_> = failures.iter().map(|(s, m, _)| format!("{s}: {m}")).collect();
-        panic!(
-            "{} of {SEEDS} histories failed:\n{}\n\nthe steps of seed {seed} ({message}):\n{}",
-            failures.len(),
-            seeds.join("\n"),
-            log.join("\n")
-        );
+    drop(panics);
+    if let Some(report) = cases.report(SEEDS) {
+        panic!("{report}");
     }
     let _ = writeln!(std::io::stderr(), "the histories of questions reached: {seen:?}");
     let every = seen.ran > 0
         && seen.ran_nothing > 0
-        && seen.earlier > 0
+        && seen.not_latest > 0
+        && seen.again > 0
         && seen.asked_anew > 0
         && seen.withdrawn > 0
         && seen.engines > 0

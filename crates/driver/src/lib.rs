@@ -10,17 +10,16 @@
 //! What happens to one work reaches another only as a write of a block of the other. The driver is itself what writes
 //! one such block: the block of a flow whose source is [`DEPENDENCIES`] says whether the work still waits for the
 //! items its item depends on: it waits for each until it has merged or was cancelled, a dependency on a cancelled item
-//! holding as one on a merged item does (decision `a-cancelled-item-keeps-its-place`). The driver writes it as the
-//! item is added, whenever one of those items merges, is cancelled or is reopened, and, on opening, wherever the block
-//! and what it stands for have come apart; it writes no block of a work that has ended. A work whose flow has no such
-//! block waits for no item.
+//! holding as one on a merged item does. The driver writes it as the item is added, whenever one of those items merges,
+//! is cancelled or is reopened, and, on opening, wherever the block and what it stands for have come apart; it writes
+//! no block of a work that has ended. A work whose flow has no such block waits for no item.
 //!
 //! Whoever plans the work changes items after they were added, several at once all or none, each change saying why:
 //! an item's title, level, tags and what it depends on, until its work ends; its cancel; and the reopening of a
 //! cancelled item ([`Driver::change`], module [`changes`]). A change of an item is kept as a record of the item's own, a
 //! cancel and a reopen as the work's; a change of what an item depends on writes the work's block of [`DEPENDENCIES`]
 //! anew, as an add does, and a work that has started waits where it stands for the items it depends on that have not
-//! ended (decision `dependencies-hold-a-started-work-where-it-would-run`).
+//! ended.
 //!
 //! The driver writes the block of a flow whose source is [`START`] as the owner starts the work: as the work, added
 //! paused, is first let on with nothing of it started, or, reopened, is first let on since, so that the cell it runs,
@@ -92,6 +91,10 @@
 //! call of a tool went against the lines of its history, which stops nothing ([`judged`]).
 //!
 //! It keeps, while a round or a call is under way, where it stands as what carries it out says as it goes ([`along`]).
+
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
 
 pub mod accounts;
 
@@ -238,6 +241,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("paused.let_go", &waits.paused.let_go),
         ("paused.failed", &waits.paused.failed),
         ("paused.no_model", &waits.paused.no_model),
+        ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
+        ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("owner.limit", &waits.owner.limit),
         ("owner.calls", &waits.owner.calls),
         ("owner.returns", &waits.owner.returns),
@@ -293,7 +298,7 @@ pub struct Driver {
     /// Every number the slots were set to, as the store keeps them: each as the driver opened with it or was given it.
     /// What the rounds under way took is read against it ([`Driver::slots_history`]); it decides no step.
     slots_set: Vec<store::SlotsRecord>,
-    /// The pause of everything, while it holds, with the works let through it, as the store keeps it.
+    /// The pause of everything, while it holds, as the store keeps it.
     paused: Option<EverythingPaused>,
     /// Whether the sessions of works that wait are kept warm, as the store keeps it: the engine's own state, which the
     /// owner switches, and no setting, so that a switch takes effect at once ([`warm`]).
@@ -379,39 +384,42 @@ fn next_revision() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// A stretch the pause of everything held: from when it was set and by whom, to when it was lifted or set again; none
-/// while it holds. The works let through it are with it, each with when.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A stretch the pause of everything held: from when it was set and by whom, to when it was lifted; none while it
+/// holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub from: Time,
     pub until: Option<Time>,
     pub by: Pauser,
-    pub let_through: Vec<(WorkNumber, Time)>,
 }
 
 /// The stretches the pause of everything held, as the store keeps each pause set and lifted, in order.
 fn spans_of(pauses: &[store::PauseOfEverything]) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
     for pause in pauses {
-        add_span(&mut spans, pause.paused, pause.by, pause.at, pause.let_through.clone());
+        add_span(&mut spans, pause.paused, pause.by, pause.at);
     }
     spans
 }
 
-/// The stretches with a pause of everything set, or lifted, by this pauser at this time: a pause set ends the one that
-/// holds, whoever set it, and holds from then with these works let through it, by its own pauser; one lifted while none
-/// holds changes nothing.
-fn add_span(spans: &mut Vec<Span>, paused: bool, by: Pauser, at: Time, let_through: Vec<(WorkNumber, Time)>) {
-    if let Some(open) = spans.last_mut().filter(|span| span.until.is_none()) {
-        open.until = Some(at);
-    }
-    if paused {
-        spans.push(Span {
-            from: at,
-            until: None,
-            by,
-            let_through,
-        });
+/// The stretches with a pause of everything set, or lifted, by this pauser at this time: one set while another holds
+/// ends it and holds from then, by its own pauser; one lifted while none holds changes nothing.
+fn add_span(spans: &mut Vec<Span>, paused: bool, by: Pauser, at: Time) {
+    let open = spans.last_mut().filter(|span| span.until.is_none());
+    match (paused, open) {
+        (false, Some(open)) => open.until = Some(at),
+        (false, None) => {}
+        (true, Some(open)) if open.by == by => {}
+        (true, open) => {
+            if let Some(open) = open {
+                open.until = Some(at);
+            }
+            spans.push(Span {
+                from: at,
+                until: None,
+                by,
+            });
+        }
     }
 }
 
@@ -515,7 +523,7 @@ impl AtOnce {
     /// What every work's waits on the owner read alike ([`owner::Shared`]).
     fn shared(&self) -> owner::Shared<'_> {
         owner::Shared {
-            everything: self.everything.as_ref().map(|paused| paused.by),
+            everything: self.everything.map(|paused| paused.by),
             cannot_run: self.cannot_run().map(|(_, why)| why),
         }
     }
@@ -664,7 +672,7 @@ pub struct NewItem {
     pub why: Option<String>,
     /// The items its work's pause waits for, to merge or be cancelled, where whoever adds it says.
     pub waits_for: Vec<ItemNumber>,
-    /// Whether the owner follows it from the start (decision the-items-the-architect-adds-are-followed).
+    /// Whether the owner follows it from the start.
     pub follow: bool,
 }
 
@@ -700,8 +708,8 @@ pub enum Fault {
     /// A work was put on a version of its flow the store does not keep.
     NoSuchVersion { work: WorkNumber, version: String },
     /// The table of earlier ids of the flow installed would misread this version of it, which these works are on, so
-    /// (decision `a-table-that-misreads-a-kept-version-is-refused`): the table is mended in the flow. What it misreads
-    /// is boxed, so that the fault, which every refusal of the driver may carry, stays small.
+    /// the table is mended in the flow. What it misreads is boxed, so that the fault, which every refusal of the driver
+    /// may carry, stays small.
     EarlierIds {
         flow: String,
         version: String,
@@ -733,8 +741,7 @@ pub enum Failed {
     /// more open children than it has, and more than the most ([`Children`]). Nothing was changed.
     Crowded(Vec<Crowded>),
     /// An item was to be added, or changes asked together were to be made, that would leave each of these main
-    /// dependencies going round, which they did not before (decision `an-items-main-dependency-does-not-go-round`).
-    /// Nothing was changed.
+    /// dependencies going round, which they did not before. Nothing was changed.
     Detour(Vec<Detour>),
     /// Changes asked together were to be made that ask for each of these main dependencies and leave another, or none,
     /// in its place: the store keeps no main dependency on a cancelled item beside another that is not, and none on an
@@ -759,10 +766,6 @@ pub enum Failed {
     NoSuchAccount(String),
     /// The account in use was to be removed: another is taken first. Nothing was changed.
     RemovingInUse(String),
-    /// A work was to be let through the pause of everything, which does not hold. Nothing was changed.
-    NotPaused,
-    /// A work was to be let through the pause of everything, but it has ended. Nothing was changed.
-    HasEnded(WorkNumber),
 }
 
 impl Driver {
@@ -772,11 +775,11 @@ impl Driver {
     /// the free slots given in the engine's order.
     ///
     /// Where a work is going on, one that has not ended and that its own pause does not hold, and nothing pauses
-    /// everything, or the pause that does has let a work through, the driver pauses everything itself before it looks
-    /// at any work, and keeps that it did, letting none through: nothing begins a round then but what the owner's own
-    /// pause of everything lets begin, until the owner lifts it as they lift their own. What was to be done is given
-    /// all the same, a round under way at the stop among it: the records count that round as begun, and holding it
-    /// back in its carrier until the lift would be the path the decision slots-in-the-scheduler turned down.
+    /// everything, the driver pauses everything itself before it looks at any work, and keeps that it did: nothing
+    /// begins a round then but what the owner's own pause of everything lets begin, until the owner lifts it as they
+    /// lift their own. What was to be done is given all the same, a round under way at the stop among it: the records
+    /// count that round as begun, and holding it back in its carrier until the lift would be the path the decision
+    /// slots-in-the-scheduler turned down.
     pub fn open(
         mut store: Box<dyn Storage + Send>,
         flows: Vec<Compiled>,
@@ -974,20 +977,18 @@ impl Driver {
         driver.keep_times(now)?;
         // A work going on would begin its rounds again unseen: everything is paused, and kept so, before anything is
         // looked at, so that a stop before the looks leaves it paused all the same. Where everything is paused, by the
-        // owner or by an opening before, it is left as it is, but for the works let through it: they are not let
-        // through the pause the engine sets, so the pause is set again and holds every work.
+        // owner or by an opening before, it is left as it is.
         let going_on =
             (driver.works.values()).any(|held| held.standing == Standing::Going && !decide::paused(&held.work.records));
-        if going_on && (driver.paused.as_ref()).is_none_or(|paused| !paused.let_through.is_empty()) {
+        if going_on && driver.paused.is_none() {
             (driver.store)
                 .pause_everything(true, Pauser::Engine, now)
                 .map_err(Fault::Store)?;
             driver.paused = Some(EverythingPaused {
                 since: now,
                 by: Pauser::Engine,
-                let_through: Vec::new(),
             });
-            add_span(&mut driver.spans, true, Pauser::Engine, now, Vec::new());
+            add_span(&mut driver.spans, true, Pauser::Engine, now);
         }
         // What was to be done is worked out before the works are looked at: looking adds to it.
         let mut todos = driver.pending();
@@ -1032,8 +1033,7 @@ impl Driver {
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
     ///
-    /// An item added with `follow` set is followed from its first entry, after its pause (decision
-    /// an-item-is-followed-until-the-owner-says-not).
+    /// An item added with `follow` set is followed from its first entry, after its pause.
     pub fn add(
         &mut self,
         now: Time,
@@ -1722,15 +1722,13 @@ impl Driver {
 
     /// Sets the owner's pause of everything, or lifts the pause of everything, the owner's or the driver's own, at the
     /// time the caller's clock gives, and gives what is to be done. While it holds no work begins a round but those of
-    /// a run that answers a note and those of a work let through it ([`Driver::let_through`]), as a work's own pause
-    /// holds them back, and a round under way goes on; it is kept in the store, and holds when the driver is opened
-    /// again. Lifted, every work goes on that its own pause does not hold, the free slots given in the engine's order.
-    /// Set while the driver's own holds, it is the owner's from then on. Set while the owner's holds with a work let
-    /// through, it is set again and lets none through. Setting it while the owner's holds with none let through, or
-    /// lifting it while none does, changes nothing.
+    /// a run that answers a note, as a work's own pause holds them back, and a round under way goes on; it is kept in
+    /// the store, and holds when the driver is opened again. Lifted, every work goes on that its own pause does not
+    /// hold, the free slots given in the engine's order. Set while the driver's own holds, it is the owner's from then
+    /// on. Setting it while the owner's holds, or lifting it while none does, changes nothing.
     pub fn pause_everything(&mut self, now: Time, paused: bool) -> Result<Vec<Todo>, Failed> {
         self.going()?;
-        let theirs = (self.paused.as_ref()).is_some_and(|p| p.by == Pauser::Owner && p.let_through.is_empty());
+        let theirs = self.paused.is_some_and(|p| p.by == Pauser::Owner);
         if (paused && theirs) || (!paused && self.paused.is_none()) {
             return Ok(Vec::new());
         }
@@ -1740,49 +1738,10 @@ impl Driver {
         self.paused = paused.then_some(EverythingPaused {
             since: now,
             by: Pauser::Owner,
-            let_through: Vec::new(),
         });
-        add_span(&mut self.spans, paused, Pauser::Owner, now, Vec::new());
+        add_span(&mut self.spans, paused, Pauser::Owner, now);
         if paused {
             return Ok(Vec::new());
-        }
-        if let Err(fault) = self.move_if_due(now) {
-            return Err(self.stop(fault, false));
-        }
-        match self.look(now) {
-            Ok(todos) => self.filled_after(now, todos),
-            Err(fault) => Err(self.stop(fault, true)),
-        }
-    }
-
-    /// Lets the work through the pause of everything that holds, at the time the caller's clock gives, and gives what is
-    /// to be done: the work goes on as one that nothing pauses everything for, its own pause still holding it where
-    /// it has one, and the other works stay held. It is kept in the store under that pause, and holds when the driver
-    /// is opened again, until the pause is set again by the owner or the engine, or lifted, which leaves none let
-    /// through. Refused, and nothing changed, where no pause of everything holds, there is no such work or it has
-    /// ended; a work let through already changes nothing.
-    pub fn let_through(&mut self, now: Time, work: WorkNumber) -> Result<Vec<Todo>, Failed> {
-        self.going()?;
-        let Some(held) = self.works.get(&work) else {
-            return Err(Failed::NoSuchWork(work));
-        };
-        if matches!(held.standing, Standing::Ended(_)) {
-            return Err(Failed::HasEnded(work));
-        }
-        let Some(paused) = self.paused.as_ref() else {
-            return Err(Failed::NotPaused);
-        };
-        if paused.lets_through(work) {
-            return Ok(Vec::new());
-        }
-        if let Err(fault) = self.store.let_work_through(work, now) {
-            return Err(self.stop(Fault::Store(fault), false));
-        }
-        if let Some(paused) = self.paused.as_mut() {
-            paused.let_through.push((work, now));
-        }
-        if let Some(open) = self.spans.last_mut().filter(|span| span.until.is_none()) {
-            open.let_through.push((work, now));
         }
         if let Err(fault) = self.move_if_due(now) {
             return Err(self.stop(fault, false));
@@ -1997,12 +1956,12 @@ impl Driver {
         Ok(())
     }
 
-    /// Takes the account that moving on says to take, where the owner has let the engine move, the pause of everything
-    /// holds no work still ([`Driver::holds_every_work`]) and a check under another account found it well in the wait
-    /// at the in-use account's usage limit: the engine takes it as the owner does, and the outside is checked at once
-    /// under it where the wait that stands is another's. Gives whether an account was taken.
+    /// Takes the account that moving on says to take, where the owner has let the engine move, nothing is paused and a
+    /// check under another account found it well in the wait at the in-use account's usage limit: the engine takes it
+    /// as the owner does, and the outside is checked at once under it where the wait that stands is another's. Gives
+    /// whether an account was taken.
     fn move_if_due(&mut self, now: Time) -> Result<bool, Fault> {
-        if !self.moving_on || self.holds_every_work() {
+        if !self.moving_on || self.paused.is_some() {
             return Ok(false);
         }
         let Some(outage) = self.agents_wait() else {
@@ -2346,11 +2305,10 @@ impl Driver {
         }
     }
 
-    /// The check to move to an account that is due first, and when, where the owner has let the engine move, the pause
-    /// of everything holds no work still ([`Driver::holds_every_work`]) and the agents' wait is at the in-use account's
-    /// usage limit ([`outage::move_on`]).
+    /// The check to move to an account that is due first, and when, where the owner has let the engine move, nothing is
+    /// paused and the agents' wait is at the in-use account's usage limit ([`outage::move_on`]).
     fn next_move_check(&self, agents: Option<&Outage>) -> Option<(Time, String)> {
-        if !self.moving_on || self.holds_every_work() {
+        if !self.moving_on || self.paused.is_some() {
             return None;
         }
         let outage = agents?;
@@ -2800,21 +2758,15 @@ impl Driver {
     /// then waits to be let on.
     pub fn installation_waits(&self, at_once: &AtOnce) -> Vec<owner::InstallationWaiting> {
         match self.flows().next() {
-            Some(flow) => owner::installation_waits(at_once.everything.as_ref(), &flow.waits.owner),
+            Some(flow) => owner::installation_waits(at_once.everything, &flow.waits.owner),
             None => Vec::new(),
         }
-    }
-
-    /// Whether the pause of everything holds every work back: it holds and has let no work through, so that no work
-    /// runs for the engine to move to another account for.
-    fn holds_every_work(&self) -> bool {
-        (self.paused.as_ref()).is_some_and(|paused| paused.let_through.is_empty())
     }
 
     /// What holds every work at once as it stands ([`AtOnce`]), worked out from every work's records.
     pub fn at_once(&self) -> AtOnce {
         AtOnce {
-            everything: self.paused.clone(),
+            everything: self.paused,
             stopping: self.stopping(),
             agents: self.outage(),
             host: self.host_outage(),
@@ -2833,7 +2785,7 @@ impl Driver {
 
     /// The pause of everything, while it holds: when it began, and who set it.
     pub fn everything_paused(&self) -> Option<EverythingPaused> {
-        self.paused.clone()
+        self.paused
     }
 
     /// Every stretch the pause of everything held, in order, the one that holds now last.
@@ -2986,7 +2938,7 @@ impl Driver {
             .and_then(|work| self.works.get(&work))
             .map(|held| held.item.project.as_deref());
         Room {
-            paused: (self.paused.as_ref()).is_some_and(|paused| !work.is_some_and(|work| paused.lets_through(work))),
+            paused: self.paused.is_some(),
             slot: slot && self.taken(work) < self.slots,
             turn: match (work, project) {
                 (Some(work), Some(project)) => self.turn_in(project).is_none_or(|turn| turn == work),
@@ -3019,7 +2971,7 @@ impl Driver {
     pub fn room_at(&self, work: WorkNumber, at_once: &AtOnce) -> Room {
         let project = self.works.get(&work).and_then(|held| held.item.project.as_deref());
         Room {
-            paused: (at_once.everything.as_ref()).is_some_and(|paused| !paused.lets_through(work)),
+            paused: at_once.everything.is_some(),
             slot: taken_among(&at_once.taking, Some(work)) < self.slots,
             turn: at_once.turn_of(project).is_none_or(|turn| turn == work),
         }
@@ -3108,12 +3060,7 @@ impl Driver {
             let waiting = self.room(None, false);
             let next = (self.works.values())
                 .filter(|held| held.standing == Standing::Going && !looked.contains(&held.head.number))
-                .filter(|held| {
-                    // A work let through the pause of everything waits for a slot as any work does.
-                    let paused =
-                        waiting.paused && !self.paused.as_ref().is_some_and(|p| p.lets_through(held.head.number));
-                    engine::held(&held.flow, &held.work, Room { paused, ..waiting }) == Some(Holder::Slot)
-                })
+                .filter(|held| engine::held(&held.flow, &held.work, waiting) == Some(Holder::Slot))
                 .min_by_key(|held| {
                     let number = held.head.number;
                     (
@@ -3383,10 +3330,16 @@ fn step(
         }
         return Ok((effects, grew));
     }
-    let (number, item) = (held.head.number, &held.item);
+    let (number, item, on) = (held.head.number, &held.item, &held.on);
+    // The run whose round this event ends, whether it came back or failed.
+    let ended = match &event {
+        Event::Returned { run, .. } | Event::Failed { run, .. } => Some(*run),
+        _ => None,
+    };
     let then = |flow: &Compiled, work: &Work| {
         let mut events = sessions::follow(flow, number, work, item, policy);
         events.extend(start(flow, work));
+        events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, on, policy, run)));
         events
     };
     let effects = match handle_then(&held.flow, &mut held.work, now, event, room, gate, &then) {
@@ -3407,6 +3360,54 @@ fn step(
         held.update(policy);
     }
     Ok((effects, grew))
+}
+
+/// The engine's pause of the work as the round of this run that has just ended is found to have missed its session's
+/// prompt cache for a cause the agents' program does not make by design: a fault of wf-agents, or of a cause the
+/// records do not say ([`cache::unexplained`]). It says how many tokens the round's first call read of how many its
+/// session held, in the words beside the flows. Where the engine paused the work already as the round ended, as for
+/// its spend or for its failure, that reason comes first and this is joined to it, so that neither hides the other.
+/// Judged as the round ends alone: no other thing that happens to the work pauses it for a miss in its records. None
+/// where the agents' program keeps no prompt cache, which has no miss.
+fn paused_by_a_miss(
+    flow: &Compiled,
+    work: &Work,
+    on: &On,
+    policy: Option<&Policy>,
+    run: decide::RunId,
+) -> Option<Event> {
+    let life = policy?.warm.as_ref()?.life_ms;
+    let line_of = |cell: &CellId| -> Option<String> {
+        let outline = on.outline()?;
+        outline.cell(cell).and_then(|c| c.line.clone())
+    };
+    let miss = cache::unexplained(&line_of, work, life, run)?;
+    let words = &flow.waits.paused;
+    let text = if miss.fault() {
+        &words.cache_miss_fault
+    } else {
+        &words.cache_miss_unknown
+    };
+    let said = fill(
+        text,
+        &[("read", &miss.read.to_string()), ("held", &miss.held.to_string())],
+    );
+    let began = (work.records.rounds.iter())
+        .filter(|round| round.run == run)
+        .map(|round| round.at)
+        .max()?;
+    let earlier = decide::pause(&work.records)
+        .filter(|pause| pause.by == Pauser::Engine && pause.at > began)
+        .and_then(|pause| pause.why.as_deref());
+    let why = match earlier {
+        Some(earlier) => format!("{earlier}{}{said}", words.between),
+        None => said,
+    };
+    Some(Event::Paused {
+        by: Pauser::Engine,
+        why: Some(why),
+        waits_for: Vec::new(),
+    })
 }
 
 /// Whether the work, going and not paused, has an agent's cell whose round runs on the model, as the policy says.

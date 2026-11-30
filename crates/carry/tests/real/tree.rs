@@ -1,8 +1,7 @@
 //! The design tree on the work's branch as a block of the work: a version where the start made the branch, where the
 //! branch took main in, and where a round of the work committed to the tree, which that round's run hands in; and a
-//! change handed in only with the owner's answers to the questions marked `tree` in the tree; and a block whose lines
-//! name entries of the tree, checked as it is handed in and given as the entries it names; and a change of the tree
-//! held to the forms of the tree's rules.
+//! block whose lines name entries of the tree, checked as it is handed in and given as the entries it names; and a
+//! change of the tree held to the forms of the tree's rules.
 
 use decide::run::Unmet;
 use decide::{RunId, Writer};
@@ -115,39 +114,6 @@ async fn the_check_that_takes_main_in_makes_a_version() {
     assert_eq!(parents, 2);
 }
 
-// The build asks the owner a question marked `tree`, and once the owner answers, hands in its change with the design
-// tree as main has it: the return is sent back for the question, naming it, and taken once the build writes the answer
-// into the tree, the work then going on to its end.
-#[tokio::test]
-async fn a_change_handed_in_while_an_answer_marked_tree_is_not_in_the_design_tree_is_sent_back_until_it_is() {
-    let fake = Fake {
-        question_first: true,
-        tree_question: true,
-        ..Fake::default()
-    };
-    let mut real = Real::trial(fake);
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| real.waited_question(work).is_some()).await;
-    real.answer(work);
-    real.until(|real| ended(&real.decision(work))).await;
-    let kept = real.work(work);
-    let build = real.run_of(work, "build");
-    let unchanged = Unmet::TreeUnchanged {
-        name: "which_name".to_string(),
-        blocks: vec![decide::BlockId::from("code")],
-    };
-    assert_eq!(kept.given.get(&(build, 2)), Some(&Given::SentBack(vec![unchanged])));
-    assert_eq!(kept.given.get(&(build, 3)), None, "taken at its second round");
-    let sent_back = "- `which_name` is marked `tree` and has the owner's answer, but the work's change against main \
-                     changes nothing in the design tree: write the option taken into the tree, as its rules say.";
-    let calls = real.calls();
-    let told = calls
-        .iter()
-        .filter(|call| call.of("Build") && call.stdin.contains(sent_back));
-    assert_eq!(told.count(), 1, "the build is told once why its return was sent back");
-}
-
 // The build commits a decision of the design tree that has no line of an approach turned down, which the tree's rules
 // require, and hands in its change: the return is sent back, told the file, the line and what is wrong, and told once;
 // its next return, with the decision written as the rules say, is taken. The change to the tree is the work's own, and
@@ -258,42 +224,6 @@ async fn a_review_that_leaves_the_design_tree_out_of_its_forms_is_not_sent_back(
         head, "Write the tree",
         "the review left the ill-formed tree as the work's head"
     );
-}
-
-// The build hands in its code, which is handed in only with the owner's answer in the design tree, with a change not
-// committed and the tree as main has it, and is sent back for both. Its next return takes the change back and gives
-// nothing else, so that the code it wrote stands as the return before it left it: that return is held to the answer in
-// the tree as the one that wrote the code was, and is sent back for it alone. A look that took only what a return
-// writes itself would take it, and the work would end with the answer nowhere in the tree.
-#[tokio::test]
-async fn a_return_that_completes_one_that_wrote_the_code_is_held_to_the_answer_in_the_tree_for_what_it_carries() {
-    let fake = Fake {
-        question_first: true,
-        tree_question: true,
-        build_leaves_an_edit: true,
-        build_mends_the_edit_and_nothing_else: true,
-        ..Fake::default()
-    };
-    let mut real = Real::trial(fake);
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| real.waited_question(work).is_some()).await;
-    real.answer(work);
-    real.until(|real| ended(&real.decision(work))).await;
-    let kept = real.work(work);
-    let build = real.run_of(work, "build");
-    let unchanged = Unmet::TreeUnchanged {
-        name: "which_name".to_string(),
-        blocks: vec![decide::BlockId::from("code")],
-    };
-    let Some(Given::SentBack(first)) = kept.given.get(&(build, 2)) else {
-        panic!("the first return was not sent back: {:?}", kept.given.get(&(build, 2)));
-    };
-    let left_edit = first.iter().any(|unmet| matches!(unmet, Unmet::Uncommitted { .. }));
-    assert!(left_edit && first.contains(&unchanged), "{first:?}");
-    // The second wrote nothing, and was sent back for the answer in the tree alone.
-    assert_eq!(kept.given.get(&(build, 3)), Some(&Given::SentBack(vec![unchanged])));
-    assert_eq!(kept.given.get(&(build, 4)), None, "taken at its third round");
 }
 
 // The plan names entries of the design tree with a line that names none, and is sent back for that line alone; its

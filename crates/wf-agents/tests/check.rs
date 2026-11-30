@@ -2,6 +2,9 @@
 //! acts that the engine has, by their names, so that a source or an act misspelt is a fault; and `wf-agents flow
 //! page`, which serves the flows of the directories it is given.
 
+#[macro_use]
+extern crate test_support;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};

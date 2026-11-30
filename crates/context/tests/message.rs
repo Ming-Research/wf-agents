@@ -2,6 +2,9 @@
 //! crate's tests: what the session lacks is filled, what it holds is not, and the line of a datum it holds that is new
 //! to the cell says so.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::BTreeMap;
@@ -144,7 +147,11 @@ fn a_datums_content_is_set_apart_in_a_fence_and_no_heading_in_it_reads_as_the_me
         "## `request`, version 1, written by the owner\n\n`````\n{}\n`````",
         content.trim_end_matches('\n')
     );
-    assert!(entered.text.contains(&given), "{}", entered.text);
+    assert!(
+        entered.text.contains(&given),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert_eq!(headings(&entered.text), headings(&plain.text), "{}", entered.text);
 }
 
@@ -266,12 +273,17 @@ fn a_datum_s_second_version_is_told_as_version_2_whatever_was_written_between_it
     let round = sim.round().expect("the build is entered again");
     let entered = sim.enter(&round, false);
     let text = &entered.text;
-    assert!(text.starts_with("Kept: `plan` 2\n"), "{text}");
+    assert!(
+        text.starts_with("Kept: `plan` 2\n"),
+        "{}",
+        test_support::cut(text, 2_000)
+    );
     let held = "## `plan`, version 2, written on the line `engineer`, in this session already; last worked from 1";
-    assert!(text.contains(held), "{text}");
+    assert!(text.contains(held), "{}", test_support::cut(text, 2_000));
     assert!(
         text.contains("\n- `plan`, new since version 1, version 2 changed its meaning"),
-        "{text}"
+        "{}",
+        test_support::cut(text, 2_000)
     );
 }
 
@@ -320,11 +332,16 @@ fn a_datum_s_line_names_each_version_that_changed_the_meaning_and_no_clause_wher
         let text = told(last, changed);
         assert!(
             text.ends_with(&format!("{line}{after}")),
-            "{last:?} {changed:?}: {text}"
+            "{last:?} {changed:?}: {}",
+            test_support::cut(&text, 2_000)
         );
     }
     let text = told(None, &[]);
-    assert!(text.ends_with(&format!("\n- `request`{after}")), "{text}");
+    assert!(
+        text.ends_with(&format!("\n- `request`{after}")),
+        "{}",
+        test_support::cut(&text, 2_000)
+    );
 }
 
 #[test]
@@ -405,13 +422,13 @@ fn what_changed_since_the_version_the_session_holds_is_sent_as_a_change_that_reb
         "## `code`, what changed from version 1 to version 2, written on the line `engineer`\n\n{}",
         fence(&diff)
     );
-    assert!(text.contains(&change), "{text}");
+    assert!(text.contains(&change), "{}", test_support::cut(text, 2_000));
     let notes = format!(
         "## `notes`, version 1, written by the owner\n\n{}\n\n## `notes`, version 2, written by the owner\n\n{}\n\n",
         fence("first"),
         fence("second")
     );
-    assert!(text.contains(&notes), "{text}");
+    assert!(text.contains(&notes), "{}", test_support::cut(text, 2_000));
 }
 
 #[test]
@@ -431,7 +448,11 @@ fn a_session_reopened_is_filled_from_the_top_and_holds_no_return() {
             .fills
             .contains(&Fill::part("task", "Write the plan for the request."))
     );
-    assert!(!entered.text.starts_with("Kept"), "{}", entered.text);
+    assert!(
+        !entered.text.starts_with("Kept"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert_eq!(sim.enter(&round, true), entered);
 }
 
@@ -455,7 +476,11 @@ fn a_session_compacted_during_a_round_holds_only_what_that_round_handed_in() {
     // The request filled before the compaction is filled again; the plan handed in after it is held.
     assert_eq!(entered.fills[0], whole("request", request));
     assert!(!entered.fills.contains(&whole("plan", sim.version("plan"))));
-    assert!(entered.text.starts_with("Kept: `plan`"), "{}", entered.text);
+    assert!(
+        entered.text.starts_with("Kept: `plan`"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 #[test]
@@ -476,7 +501,11 @@ fn a_run_entered_for_the_results_of_its_calls_is_sent_them_once() {
     let round = sim.round().expect("the review is entered for the result");
     let entered = sim.enter(&round, false);
     let results = "## Results\n\n### `query` on {\"sql\": \"select 1\"}\n\n1\n\nGo on.";
-    assert!(entered.text.contains(results), "{}", entered.text);
+    assert!(
+        entered.text.contains(results),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert_eq!(entered.fills.last(), Some(&Fill::Results(vec![call])));
     // The code, which the run that asked dealt with nothing of, is new to the cell still, and held by the session.
     assert_eq!(entered.situation.data["code"], Stands::HoldsLatest);
@@ -497,7 +526,7 @@ fn a_round_after_its_return_was_sent_back_is_sent_why() {
             .text
             .contains("## Sent back\n\n- `verdict` is missing.\n\nReturn again."),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
     assert_eq!(entered.fills, [Fill::SentBack { round: 2 }]);
     assert!(
@@ -516,13 +545,16 @@ fn a_round_after_its_return_was_sent_back_is_sent_why() {
     // In a session that holds nothing, the run's task and data come again, with why.
     let anew = sim.enter(&round, true);
     assert!(anew.fills.contains(&Fill::part("task", "Review the code.")));
-    assert!(anew.text.contains("## Sent back"), "{}", anew.text);
+    assert!(
+        anew.text.contains("## Sent back"),
+        "{}",
+        test_support::cut(&anew.text, 2_000)
+    );
 }
 
-// A return that asked for calls holds nothing the next completes (decision a-sent-back-return-is-completed-by-what-is-
-// missing), so the round after it is told to give it whole: its situation says so, and what the page shows for that
-// situation ends the reasons as the round does, where a return that did the cell's work ends them in `again`. The page
-// also shows the text of each ending, as the files define it.
+// A return that asked for calls holds nothing the next completes, so the round after it is told to give it whole: its
+// situation says so, and what the page shows for that situation ends the reasons as the round does, where a return that
+// did the cell's work ends them in `again`. The page also shows the text of each ending, as the files define it.
 #[test]
 fn a_round_told_to_give_a_return_whole_again_says_so_in_its_situation_and_the_page_ends_its_reasons_as_the_round_does()
 {
@@ -552,8 +584,8 @@ fn a_round_told_to_give_a_return_whole_again_says_so_in_its_situation_and_the_pa
     let entered = sim.enter(&again, false);
     assert!(
         entered.situation.sent_back && entered.situation.whole,
-        "{:?}",
-        entered.situation
+        "{}",
+        test_support::short(&entered.situation)
     );
     ends_in(&entered.sent, WHOLE_AGAIN);
     let cell = sim.cell(&again);
@@ -645,8 +677,7 @@ reasons! {
 
 // Each reason a return is sent back for has the key its words have in `[faults]` of the file, which the owner's page
 // shows beside the values recorded of it, and the file has no key that is no reason's: a key given to the wrong
-// reason, a reason with none and a key of the file no reason has each fail (decision
-// a-sent-back-reason-is-shown-by-its-key).
+// reason, a reason with none and a key of the file no reason has each fail.
 #[test]
 fn each_reason_for_sending_a_return_back_has_its_key_in_the_file_and_its_words_there() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
@@ -694,7 +725,11 @@ fn a_return_that_leaves_a_protected_file_changed_and_says_not_why_is_sent_back_n
     let entered = sim.enter(&again, false);
     let said = "## Sent back\n\n- `AGENTS.md` is protected: say why, or take it back.\n- `flow/cell.toml` is \
                 protected: say why, or take it back.\n";
-    assert!(entered.text.contains(said), "{}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 // A return the engine found changing, in its run, files that are none of the project's tests, on a line that changes
@@ -717,14 +752,17 @@ fn a_return_whose_run_changed_a_file_that_is_no_test_on_a_line_of_tests_is_sent_
     let entered = sim.enter(&again, false);
     let said = "## Sent back\n\n- `src/greeting.rs` is no test: take it back.\n- `Cargo.lock` is no test: take it \
                 back.\n";
-    assert!(entered.text.contains(said), "{}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
-// A return the engine found handing in the change while a question marked `tree` has the owner's answer and the
-// change leaves the design tree as main has it is sent back naming the question, in the words of the files beside the
-// flows.
+// A return kept as sent back because its change left out of the design tree the answer to a question marked to go there,
+// while questions said so, is told in the next round naming the question, in the words of the files beside the flows.
 #[test]
-fn a_return_that_hands_in_the_change_without_an_answer_marked_tree_in_the_tree_is_sent_back_naming_the_question() {
+fn a_return_kept_as_sent_back_for_an_answer_not_in_the_tree_is_told_naming_the_question() {
     let mut sim = support::small();
     sim.writes("request", "Greet the user.");
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
@@ -741,7 +779,11 @@ fn a_return_that_hands_in_the_change_without_an_answer_marked_tree_in_the_tree_i
     assert_eq!((again.run, again.number), (round.run, 2));
     let entered = sim.enter(&again, false);
     let said = "## Sent back\n\n- `placement` is not in the tree: write it.\n";
-    assert!(entered.text.contains(said), "{}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 // A return the engine found leaving the files of the design tree out of their forms is sent back as one thing wrong,
@@ -763,7 +805,11 @@ fn a_return_that_leaves_the_design_tree_out_of_its_forms_is_sent_back_with_each_
     let again = sim.round().expect("the build's round after it was sent back");
     let entered = sim.enter(&again, false);
     let said = "## Sent back\n\n- The tree is not in form:\ndesign/a.md:5: one\ndesign/a.md:9: two\n";
-    assert!(entered.text.contains(said), "{}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 // A return the engine found owing the answer its dialogue asks for, naming what its cell does not run on, or handing in
@@ -801,7 +847,11 @@ fn a_return_found_owing_its_answer_naming_what_does_not_run_it_or_holding_a_verd
         "- `review` owes its answer, none of `plan`, `code` changed.\n",
         "- `verdict` is `no` with no `review`.\n",
     ] {
-        assert!(entered.text.contains(said), "{said:?} is not in {}", entered.text);
+        assert!(
+            entered.text.contains(said),
+            "{said:?} is not in {}",
+            test_support::cut(&entered.text, 2_000)
+        );
     }
 }
 
@@ -821,7 +871,11 @@ fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_word
     let again = sim.round().expect("the build's round after it was sent back");
     let entered = sim.enter(&again, false);
     let said = "- `check` is not answered: commit, or ask.\n";
-    assert!(entered.text.contains(said), "{said:?} is not in {}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{said:?} is not in {}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 #[test]
@@ -844,13 +898,17 @@ fn files_set_aside_to_take_main_in_are_told_where_they_stand_in_the_line_of_main
     let entered = sim.enter_with(&round, Some(took_in), false);
     let said = "each now stands at one of /d/1.aside/beef/a.txt, /d/1.aside/beef/b/c.txt, which end with the path it \
                 had in the worktree.";
-    assert!(entered.text.contains(said), "{}", entered.text);
+    assert!(
+        entered.text.contains(said),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert!(
         entered
             .text
             .contains("was merged into the work's branch as the commit c0ffee;"),
         "the merge is told too: {}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
 }
 
@@ -875,7 +933,7 @@ fn main_taken_in_is_told_to_a_cell_that_takes_it_in_in_one_line_in_the_words_of_
     assert!(
         entered.text.starts_with(&format!("# Plan\n\n{merged}\n\n## `request`")),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
     // A list is one line, its items apart as `between` says.
     let conflict = Main::Conflict {
@@ -885,12 +943,16 @@ fn main_taken_in_is_told_to_a_cell_that_takes_it_in_in_one_line_in_the_words_of_
     };
     let entered = sim.enter_with(&round, Some(conflict), false);
     let said = "main at beef was not merged into the work's branch: it conflicts in a.rs, b.rs.";
-    assert!(entered.text.contains(&format!("\n{said}\n")), "{}", entered.text);
+    assert!(
+        entered.text.contains(&format!("\n{said}\n")),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     let entered = sim.enter_with(&round, Some(Main::Failed { name }), false);
     assert!(
         entered.text.contains("\nmain was not merged into the work's branch.\n"),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
     assert!(
         !sim.enter(&round, false).text.contains("merged"),
@@ -929,13 +991,17 @@ fn the_tree_changed_since_the_session_read_it_is_sent_as_the_files_the_carrier_s
     let round = sim.round().expect("the plan is entered");
     let plan = sim.enter(&round, false);
     let first = sim.version("tree");
-    assert!(plan.fills.contains(&whole("tree", first)), "{:?}", plan.fills);
+    assert!(
+        plan.fills.contains(&whole("tree", first)),
+        "{}",
+        test_support::short(&plan.fills)
+    );
     // A session that has read none of the tree is told so (design document `data-and-context`, 23).
     let unread = format!(
         "## `tree`, version 1, written by the owner: this session has read none of it\n\n{}",
         fence("c1 t1")
     );
-    assert!(plan.text.contains(&unread), "{}", plan.text);
+    assert!(plan.text.contains(&unread), "{}", test_support::cut(&plan.text, 2_000));
     assert_eq!(plan.situation.data["tree"], Stands::Unread);
     sim.tries(&round, 1, plan.fills);
     // The tree changes while the plan's round is under way, as where it takes main in, so that the build is entered on
@@ -952,20 +1018,24 @@ fn the_tree_changed_since_the_session_read_it_is_sent_as_the_files_the_carrier_s
         "## `tree`, what changed from version 1 to version 2, written by the owner\n\n{}",
         fence(&files)
     );
-    assert!(entered.text.contains(&change), "{}", entered.text);
+    assert!(
+        entered.text.contains(&change),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     let fill = Fill::Change {
         block: BlockId::from("tree"),
         version: Seq(latest),
         since: Seq(first),
     };
-    assert!(entered.fills.contains(&fill), "{:?}", entered.fills);
+    assert!(entered.fills.contains(&fill), "{}", test_support::short(&entered.fills));
     // Where the session lacks every version, the latest is sent whole, saying the session has read none of it.
     let anew = sim.enter(&round, true);
     let unread = format!(
         "## `tree`, version 2, written by the owner: this session has read none of it\n\n{}",
         fence("c2 t2")
     );
-    assert!(anew.text.contains(&unread), "{}", anew.text);
+    assert!(anew.text.contains(&unread), "{}", test_support::cut(&anew.text, 2_000));
 }
 
 // A cell brings what it writes up to date, and so needs the latest version of each of its outputs, whoever wrote it:
@@ -998,7 +1068,11 @@ fn a_round_whose_session_lacks_the_latest_of_what_its_cell_writes_is_given_it_af
         sim.number("opinions"),
         fence("Name the error.")
     );
-    assert!(entered.text.contains(&heading), "{}", entered.text);
+    assert!(
+        entered.text.contains(&heading),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     // Entered again in the session that holds them, it is sent none of them.
     let mut sim = reviewed();
     carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
@@ -1007,8 +1081,16 @@ fn a_round_whose_session_lacks_the_latest_of_what_its_cell_writes_is_given_it_af
     let entered = sim.enter(&round, false);
     let outputs =
         |f: &Fill| matches!(f, Fill::Whole { block, .. } if ["opinions", "verdict"].contains(&block.as_str()));
-    assert!(!entered.fills.iter().any(outputs), "{:?}", entered.fills);
-    assert!(!entered.text.contains("## `opinions`"), "{}", entered.text);
+    assert!(
+        !entered.fills.iter().any(outputs),
+        "{}",
+        test_support::short(&entered.fills)
+    );
+    assert!(
+        !entered.text.contains("## `opinions`"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 #[test]
@@ -1033,7 +1115,11 @@ fn a_datum_given_last_and_latest_whose_session_holds_its_latest_and_not_the_vers
         .find(|s| s.block.as_deref() == Some("code"))
         .expect("the code's line is sent");
     assert_eq!(sent.form, context::Form::Held);
-    assert!(!entered.fills.contains(&whole("code", code)), "{:?}", entered.fills);
+    assert!(
+        !entered.fills.contains(&whole("code", code)),
+        "{}",
+        test_support::short(&entered.fills)
+    );
 }
 
 #[test]
@@ -1068,9 +1154,17 @@ fn a_return_that_would_write_over_a_version_it_never_saw_is_sent_back_with_that_
         "## `verdict`, version 1, with the value `yes`, written by the owner\n\n{}",
         fence("yes")
     );
-    assert!(entered.text.contains(&given), "{}", entered.text);
+    assert!(
+        entered.text.contains(&given),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     let sent_back = "## Sent back\n\n- `verdict` has version 1 since.\n\nReturn again.";
-    assert!(entered.text.contains(sent_back), "{}", entered.text);
+    assert!(
+        entered.text.contains(sent_back),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     assert_eq!(entered.fills, [whole("verdict", over), Fill::SentBack { round: 2 }]);
 }
 
@@ -1131,14 +1225,18 @@ fn a_version_that_says_what_an_earlier_one_said_is_new_and_sent_and_no_repeat() 
     let latest = sim.version("plan");
     assert_eq!(sim.content("plan", Seq(latest)), sim.content("plan", Seq(held)));
     let entered = sim.enter(&round, sim.begins(&round));
-    assert!(entered.fills.contains(&whole("plan", latest)), "{:?}", entered.fills);
+    assert!(
+        entered.fills.contains(&whole("plan", latest)),
+        "{}",
+        test_support::short(&entered.fills)
+    );
     let notes = sim.versions("notes");
     assert_eq!(notes.len(), 2);
     for version in notes {
         assert!(
             entered.fills.contains(&whole("notes", version.0)),
-            "{:?}",
-            entered.fills
+            "{}",
+            test_support::short(&entered.fills)
         );
     }
 }
@@ -1169,7 +1267,11 @@ fn a_setting_the_task_what_a_cell_does_for_a_datum_or_a_block_s_words_name_is_se
         "Build what the plan says, in `owner.language` (Chinese).",
         plan.as_str(),
     ] {
-        assert!(entered.text.contains(line), "{line} is not in:\n{}", entered.text);
+        assert!(
+            entered.text.contains(line),
+            "{line} is not in:\n{}",
+            test_support::cut(&entered.text, 2_000)
+        );
     }
     // The page shows them as the files write them.
     let cell = sim.cell(&round);
@@ -1214,7 +1316,11 @@ fn a_version_put_into_a_round_from_outside_is_told_by_no_line() {
     assert_ne!(round.run, first);
     let entered = sim.enter(&round, true);
     let given = format!("## `branch`, version 1\n\n{}", fence("Keep it short."));
-    assert!(entered.text.contains(&given), "{}", entered.text);
+    assert!(
+        entered.text.contains(&given),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 /// Whether the message fills the datum whole, at any version.
@@ -1222,10 +1328,10 @@ fn fills_whole(entered: &Entered, block: &str) -> bool {
     (entered.fills.iter()).any(|f| matches!(f, Fill::Whole { block: b, .. } if b.as_str() == block))
 }
 
-// A session that goes on through a move holds what it took in before it only under a name the move left as it was
-// (decision a-datum-a-move-renamed-is-given-again-whole): a move here reads what was written as the request as the code,
-// as a renumbering reads what T2 wrote as `t2_words` as `t4_words`, and leaves the plan as it was. The build reads the
-// code, and its session holds the request, filled into the plan's round, and the plan, which the session handed in.
+// A session that goes on through a move holds what it took in before it only under a name the move left as it was: a
+// move here reads what was written as the request as the code, as a renumbering reads what T2 wrote as `t2_words` as
+// `t4_words`, and leaves the plan as it was. The build reads the code, and its session holds the request, filled into
+// the plan's round, and the plan, which the session handed in.
 #[test]
 fn a_datum_a_move_renamed_is_given_whole_once_and_held_after_and_one_it_left_as_it_was_is_still_held() {
     let mut sim = support::small();
@@ -1237,14 +1343,22 @@ fn a_datum_a_move_renamed_is_given_whole_once_and_held_after_and_one_it_left_as_
     assert!(
         !fills_whole(&before, "plan") && !fills_whole(&before, "request"),
         "{}",
-        before.text
+        test_support::cut(&before.text, 2_000)
     );
     sim.moves(&[("request", "code")]);
     assert!(sim.versions("request").is_empty(), "the request reads as the code");
     let code = sim.version("code");
     let entered = sim.enter(&round, false);
-    assert!(entered.fills.contains(&whole("code", code)), "{}", entered.text);
-    assert!(!fills_whole(&entered, "plan"), "{}", entered.text);
+    assert!(
+        entered.fills.contains(&whole("code", code)),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !fills_whole(&entered, "plan"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     // Given whole once, after the move, it is held: the round, tried again in the session after its program took its
     // message in, is not given it again.
     sim.tries(&round, 1, entered.fills.clone());
@@ -1256,7 +1370,7 @@ fn a_datum_a_move_renamed_is_given_whole_once_and_held_after_and_one_it_left_as_
     assert!(
         !fills_whole(&entered, "code") && !fills_whole(&entered, "plan"),
         "{}",
-        entered.text
+        test_support::cut(&entered.text, 2_000)
     );
 }
 
@@ -1280,9 +1394,17 @@ fn a_datum_written_after_a_move_under_a_name_the_move_took_from_another_is_given
     let entered = sim.enter(&round, false);
     let latest = sim.version("request");
     assert_eq!(sim.versions("request"), [Seq(latest)]);
-    assert!(entered.fills.contains(&whole("request", latest)), "{}", entered.text);
+    assert!(
+        entered.fills.contains(&whole("request", latest)),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     let changed = |f: &Fill| matches!(f, Fill::Change { block, .. } if block.as_str() == "request");
-    assert!(!entered.fills.iter().any(changed), "{}", entered.text);
+    assert!(
+        !entered.fills.iter().any(changed),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
 }
 
 /// A maker and its judge on one line, the judge's verdict read by the test the flow's last cell requires, so that the
@@ -1386,7 +1508,10 @@ fn lines_of(n: usize) -> String {
 
 /// What a message holds under this heading: the text in its fence, and the first line after the fence.
 fn under<'a>(text: &'a str, heading: &str) -> (&'a str, &'a str) {
-    let from = text.find(heading).unwrap_or_else(|| panic!("{heading} is in {text}")) + heading.len();
+    let from = text
+        .find(heading)
+        .unwrap_or_else(|| panic!("{heading} is in {}", test_support::cut(text, 2_000)))
+        + heading.len();
     let rest = text[from..].strip_prefix("\n\n```\n").expect("a fence follows");
     let (body, after) = rest.split_once("\n```").expect("the fence ends");
     (body, after.lines().find(|l| !l.is_empty()).unwrap_or_default())
@@ -1452,7 +1577,11 @@ fn a_version_longer_than_the_bound_is_given_as_its_beginning_and_its_end_and_a_l
             ),
         };
         assert_eq!(after, want);
-        assert!(entered.fills.contains(&whole("request", place)), "{:?}", entered.fills);
+        assert!(
+            entered.fills.contains(&whole("request", place)),
+            "{}",
+            test_support::short(&entered.fills)
+        );
     }
 }
 

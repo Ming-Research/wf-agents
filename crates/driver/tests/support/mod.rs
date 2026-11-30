@@ -8,9 +8,8 @@
 //!   cancelled, and none of any other item;
 //! - no call leaves a main dependency going round that did not before, by walking what each item depends on apart from
 //!   the store's own working out; and a change refused for one names only main dependencies that the change would have
-//!   left going round, by the same walk (decision `an-items-main-dependency-does-not-go-round`); a change refused
-//!   for asking for a main dependency it does not leave names only those whose item the change leaves cancelled
-//!   beside another that is not, or no longer depending on the item;
+//!   left going round, by the same walk; a change refused for asking for a main dependency it does not leave names only
+//!   those whose item the change leaves cancelled beside another that is not, or no longer depending on the item;
 //! - what the driver gives to be done, that store already says is to be done;
 //! - no round and no call is given twice, and nothing answered is given again;
 //! - what was given and not yet answered is exactly what the driver says is pending;
@@ -590,10 +589,6 @@ impl Storage for Failing {
     fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), store::Fault> {
         self.call(Op::PauseEverything)?;
         self.store.pause_everything(paused, by, at)
-    }
-
-    fn let_work_through(&mut self, work: WorkNumber, at: Time) -> Result<(), store::Fault> {
-        self.store.let_work_through(work, at)
     }
 
     fn everything_pauses(&self) -> Result<Vec<store::PauseOfEverything>, store::Fault> {
@@ -1262,39 +1257,6 @@ impl H {
         }
     }
 
-    /// The owner lets the work through the pause of everything, which the driver must take; and gives what is to be
-    /// done.
-    pub fn let_through(&mut self, work: WorkNumber) -> Vec<Todo> {
-        match self.try_let_through(work) {
-            Ok(todos) => todos,
-            Err(refused) => panic!("the work was not let through: {refused:?}"),
-        }
-    }
-
-    /// The owner lets the work through the pause of everything: what the driver gives, or why it refused, where a
-    /// refusal changed nothing.
-    pub fn try_let_through(&mut self, work: WorkNumber) -> Result<Vec<Todo>, Failed> {
-        let now = self.now();
-        let before = self.state();
-        match self.dm().let_through(now, work) {
-            Ok(todos) => {
-                self.given(&todos);
-                if self.checking {
-                    self.check();
-                }
-                Ok(todos)
-            }
-            Err(refused) => {
-                assert_eq!(
-                    self.state(),
-                    before,
-                    "a refusal to let a work through changed the driver or the store"
-                );
-                Err(refused)
-            }
-        }
-    }
-
     /// The owner sets the slots, which the driver must take; and gives what is to be done. The driver is opened with
     /// them from then on, as what the owner set them in keeps them.
     pub fn set_slots(&mut self, slots: usize) -> Vec<Todo> {
@@ -1434,15 +1396,13 @@ impl H {
                 "opened again, the driver gives other than what was pending"
             );
         }
-        // Where works were going on and nothing paused everything, or the pause let a work through, the driver paused
-        // everything as it opened, letting none through, and nothing else; otherwise the pause of everything is as it
-        // was.
+        // Where works were going on and nothing paused everything, the driver paused everything as it opened, and
+        // nothing else; otherwise the pause of everything is as it was.
         let held = EverythingPaused {
             since: Time(self.clock),
             by: Pauser::Engine,
-            let_through: Vec::new(),
         };
-        let expected = if going_on && paused.as_ref().is_none_or(|paused| !paused.let_through.is_empty()) {
+        let expected = if paused.is_none() && going_on {
             Some(held)
         } else {
             paused
@@ -1744,10 +1704,7 @@ impl H {
                 continue;
             }
             if let Some(paused) = d.everything_paused() {
-                let let_through = (paused.let_through.iter())
-                    .find(|(work, _)| *work == number)
-                    .map(|(_, at)| *at);
-                self.held_by_everything(number, kept.flow, kept.work, paused.since, let_through);
+                self.held_by_everything(number, kept.flow, kept.work, paused.since);
             }
             let shown = d.view(number).expect("the work is shown").decision;
             if !self.faulty.contains(&number) {
@@ -1892,19 +1849,10 @@ impl H {
     }
 
     /// While the pause of everything holds, since this time, the work began no round after it but of a run for a note
-    /// a person wrote ([`for_a_note`]), and none given again after it failed; from the time the owner let it through
-    /// the pause, where they did, it is held by it no more.
-    fn held_by_everything(
-        &self,
-        number: WorkNumber,
-        flow: &Compiled,
-        work: &Work,
-        since: Time,
-        let_through: Option<Time>,
-    ) {
+    /// a person wrote ([`for_a_note`]), and none given again after it failed.
+    fn held_by_everything(&self, number: WorkNumber, flow: &Compiled, work: &Work, since: Time) {
         for (i, round) in work.records.rounds.iter().enumerate() {
-            let began = work.time_of(round.at);
-            if began.is_none_or(|time| time <= since || let_through.is_some_and(|at| time >= at)) {
+            if work.time_of(round.at).is_none_or(|time| time <= since) {
                 continue;
             }
             let run = round.run;

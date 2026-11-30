@@ -86,91 +86,6 @@ async fn the_pause_of_everything_holds_back_a_work_added_and_lifted_lets_it_on()
     );
 }
 
-/// The kind of what the item's work does now, as the list of items says it.
-async fn now_of(router: &axum::Router, item: u64) -> Value {
-    let items = get_json(router, "/api/v1/items").await;
-    let found = (items["items"].as_array().unwrap())
-        .iter()
-        .find(|found| found["number"] == item)
-        .unwrap_or_else(|| panic!("the list has no item {item}: {items}"))
-        .clone();
-    found["work"]["now"]["kind"].clone()
-}
-
-// The owner lets a work through the pause of everything by an act on the engine: the work goes on and every other work
-// stays held, in the work's own page and in the list of items; the engine lists the work with its item's title; a
-// pause set again, or lifted, lists none and holds every work. Refused with words where no pause holds and where there
-// is no such work. Fails where the act is not taken, where the list of items keeps saying the work is held, or where
-// the pause set again keeps the work let through.
-#[tokio::test(start_paused = true)]
-async fn a_work_let_through_the_pause_of_everything_goes_on_and_the_engine_lists_it_with_its_title() {
-    let running = running();
-    let router = &running.router;
-    let act = |work: u64| json!({ "kind": "letThrough", "work": work });
-    let acts = "/api/v1/engine/acts";
-    // Two works, added paused and not let on: no pause of everything holds yet, and none is let through.
-    for title in ["First", "Second"] {
-        assert_eq!(post(router, "/api/v1/items", &item(title)).await.0, StatusCode::OK);
-    }
-    let (status, refused) = post(router, acts, &act(1)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(
-        refused["error"].as_str().unwrap().contains("does not hold"),
-        "{refused}"
-    );
-    assert_eq!(
-        post(router, acts, &json!({ "kind": "pause" })).await,
-        (StatusCode::NO_CONTENT, Value::Null)
-    );
-    for work in [1, 2] {
-        assert_eq!(
-            post(
-                router,
-                &format!("/api/v1/works/{work}/acts"),
-                &json!({ "kind": "resume" })
-            )
-            .await,
-            (StatusCode::NO_CONTENT, Value::Null)
-        );
-    }
-    assert_eq!(now_of(router, 1).await, "everything");
-    assert_eq!(now_of(router, 2).await, "everything");
-    assert_eq!(post(router, acts, &act(99)).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(post(router, acts, &act(2)).await, (StatusCode::NO_CONTENT, Value::Null));
-    let paused = get_json(router, "/api/v1/engine").await["paused"].clone();
-    assert_eq!(paused["by"], "owner");
-    assert_eq!(
-        paused["letThrough"],
-        json!([{ "work": 2, "title": "Second" }]),
-        "{paused}"
-    );
-    assert_eq!(now_of(router, 2).await, "round");
-    assert_eq!(now_of(router, 1).await, "everything");
-    assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"]["kind"],
-        "everything"
-    );
-    assert_eq!(
-        get_json(router, "/api/v1/works/2").await["summary"]["now"]["kind"],
-        "round"
-    );
-    // Pressed again, the pause holds every work and lists none.
-    assert_eq!(
-        post(router, acts, &json!({ "kind": "pause" })).await,
-        (StatusCode::NO_CONTENT, Value::Null)
-    );
-    assert_eq!(
-        get_json(router, "/api/v1/engine").await["paused"]["letThrough"],
-        json!([])
-    );
-    assert_eq!(post(router, acts, &act(2)).await, (StatusCode::NO_CONTENT, Value::Null));
-    assert_eq!(
-        post(router, acts, &json!({ "kind": "resume" })).await,
-        (StatusCode::NO_CONTENT, Value::Null)
-    );
-    assert_eq!(get_json(router, "/api/v1/engine").await["paused"], Value::Null);
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_work_that_waits_for_a_slot_says_so() {
     let dir = tempfile::tempdir().unwrap();
@@ -263,7 +178,7 @@ async fn started_on_a_work_going_on_the_engine_says_it_holds_everything_until_th
     let router = &running.router;
     assert_eq!(
         get_json(router, "/api/v1/engine").await["paused"],
-        json!({ "since": START, "by": "engine", "letThrough": [] })
+        json!({ "since": START, "by": "engine" })
     );
     let attention = get_json(router, "/api/v1/attention").await;
     assert_eq!(

@@ -405,8 +405,8 @@ CREATE TABLE merged_outside (
 -- works going on), `n` counting from one over every switch: the latest row of a switch says how it stands, and none
 -- says its default. `keep_warm`: the sessions of works that wait are kept warm; on by default. `moving_on`: the engine
 -- may move to another account at the usage limit of the one in use; off by default. `everything_paused`: every work is
--- paused, and no work begins a round but those of a run that answers a note and those of a work let through
--- (`let_through`), as a work's own pause holds them back; off by default. Only the owner turns the first two on or off. The switches are the installation's, not a work's,
+-- paused, and no work begins a round but those of a run that answers a note, as a work's own pause holds them back;
+-- off by default. Only the owner turns the first two on or off. The switches are the installation's, not a work's,
 -- and the engine's own state and no setting, so that a change takes effect at once.
 CREATE TABLE switches (
     n INTEGER PRIMARY KEY,
@@ -414,18 +414,6 @@ CREATE TABLE switches (
     is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
     by TEXT NOT NULL CHECK (by IN ('Owner', 'Engine')),
     time INTEGER NOT NULL
-);
-
--- The owner let this work through the pause of everything at `time`: the pause is the row `pause` of `switches`, one of
--- `everything_paused` turned on, and while it is the latest row of its switch, no work that has a row here under it is
--- held back by it, though its own pause still holds it. A row belongs to its pause by that row's number, never by
--- the time, so a pause set again or lifted leaves no work let through: the rows under the earlier pause count for
--- nothing. A work is let through a pause once.
-CREATE TABLE let_through (
-    pause INTEGER NOT NULL REFERENCES switches (n),
-    work INTEGER NOT NULL REFERENCES works (number),
-    time INTEGER NOT NULL,
-    PRIMARY KEY (pause, work)
 );
 
 -- The engine was asked to stop at `time` (`what`: `Asked`, once what is under way has ended, or `Now`, at once), or

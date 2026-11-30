@@ -82,10 +82,7 @@ pub struct InstallationWaiting {
 /// started with works going on, one wait, however many works it holds, said in the words beside the flows; where the
 /// owner set it, or none holds, none, since it is the owner's own and ends when they say. The owner lifts it with Start
 /// all.
-pub fn installation_waits(
-    everything: Option<&store::EverythingPaused>,
-    words: &OwnerWords,
-) -> Vec<InstallationWaiting> {
+pub fn installation_waits(everything: Option<store::EverythingPaused>, words: &OwnerWords) -> Vec<InstallationWaiting> {
     match everything {
         Some(paused) if paused.by == Pauser::Engine => vec![InstallationWaiting {
             waiting: Waiting {
@@ -471,7 +468,6 @@ mod tests {
             .map(|(name, waits)| Question::Asked {
                 name: name.to_string(),
                 waits: *waits,
-                tree: None,
                 recommends: Some(1),
                 ask: format!("Which way for {name}?"),
                 options: Vec::new(),
@@ -758,18 +754,14 @@ mod tests {
     }
     /// The pause of every work as the store keeps it, since this time, set by this one.
     fn everything(by: Pauser, since: u64) -> Option<store::EverythingPaused> {
-        Some(store::EverythingPaused {
-            since: Time(since),
-            by,
-            let_through: Vec::new(),
-        })
+        Some(store::EverythingPaused { since: Time(since), by })
     }
 
     #[test]
     fn the_engines_pause_of_every_work_is_one_wait_of_the_installation_which_no_work_waits_on_the_owner_for() {
         let flow = flow();
         let words = &flow.waits.owner;
-        let waits = installation_waits(everything(Pauser::Engine, 4000).as_ref(), words);
+        let waits = installation_waits(everything(Pauser::Engine, 4000), words);
         assert_eq!(
             waits,
             vec![InstallationWaiting {
@@ -792,10 +784,7 @@ mod tests {
     fn the_owners_own_pause_of_every_work_and_no_pause_are_no_wait_of_the_installation() {
         let flow = flow();
         let words = &flow.waits.owner;
-        assert_eq!(
-            installation_waits(everything(Pauser::Owner, 4000).as_ref(), words),
-            Vec::new()
-        );
+        assert_eq!(installation_waits(everything(Pauser::Owner, 4000), words), Vec::new());
         assert_eq!(installation_waits(None, words), Vec::new());
     }
 }

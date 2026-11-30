@@ -1,6 +1,9 @@
 //! The system prompt of each line of the engineer's flow as the repository defines it (`flow/engineer`), made from
 //! the files beside it (`flow/agents`) and the project's declaration (`wf-agents.toml`).
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

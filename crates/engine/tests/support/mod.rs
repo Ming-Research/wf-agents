@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use decide::run::Failure;
 use decide::{CallId, Cause, CellId, Decision, Finished, Outsider, Pauser, Records, RunId, Started, Waited, decide};
-use engine::{Ask, Back, Call, Came, Effect, Event, Spent, Time, Work, handle, pending};
+use engine::{Ask, Back, Call, Came, Effect, Event, Refused, Spent, Time, Work, handle, pending};
 use flow::Compiled;
 
 /// A small deterministic generator (xorshift), so that a seed gives the same history every time.
@@ -78,6 +78,73 @@ pub struct Seen {
     pub let_go: usize,
     /// Let-gos refused, each of a cell the work did not wait at past its limit.
     pub let_go_refused: usize,
+    /// Lettings on refused, each of a work that no pause holds.
+    pub resume_refused: usize,
+    /// Pauses by the owner refused, each of a work that has ended.
+    pub pause_refused: usize,
+    /// Blocks a person wrote refused, each to a work that merged.
+    pub write_refused: usize,
+    /// Answers refused, each to a version that is not the question's latest.
+    pub answer_not_latest: usize,
+    /// Answers refused, each taking again the option the latest version is answered with.
+    pub answer_again: usize,
+}
+
+/// How the work has ended, where it has, as the deciding code decides it.
+fn ended(flow: &Compiled, records: &Records) -> Option<decide::End> {
+    match decide(&flow.flow, records) {
+        Decision::Ended(end) => Some(end),
+        _ => None,
+    }
+}
+
+/// Whether letting go of what the work holds failed and waits for the owner, read from the records as the design says:
+/// the engine paused the work after it ended, and the owner has not let it on since.
+fn letting_go_failed(records: &Records, end: decide::End) -> bool {
+    let ended_at = decide::ended_at(end, records);
+    let failed =
+        (records.pauses.iter()).filter(|p| p.paused && p.by == Pauser::Engine && ended_at.is_some_and(|e| p.at > e));
+    match failed.map(|p| p.at).max() {
+        Some(at) => !records.pauses.iter().any(|p| !p.paused && p.at > at),
+        None => false,
+    }
+}
+
+/// Whether an answer adds nothing as the records stand: the version it names is one the question has, and it is not the
+/// question's latest, or it takes again the option the latest is answered with. Read from the records alone.
+fn answer_adds_nothing(flow: &Compiled, records: &Records, question: &str, version: u64, option: u64) -> bool {
+    let number = |q: &decide::Questioned| engine::asked::number_of(flow, records, &q.cell, q.at);
+    let named = (records.questions.iter()).any(|q| q.name == question && !q.withdrawn && number(q) == Some(version));
+    let Some(latest) = records
+        .questions
+        .iter()
+        .filter(|q| q.name == question)
+        .max_by_key(|q| q.at)
+    else {
+        return false;
+    };
+    if !named {
+        return false;
+    }
+    if latest.withdrawn || number(latest) != Some(version) {
+        return true;
+    }
+    let answered = (records.answers.iter())
+        .filter(|a| a.question == question && a.version == latest.at)
+        .max_by_key(|a| a.at);
+    answered.is_some_and(|a| a.option == option)
+}
+
+/// Whether the owner's act changes nothing of the work as its records stand, for the acts whose refusal is the whole
+/// of the rule (a letting on, an owner's pause): a letting on where no pause holds the work, or the work has ended and
+/// there is no letting go to try again; a pause of a work that has ended.
+fn changes_nothing(flow: &Compiled, records: &Records, event: &Event) -> Option<bool> {
+    let end = ended(flow, records);
+    match event {
+        Event::Resumed => Some(!decide::paused(records) || end.is_some_and(|end| !letting_go_failed(records, end))),
+        Event::Paused { by: Pauser::Owner, .. } => Some(end.is_some()),
+        _ => None,
+    }
 }
 
 /// Whether the work waits at the cell for the owner past the cell's limit, as the deciding code reads the records: the
@@ -94,11 +161,10 @@ pub fn waits_at_its_limit(flow: &Compiled, records: &Records, cell: &CellId) -> 
 /// The first finished run of the records that lacks a write of a block its cell must write, read from the records of
 /// the finishes and the cells' definitions (property a-run-is-one-mechanism), said in words; none where there is none.
 /// A run is held to what its cell must write where its return asked for no call, however much of what ran its round it
-/// dealt with (decision a-return-hands-in-what-its-cell-must-every-time). A return with a question its cell waits for,
-/// one the run asked and did not withdraw, is not held either. Nor is a run entered while
-/// its cell waited ([`waited`]), nor one that only answered the owner: it dealt with its cell's own words alone, wrote
-/// nothing among its cell's outputs but its answer in them, what it committed being none of them, and asked nothing
-/// ([`answered_alone`]).
+/// dealt with. A return with a question its cell waits for, one the run asked and did not withdraw, is not held either.
+/// Nor is a run entered while its cell waited ([`waited`]), nor one that only answered the owner: it dealt with its
+/// cell's own words alone, wrote nothing among its cell's outputs but its answer in them, what it committed being none
+/// of them, and asked nothing ([`answered_alone`]).
 pub fn lacking_a_must_write(flow: &Compiled, records: &Records) -> Option<String> {
     for finished in &records.finished {
         let started = (records.started.iter())
@@ -320,6 +386,33 @@ impl Driver {
             Event::LetGo { cell } => Some(waits_at_its_limit(&self.flow, &self.work.records, cell)),
             _ => None,
         };
+        // An act that changes nothing is refused, and one that changes something is not (a letting on, a pause).
+        let nothing = changes_nothing(&self.flow, &self.work.records, &event);
+        let ended_before = ended(&self.flow, &self.work.records);
+        let persons_write = matches!(
+            event,
+            Event::Wrote {
+                by: Outsider::Person,
+                ..
+            }
+        );
+        let resumes = matches!(event, Event::Resumed);
+        // An answer is taken only to the latest version of its question, with an option other than the one the latest
+        // version is answered with.
+        let answers = match &event {
+            Event::Answer {
+                question,
+                version,
+                option,
+            } => Some(answer_adds_nothing(
+                &self.flow,
+                &self.work.records,
+                question,
+                *version,
+                *option,
+            )),
+            _ => None,
+        };
         // The driver's clock: a second for each thing it hands the engine, so that a history with stops keeps the same
         // times as one without.
         self.clock += 1000;
@@ -334,6 +427,12 @@ impl Driver {
                     );
                     self.seen.let_go += 1;
                 }
+                assert_ne!(nothing, Some(true), "an act that changes nothing was taken");
+                assert!(
+                    !(persons_write && matches!(ended_before, Some(decide::End::Merged | decide::End::MergedOutside))),
+                    "a person's block was written to a work that merged"
+                );
+                assert_ne!(answers, Some(true), "an answer that adds nothing was taken");
                 if failed && decide::pause(&self.work.records).is_some_and(|p| p.by == Pauser::Engine) {
                     self.seen.failed += 1;
                 }
@@ -412,6 +511,42 @@ impl Driver {
             Err(why) => {
                 self.note(format!("refused: {why:?}"));
                 assert_eq!(self.work, before, "a refused event changed the work");
+                match &why {
+                    Refused::NotPaused { .. } | Refused::HasEnded(_) if nothing.is_some() => {
+                        assert_eq!(
+                            nothing,
+                            Some(true),
+                            "an act that changes something was refused: {why:?}"
+                        );
+                        match resumes {
+                            true => self.seen.resume_refused += 1,
+                            false => self.seen.pause_refused += 1,
+                        }
+                    }
+                    Refused::HasEnded(end) => {
+                        assert!(persons_write, "{why:?} refused what is no person's write");
+                        assert_eq!(ended_before, Some(*end), "the work had not ended as the refusal says");
+                        assert!(matches!(end, decide::End::Merged | decide::End::MergedOutside));
+                        self.seen.write_refused += 1;
+                    }
+                    Refused::NotTheLatest { .. } => {
+                        assert_eq!(
+                            answers,
+                            Some(true),
+                            "an answer that adds something was refused: {why:?}"
+                        );
+                        self.seen.answer_not_latest += 1;
+                    }
+                    Refused::AlreadyAnswered { .. } => {
+                        assert_eq!(
+                            answers,
+                            Some(true),
+                            "an answer that adds something was refused: {why:?}"
+                        );
+                        self.seen.answer_again += 1;
+                    }
+                    _ => {}
+                }
                 if let Some(at_its_limit) = at_its_limit {
                     assert!(
                         !at_its_limit,
