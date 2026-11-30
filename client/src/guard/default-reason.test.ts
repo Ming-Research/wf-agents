@@ -299,7 +299,7 @@ describe('the scan of the sources', () => {
 
 describe('the page’s sources that are not tests', () => {
   // The scan parses every source of the page, so its time grows with the page's code and stretches when the runner is
-  // busy with other jobs: 0.9 to 1.6 s on the fast workflow's runner, 2.3 s and 5.6 s on the full workflow's, where the
+  // busy with other jobs: 0.9 to 1.7 s on the fast workflow's runner, 2.3 s and 5.6 s on the full workflow's, where the
   // five seconds the other tests of the unit project are given made it fail. A test that has read every file ends, so
   // a minute, as the Rust tests and the browser project are given, costs nothing when it holds. Parsing is 0.50 to
   // 0.66 s of it, and a `Linter` and configuration shared by the files took as long as a new one for each.
