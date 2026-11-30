@@ -60,8 +60,8 @@ approach that was considered and not taken:
 - `rejected`: an approach someone proposed that was turned down.
 - `replaced`: an approach that was on main, in the code or in the tree, and was changed.
 
-A decision records a choice the owner made. An approval the owner gave to several choices at once is a choice of each,
-as each was written then. A choice of the owner's that goes against a principle changes the principle.
+A decision records a choice the owner made that is costly to take back. An approval the owner gave to several choices at
+once is a choice of each, as each was written then. A choice that goes against a principle changes the principle.
 
 The approach taken becomes the first line, of the decision that covers it or of a new one. Every approach not taken
 becomes a line under it: `replaced` if it was on main, `rejected` if it was not. This holds whichever approach the
