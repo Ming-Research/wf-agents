@@ -14,6 +14,7 @@ import {
   MESSAGE_BOX,
   NEW_WORD,
   NO_LEVEL,
+  REMARK_WORDS,
   REPLY_READ,
   TALK_WORDS,
   WINDOW_SECTIONS,
@@ -1165,6 +1166,83 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     pick(el, 0, 0);
     await act(async () => button(el, 'Send (1/1)').click());
     expect(sent).toEqual([[12, { kind: 'answer', question: 'protected_files', version: 44, option: 1 }]]);
+  });
+
+  /// Each question's card: the classes of its remark, and the words of each part of it; null where the card has none.
+  const remarks = (el: HTMLElement) =>
+    [...el.querySelectorAll('.cw-choice')].map((card) => {
+      const remark = card.querySelector('.cw-remark');
+      if (remark === null) return null;
+      const line = [...(remark.querySelector('.status-line')?.children ?? [])].map((part) => part.textContent);
+      return [remark.className, line, remark.querySelector('.cw-md')?.innerHTML];
+    });
+
+  it("shows the architect's remark under a question's options, and nothing at all where there is none", async () => {
+    const at = Date.now() - 12 * 60_000;
+    const el = drawQuestions(
+      { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'scope' }] },
+      [
+        question('scope', { waits: true, remark: { version: 30, at, text: 'Take **1**.\n\nIt is short.' } }),
+        question('none', { remark: null }),
+        // As an engine before remarks gives it.
+        question('unsaid'),
+      ],
+      answered([]),
+      [answering('scope')],
+    );
+    // A question is drawn once the texts that may point to it are read.
+    await act(async () => undefined);
+    // It is Markdown, as a message in the item's talk is, under who wrote it and how long ago.
+    expect(remarks(el)).toEqual([
+      ['cw-remark', ['Architect', '12m ago'], expect.stringMatching(/<p>Take <strong>1<\/strong>\.<\/p>.*<p>It is short\.<\/p>/s)],
+      null,
+      null,
+    ]);
+    // Between the options and the buttons.
+    const remark = el.querySelector('.cw-remark') as HTMLElement;
+    expect(remark.previousElementSibling?.className).toBe('cw-options');
+    expect(remark.nextElementSibling?.className).toBe('cw-choice-foot');
+    // The card folded, down to what it asks, says nothing of it.
+    act(() => (el.querySelector('.cw-choice .fold-line') as HTMLButtonElement).click());
+    expect(el.querySelector('.cw-remark')).toBeNull();
+  });
+
+  it('mutes a remark on a version before the latest, and says what it is on', async () => {
+    const at = Date.now() - 3 * 3_600_000;
+    const el = drawQuestions(
+      { kind: 'next', cell: 'implement' },
+      [
+        question('earlier', { remark: { version: 29, at, text: 'Take 1.' } }),
+        // On a version of another cell's questions, which has no number among this cell's.
+        question('elsewhere', { remark: { version: null, at, text: 'Take 2.' } }),
+        question('latest', { remark: { version: 30, at, text: 'Take 1.' } }),
+      ],
+      answered([]),
+    );
+    // A question is drawn once the texts that may point to it are read.
+    await act(async () => undefined);
+    const before = ['cw-remark muted', ['Architect', REMARK_WORDS.before, '3h ago']];
+    expect(remarks(el).map((remark) => remark?.slice(0, 2))).toEqual([
+      before,
+      before,
+      ['cw-remark', ['Architect', '3h ago']],
+    ]);
+  });
+
+  it("shows the remark of a question answered once its card is unfolded, under the options that say the one taken", async () => {
+    const remark = { version: 30, at: Date.now() - 60_000, text: 'Take 2.' };
+    const el = drawQuestions(
+      { kind: 'next', cell: 'implement' },
+      [question('old', { answer: { option: 2, at: 40, why: null }, remark })],
+      answered([]),
+    );
+    // A question is drawn once the texts that may point to it are read.
+    await act(async () => undefined);
+    // Answered, it opens folded.
+    expect(remarks(el)).toEqual([null]);
+    act(() => (el.querySelector('.fold-line') as HTMLButtonElement).click());
+    expect(remarks(el).map((r) => r?.slice(0, 2))).toEqual([['cw-remark', ['Architect', '1m ago']]]);
+    expect(el.querySelector('.cw-remark')?.previousElementSibling?.className).toBe('cw-options');
   });
 
   it('shows a question answered with its answer and asks nothing of it, and a question withdrawn not at all', async () => {

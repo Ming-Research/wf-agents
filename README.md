@@ -47,7 +47,10 @@ wf-agents runs coding agents through a defined flow.
   one, the items whose owner's words are unanswered first (`--project`, `--from`, `--limit`), `wf-agents talk <item>`
   reads one and `wf-agents talk-say <item> --after <message> --text <words>` says something in it as having read up to
   that message, which is new to the owner in an item they follow; the owner's words follow the item, and
-  `wf-agents wait` gives them until they are answered. They read the plan
+  `wf-agents wait` gives them until they are answered. On a question put to the owner, the architect writes a remark that
+  the owner reads on the question's card and no agent is given, with
+  `wf-agents remark <work> <question> <version> --text <words>` (or `--file <file>`); `wf-agents show <work> questions`
+  says each question's remark, and `wf-agents wait` names the questions whose latest version has none. They read the plan
   with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on and
   down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
   requests open on each project's host, each with the work that keeps it) and `list`, which leaves out what merged or

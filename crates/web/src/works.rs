@@ -4476,7 +4476,10 @@ pub(crate) mod tests {
         assert!(remarked(Some(2), Some(Some(2))));
         assert!(!remarked(Some(2), None), "no remark at all");
         assert!(!remarked(Some(2), Some(Some(1))), "on the version before");
-        assert!(!remarked(Some(2), Some(None)), "on a version of another cell's questions");
+        assert!(
+            !remarked(Some(2), Some(None)),
+            "on a version of another cell's questions"
+        );
         assert!(!remarked(None, Some(None)), "of no number to be on");
     }
 

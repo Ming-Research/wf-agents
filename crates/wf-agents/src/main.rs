@@ -632,7 +632,7 @@ enum Command {
     /// on the question's card. It answers nothing, runs no cell and is given to no agent. Written again on the same
     /// version, the later one stands; a question asked anew has none until one is written on its new version, as
     /// `wf-agents wait` says. A question that is withdrawn or answered, a version that is not the latest, a remark that
-    /// says nothing and a work that has ended are refused. `wf-agents show` of the work says each question's versions and
+    /// says nothing and a work that has ended are refused. `wf-agents show` of the work says each question's version and
     /// remark.
     Remark {
         work: u64,
