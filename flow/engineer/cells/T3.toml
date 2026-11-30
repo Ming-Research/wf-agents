@@ -13,9 +13,9 @@ only for these questions.
 
 1. Does the change go against a principle or a decision of the tree, where no question asked the owner about that
    change?
-2. Is each choice that a question of the work asks about and that the tree's rules record written into the tree,
-   faithfully, by the option the owner took, or else the one its question recommends; and does every other change of the
-   tree mend an entry the change made untrue?
+2. For each line the change adds to the tree, which answer of the owner's or sentence of `background` made that choice,
+   and what makes it costly to take back? Is each such choice that the tree's rules record written, faithfully, by the
+   option taken or else recommended; and does every other change of the tree mend an entry the change made untrue?
 3. Does the change leave an entry of the tree untrue, or a comment that goes against the tree?
 
 In the why of `design_ok`, answer each question by its number: what you checked and what you found. A question you did
