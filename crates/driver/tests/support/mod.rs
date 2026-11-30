@@ -2657,7 +2657,9 @@ pub fn failure_paused(work: &Work, run: RunId, number: usize) -> bool {
     let Some(began) = r.rounds.iter().filter(|e| e.run == run).map(|e| e.at).nth(number - 1) else {
         return false;
     };
-    let paused = (r.pauses.iter()).any(|p| p.paused && p.by == decide::Pauser::Engine && p.at > began);
+    // The engine's pause of the works going on as it started is no pause for a failure.
+    let paused =
+        (r.pauses.iter()).any(|p| p.paused && p.by == decide::Pauser::Engine && p.batch.is_none() && p.at > began);
     let let_on = (r.pauses.iter()).any(|p| !p.paused && p.at > began);
     paused && !let_on
 }

@@ -1544,9 +1544,10 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
                 .filter(|r| r.run == run && r.at < at)
                 .count()
         });
-    // How many rounds had ended when the owner last let the work on after a pause.
-    let let_on = (work.records.pauses.iter())
-        .filter(|p| !p.paused)
+    // How many rounds had ended when the owner last let the work on after a pause of its own: Start all after a pause of
+    // every work is none.
+    let let_on = decide::lettings_on(&work.records)
+        .into_iter()
         .map(|p| p.at)
         .max()
         .map_or(0, |at| {

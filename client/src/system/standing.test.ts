@@ -58,6 +58,9 @@ describe('where a work stands', () => {
     expect(standingOf(work({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }))).toBe('due');
     // What the engine's list does not hold is not the owner's, whatever the work does.
     expect(standingOf(work({ kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'failed' }))).toBe('paused');
+    // A work the engine paused together with the others as it started stands in that tile too, so its words do not say
+    // that the owner paused it.
+    expect(STANDING_WORDS.paused.title).not.toContain('Paused by you');
     expect(standingOf(work({ kind: 'next', cell: 'plan' }))).toBe('due');
     const tool = { kind: 'call', call: 3, who: null, what: { kind: 'tool', name: 'ci', input: '' } } as const;
     expect(standingOf(work({ kind: 'waits', at: 'build', on: [tool] }))).toBe('others');

@@ -8,8 +8,15 @@ use crate::{Engine, Place, SCRIPT, plain};
 fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_command_line() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    // No work is going on, so nothing is paused.
-    assert_eq!(engine.says(&["pause", "--all"]), "Works go on; 0 of 2 slots taken.\n");
+    // No work is going on, so nothing is paused and nothing stands paused together to start.
+    assert_eq!(
+        engine.says(&["pause", "--all"]),
+        "No work was going on, so none was paused.\n"
+    );
+    assert_eq!(
+        engine.says(&["resume", "--all"]),
+        "No work stood paused together, so none was started.\n"
+    );
     engine.says(&[
         "add",
         "--title",
@@ -23,9 +30,14 @@ fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_c
     ]);
     assert_eq!(engine.says(&["resume", "1"]), "Work W1 goes on.\n");
     let paused = "1 paused together by you; each is let on by `wf-agents resume --all` or by itself; ";
-    assert!(engine.says(&["pause", "--all"]).starts_with(paused));
+    let said = engine.says(&["pause", "--all"]);
+    assert!(
+        said.starts_with(&format!("Paused 1 work together.\n{paused}")),
+        "{said}"
+    );
     assert!(plain(&engine.says(&["list"])).starts_with(paused));
-    assert!(engine.says(&["resume", "--all"]).starts_with("Works go on; "));
+    let said = engine.says(&["resume", "--all"]);
+    assert!(said.starts_with("Started 1 work.\nWorks go on; "), "{said}");
     engine.until(&["list"], |line| {
         line.starts_with("#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan")
     });

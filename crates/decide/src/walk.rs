@@ -742,7 +742,7 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
 
 /// Whether the engine paused the work since the run's last round, which has ended, began, and the work was not let on
 /// since: as it does where the round's failure pauses it, or where the round took the work over its budget, which its
-/// carrier says before the round's end.
+/// carrier says before the round's end. The engine's pause of the works going on as it starts is none of these.
 fn paused_by_its_failure(records: &Records, run: RunId) -> bool {
     let began = (records.rounds.iter()).filter(|r| r.run == run).map(|r| r.at).max();
     let ended = records.returned.iter().filter(|r| r.run == run).count();
@@ -752,7 +752,7 @@ fn paused_by_its_failure(records: &Records, run: RunId) -> bool {
         return false;
     };
     let after = let_on.map_or(began, |at| at.max(began));
-    (records.pauses.iter()).any(|p| p.paused && p.by == Pauser::Engine && p.at > after)
+    (records.pauses.iter()).any(|p| p.paused && p.by == Pauser::Engine && p.batch.is_none() && p.at > after)
 }
 
 /// Whether the work is paused: the latest of its pauses and lettings on is a pause.
@@ -764,6 +764,28 @@ pub fn paused(records: &Records) -> bool {
 /// pause.
 pub fn pause(records: &Records) -> Option<&Pause> {
     (records.pauses.iter()).max_by_key(|p| p.at).filter(|p| p.paused)
+}
+
+/// The lettings on of the work's own pauses: each letting on that lifts a pause not written in a batch, or that lifts none
+/// (the first, of a work added paused). Start all, or the owner's switch of a work paused in a batch, lets on a pause of
+/// every work going on, which is no letting on of this work as it stood: a stop of every work and the start after it
+/// change nothing of what it failed, spent or waited (principle keep-what-was-paid-for).
+pub fn lettings_on(records: &Records) -> Vec<&Pause> {
+    let mut all: Vec<&Pause> = records.pauses.iter().collect();
+    all.sort_by_key(|p| p.at);
+    let mut lifted: Option<&Pause> = None;
+    let mut own = Vec::new();
+    for pause in all {
+        if pause.paused {
+            lifted = Some(pause);
+        } else {
+            if lifted.is_none_or(|lifted| lifted.batch.is_none()) {
+                own.push(pause);
+            }
+            lifted = None;
+        }
+    }
+    own
 }
 
 /// Whether the records can be those of a work.

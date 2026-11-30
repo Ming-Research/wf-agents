@@ -78,6 +78,36 @@ fn so_many_failures_in_passing_in_a_row_pause_the_work_and_once_let_on_it_is_tri
     assert_eq!(failed, 1);
 }
 
+// The failures in a row are counted from the owner's last letting-on of a pause of the work's own: a pause of every work
+// written in a batch and let on again, as at a restart and Start all, leaves them counted. Fails where such a letting-on
+// counts: the next failure then waits as the first of a row, and the work is not paused.
+#[test]
+fn a_pause_written_in_a_batch_and_let_on_leaves_the_failures_in_passing_counted() {
+    let (mut w, write, _) = W::requested();
+    for n in 1..=PASSING as usize {
+        let (call, ..) = wait_of(&w.on(failed_as(write, Failure::Passing)));
+        assert_eq!(w.done(call), vec![round_effect(write, "write", n + 1, Given::Task)]);
+    }
+    w.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The engine paused every work.".to_string()),
+        waits_for: Vec::new(),
+        batch: Some(1),
+    });
+    w.on(Event::Resumed);
+    assert_eq!(w.on(failed_as(write, Failure::Passing)), vec![]);
+    let pause = decide::pause(&w.work.records).expect("the work is paused");
+    assert!(pause.batch.is_none(), "{pause:?}");
+    assert!(
+        pause
+            .why
+            .clone()
+            .unwrap_or_default()
+            .contains(&format!("{} times in a row", PASSING + 1)),
+        "{pause:?}"
+    );
+}
+
 #[test]
 fn a_return_that_could_not_be_read_is_sent_back_in_its_session_without_a_pause() {
     let (mut w, write, _) = W::requested();

@@ -110,6 +110,36 @@ async fn pause_all_pauses_each_work_going_on_and_holds_no_work_added_after_it_an
     );
 }
 
+// A work paused together with the others by Pause all is no item to let on for whoever plans: it stands among the works
+// that go on, as it did while one pause held them all, and one added paused is the only candidate. Fails where a pause
+// in a batch reads as the owner's pause of the work.
+#[tokio::test(start_paused = true)]
+async fn the_works_paused_together_are_no_candidates_to_let_on_and_a_work_added_paused_is() {
+    let running = running();
+    let router = &running.router;
+    add_let_on(router, "First", 1).await;
+    assert_eq!(post(router, "/api/v1/items", &item("Second")).await.0, StatusCode::OK);
+    let candidates = |answer: &Value| -> Vec<Value> {
+        (answer["rows"].as_array().unwrap().iter())
+            .map(|row| row["row"]["item"].clone())
+            .collect()
+    };
+    assert_eq!(
+        candidates(&get_json(router, "/api/v1/plan/candidates").await),
+        vec![json!(2)]
+    );
+    assert_eq!(
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "pause" })).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    assert_eq!(get_json(router, "/api/v1/engine").await["stopped"]["byOwner"], 1);
+    assert_eq!(
+        candidates(&get_json(router, "/api/v1/plan/candidates").await),
+        vec![json!(2)],
+        "the work paused together is no candidate"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_work_that_waits_for_a_slot_says_so() {
     let dir = tempfile::tempdir().unwrap();

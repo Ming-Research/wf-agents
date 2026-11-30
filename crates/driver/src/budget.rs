@@ -35,7 +35,10 @@ impl Budget {
         let mut for_the_budget = false;
         for pause in &work.records.pauses {
             match pause.paused {
-                true => for_the_budget = pause.by == Pauser::Engine && spent_by(work, pause.at) > bar,
+                true => {
+                    for_the_budget =
+                        pause.by == Pauser::Engine && pause.batch.is_none() && spent_by(work, pause.at) > bar
+                }
                 false => {
                     if for_the_budget {
                         bar = spent_by(work, pause.at).saturating_add(self.let_on);
@@ -163,6 +166,21 @@ mod tests {
         let bar = BUDGET.bar(&work(&rounds, &paused));
         assert_eq!(bar, 2_600_000, "$2.10 spent, and fifty cents more");
         assert!(bar > 2_100_000, "room to go on");
+    }
+
+    #[test]
+    fn the_engines_pause_in_a_batch_is_no_pause_for_the_budget_and_its_letting_on_allows_nothing() {
+        // The work spent $1.20 of its dollar as it went on, and the engine paused it with every work as it started:
+        // Start all after it is no letting-on of a work the engine paused for spending more than it may.
+        let rounds = [(10, 600_000), (20, 600_000)];
+        let mut batch = work(&rounds, &[(21, Pauser::Engine, true), (22, Pauser::Owner, false)]);
+        assert_eq!(
+            BUDGET.bar(&batch),
+            1_700_000,
+            "paused for the budget, it is allowed fifty cents more"
+        );
+        batch.records.pauses[0].batch = Some(1);
+        assert_eq!(BUDGET.bar(&batch), 1_000_000);
     }
 
     #[test]

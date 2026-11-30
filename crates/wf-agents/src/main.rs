@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use flow::{Fault, FaultKind, Has, Source};
-use web::works::{Act, ChangeAsked, EngineAct, NewItem, SpokenTo};
+use web::works::{Act, ChangeAsked, NewItem, SpokenTo};
 
 use crate::talk::Asked;
 
@@ -971,7 +971,7 @@ fn main() -> ExitCode {
         Command::Show { work, part, from, at } => talk::ask(at.port, Asked::Show { work, part, from }),
         Command::Resume { work, all, at } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
-            _ => talk::ask(at.port, Asked::Everything(EngineAct::Resume {})),
+            _ => talk::ask(at.port, Asked::StartAll),
         },
         Command::Pause {
             work,
@@ -981,7 +981,7 @@ fn main() -> ExitCode {
             at,
         } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Pause { why, waits_for })),
-            _ => talk::ask(at.port, Asked::Everything(EngineAct::Pause {})),
+            _ => talk::ask(at.port, Asked::PauseAll),
         },
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),

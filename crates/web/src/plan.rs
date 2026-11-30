@@ -63,7 +63,12 @@ impl Standing {
             Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
             Decision::Ended(End::Cancelled) => Standing::Cancelled,
             Decision::Fault(_) => Standing::Fault,
-            _ => match decide::pause(&kept.work.records).map(|p| p.by) {
+            // A work paused together with others, by Pause all or by the engine as it started, is one of the line that
+            // says so, and goes on for the planner, as it did while one pause held them all.
+            _ => match decide::pause(&kept.work.records)
+                .filter(|p| p.batch.is_none())
+                .map(|p| p.by)
+            {
                 Some(Pauser::Owner) => Standing::Paused,
                 Some(Pauser::Engine) => Standing::Held,
                 None => Standing::Going,

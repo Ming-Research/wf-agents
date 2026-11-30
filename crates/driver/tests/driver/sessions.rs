@@ -2139,6 +2139,24 @@ fn a_round_that_took_its_work_over_budget_and_missed_the_cache_has_one_pause_tha
     assert_eq!(engine_pause(&s), Some(both));
 }
 
+// The engine's pause of the works going on as it started, laid over a round under way, is no reason of that round's: the
+// miss's sentence stands alone. Fails where a pause in a batch is joined to it.
+#[test]
+fn the_engines_pause_in_a_batch_is_not_joined_to_the_miss_of_a_round_that_ended_under_it() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The engine paused every work.".to_string()),
+        waits_for: Vec::new(),
+        batch: Some(1),
+    });
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, true, 100, 1_000)));
+}
+
 // A pause of the engine that the owner has lifted is no reason of this round's: the miss's sentence stands alone.
 #[test]
 fn a_pause_of_the_engine_the_owner_lifted_is_not_joined_to_the_miss_of_a_later_round() {
@@ -2398,6 +2416,31 @@ fn no_session_of_a_work_the_engine_paused_for_spending_more_than_it_may_is_pinge
     assert!(s.driver.wake().is_none(), "nothing to wake for while it stands so");
     // Let on by the owner, who alone lets a work on, it is kept warm as any other.
     s.on(Event::Resumed);
+    let todos = s.driver.tick(Time(at), None, None).unwrap();
+    assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
+}
+
+// The engine's pause of the works going on as it started is no refusal to let the work spend more, though the work has
+// spent more than its budget while it went on: its session is kept warm. Fails where a pause in a batch is read as the
+// pause for the budget.
+#[test]
+fn a_session_of_a_work_the_engine_paused_in_a_batch_as_it_started_is_pinged_though_it_spent_past_its_budget() {
+    let budget = Some(BUDGET);
+    let mut s = S::warmed(warm_within("opus", budget));
+    s.usd = 600_000;
+    s.hands_in(100, true);
+    s.asks(100);
+    let at = kept_warm_on(&s, &warm_within("opus", budget))
+        .first()
+        .expect("a session kept warm")
+        .at
+        .0;
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The engine paused every work.".to_string()),
+        waits_for: Vec::new(),
+        batch: Some(1),
+    });
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
 }

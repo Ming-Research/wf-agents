@@ -3511,7 +3511,7 @@ fn paused_by_a_miss(
         .map(|round| round.at)
         .max()?;
     let earlier = decide::pause(&work.records)
-        .filter(|pause| pause.by == Pauser::Engine && pause.at > began)
+        .filter(|pause| pause.by == Pauser::Engine && pause.batch.is_none() && pause.at > began)
         .and_then(|pause| pause.why.as_deref());
     let why = match earlier {
         Some(earlier) => format!("{earlier}{}{said}", words.between),

@@ -53,8 +53,10 @@ pub enum Asked {
         round: Option<usize>,
         question: String,
     },
-    /// The owner's pause of everything set, or lifted.
-    Everything(EngineAct),
+    /// Pause all: each work going on is paused, together, in one batch.
+    PauseAll,
+    /// Start all: each work that stands paused in a batch is let on.
+    StartAll,
     /// The engine stopped: once what is under way has ended, or, where `now`, at once, which cuts that off and is done
     /// only where `yes` confirms it, having said without it what it would cut off.
     Stop {
@@ -299,11 +301,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     send(address, Method::POST, "/api/v1/observations/changes", Some(&asked)).await?;
                 Ok(observations_changed(&changes, &done.changed))
             }
-            Asked::Everything(act) => {
-                send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
-                let engine: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
-                Ok(standing(&engine))
-            }
+            Asked::PauseAll => together(address, true).await,
+            Asked::StartAll => together(address, false).await,
             Asked::Stop { now, yes } => {
                 // What is under way is read first: what a stop at once would cut off, and what one waits for.
                 let path = format!("/api/v1/system?weeks={}", clock());
@@ -844,6 +843,44 @@ fn stop_said(system: &System, stopped: Stopped) -> String {
         }
     };
     std::iter::once(head).chain(listed).collect::<Vec<_>>().join("\n")
+}
+
+/// Presses Pause all, or Start all, and says what it did.
+async fn together(address: SocketAddr, pausing: bool) -> Result<String, String> {
+    let before: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
+    let act = if pausing {
+        EngineAct::Pause {}
+    } else {
+        EngineAct::Resume {}
+    };
+    send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
+    let after: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
+    Ok(pressed(pausing, &before, &after))
+}
+
+/// What Pause all or Start all did, from the engine before and after it: how many works it paused or let on, and where it
+/// moved none, that none was going on or none stood paused together, said alone; else the engine as it stands.
+fn pressed(pausing: bool, before: &Engine, after: &Engine) -> String {
+    let together = |engine: &Engine| engine.stopped.by_owner + engine.stopped.by_engine;
+    let (moved, none) = match pausing {
+        true => (
+            together(after).saturating_sub(together(before)),
+            "No work was going on, so none was paused.",
+        ),
+        false => (
+            together(before).saturating_sub(together(after)),
+            "No work stood paused together, so none was started.",
+        ),
+    };
+    if moved == 0 {
+        return none.to_string();
+    }
+    let works = if moved == 1 { "work" } else { "works" };
+    let said = match pausing {
+        true => format!("Paused {moved} {works} together."),
+        false => format!("Started {moved} {works}."),
+    };
+    format!("{said}\n{}", standing(after))
 }
 
 /// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and its

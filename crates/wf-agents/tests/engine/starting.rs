@@ -230,7 +230,11 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
     engine.until(&["list"], |line| {
         plain_line(line).contains("paused at plan by the engine.")
     });
-    assert!(engine.says(&["resume", "--all"]).starts_with("Works go on; "));
+    assert!(
+        engine
+            .says(&["resume", "--all"])
+            .starts_with("Started 1 work.\nWorks go on; ")
+    );
     engine.until(&["list", "--all"], |line| plain_line(line).ends_with(": merged"));
 }
 
