@@ -2195,7 +2195,7 @@ mod tests {
     }
 
     /// What the look at whether the work merges finds of the work's branch against this main.
-    async fn looked_at(repo: &Repo, main: &str) -> Result<Option<String>, Failed> {
+    async fn what_the_look_finds(repo: &Repo, main: &str) -> Result<Option<String>, Failed> {
         let place = repo.place(WORK);
         let tree = words().tree;
         mergeable(&repo.project, &place, main, &Mutex::new(()), &words().check, &tree).await
@@ -2211,7 +2211,7 @@ mod tests {
         let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
         let head = commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
         let main = aside(&repo, "greeting.txt", "Good day.\n");
-        let found = looked_at(&repo, &main).await.unwrap();
+        let found = what_the_look_finds(&repo, &main).await.unwrap();
         let found = found.expect("the look finds the conflict");
         assert!(
             found.starts_with("The branch does not merge into main at ") && found.contains("greeting.txt"),
@@ -2230,13 +2230,17 @@ mod tests {
     async fn the_look_finds_nothing_of_a_branch_that_merges_and_of_one_that_changes_nothing() {
         let repo = Repo::new("true");
         let (_, main) = building(&repo).await;
-        assert_eq!(looked_at(&repo, &main).await, Ok(None));
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None));
         let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
-        assert_eq!(looked_at(&repo, &moved).await, Ok(None), "main moved on elsewhere");
+        assert_eq!(
+            what_the_look_finds(&repo, &moved).await,
+            Ok(None),
+            "main moved on elsewhere"
+        );
         let repo = Repo::new("true");
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         start_with(&repo, &Fake::new(&main)).await.unwrap();
-        assert_eq!(looked_at(&repo, &main).await, Ok(None), "no change at all");
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None), "no change at all");
     }
 
     // A merge begun in the worktree and not committed stands in the way of the check's own merge, which refuses; the
@@ -2250,7 +2254,7 @@ mod tests {
         let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
         run(&started.place.dir, &["merge", "--no-commit", "--no-ff", &main]);
         let before = run(&started.place.dir, &["status", "--porcelain"]);
-        assert_eq!(looked_at(&repo, &main).await, Ok(None));
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None));
         assert_eq!(run(&started.place.dir, &["status", "--porcelain"]), before);
         run(&started.place.dir, &["rev-parse", "--verify", "MERGE_HEAD"]);
     }
@@ -2267,9 +2271,9 @@ mod tests {
         );
         let fault = "design/decisions/x.md:6: decision keep-it: a decision has a `rejected` or a `replaced` line, or \
                      more, under its first line";
-        assert_eq!(looked_at(&repo, &main).await, Ok(Some(not_in_form(&[fault]))));
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(Some(not_in_form(&[fault]))));
         commit(&place.dir, "design/decisions/x.md", &formed("X", "keep-it"));
-        assert_eq!(looked_at(&repo, &main).await, Ok(None));
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None));
     }
 
     // Main and the work each add an entry of one name, each file in its forms and each branch clean: the tree of the
@@ -2284,7 +2288,7 @@ mod tests {
         std::fs::create_dir_all(repo.project.repo.join("design/decisions")).unwrap();
         let main = aside(&repo, "design/decisions/a.md", &formed("A", "keep-it"));
         let fault = "design/decisions/b.md:5: decision keep-it: the name is taken by design/decisions/a.md:5";
-        assert_eq!(looked_at(&repo, &main).await, Ok(Some(not_in_form(&[fault]))));
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(Some(not_in_form(&[fault]))));
         let head = run(&started.place.dir, &["rev-parse", "HEAD"]);
         assert_eq!(
             run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]),
@@ -2298,7 +2302,7 @@ mod tests {
     async fn the_look_finds_nothing_of_a_change_to_a_protected_file() {
         let repo = Repo::new("true");
         let (_, main) = changing_a_protected_file(&repo).await;
-        assert_eq!(looked_at(&repo, &main).await, Ok(None));
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None));
     }
 
     /// Copies a directory and all it holds.
@@ -2354,9 +2358,9 @@ mod tests {
         let elsewhere = commit(&repo.project.repo, "elsewhere.txt", "Elsewhere.\n");
         let second = std::time::Duration::from_secs(1);
         let began = std::time::Instant::now();
-        let clean = looked_at(&repo, &elsewhere).await;
+        let clean = what_the_look_finds(&repo, &elsewhere).await;
         let (clean_took, began) = (began.elapsed(), std::time::Instant::now());
-        let conflict = looked_at(&repo, &conflicting).await;
+        let conflict = what_the_look_finds(&repo, &conflicting).await;
         let conflict_took = began.elapsed();
         assert_eq!(clean, Ok(None));
         let found = conflict.unwrap().expect("the look finds the conflict");

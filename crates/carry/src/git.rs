@@ -165,23 +165,6 @@ pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     git_with(dir, &With::default(), args).await
 }
 
-/// Runs git in the directory as [`git`] does and gives its standard output whole, as git wrote it: the white space, a
-/// carriage return and the line feed that end it are kept, where [`git`] trims them.
-pub(crate) async fn git_whole(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = crate::process::output(command(dir, &With::default(), args), LIMIT).await?;
-    let out = String::from_utf8_lossy(&output.stdout).into_owned();
-    if output.status.success() {
-        return Ok(out);
-    }
-    let err = String::from_utf8_lossy(&output.stderr).trim_end().to_string();
-    let words = if err.is_empty() {
-        out.trim_end().to_string()
-    } else {
-        err
-    };
-    Err(format!("git {} failed in {}: {words}", args.join(" "), dir.display()))
-}
-
 /// Runs git in the directory as [`git`] does, with what is given beside its arguments.
 pub(crate) async fn git_with(dir: &Path, with: &With, args: &[&str]) -> Result<String, String> {
     let said = said_with(dir, with, args).await?;

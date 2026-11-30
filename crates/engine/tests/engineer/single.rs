@@ -101,6 +101,9 @@ impl W {
             came,
             spent: Spent::NOTHING,
         });
+        if cell == "I1" {
+            self.looks();
+        }
     }
 
     /// The round under way, of this agent cell, hands in these blocks and asks the owner these questions. Its return
