@@ -877,6 +877,8 @@ impl<A: Api> GitHub<A> {
                 match self.execute(&plan, commit, stop, &Junit).await? {
                     Some(one) => {
                         stop.timed(reading(&one, Source::Fast, &fast.workflow, request));
+                        // default: a run whose results could not be read has no tests to count as short of time; the
+                        // failure to read them is told in the result the agent gets.
                         if let (Some(budget), Ok(run)) = (budget, &one.results) {
                             stop.short_of_time(request.asking, budget, short_record(&named.tests, run));
                         }

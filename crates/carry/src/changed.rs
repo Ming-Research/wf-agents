@@ -307,7 +307,7 @@ fn numstat(out: &str) -> BTreeMap<String, Lines> {
             let (added, removed, path) = (fields.next()?, fields.next()?, fields.next()?);
             let lines = match (added.parse(), removed.parse()) {
                 (Ok(added), Ok(removed)) => Lines::Text { added, removed },
-                // `-` for each, of a binary file.
+                // default: git writes `-` for each count of a binary file, which is no number.
                 _ => Lines::Binary,
             };
             Some((path.to_string(), lines))

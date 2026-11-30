@@ -545,6 +545,8 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
             (value
                 .as_deref()
                 .map(|v| v.trim().trim_start_matches('#').parse::<u64>()))
+            // default: a text that is no number is refused below as a missing one is: `usage` says what the change
+            // needs after the `=`.
             .and_then(Result::ok)
             .ok_or_else(|| usage(change, "it needs an item's number after ="))
         };
@@ -590,6 +592,8 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
                 item,
                 continues: Some(Continues::Pull {
                     number: (value.as_deref().map(|v| v.trim().parse::<u64>()))
+                        // default: a text that is no number is refused below as a missing one is: `usage` says what the
+                        // change needs after the `=`.
                         .and_then(Result::ok)
                         .ok_or_else(|| usage(change, "it needs a pull request's number after ="))?,
                 }),
@@ -605,6 +609,8 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
             "merged-outside" => ChangeAsked::MergedOutside {
                 item,
                 pull: (value.as_deref().map(|v| v.trim().parse::<u64>()))
+                    // default: a text that is no number is refused below as a missing one is: `usage` says what the
+                    // change needs after the `=`.
                     .and_then(Result::ok)
                     .ok_or_else(|| usage(change, "it needs the number of the pull request that merged it after ="))?,
             },
@@ -1181,6 +1187,8 @@ pub fn observation_changes(given: &[String]) -> Result<Vec<ObservationChangeAske
                 let item = (value
                     .as_deref()
                     .map(|v| v.trim().trim_start_matches('#').parse::<u64>()))
+                // default: a text that is no number is refused below as a missing one is: `usage` says what the change
+                // needs after the `=`.
                 .and_then(Result::ok)
                 .ok_or_else(|| usage(change, "it needs an item's number after ="))?;
                 ObservationChangeAsked::TakenIn { observation, item }

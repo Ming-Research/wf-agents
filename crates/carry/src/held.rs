@@ -314,6 +314,8 @@ impl<K: Ord + Copy, R> Held<K, R> {
         };
         match slot.stop.take().map(|stop| stop.send(true)) {
             Some(Ok(())) => None,
+            // default: a stop that cannot be sent has no receiver: what carried it out has ended, and the reply still
+            // held is the one given, as the comment above says.
             _ => slot.reply.take().map(|reply| (reply, true)),
         }
     }

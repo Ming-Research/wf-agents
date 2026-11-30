@@ -1144,6 +1144,8 @@ fn programs() -> carry::Registry {
 fn has(dir: &Path) -> Has {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let beside = dir.parent().map(flow::agents::read);
+    // default: where the files beside the flows cannot be read there are no reserved names, as the comment above says,
+    // and what would read them says why.
     let system = (beside.and_then(Result::ok)).map(|beside| flow::system::reserved(&beside));
     Has {
         sources: names(&SOURCES),
