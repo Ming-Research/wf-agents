@@ -215,11 +215,6 @@ export const RUN = {
   /// again the instant the one before has gone, and what is read is a line pouring on without end, not a light that
   /// sets off from the root each time.
   dark: 700,
-  /// The light does not run at one speed: it starts slow and gathers pace, as a current filling a wire does, so that a
-  /// run is seen to begin at the root and not merely to pass. [`RUN.beat`] is how long a whole run takes; this is the
-  /// power its distance goes by with the part of the run gone, 1 being one speed throughout and more than 1 starting
-  /// slower and ending faster.
-  ease: 1.8,
   /// The light running down the way is the way's own line, brighter and wider where the light is, as a wire is where
   /// the current is in it: its line and its glow close in and further out, blurred as the way's are, each a width in
   /// pixels and a strength; and how many lengths it is drawn in, each brighter than the one behind it, so that it
@@ -717,12 +712,6 @@ export function lightOn(dist: number, length: number, head: number): { from: num
     if (to > from) pieces.push({ from: from - dist, to: to - dist, bright });
   }
   return pieces;
-}
-
-/// How far the light's head has run of a way `whole` long, `part` of the run gone from 0 to 1: slow at the start of
-/// a run and faster towards its end ([`RUN.ease`]).
-export function headAt(part: number, whole: number): number {
-  return whole * part ** RUN.ease;
 }
 
 /// How brightly the spark where a way meets a card burns, from [`RUN.portRest`] to 1: at rest while the light is
@@ -4028,7 +4017,7 @@ export class SnapScene {
     // Where the light has run to now, and nothing where the run is over and the next has not begun: a head a whole
     // light past the end of the ways leaves none of it on any of them.
     const part = (now % (RUN.beat + RUN.dark)) / RUN.beat;
-    const head = part <= 1 ? headAt(part, whole) : whole + RUN.light;
+    const head = part <= 1 ? whole * part : whole + RUN.light;
     // Each card on a way is lit once as the light crosses it, and each end of a card lit once where the ways meet
     // it, however many ways it stands on.
     const crossed = new Set<number>();
