@@ -271,7 +271,8 @@ impl NightlyRed {
     /// What the driver worked out of a nightly workflow that failed, said as the System view says it: with the end of the
     /// step that failed each job. [`NightlyRed::without_tails`] is what `wait` says.
     pub(crate) fn of(failure: &driver::nightly::Failure) -> NightlyRed {
-        // A failed reading keeps why it failed as far as it was read; one that holds none says no test is known.
+        // default: a failed reading keeps why it failed as far as it was read; one that holds none says that no test is
+        // known and why, and is not taken for a run with no failed test.
         let found = failure.found.clone().unwrap_or_else(|| store::NightlyFound {
             jobs: Vec::new(),
             jobs_unread: None,

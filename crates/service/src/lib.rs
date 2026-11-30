@@ -1366,7 +1366,7 @@ impl Service {
 
     /// Tells whoever listens that what the engine read of the nightly workflows changed, and nothing else.
     fn tell_nightly(&self) {
-        // Nobody may be listening.
+        // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
             items: false,

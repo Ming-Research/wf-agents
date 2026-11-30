@@ -379,9 +379,10 @@ impl Api for Gh {
             200 => {
                 let listed: Value = serde_json::from_str(&answer.body)
                     .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
-                let runs = listed["workflow_runs"].as_array().cloned().unwrap_or_default();
+                let runs = (listed["workflow_runs"].as_array())
+                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
                 Ok(Latest::Runs {
-                    runs: runs.iter().filter_map(past).collect(),
+                    runs: read_all(&path, "workflow_runs", runs, past)?,
                     tag: answer.tag,
                 })
             }
@@ -777,7 +778,8 @@ fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Opt
     match entries.len() - read.len() {
         0 => Ok(read),
         left => Err(format!(
-            "GitHub's answer to GET {path} lists {left} of its {} `{key}` with no id, name or status to read them by",
+            "GitHub's answer to GET {path} lists {left} of its {} `{key}` with no id, name, status, address or time to \
+             read them by",
             entries.len()
         )),
     }
@@ -805,23 +807,26 @@ fn run(run: &Value) -> Option<Run> {
     })
 }
 
-/// A run of a workflow, whatever started it, as GitHub's REST API lists it; none for one with no number.
+/// A run of a workflow, whatever started it, as GitHub's REST API lists it; none for one with no number, address,
+/// commit or time it began, nor, where it has completed, time it ended.
 fn past(run: &Value) -> Option<Past> {
     let completed = run["status"].as_str() == Some("completed");
     let millis = |key: &str| {
         (run[key].as_str())
             .and_then(epoch)
+            // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
             .and_then(|seconds| u64::try_from(seconds).ok())
             .map(|seconds| seconds * 1000)
     };
     Some(Past {
         id: run["id"].as_u64()?,
-        url: run["html_url"].as_str().unwrap_or_default().to_string(),
-        commit: run["head_sha"].as_str().unwrap_or_default().to_string(),
+        url: run["html_url"].as_str()?.to_string(),
+        commit: run["head_sha"].as_str()?.to_string(),
         completed,
         conclusion: run["conclusion"].as_str().filter(|_| completed).map(str::to_string),
-        started: millis("run_started_at").or_else(|| millis("created_at")),
-        ended: millis("updated_at").filter(|_| completed),
+        // A run not yet begun has no start of its own: it began when it was made.
+        started: millis("run_started_at").or_else(|| millis("created_at"))?,
+        ended: if completed { Some(millis("updated_at")?) } else { None },
     })
 }
 

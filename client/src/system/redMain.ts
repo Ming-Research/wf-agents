@@ -43,6 +43,7 @@ export function nightlyRedWords(red: NightlyRed, since: number): string {
   if (red.testsUnread !== undefined) {
     parts.push(`the results of its tests could not be read: ${red.testsUnread}`);
   } else {
+    // default: the engine leaves `more` out where no failed test was left out of what it names, which is none.
     const more = red.more ?? 0;
     if (red.failed.length > 0 || more > 0) {
       parts.push(`failed tests: ${counted(red.failed.map((test) => test.name), more)}`);

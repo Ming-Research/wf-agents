@@ -29,7 +29,7 @@ fn past(id: u64, conclusion: Option<&str>, started: u64, ended: Option<u64>) -> 
         commit: format!("commit-{id}"),
         completed: conclusion.is_some(),
         conclusion: conclusion.map(str::to_string),
-        started: Some(started),
+        started,
         ended,
     }
 }
@@ -528,6 +528,43 @@ async fn what_a_limit_or_a_fault_kept_from_being_read_of_a_failed_run_is_read_ag
         read.found.as_ref().unwrap().tests,
         NightlyTests::Read { ref failed, .. } if failed.len() == 1
     ));
+    running.abort();
+}
+
+// What GitHub's limit, its own fault or the network kept from being read of the log of a job that failed with no test of
+// its own is said by that job, and not left out as if the job had no failed step to say; it is read again at the next
+// reading, and the job then says the end of its failed step.
+#[tokio::test(start_paused = true)]
+async fn the_log_of_a_failed_job_that_a_fault_kept_from_being_read_is_said_so_and_read_again_at_the_next_reading() {
+    let hub = Hub::new().with(declaring(&["nightly.yml"]));
+    hub.github().logged(12, &clippy_log());
+    hub.github().refuse_log(Some("HTTP 502: Bad Gateway"));
+    hub.github().scheduled(
+        "nightly.yml",
+        "main",
+        nightly_run(2, "failure", 1),
+        failed_jobs(),
+        Some(("test-results", junit())),
+    );
+    let (running, mut readings) = watching(&hub);
+    let kept_back = readings.recv().await.unwrap();
+    assert_eq!(kept_back.state, NightlyState::Failed);
+    let lint = (kept_back.found.as_ref().unwrap().jobs.iter())
+        .find(|job| job.name == "lint")
+        .expect("the job that failed");
+    let tail = lint.tail.as_deref().expect("it says its log could not be read");
+    assert!(
+        tail.starts_with("its log could not be read: ") && tail.contains("502"),
+        "{tail}"
+    );
+    hub.github().refuse_log(None);
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    let read = readings.recv().await.unwrap();
+    assert!(!read.same_as(&kept_back));
+    let lint = (read.found.as_ref().unwrap().jobs.iter())
+        .find(|job| job.name == "lint")
+        .expect("the job that failed");
+    assert_eq!(lint.tail.as_deref(), Some(CLIPPY_STEP));
     running.abort();
 }
 

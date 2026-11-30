@@ -34,7 +34,7 @@ use store::{
 use work::Time;
 
 use super::api::{Api, Latest, Outcome, Past};
-use super::fast::unexplained;
+use super::fast::{StepEnd, unexplained};
 use super::{GitHub, results};
 use crate::acts::failing::told;
 
@@ -133,7 +133,7 @@ pub(super) fn classify(runs: &[Past], now: u64, branch: &str) -> Verdict {
 /// kind, began no longer ago than the longest gap between the starts of its runs. With no such gap, its pace is not
 /// known.
 fn pace(runs: &[&Past], passed: &Past, now: u64) -> Verdict {
-    let mut starts: Vec<u64> = runs.iter().filter_map(|run| run.started).collect();
+    let mut starts: Vec<u64> = runs.iter().map(|run| run.started).collect();
     starts.sort_unstable_by(|a, b| b.cmp(a));
     // Two runs that began in the same second say nothing of a pace.
     let longest = (starts.windows(2))
@@ -267,6 +267,7 @@ impl<A: Api> GitHub<A> {
                     eprintln!("The nightly workflows of {project} could not be read: {why}");
                     failing = Some(why);
                 }
+                // default: a failure of the clock the same as the one said last is said once, and not again each hour.
                 Err(_) => {}
             }
             tokio::time::sleep(every).await;
@@ -318,8 +319,9 @@ impl<A: Api> GitHub<A> {
             _ => None,
         };
         let at = |run: &Past| match verdict.state {
-            NightlyState::Failed => run.ended.or(run.started).unwrap_or(now.0),
-            _ => run.started.unwrap_or(now.0),
+            // default: a run that has not ended has no end, and is dated by when it began, as the table's `at` says.
+            NightlyState::Failed => run.ended.unwrap_or(run.started),
+            _ => run.started,
         };
         NightlyRead {
             project: project.to_string(),
@@ -364,9 +366,17 @@ impl<A: Api> GitHub<A> {
         let without_a_test: Vec<u64> = unexplained(&jobs, &read).map(|job| job.id).collect();
         let ends = match self.step_ends(&jobs, &without_a_test).await {
             Ok(ends) => ends,
-            Err(_) => {
+            Err(failed) => {
+                // GitHub's limit, its own fault or the network keeps the logs from being read for now: each job says so
+                // until the next reading reads them.
                 whole = false;
-                Vec::new()
+                let why = told(failed).why;
+                (without_a_test.iter())
+                    .map(|&job| StepEnd {
+                        job,
+                        said: Err(why.clone()),
+                    })
+                    .collect()
             }
         };
         let failed_jobs: Vec<NightlyJob> = (jobs.iter())

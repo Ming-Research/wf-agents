@@ -136,10 +136,10 @@ pub struct Past {
     /// How GitHub says it ended, where it has completed: `success`, `failure`, `timed_out`, `cancelled`, `skipped`,
     /// `neutral`, `startup_failure`, `action_required` or `stale`; none where it has not.
     pub conclusion: Option<String>,
-    /// When it began, in milliseconds since 1970; none where GitHub gives no usable time.
-    pub started: Option<u64>,
+    /// When it began, in milliseconds since 1970; for a run not yet begun, when it was made.
+    pub started: u64,
     /// When it ended (its last change, as GitHub records it), in milliseconds since 1970, where it has completed; none
-    /// where it has not or GitHub gives no usable time.
+    /// where it has not.
     pub ended: Option<u64>,
 }
 

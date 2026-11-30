@@ -25,7 +25,7 @@ fn run(id: u64, conclusion: Option<&str>, days_before: u64) -> Past {
         commit: format!("commit-{id}"),
         completed: conclusion.is_some(),
         conclusion: conclusion.map(str::to_string),
-        started: Some(started),
+        started,
         ended: conclusion.map(|_| started + HOUR),
     }
 }

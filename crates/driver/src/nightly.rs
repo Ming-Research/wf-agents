@@ -18,6 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::{NightlyFound, NightlyRead, NightlyRun, NightlyState};
 use work::Time;
 
+/// What a reading says of why where it was kept with none, which a reading of its state is not.
+const NO_REASON: &str = "the engine kept no reason";
+
 /// A nightly workflow whose latest run that judged anything failed on main.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
@@ -178,12 +181,16 @@ impl Nightly {
             let reason = match read.state {
                 NightlyState::Passed | NightlyState::Failed => continue,
                 NightlyState::NotRun => Reason::NotRun {
-                    why: read.why.clone().unwrap_or_default(),
+                    // default: a reading of this state is kept with its reason; one kept with none says that, and is
+                    // not taken for an empty reason.
+                    why: read.why.clone().unwrap_or_else(|| NO_REASON.to_string()),
                     last: read.run.as_ref().map(|run| run.at),
                 },
                 NightlyState::CadenceUnknown => Reason::CadenceUnknown,
                 NightlyState::Unreadable => Reason::Unreadable {
-                    why: read.why.clone().unwrap_or_default(),
+                    // default: a reading of this state is kept with its reason; one kept with none says that, and is
+                    // not taken for an empty reason.
+                    why: read.why.clone().unwrap_or_else(|| NO_REASON.to_string()),
                     held: read.held,
                 },
             };

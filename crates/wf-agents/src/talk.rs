@@ -6491,6 +6491,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main,
             waited: WaitedFor::default(),
         };
