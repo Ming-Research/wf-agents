@@ -1158,7 +1158,7 @@ impl QuestionPage {
 
     /// Whether its latest version has a remark of the architect's.
     pub fn remarked(&self) -> bool {
-        (self.remark.as_ref()).is_some_and(|remark| remark.version.is_some() && remark.version == self.version)
+        (self.remark.as_ref()).is_some_and(|remark| remark.version == self.version)
     }
 
     /// Each question of the work, as it stands, numbered as the version the work is on names each cell's questions.
@@ -1205,7 +1205,7 @@ impl QuestionPage {
                 };
                 let remark = match work::remark::latest(work, name) {
                     Some(remark) => Some(RemarkPage {
-                        version: kept.question_version(&q.latest.cell, remark.version),
+                        version: kept.question_version(&q.latest.cell, q.latest.at),
                         at: (work.time_of(remark.at))
                             .ok_or_else(|| {
                                 Broken(format!(

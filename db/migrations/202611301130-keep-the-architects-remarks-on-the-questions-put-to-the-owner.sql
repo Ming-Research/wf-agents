@@ -6,7 +6,7 @@ CREATE TABLE remarks (
     at INTEGER NOT NULL,
     question TEXT NOT NULL,
     version INTEGER NOT NULL,
-    text TEXT NOT NULL,
+    said TEXT NOT NULL,
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, version) REFERENCES questions (work, at)
 );

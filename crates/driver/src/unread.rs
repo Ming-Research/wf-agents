@@ -162,6 +162,11 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
             .filter(|message| message.who == work::talk::Who::Architect && after(message.at))
             .map(|message| Region::Talk { n: message.n }),
     );
+    regions.extend(
+        (work.remarks.iter())
+            .filter(|r| after(r.at))
+            .map(|r| Region::Talk { n: r.at.0 }),
+    );
     News {
         followed: true,
         regions,

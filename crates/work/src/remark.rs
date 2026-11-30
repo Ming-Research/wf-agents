@@ -25,7 +25,7 @@ pub struct Remark {
 
 /// The remark that stands on this version of a question, by its place: the last on it. None where it has none.
 pub fn on_version(work: &Work, version: Seq) -> Option<&Remark> {
-    (work.remarks.iter()).rfind(|remark| remark.version == version)
+    (work.remarks.iter()).find(|remark| remark.version == version)
 }
 
 /// The latest remark on the question, whichever of its versions it is on. None where it has none.
