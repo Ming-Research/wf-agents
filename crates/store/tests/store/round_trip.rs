@@ -252,15 +252,14 @@ fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
     assert_eq!(loaded, new);
 }
 
-// A question marked to go into the design tree is kept with its mark and loads back marked, one marked not to is kept
-// so, and one with no mark (the engine's, or asked before questions said it) loads back with none. Well under a second
-// alone, a store on disk; no other test keeps a question with a mark through the file.
+// A question kept while questions said whether the option taken goes into the design tree holds that mark in its row,
+// marked or not: it loads back as the question alone, and the work saved again leaves the row as it was kept. Well under
+// a second alone, a store on disk; no other test reads a question that holds more than questions say now.
 #[test]
-fn a_question_marked_for_the_design_tree_loads_back_marked_and_one_not_marked_with_none() {
-    let asked = |name: &str, tree: Option<bool>| engine::Question::Asked {
+fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as_kept() {
+    let asked = |name: &str| engine::Question::Asked {
         name: name.to_string(),
         waits: true,
-        tree,
         recommends: None,
         ask: format!("Which way, {name}?"),
         options: vec![engine::Way {
@@ -279,11 +278,7 @@ fn a_question_marked_for_the_design_tree_loads_back_marked_and_one_not_marked_wi
             asks: vec![],
             found: vec![],
             said: work::Said {
-                questions: vec![
-                    asked("into_the_tree", Some(true)),
-                    asked("not_into_the_tree", Some(false)),
-                    asked("unmarked", None),
-                ],
+                questions: vec![asked("marked"), asked("marked_not"), asked("unmarked")],
                 observations: vec![],
             },
             engine: vec![],
@@ -299,25 +294,29 @@ fn a_question_marked_for_the_design_tree_loads_back_marked_and_one_not_marked_wi
         .add(&first("second", "2", &[]), "judged", Time(START), &Work::default())
         .expect("the item is added");
     store.save(work, &new).expect("the work is saved");
-    let loaded = db.open().load(work).expect("it loads");
-    let marks: Vec<(String, Option<bool>)> = match loaded.back.get(&(RunId(1), 1)) {
-        Some(Back::Returned { said, .. }) => (said.questions.iter())
-            .filter_map(|q| match q {
-                engine::Question::Asked { name, tree, .. } => Some((name.clone(), *tree)),
-                engine::Question::Withdrawn { .. } => None,
-            })
-            .collect(),
-        other => panic!("the return is not kept: {other:?}"),
+    let row = |kept: &Connection| -> String {
+        kept.query_row(
+            "SELECT back FROM back WHERE work = ?1 AND run = 1 AND round = 1",
+            [work.0],
+            |row| row.get(0),
+        )
+        .expect("the row of the return")
     };
-    assert_eq!(
-        marks,
-        [
-            ("into_the_tree".to_string(), Some(true)),
-            ("not_into_the_tree".to_string(), Some(false)),
-            ("unmarked".to_string(), None),
-        ]
-    );
-    assert_eq!(loaded, new);
+    let kept = Connection::open(&db.path).expect("the database opens");
+    let mut then = row(&kept);
+    for (name, mark) in [("marked", "true"), ("marked_not", "false")] {
+        let now = format!(r#""name":"{name}","waits":true,"#);
+        assert!(then.contains(&now), "{then}");
+        then = then.replace(&now, &format!(r#"{now}"tree":{mark},"#));
+    }
+    kept.execute(
+        "UPDATE back SET back = ?1 WHERE work = ?2 AND run = 1 AND round = 1",
+        rusqlite::params![then, work.0],
+    )
+    .expect("the row is changed");
+    assert_eq!(db.open().load(work).expect("it loads"), new);
+    db.open().save(work, &new).expect("the work is saved again");
+    assert_eq!(row(&kept), then);
 }
 
 #[test]

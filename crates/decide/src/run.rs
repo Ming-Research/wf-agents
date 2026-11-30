@@ -519,13 +519,13 @@ pub enum Unmet {
     /// The round ended so, and a merge is under way in the worktree, begun and not committed, with these changes: as the
     /// engine found it, looking at the worktree as the round ended.
     Merging { changes: String },
-    /// The return writes a block handed in only with the owner's answers in the design tree (`answers_in_the_tree` of
-    /// its file), the question of this name is marked `tree` and has the owner's answer to its latest version, and the
-    /// work's change against main changes nothing in the project's design tree: as the engine found it, looking at the
-    /// branch as the round ended.
+    /// The return wrote the change while the question of this name, marked as one whose answer goes into the design
+    /// tree, had the owner's answer to its latest version, and the work's change against main changed nothing in the
+    /// tree. Nothing finds it any more, the tree having no gate (decision
+    /// the-review-alone-checks-that-the-tree-holds-the-choices): it stays so that a return kept as sent back for it is
+    /// read as it was, and the one after it as what completes it.
     ///
-    /// `blocks` are the blocks of the return that this says are wrong: those written with `answers_in_the_tree`. A
-    /// reason kept before they were named has none.
+    /// `blocks` are the blocks of the return that this says are wrong. A reason kept before they were named has none.
     TreeUnchanged {
         name: String,
         #[serde(default)]

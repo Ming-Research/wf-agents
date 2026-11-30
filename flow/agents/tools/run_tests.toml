@@ -182,7 +182,7 @@ whole = "none, since the project declares no workflows: nothing can be run throu
 # any command is run, and nothing was changed.
 [lock]
 not_its_to_change = "Nothing was run: a cell that only reads or only changes tests does not change the work's branch, and the lock files are not tests."
-none_declared = "Nothing was run: the project declares no lock command. Ask the owner, or say in what you hand in that you cannot."
+none_declared = "Nothing was run: the project declares no lock command. Say so in what you hand in."
 commit_named = "Nothing was run: the lock files follow the head of your branch, so no commit can be named. Ask again with none."
 not_on_branch = "Nothing was run: {why}"
 merging = "Nothing was run: a merge is under way in the worktree and is not committed: finish it and commit it, or take it back."
