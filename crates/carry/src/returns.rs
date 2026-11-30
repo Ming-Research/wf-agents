@@ -40,7 +40,8 @@ const OUTPUTS: &str = flow::agents::OUTPUTS;
 /// The field that says why the work changes each file the project protects, as the engine reads it.
 const PROTECTED_CHANGES: &str = "protected_changes";
 
-/// The fields of a question, of either shape, as the engine reads them.
+/// The fields of a question, of either shape, as the engine reads them, the mark `tree` of a form made while questions
+/// had it among them.
 const QUESTION_FIELDS: [&str; 7] = ["name", "waits", "tree", "recommends", "ask", "options", "withdrawn"];
 
 /// A return as the agent writes it: one of the two kinds, or, where it mixes them, both, which the run's check sends
