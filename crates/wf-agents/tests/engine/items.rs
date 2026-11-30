@@ -167,7 +167,7 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
     // The work waits for the items it depends on, at no cell past its limit: the let-go is refused, saying why.
     assert_eq!(
         engine.refuses(&["let-go", "2", "build"]),
-        "The cell build is not at its limit: a cell is let go on only where the work waits at it for the owner past its \
+        "The cell `build` is not at its limit: a cell is let go on only where the work waits at it for the owner past its \
          limit.\n"
     );
     assert_eq!(
