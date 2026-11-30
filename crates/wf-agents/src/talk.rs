@@ -13,7 +13,7 @@ use hyper::{Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck};
+use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck, Unremarked};
 use web::observations::{
     NewObservation, Observation, ObservationAdded, ObservationChangeAsked, ObservationChanges, ObservationsChanged,
     ObservationsPage, TagsPage,
@@ -686,8 +686,8 @@ async fn send<T: DeserializeOwned, B: Serialize>(
 }
 
 /// A question as it stands, in lines: its name, cell and version, by its number, the first line of what it asks, its
-/// options and the owner's answer; of one withdrawn, why.
-fn question(q: &QuestionPage) -> Vec<String> {
+/// options, the owner's answer and the architect's remark, whole or its first line alone; of one withdrawn, why.
+fn question(q: &QuestionPage, whole: bool) -> Vec<String> {
     let by = if q.engine { ", asked by the engine" } else { "" };
     let waits = if q.waits { ", waits" } else { "" };
     let version = q.version.map_or_else(|| "none".to_string(), |n| n.to_string());
@@ -715,6 +715,35 @@ fn question(q: &QuestionPage) -> Vec<String> {
             None => "    unanswered, and no version of its cell's questions names it to answer by".to_string(),
         },
     });
+    lines.extend(remark(q, whole));
+    lines
+}
+
+/// The architect's remark on a question, in lines: when it was written, that it is on what was asked before where the
+/// question was asked anew since, and what it says, whole or its first line alone, then saying how to see the rest; and
+/// of a question that stands unanswered, where its latest version has none yet, how to write one.
+fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(remark) = &q.remark {
+        let before = if q.remarked() { "" } else { " on what was asked before" };
+        let head = format!("    remark{before}, {}:", utc(remark.at));
+        let text = remark.text.trim();
+        let first = first_line(text);
+        match (whole, first == text) {
+            (true, false) => {
+                lines.push(head);
+                lines.extend(text.lines().map(|line| format!("      {line}")));
+            }
+            (false, false) => lines.push(format!("{head} {first} (cut: wf-agents show <work> questions)")),
+            (_, true) => lines.push(format!("{head} {first}")),
+        }
+    }
+    if let (true, false, Some(version)) = (open(q), q.remarked(), q.version) {
+        lines.push(format!(
+            "    no remark on it yet: wf-agents remark <work> {} {version} --text TEXT",
+            q.name
+        ));
+    }
     lines
 }
 
@@ -754,6 +783,9 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
             option,
             ..
         } => format!("Version {version} of the question {question} of work {work} is answered with option {option}."),
+        Act::Remark { question, version, .. } => {
+            format!("The remark on version {version} of the question {question} of work {work} is kept.")
+        }
         Act::Follow { .. } => format!("The item of work {work} is followed."),
         Act::Unfollow { .. } => format!("The item of work {work} is not followed any more."),
         Act::Clear { upto } => format!("What was new in work {work} is cleared up to place {upto}."),
@@ -1570,7 +1602,7 @@ fn show(page: &WorkPage, now: u64) -> String {
         // Those not answered first, which may hold the work for the owner.
         let (waiting, other): (Vec<&QuestionPage>, Vec<&QuestionPage>) = page.questions.iter().partition(|q| open(q));
         let order: Vec<&QuestionPage> = waiting.iter().chain(&other).copied().collect();
-        lines.extend(order.iter().take(SHOWN).flat_map(|q| question(q)));
+        lines.extend(order.iter().take(SHOWN).flat_map(|q| question(q, false)));
         let more = order.len().saturating_sub(SHOWN);
         if more > 0 {
             let of = match waiting.len().saturating_sub(SHOWN) {
@@ -1692,7 +1724,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
             happened.sort_by_key(|(time, _)| *time);
             happened.into_iter().map(|(_, line)| vec![line]).collect()
         }
-        Part::Questions => page.questions.iter().map(question).collect(),
+        Part::Questions => page.questions.iter().map(|q| question(q, true)).collect(),
         Part::Runs => runs(page).map(run_said).collect(),
         Part::Sessions => (page.steps.iter())
             .filter_map(|step| match step {
@@ -2613,6 +2645,26 @@ fn heed(line: &Line, now: u64) -> String {
                 of.item
             ),
         ),
+        Line::Unremarked { of, questions, .. } => {
+            let each: Vec<String> = (questions.iter())
+                .map(|Unremarked { name, version, since }| {
+                    format!("version {version} of {name} ({})", duration(now.saturating_sub(*since)))
+                })
+                .collect();
+            let (them, they) = if questions.len() == 1 {
+                ("a question", "it")
+            } else {
+                ("questions", "them")
+            };
+            (
+                of,
+                format!(
+                    "has {them} the architect has written no remark on: {}: `wf-agents show {} questions` gives {they}",
+                    each.join(", "),
+                    of.work
+                ),
+            )
+        }
         Line::Ended { of, since, now: is } => (
             of,
             format!(
@@ -4900,6 +4952,37 @@ mod tests {
             heed(&ahead, 2 * hour),
             "Item #3 \"item 3\", work W3: has questions the owner may answer ahead: scope (1h 00m), bench (10m 00s)."
         );
+        let mut unremarked = vec![
+            Unremarked {
+                name: "bench".to_string(),
+                version: 2,
+                since: hour + 50 * minute,
+            },
+            Unremarked {
+                name: "scope".to_string(),
+                version: 1,
+                since: hour,
+            },
+        ];
+        let no_remark = |questions: &[Unremarked]| {
+            let line = Line::Unremarked {
+                of: of(3),
+                since: hour,
+                questions: questions.to_vec(),
+            };
+            heed(&line, 2 * hour)
+        };
+        assert_eq!(
+            no_remark(&unremarked),
+            "Item #3 \"item 3\", work W3: has questions the architect has written no remark on: version 2 of bench (10m \
+             00s), version 1 of scope (1h 00m): `wf-agents show 3 questions` gives them."
+        );
+        unremarked.truncate(1);
+        assert_eq!(
+            no_remark(&unremarked),
+            "Item #3 \"item 3\", work W3: has a question the architect has written no remark on: version 2 of bench (10m \
+             00s): `wf-agents show 3 questions` gives it."
+        );
         let paused = item(4, false, &[], &[]).work.now;
         let unexplained = Line::Unexplained {
             of: of(4),
@@ -5477,6 +5560,7 @@ mod tests {
                     at: n,
                     why: None,
                 }),
+                remark: None,
                 skipped: None,
             })
             .collect();
@@ -5584,6 +5668,150 @@ mod tests {
         );
         assert_eq!(few.lines().filter(|l| l.starts_with("  run ")).count(), 3, "{few}");
         assert!(!few.contains(" earlier: ") && !few.contains(" more"), "{few}");
+    }
+
+    /// Question `scope` of version 2 as its page gives it, not answered, with this remark.
+    fn scope(remark: Option<web::works::RemarkPage>) -> QuestionPage {
+        QuestionPage {
+            name: "scope".to_string(),
+            cell: "plan".to_string(),
+            version: Some(2),
+            engine: false,
+            waits: true,
+            withdrawn: None,
+            ask: Some("Which scope?".to_string()),
+            options: Vec::new(),
+            recommends: None,
+            answer: None,
+            remark,
+            skipped: None,
+        }
+    }
+
+    /// The remark of this version, written at the start of 1970, saying this.
+    fn remark_of(version: Option<u64>, text: &str) -> Option<web::works::RemarkPage> {
+        Some(web::works::RemarkPage {
+            version,
+            at: 0,
+            text: text.to_string(),
+        })
+    }
+
+    /// The lines of a question after what it asks and whether it is answered: those of its remark.
+    fn remark_lines(q: &QuestionPage, whole: bool) -> Vec<String> {
+        question(q, whole).split_off(2)
+    }
+
+    const NONE_YET: &str = "    no remark on it yet: wf-agents remark <work> scope 2 --text TEXT";
+
+    // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that it is
+    // on what was asked before where the question was asked anew since; and that its latest version has none, with how to
+    // write one, where it stands unanswered. Fails where a remark on an earlier version is taken for one on the latest, or
+    // where an answered question or one no version names is said to want one.
+    #[test]
+    fn a_question_is_shown_with_its_remark_or_that_its_latest_version_has_none_yet() {
+        assert_eq!(remark_lines(&scope(None), false), [NONE_YET]);
+        assert_eq!(
+            remark_lines(&scope(remark_of(Some(2), "Take 1.")), false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+        );
+        for earlier in [Some(1), None] {
+            assert_eq!(
+                remark_lines(&scope(remark_of(earlier, "Take 1.")), false),
+                [
+                    "    remark on what was asked before, 1970-01-01 00:00 UTC: Take 1.",
+                    NONE_YET
+                ]
+            );
+        }
+        // Answered, it wants no remark, and the one it has is shown.
+        let answered = |remark| QuestionPage {
+            answer: Some(web::works::AnswerPage {
+                option: 1,
+                at: 5,
+                why: None,
+            }),
+            ..scope(remark)
+        };
+        assert_eq!(remark_lines(&answered(None), false), Vec::<String>::new());
+        assert_eq!(
+            remark_lines(&answered(remark_of(Some(2), "Take 1.")), false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+        );
+        // No version of its cell's questions names it, so none can be written on it.
+        let unnamed = QuestionPage {
+            version: None,
+            ..scope(None)
+        };
+        assert_eq!(remark_lines(&unnamed, false), Vec::<String>::new());
+    }
+
+    // Reference: principle a-look-brings-back-little: among the rest of a work a remark is one line, cut and saying how to
+    // see it whole, however long it is; the questions alone give it whole, line by line. Fails where a remark's length
+    // reaches what `show` prints of the work, or where the whole is not given or the cut not said.
+    #[test]
+    fn a_remark_is_one_line_among_the_rest_of_a_work_and_whole_among_its_questions() {
+        let lines = scope(remark_of(Some(2), "Take 1.\n\nIt is short.\n"));
+        assert_eq!(
+            remark_lines(&lines, false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1. (cut: wf-agents show <work> questions)"]
+        );
+        assert_eq!(
+            remark_lines(&lines, true),
+            [
+                "    remark, 1970-01-01 00:00 UTC:",
+                "      Take 1.",
+                "      ",
+                "      It is short."
+            ]
+        );
+        let long = scope(remark_of(Some(2), &"字".repeat(5_000)));
+        let cut = remark_lines(&long, false);
+        assert_eq!(cut.len(), 1);
+        assert!(cut[0].chars().count() < 2 * PARAGRAPH, "{}", cut[0].chars().count());
+        assert!(
+            cut[0].ends_with("… (cut: wf-agents show <work> questions)"),
+            "{}",
+            cut[0]
+        );
+        assert!(remark_lines(&long, true).concat().contains(&"字".repeat(5_000)));
+        // The part of a work that is its questions gives each remark so.
+        let mut page = work(0, 0, 0, 1, 1);
+        page.questions[0].remark = remark_of(Some(1), "Take 1.\nIt is short.");
+        assert!(
+            show_part(&page, Part::Questions, 1).ends_with(":\n      Take 1.\n      It is short."),
+            "{}",
+            show_part(&page, Part::Questions, 1)
+        );
+        assert!(show(&page, 0).contains(": Take 1. (cut: wf-agents show <work> questions)\n"));
+    }
+
+    // A remark that is kept is said with what it is on.
+    #[test]
+    fn a_remark_that_is_kept_is_said_with_the_version_and_the_question_it_is_on() {
+        let act = Act::Remark {
+            question: "scope".to_string(),
+            version: 2,
+            text: "Take 1.".to_string(),
+        };
+        assert_eq!(
+            done(7, &act, None),
+            "The remark on version 2 of the question scope of work W7 is kept."
+        );
+    }
+
+    // A remark is on a version of a question of a work, and is given its text by one of two ways: the command has no default
+    // for any of them. Fails where it is read with one left out, with both texts or with a version that is no number.
+    #[test]
+    fn a_remark_is_refused_where_it_does_not_say_what_it_is_on_or_what_it_says() {
+        use clap::Parser;
+        let said = |args: &[&str]| crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        assert!(said(&["remark", "7", "scope", "2", "--text", "Take 1."]).is_ok());
+        assert!(said(&["remark", "7", "scope", "2", "--file", "remark.md"]).is_ok());
+        assert!(said(&["remark", "7", "scope", "2"]).is_err());
+        assert!(said(&["remark", "7", "scope", "--text", "Take 1."]).is_err());
+        assert!(said(&["remark", "7", "scope", "latest", "--text", "Take 1."]).is_err());
+        assert!(said(&["remark", "7", "scope", "2", "--text", "Take 1.", "--file", "remark.md"]).is_err());
     }
 
     // A round's miss of its session's cache says why: what differed, that the records do not say, or that nothing

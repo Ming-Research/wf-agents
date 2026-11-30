@@ -13,9 +13,11 @@
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
 //! slots free while items could be let on, as `wf-agents candidates` counts them; an item that has
 //! not ended, is not a deliverable, and that no item that has not ended depends on, so that it stands at a root; and a
-//! work the owner paused without saying why; and, from the talks between the owner and the architect ([`Talks`]), an
-//! item whose owner's words the architect has not answered. Two things are said once, as they come, and never again: a work that
-//! ended, and a work that came to wait for items none of which is going on.
+//! work the owner paused without saying why; and what the owner waits on the architect for: from the talks between the
+//! two ([`Talks`]), an item whose owner's words the architect has not answered, and, of a work that has not ended, the
+//! questions the owner may answer whose latest version has no remark of the architect's. Neither is the owner's to end,
+//! and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
+//! that came to wait for items none of which is going on.
 //!
 //! Everything else stands until it is handled. Each thing is given at once where it came to stand since the read the
 //! mark was given at, and everything that stands is given whole, most pressing first, at the first request and again
@@ -43,6 +45,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
+use decide::questions::Standing;
 use driver::Driver;
 use driver::attention::{self as of, Heed};
 use serde::{Deserialize, Serialize};
@@ -193,6 +196,13 @@ pub enum Line {
     /// The owner said something in the item's talk that the architect has not answered, since this time: so many
     /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
     Talk { of: Of, since: u64, messages: u64 },
+    /// These questions of the work the owner may answer, now or ahead, have no remark of the architect's on their latest
+    /// version, since the oldest of those versions was asked.
+    Unremarked {
+        of: Of,
+        since: u64,
+        questions: Vec<Unremarked>,
+    },
     /// The work ended, merged or cancelled.
     Ended { of: Of, since: u64, now: Now },
 }
@@ -211,6 +221,16 @@ pub struct Of {
 #[serde(rename_all = "camelCase")]
 pub struct Asked {
     pub name: String,
+    pub since: u64,
+}
+
+/// A question whose latest version has no remark of the architect's: its name, that version, by its number among the
+/// versions of its cell's questions, and when it was asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unremarked {
+    pub name: String,
+    pub version: u64,
     pub since: u64,
 }
 
@@ -382,6 +402,7 @@ impl Line {
             Line::Ended { of, .. } => (15, of.work, ""),
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
             Line::Talk { of, .. } => (17, of.work, ""),
+            Line::Unremarked { of, .. } => (18, of.work, ""),
         };
         let bytes = std::iter::once(kind).chain(work.to_le_bytes()).chain(name.bytes());
         let hash = bytes.fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -410,6 +431,7 @@ impl Line {
             | Line::Root { since, .. }
             | Line::Idle { since, .. }
             | Line::Talk { since, .. }
+            | Line::Unremarked { since, .. }
             | Line::Ended { since, .. } => *since,
         }
     }
@@ -681,6 +703,22 @@ pub(crate) fn gather(
                 things.push(thing(line, 4, Time(newest), work));
             }
         }
+        // A work at fault takes no remark and no answer, and one whose state cannot be worked out has questions that
+        // cannot be read: each has its own line.
+        if !matches!(s.now, Now::Fault { .. } | Now::Broken { .. }) {
+            let questions = unremarked(driver, item)?;
+            if let (Some(oldest), Some(newest)) = (
+                questions.iter().map(|q| q.since).min(),
+                questions.iter().map(|q| q.since).max(),
+            ) {
+                let line = Line::Unremarked {
+                    of: of_item(item),
+                    since: oldest,
+                    questions,
+                };
+                things.push(thing(line, 2, Time(newest), work));
+            }
+        }
         if let Some(since) = unexplained(driver, work) {
             let line = Line::Unexplained {
                 of: of_item(item),
@@ -829,27 +867,61 @@ fn of_item(item: &Item) -> Of {
     }
 }
 
+/// The questions of the item's work, as the page has them, each with when its latest version was asked.
+fn questions(driver: &Driver, item: &Item) -> Result<Vec<(QuestionPage, u64)>, Failed> {
+    let kept = kept_of(driver, item)?;
+    let standing = decide::questions::questions(&kept.work.records);
+    (QuestionPage::all(&kept).map_err(Failed::Broken)?.into_iter())
+        .map(|q| -> Result<(QuestionPage, u64), Failed> {
+            let asked = (standing.get(q.name.as_str())).and_then(|standing| kept.work.time_of(standing.latest.at));
+            match asked {
+                Some(at) => Ok((q, at.0)),
+                None => {
+                    let (work, name) = (kept.head.number, &q.name);
+                    Err(Failed::Broken(Broken(format!(
+                        "{work} has no time its question {name} was asked at"
+                    ))))
+                }
+            }
+        })
+        .collect()
+}
+
+/// The item's work, as the driver holds it.
+fn kept_of<'a>(driver: &'a Driver, item: &Item) -> Result<driver::Kept<'a>, Failed> {
+    let work = WorkNumber(item.work.number);
+    (driver.work(work)).ok_or_else(|| Failed::Broken(Broken(format!("there is no work {work}"))))
+}
+
 /// The questions of the item's work the owner may answer ahead, as the page counts them ([`QuestionPage::ahead`]),
 /// each with when its latest version was asked.
 fn ahead(driver: &Driver, item: &Item) -> Result<Vec<Asked>, Failed> {
-    let work = WorkNumber(item.work.number);
-    let kept = (driver.work(work)).ok_or_else(|| Failed::Broken(Broken(format!("there is no work {work}"))))?;
-    let questions = QuestionPage::all(&kept).map_err(Failed::Broken)?;
-    let standing = decide::questions::questions(&kept.work.records);
-    let asked = |name: &str| -> Result<u64, Failed> {
-        (standing.get(name))
-            .and_then(|q| kept.work.time_of(q.latest.at))
-            .map(|at| at.0)
-            .ok_or_else(|| Failed::Broken(Broken(format!("{work} has no time its question {name} was asked at"))))
-    };
-    (QuestionPage::ahead_of(&questions, &item.work.waits).into_iter())
-        .map(|q| -> Result<Asked, Failed> {
-            Ok(Asked {
-                name: q.name.clone(),
-                since: asked(&q.name)?,
+    Ok((questions(driver, item)?.into_iter())
+        .filter(|(q, _)| q.is_ahead(&item.work.waits))
+        .map(|(q, since)| Asked { name: q.name, since })
+        .collect())
+}
+
+/// The questions of the item's work the owner may answer, now or ahead, whose latest version has no remark of the
+/// architect's.
+fn unremarked(driver: &Driver, item: &Item) -> Result<Vec<Unremarked>, Failed> {
+    // The records say whether there can be one, and most works have none: the page of a work's questions is worked out
+    // of the whole work, and is not, for every work at every read, where there can be none.
+    let kept = kept_of(driver, item)?;
+    let lacks = |q: &Standing<'_>| q.unanswered() && work::remark::on_version(kept.work, q.latest.at).is_none();
+    if !decide::questions::questions(&kept.work.records).values().any(lacks) {
+        return Ok(Vec::new());
+    }
+    Ok((questions(driver, item)?.into_iter())
+        .filter(|(q, _)| q.open() && !q.remarked())
+        .filter_map(|(q, since)| {
+            Some(Unremarked {
+                version: q.version?,
+                name: q.name,
+                since,
             })
         })
-        .collect()
+        .collect())
 }
 
 /// When the owner paused the work and said no reason, where that is its pause.

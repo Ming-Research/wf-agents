@@ -221,7 +221,7 @@ pub enum Message {
     },
 }
 
-/// What the owner does to a work.
+/// What the owner, or the architect, does to a work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
     /// Writes a block people write.
@@ -266,6 +266,13 @@ pub enum Act {
         question: String,
         version: u64,
         option: u64,
+    },
+    /// Writes the architect's remark on this version of a question, by its number among the versions of its cell's
+    /// questions, for the owner to read with it.
+    Remark {
+        question: String,
+        version: u64,
+        text: String,
     },
     /// Follows the work's item, for this reason where one is given; one followed already is left as it is.
     Follow {
@@ -973,6 +980,26 @@ impl Service {
                 version,
                 option,
             },
+            Act::Remark {
+                question,
+                version,
+                text,
+            } => {
+                // Read back once the driver has kept it, as a message of the talk is: a work held at fault keeps nothing
+                // more of what happens to it.
+                let remarks = |driver: &Driver| driver.work(work).map(|kept| kept.work.remarks.len());
+                let before = remarks(&self.driver).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let remarked = Event::Remarked {
+                    question,
+                    version,
+                    text,
+                };
+                let todos = (self.driver.happened(now, work, remarked)).map_err(Refusal::Failed)?;
+                if remarks(&self.driver) != Some(before + 1) {
+                    return Err(Refusal::AtFault(work));
+                }
+                return Ok((todos, acted));
+            }
             Act::Follow { why } => Event::Followed { added: false, why },
             Act::Unfollow { why } => Event::Unfollowed { why },
             Act::Clear { upto } => Event::Cleared { upto: Seq(upto) },

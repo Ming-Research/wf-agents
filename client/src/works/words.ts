@@ -554,6 +554,9 @@ export const TALK_WORDS = {
   waiting: 'The architect has not answered it yet',
 } as const;
 
+/// What the architect's remark on a question says, where the question was asked anew since it was written.
+export const REMARK_WORDS = { before: 'on what was asked before' } as const;
+
 /// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
 /// work shares, the source outside the work, or else the cells, for a
 /// precondition only they make hold, the source a work waits on, and the work that holds the project's turn. None for

@@ -876,6 +876,14 @@ export interface Dependency {
   main: boolean;
 }
 
+/// The architect's remark on a question: the version it is on, by its number among the versions of the questions of the
+/// cell the question belongs to, none where that version is another cell's; when it was written, and what it says.
+export interface Remark {
+  version: number | null;
+  at: number;
+  text: string;
+}
+
 /// A question put to the owner, as it stands: its latest version, with the keys a return writes it with, and the
 /// owner's answer to that version, where there is one.
 export interface Question {
@@ -898,6 +906,9 @@ export interface Question {
   recommends: number | null;
   /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said.
   answer: { option: number; at: number; why: string | null } | null;
+  /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was
+  /// asked anew since. None while it has none; absent from an engine that does not give it.
+  remark?: Remark | null;
   /// Why its cell does not run now, where its condition does not hold: a question of such a cell holds the work at no
   /// cell. None while the cell runs; absent from an engine that does not give it.
   skipped?: string | null;
