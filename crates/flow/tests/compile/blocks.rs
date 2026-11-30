@@ -241,26 +241,27 @@ fn a_block_of_a_source_the_engine_fills_texts_for_gives_each_text() {
         keys: keys.iter().map(|k| k.to_string()).collect(),
     };
     let needs = wanting("main", &["text", "between"]);
+    // The flow gives `text` for `main` and not `between`; with its `writes` taken out it gives neither.
+    let none = edit(
+        valid(),
+        FLOW_FILE,
+        "\n[blocks.main.writes]\ntext = \"The main branch {main} is at {head}.\"\n",
+        "",
+    );
     assert_eq!(
-        faults_with(&valid(), &needs),
+        faults_with(&none, &needs),
         [at(FLOW_FILE, "blocks.main.writes", lacking(&["text", "between"]))]
     );
     // One given leaves the other lacking; both given compile.
-    let one = edit(
-        valid(),
-        FLOW_FILE,
-        "outside = \"main\"",
-        "outside = \"main\"\nwrites = { text = \"Main is at {head}.\" }",
-    );
     assert_eq!(
-        faults_with(&one, &needs),
+        faults_with(&valid(), &needs),
         [at(FLOW_FILE, "blocks.main.writes", lacking(&["between"]))]
     );
     let both = edit(
         valid(),
         FLOW_FILE,
-        "outside = \"main\"",
-        "outside = \"main\"\nwrites = { text = \"Main is at {head}.\", between = \", \" }",
+        "text = \"The main branch {main} is at {head}.\"\n",
+        "text = \"The main branch {main} is at {head}.\"\nbetween = \", \"\n",
     );
     assert!(flow::compile(&both, &needs).is_ok());
     // A source whose blocks are not asked for texts is let be, and so is a text asked of a source no block has.
