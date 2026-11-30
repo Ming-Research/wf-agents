@@ -5,7 +5,7 @@
 //! `#[cfg(test)]` module, with a Rust parser, and finds:
 //! - the calls `unwrap_or`, `unwrap_or_default`, `map_or`, `map_or_else`, any `ok()`, and `unwrap_or_else` unless its
 //!   closure refuses, also written as a path to the method of `Option` or `Result` (`Option::unwrap_or(o, 0)`,
-//!   `Result::ok`), called or handed on as a function;
+//!   `<Option<u8>>::unwrap_or(o, 0)`, `Result::ok`), called or handed on as a function;
 //! - `let _ =` and `_ =`;
 //! - the side of an error that carries on: an arm `Err(_)`, `Err(..)` or `Err(_name)`, the `_` arm of a `match` that has
 //!   an `Ok(..)` arm, the body of `if let Err(_)`, the `else` of `if let Ok(..)` (none is one that carries on),

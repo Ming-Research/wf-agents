@@ -32,21 +32,21 @@ of each part.
    `silent` of the command crate, which parses each source with `syn`; for the page it is the test
    `default-reason.test.ts`, which runs the rule of `default-reason.ts` through ESLint's `Linter` with the comments
    that switch rules off ignored, so that none can hide a place. Both find `unwrap_or`, `unwrap_or_default`,
-   `unwrap_or_else`, `map_or`, `map_or_else`, any `.ok()` (also written `Option::unwrap_or(..)` or `Result::ok`,
-   called or handed on), `let _ =`, `_ =` and the side of an error that carries on (an `Err(_)` arm, the `_` arm
-   beside an `Ok(..)` arm, `if let Err(_)`, the `else` of `if let Ok(..)`, `while let Ok(..)`, the `else` of `let
-   Ok(..) = .. else`; an `Ok(..)` inside a tuple or `Some(..)` counts as one) in Rust, in the arguments of a macro
-   too; and `??`, `??=`, `||` with a literal, a signed number, a template without a substitution, an array, an object
-   or a `new` on its right, a `catch` or a `.catch(..)` that does not end in a `throw`, and a `.then` given two
-   handlers on the page, in its scripts (`.js`, `.mjs`) as in its TypeScript. A place that ends in `panic!`,
-   `unreachable!`, `todo!`, `unimplemented!`, `std::process::exit` or a new `Err(..)`, or in a `throw`, refuses the
-   failure and needs nothing; any other place needs a comment `// default: <why this value is right>` on its line or
-   in the comment lines that end directly above it, and an empty reason, a doc comment or a blank line between does
-   not count. Which sources are tests is read from `[tests].paths` of `wf-agents.toml` by each guard, never listed
-   again; a declaration, a file or a source that cannot be read or parsed, and no source at all, fail the guard, and
-   no file or function is exempt by name. Each guard has tests on small sources: each way to default or to drop a
-   failure found with no reason and passed with one, a reason too far, empty or in a doc comment not counting, what
-   refuses passed, and each failure to read stopping the guard.
+   `unwrap_or_else`, `map_or`, `map_or_else`, any `.ok()` (also written `Option::unwrap_or(..)`,
+   `<Option<u8>>::unwrap_or(..)` or `Result::ok`, called or handed on), `let _ =`, `_ =` and the side of an error that
+   carries on (an `Err(_)` arm, the `_` arm beside an `Ok(..)` arm, `if let Err(_)`, the `else` of `if let Ok(..)`,
+   `while let Ok(..)`, the `else` of `let Ok(..) = .. else`; an `Ok(..)` inside a tuple or `Some(..)` counts as one)
+   in Rust, in the arguments of a macro too; and `??`, `??=`, `||` with a literal, a signed number, a template without
+   a substitution, an array, an object, a `new` or `void 0` on its right, a `catch` or a `.catch(..)` that does not
+   end in a `throw`, and a `.then` given two handlers on the page, in its scripts (`.js`, `.mjs`) as in its
+   TypeScript. A place that ends in `panic!`, `unreachable!`, `todo!`, `unimplemented!`, `std::process::exit` or a new
+   `Err(..)`, or in a `throw`, refuses the failure and needs nothing; any other place needs a comment `// default:
+   <why this value is right>` on its line or in the comment lines that end directly above it, and an empty reason, a
+   doc comment or a blank line between does not count. Which sources are tests is read from `[tests].paths` of
+   `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read or
+   parsed, and no source at all, fail the guard, and no file or function is exempt by name. Each guard has tests on
+   small sources: each way to default or to drop a failure found with no reason and passed with one, a reason too far,
+   empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
 
 4. **Random histories.** The engine is kept right by simulated histories run at every change: agents whose returns
    are drawn from all the flow allows, an owner who confirms, refuses, comments, pauses and cancels at any moment, an
