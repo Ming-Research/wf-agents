@@ -2264,7 +2264,7 @@ pub struct Engine {
     /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
     pub going: u64,
     /// The works that stand paused in a batch, which Start all lets on.
-    pub stopped: Stopped,
+    pub paused_together: PausedTogether,
     /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches, on
     /// until they switch it off.
     pub keep_warm: bool,
@@ -2287,7 +2287,7 @@ pub struct Stopping {
 /// one by one. A work paused or let on by hand since is none of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Stopped {
+pub struct PausedTogether {
     /// How many works stand paused in a batch the owner pressed.
     pub by_owner: u64,
     /// How many works stand paused in a batch the engine pressed.
@@ -3741,10 +3741,10 @@ impl NewItem {
     }
 }
 
-impl Stopped {
+impl PausedTogether {
     /// The works paused in a batch as the driver counts them.
-    pub fn of(together: driver::PausedTogether) -> Stopped {
-        Stopped {
+    pub fn of(together: driver::PausedTogether) -> PausedTogether {
+        PausedTogether {
             by_owner: together.by_owner as u64,
             by_engine: together.by_engine as u64,
             since: together.since().map(|since| since.0),
@@ -3760,7 +3760,7 @@ impl Engine {
             slots: slots.slots as u64,
             taken: slots.taken as u64,
             going: driver.works_going_on() as u64,
-            stopped: Stopped::of(driver.paused_together()),
+            paused_together: PausedTogether::of(driver.paused_together()),
             keep_warm: driver.keeping_warm(),
             stopping: driver.stopping().map(|stop| Stopping {
                 since: stop.since.0,

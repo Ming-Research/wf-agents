@@ -42,7 +42,7 @@ async fn the_engine_says_its_slots_and_how_many_works_go_on_and_stand_paused_tog
             "slots": 2,
             "taken": 0,
             "going": 0,
-            "stopped": { "byOwner": 0, "byEngine": 0, "since": null },
+            "pausedTogether": { "byOwner": 0, "byEngine": 0, "since": null },
             "keepWarm": true,
             "stopping": null,
         })
@@ -75,9 +75,9 @@ async fn pause_all_pauses_each_work_going_on_and_holds_no_work_added_after_it_an
     );
     let engine = get_json(router, "/api/v1/engine").await;
     assert_eq!(engine["going"], 0, "{engine}");
-    assert_eq!(engine["stopped"]["byOwner"], 1, "{engine}");
-    assert_eq!(engine["stopped"]["byEngine"], 0, "{engine}");
-    assert!(engine["stopped"]["since"].as_u64() >= Some(START), "{engine}");
+    assert_eq!(engine["pausedTogether"]["byOwner"], 1, "{engine}");
+    assert_eq!(engine["pausedTogether"]["byEngine"], 0, "{engine}");
+    assert!(engine["pausedTogether"]["since"].as_u64() >= Some(START), "{engine}");
     let summary = get_json(router, "/api/v1/works/1").await["summary"].clone();
     assert_eq!(summary["paused"], "owner", "{summary}");
     assert_eq!(summary["batch"], 1, "{summary}");
@@ -102,8 +102,8 @@ async fn pause_all_pauses_each_work_going_on_and_holds_no_work_added_after_it_an
         (StatusCode::NO_CONTENT, Value::Null)
     );
     let engine = get_json(router, "/api/v1/engine").await;
-    assert_eq!(engine["stopped"]["byOwner"], 0, "{engine}");
-    assert_eq!(engine["stopped"]["since"], Value::Null, "{engine}");
+    assert_eq!(engine["pausedTogether"]["byOwner"], 0, "{engine}");
+    assert_eq!(engine["pausedTogether"]["since"], Value::Null, "{engine}");
     assert_eq!(
         get_json(router, "/api/v1/works/1").await["summary"]["now"]["kind"],
         "round"
@@ -132,7 +132,7 @@ async fn the_works_paused_together_are_no_candidates_to_let_on_and_a_work_added_
         post(router, "/api/v1/engine/acts", &json!({ "kind": "pause" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
-    assert_eq!(get_json(router, "/api/v1/engine").await["stopped"]["byOwner"], 1);
+    assert_eq!(get_json(router, "/api/v1/engine").await["pausedTogether"]["byOwner"], 1);
     assert_eq!(
         candidates(&get_json(router, "/api/v1/plan/candidates").await),
         vec![json!(2)],
@@ -231,7 +231,7 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
     let running = crate::running_on(Box::new(store::Store::open(&path).unwrap()), dir);
     let router = &running.router;
     assert_eq!(
-        get_json(router, "/api/v1/engine").await["stopped"],
+        get_json(router, "/api/v1/engine").await["pausedTogether"],
         json!({ "byOwner": 0, "byEngine": 1, "since": START })
     );
     let attention = get_json(router, "/api/v1/attention").await;
@@ -268,7 +268,10 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
         post(router, "/api/v1/engine/acts", &json!({ "kind": "resume" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
-    assert_eq!(get_json(router, "/api/v1/engine").await["stopped"]["byEngine"], 0);
+    assert_eq!(
+        get_json(router, "/api/v1/engine").await["pausedTogether"]["byEngine"],
+        0
+    );
     // Let on, nothing of it is left to wait for.
     assert_eq!(get_json(router, "/api/v1/items").await["waits"], json!([]));
 }

@@ -27,7 +27,7 @@ afterEach(() => {
 /// The works' fixtures with an engine, and the system's, each read counted; the parts that listen are told of a change
 /// when the test says.
 function sources(
-  engine: Engine = { slots: 2, taken: 1, going: 2, stopped: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true },
+  engine: Engine = { slots: 2, taken: 1, going: 2, pausedTogether: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true },
 ) {
   const listening = new Set<{ onChanged: (c: Changed) => void; onOpened: () => void }>();
   const asked: number[][] = [];
@@ -169,7 +169,7 @@ describe('the System view', () => {
   });
 
   it('says how the engine stands now: the works paused together, its slots, the copies, the works by where they stand, the rounds under way', async () => {
-    const s = sources({ slots: 3, taken: 1, going: 4, stopped: { byOwner: 5, byEngine: 0, since: Date.now() }, keepWarm: true });
+    const s = sources({ slots: 3, taken: 1, going: 4, pausedTogether: { byOwner: 5, byEngine: 0, since: Date.now() }, keepWarm: true });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     expect(container.querySelector('.view-facts')).toBeNull();
@@ -282,7 +282,7 @@ describe('the System view', () => {
       slots: 3,
       taken: 1,
       going: 2,
-      stopped: { byOwner: 0, byEngine: 0, since: null },
+      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
       keepWarm: true,
       stopping: { since: Date.now(), atOnce: false },
     });

@@ -295,7 +295,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         println!("The owner's pages are at {}", works_page(address));
         println!("wf-agents {}", crate::VERSION);
-        if web::works::Engine::of(service.driver()).stopped.by_engine > 0 {
+        if web::works::Engine::of(service.driver()).paused_together.by_engine > 0 {
             println!(
                 "Works were going on when the engine stopped: each is paused until the owner has looked and lets them \
                  go on with `wf-agents resume --all`."

@@ -38,10 +38,10 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   // How many works go on and how many stand paused together, by who pressed; with the mocks, made-up ones.
   const everyone = items?.items.length ?? 0;
   const going = mocks ? (mock.paused ? 0 : everyone) : (real?.going ?? 0);
-  const byOwner = mocks ? (mock.paused ? everyone : 0) : (real?.stopped.byOwner ?? 0);
-  const byEngine = mocks ? 0 : (real?.stopped.byEngine ?? 0);
+  const byOwner = mocks ? (mock.paused ? everyone : 0) : (real?.pausedTogether.byOwner ?? 0);
+  const byEngine = mocks ? 0 : (real?.pausedTogether.byEngine ?? 0);
   const together = byOwner + byEngine;
-  const since = mocks ? null : (real?.stopped.since ?? null);
+  const since = mocks ? null : (real?.pausedTogether.since ?? null);
   const warm = mocks ? mock.keepWarm : real !== null && real.keepWarm;
   const setWarm = (on: boolean) => {
     if (mocks) {
@@ -84,7 +84,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   // A stop holds every work as a pause does, until the engine ends: it is drawn as a pause that rounds finish under.
   const stopping = !mocks && real?.stopping != null;
   const rounds = `${running} ${running === 1 ? 'round' : 'rounds'}`;
-  // The works stopped together are said after how the engine stands, and the dot is the red of the engine's own pause
+  // The works paused together are said after how the engine stands, and the dot is the red of the engine's own pause
   // while any work it paused as it started again stands paused, though a later batch was the owner's, as the one line
   // that waits for the owner is.
   const [dot, base] = stopping

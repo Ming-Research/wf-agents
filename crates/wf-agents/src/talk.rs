@@ -861,7 +861,7 @@ async fn together(address: SocketAddr, pausing: bool) -> Result<String, String> 
 /// What Pause all or Start all did, from the engine before and after it: how many works it paused or let on, and where it
 /// moved none, that none was going on or none stood paused together, said alone; else the engine as it stands.
 fn pressed(pausing: bool, before: &Engine, after: &Engine) -> String {
-    let together = |engine: &Engine| engine.stopped.by_owner + engine.stopped.by_engine;
+    let together = |engine: &Engine| engine.paused_together.by_owner + engine.paused_together.by_engine;
     let (moved, none) = match pausing {
         true => (
             together(after).saturating_sub(together(before)),
@@ -897,7 +897,7 @@ fn standing(engine: &Engine) -> String {
             engine.taken, engine.slots
         );
     }
-    let held = &engine.stopped;
+    let held = &engine.paused_together;
     let paused = match (held.by_owner, held.by_engine) {
         (0, 0) => "Works go on".to_string(),
         (owner, 0) => {

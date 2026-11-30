@@ -19,7 +19,7 @@ afterEach(() => {
 
 /// An engine with works going on and none paused together, with these parts of it changed.
 function engineWith(part: Partial<EngineState> = {}): EngineState {
-  return { slots: 3, taken: 1, going: 5, stopped: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true, ...part };
+  return { slots: 3, taken: 1, going: 5, pausedTogether: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true, ...part };
 }
 
 /// The bar's engine part, on an engine that stands so, and the fixtures' items; the acts the owner does on it are given
@@ -83,12 +83,12 @@ describe("the bar's engine part", () => {
     expect(none.querySelector('.engine-dot-run')).not.toBeNull();
 
     const stopped = await drawn(
-      engineWith({ going: 0, stopped: { byOwner: 3, byEngine: 0, since: Date.now() } }),
+      engineWith({ going: 0, pausedTogether: { byOwner: 3, byEngine: 0, since: Date.now() } }),
     );
     expect(buttons(stopped).filter((b) => /all$/.test(b))).toEqual(['Start all']);
 
     const both = await drawn(
-      engineWith({ going: 1, stopped: { byOwner: 0, byEngine: 93, since: Date.now() } }),
+      engineWith({ going: 1, pausedTogether: { byOwner: 0, byEngine: 93, since: Date.now() } }),
     );
     expect(buttons(both).filter((b) => /all$/.test(b))).toEqual(['Pause all', 'Start all']);
   });
@@ -99,19 +99,19 @@ describe("the bar's engine part", () => {
   it('says how many works stand paused together, by who, and its dot is red while the engine\'s batch stands', async () => {
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
     const base = `Running: ${running} ${running === 1 ? 'round' : 'rounds'}`;
-    const owners = await drawn(engineWith({ going: 0, stopped: { byOwner: 3, byEngine: 0, since: Date.now() } }));
+    const owners = await drawn(engineWith({ going: 0, pausedTogether: { byOwner: 3, byEngine: 0, since: Date.now() } }));
     expect(owners.querySelector('.engine-words')?.textContent).toBe(`${base}, 3 paused together`);
     expect(owners.querySelector('.engine-dot-paused')).not.toBeNull();
     expect(owners.querySelector('.engine-dot-held')).toBeNull();
     expect(owners.querySelector('.engine-state')?.getAttribute('title')).toContain('3 works stand paused together: 3 by you');
 
-    const engines = await drawn(engineWith({ going: 1, stopped: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 } }));
+    const engines = await drawn(engineWith({ going: 1, pausedTogether: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 } }));
     expect(engines.querySelector('.engine-words')?.textContent).toMatch(/, 93 paused together$/);
     expect(engines.querySelector('.engine-dot-held')).not.toBeNull();
     expect(engines.querySelector('.engine-state')?.getAttribute('title')).toContain('93 by the engine as it started again');
 
     // The owner pressed Pause all after the engine's batch, and the engine's works still stand: the dot stays red.
-    const mixed = await drawn(engineWith({ going: 0, stopped: { byOwner: 2, byEngine: 90, since: 1_700_000_000_000 } }));
+    const mixed = await drawn(engineWith({ going: 0, pausedTogether: { byOwner: 2, byEngine: 90, since: 1_700_000_000_000 } }));
     expect(mixed.querySelector('.engine-words')?.textContent).toBe(`${base}, 92 paused together`);
     expect(mixed.querySelector('.engine-dot-held')).not.toBeNull();
     const title = mixed.querySelector('.engine-state')?.getAttribute('title') ?? '';
@@ -123,7 +123,7 @@ describe("the bar's engine part", () => {
   // the letting on of each work that stands paused together.
   it('sends Pause all as a pause and Start all as a resume', async () => {
     const acts: EngineAct[] = [];
-    const bar = await drawn(engineWith({ going: 1, stopped: { byOwner: 0, byEngine: 2, since: Date.now() } }), acts);
+    const bar = await drawn(engineWith({ going: 1, pausedTogether: { byOwner: 0, byEngine: 2, since: Date.now() } }), acts);
     press(bar, 'Pause all');
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));

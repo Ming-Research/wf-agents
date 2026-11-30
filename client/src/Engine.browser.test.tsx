@@ -65,7 +65,7 @@ describe("the bar's engine part with works stopped together and one let on", () 
     slots: 3,
     taken: 1,
     going: 1,
-    stopped: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 },
+    pausedTogether: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 },
     keepWarm: true,
   };
 
@@ -107,7 +107,7 @@ describe("the bar's engine part with works stopped together and one let on", () 
     const owners = await (async () => {
       root?.unmount();
       host?.remove();
-      return drawn({ ...after, stopped: { byOwner: 93, byEngine: 0, since: 1_700_000_000_000 } }, 1000);
+      return drawn({ ...after, pausedTogether: { byOwner: 93, byEngine: 0, since: 1_700_000_000_000 } }, 1000);
     })();
     const grey = getComputedStyle(owners.querySelector('.engine-dot') as HTMLElement);
     expect(grey.backgroundColor).toBe(named('background-color', 'var(--muted)'));

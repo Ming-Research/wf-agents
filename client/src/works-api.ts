@@ -1144,7 +1144,7 @@ export interface Engine {
   /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
   going: number;
   /// The works that stand paused in a batch, which Start all lets on.
-  stopped: Stopped;
+  pausedTogether: PausedTogether;
   /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches.
   keepWarm: boolean;
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
@@ -1161,7 +1161,7 @@ export interface Stopping {
 /// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
 /// works going on, which holds those works until the owner has seen how things stand and lets them on, all at once or
 /// one by one. A work paused or let on by hand since is none of them.
-export interface Stopped {
+export interface PausedTogether {
   /// How many works stand paused in a batch the owner pressed.
   byOwner: number;
   /// How many works stand paused in a batch the engine pressed.
