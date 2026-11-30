@@ -639,7 +639,7 @@ enum Command {
         question: String,
         version: u64,
         /// What it says.
-        #[arg(long, conflicts_with = "file")]
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
         text: Option<String>,
         /// A file that holds what it says.
         #[arg(long)]
@@ -1084,7 +1084,7 @@ fn main() -> ExitCode {
             text,
             file,
             at,
-        } => match talk::words_of(text, file.as_deref(), "A remark").map(|_| String::new()) {
+        } => match talk::words_of(text, file.as_deref(), "A remark") {
             Ok(text) => {
                 let act = Act::Remark {
                     question,

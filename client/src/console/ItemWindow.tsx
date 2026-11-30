@@ -1640,7 +1640,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
         ) : (
           <Options options={p.options} chosen={p.chosen} recommended={p.recommended} pick={pick} />
         ))}
-      {p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
+      {open && p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
       {foot ? (
         <div className="cw-choice-foot">
           {messages.length > 0 ? (
@@ -1678,7 +1678,7 @@ function ChoiceBox({ p, by, pick, discuss, messages, jump, links }: {
 /// The architect's remark on a question, under its options: the architect's, as a message in the item's talk is, and,
 /// where the question was asked anew since it was written, muted and said to be on what was asked before.
 function Remark({ remark, asks }: { remark: NonNullable<Choice['remark']>; asks: Choice['asks'] }) {
-  const before = asks === undefined && remark.version === null;
+  const before = asks !== undefined && remark.version !== asks.version;
   return (
     <div className={before ? 'cw-remark muted' : 'cw-remark'}>
       <div className="status-line">

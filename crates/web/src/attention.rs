@@ -728,7 +728,7 @@ pub(crate) fn gather(
                     since: oldest,
                     questions,
                 };
-                things.push(thing(line, 2, Time(item.added.min(newest)), work));
+                things.push(thing(line, 2, Time(newest), work));
             }
         }
         if let Some(since) = unexplained(driver, work) {
