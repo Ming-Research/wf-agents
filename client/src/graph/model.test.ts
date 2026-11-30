@@ -141,12 +141,14 @@ describe('the flowchart of the engineer flow', () => {
         'c:D2 > c:P1',
         'c:P1 > c:P2',
         // The cell that asks about the plan's choices on each way, of which the path knows which it is on, waits at its
-        // gate for the plan's verdicts; the ways join again at I1.
+        // gate for the plan's verdicts; the ways join again at I1, whose change the look at whether the work merges
+        // looks at before the reviews.
         'c:P2 > w:Q1',
         'c:P2 > w:Q2',
         'c:Q1 > c:I1',
         'c:Q2 > c:I1',
-        'c:I1 > c:T1',
+        'c:I1 > c:I2',
+        'c:I2 > c:T1',
         'c:T1 > c:T2',
         'c:T2 > c:T3',
         // T2 writes needs_testing: through T4 or past it, to M1's gate.
@@ -221,7 +223,7 @@ describe('the flowchart of the engineer flow', () => {
     const pairs = everyArrow(chart).map((e) => `${e.from}>${e.to}`);
     expect(new Set(pairs).size).toBe(pairs.length);
     // Four ways back are drawn as one each, into a fork (below).
-    expect(pairs).toHaveLength(43);
+    expect(pairs).toHaveLength(44);
   });
 
   it('folds an arrow that runs along the main path into its step, its names on the step after the branch', () => {
@@ -237,7 +239,9 @@ describe('the flowchart of the engineer flow', () => {
     );
     // R2 writes no plan: the step from it to P1 carries nothing.
     expect(step(chart, cellNode('R2'), cellNode('P1'))?.folds).toEqual([]);
-    expect(step(chart, cellNode('I1'), cellNode('T1'))?.label).toBe('change, review');
+    // The look comes between I1 and T1, so I1's change runs T1 by an arrow of its own, and the step from I1 to the look
+    // carries nothing: the look watches only what the outside writes.
+    expect(step(chart, cellNode('I1'), cellNode('I2'))?.label).toBe('');
     expect(step(chart, cellNode('T4'), wayInNode('M1'))?.label).toBe('');
     // A step no arrow runs along carries nothing.
     expect(step(chart, cellNode('P1'), cellNode('P2'))?.label).toBe('');
@@ -255,6 +259,7 @@ describe('the flowchart of the engineer flow', () => {
       'D1>T4',
       'Q1>T4',
       'Q2>T4',
+      'I1>T1',
       'I1>T2',
       'I1>T3',
       'I1>T4',
@@ -277,6 +282,7 @@ describe('the flowchart of the engineer flow', () => {
       'Q1>c:P1 plan',
       'Q1>c:P2 plan',
       'Q2>c:P2 plan',
+      'I2>c:I1 mergeable_found',
       'T1>c:I1 review',
       'T2>c:I1 test_review',
       'T3>c:I1 design_review',
@@ -286,9 +292,9 @@ describe('the flowchart of the engineer flow', () => {
       'T4>c:T3 change',
       'M1>c:I1 check',
     ]);
-    // Eighteen arrows; the three into the fork after R1 and the one into D2's each stand for the ways back to both cells
+    // Nineteen arrows; the three into the fork after R1 and the one into D2's each stand for the ways back to both cells
     // it leads to.
-    expect(chart.waysBack).toBe(22);
+    expect(chart.waysBack).toBe(23);
     const place = (id: string | null) => engineer.cells.findIndex((c) => c.id === id);
     for (const e of chart.edges.filter((x) => x.kind === 'arrow')) expect(e.back).toBe(place(e.from) > place(e.to));
   });
@@ -321,7 +327,7 @@ describe('the flowchart of the engineer flow', () => {
     // None with nothing chosen, nor the folded ones nor the ways back of the cell chosen.
     expect(pairs(null, false)).toEqual([]);
     expect(pairs('T2', false)).toEqual(['I1>T2', 'T2>T4']);
-    expect(pairs(null, true)).toHaveLength(16);
+    expect(pairs(null, true)).toHaveLength(17);
   });
 
   it('gives what a cell’s own file reads and watches in the order it is given them, and lights the cells that write it', () => {
@@ -340,6 +346,7 @@ describe('the flowchart of the engineer flow', () => {
       'design_review all watches',
       'testing all watches',
       'check latest watches',
+      'mergeable_found latest watches',
       'i1_questions all watches',
       'i1_words all watches',
     ]);
@@ -348,6 +355,7 @@ describe('the flowchart of the engineer flow', () => {
     expect(context.some((t) => t.block === 'r1_questions')).toBe(false);
     expect([...litBy(engineer, 'I1')].sort()).toEqual([
       'D1',
+      'I2',
       'M1',
       'Q1',
       'Q2',
