@@ -151,7 +151,6 @@ fn protected(waits: bool) -> Question {
     Question::Asked {
         name: words.name,
         waits,
-        tree: None,
         recommends: Some(words.merges),
         ask: fill(&words.ask, &[("files", file.as_str())]),
         options: (words.options.iter())
@@ -266,8 +265,9 @@ fn the_check_waits_for_the_answer_to_an_early_protected_question() {
 }
 
 // The owner rules the plan no while the tree's review is judging, as the owner may in a judge's place: the work waits
-// before the implementation for the plan's verdicts (decision the-implementation-waits-for-the-plans-verdicts), and the
-// check, behind it, runs on no move of main. The tree's review, whose return could not end that wait, is taken.
+// for the plan's verdicts before the owner is asked of its choices (decision the-questions-wait-for-the-plans-verdicts),
+// and the check, behind that, runs on no move of main. The tree's review, whose return could not end that wait, is
+// taken.
 #[test]
 fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
     let mut w = W::started();
@@ -291,7 +291,7 @@ fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
         let Decision::Wait { at, on } = w.decision() else {
             panic!("the work does not wait: {:?}", w.decision());
         };
-        assert_eq!(at.as_str(), "I1");
+        assert_eq!(at.as_str(), "Q1");
         assert!(
             on.iter().any(|waited| matches!(
                 waited,

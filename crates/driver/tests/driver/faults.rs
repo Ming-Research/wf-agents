@@ -147,7 +147,7 @@ fn a_cells_words_that_give_no_words_for_an_answer_are_a_fault_on_the_file_that_h
     let dir = copied();
     without(dir.path(), "data/of_a_cell/words.toml", "reply = ");
     let faults = driver::faults(&engineer(dir.path()));
-    let blocks = ["d1_words", "i1_words", "r1_words"];
+    let blocks = ["d1_words", "i1_words", "q1_words", "q2_words", "r1_words"];
     assert_eq!(faults.len(), blocks.len(), "{faults:?}");
     for (fault, block) in faults.iter().zip(blocks) {
         assert!(fault.contains("data/of_a_cell/words.toml"), "{fault}");
