@@ -698,22 +698,6 @@ pub(crate) fn gather(
             };
             things.push(thing(line, 1, last, work));
         }
-        // A work at fault takes no remark and no answer, and one whose state cannot be worked out has questions that
-        // cannot be read: each has its own line.
-        if !matches!(s.now, Now::Fault { .. } | Now::Broken { .. }) {
-            let questions = unremarked(driver, item)?;
-            if let (Some(oldest), Some(newest)) = (
-                questions.iter().map(|q| q.since).min(),
-                questions.iter().map(|q| q.since).max(),
-            ) {
-                let line = Line::Unremarked {
-                    of: of_item(item),
-                    since: oldest,
-                    questions,
-                };
-                things.push(thing(line, 2, Time(newest), work));
-            }
-        }
         if !going {
             continue;
         }
@@ -729,6 +713,22 @@ pub(crate) fn gather(
                     questions,
                 };
                 things.push(thing(line, 4, Time(newest), work));
+            }
+        }
+        // A work at fault takes no remark and no answer, and one whose state cannot be worked out has questions that
+        // cannot be read: each has its own line.
+        if !matches!(s.now, Now::Fault { .. } | Now::Broken { .. }) {
+            let questions = unremarked(driver, item)?;
+            if let (Some(oldest), Some(newest)) = (
+                questions.iter().map(|q| q.since).min(),
+                questions.iter().map(|q| q.since).max(),
+            ) {
+                let line = Line::Unremarked {
+                    of: of_item(item),
+                    since: oldest,
+                    questions,
+                };
+                things.push(thing(line, 2, Time(newest), work));
             }
         }
         if let Some(since) = unexplained(driver, work) {
