@@ -33,7 +33,7 @@ export function FormTree({ text, part }: { text: string; part: string }) {
   let schema: Schema;
   try {
     schema = JSON.parse(text) as Schema;
-  } catch {
+  } catch { // default: a form that is not JSON is drawn as its own text, so nothing is hidden
     return <pre className="content">{text}</pre>;
   }
   return <div className="form-tree">{inside(schema, null, topStyle(part))}</div>;
@@ -44,9 +44,11 @@ function typeOf(s: Schema): string {
   if (s.type === 'array' && s.items) {
     const items = s.items;
     if (items.anyOf || items.type === 'object') return 'array of object';
+    // default: `type` is an optional key of JSON Schema: a node without one has no type to write.
     return `${items.type ?? ''}[]`;
   }
   const values = s.enum ? ` [${s.enum.join(', ')}]` : '';
+  // default: `type` is an optional key of JSON Schema: a node without one has no type to write.
   return `${s.type ?? ''}${values}`;
 }
 
@@ -84,7 +86,9 @@ function inside(node: Schema, parent: string | null, top: string): ReactNode {
       ),
     );
   }
+  // default: `properties` is an optional key of JSON Schema: a node without it has none.
   const properties = Object.entries(s.properties ?? {});
+  // default: `required` is an optional key of JSON Schema: a node without it has none.
   const required = s.required ?? [];
   const named = (name: string, child: Schema, style: string) => (
     <Item key={name} name={name} schema={child} required={required.includes(name)} style={style} top={top} />

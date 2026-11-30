@@ -473,6 +473,8 @@ fn open_up(dir: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
+        // default: where the platform has no mode bits nothing is opened up, and the removal that follows says what
+        // stands in the way.
         let _ = dir;
         false
     }

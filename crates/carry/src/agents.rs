@@ -1601,6 +1601,8 @@ impl Inner {
             let Some(end) = end.filter(|end| ended(end.at)) else {
                 continue;
             };
+            // default: a round with no spend record yet has taken nothing known, and an unread cost is marked unpriced
+            // on the Spent itself.
             usd += work.spent.get(&(r.run, k)).map_or(0, |s| s.usd_micros);
             if let (Some(from), Some(to)) = (work.time_of(r.at), work.time_of(end.at)) {
                 ms += to.0.saturating_sub(from.0);
@@ -1620,7 +1622,8 @@ impl Inner {
                 Err(why) => unread = Some(why),
             }
         }
-        // The words are the project's; a work whose project the settings no longer have says nothing of its history.
+        // default: the words are the project's; a work whose project the settings no longer have says nothing of its
+        // history.
         let Ok(of) = crate::projects::of(&self.projects, &round.item) else {
             return Vec::new();
         };
@@ -2579,6 +2582,8 @@ fn failed_round(
     if kind == Failure::UsageLimit {
         said.resets = resets(kind, report, &said, clock, program).map(|time| time.0);
     }
+    // default: `None` arrives only where the stream made no call and every line was read, and a stream with a line that
+    // cannot be read gives `Some` of a spend not known.
     Carried::Failed(why, kind, said, spent.unwrap_or(Spent::NOTHING))
 }
 

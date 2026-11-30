@@ -36,6 +36,7 @@ export function Find({ data, onPick, onClose, onFound }: {
   /// Told the numbers of the items found as they change, from none as it opens, and that it is closed as it closes.
   onFound: (ids: number[] | null) => void;
 }) {
+  // default: no query kept in this browser is an empty search box.
   const [query, setQuery] = useState(() => read(KEPT) ?? '');
   // The row of the list the arrow keys stand on.
   const [at, setAt] = useState(0);

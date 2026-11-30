@@ -87,8 +87,8 @@ const reasoned = (comments: Comment[], lines: string[], line: number): boolean =
   }
 };
 
-const isFunction = (node: Node | undefined): node is Node =>
-  node !== undefined && (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression');
+const isFunction = (node: Node): boolean =>
+  node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression';
 
 // Whether a block, or the body of a function or of a catch clause, ends in a `throw`: the failure is refused.
 const endsInThrow = (node: Node | undefined): boolean => {

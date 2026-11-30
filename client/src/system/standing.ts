@@ -76,6 +76,7 @@ export function weekStarts(period: Period, now: number, earliest: number | null 
       ? monday(now)
       : period === '4w'
         ? new Date(last.getFullYear(), last.getMonth(), last.getDate() - 21)
+        // default: with no earliest thing recorded the span begins in the week under way.
         : monday(Math.min(earliest ?? now, now));
   const starts: number[] = [];
   for (const d = first; d.getTime() <= last.getTime(); d.setDate(d.getDate() + 7)) starts.push(d.getTime());
@@ -105,6 +106,7 @@ export function mergeAverages(merged: Merged[]): { took: number | null; usdMicro
   if (merged.length === 0) return null;
   const timed = merged.filter((m) => m.from !== null);
   const took =
+    // default: the list holds only merges with a `from`, so `m.at` is for the type only.
     timed.length === 0 ? null : timed.reduce((sum, m) => sum + (m.at - (m.from ?? m.at)), 0) / timed.length;
   return { took, usdMicros: merged.reduce((sum, m) => sum + m.spent.usdMicros, 0) / merged.length };
 }
@@ -147,6 +149,7 @@ function countedOf(counts: Map<string, number>): Counted[] {
 
 /// A reason as it is counted: its key, and the block or the name it is about where it has one, as `not_handed_in code`.
 function reasonOf(u: Unmet): string {
+  // default: an unmet value names its block, else its name, and one that names neither is counted by its key alone.
   const about = u.values.find((v) => v.name === 'block') ?? u.values.find((v) => v.name === 'name');
   return about === undefined ? u.key : `${u.key} ${about.value}`;
 }
@@ -155,13 +158,16 @@ function reasonOf(u: Unmet): string {
 /// reason a round was told more than once, of one block, counts that round once.
 export function sentBackByItem(list: SentBack[]): ItemSentBack[] {
   const by = new Map<number, SentBack[]>();
+  // default: the first round sent back of an item has none before it.
   for (const round of list) by.set(round.item, [...(by.get(round.item) ?? []), round]);
   const items = [...by].map(([item, rounds]): ItemSentBack => {
     const latest = rounds.reduce((a, b) => (b.began > a.began ? b : a));
     const reasons = new Map<string, number>();
     const cells = new Map<string, number>();
     for (const round of rounds) {
+      // default: the first time a reason is met it has been counted none.
       for (const key of new Set(round.unmet.map(reasonOf))) reasons.set(key, (reasons.get(key) ?? 0) + 1);
+      // default: the first round of a cell has none counted before it.
       cells.set(round.cell, (cells.get(round.cell) ?? 0) + 1);
     }
     return {
@@ -201,6 +207,7 @@ export function summed(list: { spent: Spent | null }[]): Spent {
     sum.workingMs += spent.workingMs;
     sum.rounds += spent.rounds;
     // What was spent is more than `usdMicros` says, by an amount not known, wherever any of what is summed says so.
+    // default: nothing summed yet has no unpriced spend.
     if (spent.unpriced) sum.unpriced = (sum.unpriced ?? 0) + spent.unpriced;
   }
   return sum;

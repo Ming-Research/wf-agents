@@ -32,6 +32,7 @@ function within(n: unknown, min: number, max: number): number | null {
 
 /// One width the owner drags, between `min` and `max`: none until dragged, and none again once reset.
 export function useKeptWidth(key: string, min: number, max: number) {
+  // default: a width not kept is NaN, which `within` turns into none: not dragged, a choice of this browser only.
   const [width, setWidth] = useState<number | null>(() => within(Number(read(key) ?? NaN), min, max));
   const set = useCallback(
     (w: number | null) => {
@@ -48,6 +49,7 @@ export function useKeptWidth(key: string, min: number, max: number) {
 export function useKeptWidths(key: string, min: number, max: number) {
   const [widths, setWidths] = useState<Record<string, number>>(() => {
     try {
+      // default: no list kept is none dragged, a choice of this browser only.
       const all = JSON.parse(read(key) ?? '{}') as Record<string, unknown>;
       return Object.fromEntries(
         Object.entries(all).flatMap(([k, v]) => {
@@ -55,7 +57,7 @@ export function useKeptWidths(key: string, min: number, max: number) {
           return w === null ? [] : [[k, w]];
         }),
       );
-    } catch {
+    } catch { // default: widths kept that cannot be read are none dragged, a choice of this browser only
       return {};
     }
   });

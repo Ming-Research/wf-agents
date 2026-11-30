@@ -38,11 +38,16 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   const [refused, setRefused] = useState<string | null>(null);
   const lost = useStreamLost();
   // How many works go on and how many stand paused together, by who pressed; with the mocks, made-up ones.
+  // default: no items read yet counts no works, and the line says `Reading` or `Offline` in its place.
   const everyone = items?.items.length ?? 0;
+  // default: an engine not read yet, or whose source gives none, has no works going of its own.
   const going = mocks ? (mock.paused ? 0 : everyone) : (real?.going ?? 0);
+  // default: an engine not read yet, or whose source gives none, has no works paused by the owner.
   const byOwner = mocks ? (mock.paused ? everyone : 0) : (real?.pausedTogether.byOwner ?? 0);
+  // default: an engine not read yet, or whose source gives none, has no works paused by the engine.
   const byEngine = mocks ? 0 : (real?.pausedTogether.byEngine ?? 0);
   const together = byOwner + byEngine;
+  // default: an engine not read yet, or whose source gives none, has no earliest batch.
   const since = mocks ? null : (real?.pausedTogether.since ?? null);
   const warm = mocks ? mock.keepWarm : real !== null && real.keepWarm;
   // Sends an act on the engine, once at a time. The engine is read again whether it took the act or not, and a refusal is
@@ -53,6 +58,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
     setRefused(null);
     void source
       .actOnEngine(act)
+      // default: the refusal is said beside the buttons by `setRefused`.
       .catch((e: unknown) => setRefused(e instanceof Error ? e.message : String(e)))
       .then(() => readEngine())
       .finally(() => setSending(false));

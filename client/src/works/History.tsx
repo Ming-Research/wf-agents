@@ -104,7 +104,9 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
   // How long an open run has been under way counts on each second while one is.
   const now = useNow(rows.some((r) => r.step.kind === 'run' && isOpen(r.step)));
   useWheel(frame);
+  // default: `lead` is an optional prop: the first column has the first width where none is given.
   const leadWidth = lead ?? NAMES.first;
+  // default: a column the owner has not widened keeps its first width.
   const widthOf = (id: string) => widths[id] ?? CELLS.first;
   const taken = cells.reduce((sum, cell) => sum + widthOf(cell.id), leadWidth);
   // Under the window the table keeps its whole width, as the flow's chart does (styles/chart.css).
@@ -172,6 +174,7 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered }: {
               />
             ))}
             <WordsHead
+              // default: no column pointed at has no head words.
               about={pointed !== null ? (cells[pointed] ?? null) : null}
               saying={null}
               onPoint={unpoint}
@@ -269,6 +272,7 @@ function StepRow(props: {
         scope="row"
         className="lead step-lead"
         data-key={`step:${row.index}`}
+        // default: no words are no hint: the title is left off.
         title={did || undefined}
         onMouseEnter={() => onPoint(null)}
       >
@@ -295,6 +299,7 @@ function StepRow(props: {
         const line = lineAt(row, c);
         const runHere = row.run !== null && row.run.column === c ? row.run : null;
         const fromHere = row.from !== null && row.from.column === c ? row.from : null;
+        // default: a row with no mark from another cell has no words for it.
         const words = runHere ? `${runHere.words}: ${markName(runHere.state)}` : (fromHere?.words ?? '');
         const kind = line?.back ? 'back' : 'wakes';
         return (
@@ -307,6 +312,7 @@ function StepRow(props: {
               runHere ? 'ran' : '',
             ].join(' ')}
             style={runHere ? ({ '--ran': colourOf(runHere.state) } as CSSProperties) : undefined}
+            // default: no words are no hint: the title is left off.
             title={words || undefined}
             onMouseEnter={() => onPoint(c)}
           >

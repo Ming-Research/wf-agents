@@ -299,6 +299,7 @@ async fn read_stderr(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
 
 /// What the reader of the standard error gave, or why it gave none.
 fn stderr_joined(joined: Result<Vec<u8>, tokio::task::JoinError>) -> Vec<u8> {
+    // default: a standard error whose reading ended in a failure is kept with why in its place.
     joined.unwrap_or_else(|why| format!("(the standard error could not be read: {why})").into_bytes())
 }
 

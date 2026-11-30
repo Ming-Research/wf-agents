@@ -963,6 +963,7 @@ export function layOut(t: Tree, rows: ArrayLike<number>, scale: ArrayLike<number
   const free: number[] = [];
   const lastParent: number[] = [];
   // Whether a group holds more than one item: those under the same item, or the roots.
+  // default: a tree with no root column has no roots to count.
   const many = (k: number) => (t.parent[k] < 0 ? (t.columns[0]?.length ?? 0) : t.children[t.parent[k]].length) > 1;
   // Of the groups placed in each column, as far as each is drawn: how far there is one, and how far the one nearest
   // the next group holds more than one item; a group drawn smaller hands on that part of what stood before it.
@@ -985,8 +986,11 @@ export function layOut(t: Tree, rows: ArrayLike<number>, scale: ArrayLike<number
   const place = (k: number) => {
     const d = t.depth[k];
     const starts = lastParent[d] !== t.parent[k] || free[d] === undefined;
+    // default: a column with no group placed yet has none before it: nothing stands there, and `free[d] === undefined`
+    // is tested for it above.
     const [was, wasMany, big, s] = [there[d] ?? 0, crowded[d] ?? 0, many(k) ? 1 : 0, scale[k]];
     const apart = starts ? APART * s * Math.max(wasMany, big * was) : 0;
+    // default: a column with no group placed yet is free from its top.
     const earliest = (free[d] ?? 0) + apart;
     let at = earliest;
     const kids = t.children[k];
@@ -1007,6 +1011,7 @@ export function layOut(t: Tree, rows: ArrayLike<number>, scale: ArrayLike<number
       crowded[d] = s * big + (1 - s) * wasMany;
     }
   };
+  // default: a tree with no root column places nothing.
   for (const k of t.columns[0] ?? []) place(k);
   return top;
 }
@@ -1122,6 +1127,8 @@ export function tonesOf(roots: Shown[]): { tone: Map<Shown, Tone>; moves: Set<Sh
   const walk = (s: Shown): Tone => {
     const below = s.children.filter((c) => !c.shadow).map(walk);
     const own = toneOf(s);
+    // default: an item whose items under it do not move is grey, the tone of what moves nothing, as the comment above
+    // says.
     const t = own === 'under' ? (PRESSING.find((p) => below.includes(p)) ?? 'grey') : own;
     if (own !== 'under' && PRESSING.includes(own)) moves.add(s);
     tone.set(s, t);
@@ -1720,6 +1727,8 @@ export class SnapScene {
   /// so that each shows how its whole project stands; and once the overview closes, the view it had before.
   showWhole(on: boolean): void {
     if (on) {
+      // default: the view the overview left is kept once, as the grid is first entered, and entering it again keeps
+      // that one.
       this.gridBack ??= { zoom: this.zoom, at: this.aim, left: this.left };
       this.fitNow();
     } else if (this.gridBack !== null) {
@@ -1885,6 +1894,7 @@ export class SnapScene {
     const easedBy = { glowing: byId(this.glowing), runStrength: byId(this.runStrength) };
     const focusIds = [...this.inFocus].flatMap((k) => (this.shadows[k] === 1 ? [] : [this.ids[k]]));
     // One set of text styles for every tree, each made as it is first asked for.
+    // default: the text styles are made once, as they are first asked for.
     this.styles ??= makeStyles();
     this.titleOffset = this.titleOffsetFor(roots);
     // The items under an item folded are not drawn, but while its fold turns; what is under it counts at it, where the
@@ -1904,6 +1914,7 @@ export class SnapScene {
     this.shadowsOf = new Map();
     items.forEach((it, k) => {
       if (!it.shadow) this.real.set(it.id, k);
+      // default: an item with no shadow yet has none to add to.
       else this.shadowsOf.set(it.id, [...(this.shadowsOf.get(it.id) ?? []), k]);
     });
     const back = (m: Map<number, number>) =>
@@ -1926,6 +1937,7 @@ export class SnapScene {
       col.flatMap((i, r) => (somethingNew(items[i]) || hides(i, somethingNew) ? [r] : [])),
     );
     // Each item's tone, and whether its own work moves.
+    // default: an item the tones do not list, a shadow, is the grey of what moves nothing.
     this.toneAt = items.map((i) => this.tones.tone.get(i) ?? 'grey');
     this.movesAt = Uint8Array.from(items, (i) => (this.tones.moves.has(i) ? 1 : 0));
     this.pulses = new Map();
@@ -1974,6 +1986,7 @@ export class SnapScene {
       view.alpha = this.dim;
       return view;
     };
+    // default: a card not kept has no view yet, so one is made for it.
     this.views = items.map((_, k) => kept[k]?.view ?? make(k));
     // One size for the marks of every strip on the tree: the largest at which each strip fits its room, the strip of
     // the flow with the most cells the narrowest, and never larger than the marks' own; so that a mark is as large on
@@ -2024,6 +2037,7 @@ export class SnapScene {
       const card: CardMade = {
         sig: sigs[k],
         view: this.views[k],
+        // default: a card has no strip where its work has none.
         strip: kept[k]?.strip ?? stripAt.get(k) ?? null,
         age: this.ages.get(k),
         pulse: this.pulses.get(k),
@@ -2032,6 +2046,7 @@ export class SnapScene {
         tags: item.shadow ? undefined : this.tagsDrawn.get(item.id),
         number: this.numbersDrawn.get(k),
       };
+      // default: the first card of a signature has no cards before it.
       this.cardCache.set(sigs[k], [...(this.cardCache.get(sigs[k]) ?? []), card]);
     });
     this.stats.made = kept.filter((c) => c === undefined).length;
@@ -2267,6 +2282,7 @@ export class SnapScene {
     const card = new Graphics().roundRect(0, top, NODE_W, h, CARD_CORNER);
     // Every card, a deliverable's as a work's, says who moves it next in the same colours (`Tone`): red, blue, yellow
     // and green fill it, edged in a deeper shade, the yellow taken as bright as the red and the blue ([`YELLOW_GLOW`]).
+    // default: an item the tones do not list, a shadow, is the grey of what moves nothing.
     const tone = this.tones.tone.get(item) ?? 'grey';
     const toned = TONE_COLOUR()[tone];
     const filled = tone === 'yellow' ? between('#000000', toned, YELLOW_GLOW) : toned;
@@ -2366,6 +2382,7 @@ export class SnapScene {
     // ([`QUIET`]), as the card's fill takes from the contrast.
     const look = w.level === null ? null : levelLook(w.level, w.raise);
     const colour = look === null || look.colour === '--muted' ? quiet() : token(look.colour, PALETTE.ink);
+    // default: a level the engine does not give has no look, and is drawn as a dash that is not strong.
     const strong = look?.strong ?? false;
     const level = new BitmapText({
       text: w.level === null ? NO_LEVEL.shown : levelWords(w.level, w.raise),
@@ -2489,6 +2506,7 @@ export class SnapScene {
   /// How the card of item `id` was drawn, for the tests: how many rows high, and its fill and its edge's colour. None
   /// for an item the tree does not draw, and a shadow.
   cardLook(id: number): { rows: number; fill: string | number; edge: string | number } | null {
+    // default: an item the tree does not draw has no card look, as the comment above says.
     return this.cardsDrawn.get(id) ?? null;
   }
 
@@ -2496,6 +2514,7 @@ export class SnapScene {
   /// waits for from the owner, of questions to answer ahead, of replies not read, and of returns sent back, each with its
   /// colour, any with none left out; for the tests. None for an item the tree does not draw, and a shadow.
   drawnTags(id: number): DrawnTag[] | null {
+    // default: an item the tree does not draw has no tags drawn, as the comment above says.
     return this.tagsDrawn.get(id) ?? null;
   }
 
@@ -2526,6 +2545,7 @@ export class SnapScene {
   /// left and its middle, its measures and colours, and whether it pulses; how many cells were left out, none; where
   /// the room for the strip ends; and the level under the number. None for an item whose card has no work.
   drawnStrip(id: number): DrawnStrip | null {
+    // default: an item whose card has no work has no strip drawn, as the comment above says.
     return this.drawnStrips.get(id) ?? null;
   }
 
@@ -2540,6 +2560,7 @@ export class SnapScene {
     const z = this.zoom;
     // Where the card stands in the frame the tree is drawn in ([`Frame`]), and how far the screen has moved from it.
     const top = this.seen().height / 2 - this.at * ROW;
+    // default: before the first frame is drawn the frame is where the tree is laid out.
     const f = this.frame ?? { left: this.left, top };
     const [dx, dy] = [this.left - f.left, top - f.top];
     const [x, y] = [f.left + d * PITCH, f.top + this.middle(d, t.rank[i]) * ROW];
@@ -2671,6 +2692,7 @@ export class SnapScene {
     }
     const across = points.map((_, n): [number, number] => {
       const [a, b] = [points[Math.max(0, n - 1)], points[Math.min(RUN.pieces, n + 1)]];
+      // default: a run of no length is divided as 1, so the direction is not divided by zero; it is no missing value.
       const run = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       return [-(b[1] - a[1]) / run, (b[0] - a[0]) / run];
     });
@@ -3016,6 +3038,7 @@ export class SnapScene {
     }
     const why = Object.fromEntries(
       Object.entries(this.stats.redrawn).flatMap(([k, n]) => {
+        // default: a reason of redraw not counted before the bench began counts from 0.
         const more = n - (whyBefore[k] ?? 0);
         return more > 0 ? [[k, more]] : [];
       }),
@@ -3137,6 +3160,7 @@ export class SnapScene {
         pieces.push({ id: this.ids[k], column: d, y: from, height: tall, colour });
       });
       // Level with an item new to the owner, a tick at the map's left edge.
+      // default: a column with no item new in it has none.
       for (const r of this.fresh[d] ?? []) {
         unread.push(this.ids[col[r]]);
         const [, at] = this.onMapAt(d * PITCH, this.middle(d, r));
@@ -3236,6 +3260,7 @@ export class SnapScene {
 
   /// How wide and how tall the whole tree is, in pixels at its full size.
   private extent(): { width: number; height: number } {
+    // default: no tree drawn yet has no columns, so the extent is that of nothing.
     const columns = this.tree?.columns.length ?? 0;
     return { width: Math.max(0, columns - 1) * PITCH + NODE_W, height: this.tall * ROW };
   }
@@ -3407,6 +3432,7 @@ export class SnapScene {
     const p = this.pointer;
     const d = this.hovered;
     if (p === null || d < 0 || d >= t.columns.length || p.x < x(d) + from || p.x > x(d) + to) return -1;
+    // default: before the first frame is drawn the frame's top is 0, where the tree is laid out.
     const rank = this.rankAt(d, (p.y - (this.frame?.top ?? 0)) / ROW);
     if (rank >= t.columns[d].length) return -1;
     const h = high(this.rowsAt(d, rank)) / 2;
@@ -3481,6 +3507,7 @@ export class SnapScene {
     const d = t.depth[i];
     const rank = t.rank[i];
     const g = this.goal;
+    // default: with no move of the view under way, the view is the one the map stands at.
     const view = g ?? { zoom: this.zoom, at: this.at, left: this.left };
     const height = this.app.screen.height / view.zoom;
     const wide = room / view.zoom;
@@ -3571,6 +3598,7 @@ export class SnapScene {
       frames: this.stats.frames + 1,
       fps: Math.round(this.app.ticker.FPS),
       meanMs: Math.round(mean * 10) / 10,
+      // default: no frame time sampled is 0 ms in the scene's own frame statistics.
       p95Ms: Math.round((sorted[Math.floor(sorted.length * 0.95)] ?? 0) * 10) / 10,
     };
   };
@@ -3697,6 +3725,7 @@ export class SnapScene {
     if (this.easing) why.push('easing');
     if (lensMoved) why.push('lens');
     const redraw = why.length > 0;
+    // default: a reason of redraw not counted yet is 0.
     for (const w of why) this.stats.redrawn[w] = (this.stats.redrawn[w] ?? 0) + 1;
     // While a fold turns, what is under it is drawn in towards its dot, or grows back out of it: where a point of an
     // item `k` is drawn, and how large the item is.
@@ -3823,6 +3852,7 @@ export class SnapScene {
         this.under = this.pointed(t, x, y);
         dot = this.under >= 0 ? -1 : this.dotPointed(t, x, y);
       }
+      // default: no item and no fold under the pointer is -1.
       this.underFold = this.under >= 0 ? -1 : dot >= 0 ? dot : (funnelled?.k ?? -1);
       // The fold under the pointer: its dot set in a disc, or its funnel filled, in the pointer's tint under the lit
       // ways; the pointer a hand; and what a click does and what stands under the item said on pointing.
@@ -3872,12 +3902,14 @@ export class SnapScene {
         light(to);
         under(to);
       }
+      // default: an item with no shadow has none to light.
       if (this.shadows[from] === 0) for (const sh of this.shadowsOf.get(id) ?? []) light(sh);
       return set;
     };
     const chain = lit(this.under);
     // The item selected, the same way, in the accent; only the item itself glows, those lit with it are only ringed,
     // so that it stands out among them.
+    // default: no item selected is -1, and one the tree does not hold is none either.
     const picked = this.selected === null ? -1 : (this.real.get(this.selected) ?? -1);
     const chosen = lit(picked);
     // How far on the flash of the item selected's light is. It ends once its time is over or its item is no longer
@@ -3900,6 +3932,7 @@ export class SnapScene {
     // While the search is open, every item is dimmed but those it finds, lit as the items in focus are.
     const searching = this.found !== null;
     const finding = new Set(
+      // default: no search is no items found.
       (this.found ?? []).flatMap((id) => (this.real.has(id) ? [this.real.get(id) as number] : [])),
     );
     const aim = focus.size > 0 || chosen.size > 0 || searching ? DIM : 1;
@@ -3923,10 +3956,12 @@ export class SnapScene {
     for (const [i, to] of wayAims(this.runWays, t.parent, shining, aim !== 1)) {
       const had = this.runStrength.get(i);
       const lights = shining.has(i) && shining.has(t.parent[i]);
+      // default: a way not eased before starts at its aim.
       this.runStrength.set(i, lights ? dimmed(had ?? to, to, step) : eased(had ?? to, to, step));
     }
     const dotStrength = (k: number) =>
       t.parent[k] >= 0
+        // default: a way not eased yet is full.
         ? (this.runStrength.get(k) ?? 1)
         : aim === 1 || shining.has(k)
           ? 1

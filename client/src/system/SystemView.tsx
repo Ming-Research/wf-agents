@@ -134,6 +134,8 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   }, readAll);
 
   const byNumber = useMemo(
+    // default: the titles are only for numbers of items, and a failed read of the items is said in the line above the
+    // view.
     () => new Map((items.value?.items ?? []).map((item) => [item.number, item])),
     [items.value],
   );
@@ -208,9 +210,11 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
   // The wait every work shares, said only where it holds a work.
   const shared = items.outage ? outageWords(items.outage) : null;
   const opened = by.find((b) => b.standing === open);
+  // default: no engine read yet, or one with no stop standing, has no stop.
   const stopping = engine?.stopping ?? null;
   const heads = ['Work', 'Item', 'Project', 'Cell', 'Since', ...(stopping === null ? [] : ['To go']), ...CALLS];
   // When the engine is expected to end: once the last of the rounds under way has.
+  // default: no stop is none.
   const last = system?.stopping?.rest ?? null;
   const ends =
     last === null
@@ -237,6 +241,7 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
         <dd className={shared === null ? undefined : 'failed'}>{shared === null ? 'none' : <Coded text={shared} />}</dd>
         {/* A project whose main fails a test on its head, which its works wait on, and no change of theirs mends; and
             one whose head could not be read at the latest look: each project once, with what is true of it. */}
+        {/* default: no system read yet has no main to name, and `Reading the system` is said until it is. */}
         {mainEntries(system?.redMain ?? [], system?.unreadMain ?? []).map((main) => (
           <Fragment key={main.project}>
             <dt>Main of {main.project}</dt>
@@ -266,6 +271,7 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
           return (
             <Tile
               key={standing}
+              // default: only the tile of the owner counts things that wait, the others count their works.
               value={waiting ?? list.length}
               label={waiting === null ? STANDING_WORDS[standing].name : waitCounted(waiting)}
               title={STANDING_WORDS[standing].title}
@@ -304,6 +310,8 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
             <RunningRow
               key={item.work.number}
               item={item}
+              // default: no stop is none, and while a stop stands a round the span does not list says `not known` in
+              // its row.
               rests={stopping === null ? null : (system?.underWay ?? [])}
               going={going?.find((g) => runsAs(item, g))}
             />
@@ -498,7 +506,9 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
                 <WorkLink work={c.work} />
               </td>
               <td title={fullTime(c.at)}>{clock(c.at)}</td>
+              {/* default: a cancel with no reason has no hint, and says so in words below. */}
               <td className="view-cell-wide" title={c.why ?? undefined}>
+                {/* default: a cancel with no reason says `no reason given` in words. */}
                 {c.why ?? <span className="muted">no reason given</span>}
               </td>
             </tr>
@@ -690,6 +700,8 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
                 <td className="num">{dollars(w.spent.usdMicros)}</td>
                 <td className="num">{w.spent.rounds}</td>
                 <td className="num" title={w.pinged ? `${w.pinged.rounds} keep-warm pings` : undefined}>
+                  {/* default: `pinged` is absent from an engine that keeps no keep-warm pings, so a week without it
+                     spent nothing on pings. */}
                   {dollars(w.pinged?.usdMicros ?? 0)}
                 </td>
                 <td className="num">{w.merged}</td>
