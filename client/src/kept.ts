@@ -9,7 +9,7 @@ import { useCallback, useMemo, useState } from 'react';
 export function read(key: string): string | null {
   try {
     return localStorage.getItem(key);
-  } catch {
+  } catch { // default: a browser that refuses the read keeps nothing, and the page works at its first choices
     return null;
   }
 }
@@ -19,7 +19,7 @@ export function write(key: string, value: string | null) {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
-  } catch {
+  } catch { // default: a browser that refuses the choice keeps it for this page only
     // Kept for this page only.
   }
 }
@@ -122,7 +122,7 @@ function keptFolds(key: string): Map<number, boolean> {
   let kept: unknown;
   try {
     kept = JSON.parse(v);
-  } catch {
+  } catch { // default: a kept fold list that is not JSON is no folds kept, a choice of this browser only
     return new Map();
   }
   if (typeof kept !== 'object' || kept === null || Array.isArray(kept)) return new Map();
@@ -169,7 +169,7 @@ function projectOrderOf(kept: string | null): string[] {
   let order: unknown;
   try {
     order = JSON.parse(kept);
-  } catch {
+  } catch { // default: a kept project order that cannot be read is no order, a choice of this browser only
     return [];
   }
   return Array.isArray(order) ? order.filter((p): p is string => typeof p === 'string') : [];
@@ -182,7 +182,7 @@ function keptGroups(key: string): Set<string | null> {
   let kept: unknown;
   try {
     kept = JSON.parse(v);
-  } catch {
+  } catch { // default: a kept list of folded groups that cannot be read is none folded, a choice of this browser only
     return new Set();
   }
   if (!Array.isArray(kept)) return new Set();

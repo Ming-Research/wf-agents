@@ -67,6 +67,8 @@ impl Looks {
         within: Duration,
     ) -> Result<Found, Failed> {
         let seen = {
+            // default: a poisoned lock is taken over because the map of looks it guards is still sound, and a panic is
+            // said elsewhere.
             let mut of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
             let key = (workflow.to_string(), branch.to_string());
             of.entry(key).or_default().clone()
@@ -99,6 +101,7 @@ impl Looks {
     /// `within` asks for a look sent now; or else as a look sent now finds them.
     pub(super) async fn jobs(&self, api: &impl Api, run: u64, within: Duration) -> Result<Vec<Check>, Failed> {
         let seen = {
+            // default: a poisoned lock is taken over because the map of looks it guards is still sound.
             let mut of = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
             of.entry(run).or_default().clone()
         };
@@ -122,6 +125,7 @@ impl Looks {
 
     /// Lets the look at the jobs of the run go, once nothing waits for it any more.
     pub(super) fn forget(&self, run: u64) {
+        // default: a poisoned lock is taken over to let a look go from a sound map.
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner).remove(&run);
     }
 }

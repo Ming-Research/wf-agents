@@ -8,9 +8,8 @@
 //! work. A work going on from one cell to the next is nothing for the planner, and neither is one the owner paused,
 //! which shows only as the reason why a work waiting for it is idle, unless what its pause waited for is over. One
 //! line is about no work: the wait every work shares, while no agent's round begins; a work whose round it holds is
-//! going on. So is the pause of everything, the owner's or the engine's as it started with works going on, its own
-//! line about no work, under which every work is read as if it did not hold: a work held by it alone goes on, and is
-//! no reason for another to be idle. A wait for a slot is going on. Another line is about no work either: the main
+//! going on. So are the works paused together, by the owner's Pause all or by the engine as it started with works going
+//! on, one line about no work, however many works they are. A wait for a slot is going on. Another line is about no work either: the main
 //! branch of a project is red on a test ([`crate::red_main`]), since the red began; a red that comes back after main
 //! moved on, with no test having passed on it between, is the same red, since the same time.
 //!
@@ -25,12 +24,12 @@
 //! its records, its flow and the version it is on alone, so it is worked out again only where the driver holds the
 //! work otherwise than it did ([`Driver::revision`]). Records are only added to, so how the work stood at a moment is
 //! decided once, and stays while the work is on one version. Whatever a line says of more than one work is read again
-//! each time: the pause of everything, the waits every work shares, a red main, the items a work or its pause waits
+//! each time: the works paused together, the waits every work shares, a red main, the items a work or its pause waits
 //! for.
 
 use std::collections::BTreeMap;
 
-use decide::{CellId, Decision, End, Maker, Pauser, RecordFault, Records, Seq, Waited, decide};
+use decide::{CellId, Decision, End, Maker, RecordFault, Records, Seq, Waited, decide};
 
 use crate::owner::{self, Shared};
 use crate::red_main::RedTest;
@@ -51,9 +50,10 @@ pub struct Line {
 /// its decision, which its view gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heed {
-    /// Everything is paused, by the owner or by the engine as it started with works going on: no work begins a round
-    /// but to answer a person's words to its cell, until the owner lifts it. It is about no work.
-    Everything { by: Pauser },
+    /// Works stand paused in a batch, by the owner's Pause all or by the engine as it started with works going on: each
+    /// begins a round but to answer a person's words to its cell, until the owner lets it on, which Start all does for
+    /// them all. It is about no work.
+    Together { by_owner: usize, by_engine: usize },
     /// No agent's round of any work begins: a round failed for a cause every work shares. It is about no work.
     Agents { outage: Outage },
     /// The main branch of the project is red on these tests, which the check before a merge found failing on its head;
@@ -146,12 +146,16 @@ impl Driver {
             let idle = reader.idle_of(number);
             reader.idle.insert(number, idle);
         }
-        let everything = (self.everything_paused()).map(|paused| {
+        let together = self.paused_together();
+        let together = together.since().map(|since| {
             (
                 0,
                 Line {
-                    heed: Heed::Everything { by: paused.by },
-                    since: paused.since,
+                    heed: Heed::Together {
+                        by_owner: together.by_owner,
+                        by_engine: together.by_engine,
+                    },
+                    since,
                 },
             )
         });
@@ -168,7 +172,7 @@ impl Driver {
                 },
             )
         });
-        let mut lines: Vec<(u8, Line)> = (everything.into_iter())
+        let mut lines: Vec<(u8, Line)> = (together.into_iter())
             .chain(reds)
             .chain(reader.shared(self.outage()))
             .collect();
@@ -301,7 +305,11 @@ impl Standing {
                 keys: waits.into_iter().map(|wait| wait.key).collect(),
             };
         }
-        let paused = || match decide::pause(records) {
+        // A work paused together with others is one of the line of them all, which says so ([`Heed::Together`]): for the
+        // planner it goes on, as it did while one pause held them all. What a pause of the work alone holds is its
+        // pauser's to let on.
+        let alone = decide::pause(records).filter(|pause| pause.batch.is_none());
+        let paused = || match alone {
             Some(pause) => Standing::PausedByOwner { at: pause.at },
             None => Standing::Going,
         };
@@ -310,10 +318,10 @@ impl Standing {
             Decision::Ended(end) => Standing::Ended(end),
             Decision::Paused { .. } => paused(),
             // A run at rest holds its next round while the work is paused, as the pages show it.
-            Decision::GoOn { .. } if decide::paused(records) => paused(),
+            Decision::GoOn { .. } if alone.is_some() => paused(),
             Decision::Wait { at, on } if !on.is_empty() && on.iter().all(on_items) => Standing::Items { at },
             // A stalled work that its own pause holds is the pauser's to let on.
-            Decision::Stalled { .. } if decide::paused(records) => paused(),
+            Decision::Stalled { .. } if alone.is_some() => paused(),
             Decision::Stalled { .. } => Standing::Still,
             Decision::Wait { .. }
             | Decision::Busy { .. }
@@ -342,11 +350,11 @@ pub fn on_items(waited: &Waited) -> bool {
     }
 }
 
-/// The work the line is of; for the wait every work shares, the work whose round began it; none for the pause of
-/// everything and a red main.
+/// The work the line is of; for the wait every work shares, the work whose round began it; none for the works paused
+/// together and a red main.
 fn work_of(heed: &Heed) -> Option<WorkNumber> {
     match heed {
-        Heed::Everything { .. } | Heed::MainRed { .. } => None,
+        Heed::Together { .. } | Heed::MainRed { .. } => None,
         Heed::Agents { outage } => Some(outage.work),
         Heed::Fault { work }
         | Heed::ForAPerson { work }
@@ -454,6 +462,8 @@ impl Reader<'_> {
     fn pause_items(&self, number: WorkNumber) -> Vec<u64> {
         match self.standing(number) {
             Standing::PausedByOwner { .. } => (decide::pause(&self.works[&number].work.records))
+                // default: only a work paused by the owner has pause items, and a pause that waits for none gives an
+                // empty list, which is a legal value.
                 .map_or_else(Vec::new, |pause| pause.waits_for.clone()),
             _ => Vec::new(),
         }
@@ -493,9 +503,11 @@ impl Reader<'_> {
             Standing::Ended(end) => owner::ended_at(&kept.work.records, *end).and_then(|at| kept.work.time_of(at)),
             _ => None,
         };
+        // default: a work that has not ended has stood so since the moment it began to, and with no moment since it was
+        // added.
         ended.unwrap_or_else(|| {
             let began = (self.stood.get_mut(&number)).and_then(|stood| stood.began(&kept));
-            began.map_or(Time::default(), |moment| moment.at)
+            stood_since(began, &kept)
         })
     }
 
@@ -528,9 +540,16 @@ impl Reader<'_> {
     }
 }
 
+/// When a work came to stand as it does, by the moment its standing began at: where the work has no moment, nothing has
+/// happened to it since it was added, and it has stood so since then.
+fn stood_since(began: Option<&Moment>, kept: &Kept<'_>) -> Time {
+    // default: a work with no moment of its standing has stood so since it was added.
+    began.map_or(kept.head.added, |moment| moment.at)
+}
+
 #[cfg(test)]
 mod tests {
-    use decide::Outsider;
+    use decide::{Outsider, Pauser};
     use engine::Event;
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, WorkHead};
@@ -603,11 +622,16 @@ mod tests {
 
     /// What is read of the work, held on this flow as the version installed.
     fn read<T>(flow: &Compiled, work: &Work, read: impl FnOnce(&Kept<'_>) -> T) -> T {
+        read_added(flow, work, Time(0), read)
+    }
+
+    /// As [`read`], the work having been added at this time.
+    fn read_added<T>(flow: &Compiled, work: &Work, added: Time, read: impl FnOnce(&Kept<'_>) -> T) -> T {
         let head = WorkHead {
             number: WorkNumber(1),
             item: ItemNumber(1),
             flow: "small".to_string(),
-            added: Time(0),
+            added,
         };
         let first = First {
             title: "Greet".to_string(),
@@ -639,6 +663,21 @@ mod tests {
             value: value.map(str::to_string),
         };
         engine::handle(flow, work, now, event).expect("the write is taken");
+    }
+
+    // A work with no moment at all has stood as it does since it was added, and not since the start of 1970. Fails where
+    // the time of its adding is not the one given. Times are milliseconds; nothing is run.
+    #[test]
+    fn a_work_with_no_moment_has_stood_so_since_it_was_added() {
+        let flow = flow("write");
+        let work = Work::default();
+        let since = read_added(&flow, &work, Time(7_000), |of| {
+            let mut stood = Stood::of(1, of, None);
+            let began = stood.began(of);
+            assert!(began.is_none(), "a work with no moment has none to begin at");
+            stood_since(began, of)
+        });
+        assert_eq!(since, Time(7_000));
     }
 
     // Since when a work has stood as it does is kept with the version of its flow it was read by, and dropped for
@@ -699,6 +738,7 @@ mod tests {
             by: Pauser::Engine,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         };
         writes(&flow, &mut work, "deps", Outsider::Outside, Some("waiting"));
         assert_eq!(

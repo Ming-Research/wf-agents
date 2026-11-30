@@ -119,6 +119,18 @@ fn a_first_round_is_sent_its_heading_each_datum_written_whole_what_it_returns_it
     assert_eq!(sim.enter(&round, true), entered);
 }
 
+// A version the work keeps no content of is not told to the agent as an empty text: the round is not entered, and the
+// refusal names the version the work lacks. Fails where the missing content reads as the empty text.
+#[test]
+#[should_panic(expected = "the work keeps no content of request")]
+fn a_version_the_work_keeps_no_content_of_is_not_told_as_an_empty_text() {
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    let round = sim.round().expect("the plan is entered");
+    sim.work.contents.clear();
+    sim.enter(&round, false);
+}
+
 // What an agent wrote is set apart from the message's own words in a fence longer than any run of backquotes in it, so
 // that a heading in it is no heading of the message (principle agent-writing-is-data): the message's own headings are
 // the same whatever the datum's content holds.
@@ -552,10 +564,9 @@ fn a_round_after_its_return_was_sent_back_is_sent_why() {
     );
 }
 
-// A return that asked for calls holds nothing the next completes (decision a-sent-back-return-is-completed-by-what-is-
-// missing), so the round after it is told to give it whole: its situation says so, and what the page shows for that
-// situation ends the reasons as the round does, where a return that did the cell's work ends them in `again`. The page
-// also shows the text of each ending, as the files define it.
+// A return that asked for calls holds nothing the next completes, so the round after it is told to give it whole: its
+// situation says so, and what the page shows for that situation ends the reasons as the round does, where a return that
+// did the cell's work ends them in `again`. The page also shows the text of each ending, as the files define it.
 #[test]
 fn a_round_told_to_give_a_return_whole_again_says_so_in_its_situation_and_the_page_ends_its_reasons_as_the_round_does()
 {
@@ -653,6 +664,8 @@ reasons! {
     DealtWithNothing => "dealt_with_nothing",
     WrittenOver { block: BlockId::from("b"), version: Seq(1) } => "written_over",
     ChoiceChanged { block: BlockId::from("b") } => "choice_changed",
+    UnchangedDialogue { block: BlockId::from("b") } => "unchanged_dialogue",
+    UnchangedFirst { block: BlockId::from("b") } => "unchanged_first",
     AsksAndWorks => "asks_and_works",
     NotWatched { name: "x".into() } => "not_watched",
     NotATool { name: "x".into() } => "not_a_tool",
@@ -678,8 +691,7 @@ reasons! {
 
 // Each reason a return is sent back for has the key its words have in `[faults]` of the file, which the owner's page
 // shows beside the values recorded of it, and the file has no key that is no reason's: a key given to the wrong
-// reason, a reason with none and a key of the file no reason has each fail (decision
-// a-sent-back-reason-is-shown-by-its-key).
+// reason, a reason with none and a key of the file no reason has each fail.
 #[test]
 fn each_reason_for_sending_a_return_back_has_its_key_in_the_file_and_its_words_there() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
@@ -761,11 +773,10 @@ fn a_return_whose_run_changed_a_file_that_is_no_test_on_a_line_of_tests_is_sent_
     );
 }
 
-// A return the engine found handing in the change while a question marked `tree` has the owner's answer and the
-// change leaves the design tree as main has it is sent back naming the question, in the words of the files beside the
-// flows.
+// A return kept as sent back because its change left out of the design tree the answer to a question marked to go there,
+// while questions said so, is told in the next round naming the question, in the words of the files beside the flows.
 #[test]
-fn a_return_that_hands_in_the_change_without_an_answer_marked_tree_in_the_tree_is_sent_back_naming_the_question() {
+fn a_return_kept_as_sent_back_for_an_answer_not_in_the_tree_is_told_naming_the_question() {
     let mut sim = support::small();
     sim.writes("request", "Greet the user.");
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
@@ -1331,10 +1342,10 @@ fn fills_whole(entered: &Entered, block: &str) -> bool {
     (entered.fills.iter()).any(|f| matches!(f, Fill::Whole { block: b, .. } if b.as_str() == block))
 }
 
-// A session that goes on through a move holds what it took in before it only under a name the move left as it was
-// (decision a-datum-a-move-renamed-is-given-again-whole): a move here reads what was written as the request as the code,
-// as a renumbering reads what T2 wrote as `t2_words` as `t4_words`, and leaves the plan as it was. The build reads the
-// code, and its session holds the request, filled into the plan's round, and the plan, which the session handed in.
+// A session that goes on through a move holds what it took in before it only under a name the move left as it was: a
+// move here reads what was written as the request as the code, as a renumbering reads what T2 wrote as `t2_words` as
+// `t4_words`, and leaves the plan as it was. The build reads the code, and its session holds the request, filled into
+// the plan's round, and the plan, which the session handed in.
 #[test]
 fn a_datum_a_move_renamed_is_given_whole_once_and_held_after_and_one_it_left_as_it_was_is_still_held() {
     let mut sim = support::small();
@@ -1482,6 +1493,7 @@ fn a_judge_s_point_the_owner_ruled_on_is_held_as_no_change_to_its_maker() {
         by: decide::Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     sim.hands_in(&round, &[("ok", "", Some("no")), ("talk", "Greet warmly.", None)]);
     sim.wrote("ok", "", Some("yes"), Outsider::Person);

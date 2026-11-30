@@ -106,9 +106,8 @@ export const STRIP_MARKS: MarkKey[] = [
 
 /// Whether the owner's pause of a work is to be said beside its state: wherever it holds the work and the state says
 /// something else, a round still under way or whatever it waits for, what waits on the owner among it, so that the head
-/// says each thing that holds it (decision the-owners-pause-stands-beside-the-state). A pause's own states, Paused and
-/// Not started, say it themselves, as does the engine's pause, as what waits on the owner; a work that has ended is held
-/// by no pause of the owner's.
+/// says each thing that holds it. A pause's own states, Paused and Not started, say it themselves, as does the engine's
+/// pause, as what waits on the owner; a work that has ended is held by no pause of the owner's.
 export function pauseDiffers(work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused'>): boolean {
   const { which } = stateOf(work);
   const ended = work.now.kind === 'merged' || work.now.kind === 'cancelled';
@@ -158,6 +157,7 @@ export function useWanted<T>(wanted: boolean, load: () => Promise<T>, of: unknow
     if (!asking || (asked.current !== null && Object.is(asked.current.of, of))) return;
     const ask = { of };
     asked.current = ask;
+    // default: a failed read is kept as `failed` and said as `It could not be read`.
     latest.current().then(
       (value) => {
         if (asked.current === ask) setContent({ of, got: { value } });

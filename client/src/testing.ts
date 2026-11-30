@@ -321,7 +321,6 @@ export function stateKeyOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): StateOf
       if (callsWaited(s).length > 0) return 'calling';
       return now.on.length > 0 && now.on.every((w) => w.kind === 'items') ? 'items' : 'waiting';
     case 'paused':
-    case 'everything':
       return now.ran ? 'paused' : 'notStarted';
     case 'fault':
     case 'stalled':

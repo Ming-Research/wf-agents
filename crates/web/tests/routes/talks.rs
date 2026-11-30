@@ -248,12 +248,11 @@ async fn a_message_sends_the_notice_of_a_change_of_its_items_work() {
     assert_eq!(named, [1], "the notices name other than the item's work");
 }
 
-// Reference: #556 as the owner settled it, and decision an-architects-unanswered-words-are-not-counted-as-waiting-on-the-
-// owner: a new message of the architect, an answer or a question alike, is one area of what is new in an item the owner
-// follows, counted where the page counts the card's blue count, and not among what waits on the owner; the owner's clear
-// up to what was seen clears it; and the items page gives the item again, on the cursor the page keeps, as the message
-// is said and as it is cleared. Fails where the message is not an area, is counted as a wait, stays new after the clear,
-// or leaves the item off the page's next read.
+// Reference: #556 as the owner settled it: a new message of the architect, an answer or a question alike, is one area
+// of what is new in an item the owner follows, counted where the page counts the card's blue count, and not among what
+// waits on the owner; the owner's clear up to what was seen clears it; and the items page gives the item again, on the
+// cursor the page keeps, as the message is said and as it is cleared. Fails where the message is not an area, is
+// counted as a wait, stays new after the clear, or leaves the item off the page's next read.
 #[tokio::test(start_paused = true)]
 async fn the_architects_message_is_new_in_a_followed_item_and_the_owners_clear_clears_it() {
     let running = running();

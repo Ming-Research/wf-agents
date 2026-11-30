@@ -22,8 +22,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agents::{
-    AGENTS_DIR, Agents, DECLARATION, Declaration, Installation, LinePart, OUTPUTS, OfTheLine, RULES_FILE, ReturnsPart,
-    SessionPart, ToldAs, WordsPart, YOUR_LINE_FILE,
+    AGENTS_DIR, Agents, DECLARATION, Declaration, Installation, LinePart, OUTPUTS, OfTheLine, ProjectPart, RULES_FILE,
+    ReturnsPart, SessionPart, ToldAs, WordsPart, YOUR_LINE_FILE,
 };
 use crate::{CellSpec, Compiled, Kind};
 
@@ -85,6 +85,20 @@ pub enum Piece {
     Slot { name: String },
 }
 
+/// A file of the project, by its path in the project's checkout, as [`parts`] asks for it: its text; nothing where there
+/// is no checkout or the file is not in it, which a project that does not write it leaves; or why it is there and cannot
+/// be read, which is no file that is not there.
+pub fn project_file(checkout: Option<&std::path::Path>, path: &str) -> Result<Option<String>, String> {
+    let Some(checkout) = checkout else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(checkout.join(path)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{path} cannot be read in the project's checkout: {e}")),
+    }
+}
+
 /// The parts of the system prompt of the session of the cell's line, in their order. A file of the project is read by
 /// `read`, by its path in the project's checkout: its text, nothing where there is nothing to read it in, or why it
 /// cannot be read. Or everything that keeps it from being made, as [`made`] says it. `declaration` is the project's;
@@ -115,8 +129,8 @@ pub fn made(
     let mut wrong: Vec<String> = Vec::new();
     for part in &session.parts {
         match part {
-            SessionPart::Project(_) => {
-                let project = part.file().unwrap_or_default().to_string();
+            SessionPart::Project(ProjectPart { project }) => {
+                let project = project.to_string();
                 let Some(declaration) = declaration else {
                     out.push(Part {
                         of: Of::Project,
@@ -163,7 +177,14 @@ pub fn made(
                 }
             }
             SessionPart::Words(WordsPart { words }) => {
-                let text = agents.words.get(words).map(String::as_str).unwrap_or_default();
+                // The files beside the flows are read with each text the session names, so that one that is not there
+                // is a fault of what was given, said as the others are.
+                let Some(text) = agents.words.get(words).map(String::as_str) else {
+                    wrong.push(format!(
+                        "{AGENTS_DIR}/{words}: the text the session names is not among those read"
+                    ));
+                    continue;
+                };
                 let source = agents.source(&format!("{AGENTS_DIR}/{words}"));
                 let pieces = with_slots(text.trim_end());
                 let mut texts = vec![Said {
@@ -230,6 +251,8 @@ fn rules(agents: &Agents, flow: &Compiled, name: &str) -> Result<Part, String> {
     let (text, source) = match (flow.rules.get(name), agents.rules.get(name)) {
         (Some(text), _) => (text.as_str(), format!("rules/{name}.md")),
         (None, Some(set)) => {
+            // default: the directory label of the constant rules path only builds the name of a file in a message, and
+            // a set that is missing is refused.
             let dir = RULES_FILE.rsplit_once('/').map_or("", |(dir, _)| dir);
             (set.text.as_str(), agents.source(&format!("{dir}/{}", set.file)))
         }
@@ -261,13 +284,27 @@ pub fn how_you_return(agents: &Agents, flow: &Compiled) -> Result<Vec<Piece>, Ve
 
 /// The texts how a cell returns is made of, each with its file, in their order, which written one after another are
 /// its text; the words that may fill a place of a tool's words, each with its tool's file; and each tool the flow
-/// names that `agents/tools/` does not define.
+/// names that `agents/tools/` does not define, and each field the form and its lists name that nothing defines.
 fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<String>) {
     let told = &agents.returns.how_you_return;
     let ret = agents.source(RETURN_FILE);
     let field = |name: &str| agents.source(&format!("{AGENTS_DIR}/return/fields/{name}.toml"));
     let tool = |name: &str| agents.source(&format!("{AGENTS_DIR}/tools/{name}.toml"));
     let item = |words: &str| told.item.replace("{text}", words.trim_end());
+    // A field the form or the lists name that the files do not define is left out of what is said, and said here: the
+    // files are read with each they name, so it is a fault of what was given.
+    let mut wrong: Vec<String> = Vec::new();
+    for (list, names) in [
+        ("the form's outcome", &agents.returns.form.outcome),
+        ("how_you_return's listed", &told.listed),
+        ("how_you_return's reads", &told.reads),
+    ] {
+        for name in names.iter().filter(|name| !agents.fields.contains_key(name.as_str())) {
+            wrong.push(format!(
+                "{RETURN_FILE}: {list} names `{name}`, which {AGENTS_DIR}/return/fields/ does not define"
+            ));
+        }
+    }
     let mut said: Vec<Said> = Vec::new();
     // A paragraph after a blank line, an item of a list after a line's end, the words told with those of `outputs`
     // after a space.
@@ -325,7 +362,6 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
             &told.owner_reads.replace("{fields}", &and(&reads, &told.and)),
         );
     }
-    let mut wrong = Vec::new();
     let mut filling = Vec::new();
     // The tools of the flow's form, which every agent cell of it has.
     let tools = crate::form::tools(flow);
@@ -385,6 +421,8 @@ pub fn check(parts: &[Part], settings: &Settings, fills: impl Fn(&str) -> bool) 
             if part.of == Of::Project {
                 continue;
             }
+            // default: `named_in(..).err().unwrap_or_default()` takes the names with no value from the `Err`, and none
+            // where all have values.
             for name in settings.named_in(&text.text).err().unwrap_or_default() {
                 said(format!(
                     "{}: names the setting `{name}`, which has no value",
@@ -628,6 +666,7 @@ pub fn as_written(pieces: &[Piece]) -> String {
 /// The text in a fenced block, so that nothing it holds reads as the structure of the words around it, a heading or a
 /// list: the fence is longer than any run of backquotes in it, and at least three.
 pub fn fenced(text: &str) -> String {
+    // default: a text with no run of backquotes has the longest run 0, and the fence is then the shortest allowed.
     let longest = (text.split(|c| c != '`')).map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     format!("{fence}\n{text}\n{fence}")

@@ -1221,14 +1221,17 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "proc-macro2",
  "program",
  "serde",
  "serde_json",
  "service",
  "store",
+ "syn",
  "tempfile",
  "test_support",
  "tokio",
+ "toml",
  "web",
 ]
 

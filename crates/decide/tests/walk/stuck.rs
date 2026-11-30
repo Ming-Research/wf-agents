@@ -1,6 +1,5 @@
 //! Which blocks of a cell would let a work go on that waits for what cells write and none of which will run, where its
-//! run finished as a return would have it: the walk is read on the records with that finish added (decision
-//! a-work-no-cell-can-move-is-stalled says what a stall is).
+//! run finished as a return would have it: the walk is read on the records with that finish added.
 
 use decide::stuck_blocks;
 use decide::{Test, TestKind, TestName};

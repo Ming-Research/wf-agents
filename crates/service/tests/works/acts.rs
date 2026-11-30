@@ -227,22 +227,40 @@ fn refused(why: Refused) -> Refusal {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_letting_on_of_a_work_no_pause_holds_is_refused_naming_the_pause_of_everything_where_that_holds_it() {
+async fn a_letting_on_of_a_work_no_pause_holds_is_refused_and_keeps_nothing() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
     let records = trial.work(work).records.clone();
-    assert_eq!(
-        trial.act(work, Act::Resume),
-        Err(refused(Refused::NotPaused { everything: false }))
-    );
-    // Held by the pause of everything alone, it is not paused itself: the refusal says that is what holds it.
-    trial.everything(true);
-    assert_eq!(
-        trial.act(work, Act::Resume),
-        Err(refused(Refused::NotPaused { everything: true }))
-    );
+    assert_eq!(trial.act(work, Act::Resume), Err(refused(Refused::NotPaused)));
     assert_eq!(trial.work(work).records, records, "a refused letting on keeps nothing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn pause_all_and_start_all_pause_and_let_on_the_work_in_a_batch() {
+    let mut trial = Trial::open();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    trial.together(true);
+    let pause = decide::pause(&trial.work(work).records)
+        .cloned()
+        .expect("the work is paused");
+    assert_eq!((pause.by, pause.batch), (decide::Pauser::Owner, Some(1)));
+    assert_eq!(trial.service.driver().paused_together().by_owner, 1);
+    // Pressed again, it pauses nothing more: the work is paused already.
+    let paused = trial.work(work).records.pauses.len();
+    trial.together(true);
+    assert_eq!(trial.work(work).records.pauses.len(), paused);
+    trial.together(false);
+    assert!(decide::pause(&trial.work(work).records).is_none());
+    assert_eq!(
+        trial.service.driver().paused_together(),
+        driver::PausedTogether::default()
+    );
+    // The work a batch holds is let on by hand like any other.
+    trial.together(true);
+    trial.act(work, Act::Resume).unwrap();
+    assert!(decide::pause(&trial.work(work).records).is_none());
 }
 
 #[tokio::test(start_paused = true)]

@@ -50,7 +50,7 @@ async fn a_deliverable_is_delivered_saying_what_it_was_made_of_touching_nothing_
         assert_eq!(real.decision(work), Decision::Ended(End::Merged));
         assert_eq!(real.finished(work), ["V1"]);
         let spent: Vec<Spent> = real.work(work).spent.values().copied().collect();
-        assert_eq!(spent, [Spent::default()], "the act took nothing");
+        assert_eq!(spent, [Spent::NOTHING], "the act took nothing");
     }
     assert_eq!(latest(&real, alone, "delivered"), "Delivered, made of no other item.");
     assert_eq!(latest(&real, of_one, "delivered"), "Delivered, made of the item #1.");

@@ -1,7 +1,7 @@
 //! What is kept of a version of a flow for reading a work on it later: its outline, made from the compiled flow, read
 //! back as kept, a part an outline kept before lacks reading as absent; and how a work's records read on a later
-//! version, through the renumberings after the one it was recorded on (decisions
-//! `a-version-is-kept-as-its-files-and-its-outline` and `a-datum-made-for-a-cell-follows-its-cell`).
+//! version, through the renumberings after the one it was recorded on (decision
+//! `a-version-is-kept-as-its-files-and-its-outline`).
 
 #[macro_use]
 extern crate test_support;
@@ -35,6 +35,7 @@ fn engineer() -> Compiled {
         acts: names(&["start", "check", "merge", "deliver"]),
         tools: names(&["query", "run_tests"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
+        ..Default::default()
     };
     flow::compile(&source, &has).expect("the engineer's flow compiles")
 }
@@ -75,7 +76,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(
         ids,
         [
-            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "I1", "T1", "T2", "T3", "T4", "M1", "M2"
+            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "T1", "T2", "T3", "T4", "M1", "M2"
         ]
     );
     let cell = |id: &str| outline.cell(&CellId::from(id)).expect("the cell is outlined");
@@ -232,11 +233,12 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
 }
 
 // The two reviews of the plan think at the effort high, the owner having chosen it over xhigh for them, as the
-// reviews of the change do; the research and the implementation keep their own.
+// reviews of the change do, and so do the cells that ask the owner of the plan's choices; the research and the
+// implementation keep their own.
 #[test]
-fn the_engineer_s_reviews_of_the_plan_run_at_the_effort_high() {
+fn the_engineer_s_reviews_of_the_plan_and_the_questions_after_them_run_at_the_effort_high() {
     let compiled = engineer();
-    for id in ["P1", "P2"] {
+    for id in ["P1", "P2", "Q1", "Q2"] {
         let cell = compiled.cells.iter().find(|c| c.id.as_str() == id).expect("the cell");
         assert_eq!(cell.effort, Some(flow::Effort::High), "{id}");
     }

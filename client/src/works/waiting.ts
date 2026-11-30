@@ -8,6 +8,7 @@ import type { Act, Ends, InstallationWait, Item, Items, Summary, Wait } from '..
 export type { Ends, Wait };
 
 /// Everything a work waits on the owner for now, in the order it waits for them, as the engine says it.
+// default: `waits` is absent from an engine that does not give it yet, as the wire says, and then none wait.
 export const waitsOf = (s: Pick<Summary, 'waits'>): Wait[] => s.waits ?? [];
 
 /// Whether a work waits on the owner: the one test of the count, the marks and the notifications.
@@ -17,14 +18,16 @@ export const waitsOnOwner = (s: Pick<Summary, 'waits'>): boolean => waitsOf(s).l
 export const waitingCount = (summaries: Pick<Summary, 'waits'>[]): number =>
   summaries.reduce((n, s) => n + waitsOf(s).length, 0);
 
-/// What the whole installation waits on the owner for, as the engine gives it with the items: the engine's pause of every
-/// work, which no work waits on the owner for. The bar's count and the notifications read it beside each work's own, and
+/// What the whole installation waits on the owner for, as the engine gives it with the items: the works the engine paused
+/// together as it started, which no work waits on the owner for. The bar's count and the notifications read it beside each work's own, and
 /// work out no rule of what waits.
+// default: `waits` of the items is absent from made-up items, as the wire says, and then none wait.
 export const installationWaits = (items: Pick<Items, 'waits'> | null): InstallationWait[] => items?.waits ?? [];
 
 /// How many areas are new to the owner in a work's item, as the engine's one definition of it says (`Summary.news`): each
 /// section of the card with a new version, each new reply and each new message of the architect in the item's talk count
 /// one. An item the owner does not follow has none, and none of them counts among what waits on the owner.
+// default: `news` is absent from an engine that does not give it yet, as the wire says, and then no area is new.
 export const areasNewOf = (s: Pick<Summary, 'news'>): number => s.news?.length ?? 0;
 
 /// How many areas are new to the owner over every work: the number of the bar's count in the accent.
@@ -34,6 +37,8 @@ export const areasNewCount = (summaries: Pick<Summary, 'news'>[]): number =>
 /// How many of a work's questions the owner may answer ahead, which hold it at nothing yet, as the engine counts them
 /// (`Summary.ahead`): only while the work goes on. A card's orange tag and the bar's count beside Console read it here.
 export const aheadOf = (s: Pick<Summary, 'now' | 'ahead'>): number =>
+  // default: `ahead` is absent from an engine that does not give it yet, as the wire says, and the work then holds no
+  // question ahead.
   s.now.kind === 'merged' || s.now.kind === 'cancelled' ? 0 : (s.ahead ?? 0);
 
 /// How many questions the owner may answer ahead, over every work.

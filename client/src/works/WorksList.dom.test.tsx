@@ -199,6 +199,24 @@ describe('the list of works with several hundred works', () => {
   });
 });
 
+describe('the list of works where the installation\'s projects cannot be read', () => {
+  // Fails where a failed read of the projects is taken as no projects with no word of it, or where the message stands
+  // although they were read.
+  it('says why, and that the list holds only the projects of the works, draws the list as it is, and says nothing where they were read', async () => {
+    const s = manySource(3);
+    const failing: Source = { ...s.source, loadProjects: () => Promise.reject(new Error('/api/v1/projects answered 500')) };
+    const page = draw(<WorksList />, failing);
+    await settle();
+    expect(page.querySelector('.read-failed')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      "The page could not read the installation's projects: /api/v1/projects answered 500. A project with no item yet is not listed.",
+    );
+    expect(page.querySelectorAll('tbody tr.work-row')).toHaveLength(3);
+    const read = draw(<WorksList />, s.source);
+    await settle();
+    expect(read.querySelector('.read-failed')).toBeNull();
+  });
+});
+
 describe('the list of works where the engine could not work out a state', () => {
   it('says a broken state in its row and keeps the figures worked out, and draws a dash for what it could not read', async () => {
     const [a, b, c] = structuredClone(fixtureItems().items);

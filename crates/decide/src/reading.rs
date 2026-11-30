@@ -25,11 +25,13 @@ impl Reading {
 
     /// The cell recorded so, as it reads.
     pub fn cell(&self, cell: &CellId) -> CellId {
+        // default: a cell the reading does not rename is read as recorded, as the doc says.
         self.cells.get(cell).unwrap_or(cell).clone()
     }
 
     /// The datum recorded so, as it reads.
     pub fn block(&self, block: &BlockId) -> BlockId {
+        // default: a datum the reading does not rename is read as recorded, as the doc says.
         self.blocks.get(block).unwrap_or(block).clone()
     }
 

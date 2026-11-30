@@ -206,7 +206,7 @@ describe('the list of works', () => {
     const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
     const rows = [...page.querySelectorAll('tbody tr.work-row')] as HTMLElement[];
     // The list is the record of every work, ordered by when something last happened; a work's state orders it only by
-    // its own column (decision the-list-is-ordered-by-a-column).
+    // its own column.
     expect(rows.map((r) => Number(r.dataset.work))).toEqual([42, 50, 43, 44, 45, 46, 49, 41, 47, 48]);
     expect(rows.map((r) => r.classList.contains('for-owner'))).toEqual([
       false,
@@ -417,7 +417,6 @@ describe('the list of works', () => {
     // Not started is the state of a pause no round of the work has begun: it says the pause itself, and no `Paused` stands
     // beside it; a round under way under the pause is something else, and the pause is said beside it.
     expect(pauseDiffers(at({ kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null }, 'owner'))).toBe(false);
-    expect(pauseDiffers(at({ kind: 'everything', ran: false, at: 'plan', by: 'owner' }, 'owner'))).toBe(false);
     expect(pauseDiffers(at({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }, null))).toBe(false);
     const page = draw(<WorksTable items={fixtureItems()} />, fixtureSource());
     expect(page.querySelector('[data-work="46"] .now-paused')).toBeNull();
@@ -558,7 +557,7 @@ describe('the history of a work', () => {
     expect(page.querySelectorAll('thead .row-label')).toHaveLength(0);
     const rows = runRows(page);
     // A run is a row, and a write is none: the owner's request and words and what the outside wrote woke the runs
-    // whose rows name them (decision a-row-is-a-run).
+    // whose rows name them.
     expect(rows).toHaveLength(12);
     expect(rows.map((r) => texts(r, '.step-lead .block-name').join(' '))).toEqual([
       'request',
@@ -727,6 +726,27 @@ describe("the Step of the work's item window", () => {
     expect(calls.querySelector('pre.content')).toBeNull();
     await click(button(calls, 'Show result'));
     expect(calls.querySelector('pre.content')?.textContent).toBe('Found 0 errors.');
+  });
+
+  it('says the work shows no result where a call that has ended is read with none, and shows no empty result', async () => {
+    const source = fixtureSource({ loadCall: async (n, call) => ({ ...fixtureCall(n, call), result: null }) });
+    const { page } = await drawWork(41, source);
+    await chooseRun(page, 2);
+    const calls = part(step(page), 'Details');
+    await click(button(calls, 'Show result'));
+    expect(calls.querySelector('pre.content')).toBeNull();
+    expect(calls.textContent).toContain('The work shows no result of call');
+  });
+
+  it('says the work shows no content of what a sent-back return handed in where the round holds none of it, and shows no empty content', async () => {
+    const source = fixtureSource({ loadRound: async (n, run, round) => ({ ...fixtureRound(n, run, round), handed: [] }) });
+    const { page } = await drawWork(41, source);
+    await chooseRun(page, 1);
+    // The openers under Back are those of what the round handed in, which was sent back.
+    const openers = [...step(page).querySelectorAll('dd ul button')].filter((b) => b.textContent?.trim() === 'Show content');
+    expect(openers.length).toBeGreaterThan(0);
+    for (const opener of openers) await click(opener as HTMLButtonElement);
+    expect(step(page).textContent).toContain('The work shows no content of what the round handed in');
   });
 
   it('shows the run the address names, chosen as the work is first shown, and with nothing chosen the run the work stands at', async () => {

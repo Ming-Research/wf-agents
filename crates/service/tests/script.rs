@@ -307,7 +307,7 @@ fn a_round_the_script_says_nothing_of_hands_in_the_outputs_no_earlier_cell_reads
             cache_written_tokens: Some(CACHE_WRITTEN_TOKENS),
             cached_tokens: 0,
             output_tokens: OUTPUT_TOKENS,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     );
 }
@@ -451,7 +451,7 @@ fn a_round_takes_what_its_entry_says_and_else_what_the_script_says() {
     );
     // The engine's own act takes no cost, whatever the script says of rounds.
     let merge = script.round(&flow, cell(&flow, "merge"), 1, 1, &BTreeMap::new());
-    assert_eq!((merge.ms, merge.spent), (900, Spent::default()));
+    assert_eq!((merge.ms, merge.spent), (900, Spent::NOTHING));
 }
 
 // The script's `input_tokens` are the tokens sent fresh, as the program's are; the round's record counts, among the

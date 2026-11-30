@@ -212,6 +212,8 @@ impl Host for Local {
         }
         // What could not be run is said with the command, as what ran is.
         let check = &self.check;
+        // default: a check that could not be run is turned into the said words with the command and the reason, not
+        // into a pass.
         let said = ran.unwrap_or_else(|why| Some(fill(&words.could_not, &[("command", check), ("why", &why)])));
         // The tests and checks named are not run apart: the whole command runs.
         let said = said.map(|said| {

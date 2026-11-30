@@ -130,3 +130,87 @@ fn the_drivers_own_source_is_not_written_from_outside() {
     assert_eq!(h.outside(driver::DEPENDENCIES, "merged"), vec![]);
     assert_eq!(h.dependencies(work), before);
 }
+
+// A head of main the watch could not read is kept, with since when and why, as what the outside said at a moment: it
+// writes nothing into any work's block and holds no work, so that the block keeps the last head read, and a head read
+// after ends it. The time is that of the first look of a run of looks that could not.
+#[test]
+fn a_head_of_main_that_cannot_be_read_is_kept_since_its_first_look_and_ended_by_a_head_read() {
+    let mut h = H::with(vec![watched()]);
+    let (_, work) = h.add(new_item("a", &[], "watched"));
+    h.outside("main", "Main is at 1.");
+    let before = h.d().work(work).unwrap().work.records.clone();
+    assert_eq!(h.d().unread_main(), vec![], "a head read says nothing is unread");
+    let first = h.now();
+    h.dm().main_unread(first, PROJECT, "GitHub could not be reached");
+    let second = h.now();
+    h.dm().main_unread(second, PROJECT, "GitHub answered 502");
+    assert_eq!(
+        h.d().unread_main(),
+        vec![driver::UnreadMain {
+            project: PROJECT.to_string(),
+            since: first,
+            why: "GitHub answered 502".to_string()
+        }],
+        "since the first look, why the latest"
+    );
+    assert_eq!(
+        h.d().work(work).unwrap().work.records,
+        before,
+        "nothing is written into the work"
+    );
+    assert_eq!(
+        said(&h, work, "main"),
+        (Some("Main is at 1.".to_string()), 1),
+        "the block keeps the last head"
+    );
+    // The head of another project, or another source, ends nothing of this project's.
+    h.outside_of("two", "main", "Main of two is at 1.");
+    assert_eq!(h.d().unread_main().len(), 1);
+    h.outside("main", "Main is at 2.");
+    assert_eq!(h.d().unread_main(), vec![], "a head read ends it");
+    assert_eq!(said(&h, work, "main"), (Some("Main is at 2.".to_string()), 2));
+}
+
+// A head of main the watch could not read holds back no work and is in no line for the planner, and `wf-agents wait`
+// lists nothing for it: what the driver is to do, what it says to the planner, the work's records and decision, what holds
+// its next round back, what every work waits for at once (the works paused in a batch, a stop, the agents' wait and the acts'
+// host wait, a taking in of main, the turn) and what the work and the installation wait on the owner for, which is what
+// `wf-agents wait` lists ([`owner::waits`]), all stand as they did, and nothing of the failure is written into the work.
+// Fails where the failure is written into the work (as a head was), where it holds the work back, where it makes a line,
+// or where it starts a wait of any work or of all.
+#[test]
+fn a_head_of_main_that_cannot_be_read_holds_back_no_work_and_is_in_no_line_for_the_planner() {
+    let mut h = H::with(vec![watched()]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "watched"));
+    h.outside("main", "Main is at 1.");
+    let standing = |h: &H| {
+        let at_once = h.d().at_once();
+        let view = h.d().view(work).expect("the work is shown");
+        let held = h.d().held(work);
+        (
+            h.d().pending(),
+            h.d().attention().expect("the planner's lines are given"),
+            h.d().work(work).unwrap().work.records.clone(),
+            h.d().work(work).unwrap().decision(),
+            held,
+            h.d().wake(),
+            format!("{at_once:?}"),
+            h.d().waits_on_owner_at(work, &view, held, &at_once),
+            h.d().installation_waits(&at_once),
+        )
+    };
+    let before = standing(&h);
+    assert!(
+        !before.0.is_empty(),
+        "the work has a round to do, which is what a hold would take away"
+    );
+    let now = h.now();
+    h.dm().main_unread(now, PROJECT, "GitHub could not be reached");
+    assert_eq!(standing(&h), before);
+    assert_eq!(
+        h.d().unread_main().len(),
+        1,
+        "the failure is kept, as it is said on the System view"
+    );
+}

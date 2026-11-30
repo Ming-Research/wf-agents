@@ -195,15 +195,16 @@ describe('the tree the console shows', () => {
     expect(shows()).toEqual([]);
   });
 
-  it("gives a work going on the lines it changed, and an item whose work ended its work's, none where it changed none", () => {
+  it("gives a work going on or merged the lines it changed, and an item whose work ended with no round its work's, none where it changed none", () => {
     const changed = (i: Item, added: number, removed: number): Item => ({
       ...i,
       work: { ...i.work, changed: { files: 2, added, removed } },
     });
     // A work that has begun: its first cell runs.
     const going = changed({ ...item(1, 'open'), work: work(1, NOW.open, ['running', 'notYet', 'notYet']) }, 210, 40);
-    const [open, done, none] = markedTree(
-      { items: [going, changed(item(2, 'done'), 7, 3), changed(item(3, 'done'), 0, 0)] },
+    const merged = changed({ ...item(4, 'done'), work: work(4, NOW.done, ['done', 'done', 'done']) }, 12, 5);
+    const [open, done, none, ran] = markedTree(
+      { items: [going, changed(item(2, 'done'), 7, 3), changed(item(3, 'done'), 0, 0), merged] },
       new Set(['open', 'done']),
     );
     expect(open.work?.lines).toEqual({ added: 210, removed: 40, files: 2 });
@@ -211,6 +212,10 @@ describe('the tree the console shows', () => {
     expect(done.work).toBeNull();
     expect(done.endedLines).toEqual({ added: 7, removed: 3, files: 2 });
     expect(none.endedLines).toBeNull();
+    // A merged work that ran draws its second row.
+    expect(ran.work?.lines).toEqual({ added: 12, removed: 5, files: 2 });
+    expect(ran.work?.cells.map((c) => c.state)).toEqual(['done', 'done', 'done']);
+    expect(ran.endedLines).toBeNull();
   });
 
   it("takes an item's standing from its work: merged is done, cancelled is cancelled, else open", () => {
@@ -658,9 +663,7 @@ describe('what a card shows of an item', () => {
     const begun: Item = { ...item(2, 'open'), work: { ...work(2, waits, ['done', 'resting', 'notYet']), waits: listed } };
     const shown = markedTree({ items: [notBegun, begun, item(3, 'done')] });
     expect(shown[0].work).toBeNull();
-    expect(shown[0].begun).toBe(false);
     const w = shown[0].children[0];
-    expect(w.begun).toBe(true);
     expect(w.asks).toBe(3);
     expect(w.work).toMatchObject({ number: 20, usdMicros: 1_500_000 });
     expect(w.work?.cells.map((c) => c.state)).toEqual(['done', 'resting', 'notYet']);
@@ -696,18 +699,17 @@ describe('what a card shows of an item', () => {
     const shown = markedTree({ items: [paused, fault, waiting, item(4, 'open'), brought] });
     // Paused before its first round, as the one brought over is, it is drawn as an open item with no work; halted, or
     // waiting for the owner, the card takes the work's state, with no time of a first round and so no second row.
-    expect(shown.map((s) => [s.id, s.begun, s.work?.now.kind ?? null, s.work?.from ?? null])).toEqual([
-      [1, false, null, null],
-      [2, false, 'fault', null],
-      [3, false, 'waits', null],
-      [5, false, null, null],
+    expect(shown.map((s) => [s.id, s.work?.now.kind ?? null, s.work?.from ?? null])).toEqual([
+      [1, null, null],
+      [2, 'fault', null],
+      [3, 'waits', null],
+      [5, null, null],
     ]);
     // Not begun, it still says what it waits on the owner for.
     expect(shown[2].asks).toBe(1);
     // Once its first round has begun, the same work paused is drawn, with the time of that round.
     const after: Now = { kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null };
     const ran = markedTree({ items: [{ ...paused, work: { ...work(1, after), from: 1 } }, item(4, 'open')] });
-    expect(ran[0].begun).toBe(true);
     expect([ran[0].work?.now.kind, ran[0].work?.from]).toEqual(['paused', 1]);
   });
 });

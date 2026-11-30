@@ -115,6 +115,7 @@ pub enum Dealt {
 /// Whether the bit of this place is set in the mask; a place past the mask's width is not.
 fn set(mask: u32, place: usize) -> bool {
     u32::try_from(place)
+        // default: a place past the mask's width is not set, which the doc says.
         .ok()
         .and_then(|p| mask.checked_shr(p))
         .is_some_and(|m| m & 1 == 1)
@@ -661,7 +662,10 @@ impl Node {
                 Some(value) => value.clone(),
                 None => self.content(block.as_str()),
             };
-            let matters = value.is_some() || !(set(how.unmatters, place) && written);
+            // What a cell writes in a dialogue is never handed in as changing nothing: the return would be sent back.
+            let decided = &self.sim.flow.flow.cells()[self.sim.flow.flow.place(&cell.id).expect("the cell's place")];
+            let in_dialogue = decided.dialogues.contains_key(&block) || decided.judges.contains_key(&block);
+            let matters = value.is_some() || in_dialogue || !(set(how.unmatters, place) && written);
             writes.push(Handed {
                 block,
                 content,
@@ -701,6 +705,8 @@ impl Node {
         let mut came = Came::hands_in(writes);
         let ran_by = (decide::told(&self.sim.flow.flow, &self.sim.work.records, round.run))
             .map(|told| told.ran_by)
+            // default: `told` is none only for a run that never started, which a round under way has, and the other
+            // arms are the plain return.
             .unwrap_or_default();
         match how.dealt {
             Dealt::Everything => {}
@@ -728,7 +734,6 @@ impl Node {
             ask: format!("Which way for {name}?"),
             name,
             waits,
-            tree: None,
             recommends: Some(1),
             options: vec![
                 way("the short way", "less to read"),
@@ -916,7 +921,9 @@ fn carries(cell: &CellSpec, must: usize, optional: usize) -> Vec<Carry> {
     // those it must write, and what it need not write alone.
     if cell.line.is_some() && must > 0 {
         let outputs = (must + optional).min(32);
+        // default: a count of outputs too large for 32 bits gives the mask of all bits.
         let every = u32::try_from((1u64 << outputs) - 1).unwrap_or(u32::MAX);
+        // default: a count of outputs too large for 32 bits gives the mask of all bits.
         let musts = u32::try_from((1u64 << must.min(32)) - 1).unwrap_or(u32::MAX);
         let parts = (0..outputs)
             .map(|k| 1u32 << k)
@@ -1066,6 +1073,8 @@ impl Search<'_> {
             Err(panic) => {
                 let said = (panic.downcast_ref::<String>().cloned())
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    // default: a panic that carried no text is kept in `faults` as `a panic`, which is said by the
+                    // search.
                     .unwrap_or_else(|| "a panic".to_string());
                 if self.found.faults.len() < 20 {
                     self.found.faults.push(format!("{actions:?}: {said}"));
@@ -1133,6 +1142,7 @@ impl Search<'_> {
             self.archive.push(kept);
         } else {
             let ranks: Vec<usize> = self.archive.iter().map(|k| self.rank(k)).collect();
+            // default: an archive is full when the highest rank is taken, so it is never empty there.
             let most = ranks.iter().copied().max().unwrap_or(0);
             let worn: Vec<usize> = (0..self.archive.len()).filter(|&i| ranks[i] == most).collect();
             let at = worn[(key_number(&kept.key) % worn.len() as u64) as usize];
@@ -1178,6 +1188,7 @@ impl Search<'_> {
     /// The same for a state of this pending cell that was gone on from so many times: a time one is gone on from is
     /// weighed as the draws it makes, many to one turn of a state.
     fn rank_of(&self, cell: &str, turns: usize) -> usize {
+        // default: a state never chosen has been chosen zero times.
         let chosen = self.chosen_at.get(cell).copied().unwrap_or(0);
         chosen * self.bounds.draws * 4 + turns
     }
@@ -1291,7 +1302,9 @@ fn roots(from: &Node, writes: &[Action], faults: &mut Vec<String>) -> Vec<Node> 
                 let mut none = Vec::new();
                 match catch_unwind(AssertUnwindSafe(|| child.apply(write, false, &mut none))) {
                     Ok(Ok(())) => {}
+                    // default: a write that the work refuses cannot begin a work and is left for another.
                     Ok(Err(_)) => continue,
+                    // default: a script that panics is put in `faults`, which the search reports.
                     Err(_) => {
                         faults.push(format!("{write:?} could not begin a work"));
                         continue;
@@ -1366,6 +1379,7 @@ pub fn search(
         pending.entry(kept.key.0.clone()).or_default().2 += 1;
     }
     search.found.pending = pending;
+    // default: an empty archive ends the search, and the end is said as `nothing was left to try`.
     search.found.ended = search.ended().unwrap_or("nothing was left to try");
     search.found
 }

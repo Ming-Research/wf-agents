@@ -374,7 +374,7 @@ fn an_item_is_cancelled_whatever_depends_on_it() {
     }
     // What depends on the cancelled item still does.
     let mut items = graph();
-    made(&mut items, ItemNumber(1), &Asked::Cancel);
+    made(&mut items, ItemNumber(1), &Asked::Cancel).expect("the item is held");
     assert_eq!(items[&ItemNumber(2)].item.depends_on, n(&[1]));
     assert_eq!(items[&ItemNumber(4)].item.depends_on, n(&[1, 3]));
 }
@@ -761,7 +761,7 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
                 if let Ok(changed) = &judged
                     && changed[0]
                 {
-                    made(&mut in_turn, *item, asked);
+                    made(&mut in_turn, *item, asked).expect("the item is held");
                 }
                 each.push(judged.is_ok());
             }
@@ -773,7 +773,7 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
                     );
                     for ((item, asked), changed) in asked.iter().zip(changed) {
                         if changed {
-                            made(&mut items, *item, asked);
+                            made(&mut items, *item, asked).expect("the item is held");
                         }
                     }
                     assert_eq!(
@@ -841,4 +841,16 @@ fn a_main_dependency_asked_for_is_missed_only_where_the_act_leaves_another_or_no
         not_main(&[(item(1), item(2)), (item(1), item(4))], &kept),
         [missed(1, 4, Some(2))]
     );
+}
+
+// A change made to an item the items do not hold is refused as no such item, where it was left unmade with nothing said.
+// Fails where the change is taken as made. Microseconds.
+#[test]
+fn a_change_made_to_an_item_the_items_do_not_hold_is_refused() {
+    let mut items = graph();
+    let why = made(&mut items, ItemNumber(9), &Asked::Cancel).expect_err("the change is refused");
+    assert_eq!(why, Refused::NoSuchItem(ItemNumber(9)));
+    assert_eq!(items, graph());
+    made(&mut items, ItemNumber(2), &Asked::Cancel).expect("an item it holds is changed");
+    assert_eq!(items[&ItemNumber(2)].ended, Some(End::Cancelled));
 }

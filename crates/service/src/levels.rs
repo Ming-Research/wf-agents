@@ -22,7 +22,7 @@ pub struct Levels {
     rounds_highest: usize,
     /// Whether the levels are the settings', whose keys a refusal names.
     from_settings: bool,
-    /// The most words an item's title may have, as [`crate::title_words`] counts them; none, any number. These are the
+    /// The most words an item's title may have, as [`crate::word_count`] counts them; none, any number. These are the
     /// rules the settings give an item as it is added or changed, and this one is held with them.
     title_max: Option<usize>,
 }
@@ -73,6 +73,8 @@ impl Levels {
         rounds_highest: Option<&str>,
     ) -> Result<Levels, LevelsFault> {
         let mut levels: Vec<Level> = levels.into_iter().collect();
+        // default: the `.ok()` only builds a sort key (numeric names by number), and no level is made from a name that
+        // is no number.
         levels.sort_by_key(|level| (level.name.parse::<u64>().ok(), level.name.clone()));
         levels.dedup_by(|a, b| a.name == b.name);
         if levels.is_empty() {
@@ -179,10 +181,14 @@ impl Levels {
             None => self.default,
             Some(level) => self.at(level).map_err(|why| format!("the item's level: {why}"))?,
         };
+        // default: an item with no level runs at the default as the doc says, and a count too big for the type
+        // saturates and is capped by the highest level a round may run at.
         let wanted = at.saturating_add(usize::try_from(above).unwrap_or(usize::MAX));
         let ran = wanted.min(self.rounds_highest);
         Ok(RoundLevel {
             level: self.levels[ran].name.clone(),
+            // default: an item with no level runs at the default as the doc says, and a count too big for the type
+            // saturates and is capped by the highest level a round may run at.
             raised: u32::try_from(ran - at).unwrap_or(u32::MAX),
             asks: above,
         })

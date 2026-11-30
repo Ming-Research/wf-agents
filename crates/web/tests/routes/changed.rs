@@ -157,6 +157,11 @@ async fn a_works_summary_says_what_it_changed_and_the_pull_request_it_keeps() {
     let changed = json!({ "files": 2, "added": 10, "removed": 3 });
     let pull = json!({ "number": 7, "url": "https://github.com/o/r/pull/7" });
     assert_eq!((&summary["changed"], &summary["pull"]), (&changed, &pull));
+    assert_eq!(
+        summary["lookFailed"],
+        Value::Null,
+        "a look that ended well says nothing: {summary}"
+    );
     let listed = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
     assert_eq!(listed, summary, "the list gives the same summary");
 }
@@ -296,6 +301,8 @@ async fn where_git_cannot_say_what_a_work_changed_its_routes_answer_500_and_its_
     let summary = get_json(router, "/api/v1/works/1").await["summary"].clone();
     assert_eq!((&summary["changed"], &summary["pull"]), (&Value::Null, &Value::Null));
     assert_eq!(summary["number"], 1, "{summary}");
+    // Why git could not say is in the summary, for the page to say where git's account would stand.
+    assert_eq!(summary["lookFailed"], "git is not there", "{summary}");
     let broken = StatusCode::INTERNAL_SERVER_ERROR;
     let said = "It cannot be shown: git is not there.".to_string();
     assert_eq!(refused(router, "/api/v1/works/1/changes").await, (broken, said.clone()));

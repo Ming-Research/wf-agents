@@ -523,7 +523,7 @@ class History {
     const standing =
       now.kind === 'round' || now.kind === 'next'
         ? now.cell
-        : now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused' || now.kind === 'everything'
+        : now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused'
           ? now.at
           : null;
     const agentAt = FLOW.cells.find((c) => c.id === standing)?.kind === 'agent';

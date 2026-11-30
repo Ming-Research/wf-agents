@@ -68,7 +68,18 @@ pub(crate) fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compil
         ),
         (
             "../data/of_a_cell/questions.toml",
-            "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\n[shape]\ntype = \"array\"\n",
+            concat!(
+                "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\n[shape]\ntype = \"array\"\n\n[writes]\n",
+                "text = \"`{question}`, version {version}, answered:\\n- option {option}, {does}: {follows}\"\n",
+                "why = \"\\nWhy: {why}\"\n",
+                "asked = \"`{question}`, version {version}, asked: {ask}{options}{recommends}{waits}\"\n",
+                "asked_anew = \"`{question}`, version {version}, asked anew in place of version {was}: {ask}{options}{recommends}{waits}\"\n",
+                "option = \"\\n- option {option}, {does}: {follows}\"\n",
+                "recommends = \"\\nRecommended: option {option}.\"\n",
+                "waits = \"\\nThe work waits for the answer.\"\n",
+                "goes_on = \"\\nThe work goes on by the recommendation.\"\n",
+                "withdrawn = \"`{question}`, version {was}, withdrawn.{reason}\"\n",
+            ),
         ),
         (
             "../agents/waits.toml",
@@ -264,7 +275,6 @@ fn what_a_return_says_beside_its_work_is_kept() {
                 Question::Asked {
                     name: "which_name".to_string(),
                     waits: true,
-                    tree: None,
                     recommends: Some(1),
                     ask: "Which name?".to_string(),
                     options: vec![Way {
@@ -305,41 +315,25 @@ fn a_question_is_kept_as_the_agent_wrote_it_and_asks_for_no_call_whether_or_not_
     assert!(came.found.is_empty(), "{:?}", came.found);
 }
 
-// A question says in `tree` whether the option taken goes into the design tree, and is kept with it. One written with
-// no `tree`, or with it null, as by a session whose form was made before questions said it, is kept as not marked; one
-// with a `tree` that is no yes or no is not of the form.
+// A session begun while questions said whether the option taken goes into the design tree has that mark in its form: a
+// question its return marks is read, and kept as one that says nothing of it.
 #[test]
-fn a_question_is_kept_with_its_tree_mark_and_one_written_with_none_as_not_marked() {
+fn a_question_a_session_of_before_marks_for_the_design_tree_is_kept_without_the_mark() {
     let option = json!([{"does": "blue", "follows": "calm"}]);
-    let mut r = work();
-    r["outcome"]["outputs"]["write_questions"] = json!([
-        {"name": "yes", "waits": false, "tree": true, "recommends": 1, "ask": "Which?", "options": option},
-        {"name": "no", "waits": false, "tree": false, "recommends": 1, "ask": "Which?", "options": option},
-        {"name": "before", "waits": false, "recommends": 1, "ask": "Which?", "options": option},
-        {"name": "null", "waits": false, "tree": null, "recommends": 1, "ask": "Which?", "options": option},
-    ]);
-    let came = read(&r).expect("it is read");
-    let marks: Vec<(&str, Option<bool>)> = (came.said.questions.iter())
-        .map(|q| match q {
-            Question::Asked { name, tree, .. } => (name.as_str(), *tree),
-            Question::Withdrawn { name, .. } => panic!("{name} is not withdrawn"),
-        })
-        .collect();
-    assert_eq!(
-        marks,
-        [
-            ("yes", Some(true)),
-            ("no", Some(false)),
-            ("before", None),
-            ("null", None)
-        ]
-    );
-    assert!(came.found.is_empty(), "{:?}", came.found);
-    let mut r = work();
-    r["outcome"]["outputs"]["write_questions"] = json!([
-        {"name": "q", "waits": false, "tree": "yes", "recommends": 1, "ask": "Which?", "options": option},
-    ]);
-    assert!(read(&r).is_err(), "a `tree` that is no yes or no is taken");
+    let asked = |marked: Option<serde_json::Value>| {
+        let mut question = json!({"name": "q", "waits": false, "recommends": 1, "ask": "Which?", "options": option});
+        if let Some(mark) = marked {
+            question["tree"] = mark;
+        }
+        let mut r = work();
+        r["outcome"]["outputs"]["write_questions"] = json!([question]);
+        read(&r).expect("it is read")
+    };
+    let unmarked = asked(None);
+    assert_eq!(unmarked.said.questions.len(), 1);
+    for mark in [json!(true), json!(false), json!(null)] {
+        assert_eq!(asked(Some(mark)), unmarked);
+    }
 }
 
 #[test]

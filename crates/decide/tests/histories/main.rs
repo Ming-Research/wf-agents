@@ -52,9 +52,8 @@
 //!   run takes up itself.
 //! - the engine: while the work is paused, a run at rest has its next round only where it started for the owner's words
 //!   and its last round did not fail in a way that paused the work with no letting on since (`pausing`).
-//! - the room the engine leaves the work (`room`), as before: the owner's pause of everything, the slot and the turn
-//!   of the project come and go in some histories, and every history asks the walk what it would decide in every other
-//!   room.
+//! - the room the engine leaves the work (`room`), as before: the slot and the turn of the project come and go in some
+//!   histories, and every history asks the walk what it would decide in every other room.
 //!
 //! Every situation a property is about is counted by the histories that reached it, and a test fails if fewer than
 //! `FLOOR` of them did: the histories run in batches until each was reached in `FLOOR`.
@@ -349,8 +348,7 @@ struct History {
     /// Draws when the items the work depends on merge or stand unmerged again, apart from `rng`, in the histories
     /// where a cell has the precondition [`ITEMS_MERGED`], so that the histories without it go as they did before.
     items: Option<Rng>,
-    /// The room the engine leaves the work: the owner's pause of everything, whether a slot is free and whether it is
-    /// the work's turn.
+    /// The room the engine leaves the work: whether a slot is free and whether it is the work's turn.
     room: Room,
     /// Whether rounds fail more often than `ANY` draws them.
     often: bool,
@@ -557,14 +555,8 @@ impl History {
         if people && self.rng.chance(16) {
             self.person_acts(None, &[]);
         }
-        if people && let Some(rooms) = &mut self.rooms {
-            let (everything, slot) = (rooms.chance(10), rooms.chance(15));
-            if everything {
-                self.toggle_everything();
-            }
-            if slot {
-                self.toggle_slot();
-            }
+        if people && self.rooms.as_mut().is_some_and(|rooms| rooms.chance(15)) {
+            self.toggle_slot();
         }
         if people && self.turns.as_mut().is_some_and(|turns| turns.chance(15)) {
             self.toggle_turn();
@@ -777,7 +769,7 @@ impl History {
         properties::consumption(v, flow, &reading);
         properties::rulings(v, flow, &reading, Seq(properties::last_place(r).0 + 1));
         let seed = properties::last_place(r).0;
-        let paused = decide::paused(r) || self.room.paused;
+        let paused = decide::paused(r);
         properties::decision(v, flow, &reading, decision, self.room, paused, seed);
         pausing::decision(v, flow, &reading, decision, self.room, paused);
         room::decision(v, flow, r);
@@ -789,9 +781,9 @@ impl History {
         decide::decide_in(&self.w.flow, &self.w.records, self.room)
     }
 
-    /// Whether the work is paused, by its own pause or by the owner's pause of everything.
+    /// Whether the work is paused.
     fn paused_now(&self) -> bool {
-        decide::paused(&self.w.records) || self.room.paused
+        decide::paused(&self.w.records)
     }
 
     /// Whether the run at rest has its next round in the room the engine leaves the work, as the engine gives it by
@@ -859,12 +851,11 @@ impl History {
         Log { rounds, let_go, let_on }
     }
 
-    /// What the run's returns come to taken together, from the design's own words (decision
-    /// a-sent-back-return-is-completed-by-what-is-missing) and not from the deciding code: each return that came back
-    /// is completed by the ones after it, but for the blocks that the faults it was sent back for name; a return that
-    /// asks for calls holds only what stood before it, and where it follows one sent back, also not the blocks of a
-    /// verdict sent back for no point or of an answer in the tree that left the tree unchanged, which a return that
-    /// completes them would check again. What it deals with, what it writes, and whether it asks for calls.
+    /// What the run's returns come to taken together, from the design's own words and not from the deciding code: each
+    /// return that came back is completed by the ones after it, but for the blocks that the faults it was sent back for
+    /// name; a return that asks for calls holds only what stood before it, and where it follows one sent back, also not
+    /// the blocks of a verdict sent back for no point or of an answer in the tree that left the tree unchanged, which a
+    /// return that completes them would check again. What it deals with, what it writes, and whether it asks for calls.
     fn together(&self, run: RunId) -> (Vec<BlockId>, Vec<Write>, bool) {
         let (mut dealt, mut writes, mut calls) = (Vec::<BlockId>::new(), Vec::<Write>::new(), false);
         let mut before: Option<usize> = None;
@@ -895,6 +886,8 @@ impl History {
                         | Unmet::NotAChoice { block }
                         | Unmet::WrittenOver { block, .. }
                         | Unmet::ChoiceChanged { block }
+                        | Unmet::UnchangedDialogue { block }
+                        | Unmet::UnchangedFirst { block }
                         | Unmet::NotAnEntry { block: Some(block), .. } => vec![block.clone()],
                         Unmet::NothingBut { block, besides, .. } => {
                             std::iter::once(block.clone()).chain(besides.iter().cloned()).collect()
@@ -962,6 +955,7 @@ impl History {
             // No act of the engine's is in these flows.
             answered_by: &BTreeMap::new(),
             dialogues: &cell.dialogues,
+            judges: &cell.judges,
             questions: None,
             words: None,
             stuck: None,
@@ -1059,30 +1053,17 @@ impl History {
         names.max().unwrap_or(0) + 1000
     }
 
-    /// People lift what holds the work back: the work's own pause, or, where the owner's pause of everything holds,
-    /// no slot is free or it is not the work's turn, in half the acts drawn apart from the rest, that instead.
+    /// People lift what holds the work back: the work's own pause, or, where no slot is free or it is not the work's
+    /// turn, in half the acts drawn apart from the rest, that instead.
     fn lift(&mut self) {
-        let other = (self.room.paused || !self.room.slot || !self.room.turn)
-            && self.rooms.as_mut().is_some_and(|r| r.chance(50));
+        let other = (!self.room.slot || !self.room.turn) && self.rooms.as_mut().is_some_and(|r| r.chance(50));
         if !other {
             self.toggle_pause();
         } else if !self.room.slot {
             self.toggle_slot();
-        } else if !self.room.turn {
+        } else {
             self.toggle_turn();
-        } else {
-            self.toggle_everything();
         }
-    }
-
-    fn toggle_everything(&mut self) {
-        self.room.paused = !self.room.paused;
-        let what = if self.room.paused {
-            "pauses"
-        } else {
-            "lifts the pause of"
-        };
-        self.note(format!("the owner {what} everything"));
     }
 
     /// The outside says that the items the work depends on have merged, or that one has not, turning what it said last.
@@ -1184,6 +1165,12 @@ impl History {
     /// that ran the round, and writes only what the cell may, each as it may be written.
     fn draw_return(&mut self, spec: &Cell, told: &run::Told, meets: bool) -> Back {
         let choice = |b: &BlockId| [CHOICE, VERDICT, CHECKED].contains(&b.as_str());
+        // A write may be named as having its meaning unchanged only where it can be true: of a block that is no
+        // dialogue of the cell's and has a version before.
+        let may_stand = |b: &BlockId| {
+            let before = told.outputs.get(b).is_some_and(|s| s.latest.is_some());
+            before && !spec.dialogues.contains_key(b) && !spec.judges.contains_key(b)
+        };
         let write = |rng: &mut Rng, block: &BlockId, meets: bool| {
             let value = if choice(block) {
                 match rng.below(10) {
@@ -1198,7 +1185,7 @@ impl History {
             };
             Write {
                 block: block.clone(),
-                meaning_unchanged: !(meets && choice(block)) && rng.chance(50),
+                meaning_unchanged: !(meets && (choice(block) || !may_stand(block))) && rng.chance(50),
                 empty: false,
                 value,
             }
@@ -1642,7 +1629,7 @@ fn one_history(seed: u64, drawn: Drawn, log: &mut Vec<String>, verdict: &mut Ver
         }
         h.note("people stop".into());
         if h.room != Room::FREE {
-            h.note("the pause of everything is lifted, a slot is free and it is the work's turn".into());
+            h.note("a slot is free and it is the work's turn".into());
             h.room = Room::FREE;
         }
         // In a history whose rounds fail, the owner lets the work on, whoever paused it.

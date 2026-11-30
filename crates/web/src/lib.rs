@@ -4,9 +4,8 @@
 //! flow the engine runs and gives each definition as the page shows it: compiled, with every cell and block and who
 //! writes and reads each, or the faults that keep it from compiling. A definition is read anew for every request, so
 //! that an edit of its files shows when the page is loaded again; where an engine runs beside the page, the answers
-//! also say which version of each flow it started with and whether the files read now make that version (decision
-//! `the-flow-view-says-which-flow-the-engine-runs`). A flow is named by the name the engine started it under, which
-//! the address of its page holds.
+//! also say which version of each flow it started with and whether the files read now make that version. A flow is
+//! named by the name the engine started it under, which the address of its page holds.
 //!
 //! - `GET /api/v1/flows`: every flow, in the order the engine was given them, each as one row of the list
 //!   ([`view::Listed`]).
@@ -172,12 +171,13 @@ impl Offered {
 }
 
 impl Flows {
-    /// The one flow in this directory, named by the directory's name: see [`Offered::dir`].
+    /// The one flow in this directory, named by the directory's name: see [`Offered::dir`]. A directory with no final
+    /// name names no flow, which is a fault of the caller and is not given the empty name.
     pub fn dirs(shown: PathBuf, has: Has) -> Self {
         let name = shown
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .unwrap_or_else(|| panic!("{} names no flow: it has no final name", shown.display()));
         Flows(vec![Offered::dir(name, shown, has)])
     }
 
