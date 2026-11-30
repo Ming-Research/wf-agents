@@ -3,8 +3,7 @@
 //! a person's block written to a work that merged. What changes something stays taken: the letting on that tries again
 //! to let go of what an ended work holds, and a block written to a cancelled work, which is read once it is reopened.
 
-use decide::{End, Pause, Room};
-use engine::handle_in;
+use decide::{End, Pause};
 
 use super::*;
 
@@ -16,6 +15,7 @@ fn pause() -> Event {
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     }
 }
 
@@ -25,6 +25,7 @@ fn engine_pauses() -> Event {
         by: Pauser::Engine,
         why: Some("A round failed.".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     }
 }
 
@@ -55,27 +56,12 @@ fn cancelled() -> W {
 #[test]
 fn letting_on_a_work_no_pause_holds_is_refused_and_says_so() {
     let mut w = W::new();
-    assert_eq!(w.refused(Event::Resumed), Refused::NotPaused { everything: false });
+    assert_eq!(w.refused(Event::Resumed), Refused::NotPaused);
     // Paused and let on, it is let on no more: the second letting on is the one that was refused before.
     w.on(pause());
     w.on(Event::Resumed);
-    assert_eq!(w.refused(Event::Resumed), Refused::NotPaused { everything: false });
+    assert_eq!(w.refused(Event::Resumed), Refused::NotPaused);
     assert_eq!(w.work.records.pauses.len(), 2, "the refused letting on is not kept");
-}
-
-#[test]
-fn letting_on_a_work_only_the_pause_of_everything_holds_is_refused_naming_that_pause() {
-    let mut w = W::new();
-    let paused = Room {
-        paused: true,
-        slot: true,
-        turn: true,
-    };
-    let before = w.work.clone();
-    let now = w.tick();
-    let why = handle_in(&w.flow, &mut w.work, now, Event::Resumed, paused).expect_err("it is refused");
-    assert_eq!(why, Refused::NotPaused { everything: true });
-    assert_eq!(w.work, before);
 }
 
 #[test]
@@ -136,6 +122,7 @@ fn letting_on_an_ended_work_whose_letting_go_failed_tries_again_even_with_the_ow
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         });
         let effects = w.on(Event::Resumed);
         assert_eq!(effects.len(), 1, "letting go is tried again: {effects:?}");

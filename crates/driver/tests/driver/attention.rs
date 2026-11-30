@@ -46,7 +46,7 @@ fn calls_the_owner(h: &mut H, work: WorkNumber) -> Time {
 }
 
 #[test]
-fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its_pause_of_everything() {
+fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its_batch_of_pauses() {
     let mut h = H::new();
     let (_, w) = h.add(new_item("a", &[], "plain"));
     h.let_on(w);
@@ -67,16 +67,19 @@ fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its
         vec![],
         "what was given is given again from the mark after it"
     );
-    // Opened again on a work going on, the driver paused everything until the owner lifts it: that is given first.
+    // Opened again on a work going on, the driver paused it until the owner lets it on: that is given first.
     h.reopen();
     let held = Line {
-        heed: Heed::Everything { by: Pauser::Engine },
+        heed: Heed::Together {
+            by_owner: 0,
+            by_engine: 1,
+        },
         since: Time(h.clock),
     };
     let mut lines = vec![held];
     lines.extend(answer.lines.clone());
     assert_eq!(since(&h, Some(&first.mark)).lines, lines);
-    // The lines are read from the records: once the pause is lifted, the driver gives the same lines to each mark.
+    // The lines are read from the records: once the work is let on, the driver gives the same lines to each mark.
     h.lift_the_starts_pause();
     assert_eq!(since(&h, Some(&first.mark)).lines, answer.lines);
     assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![]);
@@ -141,6 +144,7 @@ fn the_engine_pausing_a_work_for_its_reason_is_a_line_and_the_owner_pausing_one_
                 by,
                 why,
                 waits_for: Vec::new(),
+                batch: None,
             },
         );
         // Its round under way, the work goes on until the round ends.
@@ -264,6 +268,7 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_idle_and_again_when_that_item_st
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     // Its round under way, the item goes on until the round ends.
@@ -487,7 +492,7 @@ fn what_rests_for_a_person_comes_first_the_longest_waiting_first() {
 }
 
 /// Makes the records of the work faulty behind the driver's back, an entry at the place of its first, and opens the
-/// driver again on them, the owner lifting at once the pause of everything it makes as it opens.
+/// driver again on them, the owner letting on at once the works it pauses as it opens.
 fn at_fault(h: &mut H, work: WorkNumber) {
     let conn = Connection::open(&h.db.path).expect("the database opens");
     let changed = conn
@@ -1021,6 +1026,7 @@ fn a_work_the_engine_paused_while_it_waits_for_a_tool_rests_for_a_person_from_th
             by: Pauser::Engine,
             why: Some("it spent more than it may".to_string()),
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     assert!(matches!(h.decision(w), Decision::Wait { .. }), "{:?}", h.decision(w));
@@ -1034,31 +1040,37 @@ fn a_work_the_engine_paused_while_it_waits_for_a_tool_rests_for_a_person_from_th
 }
 
 #[test]
-fn the_owners_pause_of_everything_is_one_line_about_no_work_and_leaves_no_work_idle_for_another() {
+fn the_owners_pause_all_is_one_line_about_no_work_and_leaves_no_work_idle_for_another() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
     h.let_on(wa);
     h.let_on(wb);
     let mark = since(&h, None).mark;
-    h.pause_everything(true);
+    h.pause_all();
     let paused = Time(h.clock);
-    // The item waited for ends its round under way, and is held back by the pause of everything alone.
+    // The item waited for ends its round under way, and is held back by the pause of its work in the batch alone.
     h.hands_in(wa, &[("plan", None)]);
     let answer = since(&h, Some(&mark));
     assert_eq!(
         answer.lines,
         vec![Line {
-            heed: Heed::Everything { by: Pauser::Owner },
+            heed: Heed::Together {
+                by_owner: 2,
+                by_engine: 0
+            },
             since: paused,
         }]
     );
     assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![], "the pause is new once");
-    h.pause_everything(false);
-    h.pause_everything(true);
+    h.start_all();
+    h.pause_all();
     assert_eq!(
         heeds(&since(&h, Some(&answer.mark))),
-        vec![Heed::Everything { by: Pauser::Owner }],
+        vec![Heed::Together {
+            by_owner: 2,
+            by_engine: 0
+        }],
         "a later pause is new again"
     );
 }
@@ -1085,6 +1097,7 @@ fn the_owners_pause_that_waited_for_items_is_a_line_once_each_has_ended_and_neve
             by: Pauser::Owner,
             why: Some("after a and b".to_string()),
             waits_for: vec![a.0, b.0],
+            batch: None,
         },
     );
     let first = since(&h, None);
@@ -1130,6 +1143,7 @@ fn the_owners_pause_that_waited_for_an_item_is_a_line_once_it_is_merged_outside_
             by: Pauser::Owner,
             why: Some("after a".to_string()),
             waits_for: vec![a.0],
+            batch: None,
         },
     );
     let first = since(&h, None);
@@ -1164,6 +1178,7 @@ fn a_pause_that_is_over_is_given_again_to_the_same_mark_after_a_restart() {
                     by: Pauser::Owner,
                     why: None,
                     waits_for: vec![a.0],
+                    batch: None,
                 },
             );
             work
@@ -1207,6 +1222,7 @@ fn a_pause_for_items_that_ended_already_is_a_line_at_once_and_one_that_waits_for
             by: Pauser::Owner,
             why: None,
             waits_for: vec![a.0],
+            batch: None,
         },
     );
     let paused = Time(h.clock);
@@ -1216,6 +1232,7 @@ fn a_pause_for_items_that_ended_already_is_a_line_at_once_and_one_that_waits_for
             by: Pauser::Owner,
             why: Some("for a reason alone".to_string()),
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     let answer = since(&h, Some(&mark));
@@ -1337,6 +1354,7 @@ fn a_red_main_stands_when_the_work_waiting_for_it_is_paused_and_then_cancelled()
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     assert!(is_red(&h), "the work that waits for main is paused");

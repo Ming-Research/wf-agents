@@ -19,8 +19,9 @@
 //! work and why, and what it waits for, are in its records, and what is to be done is worked out from them alone,
 //! after a stop as before it.
 //!
-//! The owner's pause of everything and the slots hold back every work at once, and are the scheduler's: the loop is
-//! given them as they stand ([`decide::Room`]), and begins no round that they hold back.
+//! The slots and the turn of a project to check and merge hold works back, and are the scheduler's: the loop is given
+//! them as they stand ([`decide::Room`]), and begins no round that they hold back. A pause is in the records of the
+//! work it holds, one of many that Pause all wrote in a batch as one of a work alone.
 //!
 //! - [`asked`]: the questions put to the owner, the owner's answers, and the block of how they stand.
 //! - [`event`]: what happens to a work, and what is to be done for it.

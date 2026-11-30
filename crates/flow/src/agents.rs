@@ -158,6 +158,11 @@ pub struct PausedWords {
     pub cache_miss_fault: String,
     /// The same, where the work's records do not say why.
     pub cache_miss_unknown: String,
+    /// The owner paused every work that was going on, this work among them: `{batch}` the number of that press.
+    pub batch_owner: String,
+    /// The engine paused every work that was going on as it started again, this work among them: `{batch}` the number
+    /// of that press.
+    pub batch_engine: String,
     /// What joins two reasons the engine pauses a work for, or a reason and why its round failed, where one round gave
     /// both.
     pub between: String,
@@ -174,6 +179,7 @@ pub struct OwnerWords {
     pub ruling: String,
     pub paused: String,
     pub no_reason: String,
+    /// The works the engine paused together as it started again, `{works}` how many still are.
     pub held: String,
     pub agents: String,
     /// What the owner does where the agents' command line cannot run, outside the page.

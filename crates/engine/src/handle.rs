@@ -27,9 +27,9 @@ pub fn handle(flow: &Compiled, work: &mut Work, now: Time, event: Event) -> Resu
     handle_held(flow, work, now, event, Room::FREE, Gate::Open)
 }
 
-/// Takes one thing that happened to the work as [`handle`] does, in the room the engine leaves the work: under the
-/// owner's pause of everything, and where no slot is free for a round that takes one, what would begin such a round
-/// waits, and everything else is done.
+/// Takes one thing that happened to the work as [`handle`] does, in the room the engine leaves the work: where no slot
+/// is free for a round that takes one, or it is not the work's turn to take it, what would begin such a round waits,
+/// and everything else is done.
 pub fn handle_in(
     flow: &Compiled,
     work: &mut Work,
@@ -92,7 +92,7 @@ pub fn handle_then(
     let releasing = release(end_of(flow, work), work).is_some();
     let ended = end_of(flow, work).is_some();
     let mut effects = Vec::new();
-    take(flow, work, now, event, room.paused, &mut effects)?;
+    take(flow, work, now, event, &mut effects)?;
     // A call held is asked for again once its wait has its result.
     if let Some(wait) = result_of {
         asked_again(flow, work, wait, &mut effects);
@@ -125,7 +125,7 @@ pub fn handle_then(
         }
     }
     for event in then(flow, work) {
-        take(flow, work, now, event, room.paused, &mut effects)?;
+        take(flow, work, now, event, &mut effects)?;
     }
     let at = At {
         from,
@@ -180,7 +180,7 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Time, event: E
             let number = ended(work, run);
             work.spent.insert((run, number), spent);
         }
-        event => take_kept(&|_| Some(end), let_go, false, work, event)?,
+        event => take_kept(&|_| Some(end), let_go, work, event)?,
     }
     let mut effects = Vec::new();
     if !releasing && let Some(end) = release(Some(end), work) {
@@ -315,15 +315,8 @@ pub fn at_rest(work: &Work) -> bool {
 }
 
 /// Adds what happened to the records, with what is to be done outside for it alone, or refuses what cannot have
-/// happened to this work, or would change nothing of it. `everything` is whether the owner's pause of everything holds.
-fn take(
-    flow: &Compiled,
-    work: &mut Work,
-    now: Time,
-    event: Event,
-    everything: bool,
-    effects: &mut Vec<Effect>,
-) -> Result<(), Refused> {
+/// happened to this work, or would change nothing of it.
+fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut Vec<Effect>) -> Result<(), Refused> {
     match event {
         event @ (Event::Look
         | Event::Paused { .. }
@@ -344,13 +337,7 @@ fn take(
         | Event::ShortOfTime { .. }
         | Event::NotReleased { .. }
         | Event::Released) => {
-            take_kept(
-                &|work| end_of(flow, work),
-                &flow.waits.paused.let_go,
-                everything,
-                work,
-                event,
-            )?;
+            take_kept(&|work| end_of(flow, work), &flow.waits.paused.let_go, work, event)?;
         }
         Event::Held { call, obstacle, retry } => hold_call(flow, work, now, (call, obstacle, retry), effects)?,
         Event::Wrote {
@@ -414,7 +401,7 @@ fn take(
                         matters: true,
                         value: None,
                     };
-                    take(flow, work, now, wrote, everything, effects)?;
+                    take(flow, work, now, wrote, effects)?;
                     (work.records.written.last())
                         .map(|w| w.at)
                         .expect("the version was written")
@@ -490,6 +477,7 @@ fn take(
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         // A call for a person to answer is one no agent can make: the engine has no one to give it to. The carrier that
@@ -508,7 +496,6 @@ fn take(
                     hindrance: None,
                     spent,
                 },
-                everything,
                 effects,
             );
         }
@@ -601,6 +588,7 @@ fn take(
                         by: Pauser::Engine,
                         why: Some(pausing_words(&flow.waits.paused, &pausing, &why)),
                         waits_for: Vec::new(),
+                        batch: None,
                     });
                 }
             }
@@ -666,16 +654,15 @@ fn take(
 /// Adds to the records what happened that no flow decides, as [`take`] does, the work having ended so where `end`
 /// says it has as its records stand, and `let_go` being the words of the engine's pause where letting go failed; refuses
 /// any other thing as decided by a flow that no longer decides the work ([`handle_ended`]).
-fn take_kept(
-    end: &dyn Fn(&Work) -> Option<End>,
-    let_go: &str,
-    everything: bool,
-    work: &mut Work,
-    event: Event,
-) -> Result<(), Refused> {
+fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, event: Event) -> Result<(), Refused> {
     match event {
         Event::Look => {}
-        Event::Paused { by, why, waits_for } => {
+        Event::Paused {
+            by,
+            why,
+            waits_for,
+            batch,
+        } => {
             // The engine's pause of a work that has ended, as one a carrier asks for as a round of a cancelled work
             // ends, would hold back nothing and say what is not so: it adds nothing.
             if by == Pauser::Engine && end(work).is_some() {
@@ -692,6 +679,7 @@ fn take_kept(
                 by,
                 why,
                 waits_for,
+                batch,
             });
         }
         Event::Followed { added, why } => {
@@ -763,7 +751,7 @@ fn take_kept(
         }
         Event::Resumed => {
             if !decide::paused(&work.records) {
-                return Err(Refused::NotPaused { everything });
+                return Err(Refused::NotPaused);
             }
             // A work that has ended is let on only to try again to let go of what it holds.
             if let Some(end) = end(work).filter(|end| !letting_go_failed(*end, &work.records)) {
@@ -776,6 +764,7 @@ fn take_kept(
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         Event::Done { call, result } => {
@@ -946,6 +935,7 @@ fn take_kept(
                 by: Pauser::Engine,
                 why: Some(flow::agents::fill(let_go, &[("why", &flow::agents::sentence(&why))])),
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         Event::Released => {
@@ -1554,9 +1544,10 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
                 .filter(|r| r.run == run && r.at < at)
                 .count()
         });
-    // How many rounds had ended when the owner last let the work on after a pause.
-    let let_on = (work.records.pauses.iter())
-        .filter(|p| !p.paused)
+    // How many rounds had ended when the owner last let the work on after a pause of its own: Start all after a pause of
+    // every work is none.
+    let let_on = decide::lettings_on(&work.records)
+        .into_iter()
         .map(|p| p.at)
         .max()
         .map_or(0, |at| {

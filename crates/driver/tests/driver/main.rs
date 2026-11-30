@@ -13,6 +13,7 @@ mod support;
 
 mod adding;
 mod attention;
+mod batches;
 mod changing;
 mod children;
 mod continuing;
@@ -43,5 +44,5 @@ mod versions;
 use decide::{CallId, Decision, End, Outsider, Pauser, RunId, Waited, Who};
 use driver::{Driver, Failed, Fault, Todo};
 use engine::{Call, Came, Effect, Event, Given, Spent, Time};
-use store::{EverythingPaused, ItemNumber, WorkNumber};
+use store::{ItemNumber, WorkNumber};
 use support::*;

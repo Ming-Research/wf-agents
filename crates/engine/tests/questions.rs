@@ -295,6 +295,7 @@ impl Part for Asking {
                 by: decide::Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             },
             75 => Event::Cancelled { why: None },
             _ => Event::Look,

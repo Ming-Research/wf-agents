@@ -153,21 +153,21 @@ export function useNotifications(items: Items | null, on: boolean): void {
     if (!on || items === null) return;
     const fresh = newlyHeld(before.current, items.items);
     const done = newlyDone(merged.current, items.items);
-    const everything = installationWaits(items);
-    const freshEverything = newInstallationWaits(known.current, everything);
+    const installation = installationWaits(items);
+    const freshInstallation = newInstallationWaits(known.current, installation);
     before.current = heldByWork(items.items);
     merged.current = mergedByWork(items.items);
-    known.current = new Set(everything.map(waitId));
-    left.current = [...before.current.values()].reduce((a, b) => a + b, 0) + everything.length;
+    known.current = new Set(installation.map(waitId));
+    left.current = [...before.current.values()].reduce((a, b) => a + b, 0) + installation.length;
     first.current = firstOpening(items.items);
     if (
-      (fresh.length === 0 && freshEverything.length === 0 && done.length === 0) ||
+      (fresh.length === 0 && freshInstallation.length === 0 && done.length === 0) ||
       !can() ||
       Notification.permission !== 'granted' ||
       looking()
     )
       return;
-    for (const w of freshEverything) {
+    for (const w of freshInstallation) {
       tell(`${STATE.owner}: ${plain(sentence(firstLine(w.why)))}`, undefined, `wf-agents-${w.key}`, '#/console');
     }
     for (const i of fresh) {

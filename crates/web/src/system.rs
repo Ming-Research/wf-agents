@@ -362,7 +362,7 @@ pub enum WaitReason {
     Slot,
     /// For the turn of its project to check and merge.
     Turn,
-    /// For a pause: the work's own, the pause of everything, or a stop of the engine.
+    /// For a pause: the work's own, the retired pause of everything, or a stop of the engine.
     Paused,
 }
 
@@ -1076,7 +1076,7 @@ fn stops_of(
         None if kept.on.installed() => {
             let stretches = driver::time::stretches_to(
                 &kept,
-                &held.everything,
+                &held.retired,
                 &held.stops,
                 &held.outside,
                 held.turns_of_others(&kept),
@@ -2050,7 +2050,7 @@ mod tests {
         let none = driver::On::NotKept { end: End::Merged };
         let stored = Stored::new(&installed.name);
         let held = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),
@@ -2110,6 +2110,7 @@ mod tests {
             by: decide::Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         };
         engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
@@ -2140,7 +2141,7 @@ mod tests {
         };
         engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
         let held = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),

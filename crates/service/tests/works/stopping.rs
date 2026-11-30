@@ -1,25 +1,16 @@
 //! The process stopped and started again: at every step of a work, the work ends as it would have without the stop
 //! (property `a-stop-changes-nothing`), with what was under way given again and answered again by the script, once the
-//! owner has lifted the pause of everything the engine makes as it starts again with the work going on. Until then,
-//! nothing begins a round but what was under way when it stopped.
+//! owner has let on the work the engine pauses as it starts again with the work going on. Until then, nothing begins a
+//! round but what was under way when it stopped.
 
 use decide::{Decision, End};
 use service::Act;
 use store::WorkNumber;
-use work::Work;
 
-use crate::Trial;
+use crate::{Trial, as_kept_by_time};
 
-/// Everything kept of the work but when each thing happened, which a stop puts off.
-fn kept_but_times(work: &Work) -> Work {
-    Work {
-        moments: Vec::new(),
-        ..work.clone()
-    }
-}
-
-/// Stops the process and starts it again; the engine holds everything where the work was going on, which it was
-/// exactly when it had been let on and had not ended, and the owner lifts that at once.
+/// Stops the process and starts it again; the engine pauses the work where it was going on, which it was exactly when
+/// it had been let on and had not ended, and the owner lets it on at once.
 fn restart(trial: &mut Trial, work: WorkNumber) {
     let going_on = trial.work(work).records.pauses.last().is_some_and(|p| !p.paused)
         && !matches!(trial.decision(work), Decision::Ended(_));
@@ -27,15 +18,15 @@ fn restart(trial: &mut Trial, work: WorkNumber) {
     assert_eq!(
         trial.held_by_its_start(),
         going_on,
-        "started again, the engine holds everything or not"
+        "started again, the engine paused the work or not"
     );
     if going_on {
-        trial.everything(false);
+        trial.together(false);
     }
 }
 
 /// The trial work taken to its end, with the process stopped and started again after each of these steps.
-async fn history(stops: &[usize]) -> (Work, usize) {
+async fn history(stops: &[usize]) -> (String, usize) {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
     if stops.contains(&0) {
@@ -59,7 +50,7 @@ async fn history(stops: &[usize]) -> (Work, usize) {
         }
     }
     assert_eq!(trial.decision(work), Decision::Ended(End::Merged));
-    (kept_but_times(&trial.work(work)), trial.steps)
+    (as_kept_by_time(&trial.work(work)), trial.steps)
 }
 
 #[tokio::test(start_paused = true)]
@@ -92,7 +83,7 @@ async fn started_again_with_a_work_going_on_it_gives_the_round_under_way_and_beg
     assert!(trial.step().await.is_some());
     assert!(trial.step().await.is_none());
     assert_eq!(trial.work(work).records.rounds.len(), rounds);
-    trial.everything(false);
+    trial.together(false);
     assert_eq!(trial.work(work).records.rounds.len(), rounds + 1);
     assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
 }
