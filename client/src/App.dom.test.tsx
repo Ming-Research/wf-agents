@@ -102,7 +102,7 @@ describe('the red count beside Console', () => {
     return Number(text ?? 0);
   }
 
-  it("counts the engine's pause of every work once, beside what the works wait on the owner for, and nothing where the installation waits for none", async () => {
+  it("counts the engine's batch of pauses once, beside what the works wait on the owner for, and nothing where the installation waits for none", async () => {
     const works = await redCount([]);
     expect(await redCount(undefined)).toBe(works);
     expect(await redCount([stopped])).toBe(works + 1);
