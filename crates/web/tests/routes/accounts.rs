@@ -142,6 +142,7 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
         running: json!({ "agents": { "command": "claude" } }),
         declarations: Default::default(),
         git: &[],
+        priced: Vec::new(),
     };
     (web::settings::router(install, handle), dir, by_token)
 }
@@ -180,7 +181,10 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
     assert_eq!(page["accounts"], json!([]));
     assert_eq!(page["inUse"], Value::Null);
     assert_eq!(page.get("directory"), None, "no directory's sign-in is shown");
-    assert_eq!(page["command"], "claude setup-token");
+    assert_eq!(
+        page["adding"],
+        "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints."
+    );
     assert_eq!(page["closed"], Value::Null);
     let (status, said) = post(&router, PATH, &add("home", "sk-ant-oat01-refused")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -249,6 +253,20 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
     for answer in &answers {
         assert!(!answer.contains("sk-ant"), "an answer holds a token: {answer}");
     }
+}
+
+// A token that has no end, as an API key has none, is listed with no time it lasts until, never one made up from a
+// life it does not have. Fails where every token is given an end.
+#[tokio::test(start_paused = true)]
+async fn an_account_whose_token_has_no_end_lasts_until_no_time() {
+    let tokens = Arc::new(KeptTokens::endless());
+    let (router, _dir) = serving(tokens.clone());
+    let (status, _) = post(&router, PATH, &add("work", "sk-ant-oat01-good")).await;
+    assert_eq!(status, StatusCode::OK);
+    let page = get_json(&router, PATH).await;
+    assert_eq!(names(&page), ["work"]);
+    assert_eq!(page["accounts"][0]["lasts"], Value::Null);
+    assert!(page["accounts"][0]["added"].is_u64());
 }
 
 // The owner takes an account, which the page then says is in use, and removes another, whose token is let go of; the

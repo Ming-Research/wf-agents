@@ -254,6 +254,7 @@ export function fixtureSettings(): SettingsPage {
     unreadable: null,
     levels: ['1', '2', '3'],
     programs: ['claude'],
+    priced: [],
     git: { committed: true },
     declarationFile: 'wf-agents.toml',
     projects: fixtureProjects(),
@@ -276,11 +277,12 @@ export function fixtureSettings(): SettingsPage {
       {
         name: 'agents.programs.claude',
         leftOut: false,
-        keys: [
-          key('command', '"claude"'),
-          { key: 'compact_at', written: null, running: '500000', change: { kind: 'count' } },
-          key('warm_minutes', '55'),
-        ],
+        keys: [key('command', '"claude"'), key('warm_minutes', '55')],
+      },
+      {
+        name: 'agents.programs.claude.compact_at',
+        leftOut: false,
+        keys: ['1', '2', '3'].map((level) => key(level, '500000', null, { kind: 'count' })),
       },
       {
         name: 'agents.programs.claude.models',
@@ -480,7 +482,7 @@ export function fixtureAccounts(): AccountsPage {
     inUse: 'work',
     movingOn: false,
     moves: [],
-    command: 'claude setup-token',
+    adding: 'Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.',
     closed: null,
   };
 }
