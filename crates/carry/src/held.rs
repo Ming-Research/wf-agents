@@ -67,6 +67,9 @@ pub(crate) struct Stop {
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
+    /// When what is carried out began, as the work's records say it, so that a host that looks for what it began for it
+    /// before finds it however long ago, and the engine started again since; none where nothing says.
+    began: Option<work::Time>,
 }
 
 /// Where what is carried out stands, as it says it, and what was said last of it.
@@ -94,6 +97,7 @@ impl Stop {
             fast_medians: Arc::default(),
             known_tests: Arc::default(),
             red_on_main: Vec::new(),
+            began: None,
         }
     }
 
@@ -137,6 +141,17 @@ impl Stop {
     /// it.
     pub(crate) fn fast_median(&self, test: &str) -> Option<f64> {
         self.fast_medians.get(test).copied()
+    }
+
+    /// The stop, which gives the host the time what is carried out began, as the work's records say it.
+    pub(crate) fn began(mut self, began: Option<work::Time>) -> Stop {
+        self.began = began;
+        self
+    }
+
+    /// When what is carried out began, as the work's records say it; none where they do not.
+    pub(crate) fn began_at(&self) -> Option<work::Time> {
+        self.began
     }
 
     /// The stop, which gives the host the tests that are red on the main of the work's project.

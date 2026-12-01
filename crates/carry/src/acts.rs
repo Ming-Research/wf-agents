@@ -220,6 +220,12 @@ impl<H: Host> Acts<H> {
     }
 }
 
+/// When the round began, as the work's records say it: the time of the entry that recorded it, the round being the
+/// run's `number`th. None where the records do not hold it, or have no time for its entry.
+fn began(round: &Round) -> Option<work::Time> {
+    work::sessions::began_at(&round.kept, round.run, round.number).and_then(|at| round.kept.time_of(at))
+}
+
 /// Forgets the rounds of the work the loop has taken the end of, as its records show them.
 pub(crate) fn prune(held: &Held<(WorkNumber, RunId, usize), RoundReply>, round: &Round) {
     let records = &round.kept.records;
@@ -240,7 +246,8 @@ impl<H: Host> Rounds for Acts<H> {
         };
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(round.lines.test_time)
-            .known_tests(round.known_tests.clone());
+            .known_tests(round.known_tests.clone())
+            .began(began(&round));
         let inner = self.inner.clone();
         tokio::spawn(async move {
             let done = inner.act(&round, &teller, &mut stop).await;

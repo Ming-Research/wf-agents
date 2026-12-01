@@ -10,6 +10,8 @@
 //!   test, which is run again twice and fails the commit where it takes longer each time.
 //! - `slow_edges`: the same check at its edges: a reading of exactly the line, one name in two units, and tests that
 //!   are not judged for their time.
+//! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
+//!   call began, and said not to be found where GitHub's list cannot show it.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
@@ -19,6 +21,7 @@ mod again;
 mod continued;
 mod ended;
 mod ends;
+mod found;
 mod looks;
 mod nightly;
 mod nightly_edges;
