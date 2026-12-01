@@ -835,11 +835,14 @@ mod tests {
         );
     }
 
-    /// The repository's own declaration, `wf-agents.toml`, with the command that checks the sample's project appended,
-    /// which is hosted in its local repository.
+    /// The repository's own declaration, `wf-agents.toml`, less its table of nightly workflows, which a project hosted
+    /// in its local repository cannot have (it has no schedule to read), with the command that checks the sample's
+    /// project appended, which is hosted in its local repository.
     fn declaration() -> String {
         let text = std::fs::read_to_string(flows().join("../wf-agents.toml")).expect("the declaration is read");
-        format!("{text}\n[local]\ncheck = \"./test.sh\"\n")
+        let own = without(&text, &["[ci.nightly]"]);
+        assert_ne!(own, text, "the declaration has a table of nightly workflows");
+        format!("{own}\n[local]\ncheck = \"./test.sh\"\n")
     }
 
     /// A repository whose main holds the files the declaration names, and the declaration where one is given.
