@@ -83,7 +83,7 @@ fn a_dependency_taken_away_lets_a_waiting_work_begin_in_that_very_call() {
 #[test]
 fn an_item_may_come_to_depend_on_one_added_after_it_but_never_in_a_circle() {
     let mut h = H::new();
-    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (a, wa) = h.add(new_item("a", &[], "short"));
     let (b, _) = h.add(new_item("b", &[a], "short"));
     let (c, wc) = h.add(new_item("c", &[b], "short"));
     let (d, _) = h.add(new_item("d", &[], "short"));
@@ -106,7 +106,7 @@ fn an_item_may_come_to_depend_on_one_added_after_it_but_never_in_a_circle() {
     // What is changed is what the driver holds when it opens again.
     h.reopen();
     assert_eq!(h.d().work(wc).unwrap().item.depends_on, [b]);
-    let first = h.d().works().next().expect("a is there").item.clone();
+    let first = h.d().work(wa).expect("a is there").item.clone();
     assert_eq!((first.number, first.depends_on.clone()), (a, vec![d]));
     assert_eq!(
         first.first.depends_on,
@@ -531,7 +531,7 @@ fn an_item_reopened_is_waited_for_again_by_those_that_depend_on_it_and_have_not_
     let kept = h.d().work(wb).expect("the work is there");
     assert_eq!(
         dependencies_text(kept.flow, kept.work).as_deref(),
-        Some("Waits for the items #1 to merge.")
+        Some("Waits for the items #2 to merge.")
     );
     assert_eq!(h.let_on(wb), vec![]);
     assert_eq!(h.decision(wb), waits_for_dependencies("draft"));

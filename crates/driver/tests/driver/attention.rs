@@ -28,6 +28,8 @@ fn heeds(answer: &Answer) -> Vec<Heed> {
 fn since(h: &H, mark: Option<&Time>) -> Answer {
     let lines = h.d().attention().expect("the driver answers");
     let lines = (lines.into_iter())
+        // The home of an item that a test adds with no place stands over an item that nobody lets on: not what the test reads.
+        .filter(|line| !matches!(&line.heed, Heed::Idle { work, .. } if h.home_works.contains(work)))
         .filter(|line| match mark {
             None => !matches!(line.heed, Heed::Ended { .. }),
             Some(mark) => line.since >= *mark,

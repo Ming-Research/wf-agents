@@ -339,12 +339,15 @@ fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_wo
             let now = h.now();
             let outcome = h.try_add(now, new.clone());
             assert!(h.failed() || h.dead(), "the store was never cut short at the call {at}");
-            if let Outcome::Stopped { kept } = outcome {
-                assert!(!kept);
-            }
             let todos = h.reopen();
             assert_eq!(todos, vec![], "a work added paused has something to do");
             let after = held(&h.db);
+            if matches!(outcome, Outcome::Stopped { kept: true }) {
+                assert_ne!(
+                    after, before,
+                    "the add was said to be kept, and the store does not hold it"
+                );
+            }
             if after == before {
                 nones += 1;
                 continue;

@@ -787,6 +787,11 @@ pub fn open_with_policy(
 ) -> (Opened, Arc<Mutex<Calls>>) {
     let (store, calls) = Failing::new(db.open());
     calls.lock().expect("the calls are noted").plan = plan;
+    // The flow of the homes the items of a store stand under, where the test brings none.
+    let mut flows = flows;
+    if !flows.iter().any(|flow| flow.name == "deliver") {
+        flows.push(deliver());
+    }
     (
         Driver::open(Box::new(store), flows, slots, policy, tests_tool, now),
         calls,
@@ -912,6 +917,8 @@ pub struct H {
     /// under a home that another item of the test reaches it through, and no home is given more children than the
     /// driver allows.
     pub homes: BTreeMap<ItemNumber, ItemNumber>,
+    /// The works of those homes, which wait for the item each stands over like any work that waits for items.
+    pub home_works: BTreeSet<WorkNumber>,
 }
 
 /// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
@@ -1011,6 +1018,7 @@ impl H {
             detours_refused: 0,
             not_main_refused: 0,
             homes: BTreeMap::new(),
+            home_works: BTreeSet::new(),
         }
     }
 
@@ -1078,7 +1086,8 @@ impl H {
             why: Some("the home of an item a test adds with no place".to_string()),
             ..new_item("home", &[], "deliver")
         };
-        let (home, _, todos, _) = self.dm().add(now, new).expect("the home of the item is added");
+        let (home, work, todos, _) = self.dm().add(now, new).expect("the home of the item is added");
+        self.home_works.insert(work);
         self.given(&todos);
         home
     }
@@ -1122,8 +1131,14 @@ impl H {
             Err(Failed::Stopped { fault, kept }) => {
                 self.stopped(&fault);
                 let after = self.reader.items().expect("the items are read").len();
-                assert!(!kept, "an add said it was kept as it stopped");
-                assert_eq!(after, before, "an add that was not kept left an item in the store");
+                // An add is kept whole, after which the items it stands under are brought to say what they wait for, or
+                // not at all.
+                assert_eq!(
+                    after,
+                    before + usize::from(kept),
+                    "an add that said it was {}kept, as it stopped, left {after} items where there were {before}",
+                    if kept { "" } else { "not " }
+                );
                 Outcome::Stopped { kept }
             }
             Err(other) => panic!("the add was refused: {other:?}"),
