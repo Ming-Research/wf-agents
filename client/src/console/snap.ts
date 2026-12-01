@@ -3580,6 +3580,8 @@ export class SnapScene {
   /// Asks for the still parts of the tree to be drawn again at the next frame, for `why`.
   private mark(why: string) {
     this.dirty.add(why);
+    // What the owner does is drawn at the screen's next frame, not at the next of the few drawn while nothing moves.
+    this.app.ticker.maxFPS = 0;
   }
 
   /// Lights the items numbered `ids`, which the console's search finds while it is open, and dims every other, as
