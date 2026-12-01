@@ -287,6 +287,45 @@ async fn the_check_says_which_machine_it_did_not_judge_and_how_many_tests_named_
     );
 }
 
+// Reference: the words `unshared`: a machine with merged checks enough to judge, none of whose tests in the commit is in
+// each of its last merged checks, has nothing compared, however slow the commit's tests are, and the check says so among
+// its notes with how many checks it was to be compared with. Fails where the check passes without saying it, or says
+// that the machine has too few checks.
+#[tokio::test]
+async fn the_check_says_where_a_machines_checks_share_no_test_with_the_commit() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", on_m())),
+    );
+    let place = hub.place();
+    let main = hub.main_on_github();
+    let key = ("carry".to_string(), "tools::tests::renamed".to_string());
+    let history: Vec<driver::timed::Merge> = history_of_m(20)
+        .into_iter()
+        .map(|mut merge| {
+            merge.tests = std::collections::BTreeMap::from([(key.clone(), 100)]);
+            merge.machines = std::collections::BTreeMap::from([(key.clone(), "m".to_string())]);
+            merge
+        })
+        .collect();
+    let mut stop = Stop::never().suites(driver::timed::suites(&history, 19));
+    let verdict = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect("checked")
+        .expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    assert_eq!(
+        verdict.notes,
+        [
+            "The tests that ran on the machine m are not judged by how long they took: none of them is in each of its last 20 merged checks."
+        ]
+    );
+}
+
 // A project that declares two full workflows has the check run both, under one asking and on one commit: each run is
 // said as a reading of its own, told apart by its workflow, so that what the check took is what both took.
 #[tokio::test]

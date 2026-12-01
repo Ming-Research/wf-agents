@@ -392,6 +392,12 @@ fn by_time(words: &flow::agents::Check, needed: usize, judged: &Judged) -> (Opti
             )
         })
         .collect();
+    notes.extend((judged.unshared.iter()).map(|alone| {
+        fill(
+            &words.unshared,
+            &[("machine", &alone.machine), ("checks", &alone.checks.to_string())],
+        )
+    }));
     if judged.unnamed > 0 {
         notes.push(fill(&words.unnamed, &[("count", &judged.unnamed.to_string())]));
     }

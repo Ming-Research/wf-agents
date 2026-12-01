@@ -2568,12 +2568,14 @@ pub struct Check {
     /// median, `{line}` the line the sum is judged by, all in milliseconds, and `{slowest}` the tests furthest above
     /// their own median, each as `slower_test` says it, `{test}`, `{unit}`, `{millis}` and `{median}` of the test,
     /// joined by `slower_between`. Among its notes, a machine with too few merged checks to judge is said with
-    /// `not_judged` (`{machine}`, `{checks}` it has, `{needed}`), and the tests that said no machine with `unnamed`
-    /// (`{count}`).
+    /// `not_judged` (`{machine}`, `{checks}` it has, `{needed}`), a machine none of whose tests in the commit is in each
+    /// of its last `{checks}` merged checks with `unshared` (`{machine}`, `{checks}`), and the tests that said no machine
+    /// with `unnamed` (`{count}`).
     pub slower: String,
     pub slower_test: String,
     pub slower_between: String,
     pub not_judged: String,
+    pub unshared: String,
     pub unnamed: String,
     pub values: CheckValues,
     pub found: Found,

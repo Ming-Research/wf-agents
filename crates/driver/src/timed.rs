@@ -359,12 +359,23 @@ pub struct Unjudged {
     pub checks: usize,
 }
 
+/// A machine a check had tests on whose merged checks are enough to judge, but that has no test in common with the check:
+/// every test of the check on it is missing from at least one of the checks, so that nothing was compared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unshared {
+    pub machine: String,
+    /// How many merged checks it was to be compared with.
+    pub checks: usize,
+}
+
 /// What a check's tests say against the history of the machines they ran on.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Judged {
     pub slower: Vec<Slower>,
     /// The machines it had tests on that have too few merged checks, so that nothing is said of how long those took.
     pub unjudged: Vec<Unjudged>,
+    /// The machines it had tests on that have merged checks enough, but no test in common with the check.
+    pub unshared: Vec<Unshared>,
     /// How many of its tests said no machine they ran on, which are not judged.
     pub unnamed: usize,
 }
@@ -396,6 +407,10 @@ pub fn slower(suites: &Suites, check: &Merge) -> Judged {
             continue;
         };
         let Some(found) = against(suite, &tests) else {
+            judged.unshared.push(Unshared {
+                machine: machine.clone(),
+                checks: suite.checks,
+            });
             continue;
         };
         if found.sum > found.median * SLOWER_BY {
