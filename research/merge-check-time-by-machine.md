@@ -69,3 +69,12 @@ better case.
 
 The spread is a property of eight runners sharing the processor, which the owner said is the cause. A line taken from
 it is wide by the same amount.
+
+## What building the machines' suites costs
+
+Measured on 2026-11-30 in the fast workflow's runner, in the test profile (not the release one the engine runs): 80
+merged checks of 4,000 tests each on one machine, the scale of the record. Building the checks alone took 0.235 s;
+building them and the suites once took 0.327 s, and building them and the suites ten times 1.095 s. The suites of one
+history cost about 0.09 s (0.092 s from the first pair, 0.086 s from the second). The engine's own cells ask for them in
+every round, so the driver keeps them with the merged checks of the project and builds them again only where a work
+merged or the number of values changed, which is once for each merge.

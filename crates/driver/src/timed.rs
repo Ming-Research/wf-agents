@@ -933,40 +933,6 @@ mod tests {
         assert_eq!(slower(&suites, &check(721)).slower.len(), 1);
     }
 
-    fn scale_history() -> Vec<Merge> {
-        (1..=80u64)
-            .map(|w| {
-                let names: Vec<String> = (0..4_000)
-                    .map(|i| format!("module::tests::a_test_of_a_long_name_{i:05}"))
-                    .collect();
-                let tests: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 100 + w % 7)).collect();
-                on("a 13th Gen Intel(R) Core(TM) i9-14900K, 14900k", w, &tests)
-            })
-            .collect()
-    }
-
-    #[test]
-    fn scale_build_only() {
-        let history = scale_history();
-        assert_eq!(history.len(), 80);
-    }
-
-    #[test]
-    fn scale_suites() {
-        let history = scale_history();
-        let suites = suites(&history, 19);
-        assert_eq!(suites.of.len(), 1);
-    }
-
-    #[test]
-    fn scale_suites_ten_times() {
-        let history = scale_history();
-        for _ in 0..10 {
-            let suites = suites(&history, 19);
-            assert_eq!(suites.of.len(), 1);
-        }
-    }
-
     // Of more tests than a verdict lists, it lists LISTED: those furthest above their own median, the most first, and
     // where as far above, in the order of their unit and name. 25 tests of 100 ms in each of 20 checks, five
     // of each excess of 100 to 500 ms in the work's check: the 20 of 200 to 500 are listed and the five of 100 are not.
