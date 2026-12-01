@@ -859,9 +859,19 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     store
 }
 
-/// The items of the one line of those that stand at a root, as (item, ended), how many more there are and which of
-/// them the line names by number; none where the answer has no such line.
-fn roots_of(answer: &Value) -> Option<(Vec<(u64, bool)>, u64, Vec<u64>)> {
+/// The one line of the items that stand at a root, as an answer gives it.
+#[derive(Debug, PartialEq)]
+struct RootsLine {
+    /// The items said whole, as (item, ended).
+    items: Vec<(u64, bool)>,
+    /// How many more there are than those said whole.
+    more: u64,
+    /// The numbers of the items past those, which the line names.
+    others: Vec<u64>,
+}
+
+/// The one line of those that stand at a root; none where the answer has no such line.
+fn roots_of(answer: &Value) -> Option<RootsLine> {
     let lines: Vec<&Value> = (answer["lines"].as_array().unwrap().iter())
         .filter(|line| line["kind"] == "roots")
         .collect();
@@ -873,7 +883,11 @@ fn roots_of(answer: &Value) -> Option<(Vec<(u64, bool)>, u64, Vec<u64>)> {
     let others = (line["others"].as_array().unwrap().iter())
         .map(|item| item.as_u64().unwrap())
         .collect();
-    Some((items, line["more"].as_u64().unwrap(), others))
+    Some(RootsLine {
+        items,
+        more: line["more"].as_u64().unwrap(),
+        others,
+    })
 }
 
 // The items that stand at a root, those that ended among them, are one line, those that have not ended first; no item the
@@ -889,7 +903,11 @@ async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
     let answer = get_json(router, "/api/v1/attention").await;
     assert_eq!(
         roots_of(&answer),
-        Some((vec![(2, false), (3, false)], 0, vec![])),
+        Some(RootsLine {
+            items: vec![(2, false), (3, false)],
+            more: 0,
+            others: vec![]
+        }),
         "{answer}"
     );
     // One of them ends: it stands at the root all the same, after the one that has not.
@@ -902,7 +920,11 @@ async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
     let answer = get_json(router, "/api/v1/attention").await;
     assert_eq!(
         roots_of(&answer),
-        Some((vec![(3, false), (2, true)], 0, vec![])),
+        Some(RootsLine {
+            items: vec![(3, false), (2, true)],
+            more: 0,
+            others: vec![]
+        }),
         "{answer}"
     );
 }
@@ -916,10 +938,10 @@ async fn the_line_of_the_items_at_a_root_holds_the_most_and_says_how_many_more_t
     let store = legacy_roots(dir.path(), web::attention::ROOTS + 3);
     let running = running_on(Box::new(store), dir);
     let answer = get_json(&running.router, "/api/v1/attention").await;
-    let (items, more, others) = roots_of(&answer).expect("the items at a root are a line");
-    assert_eq!(items.len(), web::attention::ROOTS, "{answer}");
-    assert_eq!(more, 3, "{answer}");
-    assert!(items.iter().all(|(_, ended)| !ended));
+    let line = roots_of(&answer).expect("the items at a root are a line");
+    assert_eq!(line.items.len(), web::attention::ROOTS, "{answer}");
+    assert_eq!(line.more, 3, "{answer}");
+    assert!(line.items.iter().all(|(_, ended)| !ended));
     // The home is #1 and each item stands under it: the three left out are the three after the twenty said whole.
     let first_left_out = web::attention::ROOTS as u64 + 2;
     assert_eq!(
@@ -938,10 +960,10 @@ async fn the_line_of_the_items_at_a_root_names_at_most_the_numbers_it_may_and_co
     let store = legacy_roots(dir.path(), items);
     let running = running_on(Box::new(store), dir);
     let answer = get_json(&running.router, "/api/v1/attention").await;
-    let (whole, more, others) = roots_of(&answer).expect("the items at a root are a line");
-    assert_eq!(whole.len(), web::attention::ROOTS, "{answer}");
-    assert_eq!(more, (web::attention::ROOT_NUMBERS + 5) as u64, "{answer}");
-    assert_eq!(others.len(), web::attention::ROOT_NUMBERS, "{answer}");
+    let line = roots_of(&answer).expect("the items at a root are a line");
+    assert_eq!(line.items.len(), web::attention::ROOTS, "{answer}");
+    assert_eq!(line.more, (web::attention::ROOT_NUMBERS + 5) as u64, "{answer}");
+    assert_eq!(line.others.len(), web::attention::ROOT_NUMBERS, "{answer}");
     let first_left_out = web::attention::ROOTS as u64 + 2;
-    assert_eq!(others[0], first_left_out, "{answer}");
+    assert_eq!(line.others[0], first_left_out, "{answer}");
 }
