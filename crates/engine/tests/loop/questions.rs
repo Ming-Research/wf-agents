@@ -506,6 +506,33 @@ fn a_question_written_twice_in_one_return_is_sent_back() {
     );
 }
 
+// What the owner settled by answering stays: the cell that asked the question cannot withdraw it, and is sent back
+// saying so, with its question standing as it was.
+#[test]
+fn a_cell_that_withdraws_a_question_the_owner_answered_is_sent_back() {
+    let (mut w, _) = researched(vec![asked("which", true)]);
+    let version = w.version("which");
+    w.answers("which", version, 2);
+    let research = (w.work.records.started.iter())
+        .rfind(|s| s.cell.as_str() == "research")
+        .expect("the research runs again")
+        .run;
+    let mut came = Came::works(vec!["research_questions".into()], Vec::new());
+    came.said.questions = vec![Question::Withdrawn {
+        name: "which".to_string(),
+        why: "Settled.".to_string(),
+    }];
+    let effects = w.returns(research, came);
+    let (_, _, _, given) = round(&effects);
+    assert_eq!(
+        given,
+        Given::SentBack(vec![Unmet::QuestionAnswered {
+            name: "which".to_string()
+        }])
+    );
+    assert_eq!(w.version("which"), version, "the question was not written again");
+}
+
 #[test]
 fn a_cell_may_withdraw_only_its_own_question_that_stands() {
     let (mut w, effects) = researched(vec![asked("which", false)]);

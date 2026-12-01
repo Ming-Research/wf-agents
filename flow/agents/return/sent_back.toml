@@ -52,6 +52,7 @@ unchanged_not_written = "`{block}` is named in `meaning_unchanged`, but this ret
 # A question the return writes that is not its cell's own: another cell's, or one the engine asked.
 question_taken = "`{name}` is the name of a question this cell did not ask: give a question of yours a name of its own."
 no_such_question = "`{name}` is withdrawn, but this cell has no standing question of that name."
+question_answered = "`{name}` is withdrawn, but the owner has answered it: a question the owner has answered stays."
 question_twice = "`{name}` is written twice among the questions this return asks."
 not_an_option = "The question `{name}` recommends none of its options: `recommends` counts them from 1."
 # A return that names the cell's words in `dealt_with` and writes no answer in them (design document

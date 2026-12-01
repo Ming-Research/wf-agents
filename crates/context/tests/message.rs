@@ -672,6 +672,7 @@ reasons! {
     UnchangedNotWritten { block: BlockId::from("b") } => "unchanged_not_written",
     QuestionTaken { name: "x".into() } => "question_taken",
     NoSuchQuestion { name: "x".into() } => "no_such_question",
+    QuestionAnswered { name: "x".into() } => "question_answered",
     QuestionTwice { name: "x".into() } => "question_twice",
     NotAnOption { name: "x".into() } => "not_an_option",
     NotAnswerable { name: "x".into() } => "not_answerable",
