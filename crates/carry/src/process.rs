@@ -835,8 +835,10 @@ async fn signal(group: u32, name: &str) {
 
 /// A shell command run in a directory, its standard error written where its standard output is, so that the two
 /// come in the order they were written. It is given of the engine's environment only what the agents are given of it
-/// (`cli::KEPT`, every `LC_*`, and the variables named, which are the settings' `agents.env`): what it prints goes to
-/// an agent and into the records, and the engine's credentials must reach neither.
+/// (`cli::KEPT`, every `LC_*`, and the variables named, which are the settings' `agents.env`), `HOME` as the engine's
+/// own has it, not the agents' empty one: it runs the commands a project's declaration names, which are the owner's,
+/// and a lock command needs the toolchain's cache. What it prints goes to an agent and into the records, and the
+/// engine's credentials must reach neither.
 pub(crate) fn shell(command: &str, dir: &std::path::Path, named: &[String]) -> Command {
     shell_given(command, dir, named, &[])
 }

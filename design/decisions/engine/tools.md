@@ -11,6 +11,7 @@ An agent asks for a tool in its return; the engine runs it and gives the result 
 ### decision a-measurement-is-a-request-of-run-tests
 A request of `run_tests` may name measurements its project declares, each with the inputs it lets an agent set: the engine runs each one's workflow on the commit and gives the metrics its run wrote.
 - rejected: an agent proposed no new capability, with performance measured by the project's own tests, which `run_tests` runs once on main's commit and once on the work's; the owner rejected it, because before and after would be two separate runs, not compared fairly on one machine in one run.
+- replaced: Leaving the commit of a request on a branch of the work's own, so that the agent could start a workflow on it itself with `gh` (`publish`), was on main; the owner changed it, because without `gh` an agent starts none, and a measurement is a request the engine runs.
 - replaced: One measure workflow for each project, which timed scripts a request named and gave each timing in seconds, was on main; the owner changed it, because the projects measure throughput and p99 by workflows of their own, so each work started its runs by hand and asked him to wait for them.
 
 ### decision a-tools-result-is-no-datum
