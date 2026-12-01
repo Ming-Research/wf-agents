@@ -1,7 +1,8 @@
 // The Settings view: the installation's settings as their file writes them, key by key. First what the page changes
 // (the language the owner reads, the agents' program the rounds run with, each program's model for each level and the
-// context at which it compacts a session, the highest level an item may be at and the highest one round may run at,
-// and how many rounds run at once), each as a box, and the
+// context at which it compacts a session of the level, the prices of each model of a program that reports no cost of
+// its rounds, the highest level an item may be at and the highest one round may run at, and how many rounds run at
+// once), each as a box, and the
 // accounts the agents run under, which are the engine's own state and change at once; then what only the file changes,
 // table by table, each key with its value as written. Beside a value the engine runs at another, which it does until it
 // starts again, since it reads the file as it starts, is the value it runs with; but the slots, which a save gives the
@@ -26,7 +27,7 @@ import {
   tones,
   useAccent,
 } from '../accent';
-import { Button, PanelPart, Switch } from '../parts';
+import { Button, Coded, PanelPart, Switch } from '../parts';
 import { useChanges, useReading } from '../works/source';
 import { useNow } from '../works/marks';
 import { clock, duration, fullTime } from '../works/words';
@@ -55,6 +56,9 @@ interface Changeable {
   running: string | null;
   /// Whether the file leaves it out.
   leftOut: boolean;
+  /// Whether the page opened it beside a key typed, which is written with it: a price of a model a level is changed to
+  /// that the file gives no price of ([`opened`]).
+  opened?: boolean;
 }
 
 /// A value as TOML writes it, as the box shows it: a string without its quotes.
@@ -93,6 +97,34 @@ export function changeables(page: SettingsPage): Changeable[] {
   );
 }
 
+/// A key as TOML writes it in a dotted key: bare where it may be, else quoted, as the engine writes it.
+function keyText(key: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+}
+
+/// The three prices of a model, as the file writes them under its program's table.
+const PRICES = ['input', 'cached', 'output'] as const;
+
+/// The keys the page opens as a level of a program that reports no cost of its rounds is given a model the file gives
+/// no prices of: the model's three prices, each to be written with the model, right after its level's key; none for a
+/// model whose prices the file gives, or that another level opened already.
+export function opened(keys: Changeable[], valueOf: (c: Changeable) => string, priced: string[]): Changeable[] {
+  const out: Changeable[] = [];
+  for (const c of keys) {
+    out.push(c);
+    const level = /^agents\.programs\.([^.]+)\.models\.[^.]+$/.exec(c.key);
+    const model = valueOf(c).trim();
+    if (level === null || !priced.includes(level[1]) || model === '') continue;
+    const table = `agents.programs.${level[1]}.prices.${keyText(model)}`;
+    const named = (price: string) => [...keys, ...out].some((k) => k.key === `${table}.${price}`);
+    if (PRICES.some(named)) continue;
+    for (const price of PRICES) {
+      out.push({ key: `${table}.${price}`, change: { kind: 'price' }, value: '', running: null, leftOut: true, opened: true });
+    }
+  }
+  return out;
+}
+
 /// What the file names that a key may be one of: its levels and its agents' programs.
 type Named = Pick<SettingsPage, 'levels' | 'programs'>;
 
@@ -122,8 +154,13 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
       return named.programs.includes(value)
         ? null
         : `${c.key} is one of the agents' programs the file gives a table of: ${named.programs.join(', ')}`;
+    case 'price':
+      return /^\d+(\.\d+)?$/.test(value.trim()) ? null : `${c.key} is a number of dollars a million tokens, none below nothing`;
   }
 }
+
+/// Whether a key's value is sent as a number.
+const numeric = (c: Changeable) => c.change.kind === 'count' || c.change.kind === 'price';
 
 /// What the owner typed and did not save: each key the owner changed, with its value as typed.
 type Draft = Record<string, string>;
@@ -206,20 +243,25 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   reread: () => void;
 }) {
   const source = useSystemSource();
-  const keys = useMemo(() => changeables(page), [page]);
-  // What was typed is kept as it was typed, the file read anew under it: each key it changes stays changed.
+  const written = useMemo(() => changeables(page), [page]);
+  // What was typed is kept as it was typed, the file read anew under it: each key it changes stays changed. The keys a
+  // model typed opens are among the keys while it stays typed.
   const [typed, setTyped] = useState<Draft>(keptDraft);
+  // default: a key not typed has the value the file gives it.
+  const keys = useMemo(() => opened(written, (c) => typed[c.key] ?? c.value, page.priced), [written, typed, page.priced]);
   const values = useMemo(() => stillChanged(typed, keys), [typed, keys]);
   const [sending, setSending] = useState(false);
   useEffect(() => keepDraft(values), [values]);
   // default: a key not typed has the value the file gives it.
   const valueOf = (c: Changeable) => values[c.key] ?? c.value;
   const set = (key: string, value: string) => {
-    const next = stillChanged({ ...values, [key]: value }, keys);
+    const draft = { ...values, [key]: value };
+    // default: a key not typed has the value the file gives it.
+    const next = stillChanged(draft, opened(written, (c) => draft[c.key] ?? c.value, page.priced));
     setTyped(next);
     keepDraft(next);
   };
-  const changed = keys.filter((c) => valueOf(c) !== c.value);
+  const changed = keys.filter((c) => c.opened === true || valueOf(c) !== c.value);
   const problems = changed.map((c) => problem(c, valueOf(c), page)).filter((p): p is string => p !== null);
   const notCommitted = page.git !== null && !page.git.committed;
   const why =
@@ -239,7 +281,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     source
       .saveSettings({
         base: page.base,
-        set: changed.map((c) => ({ key: c.key, value: c.change.kind === 'count' ? Number(valueOf(c)) : valueOf(c) })),
+        set: changed.map((c) => ({ key: c.key, value: numeric(c) ? Number(valueOf(c)) : valueOf(c) })),
       })
       // default: a refused save is said by `onSaid({ ok: false, .. })`.
       .then(
@@ -310,7 +352,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
                 >
                   {/* default: a key the engine runs as the file says is blank in the column of what runs. */}
                   {c.running ?? ''}
-                  {c.leftOut && ' · left out of the file'}
+                  {c.opened === true ? 'written with the model' : c.leftOut && ' · left out of the file'}
                 </td>
               </tr>
             ))}
@@ -373,7 +415,7 @@ function ValueBox({ c, value, choices, onChange }: {
     <input
       className="field mono"
       aria-label={c.key}
-      inputMode={c.change.kind === 'count' ? 'numeric' : undefined}
+      inputMode={c.change.kind === 'count' ? 'numeric' : c.change.kind === 'price' ? 'decimal' : undefined}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -493,9 +535,10 @@ type AccountSaid = { ok: boolean; words: string } | null;
 
 /// The accounts the agents run under, as the engine holds them: each by its name, and its usage, which the owner
 /// chooses the account by ([`UsageCell`]), counted down to its resets as the view stays open; the one in use marked,
-/// each other with Use, which takes it at once, and Remove, asked once beside it. An account is added by its name and its token, which the engine checks before it keeps it; the
-/// command that makes a token is given to copy. The name box keeps what was typed through a reload; the token box keeps
-/// nothing. With no account in use, one line says that no agent's round runs until one is. As the view opens, the
+/// each other with Use, which takes it at once, and Remove, asked once beside it. An account is added by its name and
+/// its token, which the engine checks before it keeps it; how to get a token is said under the form in the words of
+/// the agents' program in use, each command in them to copy. The name box keeps what was typed through a reload; the
+/// token box keeps nothing. With no account in use, one line says that no agent's round runs until one is. As the view opens, the
 /// engine looks under the accounts it has not heard of lately, and the view reads the accounts again each time the
 /// engine says they changed.
 function Accounts() {
@@ -584,7 +627,7 @@ function Accounts() {
         : named
           ? `An account named ${typed} is added already`
           : token.trim() === ''
-            ? 'Paste the token the command printed'
+            ? "Paste the account's token"
             : busy !== null
               ? 'An act on an account is on its way'
               : undefined;
@@ -689,8 +732,7 @@ function Accounts() {
         </Button>
       </div>
       <p className="small">
-        Run <code className="mono command">{page.command}</code> while the browser is signed in to that account, and
-        paste the token it prints.
+        <Coded text={page.adding} />
       </p>
       {page.closed !== null && (
         <p className="failed small" role="alert">
@@ -732,7 +774,8 @@ function MoveRow({ move: m, now }: { move: AccountMove; now: number }) {
 }
 
 /// An account's row: its name, with when it was added and until when its token lasts on pointing, and in the look of a
-/// warning from a month before the token ends, that it does; its usage; and what may be done to it.
+/// warning from a month before the token ends, that it does, of a token that ends; its usage; and what may be done to
+/// it.
 function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemove }: {
   account: AccountsPage['accounts'][number];
   page: AccountsPage;
@@ -743,16 +786,22 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
   onAsk: (yes: boolean) => void;
   onRemove: () => void;
 }) {
-  const left = a.lasts - now;
-  const ending = left <= ENDING;
+  const left = a.lasts === null ? null : a.lasts - now;
+  const ending = left !== null && left <= ENDING;
   const busyWhy = busy ? 'An act on an account is on its way' : undefined;
   const cache = `${a.name}'s cache`;
   const use = `Run the agents under ${a.name} from now on: each line's next round writes its session to ${cache}`;
   return (
     <tr>
-      <td title={`Added ${fullTime(a.added)}; its token lasts until ${fullTime(a.lasts)}.`}>
+      <td
+        title={
+          a.lasts === null
+            ? `Added ${fullTime(a.added)}.`
+            : `Added ${fullTime(a.added)}; its token lasts until ${fullTime(a.lasts)}.`
+        }
+      >
         <span className="mono">{a.name}</span>
-        {ending && (
+        {ending && left !== null && (
           <span className="warn-text">{left > 0 ? ` · its token ends in ${duration(left)}` : ' · its token ended'}</span>
         )}
       </td>

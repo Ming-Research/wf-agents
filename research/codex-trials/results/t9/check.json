@@ -1,0 +1,125 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--ignore-user-config",
+  "--ignore-rules",
+  "--skip-git-repo-check",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "shell_environment_policy.exclude=[\"CODEX_*\",\"OPENAI_*\"]",
+  "-c",
+  "sandbox_mode=\"read-only\"",
+  "--ephemeral",
+  "-m",
+  "gpt-6.2-sol",
+  "-"
+ ],
+ "at": "2026-11-29T09:44:36Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [
+  "AI_AGENT",
+  "CLAUDECODE",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+  "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+  "CLAUDE_EFFORT",
+  "CLAUDE_PID",
+  "CODEX_TRIAL_HOME",
+  "COREPACK_ENABLE_AUTO_PIN",
+  "CPATH",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_KEY_0",
+  "GIT_CONFIG_VALUE_0",
+  "GIT_EDITOR",
+  "LC_CTYPE",
+  "LIBRARY_PATH",
+  "LOGNAME",
+  "MANPATH",
+  "MAX_STRUCTURED_OUTPUT_RETRIES",
+  "NoDefaultCurrentDirectoryInExePath",
+  "OLDPWD",
+  "PWD",
+  "RUSTUP_AUTO_INSTALL",
+  "SDKROOT",
+  "SHLVL",
+  "WF_HOME",
+  "WF_ITEM_LINE",
+  "WF_WORK_LINE",
+  "_",
+  "__CF_USER_TEXT_ENCODING"
+ ],
+ "env_set": [
+  "CODEX_HOME",
+  "GIT_ALLOW_PROTOCOL",
+  "HOME",
+  "PATH",
+  "SHELL",
+  "TMPDIR",
+  "USER"
+ ],
+ "error_messages": [],
+ "event_order": [
+  "thread.started",
+  "turn.started",
+  "item.completed",
+  "turn.completed"
+ ],
+ "events": [
+  {
+   "thread_id": "01a226b1-1e49-7a61-b631-4aa3f80ca5d0",
+   "type": "thread.started"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "text": "OK",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 16768,
+    "input_tokens": 17612,
+    "output_tokens": 5,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "final_failure": null,
+ "group": "t9",
+ "label": "check",
+ "last_message": "OK",
+ "new_rollout_files": 0,
+ "notices": [],
+ "pid": 17091,
+ "seconds": 4.89,
+ "session": null,
+ "stderr": "warning: Untrusted project-local configuration is disabled. Run `codex exec --trust` to allow project configuration and MCP servers for this and future chats in the project, including MCP commands outside the sandbox. Explicitly untrusted projects must have their trust setting updated first.\n",
+ "stdout_not_json": [],
+ "thread_id": "01a226b1-1e49-7a61-b631-4aa3f80ca5d0",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 16768,
+  "input_tokens": 17612,
+  "output_tokens": 5,
+  "reasoning_output_tokens": 0
+ }
+}

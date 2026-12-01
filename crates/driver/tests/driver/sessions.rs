@@ -243,7 +243,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
 /// fresh, a token that comes back at five times, and a read at a tenth at the dearest.
 const SHAPE: driver::prices::Shape = driver::prices::Shape {
     written: 2.0,
-    output: 5.0,
+    output: Some(5.0),
     read_most: 0.1,
 };
 

@@ -381,6 +381,10 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
         running,
         declarations: BTreeMap::new(),
         git: &carry::git::SAFE,
+        priced: (crate::programs().programs())
+            .filter(|program| !program.reports_cost())
+            .map(|program| program.name().to_string())
+            .collect(),
     })
 }
 
