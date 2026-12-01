@@ -33,6 +33,7 @@ mod outside;
 mod refusals;
 mod scheduling;
 mod sessions;
+mod slower;
 mod starting;
 mod stopped;
 mod stopping;

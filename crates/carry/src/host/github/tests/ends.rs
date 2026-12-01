@@ -942,3 +942,78 @@ async fn a_work_that_wrote_nothing_of_itself_has_a_pull_request_body_of_its_own_
         assert_eq!(hub.github().pull_requests()[0].body, "BODY W1.", "{wrote:?}");
     }
 }
+
+// Reference: the words of the check (`slower`) and the rule of `driver::timed::slower`: each machine is judged by its own
+// history, so a check whose tests ran on two machines, both slower than their own checks, fails once for each and names
+// both machines; a machine whose tests are not slower is not named.
+#[tokio::test]
+async fn the_check_names_each_machine_whose_tests_took_longer_than_its_own_history_says() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let on = |machine: &str, test: &str| {
+        format!(
+            r#"<testsuites><properties><property name="machine" value="{machine}"/></properties><testsuite name="carry"><testcase name="{test}" time="0.5"/></testsuite></testsuites>"#
+        )
+    };
+    let files = vec![
+        ("test.xml".to_string(), on("m", "tools::tests::a").into_bytes()),
+        ("lint.xml".to_string(), on("n", "tools::tests::b").into_bytes()),
+        ("page.xml".to_string(), on("o", "tools::tests::c").into_bytes()),
+    ];
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test"), passed("page")],
+        Some(("test-results", files)),
+    );
+    let place = hub.place();
+    let main = hub.main_on_github();
+    let history: Vec<driver::timed::Merge> = (1..=20)
+        .map(|n| {
+            let rows = [("a", "m", 100), ("b", "n", 100), ("c", "o", 400)];
+            let mut check = driver::timed::Merge {
+                work: store::WorkNumber(n),
+                time: None,
+                jobs: std::collections::BTreeMap::new(),
+                tests: std::collections::BTreeMap::new(),
+                machines: std::collections::BTreeMap::new(),
+            };
+            for (test, machine, millis) in rows {
+                let key = ("carry".to_string(), format!("tools::tests::{test}"));
+                check.tests.insert(key.clone(), millis);
+                check.machines.insert(key, machine.to_string());
+            }
+            check
+        })
+        .collect();
+    let mut stop = Stop::never().suites(driver::timed::suites(&history, 19));
+    let verdict = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect("checked")
+        .expect("nothing stopped it");
+    let failed = verdict.failed.expect("500 ms is past 1.7 times 100 ms on two machines");
+    assert!(failed.contains("on the machine m took longer"), "{failed}");
+    assert!(failed.contains("on the machine n took longer"), "{failed}");
+    assert!(
+        !failed.contains("machine o"),
+        "500 ms is under 1.7 times 400 ms on o: {failed}"
+    );
+}
+
+// Reference: the convention in results.rs's header: the machine a file says is the value of the property `machine` in
+// the properties of its root element, whichever root it has, and every test of the file is of it; a property inside a test
+// is not the root's and says no machine of the file.
+#[test]
+fn the_machine_of_a_file_is_read_from_the_properties_of_its_root_and_not_from_a_test_in_it() {
+    let suite_root = r#"<testsuite name="u"><properties><property name="machine" value="x"/></properties><testcase name="a" time="0.1"/></testsuite>"#;
+    let in_a_test = r#"<testsuites><testsuite name="u"><testcase name="b" time="0.1"><properties><property name="machine" value="evil"/></properties></testcase></testsuite></testsuites>"#;
+    let run = super::super::results::read(&[
+        ("rooted.xml".to_string(), suite_root.as_bytes().to_vec()),
+        ("inside.xml".to_string(), in_a_test.as_bytes().to_vec()),
+    ])
+    .expect("both are JUnit");
+    let got: Vec<(&str, Option<&str>)> = (run.cases.iter())
+        .map(|c| (c.test.name.as_str(), c.machine.as_deref()))
+        .collect();
+    assert_eq!(got, [("a", Some("x")), ("b", None)]);
+}
