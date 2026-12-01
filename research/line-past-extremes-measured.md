@@ -26,8 +26,8 @@ cell's longest is 6 or less.
 | --- | --- | --- |
 | main: `2 × largest − median` | 103 | 0 |
 | flow today (`calls = 40`) | 40 | 5 |
-| `2 × P95 − median` | 19 | 22 |
-| 99th percentile | 24 | 12 |
+| `2 × P95 − median` | 19 | 16 |
+| 99th percentile | 24 | 10 |
 
 ## Cost of a round (millionths of a dollar, rounds whose cost is known), by cell
 
@@ -48,7 +48,7 @@ and flags 0, `2 × P95 − median` is 145,362 and flags 110 (2.1%).
 
 On this history the main line flags no round of any cell, in cost or in context added, because the largest value, one
 round of 80 million for a median of 0.19 million, puts the line past everything else. `2 × P95 − median` flags
-about 1% to 2.5% of a cell's rounds and 1.8% of `I1`'s streaks; neither criterion rejects it. The one-in-twenty bound
+about 1% to 2.5% of a cell's rounds and 1.3% of `I1`'s streaks; neither criterion rejects it. The one-in-twenty bound
 of a line at the 95th percentile alone is not reached by it, since the doubling past the median takes it past the
 95th percentile. This is a measurement of the line on the recorded history on one day, not of what a stop at it would
 cost the owner in waits.
