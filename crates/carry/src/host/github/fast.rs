@@ -1261,7 +1261,10 @@ impl<A: Api> GitHub<A> {
         } else {
             // The run asked for before is found: it is followed by its number from here, which the latest runs may not
             // hold, and not looked for again among the runs made since the call began at each look.
-            *found = (asked.iter()).map(|r| r.id).min();
+            *found = (asked.iter())
+                .filter(|r| !cancelled.contains(&r.id))
+                .map(|r| r.id)
+                .min();
         }
         let began = tokio::time::Instant::now();
         let mut waiting = Waiting::new(began);
