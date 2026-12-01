@@ -120,14 +120,14 @@ struct Seen {
     head: String,
 }
 
-/// What a reading of a run on a head of main said, as red is read from it: when and at what place it was kept, the
-/// commit it ran on, each test it ran with whether it passed, and each named check with whether it passed.
 /// A test a reading says, by its unit and its name, and whether it passed.
 type TestSaid<'a> = (&'a str, &'a str, bool);
 
 /// A named check a reading says, by its name, and whether it passed.
 type CheckSaid<'a> = (&'a str, bool);
 
+/// What a reading of a run on a head of main said, as red is read from it: when and at what place it was kept, the
+/// commit it ran on, each test it ran with whether it passed, and each named check with whether it passed.
 struct Said<'a> {
     time: Time,
     /// The place of the entry that kept it.
@@ -149,9 +149,9 @@ fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
     (tests, checks)
 }
 
-/// Each reading of the work of a run on the head of main: the runs of the check on the head of main, and the heads its
-/// merges landed, each as the full workflows found the commit that was checked.
-fn on_main(work: &Work) -> Vec<Said<'_>> {
+/// Each reading of the work of a run on the head of main that `head` says yes to the commit of: the runs of the check on
+/// the head of main.
+fn fast_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>> {
     let mut asked: BTreeMap<&str, Vec<&work::timed::Timed>> = BTreeMap::new();
     for timed in &work.timed {
         if timed.reading.asking.starts_with("run/") {
@@ -169,7 +169,7 @@ fn on_main(work: &Work) -> Vec<Said<'_>> {
         }
         for timed in readings {
             let reading = &timed.reading;
-            if reading.source == Source::Fast && !checked.contains(reading.commit.as_str()) {
+            if reading.source == Source::Fast && !checked.contains(reading.commit.as_str()) && head(&reading.commit) {
                 let (tests, checks) = says_of(reading);
                 found.push(Said {
                     // default: the store refuses a work with an entry no moment covers, so the time of a reading's
@@ -183,38 +183,54 @@ fn on_main(work: &Work) -> Vec<Said<'_>> {
             }
         }
     }
-    for merged in &work.merges {
+    found
+}
+
+/// The heads the merges of the work landed that `head` says yes to, each as the full workflows found the commit that was
+/// checked: the tests that `test` says yes to, and the named checks that `check` says yes to, that passed in them and
+/// failed in none of them. A head none of these passed on is not here.
+fn merged_on_main<'a>(
+    work: &'a Work,
+    head: &dyn Fn(&str) -> bool,
+    test: &dyn Fn(&str, &str) -> bool,
+    check: &dyn Fn(&str) -> bool,
+) -> Vec<Said<'a>> {
+    let mut found = Vec::new();
+    for merged in (work.merges.iter()).filter(|merged| head(&merged.commit)) {
         let full: Vec<&Reading> = (work.timed.iter())
             .map(|t| &t.reading)
             .filter(|r| r.source == Source::Full && r.commit == merged.checked)
             .collect();
-        let (mut tests, mut checks): (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) = (Vec::new(), Vec::new());
-        let (mut failed_tests, mut failed_checks): (BTreeSet<(&str, &str)>, BTreeSet<&str>) =
-            (BTreeSet::new(), BTreeSet::new());
-        for reading in &full {
-            let (read_tests, read_checks) = says_of(reading);
-            for (unit, name, passed) in read_tests {
-                match passed {
-                    true => tests.push((unit, name, true)),
-                    false => {
-                        failed_tests.insert((unit, name));
-                    }
-                }
-            }
-            for (name, passed) in read_checks {
-                match passed {
-                    true => checks.push((name, true)),
-                    false => {
-                        failed_checks.insert(name);
-                    }
-                }
-            }
-        }
         // What failed in any of the runs is no pass of the head the merge landed, whatever another run of it found.
-        tests.retain(|(unit, name, _)| !failed_tests.contains(&(*unit, *name)));
-        checks.retain(|(name, _)| !failed_checks.contains(name));
+        let failed_tests: BTreeSet<(&str, &str)> = (full.iter())
+            .flat_map(|r| r.tests.iter())
+            .filter(|t| !t.passed)
+            .map(|t| (t.unit.as_str(), t.name.as_str()))
+            .collect();
+        let failed_checks: BTreeSet<&str> = (full.iter())
+            .flat_map(|r| r.jobs.iter())
+            .filter(|job| job.named_check && job.passed == Some(false))
+            .map(|job| job.name.as_str())
+            .collect();
+        let tests: Vec<TestSaid<'_>> = (full.iter())
+            .flat_map(|r| r.tests.iter())
+            .filter(|t| {
+                t.passed && test(&t.unit, &t.name) && !failed_tests.contains(&(t.unit.as_str(), t.name.as_str()))
+            })
+            .map(|t| (t.unit.as_str(), t.name.as_str(), true))
+            .collect();
+        let checks: Vec<CheckSaid<'_>> = (full.iter())
+            .flat_map(|r| r.jobs.iter())
+            .filter(|job| job.named_check && job.passed == Some(true))
+            .filter(|job| check(&job.name) && !failed_checks.contains(job.name.as_str()))
+            .map(|job| (job.name.as_str(), true))
+            .collect();
+        if tests.is_empty() && checks.is_empty() {
+            continue;
+        }
         found.push(Said {
-            // default: as above, the time of an entry's place is always known.
+            // default: the store refuses a work with an entry no moment covers, so the time of an entry's place is
+            // always known.
             time: work.time_of(merged.at).unwrap_or_default(),
             place: merged.at,
             commit: merged.commit.as_str(),
@@ -302,7 +318,36 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
     let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
     let mut seen_tests: BTreeMap<(&str, &str), Vec<Seen>> = BTreeMap::new();
     let mut seen_checks: BTreeMap<&str, Vec<Seen>> = BTreeMap::new();
-    let readings: Vec<(WorkNumber, Vec<Said<'_>>)> = members.iter().map(|m| (m.number, on_main(m.work))).collect();
+    let mut readings: Vec<(WorkNumber, Vec<Said<'_>>)> = members
+        .iter()
+        .map(|m| (m.number, fast_on_main(m.work, &|_| true)))
+        .collect();
+    // A pass a merge carries matters only for a test or a check that failed somewhere in the project: the others have
+    // no span to end. So only those are read of the merges, and none where nothing failed.
+    let mut failing_tests: BTreeSet<(&str, &str)> = BTreeSet::new();
+    let mut failing_checks: BTreeSet<&str> = BTreeSet::new();
+    for said in readings.iter().flat_map(|(_, said)| said) {
+        failing_tests.extend(
+            (said.tests.iter())
+                .filter(|(_, _, passed)| !passed)
+                .map(|(unit, name, _)| (*unit, *name)),
+        );
+        failing_checks.extend(
+            (said.checks.iter())
+                .filter(|(_, passed)| !passed)
+                .map(|(name, _)| *name),
+        );
+    }
+    if !failing_tests.is_empty() || !failing_checks.is_empty() {
+        for (member, (_, said)) in members.iter().zip(readings.iter_mut()) {
+            said.extend(merged_on_main(
+                member.work,
+                &|_| true,
+                &|unit, name| failing_tests.contains(&(unit, name)),
+                &|name| failing_checks.contains(name),
+            ));
+        }
+    }
     for (work, readings) in &readings {
         for said in readings {
             let on_head = current(said.commit);
@@ -371,10 +416,9 @@ pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
     let mut tests: BTreeMap<(&str, &str, &str), (Key, bool)> = BTreeMap::new();
     let mut checks: BTreeMap<(&str, &str), (Key, bool)> = BTreeMap::new();
     for member in members {
-        for said in on_main(member.work) {
-            if !current(said.commit) {
-                continue;
-            }
+        let mut saids = fast_on_main(member.work, &current);
+        saids.extend(merged_on_main(member.work, &current, &|_, _| true, &|_| true));
+        for said in saids {
             let key = (said.time, member.number, said.place);
             for (unit, name, passed) in &said.tests {
                 let entry = tests.entry((said.commit, *unit, *name)).or_insert((key, *passed));
