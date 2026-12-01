@@ -288,6 +288,7 @@ impl Fake {
                 cancelled: false,
                 url: format!("https://github.example/actions/runs/{id}"),
                 took: None,
+                created: created(id),
             },
             taken: true,
         });
