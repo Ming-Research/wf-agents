@@ -172,13 +172,13 @@ of each part.
    kept as an observation that becomes an item (decision a-red-the-change-did-not-make-is-not-sent-back). The repair
    makes the test wait for what it needs, an event the code under test makes that the test can see, and never for a
    time that stands for it. Where a limit of real time is the thing under test, or a window must stay empty, the test
-   sets it short and a slow machine only lengthens it. A test never waits for time the engine itself waits: the loop
+   sets it short and a slow machine only lengthens it. A test of the loop does not wait for time the loop itself waits: the loop
    waits through the `Clock` of `crates/service`, and the tests of `crates/carry/tests/real` give the loop a clock that
    passes at once the waits of the loop's own that are no longer than its first (`decide::run::FIRST_WAIT`), so that a
    round tried again is tried at once. The runtime's time is not paused in a `host::github` test that has the host run
    git while it waits: the runtime moves paused time on at once while it only waits for a real process, so the time
-   limit of git, or the bound of `until`, runs out before the process ends. In the `host::github` tests no upper bound on elapsed time is
-   below 30 s, since such a bound measures the machine; two events that must come together are compared by the stamps
+   limit of git, or the bound of `until`, runs out before the process ends. In the `host::github` tests no upper bound
+   on elapsed time is below 30 s, since such a bound measures the machine; two events that must come together are compared by the stamps
    the fake GitHub gives each of them.
 
 ## Each cell's words
