@@ -318,12 +318,10 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
         {"id":1,"name":"scope","conclusion":"success"},
         {"id":2,"name":"tree","conclusion":"success"},
         {"id":3,"name":"page","conclusion":"skipped"},
-        {"id":4,"name":"page tests","conclusion":"skipped"},
+        {"id":4,"name":"page tests","conclusion":null,"status":"queued"},
         {"id":5,"name":"lint","conclusion":"skipped"},
-        {"id":6,"name":"test 1 of 3","conclusion":"skipped"},
-        {"id":7,"name":"check","conclusion":null,"status":"in_progress"},
-        {"id":8,"name":"test 2 of 3","conclusion":"failure"},
-        {"id":9,"name":"test 3 of 3","conclusion":null,"status":"queued"}]}"#;
+        {"id":6,"name":"test","conclusion":"failure"},
+        {"id":7,"name":"check","conclusion":null,"status":"in_progress"}]}"#;
     std::fs::write(dir.path().join("jobs.json"), jobs).unwrap();
     let gh = dir.path().join("gh.sh");
     std::fs::write(
@@ -363,17 +361,17 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
     };
     assert_eq!(
         run("true", "success", "skipped"),
-        "Did not pass: test 2 of 3, test 3 of 3.",
+        "Did not pass: page tests, test.",
         "only the tree changed: the skipped jobs of the code are left out"
     );
     assert_eq!(
         run("false", "success", "skipped"),
-        "Did not pass: page, page tests, lint, test 1 of 3, test 2 of 3, test 3 of 3.",
+        "Did not pass: page, page tests, lint, test.",
         "the code changed: a skipped job is one that did not pass"
     );
     assert_eq!(
         run("", "success", "skipped"),
-        "Did not pass: page, page tests, lint, test 1 of 3, test 2 of 3, test 3 of 3.",
+        "Did not pass: page, page tests, lint, test.",
         "`scope` said nothing"
     );
 }
@@ -450,14 +448,101 @@ fn each_workflow_the_engine_runs_takes_a_commit_and_a_call_and_names_its_run_by_
         let run_name = text.lines().find(|l| l.starts_with("run-name:")).unwrap_or_default();
         assert!(run_name.contains("inputs.call"), "{file}: {run_name:?}");
     }
-    let text = workflow("ci.yml");
-    let checkouts = text.matches("uses: actions/checkout@").count();
-    assert!(checkouts >= 3, "{checkouts} checkouts");
-    assert_eq!(
-        text.matches("ref: ${{ inputs.commit }}").count(),
-        checkouts,
-        "each checkout of ci.yml is at the commit given"
-    );
+    let jobs = workflow("ci.yml");
+    let jobs = block(&jobs, "jobs");
+    for job in ["scope", "tree", "page", "page-tests"] {
+        assert!(
+            under(&jobs, job)
+                .iter()
+                .any(|l| l.trim() == "ref: ${{ inputs.commit }}"),
+            "the checkout of {job} is not at the commit given"
+        );
+    }
+}
+
+// The jobs that compile the Rust work in the directory the owner's machine keeps for the work (`work`), each in the
+// role's own: both workflows take it, at the commit given, so that what one built serves the other, and give it back
+// whatever became of the steps between. The script comes with the workflow's own commit, main's where the engine runs
+// it, and not with the commit tested, which may be older than the script.
+#[test]
+fn each_job_that_compiles_takes_the_directory_of_the_work_and_gives_it_back() {
+    let name = [
+        ("fast.yml", "${{ inputs.work || runner.name }}", "${{ inputs.commit }}"),
+        (
+            "ci.yml",
+            "${{ inputs.work || github.event.number && format('pr-{0}', github.event.number) || runner.name }}",
+            "${{ inputs.commit || github.sha }}",
+        ),
+    ];
+    for (file, name, commit) in name {
+        let text = workflow(file);
+        let dispatch = under(&block(&text, "on"), "workflow_dispatch");
+        let inputs = children(&under(&dispatch, "inputs")[1..]);
+        assert!(
+            inputs.iter().any(|i| i == "work"),
+            "{file}: no input work in {inputs:?}"
+        );
+        let jobs = block(&text, "jobs");
+        for role in ["lint", "test"] {
+            let lines = under(&jobs, role);
+            let job: Vec<&str> = lines.iter().map(|l| l.trim().trim_start_matches("- ")).collect();
+            let at = |line: &str| {
+                let found: Vec<usize> = (0..job.len()).filter(|n| job[*n] == line).collect();
+                assert_eq!(found.len(), 1, "{file}: {role}: {line:?} is there once");
+                found[0]
+            };
+            assert!(
+                at("path: workflow")
+                    < at(&format!(
+                        "run: bash workflow/.github/work-build.sh take \"$NAME\" {role} \"$COMMIT\""
+                    )),
+                "{file}: {role}: the script is checked out before it is run"
+            );
+            at(&format!("NAME: {name}"));
+            at(&format!("COMMIT: {commit}"));
+            let back = at(&format!("run: bash workflow/.github/work-build.sh release {role}"));
+            assert_eq!(back, job.len() - 1, "{file}: {role}: the directory is given back last");
+            assert_eq!(job[back - 1], "if: ${{ always() }}", "{file}: {role}");
+            assert!(
+                !job.iter().any(|l| l.starts_with("ref:")),
+                "{file}: {role}: the script is checked out at another commit than the workflow's"
+            );
+        }
+    }
+}
+
+// What a new work starts from is built by the commands of the jobs that use it, or cargo takes none of it for theirs:
+// of the tests, what is built before they run. The workflow that builds it, and removes what is of no more use, runs on
+// a push to main and once a day, and for no pull request, whose code it would run on the owner's machine.
+#[test]
+fn what_a_new_work_starts_from_is_built_as_the_jobs_build_and_for_no_pull_request() {
+    let text = workflow("work-builds.yml");
+    let on = block(&text, "on");
+    assert_eq!(children(&on), ["push", "schedule"]);
+    let branches: Vec<&str> = (under(&on, "push").iter())
+        .map(|l| l.trim())
+        .filter(|l| l.starts_with("branches:"))
+        .collect();
+    assert_eq!(branches, ["branches: [main]"]);
+    let build = script_of("work-builds.yml", "cargo clean");
+    let built = |marker: &str| {
+        let mut lines = build.lines().map(str::trim).filter(|l| l.starts_with(marker));
+        lines.next().unwrap_or_else(|| panic!("no {marker}: {build}"))
+    };
+    let tests = built("cargo nextest run");
+    let tests = tests.strip_suffix(" --no-run").expect("it runs no test");
+    for file in ["ci.yml", "fast.yml"] {
+        let text = workflow(file);
+        assert!(
+            text.contains(&format!("{tests} ")),
+            "{file} does not build the tests by {tests:?}"
+        );
+        let lint = built("cargo clippy");
+        assert!(
+            text.contains(&format!("run: {lint}\n")),
+            "{file} does not lint by {lint:?}"
+        );
+    }
 }
 
 // A test's stop comes from the engine: the line it gives as the input `test_stop`, in whole seconds, is put in a copy of
@@ -498,7 +583,6 @@ fn the_stop_the_engine_gives_goes_into_a_copy_of_nextests_file_and_with_none_the
             std::fs::write(&calls, "").unwrap();
             let env = [
                 ("BASH_ENV", cargo.to_str().unwrap()),
-                ("PARTITION", "1"),
                 ("RUNNER_TEMP", temp.to_str().unwrap()),
                 ("TEST_STOP", stop),
             ];
@@ -549,8 +633,8 @@ fn the_stop_the_engine_gives_goes_into_a_copy_of_nextests_file_and_with_none_the
 }
 
 // What a run uploads for the engine is JUnit, all of it in the one artifact `test-results`: the full workflow's jobs
-// each upload theirs in a file named by the job, nextest's of each third of the Rust tests and vitest's of the page's
-// tests, and the job `check` makes them one; the fast workflow uploads its own. The job `tree` always uploads a file, so
+// each upload theirs in a file named by the job, nextest's of the Rust tests and vitest's of the page's tests, and the
+// job `check` makes them one; the fast workflow uploads its own. The job `tree` always uploads a file, so
 // that a run of only the design tree has results the engine reads.
 #[test]
 fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
@@ -579,10 +663,9 @@ fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     );
     let test = under(&jobs, "test").join("\n");
     assert!(
-        test.contains("name: test ${{ matrix.partition }} of 3")
-            && test.contains("JOB: test ${{ matrix.partition }} of 3")
-            && test.contains("path: ${{ runner.temp }}/test ${{ matrix.partition }} of 3.xml")
-            && test.contains("name: junit-${{ matrix.partition }}"),
+        test.contains("JOB: test\n")
+            && test.contains("path: ${{ runner.temp }}/test.xml")
+            && test.contains("name: junit-test"),
         "{test}"
     );
     let check = under(&jobs, "check").join("\n");
@@ -627,7 +710,7 @@ fn each_job_uploads_the_file_it_names_its_results_in_and_keeps_it_in_the_runners
         ("tree", "junit-tree"),
         ("page", "junit-page"),
         ("page-tests", "junit-page-tests"),
-        ("test", "junit-${{ matrix.partition }}"),
+        ("test", "junit-test"),
     ];
     for (job, artifact) in uploads {
         let (results, path) = results_and_upload(&text, job, artifact);
@@ -1044,7 +1127,7 @@ fn check_reads_the_logs_of_the_other_jobs_with_the_escapes_that_colour_them() {
 /// The jobs of ci.yml that name their results, by what each does with them.
 #[derive(Clone, Copy, Debug)]
 enum Names {
-    /// A third of the Rust tests: nextest's results are moved to their name.
+    /// The Rust tests: nextest's results are moved to their name.
     Moves,
     /// The page's tests: vitest writes them there.
     Writes,
@@ -1092,7 +1175,7 @@ fn a_job_of_tests_names_its_results_by_itself_and_says_a_step_of_its_own_that_fa
             .map(|step| format!("{} {step}", if failed == Some(step) { "failure" } else { "success" }))
             .join("\n")
     };
-    let job = "test 2 of 3";
+    let job = "test";
     for (failed, tested, written, says) in [
         (None, "failure", true, None),
         (
@@ -1282,10 +1365,10 @@ fn a_build_of_the_tests_that_fails_leaves_no_results_of_an_earlier_run_to_be_upl
     .unwrap();
     let cargo = dir.path().join("cargo.sh");
     std::fs::write(&cargo, "cargo() { return 101; }\n").unwrap();
-    let env = [("BASH_ENV", cargo.to_str().unwrap()), ("PARTITION", "2")];
+    let env = [("BASH_ENV", cargo.to_str().unwrap())];
     let (ok, said) = try_script(&tests[0], dir.path(), &env);
     assert!(!ok, "the build fails the step: {said}");
-    let job = "test 2 of 3";
+    let job = "test";
     let results = dir.path().join("temp").join(format!("{job}.xml"));
     std::fs::create_dir_all(results.parent().unwrap()).unwrap();
     let steps = ["Check out the commit", "Check the version of nextest", "Build the page"]
@@ -1433,7 +1516,14 @@ fn the_install_guide_names_the_artifact_and_the_workflow_the_build_makes() {
 // none of it; each with the number of scripts it has, so that a reading that finds fewer is seen.
 #[test]
 fn every_script_of_the_workflows_parses() {
-    for (file, least) in [("ci.yml", 6), ("fast.yml", 6), ("measure.yml", 3), ("build.yml", 4)] {
+    let counts = [
+        ("ci.yml", 6),
+        ("fast.yml", 6),
+        ("measure.yml", 3),
+        ("build.yml", 4),
+        ("work-builds.yml", 6),
+    ];
+    for (file, least) in counts {
         let found = scripts(&workflow(file));
         assert!(found.len() >= least, "{file}: only {} scripts found", found.len());
         // The script this test was written for is among them.
@@ -1819,7 +1909,6 @@ fn the_test_job_gives_nextest_the_filterset_scope_says_and_none_where_it_says_no
         std::fs::write(&calls, "").unwrap();
         let env = [
             ("BASH_ENV", cargo.to_str().unwrap()),
-            ("PARTITION", "2"),
             ("RUNNER_TEMP", dir.path().to_str().unwrap()),
             ("RUST_SKIP", skip),
             ("TEST_STOP", ""),
@@ -1845,8 +1934,8 @@ fn the_test_job_gives_nextest_the_filterset_scope_says_and_none_where_it_says_no
     assert_eq!(words[at + 1], said, "the filterset is one word: {words:?}");
     assert_eq!(words.iter().filter(|w| *w == "-E").count(), 1, "{words:?}");
     assert!(
-        words.iter().any(|w| w == "count:2/3"),
-        "the partition is still given, as its own word: {words:?}"
+        !words.iter().any(|w| w == "--partition"),
+        "the one job runs every test: {words:?}"
     );
 }
 
@@ -1883,7 +1972,7 @@ fn the_jobs_that_run_tests_are_given_what_scope_outputs_for_the_groups() {
     }
 }
 
-// Each filterset of the groups matches at least one test, which the first third of the Rust tests says after they have
+// Each filterset of the groups matches at least one test, which the job of the Rust tests says after they have
 // run: one that matches none is told by its text, the others after it are still looked at, and a filterset that
 // matches while another does not is not taken for the group's. A file of groups that cannot be read fails it.
 #[test]
@@ -1940,7 +2029,7 @@ fn the_test_job_fails_a_filterset_of_a_group_that_matches_no_test_and_says_which
 }
 
 // `check` knows the jobs of the full workflow when it is called, which GitHub may list by the name of the job that calls
-// it before their own (`ci / test 1 of 3`), as it knows them listed by their own. Where its filter looks only at the
+// it before their own (`ci / test`), as it knows them listed by their own. Where its filter looks only at the
 // whole name, a called run that is red says no job did not pass.
 #[test]
 fn check_names_the_jobs_that_did_not_pass_whether_or_not_the_callers_name_stands_before_theirs() {
@@ -1966,18 +2055,13 @@ fn check_names_the_jobs_that_did_not_pass_whether_or_not_the_callers_name_stands
         {{"id":1,"name":"{prefix}scope","conclusion":"success"}},
         {{"id":2,"name":"{prefix}tree","conclusion":"success"}},
         {{"id":3,"name":"{prefix}page","conclusion":"success"}},
-        {{"id":4,"name":"{prefix}page tests","conclusion":"success"}},
+        {{"id":4,"name":"{prefix}page tests","conclusion":"cancelled"}},
         {{"id":5,"name":"{prefix}lint","conclusion":"success"}},
-        {{"id":6,"name":"{prefix}test 1 of 3","conclusion":"success"}},
-        {{"id":7,"name":"{prefix}check","conclusion":null,"status":"in_progress"}},
-        {{"id":8,"name":"{prefix}test 2 of 3","conclusion":"failure"}},
-        {{"id":9,"name":"{prefix}test 3 of 3","conclusion":"cancelled"}}]}}"#
+        {{"id":6,"name":"{prefix}test","conclusion":"failure"}},
+        {{"id":7,"name":"{prefix}check","conclusion":null,"status":"in_progress"}}]}}"#
         )
     };
-    for (prefix, shown) in [
-        ("", "test 2 of 3, test 3 of 3"),
-        ("ci / ", "ci / test 2 of 3, ci / test 3 of 3"),
-    ] {
+    for (prefix, shown) in [("", "page tests, test"), ("ci / ", "ci / page tests, ci / test")] {
         std::fs::write(dir.path().join("jobs.json"), list(prefix)).unwrap();
         let env = [
             ("SCOPE", "success"),
@@ -2034,4 +2118,299 @@ fn the_repositorys_groups_are_of_the_form_the_script_reads_and_name_what_exists(
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.success(), "{said}");
     assert!(said.is_empty() && done.stdout.is_empty(), "{said}");
+}
+
+// ---- The checkout and the build each work keeps (`.github/work-build.sh`) ----
+
+/// The script run as the jobs run it, on a machine and with a repository of the test's own. Linux alone: the script runs
+/// on the owner's machine, and takes its locks with util-linux's `flock`. A test waits on the locks themselves, which
+/// `/proc/locks` lists with those that wait for them, and never for a time.
+#[cfg(target_os = "linux")]
+mod work_build {
+    use std::fs::{File, create_dir_all, write};
+    use std::os::unix::fs::MetadataExt;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant, SystemTime};
+
+    use super::{read, root};
+
+    /// What a test waits for it waits for up to this long, which costs nothing once it holds.
+    const A_MINUTE: Duration = Duration::from_secs(60);
+
+    struct Machine {
+        dir: tempfile::TempDir,
+    }
+
+    impl Machine {
+        /// A machine whose runners have kept nothing, and the repository, `owner/repository` on the host.
+        fn new() -> Machine {
+            let machine = Machine {
+                dir: tempfile::tempdir().unwrap(),
+            };
+            create_dir_all(machine.repository()).unwrap();
+            create_dir_all(machine.builds()).unwrap();
+            machine.git(machine.repository(), &["init", "-q"]);
+            machine
+        }
+
+        fn repository(&self) -> PathBuf {
+            self.dir.path().join("host/owner/repository")
+        }
+
+        fn builds(&self) -> PathBuf {
+            self.dir.path().join("home/work-builds/wf-agents")
+        }
+
+        /// What a job has of its own: the runner's temporary directory, with the file the job's variables are put in.
+        fn job(&self, job: &str) -> PathBuf {
+            self.dir.path().join("jobs").join(job)
+        }
+
+        fn git(&self, dir: PathBuf, args: &[&str]) -> String {
+            let done = Command::new("git")
+                .args(["-c", "user.name=Someone", "-c", "user.email=someone@example.com"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .expect("git starts");
+            let said = String::from_utf8_lossy(&done.stderr);
+            assert!(done.status.success(), "git {args:?}: {said}");
+            String::from_utf8_lossy(&done.stdout).trim().to_string()
+        }
+
+        /// A commit of the repository that writes these files.
+        fn commit(&self, files: &[(&str, &str)]) -> String {
+            for (file, text) in files {
+                write(self.repository().join(file), text).unwrap();
+            }
+            self.git(self.repository(), &["add", "."]);
+            self.git(self.repository(), &["commit", "-q", "-m", "A change"]);
+            self.git(self.repository(), &["rev-parse", "HEAD"])
+        }
+
+        /// The script with these arguments, in a job.
+        fn script(&self, job: &str, args: &[&str]) -> Command {
+            create_dir_all(self.job(job)).unwrap();
+            let mut script = Command::new("bash");
+            script
+                .arg(root().join(".github/work-build.sh"))
+                .args(args)
+                .env("HOME", self.dir.path().join("home"))
+                .env("RUNNER_TEMP", self.job(job))
+                .env("GITHUB_ENV", self.job(job).join("env"))
+                .env("GITHUB_SERVER_URL", self.dir.path().join("host"))
+                .env("GITHUB_REPOSITORY", "owner/repository")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            script
+        }
+
+        /// What the script said, and whether it ended well.
+        fn said(&self, job: &str, args: &[&str]) -> (bool, String) {
+            let done = self.script(job, args).output().expect("bash starts");
+            let mut said = String::from_utf8_lossy(&done.stdout).into_owned();
+            said.push_str(&String::from_utf8_lossy(&done.stderr));
+            (done.status.success(), said)
+        }
+
+        fn run(&self, job: &str, args: &[&str]) -> String {
+            let (ok, said) = self.said(job, args);
+            assert!(ok, "{args:?}: {said}");
+            said
+        }
+
+        /// The checkout the job's later steps find.
+        fn checkout(&self, job: &str) -> PathBuf {
+            let env = read(&self.job(job).join("env"));
+            PathBuf::from(env.trim().strip_prefix("CHECKOUT=").expect("the job's checkout"))
+        }
+
+        fn lock(&self, name: &str) -> PathBuf {
+            self.builds().join(format!("{name}.lock"))
+        }
+
+        /// Whether nothing holds a lock.
+        fn free(&self, name: &str) -> bool {
+            let mut tried = Command::new("flock");
+            let tried = tried.arg("-n").arg(self.lock(name)).arg("true").status();
+            tried.expect("flock starts").success()
+        }
+
+        /// Whether a process waits for a lock.
+        fn waited_for(&self, name: &str) -> bool {
+            let inode = self.lock(name).metadata().expect("the lock's file").ino();
+            let locks = read(&PathBuf::from("/proc/locks"));
+            (locks.lines()).any(|l| l.contains("-> FLOCK") && l.contains(&format!(":{inode} ")))
+        }
+
+        /// Marks a directory as taken for a role at a time.
+        fn used(&self, name: &str, at: SystemTime) {
+            create_dir_all(self.builds().join(name)).unwrap();
+            let mark = File::create(self.builds().join(name).join("test.used")).unwrap();
+            mark.set_modified(at).unwrap();
+        }
+    }
+
+    fn until(what: &str, mut held: impl FnMut() -> bool) {
+        let end = Instant::now() + A_MINUTE;
+        while !held() {
+            assert!(Instant::now() < end, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The processes that hold the locks end with the test, as a runner ends a job's with the job.
+    impl Drop for Machine {
+        fn drop(&mut self) {
+            let Ok(jobs) = std::fs::read_dir(self.dir.path().join("jobs")) else {
+                return;
+            };
+            for job in jobs.flatten() {
+                for role in ["test", "lint"] {
+                    let _ = self.said(&job.file_name().to_string_lossy(), &["release", role]);
+                }
+            }
+        }
+    }
+
+    // A new work's directory is at the commit, with what main's holds built in it, and its origin is the host; the one of
+    // the other role is another, which a job may take meanwhile. A tenth of a second.
+    #[test]
+    fn a_new_work_starts_from_what_mains_holds_built() {
+        let machine = Machine::new();
+        let commit = machine.commit(&[("source", "one")]);
+        machine.run("upkeep", &["take", "main", "test", &commit]);
+        let main = machine.checkout("upkeep");
+        create_dir_all(main.join("target/ci")).unwrap();
+        write(main.join("target/ci/built"), "a dependency").unwrap();
+        machine.run("upkeep", &["release", "test"]);
+
+        machine.run("tests", &["take", "205", "test", &commit]);
+        let work = machine.checkout("tests");
+        assert_eq!(work, machine.builds().join("205/test"));
+        assert_eq!(read(&work.join("target/ci/built")), "a dependency");
+        assert_eq!(read(&work.join("source")), "one");
+        assert_eq!(machine.git(work.clone(), &["rev-parse", "HEAD"]), commit);
+        assert_eq!(
+            machine.git(work, &["remote", "get-url", "origin"]),
+            machine.repository().display().to_string()
+        );
+        machine.run("lints", &["take", "205", "lint", &commit]);
+        assert_eq!(machine.checkout("lints"), machine.builds().join("205/lint"));
+    }
+
+    // A later commit changes only the files that differ: one that does not keeps its time, by which cargo takes it for
+    // unchanged, though its time is not what git recorded, and what the last job left goes, but for what it built. A
+    // tenth of a second.
+    #[test]
+    fn a_checkout_moved_to_a_commit_writes_only_what_differs_and_keeps_what_was_built() {
+        let machine = Machine::new();
+        let first = machine.commit(&[("kept", "one"), ("changed", "one"), (".gitignore", "target/\n")]);
+        machine.run("first", &["take", "205", "test", &first]);
+        let work = machine.checkout("first");
+        let before = SystemTime::now() - Duration::from_secs(1000);
+        let kept = File::options().write(true).open(work.join("kept")).unwrap();
+        kept.set_modified(before).unwrap();
+        create_dir_all(work.join("target")).unwrap();
+        write(work.join("target/built"), "a test").unwrap();
+        write(work.join("left"), "by the last job").unwrap();
+        machine.run("first", &["release", "test"]);
+
+        let second = machine.commit(&[("changed", "two")]);
+        machine.run("second", &["take", "205", "test", &second]);
+        assert_eq!(read(&work.join("changed")), "two");
+        let time = work.join("kept").metadata().unwrap().modified().unwrap();
+        assert_eq!(time, before, "a file that does not differ is not written");
+        assert_eq!(read(&work.join("target/built")), "a test");
+        assert!(!work.join("left").exists());
+    }
+
+    // Two jobs that take one directory take turns: the second waits until the first gives it back, and has it then. A
+    // tenth of a second.
+    #[test]
+    fn two_jobs_that_take_one_directory_take_turns() {
+        let machine = Machine::new();
+        let commit = machine.commit(&[("source", "one")]);
+        machine.run("first", &["take", "205", "test", &commit]);
+        assert!(!machine.free("205.test"), "the first job holds it");
+        let mut second = (machine.script("second", &["take", "205", "test", &commit]).spawn()).expect("bash starts");
+        until("the second job waits for the lock", || machine.waited_for("205.test"));
+        assert!(!machine.job("second").join("env").exists(), "it went on");
+        machine.run("first", &["release", "test"]);
+        assert!(second.wait().expect("the second job's step ends").success());
+        assert_eq!(machine.checkout("second"), machine.builds().join("205/test"));
+        assert!(!machine.free("205.test"), "the second job holds it");
+        machine.run("second", &["release", "test"]);
+        until("the lock is given back", || machine.free("205.test"));
+    }
+
+    // A directory's name is one name, and a commit its 40 digits: what else is given takes nothing, and the step that
+    // gives the directory back, which runs in any case, has nothing to give back. Some hundredths of a second.
+    #[test]
+    fn a_name_that_leads_elsewhere_or_a_commit_not_written_whole_takes_nothing() {
+        let machine = Machine::new();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        for args in [
+            ["take", "../205", "test", commit],
+            ["take", "", "test", commit],
+            ["take", "205", "../test", commit],
+            ["take", "205", "test", "main"],
+            ["take", "205", "test", "--upload-pack=x"],
+        ] {
+            let (ok, said) = machine.said("job", &args);
+            assert!(!ok && said.contains("::error::"), "{args:?}: {said}");
+        }
+        assert_eq!(std::fs::read_dir(machine.builds()).unwrap().count(), 0);
+        machine.run("job", &["release", "test"]);
+    }
+
+    // What is removed: the directory of a work whose merge is on main, by the line that names it, and one no job has taken
+    // for a day; never main's, nor one a job holds. A tenth of a second.
+    #[test]
+    fn the_directories_of_merged_works_and_those_no_job_takes_are_removed() {
+        let machine = Machine::new();
+        let main = machine.builds().join("main/test");
+        create_dir_all(&main).unwrap();
+        machine.git(main.clone(), &["init", "-q"]);
+        let merge = "Do a thing\n\nItem: 7\nWork: W104";
+        machine.git(main, &["commit", "-q", "--allow-empty", "-m", merge]);
+        let now = SystemTime::now();
+        let long_ago = now - Duration::from_secs(25 * 60 * 60);
+        for (name, at) in [
+            ("main", long_ago),
+            ("7", now),
+            ("10", now),
+            ("101", long_ago),
+            ("102", long_ago),
+            ("104", now),
+            ("14900k-2", now),
+            ("pr-9", long_ago),
+        ] {
+            machine.used(name, at);
+        }
+        let mut holder = Command::new("flock")
+            .arg(machine.lock("102.lint"))
+            .arg("cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("flock starts");
+        until("the lock is held", || !machine.free("102.lint"));
+        let said = machine.run("upkeep", &["clean"]);
+        drop(holder.stdin.take());
+        holder.wait().expect("flock ends");
+        let mut left: Vec<String> = (std::fs::read_dir(machine.builds()).unwrap())
+            .map(|e| e.unwrap())
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["10", "102", "14900k-2", "7", "main"], "{said}");
+        assert!(
+            said.contains("/104, ") && said.contains(": its work has merged"),
+            "{said}"
+        );
+        assert!(said.contains("/102, ") && said.contains("which a job holds"), "{said}");
+    }
 }

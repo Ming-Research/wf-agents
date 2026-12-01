@@ -91,14 +91,16 @@ take)
     [[ $role =~ ^(test|lint)$ ]] || { echo "::error::No directory is for $role"; exit 1; }
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$commit is not a commit's 40 digits"; exit 1; }
     dir="$root/$name/$role"
-    held="$RUNNER_TEMP/work-build-$role-held" release="$RUNNER_TEMP/work-build-$role-release"
     mkdir -p "$root"
-    rm -f "$held" "$release"
-    # Held by a process of its own, since the job's later steps are others than this one: the runner ends it with the
-    # job, if no step gave the directory back.
-    nohup flock "$(lock_of "$name" "$role")" sh -c 'touch "$1"; while [ ! -e "$2" ]; do sleep 0.1; done' \
-        sh "$held" "$release" < /dev/null > /dev/null 2>&1 &
-    while [ ! -e "$held" ]; do sleep 0.1; done
+    holder="$RUNNER_TEMP/work-build-$role" held="$RUNNER_TEMP/work-build-$role-held"
+    rm -f "$holder" "$held"
+    mkfifo "$held"
+    # Held by a process of its own, since the job's later steps are others than this one: it says it holds the lock, and
+    # sleeps until a step gives the directory back, or the runner ends it with the job.
+    nohup bash -c '{ exec 9> "$1" && flock 9 && echo $$ > "$2" && exec sleep infinity; } || : > "$2"' \
+        bash "$(lock_of "$name" "$role")" "$held" < /dev/null > /dev/null 2>&1 &
+    read -r pid < "$held" || { echo "::error::The lock of $dir could not be taken"; exit 1; }
+    echo "$pid" > "$holder"
     echo "Took $dir after $SECONDS s"
     mkdir -p "$root/$name"
     touch "$dir.used"
@@ -109,7 +111,8 @@ take)
     ;;
 release)
     [ $# -eq 2 ] || { echo "usage: work-build.sh release ROLE" >&2; exit 2; }
-    touch "$RUNNER_TEMP/work-build-$2-release"
+    # There is none where `take` did not come to hold the lock.
+    if [ -f "$RUNNER_TEMP/work-build-$2" ]; then kill "$(cat "$RUNNER_TEMP/work-build-$2")"; fi
     ;;
 clean)
     mkdir -p "$root"
