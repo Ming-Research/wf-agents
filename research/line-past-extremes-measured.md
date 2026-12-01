@@ -1,9 +1,10 @@
 # A line that individual extreme rounds cannot raise (item 425)
 
-Question: which way of drawing a history's line (a) stops being lifted by one or a few extreme values and (b) still gives
-a line that a run of calls-only runs can be judged by? Compared: the line on main, `2 × largest − median`
+Question: which way of drawing a history's line (a) stops being lifted by one or a few extreme values and (b) still
+gives a line that a run of calls-only runs can be judged by? Compared: the line on main, `2 × largest − median`
 (`crates/driver/src/history.rs`, `line`), and `2 × P95 − median`, where P95 is the largest value left after the top
-`ceil(n / 20)` values (at least one) are set aside. Also the 99th percentile alone, for the number of values it would flag.
+`ceil(n / 20)` values (at least one) are set aside. Also the 99th percentile alone, for the number of values it would
+flag.
 
 Rejecting criterion, written before the measurement: the main line is rejected if it flags no value of a history that
 holds extremes; the new line is rejected if it flags more than about one value in twenty of a history, which is what a
@@ -15,10 +16,10 @@ have done on each day. Values are for cells with at least 19 values.
 
 ## Runs in a row that ask for calls and deal with nothing
 
-A streak is counted as the walk counts it (`at_limit` in `crates/decide/src/walk.rs`): the runs of one cell in a row, after
-the owner's latest let-go, each of which asked for calls (a call made after the run's last round returned and before
-it finished) and dealt with nothing. A streak counts as history only where a run of the cell that is not such a run
-ends it; one the owner let go on, or that is still going, does not.
+A streak is counted as the walk counts it (`at_limit` in `crates/decide/src/walk.rs`): the runs of one cell in a row,
+after the owner's latest let-go, each of which asked for calls (a call made after the run's last round returned and
+before it finished) and dealt with nothing. A streak counts as history only where a run of the cell that is not such a
+run ends it; one the owner let go on, or that is still going, does not.
 
 Query: each finished run of a cell is marked `calls-only` or not, with the owner's let-go as a break of its own;
 the runs are numbered in order per (work, cell), a group changes at each break, and each group's `calls-only` runs are
@@ -71,11 +72,11 @@ The same formula is used by two things that stop work.
   value of each merged check, its slowest passed test gives 19 values (11,539 to 102,260 ms; median 71,833; largest
   after setting aside the top one 96,727) and a line of `2 × 96,727 − 71,833 = 121,621` ms, above every value of the 19
   checks.
-- The run guard stops a round whose context grew past the lines of `added` and `rate` at once. On cells with at least
-  19 rounds, rounds past both lines: main's lines 0 of 11,800 rounds, `2 × P95 − median` lines 1 (cell `R1`). The guard's
-  other signal, the jump of a first prompt against the session's last, is not measured here: the store keeps no
-  round's prompt before it, which is worked out from the session's earlier rounds and pings as the guard reads it, so
-  that no query of the store gives the jump of a round.
+- The run guard stops a round whose context grew past the lines of `added` and `rate` at once. On cells with at least 19
+  rounds, rounds past both lines: main's lines 0 of 11,800 rounds, `2 × P95 − median` lines 1 (cell `R1`). The guard's
+  other signal, the jump of a first prompt against the session's last, is not measured here: the store keeps no round's
+  prompt before it, which is worked out from the session's earlier rounds and pings as the guard reads it, so that no
+  query of the store gives the jump of a round.
 
 These are measurements of lines worked out once over the whole history on 2026-11-30, not of what each day's line would
 have done.

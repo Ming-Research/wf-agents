@@ -1,6 +1,6 @@
 //! How each round and each call of a tool went against the lines of its history: worked out from the records whenever
-//! it is read, by the history as it stood when the thing began, and stopping nothing; and the line of the runs that only
-//! ask for calls, which the walk stops at and each return of a round keeps.
+//! it is read, by the history as it stood when the thing began, and stopping nothing; and the line of the runs that
+//! only ask for calls, which the walk stops at and each return of a round keeps.
 
 use driver::history::Scope;
 use driver::judged::Judged;

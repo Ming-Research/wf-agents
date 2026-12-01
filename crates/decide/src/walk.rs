@@ -816,10 +816,10 @@ pub struct Streak {
     pub at: Seq,
 }
 
-/// The rows of runs that each asked for calls and dealt with nothing, which the work has had and a run that did not end,
-/// counted as the limit of calls counts them ([`Waited::Calls`]): the runs of a cell in the order they finished, a row
-/// broken by a run that asked for nothing or dealt with something. A row the owner let the cell go on after, because it
-/// reached its limit, and one still going are not here: neither ended by itself.
+/// The rows of runs that each asked for calls and dealt with nothing, which the work has had, counted as the limit of
+/// calls counts them ([`Waited::Calls`]): the runs of a cell in the order they finished, a row ended by a run that
+/// asked for nothing or dealt with something. A row the owner let the cell go on after, because it reached its limit,
+/// and one still going are not here: neither ended by itself.
 pub fn streaks(records: &Records) -> Vec<Streak> {
     let runs = read_runs(records);
     let mut by_cell: BTreeMap<&CellId, Vec<&RunView<'_>>> = BTreeMap::new();
@@ -835,7 +835,8 @@ pub fn streaks(records: &Records) -> Vec<Streak> {
             .collect();
         let (mut count, mut after) = (0u32, 0usize);
         for run in of_cell {
-            // The runs that started after a letting go are counted apart from those before it, as the limit counts them.
+            // The runs that started after a letting go are counted apart from those before it, as the limit counts
+            // them.
             let since = lets.iter().filter(|at| **at < run.started.at).count();
             if since != after {
                 (count, after) = (0, since);

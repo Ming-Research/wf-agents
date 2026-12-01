@@ -732,7 +732,8 @@ mod tests {
         // The slowest test of each of the five checks: 5, 5, 6, 8, 10 seconds. The largest is set aside, 8 is what is
         // left, and the median is 6.
         assert_eq!(test_time(&checks, 5), Some(10_000.0));
-        // The few tests that are slow, among the many that are not, are what is judged: more quick tests change nothing.
+        // The few tests that are slow, among the many that are not, are what is judged: more quick tests change
+        // nothing.
         let more: Vec<Merge> = checks
             .iter()
             .map(|check| {
