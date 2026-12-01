@@ -1,5 +1,5 @@
-// The list vitest writes into the file it is given (`vitest list --json=<path>`), as the fast workflow reads it to find
-// the page's tests a name asks for (`.github/workflows/fast.yml`, the step that finds the page tests named): each test
+// The list vitest writes into the file it is given (`vitest list --json=<path>`), as the command of a fast run reads it to
+// find a page test no file of the tests writes the name of (`ci/fast`): each test
 // with the name its results give it (its describes and its title joined by ` > `) and its file, from the real vitest, so
 // that a version of it that changes the file's form or the option's meaning fails here and not in a run that names a
 // test. About 0.4 s alone: one process of vitest, with no browser project.

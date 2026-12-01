@@ -10,6 +10,8 @@ wf-agents runs coding agents through a defined flow.
   was measured and how to measure it again.
 - `runner/`: what is installed on a machine of self-hosted runners that measurements run on: the gate that keeps its
   other jobs off while a measurement times, which [docs/installing.md](docs/installing.md) says how to install.
+- `ci/`: the project's command for a fast run, `ci/fast`, which builds and runs only what the tests and checks a request
+  names need (its head says how it is called), and its tests.
 - `db/`: the engine's database schema (`schema.sql`) and its migrations; a change of the schema adds a migration to
   `migrations/`, named by the minute it was written and what it does. The build lists the directory by name, and the
   store runs the ones a database has not done in that order, so no list or number is edited.

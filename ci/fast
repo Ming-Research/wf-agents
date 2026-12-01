@@ -1,0 +1,711 @@
+#!/usr/bin/env -S python3 -I
+"""The project's fast run: the tests and checks a request names, and only the work they need.
+
+It is the command of the project's fast workflow (`.github/workflows/fast.yml`), run in a checkout of the commit to test.
+It builds and runs only the programs that hold the tests named, builds the page only where a program that is run needs
+it, and looks among the page's tests only for a name that can be one. What it reports of each test named is what a run of
+every program would.
+
+It reads from its environment:
+  TESTS      the tests to run, one name a line; a text with no line break is split at white space. Empty for none.
+  CHECKS     the checks to run beside them, one name a line; the one there is is `lint`. Empty for none.
+  TEST_STOP  how long one test may run before it is stopped and fails under its own name, in whole seconds. Empty for no
+             stop.
+  RESULTS    the directory the results go to, as JUnit XML: what became of each test run, each named as the request
+             names it, and each program named that did not compile, as a testsuite with no testcase and an error. It is
+             made where it is missing.
+  HOME       where the builds of the page are kept for every checkout of the machine (`page-builds`).
+It ends with 0 where everything it was asked to run passed, with 101 where a program did not compile, and with another
+code where a test or a check failed.
+
+A test is named by the name its JUnit result gives it: a Rust test by its name as nextest gives it, `tests::a_row`, and a
+page test by its describes and its title joined by ` > `, as vitest lists it.
+
+It needs cargo, cargo-nextest and node on its PATH, at the versions of the project's machine. Two runs of it must not
+share one checkout at once: the results of a run of nextest go through one file of the build directory.
+"""
+
+import collections
+import fcntl
+import html
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CLIENT = ROOT / "client"
+
+# The form of a Rust test's name, which a page test's may have too (a top-level `it('works')`).
+RUST_NAME = re.compile(r"[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*")
+
+# The package every build names beside those it builds. Its dependencies, its own and those of its tests, have every
+# feature the workspace's builds resolve, so cargo takes the dependencies as a build of the whole workspace left them; it
+# has no library, so a build of the libraries' tests gets nothing of it (crates/wf-agents/Cargo.toml).
+ANCHOR = "wf-agents"
+
+# How the name of a test program begins whose tests need the page's build and a program that carries it, in whichever
+# package it is. Any other program is built with no page.
+REAL_PAGE = "real_page"
+
+# The profile the tests are built with (Cargo.toml) and the one nextest runs them with (.config/nextest.toml).
+PROFILE = "ci"
+
+# The code cargo-nextest ends with where a program did not compile.
+NOT_BUILT = 101
+
+
+STARTED = time.monotonic()
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def step(text):
+    """Says what begins, or what ended, and how long after the run began."""
+    say(f"[{time.monotonic() - STARTED:.1f} s] {text}")
+
+
+# The Rust tests.
+
+# A program of tests: a library's or a binary's unit tests, or a file of a package's `tests/`. `kind` is `lib`, `bin` or
+# `test`; `src` is its root file.
+Program = collections.namedtuple("Program", "package kind name src")
+
+
+def binary_id(program):
+    """The program as nextest names it."""
+    if program.kind == "lib":
+        return program.package
+    if program.kind == "test":
+        return f"{program.package}::{program.name}"
+    return f"{program.package}::{program.kind}/{program.name}"
+
+
+def kind_of(target):
+    """The kind of a target of cargo's as `Program` has it."""
+    kind = target["kind"][0]
+    return kind if kind in ("bin", "test", "example", "bench", "custom-build") else "lib"
+
+
+def programs_of(metadata):
+    """Every program of tests of the workspace."""
+    return [
+        Program(package["name"], kind_of(target), target["name"], target["src_path"])
+        for package in metadata["packages"]
+        for target in package["targets"]
+        if target["test"] and kind_of(target) in ("lib", "bin", "test")
+    ]
+
+
+def grep(how, patterns):
+    """The lines of the workspace's Rust sources that match one of these patterns, each as its file and its text."""
+    ran = subprocess.run(
+        ["grep", "-r", "--null", "--include=*.rs", *how, "-f", "-", "crates"],
+        cwd=ROOT,
+        input="\n".join(patterns),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ran.returncode > 1:
+        raise SystemExit(f"grep: {ran.stderr}")
+    for line in ran.stdout.splitlines():
+        file, text = line.split("\0", 1)
+        yield str(ROOT / file), text
+
+
+MOD = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))? )?mod (\w+)( \{|;)")
+PATH = re.compile(r'^\s*#\[path = "([^"]*)"\]')
+
+
+class Modules:
+    """The modules of the workspace's sources, read from the lines that declare them, as rustfmt writes them."""
+
+    def __init__(self):
+        # By file, each module declared in a file of its own: the modules it stands in inside this file, its name, and
+        # the path its `#[path]` gives it.
+        self.declared = collections.defaultdict(list)
+        # By file, the names of the modules written out in it.
+        self.inline = collections.defaultdict(set)
+        open_at, path = {}, {}
+        for file, text in grep(["-E"], [r"^\s*(pub(\([^)]*\))? )?mod \w+( \{|;)", r"^\s*#\[path = "]):
+            given = PATH.match(text)
+            if given:
+                path[file] = given[1]
+                continue
+            found = MOD.match(text)
+            if not found:
+                continue
+            indent, name = len(found[1]), found[2]
+            around = open_at[file] = [(i, n) for i, n in open_at.get(file, []) if i < indent]
+            if found[3] == ";":
+                self.declared[file].append((tuple(n for _, n in around), name, path.pop(file, None)))
+            else:
+                around.append((indent, name))
+                self.inline[file].add(name)
+                path.pop(file, None)
+
+    def of(self, program):
+        """Each file the program is made of, with the modules it stands in, outermost first."""
+        root = os.path.realpath(program.src)
+        waiting, found = [(root, (), os.path.dirname(root))], []
+        while waiting:
+            file, modules, owns = waiting.pop()
+            found.append((file, modules))
+            for around, name, path in self.declared.get(file, ()):
+                inside = os.path.join(owns, *around)
+                if path is not None:
+                    # From the file's own directory, or from that of the modules it is declared in.
+                    child = os.path.realpath(os.path.join(inside if around else os.path.dirname(file), path))
+                    place = os.path.dirname(child)
+                else:
+                    child, place = os.path.join(inside, name + ".rs"), os.path.join(inside, name)
+                    if not os.path.isfile(child):
+                        child = os.path.join(inside, name, "mod.rs")
+                if os.path.isfile(child):
+                    waiting.append((child, (*modules, *around, name), place))
+        return found
+
+
+def programs_holding(names, programs):
+    """By each name, the programs whose sources have a function of that name in a module the name can stand in.
+
+    A name the sources have no such function of is looked for as a word, as a macro that writes tests is given it. A name
+    of neither is in no program. A program found may still have no test of the name, which building it shows; a program
+    not found has none.
+    """
+    modules = Modules()
+    parts = {name: name.split("::") for name in names}
+    last = sorted({p[-1] for p in parts.values()})
+    functions, words = collections.defaultdict(set), collections.defaultdict(set)
+    for file, text in grep(["-F", "-w"], last):
+        for word in re.findall(r"\w+", text):
+            words[word].add(file)
+        for word in re.findall(r"\bfn (\w+)", text):
+            functions[word].add(file)
+    files = {program: modules.of(program) for program in programs}
+
+    def holding(name, where, whole):
+        own = parts[name]
+        return sorted(
+            {
+                program
+                for program, made_of in files.items()
+                for file, within in made_of
+                if file in where.get(own[-1], ())
+                and len(within) < len(own)
+                and tuple(own[: len(within)]) == within
+                and (not whole or modules.inline[file].issuperset(own[len(within) : -1]))
+            }
+        )
+
+    return {name: holding(name, functions, True) or holding(name, words, False) for name in names}
+
+
+def libraries(metadata):
+    """By each program, the packages of the workspace whose library it is built with: its own package's, but for the
+    library's own tests, those its package uses or uses in its tests, and those that they use."""
+    used = {
+        package["name"]: {
+            tests: {d["name"] for d in package["dependencies"] if d.get("path") and (tests or d["kind"] != "dev")}
+            for tests in (False, True)
+        }
+        for package in metadata["packages"]
+    }
+    found = {}
+    for program in programs_of(metadata):
+        waiting = list(used[program.package][True])
+        with_them = set() if program.kind == "lib" else {program.package}
+        while waiting:
+            package = waiting.pop()
+            if package not in with_them:
+                with_them.add(package)
+                waiting += used[package][False]
+        found[program] = with_them
+    return found
+
+
+def built_by(call, programs):
+    """Every program cargo builds where it is asked for those of `call` at once: it takes the packages, the kinds and the
+    names apart, so a name one package is asked for is built in each package asked that has it."""
+    packages = {p.package for p in call} | {ANCHOR}
+    libs = any(p.kind == "lib" for p in call)
+    names = {(p.kind, p.name) for p in call}
+    return {
+        p for p in programs if p.package in packages and (libs if p.kind == "lib" else (p.kind, p.name) in names)
+    }
+
+
+def calls_for(chosen, programs):
+    """The programs chosen, split into the calls of cargo that build them, as few as build no program but them."""
+    left, calls = set(chosen), []
+    while left:
+        call = {p for p in left if p.kind == "lib"} or {min(left)}
+        for program in sorted(left - call):
+            if built_by(call | {program}, programs) <= set(chosen):
+                call.add(program)
+        calls.append(sorted(call))
+        left -= call
+    return calls
+
+
+def arguments(call):
+    """The arguments that ask cargo for the programs of one call."""
+    args = [a for package in sorted({p.package for p in call} | {ANCHOR}) for a in ("-p", package)]
+    if any(p.kind == "lib" for p in call):
+        args.append("--lib")
+    for kind in ("bin", "test"):
+        args += [a for name in sorted({p.name for p in call if p.kind == kind}) for a in (f"--{kind}", name)]
+    return args
+
+
+def messages(command, env):
+    """Runs a command of cargo's that gives its messages as JSON, prints what the compiler says, each thing once, and
+    gives the messages; then, last, the code it ended with, as `{"reason": "ended", "code": ...}`."""
+    said = set()
+    with subprocess.Popen(
+        [*command[:2], "--message-format", "json", *command[2:]], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True
+    ) as cargo:
+        for line in cargo.stdout:
+            if not line.startswith("{"):
+                print(line, end="", flush=True)
+                continue
+            message = json.loads(line)
+            text = message["message"]["rendered"] if message["reason"] == "compiler-message" else ""
+            if text and text not in said:
+                said.add(text)
+                print(text, end="", flush=True)
+            yield message
+    yield {"reason": "ended", "code": cargo.returncode}
+
+
+def build(call, env):
+    """Builds the programs of one call, and prints what the compiler says. Gives the programs built, as `(package's id, kind, name)`; each error, with the target it is of; and the code to end with where
+    cargo could not begin to build."""
+    command = ["cargo", "test", "--no-run", "--locked", "--profile", PROFILE, *arguments(call)]
+    step(f"$ {' '.join(command)}")
+    made, errors, began, code = set(), [], False, 0
+    for message in messages(command, env):
+        if message["reason"] == "compiler-message" and message["message"]["level"] == "error":
+            errors.append((message["package_id"], message["target"], message["message"]["rendered"]))
+        elif message["reason"] == "compiler-artifact" and message["profile"]["test"] and message["executable"]:
+            made.add((message["package_id"], kind_of(message["target"]), message["target"]["name"]))
+        elif message["reason"] == "build-finished":
+            began = True
+        elif message["reason"] == "ended":
+            code = message["code"]
+    return made, errors, 0 if began else code
+
+
+def not_built(programs, errors, of_id):
+    """The JUnit of the programs that did not compile: each a testsuite with no testcase and an error, the first the
+    compiler gave for it, or that a unit it depends on did not compile."""
+    first, failing = {}, set()
+    for package_id, target, text in errors:
+        unit = Program(of_id.get(package_id, package_id), kind_of(target), target["name"], "")
+        failing.add(binary_id(unit))
+        first.setdefault(binary_id(unit), text)
+    depends = ", ".join(sorted(failing)) or "the log says which"
+    lines = ["<testsuites>"]
+    for program in programs:
+        text = first.get(binary_id(program), f"not built: a unit it depends on did not compile ({depends})")
+        lines += [
+            f'  <testsuite name="{html.escape(binary_id(program))}" tests="0" errors="1">',
+            f'    <error message="not built">{html.escape(text)}</error>',
+            "  </testsuite>",
+        ]
+    return "\n".join([*lines, "</testsuites>"]) + "\n"
+
+
+def nextest_config(stop, directory):
+    """nextest's file, or, where the request gives the time a test is stopped at, a copy of it that stops a test there."""
+    config = ROOT / ".config/nextest.toml"
+    if not stop:
+        return config
+    if not re.fullmatch(r"[1-9][0-9]*", stop):
+        raise SystemExit(f"TEST_STOP is not a whole number of seconds: {stop}")
+    copy = pathlib.Path(directory) / "nextest.toml"
+    stopping = f'[profile.{PROFILE}]\nslow-timeout = {{ period = "{stop}s", terminate-after = 1 }}\n\n'
+    copy.write_text(stopping + config.read_text())
+    return copy
+
+
+def workspace():
+    """What cargo says of the workspace."""
+    listed = subprocess.run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if listed.returncode:
+        raise SystemExit(listed.returncode)
+    return json.loads(listed.stdout)
+
+
+def rust_tests(names, results, config):
+    """Runs the Rust tests of these names. Gives the code to end with."""
+    metadata = workspace()
+    programs = programs_of(metadata)
+    holding = programs_holding(names, programs)
+    for name, found in holding.items():
+        if not found:
+            say(f"In the sources of no program of tests: {name}")
+        elif len(found) > 1:
+            say(f"In the sources of several programs: {name}: {', '.join(map(binary_id, found))}")
+    chosen = sorted({program for found in holding.values() for program in found})
+    if not chosen:
+        return 0
+    say(f"Programs: {', '.join(map(binary_id, chosen))}")
+
+    env = {name: value for name, value in os.environ.items() if name != "WF_BUILD_PAGE"}
+    if not any(p.name.startswith(REAL_PAGE) for p in chosen):
+        env["WF_BUILD_PAGE"] = "none"
+    elif code := build_page():
+        return code
+
+    ids = {package["name"]: package["id"] for package in metadata["packages"]}
+    of_id = {package_id: name for name, package_id in ids.items()}
+    uses = libraries(metadata)
+    made, errors, broken, waiting = set(), [], set(), set(chosen)
+    while waiting:
+        # cargo begins no unit after the first that does not compile, so what a failed call left is asked for again, less
+        # what cannot compile: the programs with an error of their own, and those that use a library with one.
+        call = calls_for(waiting, programs)[0]
+        built, said, code = build(call, env)
+        if code:
+            return code
+        made |= built
+        errors += said
+        of_a_lib = collections.Counter(
+            (of_id.get(package, package), text) for package, target, text in said if kind_of(target) == "lib"
+        )
+        # An error of a library is of its own tests alone, unless its tests were not asked for or it is said twice.
+        broken |= {p for (p, _), times in of_a_lib.items() if times > 1 or all(x[:2] != (p, "lib") for x in call)}
+        own = {(of_id.get(package, package), kind_of(target), target["name"]) for package, target, _ in errors}
+        left = {
+            p
+            for p in waiting
+            if (ids[p.package], p.kind, p.name) not in made and p[:3] not in own and not broken & uses[p]
+        }
+        waiting = left if left != waiting else waiting - set(call)
+    built = [p for p in chosen if (ids[p.package], p.kind, p.name) in made]
+    unbuilt = [p for p in chosen if p not in built]
+    if unbuilt:
+        (results / "unbuilt.xml").write_text(not_built(unbuilt, errors, of_id))
+        say(f"Not built: {', '.join(map(binary_id, unbuilt))}")
+
+    selected = " | ".join(f"test(={name})" for name in sorted(names))
+    junit = pathlib.Path(metadata["target_directory"]) / "nextest" / PROFILE / "junit.xml"
+    for number, call in enumerate(calls_for(built, programs), start=1):
+        junit.unlink(missing_ok=True)
+        step(f"$ cargo nextest run {' '.join(arguments(call))}")
+        command = ["cargo", "nextest", "run", "--locked", "--cargo-profile", PROFILE, "--profile", PROFILE]
+        command += ["--config-file", str(config), "--no-fail-fast", "--no-tests=pass", "-E", selected]
+        ran = subprocess.run([*command, *arguments(call)], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, check=False)
+        code = code or ran.returncode
+        if junit.is_file():
+            shutil.move(junit, results / f"rust-{number}.xml")
+    return NOT_BUILT if unbuilt else code
+
+
+# The page.
+
+
+def run(args, cwd):
+    """Runs a command, its output in the log, and gives its code."""
+    step(f"$ {' '.join(args)}")
+    return subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, check=False).returncode
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+
+
+def page_dependencies():
+    """Installs what the page is built, tested and linted with, where its lock changed since they were installed."""
+    lock = git("rev-parse", "HEAD:client/package-lock.json")
+    kept = CLIENT / "node_modules/.wf-lock"
+    # The tests and the lint may both come here, side by side.
+    with open(__file__) as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        if kept.is_file() and kept.read_text().strip() == lock:
+            return 0
+        code = run(["npm", "ci"], CLIENT)
+        if code == 0:
+            kept.write_text(lock + "\n")
+        return code
+
+
+def page_is_built():
+    """Whether the checkout has a build of the page made from the sources at hand, as the stamp it left says."""
+    dist = CLIENT / "dist"
+    return (dist / "index.html").is_file() and (dist / "source.sha256").is_file() and not subprocess.run(
+        ["sha256sum", "--check", "--status", "--strict", "dist/source.sha256"],
+        cwd=CLIENT,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode
+
+
+def build_page():
+    """Builds the page, or takes the build of the same files that the machine keeps. Gives the code to end with."""
+    if page_is_built():
+        return 0
+    dist, builds = CLIENT / "dist", pathlib.Path(os.environ["HOME"]) / "page-builds"
+    kept = builds / git("rev-parse", "HEAD:client")
+    if (kept / "index.html").is_file():
+        # With today's times: cargo takes files older than its last build for unchanged, and would read the old list.
+        shutil.rmtree(dist, ignore_errors=True)
+        shutil.copytree(kept, dist, copy_function=shutil.copyfile)
+        return 0
+    code = page_dependencies() or run(["npm", "run", "build"], CLIENT)
+    if code:
+        return code
+    builds.mkdir(parents=True, exist_ok=True)
+    new = tempfile.mkdtemp(prefix=".new.", dir=builds)
+    shutil.copytree(dist, new, dirs_exist_ok=True)
+    os.chmod(new, 0o755)
+    try:
+        os.rename(new, kept)
+    except OSError:
+        # Another run kept the same build first.
+        shutil.rmtree(new)
+    run(["find", str(builds), "-mindepth", "1", "-maxdepth", "1", "-mtime", "+3", "-exec", "rm", "-rf", "{}", "+"], ROOT)
+    return 0
+
+
+def literals(text):
+    """A text as a TypeScript source may write it, in each kind of quotes."""
+    escaped = text.replace("\\", "\\\\")
+    return [quote + escaped.replace(quote, "\\" + quote) + quote for quote in "'\"`"]
+
+
+def page_sources():
+    """The page's test files, by their path from `client/`."""
+    found = subprocess.run(
+        ["find", ".", "-name", "node_modules", "-prune", "-o", "-name", "*.test.ts", "-print", "-o", "-name", "*.test.tsx", "-print"],
+        cwd=CLIENT,
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    ).stdout.split("\n")
+    return {f.removeprefix("./"): (CLIENT / f).read_text() for f in sorted(found) if f}
+
+
+def written_in(name, sources):
+    """The test files that write the test's title; where none does, as for a title a test makes, those that write one of
+    its describes."""
+    for part in reversed(name.split(" > ")):
+        files = [f for f, text in sources.items() if any(written in text for written in literals(part))]
+        if files:
+            return files
+    return []
+
+
+def listed_in(names, project, directory):
+    """By vitest's own list of a project's tests, the files that hold a test of one of these names. It imports every test
+    file, so it is the last place a name is looked for."""
+    to = pathlib.Path(directory) / f"{project}.json"
+    code = run(["node_modules/.bin/vitest", "list", "--project", project, f"--json={to}"], CLIENT)
+    if code or not to.is_file():
+        raise SystemExit(f"vitest wrote no list of the {project} project's tests")
+    return sorted({os.path.relpath(test["file"], CLIENT) for test in json.loads(to.read_text()) if test["name"] in names})
+
+
+def install_browser():
+    return run(["node_modules/.bin/playwright", "install", "--only-shell", "chromium"], CLIENT)
+
+
+def vitest(names, files, results, number):
+    """Runs the page tests of these names in these files. Gives the code it ended with and the names that ran."""
+    browser = [f for f in files if f.endswith(".browser.test.tsx")]
+    if browser and (code := install_browser()):
+        return code, set()
+    projects = [a for p, of in (("unit", set(files) - set(browser)), ("browser", browser)) if of for a in ("--project", p)]
+    # vitest matches the pattern against a test's name as its describes and its title joined by a space.
+    escaped = [re.sub(r"([\\.^$*+?(){}|\[\]/])", r"\\\1", n.replace(" > ", " ")) for n in sorted(names)]
+    junit = results / f"page-{number}.xml"
+    code = run(
+        ["node_modules/.bin/vitest", "run", *files, *projects, f"--testNamePattern=^({'|'.join(escaped)})$"]
+        + ["--passWithNoTests", "--reporter=default", "--reporter=junit", f"--outputFile.junit={junit}"],
+        CLIENT,
+    )
+    ran = set()
+    if junit.is_file():
+        for case in ET.parse(junit).iter("testcase"):
+            if case.find("skipped") is None:
+                ran.add(case.get("name"))
+    return code, ran & set(names)
+
+
+def page_tests(names, results, directory):
+    """Runs the page tests of these names. Gives the code to end with."""
+    sources = page_sources()
+    # A name of the form of a Rust test's is a page test's only where a test file writes it.
+    names = [n for n in names if not RUST_NAME.fullmatch(n) or written_in(n, sources)]
+    if not names:
+        return 0
+    code = page_dependencies()
+    if code:
+        return code
+    files = sorted({f for name in names for f in written_in(name, sources)})
+    ran = set()
+    if files:
+        say(f"Page tests in: {' '.join(files)}")
+        code, ran = vitest(names, files, results, 1)
+    left = [n for n in names if n not in ran]
+    for name in filter(RUST_NAME.fullmatch, left):
+        say(f"No page test is named: {name}")
+    left = [n for n in left if not RUST_NAME.fullmatch(n)]
+    # A name no test of the files that write it has: vitest's lists say whether any test has it, the Node project's
+    # first, so that the browser starts only for a name that is in none of its tests.
+    looked = set(files)
+    for number, project in enumerate(("unit", "browser"), start=2):
+        if not left:
+            break
+        if project == "browser" and (ended := install_browser()):
+            return code or ended
+        found = [f for f in listed_in(set(left), project, directory) if f not in looked]
+        if found:
+            say(f"Page tests in: {' '.join(found)}")
+            ended, ran = vitest(left, found, results, number)
+            code = code or ended
+            left = [n for n in left if n not in ran]
+    for name in left:
+        say(f"No page test is named: {name}")
+    return code
+
+
+# The lint: what the full workflow's `lint` finds, and what its `page` finds of the page but that it builds. The engine
+# takes a pass of it for a pass of the full workflow's job of its name.
+
+
+def contents(paths):
+    """What git holds at each of these paths of the commit, as it names it."""
+    return git("rev-parse", *(f"HEAD:{path}" for path in paths)).split("\n")
+
+
+def clippy():
+    """Clippy, and the compiler's warnings, on every target of the workspace. A warning fails it as `-D warnings` would,
+    and is read from what is said: under that flag a crate with a warning is an error, of which the compiler keeps no
+    incremental work, and the next lint of the crate would start over. Gives the code to end with."""
+    step("$ cargo clippy --workspace --all-targets --locked")
+    warned, code = False, 0
+    for message in messages(
+        ["cargo", "clippy", "--workspace", "--all-targets", "--locked"], {**os.environ, "WF_BUILD_PAGE": "none"}
+    ):
+        warned = warned or message["reason"] == "compiler-message" and message["message"]["level"] in ("warning", "error")
+        if message["reason"] == "ended":
+            code = message["code"]
+    return code or int(warned)
+
+
+def lint():
+    """Runs each part of the lint whose files are not as they were when it last passed in this build directory. The
+    page's part runs beside the rest, as the full workflow's job `page` runs beside its `lint`. Gives the code to end
+    with."""
+    metadata = workspace()
+    record = pathlib.Path(metadata["target_directory"]) / "fast-lint.json"
+    passed = json.loads(record.read_text()) if record.is_file() else {}
+    # Each part by what it reads: a package's format, the page, and the documents with the check of their citations. (A
+    # citation in what is not a document is left to the full workflow.)
+    places = {p["name"]: os.path.relpath(os.path.dirname(p["manifest_path"]), ROOT) for p in metadata["packages"]}
+    alike = contents(["rustfmt.toml", "rust-toolchain.toml"])
+    formats = {f"format of {name}": [own, *alike] for name, own in zip(places, contents(places.values()))}
+    now = {**formats, "page": contents(["client"]), "documents": contents(["docs"])}
+    changed = [part for part in now if passed.get(part) != now[part]]
+    codes = {}
+    page = None
+    if "page" in changed:
+        if code := page_dependencies():
+            return code
+        # What the two know of the files that did not change stands beside the page's tools, which every run keeps.
+        page_said = tempfile.TemporaryFile(mode="w+")
+        tsc = "node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.wf-types.tsbuildinfo"
+        eslint = (
+            "node_modules/.bin/eslint . --max-warnings 0 --cache --cache-strategy content "
+            "--cache-location node_modules/.wf-eslint"
+        )
+        page = subprocess.Popen(
+            ["bash", "-c", f"{tsc} && {eslint}"], cwd=CLIENT, stdin=subprocess.DEVNULL, stdout=page_said, stderr=page_said
+        )
+    formatted = [part.removeprefix("format of ") for part in formats if part in changed]
+    if formatted:
+        code = run(["cargo", "fmt", "--check", *(a for name in formatted for a in ("-p", name))], ROOT)
+        codes.update({f"format of {name}": code for name in formatted})
+    if "documents" in changed:
+        codes["documents"] = run([sys.executable, "docs/check_citations.py"], ROOT)
+    codes["clippy"] = clippy()
+    if page:
+        codes["page"] = page.wait()
+        page_said.seek(0)
+        step(f"$ tsc && eslint, begun with the rest\n{page_said.read()}")
+    passed.update({part: now[part] for part, code in codes.items() if code == 0 and part in now})
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps(passed))
+    red = [part for part, code in codes.items() if code]
+    step(f"The lint found: {', '.join(red)}" if red else "The lint found nothing.")
+    return next((code for code in codes.values() if code), 0)
+
+
+# The run.
+
+
+def tests(given, stop, results):
+    """Runs the tests named. Gives the code to end with."""
+    names = given.split("\n") if "\n" in given else given.split()
+    names = list(dict.fromkeys(name for name in map(str.strip, names) if name))
+    for name in names:
+        say(f"Named: {name}")
+    rust = [name for name in names if RUST_NAME.fullmatch(name)]
+    with tempfile.TemporaryDirectory() as directory:
+        config = nextest_config(stop, directory)
+        code = rust_tests(rust, results, config) if rust else 0
+        ran = {
+            case.get("name") for junit in results.glob("rust-*.xml") for case in ET.parse(junit).iter("testcase")
+        }
+        ended = page_tests([name for name in names if name not in ran], results, directory)
+    # A run that ran nothing says so, and reports no test.
+    if not any(results.iterdir()):
+        (results / "none.xml").write_text("<testsuites/>\n")
+    return code or ended
+
+
+def main():
+    given = os.environ.get("TESTS", "")
+    checks = os.environ.get("CHECKS", "").split()
+    results = pathlib.Path(os.environ["RESULTS"])
+    results.mkdir(parents=True, exist_ok=True)
+    if unknown := sorted(set(checks) - {"lint"}):
+        raise SystemExit(f"No check is named: {', '.join(unknown)}")
+    if not given.strip():
+        return lint() if checks else 0
+    # Side by side: they compile with profiles of their own, so neither waits for what the other builds.
+    with tempfile.TemporaryFile(mode="w+") as said:
+        linting = None
+        if checks:
+            env = {**os.environ, "TESTS": ""}
+            linting = subprocess.Popen([sys.executable, "-I", __file__], env=env, stdout=said, stderr=said)
+        code = tests(given, os.environ.get("TEST_STOP", ""), results)
+        step("The tests ended.")
+        if linting:
+            ended = linting.wait()
+            said.seek(0)
+            log = said.read()
+            say(f"The lint:\n{log}" if ended else f"The lint passed: {log.splitlines()[-1]}")
+            code = code or ended
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

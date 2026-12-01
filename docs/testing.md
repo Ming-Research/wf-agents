@@ -27,6 +27,14 @@ of each part.
    renames it. A night's run that fails is a red main, as the engine reads it
    (decision the-engine-reads-the-nightly-workflows-of-a-project).
 
+   What an agent names to `run_tests` while it works is run by the project's command `ci/fast`, which builds and runs
+   only the programs that hold the tests named (decision a-fast-run-does-only-what-its-request-needs). It builds no page,
+   which takes 20 s, but for a test program whose name begins with `real_page`: a test that needs the page as it was
+   built stands in such a program, and in any other the program it runs carries none
+   (decision a-test-that-needs-no-page-is-built-without-it). It finds a test by the functions and modules of the sources,
+   and a page test by the title or a describe a file of the tests writes; a Rust test named by a macro is found by its
+   name's word, so it stands written whole in the source.
+
 2. A fault, wherever it is found (by a review, in a trial, by the owner on the page), is first written as a test that
    fails on it, at the layer below that catches its kind, and only then fixed. Where that layer checks properties, it
    is written as a property, which says what the rule protects and so catches the fault's kin, not its one case. The

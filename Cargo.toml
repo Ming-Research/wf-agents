@@ -41,6 +41,12 @@ inherits = "test"
 opt-level = 0
 debug = "line-tables-only"
 
+# The dependencies' build scripts and macros keep this level of debug information whatever packages a build names: by
+# default cargo gives them what the dependencies they are shared with have, and a build that names some of the packages
+# then compiles them, and everything that uses them, again.
+[profile.ci.build-override]
+debug = "line-tables-only"
+
 [profile.ci.package."*"]
 opt-level = 3
 
