@@ -9,7 +9,12 @@ export const SKIPPED_VARIABLE = 'WF_AGENTS_PAGE_SKIP';
 /** The files the variable names; none where it is not set or empty, and an error where it is not a list of paths. */
 export function skippedTestFiles(text: string | undefined): string[] {
   if (text === undefined || text === '') return [];
-  const files: unknown = JSON.parse(text);
+  let files: unknown;
+  try {
+    files = JSON.parse(text);
+  } catch (why) {
+    throw new Error(`${SKIPPED_VARIABLE} is not JSON: ${text} (${String(why)})`);
+  }
   if (!Array.isArray(files) || !files.every((file) => typeof file === 'string' && file !== '')) {
     throw new Error(`${SKIPPED_VARIABLE} is not a JSON list of paths: ${text}`);
   }
