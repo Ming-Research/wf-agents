@@ -659,6 +659,64 @@ fn a_declaration_may_name_the_inputs_of_the_budget_and_the_work_and_a_budget_of_
     assert_eq!(agents::budget_of(&fast.budget), Ok(600), "the budget every project has");
 }
 
+// A project that holds the tests run before every merge to a time declares it as `test_too_long` of `[ci]`, a time in
+// milliseconds or longer such as `200ms`, `2s` or `1m`: the engine reads it as whole milliseconds, and a project that
+// declares none has none. A value that is no time, is zero, or does not fit is refused with its key. Every time of the
+// declaration is read the same way, so `ms` is a unit of `too_long` too; only a budget, given to the workflow in whole
+// seconds, refuses a time that is not whole seconds. Well under a millisecond alone.
+#[test]
+fn a_declaration_may_name_the_longest_a_test_may_take_as_a_time_of_a_millisecond_or_more() {
+    let text = declaration_text();
+    let ci = |before: &str| {
+        format!(
+            "{text}\n[ci]\n{before}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n"
+        )
+    };
+    let none = declared(&ci("")).unwrap().ci.expect("it declares both");
+    assert_eq!((none.test_too_long.as_deref(), none.test_limit_millis()), (None, None));
+    for (written, millis) in [("200ms", 200), ("2s", 2000), ("1m", 60_000), (" 1ms ", 1)] {
+        let read = declared(&ci(&format!("test_too_long = \"{written}\"")))
+            .unwrap_or_else(|why| panic!("{written}: {why}"))
+            .ci
+            .expect("it declares both");
+        assert_eq!(read.test_limit_millis(), Some(millis), "{written}");
+    }
+    let mut missed = Vec::new();
+    for wrong in [
+        "0ms",
+        "0s",
+        "",
+        "fast",
+        "200",
+        "1.5s",
+        "-1ms",
+        "18446744073709551615m",
+        "18446744073709551616ms",
+    ] {
+        match declared(&ci(&format!("test_too_long = \"{wrong}\""))) {
+            Ok(_) => missed.push(format!("{wrong:?}: accepted")),
+            Err(refused) if !refused.contains("ci.test_too_long: ") => missed.push(format!("{wrong:?}: {refused}")),
+            Err(refused) if !refused.starts_with("main:wf-agents.toml: ") => {
+                missed.push(format!("{wrong:?}: said not where it was read: {refused}"))
+            }
+            Err(_) => {}
+        }
+    }
+    // Every wrong value is tried before the test says which was not refused as it should be.
+    assert!(missed.is_empty(), "{missed:#?}");
+    // One reading of a time for every key of the declaration: `ms` is read by `span`, and a budget that is not whole
+    // seconds is refused.
+    assert_eq!(agents::span("200ms").unwrap(), std::time::Duration::from_millis(200));
+    assert!(agents::span("1.5s").is_err());
+    assert_eq!(agents::budget_of("2000ms"), Ok(2));
+    let refused = agents::budget_of("1500ms").unwrap_err();
+    assert!(refused.contains("not whole seconds"), "{refused}");
+    assert!(agents::budget_of("500ms").is_err());
+    let text = ci("").replace("too_long = \"25m\"", "too_long = \"500ms\"");
+    assert_eq!(declared(&text).unwrap().ci.unwrap().fast.too_long, "500ms");
+}
+
 // A project that has its schedule run workflows on main names them in `[ci.nightly]` beside the fast and the full
 // workflow: one that names none is read with none, as it is read now; one that names some is read with their files'
 // names, the artifact of their JUnit files being the full workflows' where it names none. A nightly workflow that names

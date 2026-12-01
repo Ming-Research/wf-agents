@@ -731,6 +731,11 @@ impl Declaration {
             {
                 faults.push(format!("ci.fast.budget: {why}"));
             }
+            if let Some(limit) = &ci.test_too_long
+                && let Err(why) = test_limit_of(limit)
+            {
+                faults.push(format!("ci.test_too_long: {why}"));
+            }
             if let Some(nightly) = &ci.nightly {
                 faults.extend(nightly.faults(&ci.fast, &ci.full));
             }
@@ -739,29 +744,38 @@ impl Declaration {
     }
 }
 
-/// A time such as `90m`, `2h`, `30s` or `1d`; or why it is none: one whose seconds do not fit in a `u64` is none, so
-/// that a declaration, which agents write, cannot make the engine overflow or wrap to a short time.
+/// A time such as `200ms`, `90m`, `2h`, `30s` or `1d`; or why it is none: one whose milliseconds do not fit in a `u64` is
+/// none, so that a declaration, which agents write, cannot make the engine overflow or wrap to a short time.
 pub fn span(text: &str) -> Result<std::time::Duration, String> {
     let text = text.trim();
     let none = || format!("{text:?} is no time such as 90m or 2h");
     // default: a text with no character that is not a digit is all number, and its missing unit is refused just below.
     let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len()));
     let number: u64 = number.parse().map_err(|_| none())?;
-    let seconds: u64 = match unit {
-        "s" => 1,
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86_400,
+    let millis: u64 = match unit {
+        "ms" => 1,
+        "s" => 1000,
+        "m" => 60_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
         _ => return Err(none()),
     };
-    let seconds = number.checked_mul(seconds).ok_or_else(none)?;
-    Ok(std::time::Duration::from_secs(seconds))
+    let millis = number.checked_mul(millis).ok_or_else(none)?;
+    Ok(std::time::Duration::from_millis(millis))
 }
 
 /// The time the tests a request of `run_tests` names may take together in a run of the fast workflow, in whole
-/// seconds: a time as [`span`] reads it, of a second or more; or why it is none.
+/// seconds: a time as [`span`] reads it, of whole seconds and a second or more, since the workflow is given the budget
+/// in whole seconds; or why it is none.
 pub fn budget_of(text: &str) -> Result<u64, String> {
-    let seconds = span(text)?.as_secs();
+    let time = span(text)?;
+    if time.subsec_millis() != 0 {
+        return Err(format!(
+            "{:?} is not whole seconds: a budget is given to the workflow in whole seconds",
+            text.trim()
+        ));
+    }
+    let seconds = time.as_secs();
     if seconds == 0 {
         return Err(format!(
             "{:?} is no time the tests can run in: a budget is a second or more",
@@ -769,6 +783,19 @@ pub fn budget_of(text: &str) -> Result<u64, String> {
         ));
     }
     Ok(seconds)
+}
+
+/// The longest one test run before every merge may take, in whole milliseconds: a time as [`span`] reads it, of a
+/// millisecond or more; or why it is none.
+pub fn test_limit_of(text: &str) -> Result<u64, String> {
+    let millis = u64::try_from(span(text)?.as_millis()).map_err(|_| format!("{:?} is too long a time", text.trim()))?;
+    if millis == 0 {
+        return Err(format!(
+            "{:?} is no time a test can be held to: a limit is a millisecond or more",
+            text.trim()
+        ));
+    }
+    Ok(millis)
 }
 
 /// `[format]` of `agents/tree.toml`: how an entry of a design tree is found and referred to, as the tree's rules write
@@ -1032,6 +1059,20 @@ pub struct Ci {
     /// declares none.
     #[serde(default)]
     pub nightly: Option<CiNightly>,
+    /// The longest one test of the tests run before every merge, the fast and the full workflows', may take, such as
+    /// `200ms` or `2s`; none where the project declares no limit. It is not the stop a workflow gives a running test
+    /// (`test_stop_input`): it is what a test's time is judged against.
+    #[serde(default)]
+    pub test_too_long: Option<String>,
+}
+
+impl Ci {
+    /// The longest one test run before every merge may take, in whole milliseconds; none where the project declares no
+    /// limit. Reading the declaration refused one that is no time, so a limit given is a millisecond or more.
+    pub fn test_limit_millis(&self) -> Option<u64> {
+        // default: `Declaration::read` faulted a `test_too_long` that is no time, so the `.ok()` never drops one.
+        (self.test_too_long.as_deref()).and_then(|limit| test_limit_of(limit).ok())
+    }
 }
 
 /// `[ci.nightly]` of the declaration: the workflows GitHub's schedule runs on the main branch, such as a full run of the
