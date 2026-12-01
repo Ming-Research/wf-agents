@@ -91,7 +91,13 @@ fn with_the_switch_on_a_usage_limit_moves_the_agents_to_the_first_account_a_chec
     assert!(wake.check && !wake.look_at_host);
     let todos = h.tick_candidate(wake.at, "second", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("second"));
-    assert_eq!(h.d().outage(), None, "the wait ends: the limit was the first's");
+    // The check that found the second well is the one the account taken is given: one round goes first, and nothing
+    // more is asked of the third.
+    let outage = h
+        .d()
+        .outage()
+        .expect("the wait stands until a round under the second comes back");
+    assert!(outage.moved && !outage.holds() && !outage.may_move, "{outage:?}");
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
     assert_eq!(
         h.d().moves(),
@@ -136,8 +142,10 @@ fn an_account_whose_limit_stands_with_a_reset_to_come_is_not_checked() {
     let (mut h, a, _) = under(&["first", "second", "third"]);
     let first_resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(first_resets));
-    // The owner takes the second; the round that met the limit is run again under it, and meets one of its own.
+    // The owner takes the second, which is checked at once; the round that met the limit is run again under it, and
+    // meets one of its own.
     h.take_account("second");
+    h.tick(Time(h.clock), Some(Found::Well));
     h.ran_under(a, "second");
     h.set_moving_on(true);
     let second_resets = Time(h.clock + HOUR);
@@ -399,6 +407,70 @@ fn the_move_records_the_latest_reset_the_wait_said_of_the_account_it_left() {
     let moves = h.d().moves();
     assert_eq!(moves.len(), 1);
     assert_eq!(moves[0].left_resets, Some(later));
+}
+
+// The owner takes another account at the limit of the one in use: the account taken is checked at once, the engine moves
+// on from it only after a check has spoken of it, and one found at its own limit is moved on from to the next.
+#[test]
+fn an_account_the_owner_took_and_the_check_found_at_its_limit_is_moved_on_from() {
+    let (mut h, a, _) = under(&["first", "second", "third"]);
+    h.set_moving_on(true);
+    let first_resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(first_resets));
+    h.take_account("second");
+    let outage = h.d().outage().expect("the wait stands until the second is checked");
+    assert!(
+        outage.unchecked() && !outage.may_move,
+        "no account is moved to before the second is checked"
+    );
+    let now = Time(h.clock);
+    assert_eq!(
+        h.d().wake(),
+        Some(Wake {
+            at: now,
+            check: true,
+            candidate: None,
+            look_at_host: false
+        }),
+        "the second is checked at once, not at the first's reset"
+    );
+    let second_resets = Time(h.clock + HOUR);
+    h.tick(now, Some(at_limit(Some(second_resets))));
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.holds() && !outage.unchecked() && outage.may_move);
+    let (at, account) = asked(&h).expect("the third is checked: the first's limit stands until its reset");
+    assert_eq!(account, "third");
+    let todos = h.tick_candidate(at, "third", Found::Well);
+    assert_eq!(h.d().accounts().in_use(), Some("third"));
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    assert_eq!(h.d().moves()[0].from.as_deref(), Some("second"));
+}
+
+// A check to move to an account says nothing of the account once the owner has taken it: where the round run again
+// under it met its limit while the check was under way, the answer that comes late ends nothing of that wait.
+#[test]
+fn a_check_to_move_to_an_account_that_was_taken_while_it_ran_ends_nothing() {
+    let (mut h, a, _) = under(&["first", "second"]);
+    h.set_moving_on(true);
+    let first_resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(first_resets));
+    let (_, account) = asked(&h).expect("a check is asked for");
+    assert_eq!(account, "second");
+    // While it is under way the owner takes the account, which is checked at once, and the round run again under it
+    // meets its limit.
+    h.take_account("second");
+    h.tick(Time(h.clock), Some(Found::Well));
+    h.ran_under(a, "second");
+    let second_resets = Time(h.clock + HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(second_resets));
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.holds());
+    // The check's answer comes late: it does not end the wait of the account's own limit.
+    let late = Time(h.clock + 1);
+    assert_eq!(h.tick_candidate(late, "second", Found::Well), vec![]);
+    let after = h.d().outage().expect("the wait stands still");
+    assert!(after.holds(), "{after:?}");
+    assert_eq!(after.checked, outage.checked, "the late check was passed over");
 }
 
 // A usage limit that holds the rounds, the engine moving on or not, is no wait on the owner: it is the engine's to wait
