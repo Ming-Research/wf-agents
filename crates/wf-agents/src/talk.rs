@@ -13,7 +13,7 @@ use hyper::{Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck, Unremarked};
+use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Rooted, Stuck, Unremarked};
 use web::observations::{
     NewObservation, Observation, ObservationAdded, ObservationChangeAsked, ObservationChanges, ObservationsChanged,
     ObservationsPage, TagsPage,
@@ -522,6 +522,8 @@ pub fn new_item(
         why: paused.why,
         waits_for: paused.waits_for,
         follow: true,
+        under: Vec::new(),
+        root: false,
     })
 }
 
@@ -2791,13 +2793,31 @@ fn heed(line: &Line, now: u64) -> String {
                 duration(now.saturating_sub(*since))
             );
         }
-        Line::Root { of, since } => (
-            of,
-            format!(
-                "stands at a root and is no deliverable: no item that has not ended depends on it, for {}",
-                duration(now.saturating_sub(*since))
-            ),
-        ),
+        Line::Roots { items, more, .. } => {
+            let said: Vec<String> = (items.iter())
+                .map(|root| {
+                    format!(
+                        "item {} \"{}\"{} for {}",
+                        item_number(root.of.item),
+                        cut_title(&root.of.title),
+                        if root.ended { " (ended)" } else { "" },
+                        duration(now.saturating_sub(root.since))
+                    )
+                })
+                .collect();
+            let more = match *more {
+                0 => String::new(),
+                n => format!(
+                    " {n} more are not listed: `wf-agents list --all` lists every item, and `wf-agents show` says what depends on one."
+                ),
+            };
+            return format!(
+                "Items stand at a root of the tree, no deliverable and with no parent: {}.{more} An item that has not \
+                 ended needs a parent that has not ended; give each a parent with `wf-agents change \
+                 PARENT:depends-on=N`.",
+                said.join("; ")
+            );
+        }
         // What it waits on the owner for, at the cell it stands at, each by why, a question by the first line of what
         // it asks, each a sentence. What the owner does about the agents' command line is said on the line of the wait
         // every work shares.
@@ -5585,11 +5605,28 @@ mod tests {
             "11 of 16 slots are free while 121 items could be let on, the first of them for 1h 00m (`wf-agents \
              candidates` lists them)."
         );
-        let root = Line::Root { of: of(5), since: hour };
+        let root = Line::Roots {
+            since: hour,
+            items: vec![
+                Rooted {
+                    of: of(5),
+                    ended: false,
+                    since: hour,
+                },
+                Rooted {
+                    of: of(6),
+                    ended: true,
+                    since: 2 * hour,
+                },
+            ],
+            more: 3,
+        };
         assert_eq!(
             heed(&root, 26 * hour),
-            "Item #5 \"item 5\", work W5: stands at a root and is no deliverable: no item that has not ended depends on \
-             it, for 1d 01h."
+            "Items stand at a root of the tree, no deliverable and with no parent: item #5 \"item 5\" for 1d 01h; item \
+             #6 \"item 6\" (ended) for 1d 00h. 3 more are not listed: `wf-agents list --all` lists every item, and \
+             `wf-agents show` says what depends on one. An item that has not ended needs a parent that has not ended; \
+             give each a parent with `wf-agents change PARENT:depends-on=N`."
         );
         let answer = Attention {
             whole: true,

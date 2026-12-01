@@ -4,7 +4,7 @@
 use std::fmt;
 
 use decide::{End, RecordFault};
-use driver::{Crowded, Failed, NotMade, Unchangeable};
+use driver::{Crowded, Failed, NotMade, Placing, Unchangeable};
 use store::{Continues, ItemNumber};
 
 use crate::{Fault, Missing, Refusal};
@@ -98,53 +98,8 @@ fn failed_words(failed: &Failed) -> String {
                 .collect();
             format!("{}; so none of the changes was made", said.join("; "))
         }
-        Failed::Crowded(crowded) => {
-            let said: Vec<String> = (crowded.iter())
-                .map(|crowded| {
-                    let item = match crowded.item {
-                        Some(item) => item.to_string(),
-                        None => "the new item".to_string(),
-                    };
-                    format!(
-                        "{item} would have {} open children, more than {} ({}): group some of them under a deliver \
-                         item first",
-                        crowded.children, crowded.limit, CHILDREN_MAX
-                    )
-                })
-                .collect();
-            format!("{}; so nothing was changed", said.join("; "))
-        }
-        Failed::Detour(detours) => {
-            let said: Vec<String> = (detours.iter())
-                .map(|detour| {
-                    format!(
-                        "{of} would stand under {main} by its main dependency, but {main} reaches {of} through \
-                         {through}, which depends on {of} too: make the dependency of {through} on {of} the main one",
-                        of = detour.of,
-                        main = detour.main,
-                        through = detour.through
-                    )
-                })
-                .collect();
-            format!("{}; so nothing was changed", said.join("; "))
-        }
-        Failed::NotMain(not_main) => {
-            let said: Vec<String> = (not_main.iter())
-                .map(|not| {
-                    let instead = match not.instead {
-                        Some(instead) => format!("the dependency of {instead} on it"),
-                        None => "none, as no item would depend on it".to_string(),
-                    };
-                    format!(
-                        "the dependency of {asked} on {of} would not be its main one: {asked} would be cancelled \
-                         beside an item that depends on {of} and is not, or would no longer depend on {of}, and the \
-                         main one would be {instead}",
-                        of = not.of,
-                        asked = not.asked,
-                    )
-                })
-                .collect();
-            format!("{}; so nothing was changed", said.join("; "))
+        Failed::Crowded(_) | Failed::Detour(_) | Failed::NotMain(_) | Failed::Orphaned(_) | Failed::Several(_) => {
+            format!("{}; so nothing was changed", act_parts(failed).join("; "))
         }
         Failed::BlankTitle => blank_title().to_string(),
         Failed::WaitsForItself(item) => {
@@ -153,6 +108,7 @@ fn failed_words(failed: &Failed) -> String {
         Failed::BadTag(tag) => bad_tag(tag),
         Failed::BadContinues(continues) => bad_continues(continues),
         Failed::NoStart(flow) => no_start(flow),
+        Failed::NoPlace(placing) => no_place(placing),
         Failed::NoSuchWork(work) => format!("there is no work {work}"),
         Failed::NoSuchFlow(flow) => format!("there is no flow named {flow}"),
         // Said in the words beside the flow, which the driver filled as it refused ([`driver::refused_clause`]).
@@ -168,6 +124,75 @@ fn failed_words(failed: &Failed) -> String {
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")
         }
+    }
+}
+
+/// Each way an act, an item added or changes asked together, leaves the items wrong, each as a clause, in the order the
+/// driver found them: of the one it was refused for, or of each of several.
+fn act_parts(failed: &Failed) -> Vec<String> {
+    match failed {
+        Failed::Crowded(crowded) => (crowded.iter())
+            .map(|crowded| {
+                let item = match crowded.item {
+                    Some(item) => item.to_string(),
+                    None => "the new item".to_string(),
+                };
+                format!(
+                    "{item} would have {} open children, more than {} ({}): group some of them under a deliver \
+                     item first",
+                    crowded.children, crowded.limit, CHILDREN_MAX
+                )
+            })
+            .collect(),
+        Failed::Detour(detours) => (detours.iter())
+            .map(|detour| {
+                format!(
+                    "{of} would stand under {main} by its main dependency, but {main} reaches {of} through \
+                     {through}, which depends on {of} too: make the dependency of {through} on {of} the main one",
+                    of = detour.of,
+                    main = detour.main,
+                    through = detour.through
+                )
+            })
+            .collect(),
+        Failed::NotMain(not_main) => (not_main.iter())
+            .map(|not| {
+                let instead = match not.instead {
+                    Some(instead) => format!("the dependency of {instead} on it"),
+                    None => "none, as no item would depend on it".to_string(),
+                };
+                format!(
+                    "the dependency of {asked} on {of} would not be its main one: {asked} would be cancelled \
+                     beside an item that depends on {of} and is not, or would no longer depend on {of}, and the \
+                     main one would be {instead}",
+                    of = not.of,
+                    asked = not.asked,
+                )
+            })
+            .collect(),
+        Failed::Orphaned(orphans) => (orphans.iter())
+            .map(|orphan| {
+                let depending = if orphan.unfinished {
+                    "no item that has not ended depending on it"
+                } else {
+                    "no item depending on it"
+                };
+                match orphan.item {
+                    Some(item) => format!(
+                        "{item} would stand at a root of the tree, with {depending}: in the same change, make an item \
+                         depend on it (PARENT:depends-on={})",
+                        item.0
+                    ),
+                    None => format!(
+                        "the new item would stand at a root of the tree, with {depending}: add it under an item that \
+                         waits for it (--under)"
+                    ),
+                }
+            })
+            .collect(),
+        Failed::Several(several) => several.iter().flat_map(act_parts).collect(),
+        // default: only the failures above are an act's leaving the items wrong, and the callers pass no other.
+        _ => Vec::new(),
     }
 }
 
@@ -188,6 +213,20 @@ pub fn crowded_words(crowded: &Crowded) -> String {
         "{item} has {} open children now, more than {} ({CHILDREN_WARN}): group some of them under a deliver item.",
         crowded.children, crowded.limit
     )
+}
+
+/// Why an item is refused for the place it was added at, as a clause.
+fn no_place(placing: &Placing) -> String {
+    match placing {
+        Placing::Nowhere => "an item is added under the item that waits for it (--under), or as a new root named with \
+                             the owner (--root): say which"
+            .to_string(),
+        Placing::UnderAndRoot => "an item added under an item (--under) is no root (--root): say only one".to_string(),
+        Placing::NotARoot(flow) => format!(
+            "a root is an item that only delivers what the items it depends on make, and flow {flow} has a cell of an \
+             agent's: add the item under the item that waits for it (--under)"
+        ),
+    }
 }
 
 /// Why a title of no words is refused, as a clause.

@@ -25,8 +25,15 @@ struct Unreadable {
 }
 
 impl Storage for Unreadable {
-    fn add(&mut self, item: &First, flow: &str, at: Time, first: &Work) -> Result<(ItemNumber, WorkNumber), Fault> {
-        self.store.add(item, flow, at, first)
+    fn add(
+        &mut self,
+        item: &First,
+        flow: &str,
+        at: Time,
+        first: &Work,
+        under: &[ItemNumber],
+    ) -> Result<(ItemNumber, WorkNumber), Fault> {
+        self.store.add(item, flow, at, first, under)
     }
 
     fn keep_flow(&mut self, kept: &KeptFlow) -> Result<(), Fault> {

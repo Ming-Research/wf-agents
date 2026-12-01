@@ -12,9 +12,9 @@
 //! [`Times::turn`] while other works wait for it; a round or call that has waited for a runner longer than
 //! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
-//! slots free while items could be let on, as `wf-agents candidates` counts them; an item that has
-//! not ended, is not a deliverable, and that no item that has not ended depends on, so that it stands at a root; and a
-//! work the owner paused without saying why; and what the owner waits on the architect for: from the talks between the
+//! slots free while items could be let on, as `wf-agents candidates` counts them; the items that are no deliverable and
+//! stand at a root, with no parent ([`driver::parentless`]), those that ended among them, in one line that holds at most
+//! [`ROOTS`] of them and says how many more there are; and a work the owner paused without saying why; and what the owner waits on the architect for: from the talks between the
 //! two ([`Talks`]), an item whose owner's words the architect has not answered, and, of a work that has not ended, the
 //! questions the owner may answer whose latest version has no remark of the architect's. Neither is the owner's to end,
 //! and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
@@ -65,6 +65,9 @@ use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, Questi
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
+
+/// The most items the line of those that stand at a root holds.
+pub const ROOTS: usize = 20;
 
 /// The times `wait` goes by, in milliseconds, as the installation's settings give them (`wait` in `install.toml`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,9 +208,10 @@ pub enum Line {
         free: u64,
         items: usize,
     },
-    /// The item has not ended, is not a deliverable, and no item that has not ended depends on it, since this time: it
-    /// stands at a root.
-    Root { of: Of, since: u64 },
+    /// These items are no deliverable and stand at a root, with no parent ([`driver::parentless`]): of an item that
+    /// has not ended, no item that depends on it has not ended. The line is as new as the newest of them, and holds at
+    /// most [`ROOTS`] of them, those that have not ended first, and then the newest to stand there; `more` are left out.
+    Roots { since: u64, items: Vec<Rooted>, more: u64 },
     /// The work waits for these items, none of which is going on.
     Idle {
         of: Of,
@@ -236,6 +240,15 @@ pub struct Of {
     pub work: u64,
     pub item: u64,
     pub title: String,
+}
+
+/// An item that stands at a root: whether its work has ended, and since when it has stood there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rooted {
+    pub of: Of,
+    pub ended: bool,
+    pub since: u64,
 }
 
 /// A question the owner may answer ahead: its name, and when its latest version was asked.
@@ -427,7 +440,7 @@ impl Line {
             Line::PauseOver { of, .. } => (10, of.work, ""),
             Line::Unexplained { of, .. } => (11, of.work, ""),
             Line::Slots { .. } => (12, 0, ""),
-            Line::Root { of, .. } => (13, of.work, ""),
+            Line::Roots { .. } => (13, 0, ""),
             Line::Idle { of, .. } => (14, of.work, ""),
             Line::Ended { of, .. } => (15, of.work, ""),
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
@@ -462,7 +475,7 @@ impl Line {
             | Line::PauseOver { since, .. }
             | Line::Unexplained { since, .. }
             | Line::Slots { since, .. }
-            | Line::Root { since, .. }
+            | Line::Roots { since, .. }
             | Line::Idle { since, .. }
             | Line::Talk { since, .. }
             | Line::Unremarked { since, .. }
@@ -862,18 +875,39 @@ pub(crate) fn gather(
             };
             things.push(thing(line, 3, came, work));
         }
-        if !s.delivers && root(item, &items) {
-            let since = root_since(item, &items, &ended);
-            things.push(thing(
-                Line::Root {
-                    of: of_item(item),
-                    since: since.0,
-                },
-                7,
+    }
+    // The items that stand at a root, in one line: no parent, and no deliverable, which stands at one as a project's
+    // root does.
+    let nodes: Vec<(u64, &[u64], bool)> = (items.iter())
+        .map(|item| {
+            let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
+            (item.number, item.depends_on.as_slice(), ended)
+        })
+        .collect();
+    let parentless = driver::parentless(&nodes);
+    let mut roots: Vec<Rooted> = (items.iter())
+        .filter(|item| parentless.contains(&item.number) && !item.work.delivers)
+        .map(|item| Rooted {
+            of: of_item(item),
+            ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),
+            since: root_since(item, &items, &ended).0,
+        })
+        .collect();
+    if !roots.is_empty() {
+        let since = roots.iter().fold(0, |latest, root| latest.max(root.since));
+        roots.sort_by_key(|root| (root.ended, std::cmp::Reverse(root.since), root.of.item));
+        let more = roots.len().saturating_sub(ROOTS) as u64;
+        roots.truncate(ROOTS);
+        things.push(thing(
+            Line::Roots {
                 since,
-                work,
-            ));
-        }
+                items: roots,
+                more,
+            },
+            7,
+            Time(since),
+            0,
+        ));
     }
     // What the owner said in an item's talk that the architect has not answered: it came when the newest of it was said,
     // so that a message said while others stand unanswered is new to a mark that has seen them.
@@ -1037,13 +1071,6 @@ fn under_way(now: &Now) -> Option<Time> {
             .min(),
         _ => None,
     }
-}
-
-/// Whether no item that has not ended depends on the item.
-fn root(item: &Item, items: &[Item]) -> bool {
-    !(items.iter()).any(|other| {
-        !matches!(other.work.now, Now::Merged { .. } | Now::Cancelled { .. }) && other.depends_on.contains(&item.number)
-    })
 }
 
 /// Since when the item has stood at a root: since it was added, or since the last item that depended on it ended or
@@ -1264,13 +1291,18 @@ mod tests {
     /// A thing that stands, of this rank, of this work, since and come at this time.
     fn stands(rank: u8, work: u64, since: u64) -> Thing {
         Thing {
-            line: Line::Root {
-                of: Of {
-                    work,
-                    item: work,
-                    title: format!("item {work}"),
-                },
+            line: Line::Roots {
                 since,
+                items: vec![Rooted {
+                    of: Of {
+                        work,
+                        item: work,
+                        title: format!("item {work}"),
+                    },
+                    ended: false,
+                    since,
+                }],
+                more: 0,
             },
             rank,
             came: Time(since),
@@ -1302,7 +1334,8 @@ mod tests {
     fn works(given: &Given) -> Vec<u64> {
         (given.lines.iter())
             .map(|line| match line {
-                Line::Root { of, .. } | Line::Ended { of, .. } => of.work,
+                Line::Roots { items, .. } => items[0].of.work,
+                Line::Ended { of, .. } => of.work,
                 other => panic!("no such line was made: {other:?}"),
             })
             .collect()

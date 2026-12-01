@@ -2316,6 +2316,14 @@ pub struct NewItem {
     /// items the owner follows; the owner's page does not.
     #[serde(default)]
     pub follow: bool,
+    /// The items it stands under: each comes to depend on it as it is added. An item is added under at least one, or
+    /// as a root.
+    #[serde(default)]
+    pub under: Vec<u64>,
+    /// Whether it is added as a root of the tree, named with the owner, which only an item whose flow has no cell of an
+    /// agent's may be.
+    #[serde(default)]
+    pub root: bool,
 }
 
 /// The engine as a whole: its slots, the works paused together, and the stop it was asked for.
@@ -3936,6 +3944,8 @@ impl NewItem {
             why: self.why,
             waits_for: self.waits_for.into_iter().map(ItemNumber).collect(),
             follow: self.follow,
+            under: self.under.into_iter().map(ItemNumber).collect(),
+            root: self.root,
         })
     }
 }

@@ -165,7 +165,7 @@ pub use versions::{Misread, On};
 use work::{Ask, Call, KeptTime, Moment, Time, TurnSpan, Work};
 
 pub use budget::Budget;
-pub use changes::{Asked, Children, Crowded, NotMade, NotMain, Planned, Unchangeable};
+pub use changes::{Asked, Children, Crowded, NotMade, NotMain, Orphan, Planned, Unchangeable, parentless};
 pub use engine::{BETWEEN, TEXT};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, Warm};
@@ -839,7 +839,7 @@ impl Kept<'_> {
 }
 
 /// An item to be added, with what people write for it first.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewItem {
     pub title: String,
     /// The name of the level it is given, which whoever adds it has checked against the installation's levels.
@@ -862,6 +862,23 @@ pub struct NewItem {
     pub waits_for: Vec<ItemNumber>,
     /// Whether the owner follows it from the start.
     pub follow: bool,
+    /// The items it stands under: each comes to depend on it as it is added, in the same step. An item is added under
+    /// at least one, or as a root.
+    pub under: Vec<ItemNumber>,
+    /// Whether it is added as a root of the tree, named with the owner, which only an item whose flow has no cell of
+    /// an agent's may be.
+    pub root: bool,
+}
+
+/// Why an item was to be added where it was not said to stand, or to stand where it may not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placing {
+    /// It was said to stand under no item and not to be a root.
+    Nowhere,
+    /// It was said to stand under items and to be a root.
+    UnderAndRoot,
+    /// It was to be a root, and the flow of this name has a cell of an agent's.
+    NotARoot(String),
 }
 
 /// A block people write as an item is added.
@@ -933,6 +950,15 @@ pub enum Failed {
     /// in its place: the store keeps no main dependency on a cancelled item beside another that is not, and none on an
     /// item that no longer depends on the item. Nothing was changed.
     NotMain(Vec<NotMain>),
+    /// An item was to be added, or changes asked together were to be made, that would leave each of these items with
+    /// no parent, which they had before. Nothing was changed.
+    Orphaned(Vec<Orphan>),
+    /// An item was to be added without a place in the tree it may have. Nothing was changed.
+    NoPlace(Placing),
+    /// An item was to be added, or changes asked together were to be made, that were refused for more than one of the
+    /// reasons [`Failed::Crowded`], [`Failed::Detour`], [`Failed::NotMain`] and [`Failed::Orphaned`] give, each given
+    /// here. Nothing was changed.
+    Several(Vec<Failed>),
     /// The driver has no such work. Nothing was changed.
     NoSuchWork(WorkNumber),
     /// The driver was given no flow of this name. Nothing was changed.
@@ -1249,7 +1275,12 @@ impl Driver {
     /// it begins no round until the owner lets it on. What is kept of it from its start is, in this order, its pause,
     /// what the driver says of the item's dependencies, what people wrote, and what follows from looking at it then.
     /// An item that would leave an item with more open children than the most is refused ([`Failed::Crowded`]).
-    /// So is one that would leave a main dependency going round that did not before ([`Failed::Detour`]).
+    /// So is one that would leave a main dependency going round that did not before ([`Failed::Detour`]), and one that
+    /// is added with no place in the tree: it stands under the items `under` names, each of which comes to depend on it
+    /// in the same transaction, or it is a root of the tree, on a flow with no cell of an agent's ([`Failed::NoPlace`]).
+    /// Where it stands under items, each is judged as a change of it to depend on the new item is
+    /// ([`changes::judge`]), and where it would leave an item with no parent that had one it is refused
+    /// ([`Failed::Orphaned`]); each reason it is refused for is given ([`Failed::Several`]).
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
@@ -1264,7 +1295,7 @@ impl Driver {
         if new.title.trim().is_empty() {
             return Err(Failed::BlankTitle);
         }
-        if let Some(on) = new.depends_on.iter().find(|on| !self.of_item.contains_key(*on)) {
+        if let Some(on) = (new.depends_on.iter().chain(&new.under)).find(|on| !self.of_item.contains_key(*on)) {
             return Err(Failed::NoSuchItem(*on));
         }
         if let Some(tag) = new.tags.iter().find(|tag| changes::tag_fault(tag).is_some()) {
@@ -1274,6 +1305,12 @@ impl Driver {
             return Err(Failed::NoSuchFlow(new.flow));
         };
         let flow = installed.flow.clone();
+        match (new.root, new.under.is_empty()) {
+            (true, false) => return Err(Failed::NoPlace(Placing::UnderAndRoot)),
+            (false, true) => return Err(Failed::NoPlace(Placing::Nowhere)),
+            (true, true) if !changes::delivers(&flow) => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
+            _ => {}
+        }
         let waits_for = self.pause_waits(None, new.waits_for)?;
         if let Some(continues) = &new.continues {
             if changes::continues_fault(continues).is_some() {
@@ -1286,6 +1323,9 @@ impl Driver {
         let mut depends_on = new.depends_on;
         depends_on.sort();
         depends_on.dedup();
+        let mut under = new.under;
+        under.sort();
+        under.dedup();
         let mut tags = new.tags;
         tags.sort();
         tags.dedup();
@@ -1340,12 +1380,43 @@ impl Driver {
         // The item to be added has no number yet: one past every item's stands for it, as the store gives the next.
         // default: the first item is numbered 1 when none exists, and an unknown flow is refused as NoSuchFlow.
         let adding = ItemNumber(self.of_item.keys().next_back().map_or(1, |last| last.0 + 1));
-        let crowded = self.held_to_what_it_leaves(Some(adding), |items, ended, _| {
+        // Each item it stands under comes to depend on it, as a change of that item to would be judged.
+        let depends = ItemChange::DependsOn(adding);
+        if !under.is_empty() {
+            let mut planned = self.planned();
+            planned.insert(
+                adding,
+                Planned {
+                    item: Item::new(adding, now, first.clone(), Vec::new()),
+                    merging: false,
+                    ended: None,
+                    letting_go: false,
+                    placed: false,
+                    starts: changes::starts(&flow),
+                    main_dependent: None,
+                },
+            );
+            let asked: Vec<(ItemNumber, Asked)> = (under.iter())
+                .map(|parent| (*parent, Asked::Item(depends.clone())))
+                .collect();
+            changes::judge(&planned, &asked).map_err(|refused| Failed::NotChanged {
+                asked: asked.len(),
+                refused,
+            })?;
+        }
+        let crowded = self.held_to_what_it_leaves((Some(adding), new.root.then_some(adding)), |items, ended, _| {
             items.push(Item::new(adding, now, first.clone(), Vec::new()));
             ended.insert(adding, None);
+            for item in items.iter_mut().filter(|item| under.contains(&item.number)) {
+                item.changed(Change {
+                    at: now,
+                    what: depends.clone(),
+                    why: None,
+                });
+            }
         })?;
         let (item, number) = (self.store)
-            .add(&first, &new.flow, now, &work)
+            .add(&first, &new.flow, now, &work, &under)
             .map_err(|fault| self.stop(Fault::Store(fault), false))?;
         let crowded = (crowded.into_iter())
             .map(|crowded| Crowded {
@@ -1373,10 +1444,49 @@ impl Driver {
             self.policy.as_ref(),
         )
         .map_err(|refused| Failed::refused(&installed.flow, refused))?;
-        let todos = effects.into_iter().map(|effect| held.todo(effect)).collect();
+        let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
         self.works.insert(number, held);
         self.of_item.insert(item, number);
+        if under.is_empty() {
+            return Ok((item, number, todos, crowded));
+        }
+        // The items it stands under depend on it, as the store keeps them, and say what they wait for now.
+        let mut dependencies = BTreeSet::new();
+        for parent in &under {
+            let work = self.of_item[parent];
+            dependencies.insert(work);
+            if let Some(held) = self.works.get_mut(&work) {
+                held.item.changed(Change {
+                    at: now,
+                    what: ItemChange::DependsOn(item),
+                    why: None,
+                });
+                held.revision = next_revision();
+            }
+        }
+        let todos = self.followed_dependencies(now, (&dependencies, &BTreeSet::new()), todos)?;
         Ok((item, number, todos, crowded))
+    }
+
+    /// Every item as changes of it are judged: how its work stands and how far it has gone ([`Planned`]).
+    fn planned(&self) -> BTreeMap<ItemNumber, Planned> {
+        (self.works.values())
+            .map(|held| {
+                let planned = Planned {
+                    item: held.item.clone(),
+                    merging: changes::merging(&held.flow, &held.work),
+                    ended: match held.standing {
+                        Standing::Ended(end) => Some(end),
+                        _ => None,
+                    },
+                    letting_go: held.letting_go(),
+                    placed: changes::placed(&held.flow, &held.work),
+                    starts: changes::starts(&held.flow),
+                    main_dependent: self.mains.get(&held.item.number).copied(),
+                };
+                (held.item.number, planned)
+            })
+            .collect()
     }
 
     /// Sets how many open children an act may leave an item with ([`changes::crowding`]): from now on, an item added
@@ -1402,15 +1512,18 @@ impl Driver {
     /// What an act does to the items, held to what it may leave: `act` makes, on copies of every item and of how each
     /// one's work has ended (none for one that has not), what the act leaves them as, and gives the main dependencies
     /// the act chooses, each by the item it is on, in the order chosen; the main dependencies are worked out from them
-    /// as the store will once the act is kept ([`store::settled`]). Refused, with each main dependency the act leaves
-    /// going round that did not before ([`changes::new_detours`]); else with each main dependency it asks for and does
-    /// not leave ([`changes::not_main`]); else, where the driver holds the act to how many open
-    /// children it may leave an item with, refused with each item left past the most; else each left past the warning,
-    /// `added` the item the act adds, said as none ([`changes::crowding`]).
+    /// as the store will once the act is kept ([`store::settled`]). Each of these the act leaves wrong is found, and the
+    /// act is refused with all of them (decision `an-item-needs-a-parent`): each main dependency going round that did
+    /// not before ([`changes::new_detours`]); each main dependency it asks for and does not leave
+    /// ([`changes::not_main`]); each item it leaves with no parent, that had one before ([`changes::new_orphans`]),
+    /// `allowed` the item the act adds as a root, which has none; and, where the driver holds the act to how many open
+    /// children it may leave an item with, each item left past the most ([`changes::crowding`]). Refused with the one
+    /// of them there is, or with [`Failed::Several`] where there are more. Else each item the act leaves past the
+    /// warning, `added` the item the act adds, said as none.
     #[allow(clippy::type_complexity)]
     fn held_to_what_it_leaves(
         &self,
-        added: Option<ItemNumber>,
+        (added, allowed): (Option<ItemNumber>, Option<ItemNumber>),
         act: impl FnOnce(&mut Vec<Item>, &mut BTreeMap<ItemNumber, Option<End>>, &mut Vec<(ItemNumber, ItemNumber)>),
     ) -> Result<Vec<Crowded>, Failed> {
         let standing = self.ends();
@@ -1425,20 +1538,33 @@ impl Driver {
         let mut wanted = self.mains.clone();
         wanted.extend(chosen.iter().copied());
         let mains = store::settled(&items, &cancelled, &wanted);
+        let mut refused = Vec::new();
         let detours = changes::new_detours((&before, &self.mains), (&items, &mains));
         if !detours.is_empty() {
-            return Err(Failed::Detour(detours));
+            refused.push(Failed::Detour(detours));
         }
         let not_main = changes::not_main(&chosen, &mains);
         if !not_main.is_empty() {
-            return Err(Failed::NotMain(not_main));
+            refused.push(Failed::NotMain(not_main));
         }
-        let Some(limits) = self.children else {
-            return Ok(Vec::new());
-        };
-        let before = changes::open_children(&self.mains, |item| standing.get(&item).is_some_and(Option::is_none));
-        let after = changes::open_children(&mains, |item| ended.get(&item).is_some_and(Option::is_none));
-        changes::crowding(&before, &after, limits, added).map_err(Failed::Crowded)
+        let orphans = changes::new_orphans((&before, &standing), (&items, &ended), allowed, added);
+        if !orphans.is_empty() {
+            refused.push(Failed::Orphaned(orphans));
+        }
+        let mut warned = Vec::new();
+        if let Some(limits) = self.children {
+            let before = changes::open_children(&self.mains, |item| standing.get(&item).is_some_and(Option::is_none));
+            let after = changes::open_children(&mains, |item| ended.get(&item).is_some_and(Option::is_none));
+            match changes::crowding(&before, &after, limits, added) {
+                Ok(past) => warned = past,
+                Err(crowded) => refused.push(Failed::Crowded(crowded)),
+            }
+        }
+        match refused.len() {
+            0 => Ok(warned),
+            1 => Err(refused.remove(0)),
+            _ => Err(Failed::Several(refused)),
+        }
     }
 
     /// Makes changes of items asked together, for one reason, as whoever plans the work asks, all of them or none, and
@@ -1466,23 +1592,7 @@ impl Driver {
         asked: Vec<(ItemNumber, Asked)>,
     ) -> Result<(Vec<bool>, Vec<Todo>, Vec<Crowded>), Failed> {
         self.going()?;
-        let planned: BTreeMap<ItemNumber, Planned> = (self.works.values())
-            .map(|held| {
-                let planned = Planned {
-                    item: held.item.clone(),
-                    merging: changes::merging(&held.flow, &held.work),
-                    ended: match held.standing {
-                        Standing::Ended(end) => Some(end),
-                        _ => None,
-                    },
-                    letting_go: held.letting_go(),
-                    placed: changes::placed(&held.flow, &held.work),
-                    starts: changes::starts(&held.flow),
-                    main_dependent: self.mains.get(&held.item.number).copied(),
-                };
-                (held.item.number, planned)
-            })
-            .collect();
+        let planned = self.planned();
         let changed = (changes::judge(&planned, &asked)).map_err(|refused| Failed::NotChanged {
             asked: asked.len(),
             refused,
@@ -1490,7 +1600,7 @@ impl Driver {
         // How many open children the changes leave each item with, each that changes its item made as the store keeps
         // it: a change of an item at this time, a cancel, an end as merged outside the engine and a reopen in how the
         // item's work has ended.
-        let crowded = self.held_to_what_it_leaves(None, |items, ended, chosen| {
+        let crowded = self.held_to_what_it_leaves((None, None), |items, ended, chosen| {
             let at: BTreeMap<ItemNumber, usize> =
                 (items.iter().enumerate()).map(|(at, item)| (item.number, at)).collect();
             for ((item, asked), _) in asked.iter().zip(&changed).filter(|(_, changes)| **changes) {
@@ -1614,10 +1724,19 @@ impl Driver {
             Ok(mains) => self.mains = mains,
             Err(fault) => return Err(self.stop(Fault::Store(fault), true)),
         }
-        // What follows, the changes being kept by now whatever becomes of it: each work whose item depends on an item
-        // cancelled or reopened, and each whose own dependencies changed or that was reopened, has its block written
-        // where it says otherwise.
-        let mut todos = effects;
+        self.followed_dependencies(now, (&dependencies, &touched), effects)
+            .map(|todos| (changed, todos, crowded))
+    }
+
+    /// What follows, the changes being kept by now whatever becomes of it: each work whose item depends on an item
+    /// cancelled or reopened (`touched`), and each whose own dependencies changed or that was reopened
+    /// (`dependencies`), has its block written where it says otherwise, and the free slots are given away.
+    fn followed_dependencies(
+        &mut self,
+        now: Time,
+        (dependencies, touched): (&BTreeSet<WorkNumber>, &BTreeSet<ItemNumber>),
+        mut todos: Vec<Todo>,
+    ) -> Result<Vec<Todo>, Failed> {
         let waiting: Vec<WorkNumber> = (self.works.iter())
             .filter(|(number, held)| {
                 dependencies.contains(number) || held.item.depends_on.iter().any(|on| touched.contains(on))
@@ -1632,7 +1751,7 @@ impl Driver {
                 return Err(self.stop(fault, true));
             }
         }
-        self.filled_after(now, todos).map(|todos| (changed, todos, crowded))
+        self.filled_after(now, todos)
     }
 
     /// Whether the call of the work is a call of the tool that runs the project's tests.

@@ -219,7 +219,13 @@ fn a_message_kept_that_the_work_given_changes_or_lacks_is_refused_and_nothing_is
 fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_project() {
     let mut t = Talking::new();
     t.store
-        .add(&first("second", "2", &[]), "judged", Time(START + 1), &Work::default())
+        .add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(START + 1),
+            &Work::default(),
+            &[],
+        )
         .expect("the item is added");
     t.said(1, Who::Owner, 0, "First item.", 10);
     assert_eq!(
@@ -243,7 +249,13 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
     // The title it is listed by and read whole by is the one it has after its changes; an item with no talk, changed too,
     // is listed by none.
     t.store
-        .add(&first("third", "2", &[]), "judged", Time(START + 2), &Work::default())
+        .add(
+            &first("third", "2", &[]),
+            "judged",
+            Time(START + 2),
+            &Work::default(),
+            &[],
+        )
         .expect("the item is added");
     t.store
         .change(

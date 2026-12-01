@@ -30,11 +30,17 @@
 //! past the most, it is refused; past the warning, it is done and warned of. Only an item the act leaves with more
 //! open children than it had counts, so that an act that lowers a count, or leaves an item already past a limit no
 //! higher, is never refused.
+//!
+//! An item with no parent stands at a root of the owner's tree. An act is refused where it leaves an item with no
+//! parent that had one before ([`new_orphans`]): the parents of an item are the items that depend on it, and of an
+//! item that has not ended only those that have not ended count, as it needs one that is still to wait for it. An item
+//! that stood at a root before keeps standing, and an item added as a root is the one the act names ([`delivers`] says
+//! which flows may be added so).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::End;
-use flow::Compiled;
+use flow::{Compiled, Kind};
 use store::{Continues, Detour, Item, ItemChange, ItemNumber, Mains};
 use work::Work;
 
@@ -236,6 +242,73 @@ pub fn new_detours(before: (&[Item], &Mains), after: (&[Item], &Mains)) -> Vec<D
     (now.into_iter())
         .filter(|now| !was.iter().any(|was| (was.of, was.main) == (now.of, now.main)))
         .collect()
+}
+
+/// An item an act leaves with no parent, that had one before it: the item, none for the item the act adds, which has no
+/// number yet; and whether it has not ended, which makes it need a parent that has not ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Orphan {
+    pub item: Option<ItemNumber>,
+    pub unfinished: bool,
+}
+
+/// How each item's work has ended, none for one that has not.
+pub type Ends = BTreeMap<ItemNumber, Option<End>>;
+
+/// The items that have no parent, of items each given as its number, the items it depends on, and whether it has ended:
+/// no item depends on it, or, where it has not ended, none that depends on it has not ended. The one definition of an
+/// item that stands at a root, which the act that leaves one ([`new_orphans`]) and the owner's `wait` share.
+pub fn parentless<N: Copy + Ord>(items: &[(N, &[N], bool)]) -> BTreeSet<N> {
+    // The items some item depends on, and those some item that has not ended depends on.
+    let (mut depended_on, mut waited_for) = (BTreeSet::new(), BTreeSet::new());
+    for (_, depends_on, over) in items {
+        depended_on.extend(depends_on.iter().copied());
+        if !over {
+            waited_for.extend(depends_on.iter().copied());
+        }
+    }
+    (items.iter())
+        .filter(|(number, _, over)| !if *over { &depended_on } else { &waited_for }.contains(number))
+        .map(|(number, _, _)| *number)
+        .collect()
+}
+
+/// The items that have no parent ([`parentless`]), by how each item's work has ended; an item `ends` does not hold has
+/// not ended.
+pub fn orphaned(items: &[Item], ends: &Ends) -> BTreeSet<ItemNumber> {
+    let nodes: Vec<(ItemNumber, &[ItemNumber], bool)> = (items.iter())
+        .map(|item| {
+            let ended = ends.get(&item.number).is_some_and(Option::is_some);
+            (item.number, item.depends_on.as_slice(), ended)
+        })
+        .collect();
+    parentless(&nodes)
+}
+
+/// Each item an act leaves with no parent that had one before it (or, for the item the act adds, none before it), as
+/// the items and how each has ended are before the act and as it leaves them, in the order of their numbers. `allowed`
+/// is the item the act adds as a root, which is left alone; `added` is the number the act gave the item it adds, which
+/// is said as none. An item that stood without a parent before still does, and is not new.
+pub fn new_orphans(
+    before: (&[Item], &Ends),
+    after: (&[Item], &Ends),
+    allowed: Option<ItemNumber>,
+    added: Option<ItemNumber>,
+) -> Vec<Orphan> {
+    let was = orphaned(before.0, before.1);
+    (orphaned(after.0, after.1).into_iter())
+        .filter(|item| !was.contains(item) && Some(*item) != allowed)
+        .map(|item| Orphan {
+            item: (Some(item) != added).then_some(item),
+            unfinished: !after.1.get(&item).is_some_and(Option::is_some),
+        })
+        .collect()
+}
+
+/// Whether the flow has no cell that an agent carries out: it does no work of its own, and the item on it only delivers
+/// what the items it depends on make, so that it may stand at a root of the tree.
+pub fn delivers(flow: &Compiled) -> bool {
+    !flow.cells.iter().any(|cell| cell.kind == Kind::Agent)
 }
 
 /// A main dependency an act asks for and does not leave: the item depended on, the item whose dependency on it was to

@@ -382,7 +382,7 @@ fn one_sequence(seed: u64, reached: &mut Reached) {
                     continues: None,
                 };
                 store
-                    .add(&new, "judged", Time(at), &Work::default())
+                    .add(&new, "judged", Time(at), &Work::default(), &[])
                     .map(|(item, work)| {
                         assert_eq!(item, ItemNumber(items + 1), "{said}");
                         works.insert(item.0, (work, Driver::new()));
@@ -574,10 +574,16 @@ fn a_dependency_made_the_main_one_of_an_item_the_store_does_not_have_is_refused_
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("first", "2", &[]), "judged", Time(10), &nothing)
+        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[])
         .unwrap();
     store
-        .add(&first("second", "2", &[ItemNumber(1)]), "judged", Time(20), &nothing)
+        .add(
+            &first("second", "2", &[ItemNumber(1)]),
+            "judged",
+            Time(20),
+            &nothing,
+            &[],
+        )
         .unwrap();
     let before = (store.items().unwrap(), store.mains().unwrap());
     assert_eq!(
@@ -717,6 +723,7 @@ fn a_stored_main_dependency_that_goes_round_is_kept_until_it_is_taken_away() {
                 "judged",
                 Time(10 * number),
                 &nothing,
+                &[],
             )
             .expect("the item is added");
     }

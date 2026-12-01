@@ -44,6 +44,7 @@ fn a_file_made_before_is_opened_with_what_it_holds() {
                 "judged",
                 Time(START + 1),
                 &Work::default(),
+                &[],
             )
             .expect("the item is added");
         store.save(work, &d.work).expect("the work is saved");
@@ -228,6 +229,7 @@ pub(crate) fn kept_in_flows(version: u32, works: &[&Work], flows: &[store::KeptF
                     "judged",
                     Time(START + i as u64),
                     &Work::default(),
+                    &[],
                 )
                 .expect("the item is added");
             store.save(number, work).expect("the work is saved");
@@ -448,7 +450,7 @@ fn a_file_of_version_9_is_migrated_and_its_runs_read_as_dealing_with_everything_
     // A work of the new form is kept in it beside, as in a file made at this version.
     let new = of_the_new_form();
     let (_, number) = store
-        .add(&first("second", "2", &[]), "judged", Time(START), &Work::default())
+        .add(&first("second", "2", &[]), "judged", Time(START), &Work::default(), &[])
         .expect("the item is added");
     store.save(number, &new).expect("the work is saved");
     let opened = old.open();
@@ -1033,7 +1035,13 @@ fn an_item_kept_before_items_had_levels_is_opened_at_none() {
     );
     // An item added now has its level.
     store
-        .add(&first("added now", "1", &[]), "judged", Time(START), &Work::default())
+        .add(
+            &first("added now", "1", &[]),
+            "judged",
+            Time(START),
+            &Work::default(),
+            &[],
+        )
         .expect("the item is added");
     assert_eq!(store.items().unwrap()[1].level.as_deref(), Some("1"));
 }
@@ -1067,6 +1075,7 @@ fn an_item_kept_before_items_had_projects_is_opened_with_none() {
             "judged",
             Time(START),
             &Work::default(),
+            &[],
         )
         .expect("the item is added, depending on the one kept before");
     let items = store.items().expect("the items are read");
@@ -1105,6 +1114,7 @@ fn an_item_kept_before_items_could_continue_anything_is_opened_continuing_nothin
             "judged",
             Time(START),
             &Work::default(),
+            &[],
         )
         .expect("the item is added");
     let items = store.items().expect("the items are read");

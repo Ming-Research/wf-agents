@@ -119,6 +119,14 @@ enum Command {
         /// An item it depends on, by number, of its own project or another; given once for each.
         #[arg(long = "depends-on", value_name = "ITEM")]
         depends_on: Vec<u64>,
+        /// The item it stands under, which comes to depend on it as it is added, in the same step; given once for each.
+        /// An item is added under at least one, or as a root.
+        #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
+        under: Vec<u64>,
+        /// Adds it as a new root of the tree, which is named with the owner: only an item whose flow has no cell of an
+        /// agent's may be one, and none else may stand with no item that depends on it.
+        #[arg(long)]
+        root: bool,
         /// A tag it carries, which classifies it; given once for each.
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
@@ -862,6 +870,8 @@ fn main() -> ExitCode {
             project,
             flow,
             depends_on,
+            under,
+            root,
             tags,
             continue_branch,
             continue_pull,
@@ -883,6 +893,8 @@ fn main() -> ExitCode {
                     at.port,
                     Asked::Add(NewItem {
                         continues: talk::continues(continue_branch, continue_pull),
+                        under,
+                        root,
                         ..item
                     }),
                 ),
