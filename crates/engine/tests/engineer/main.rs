@@ -721,6 +721,24 @@ fn make_hold(d: &Driver, key: &Condition) -> Option<Event> {
     None
 }
 
+/// A write by whoever may write the block outside a cell, a person first, that is a new version of it; none where
+/// nobody outside a cell can.
+fn make_new(d: &Driver, block: &BlockId) -> Option<Event> {
+    let writers = &d.flow.blocks[block].writers;
+    let by = if writers.people {
+        Outsider::Person
+    } else if writers.outside.is_some() {
+        Outsider::Outside
+    } else {
+        return None;
+    };
+    let value = d.flow.blocks[block]
+        .values
+        .as_ref()
+        .and_then(|values| values.first().cloned());
+    Some(wrote(block, by, true, value))
+}
+
 /// What a history is steered through, beside its random steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Steer {
@@ -2058,6 +2076,7 @@ impl History {
             Waited::Precondition { on, .. } => {
                 (make_hold(&self.d, on).map(|e| (e, false))).or_else(|| ask_a_cell(&self.d, on).map(|e| (e, true)))
             }
+            Waited::New { block, .. } => make_new(&self.d, block).map(|e| (e, false)),
             Waited::Call { .. } | Waited::Slot | Waited::Turn(_) | Waited::Answer { .. } | Waited::Outside { .. } => {
                 None
             }

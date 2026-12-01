@@ -1449,6 +1449,16 @@ fn show_waited(w: &Waited) -> String {
         Waited::Outside { source, block, .. } => format!("the outside ({source}), of which {block} waits"),
         Waited::Slot => "a slot".to_string(),
         Waited::Turn(_) => "its turn to check and merge".to_string(),
+        Waited::New { block, by } => {
+            let by: Vec<String> = (by.iter())
+                .map(|maker| match maker {
+                    Maker::Owner => "the owner".to_string(),
+                    Maker::Outside { source } => format!("the outside ({source})"),
+                    Maker::Cell { cell } => cell.to_string(),
+                })
+                .collect();
+            format!("a new version of {block}, which {} can write", by.join(" or "))
+        }
     }
 }
 
