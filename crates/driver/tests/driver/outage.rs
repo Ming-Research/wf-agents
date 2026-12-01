@@ -504,6 +504,38 @@ fn taking_the_account_already_in_use_changes_nothing() {
     assert_eq!(next_check(&h), due, "no check was asked for at once");
 }
 
+// Taking another account at the usage limit of the one in use does not let every round the limit held begin at once:
+// the outside is checked under the account taken, and then one round goes first, as after any cause every account has,
+// and the rest go on once it comes back. Fails where every held round begins as the account is taken, so that a
+// failure of the account taken is met by every work.
+#[test]
+fn after_a_usage_limit_the_account_taken_is_checked_and_one_round_goes_first() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    let todos = h.take_account("second");
+    assert_eq!(
+        agents_rounds(&todos),
+        vec![],
+        "none begins before the account taken is checked"
+    );
+    let now = Time(h.clock);
+    assert_eq!(next_check(&h), now, "checked at once");
+    let todos = h.tick(now, Some(Found::Well));
+    assert_eq!(
+        agents_rounds(&todos),
+        vec![(a, "write".to_string(), 2)],
+        "one goes first"
+    );
+    h.ran_under(a, "second");
+    let todos = h.hands_in(a, &[("text", None)]);
+    assert!(
+        agents_rounds(&todos).contains(&(b, "write".to_string(), 2)),
+        "the other goes on once the first comes back"
+    );
+}
+
 /// What a history knows of the accounts from what it told the driver alone: the accounts added, the one it took, the
 /// account each agent's round was handed out with, by its work, run and number, and each account whose usage limit
 /// stands, from a round under it that met the limit until a check under it found the outside well.
