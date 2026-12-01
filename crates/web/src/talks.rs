@@ -45,8 +45,8 @@ pub struct Talks {
 }
 
 impl Talks {
-    /// The talks of the store's file at this path. A file that is not the store's, at its version of the schema, is
-    /// refused.
+    /// The talks of the store's file at this path. A file that is not the store's, with the migrations it has done the
+    /// program's, is refused.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Talks, store::Fault> {
         Ok(Talks {
             kept: Some(store::Talks::open(path)?),

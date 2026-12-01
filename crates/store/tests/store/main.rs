@@ -5,6 +5,7 @@
 #[macro_use]
 extern crate test_support;
 
+mod bridge_and_refusals;
 mod cache_written;
 mod changes;
 mod diverged;
@@ -13,6 +14,8 @@ mod histories;
 mod incremental;
 mod items;
 mod mains;
+mod migrate;
+mod migrated_constraints;
 mod nightly;
 mod observations;
 mod only_added;

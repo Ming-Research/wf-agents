@@ -7,12 +7,13 @@
 -- `Engine`). A boolean
 -- is 0 or 1.
 
--- The version of this schema, as the code that made the database numbers it: one row, written when the database is
--- made and replaced by each migration that brings it to a later version, the one row in the store that is changed. A
--- database of an earlier version is brought to this one by the migrations of `migrations/` as it is opened; one of any
--- other version is not opened.
-CREATE TABLE schema_version (
-    version INTEGER PRIMARY KEY
+-- The migrations of `migrations/` that were done to this database, one row each, by the name of the migration's file
+-- (twelve digits for the minute it was written, and words). A new database holds a row for every migration there is,
+-- since this schema is what they come to. A database that lacks the row of a migration is brought to this schema by it
+-- as it is opened, each in the order of the names; one that holds the row of a migration the program does not have was
+-- made by another program and is not opened.
+CREATE TABLE migrations (
+    name TEXT PRIMARY KEY
 );
 
 -- An item: a thing to be done, as it was added. Its number is given by the store, counting from one, one sequence
