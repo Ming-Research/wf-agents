@@ -130,6 +130,7 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
     let (declared, _) = projects::declared(settings, programs, beside, flows);
     let mut rated = false;
     for (name, declared) in declared {
+        // default: a project held for its declaration is said by the settings' own check, and none of it is read.
         let Ok(declared) = declared else { continue };
         let at = format!("projects.{name}");
         let Some(github) = declared.settings.github.clone() else {

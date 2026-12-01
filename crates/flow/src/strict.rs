@@ -19,20 +19,43 @@ pub struct Unknown {
 
 impl Unknown {
     fn of(path: &serde_ignored::Path<'_>) -> Unknown {
-        let key = match path {
-            serde_ignored::Path::Map { key, .. } => key.clone(),
-            serde_ignored::Path::Seq { index, .. } => index.to_string(),
-            other => other.to_string(),
-        };
-        Unknown {
-            path: path.to_string(),
-            key,
+        let mut keys = Vec::new();
+        keys_of(path, &mut keys);
+        match keys.last() {
+            Some(key) => Unknown {
+                key: key.clone(),
+                path: keys.join("."),
+            },
+            // A value ignored at the root of the file has no key: the reader's own word for it is its path.
+            None => Unknown {
+                key: path.to_string(),
+                path: path.to_string(),
+            },
         }
     }
 
     /// What is said of the key, the same as the words of a shape that refuses an unknown key.
     pub fn said(&self) -> String {
         format!("unknown field `{}`", self.key)
+    }
+}
+
+/// The keys that lead to a place in a file, outermost first, an element of an array by its number: the places a shape
+/// passes through that are no key of the file, an optional value and a wrapper of one value, are left out.
+fn keys_of(path: &serde_ignored::Path<'_>, into: &mut Vec<String>) {
+    match path {
+        serde_ignored::Path::Root => {}
+        serde_ignored::Path::Seq { parent, index } => {
+            keys_of(parent, into);
+            into.push(index.to_string());
+        }
+        serde_ignored::Path::Map { parent, key } => {
+            keys_of(parent, into);
+            into.push(key.clone());
+        }
+        serde_ignored::Path::Some { parent }
+        | serde_ignored::Path::NewtypeStruct { parent }
+        | serde_ignored::Path::NewtypeVariant { parent } => keys_of(parent, into),
     }
 }
 
@@ -151,6 +174,21 @@ mod tests {
         let value = read.value.expect("the value is read beside the unknown keys");
         assert_eq!(value.inner, Inner { size: 2 });
         assert_eq!(value.list, [Inner { size: 4 }]);
+    }
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct Optional {
+        #[serde(default)]
+        table: Option<Inner>,
+    }
+
+    // A table that is optional in its shape is no key of the file: the path of a key in it names the keys alone.
+    // Fails where the path holds a mark of the shape in place of a key.
+    #[test]
+    fn a_key_in_an_optional_table_has_a_path_of_keys_alone() {
+        let read = text::<Optional>("[table]\nsize = 1\nmore = 2\n");
+        assert_eq!(read.lines(""), ["table.more: unknown field `more`"]);
+        assert_eq!(read.unknown[0].key, "more");
     }
 
     #[test]

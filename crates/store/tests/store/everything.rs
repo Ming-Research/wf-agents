@@ -317,9 +317,65 @@ fn the_accounts_of_a_file_are_read_without_opening_it_to_write_and_the_file_is_l
         store.keep_account(record).expect("it is kept");
     }
     drop(store);
-    let before = dump(&db.path);
+    let before = files_beside(&db.path);
+    assert!(
+        !before
+            .iter()
+            .any(|(name, _)| name.ends_with("-wal") || name.ends_with("-shm")),
+        "a store closed leaves no log: {before:?}"
+    );
+    let rows = dump(&db.path);
+    let before = files_beside(&db.path);
     assert_eq!(Store::read_accounts(&db.path), Ok(kept.to_vec()));
-    assert_eq!(dump(&db.path), before, "the read changed the database");
+    // The files are listed before the rows are read again, which opens the database to write and may make and remove
+    // files beside it.
+    assert_eq!(
+        files_beside(&db.path),
+        before,
+        "the read made or changed a file beside the database"
+    );
+    assert_eq!(dump(&db.path), rows, "the read changed the database");
+}
+
+// The accounts a store kept are read while a process has it open, which keeps what it wrote in its log until it is
+// copied to the file: a read of the file alone would miss them. Fails where the read goes by the file and not the log.
+#[test]
+fn the_accounts_a_process_has_kept_in_its_log_are_read_while_it_has_the_store_open() {
+    let db = Db::new();
+    let mut store = db.open();
+    let record = AccountRecord {
+        name: "work".to_string(),
+        what: AccountAct::Added,
+        at: Time(START),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    store.keep_account(&record).expect("it is kept");
+    let mut log = db.path.clone().into_os_string();
+    log.push("-wal");
+    assert!(
+        std::fs::metadata(&log).is_ok_and(|log| log.len() > 0),
+        "what was kept is in the log, not yet in the file"
+    );
+    assert_eq!(Store::read_accounts(&db.path), Ok(vec![record]));
+    drop(store);
+}
+
+/// The files of the directory that holds the database, with the size and the time each was changed.
+fn files_beside(path: &Path) -> Vec<(String, (u64, std::time::SystemTime))> {
+    let dir = path.parent().expect("a directory holds the database");
+    let mut files: Vec<_> = (std::fs::read_dir(dir).expect("the directory reads"))
+        .map(|entry| {
+            let entry = entry.expect("an entry");
+            let meta = entry.metadata().expect("its metadata");
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                (meta.len(), meta.modified().expect("its time")),
+            )
+        })
+        .collect();
+    files.sort();
+    files
 }
 
 #[test]

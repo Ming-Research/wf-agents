@@ -1205,21 +1205,36 @@ mod tests {
         assert_eq!(checked.wrong.len(), 3, "{said}");
     }
 
-    // A settings file that does not fit its shape is said with each unknown key of it, and nothing of the outside is read
-    // of settings that are not read. Fails where only the first unknown key is said, or where the outside is read.
+    // Every unknown key of a settings file is said at once, with its place in the file, beside every fault that follows from
+    // the file read without them: a project held, and what the outside cannot be read for. A file that does not fit its
+    // shape is not read, so that nothing of the outside is read for it. Fails where only the first unknown key is said,
+    // where a key is said twice, or where the outside is read for settings that are not.
     #[test]
-    fn every_unknown_key_of_a_settings_file_is_said_at_once_and_the_outside_is_not_read() {
+    fn every_unknown_key_of_a_settings_file_is_said_at_once_and_the_outside_is_read_only_of_settings_that_are_read() {
         let dir = tempfile::tempdir().expect("a directory");
+        let flows = Flows::Directories(vec![flows().join("engineer")]);
         let (file, data) = installation(dir.path(), |text| {
             format!("first_unknown = 1\nsecond_unknown = 2\n{text}")
         });
-        let checked = checking(&data, &Flows::Directories(vec![flows().join("engineer")]), &file, None);
+        let checked = checking(&data, &flows, &file, None);
         let said = checked.wrong.join("\n");
+        for key in ["first_unknown", "second_unknown"] {
+            let at = format!("{}: {key}: unknown field `{key}`", file.display());
+            assert_eq!(said.matches(&at).count(), 1, "{said}");
+        }
+        assert!(said.contains("projects.lacking: held"), "{said}");
         assert!(
-            said.contains("first_unknown") && said.contains("second_unknown"),
+            said.contains("agents: the data directory holds no installation id"),
             "{said}"
         );
-        assert!(!said.contains("agents: "), "{said}");
+        // Settings of a value of another kind than its shape's are not read at all.
+        let other = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(other.path(), |text| text.replace("slots = 2", "slots = \"two\""));
+        let checked = checking(&data, &flows, &file, None);
+        let said = checked.wrong.join("\n");
+        assert!(said.contains("slots"), "{said}");
+        assert!(!said.contains("agents: the data directory"), "{said}");
+        assert!(!said.contains("projects.lacking"), "{said}");
         assert!(checked.found.is_empty());
     }
 

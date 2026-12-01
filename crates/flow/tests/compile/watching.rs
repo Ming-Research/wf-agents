@@ -8,7 +8,7 @@ use decide::{BlockId, CellId};
 use flow::FaultKind::*;
 use flow::{CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, laid_out, set, unreadable};
+use crate::support::{at, compiled, edit, faults, faults_with, has, laid_out, set, unknown_key};
 
 /// What the planning cell of the twin laid out one thing to a file watches.
 const PLAN_TAKES: &str = "watches = [\"request\", \"opinions\"]";
@@ -172,8 +172,7 @@ fn a_key_of_a_form_before_watches_is_none_of_a_cell_s_file() {
             "outputs = [\"design\"]",
             &format!("outputs = [\"design\"]\n{text}"),
         );
-        let message = unreadable(&source, "cells/design.toml");
-        assert!(message.contains(&format!("unknown field `{key}`")), "{key}: {message}");
+        unknown_key(&source, "cells/design.toml", key);
     }
 }
 
@@ -274,8 +273,7 @@ fn what_every_agent_cell_takes_is_only_read() {
     source
         .flow
         .push_str("\n[every_agent]\nwatches = [\"request\"]\n\n[every_agent.kinds]\nrequest = \"latest\"\n");
-    let message = unreadable(&source, FLOW_FILE);
-    assert!(message.contains("unknown field `watches`"), "{message}");
+    unknown_key(&source, FLOW_FILE, "watches");
 }
 
 // Nor does `[every_agent]` say what a cell does when a datum is new: it runs no cell, so there is nothing to do.
@@ -283,8 +281,7 @@ fn what_every_agent_cell_takes_is_only_read() {
 fn what_every_agent_cell_takes_has_no_say_of_what_to_do() {
     let mut source = plan_takes("watches = [\"request\"]\nreads = [\"opinions\"]");
     source.flow.push_str("\n[every_agent.do]\nrequest = \"Read it.\"\n");
-    let message = unreadable(&source, FLOW_FILE);
-    assert!(message.contains("unknown field `do`"), "{message}");
+    unknown_key(&source, FLOW_FILE, "do");
 }
 
 #[test]

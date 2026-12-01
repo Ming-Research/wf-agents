@@ -286,7 +286,7 @@ fn every_field_a_script_does_not_know_is_named_at_once() {
     let said =
         Script::read("[took]\nseconds = 3\n[also]\nmore = 1\n[[flows.trial.rounds]]\ncell = \"plan\"\nextra = 2\n")
             .unwrap_err();
-    for key in ["took", "also", "flows.trial.rounds.0.extra"] {
+    for key in ["took.seconds", "also", "flows.trial.rounds.0.extra"] {
         assert_eq!(
             said.matches(&format!("{key}: unknown field")).count(),
             1,

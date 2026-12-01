@@ -372,6 +372,31 @@ pub struct Store {
     db: Connection,
 }
 
+/// The database file opened for reading alone. The last process to close a database in write-ahead mode removes its log,
+/// so that a file with no log beside it is open in no process and holds everything the database does: it is opened as
+/// one that cannot change, which reads it with none of the files SQLite makes beside a database it reads in this mode.
+/// With a log beside it a process has the database open, or ended without closing it, and the log holds what the file
+/// does not yet: it is opened as any reader of a database in use is.
+fn read_only(path: &Path) -> Result<Connection, Fault> {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    if Path::new(&log).exists() {
+        return Ok(Connection::open_with_flags(path, flags)?);
+    }
+    let whole = std::path::absolute(path).map_err(|e| Fault::Database(format!("{}: {e}", path.display())))?;
+    let named = whole
+        .to_str()
+        .ok_or_else(|| Fault::Database(format!("{}: the path is not text", path.display())))?;
+    // The characters a URI sets apart its parts by are written as the URI says.
+    let escaped = named.replace('%', "%25").replace('?', "%3f").replace('#', "%23");
+    let uri = format!("file:{escaped}?immutable=1");
+    Ok(Connection::open_with_flags(
+        uri,
+        flags | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )?)
+}
+
 /// Why the store did not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -624,9 +649,9 @@ impl Store {
     /// The accounts the store at this path keeps, in the order they were kept, read without changing the store: the file
     /// is opened for reading alone, so that it is neither made nor migrated, and one made with another version of the
     /// schema than this code's is refused, as a store opened to be written is, because the table of accounts of
-    /// another version may not be this one's.
+    /// another version may not be this one's. No file is made beside it where no process has it open.
     pub fn read_accounts(path: impl AsRef<Path>) -> Result<Vec<AccountRecord>, Fault> {
-        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let db = read_only(path.as_ref())?;
         match version(&db)? {
             Some(SCHEMA_VERSION) => Store { db }.accounts(),
             found => Err(Fault::Schema {
