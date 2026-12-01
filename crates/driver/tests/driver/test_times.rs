@@ -85,7 +85,7 @@ fn reading(asking: &str) -> Reading {
             unit: "carry".to_string(),
             name: "a".to_string(),
             passed: true,
-            millis: 120,
+            millis: Some(120),
             over_line: false,
         }],
     }

@@ -506,13 +506,14 @@ fn not_judged_yet() -> String {
     )
 }
 
-// Where the lint of the full workflows is red and no test failed, the commit fails with it and nothing is run again: the
-// test that took long is listed with what it took and the line, said to be read once and not judged.
+// Where a job of the full workflows that is neither a test nor a check run by name is red, the commit fails with it and
+// nothing is run again: the test that took long is listed with what it took and the line, said to be read once and not
+// judged.
 #[tokio::test]
-async fn a_commit_the_full_workflows_failed_by_a_check_lists_each_slow_test_as_not_judged_yet() {
+async fn a_commit_the_full_workflows_failed_by_a_job_run_again_by_none_lists_each_slow_test_as_not_judged_yet() {
     let hub = Hub::limited();
     let head = hub.committed().await;
-    let jobs = vec![check("lint", Outcome::Failed("failure".into())), passed("test")];
+    let jobs = vec![check("docs", Outcome::Failed("failure".into())), passed("test")];
     hub.github().of_workflow(
         "ci.yml",
         &head,
@@ -525,10 +526,10 @@ async fn a_commit_the_full_workflows_failed_by_a_check_lists_each_slow_test_as_n
     assert_eq!(asked(&hub).len(), 1, "nothing is run again");
 }
 
-// A test failed beside it, so that the checks are run again too, and the lint of the run again is red: the commit fails
-// before the test that took long is judged, and it is listed as above.
+// A test failed beside it, so that the checks are run again too, and the run again has no job of the lint: the check was not
+// run again, the commit fails before the test that took long is judged, and it is listed as above.
 #[tokio::test]
-async fn a_red_check_in_the_run_again_beside_a_failed_test_lists_each_slow_test_as_not_judged_yet() {
+async fn a_check_the_run_again_did_not_run_beside_a_failed_test_lists_each_slow_test_as_not_judged_yet() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     full(
@@ -540,7 +541,7 @@ async fn a_red_check_in_the_run_again_beside_a_failed_test_lists_each_slow_test_
     hub.github().of_workflow(
         "fast.yml",
         &head,
-        vec![check("lint", Outcome::Failed("failure".into())), passed("test")],
+        vec![passed("test")],
         Some(("test-results", junit_of("junit.xml", again))),
     );
     let (verdict, _) = hub.judged_with(&head, &[]).await;

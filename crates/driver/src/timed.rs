@@ -112,12 +112,17 @@ impl Merge {
             .map(|t| &t.reading)
             .filter(|r| r.source == Source::Full && r.asking == check.asking && r.commit == check.commit);
         for reading in runs {
+            // A job or a test the run gave no time for is no time.
             for job in &reading.jobs {
-                jobs.insert(job_name(&reading.workflow, &job.name), job.millis);
+                if let Some(millis) = job.millis {
+                    jobs.insert(job_name(&reading.workflow, &job.name), millis);
+                }
             }
             for test in reading.tests.iter().filter(|t| t.passed) {
-                let slowest = tests.entry((test.unit.clone(), test.name.clone())).or_insert(0);
-                *slowest = (*slowest).max(test.millis);
+                if let Some(millis) = test.millis {
+                    let slowest = tests.entry((test.unit.clone(), test.name.clone())).or_insert(0);
+                    *slowest = (*slowest).max(millis);
+                }
             }
         }
         Some(Merge {
@@ -404,8 +409,9 @@ pub fn fast_medians<'a>(readings: impl Iterator<Item = &'a Reading>) -> BTreeMap
     let mut times: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for reading in readings.filter(|r| r.source == Source::Fast) {
         let mut took: BTreeMap<&str, u64> = BTreeMap::new();
-        for test in &reading.tests {
-            *took.entry(test.name.as_str()).or_default() += test.millis;
+        // A test the run gave no time for has no reading.
+        for (test, millis) in reading.tests.iter().filter_map(|t| t.millis.map(|millis| (t, millis))) {
+            *took.entry(test.name.as_str()).or_default() += millis;
         }
         for (name, millis) in took {
             times.entry(name.to_string()).or_default().push(millis as f64);
@@ -463,10 +469,13 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
     let mut readings: BTreeMap<Key, Vec<u64>> = BTreeMap::new();
     for timed in reading(Source::Fast).chain(reading(Source::Full)) {
         for test in timed.reading.tests.iter().filter(|t| t.passed) {
-            readings
-                .entry((test.unit.clone(), test.name.clone()))
-                .or_default()
-                .push(test.millis);
+            // A test the run gave no time for has no reading.
+            if let Some(millis) = test.millis {
+                readings
+                    .entry((test.unit.clone(), test.name.clone()))
+                    .or_default()
+                    .push(millis);
+            }
         }
     }
     if readings.is_empty() {
@@ -814,15 +823,17 @@ mod tests {
                 again: 0,
                 jobs: vec![Job {
                     name: "test".to_string(),
-                    millis: 1,
+                    millis: Some(1),
                     queued_millis: None,
+                    passed: Some(true),
+                    named_check: false,
                 }],
                 tests: (tests.iter())
                     .map(|(n, m)| Test {
                         unit: "unit".to_string(),
                         name: n.to_string(),
                         passed: true,
-                        millis: *m,
+                        millis: Some(*m),
                         over_line: false,
                     })
                     .collect(),
@@ -852,8 +863,10 @@ mod tests {
                 jobs: (jobs.iter())
                     .map(|(name, millis)| Job {
                         name: name.to_string(),
-                        millis: *millis,
+                        millis: Some(*millis),
                         queued_millis: None,
+                        passed: Some(true),
+                        named_check: false,
                     })
                     .collect(),
                 tests: (tests.iter())
@@ -861,7 +874,7 @@ mod tests {
                         unit: "unit".to_string(),
                         name: name.to_string(),
                         passed: *passed,
-                        millis: *millis,
+                        millis: Some(*millis),
                         over_line: false,
                     })
                     .collect(),
@@ -1081,7 +1094,15 @@ mod tests {
             unit: "other".to_string(),
             name: "both".to_string(),
             passed: false,
-            millis: 6,
+            millis: Some(6),
+            over_line: false,
+        });
+        // A failed test the run gave no time for has no reading, and adds nothing to a name's time.
+        two_units.reading.tests.push(Test {
+            unit: "third".to_string(),
+            name: "both".to_string(),
+            passed: false,
+            millis: None,
             over_line: false,
         });
         let timed = [

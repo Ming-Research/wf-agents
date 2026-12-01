@@ -623,13 +623,17 @@ fn history(d: &mut Driver) {
         jobs: vec![
             work::timed::Job {
                 name: "test 1 of 3".to_string(),
-                millis: 61_000,
+                millis: Some(61_000),
                 queued_millis: Some(4_000),
+                passed: None,
+                named_check: false,
             },
             work::timed::Job {
                 name: "lint".to_string(),
-                millis: 7_000,
+                millis: Some(7_000),
                 queued_millis: None,
+                passed: None,
+                named_check: false,
             },
         ],
         tests: vec![
@@ -637,14 +641,14 @@ fn history(d: &mut Driver) {
                 unit: "carry".to_string(),
                 name: "tools::tests::b".to_string(),
                 passed: false,
-                millis: 2_500,
+                millis: Some(2_500),
                 over_line: false,
             },
             work::timed::Test {
                 unit: "carry".to_string(),
                 name: "tools::tests::a".to_string(),
                 passed: true,
-                millis: 120,
+                millis: Some(120),
                 over_line: false,
             },
         ],
@@ -655,8 +659,10 @@ fn history(d: &mut Driver) {
         workflow: "slow.yml".to_string(),
         jobs: vec![work::timed::Job {
             name: "slow".to_string(),
-            millis: 90_000,
+            millis: Some(90_000),
             queued_millis: None,
+            passed: None,
+            named_check: false,
         }],
         tests: Vec::new(),
         ..reading.clone()

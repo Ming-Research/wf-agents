@@ -163,6 +163,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
             .red_on_main(call.red_on_main.clone())
+            .red_checks_on_main(call.red_checks_on_main.clone())
             .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
@@ -1149,6 +1150,7 @@ pub(crate) mod tests {
             test_time: None,
             fast_medians: Arc::default(),
             red_on_main: Vec::new(),
+            red_checks_on_main: Vec::new(),
         }
     }
 
@@ -1177,6 +1179,52 @@ pub(crate) mod tests {
         said.recv().await.expect("the call is answered");
         assert_eq!(tools.inner.host.titles(), ["Work W1"]);
         assert_eq!(tools.inner.host.askings(), [Asking::Call(CallId(2))]);
+    }
+
+    // The tests and the named checks the call says are red on main reach the host's request to run tests, as the host
+    // reads them to say a failure of the agent's request also fails on main: the route from the call the service built to
+    // the host's stop. Fails where the stop is built without either, or with one in the other's place. Well under a
+    // second alone: a repository on disk and the fake host; no other test holds the call to the stop.
+    #[tokio::test]
+    async fn the_tests_and_checks_red_on_main_that_a_call_says_reach_the_host_that_runs_the_tests() {
+        use crate::host::fake::Told;
+        use driver::red_main::{RedCheck, RedTest};
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let tools = Tools::new(
+            Fake::new("unused").runs("The tests passed."),
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Arc::new(Mutex::new(())),
+            Querying::new(Limits::FIXED, None, &repo.data, ""),
+            said(),
+        );
+        let mut call = run_tests_call();
+        let test = RedTest {
+            unit: "carry".to_string(),
+            name: "a_test".to_string(),
+            head: "m1".to_string(),
+        };
+        let check = RedCheck {
+            name: "lint".to_string(),
+            head: "m1".to_string(),
+        };
+        call.red_on_main = vec![test.clone()];
+        call.red_checks_on_main = vec![check.clone()];
+        let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+        tools.call(call, CallReply::new(WORK, CallId(2), to));
+        said.recv().await.expect("the call is answered");
+        assert_eq!(
+            tools.inner.host.told(),
+            [Told {
+                known: None,
+                red_tests: vec![test],
+                red_checks: vec![check],
+            }]
+        );
     }
 
     // The host is told when the call began, as the work's records say it: the time of the entry that recorded the call,

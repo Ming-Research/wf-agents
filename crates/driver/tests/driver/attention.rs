@@ -773,7 +773,7 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
             unit: "carry".to_string(),
             name: "t".to_string(),
             passed,
-            millis: 10,
+            millis: Some(10),
             over_line: false,
         }],
     };
@@ -841,6 +841,7 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
             heed: Heed::MainRed {
                 project: PROJECT.to_string(),
                 tests: red_tests("m1"),
+                checks: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
                 came: read,
@@ -883,6 +884,7 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
             heed: Heed::MainRed {
                 project: PROJECT.to_string(),
                 tests: red_tests("m4"),
+                checks: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
                 came: began,
@@ -914,6 +916,7 @@ fn a_work_that_depends_on_one_waiting_for_main_is_not_idle() {
         vec![Heed::MainRed {
             project: PROJECT.to_string(),
             tests: red_tests("m1"),
+            checks: Vec::new(),
             works: vec![wa],
             nightly: Vec::new(),
             came: read,
@@ -941,6 +944,7 @@ fn a_red_main_is_the_projects_own() {
         vec![Heed::MainRed {
             project: PROJECT.to_string(),
             tests: red_tests("m1"),
+            checks: Vec::new(),
             works: vec![w],
             nightly: Vec::new(),
             came: read,
@@ -955,6 +959,7 @@ fn a_red_main_is_the_projects_own() {
             Heed::MainRed {
                 project: PROJECT.to_string(),
                 tests: red_tests("m1"),
+                checks: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
                 came: read,
@@ -962,6 +967,7 @@ fn a_red_main_is_the_projects_own() {
             Heed::MainRed {
                 project: "two".to_string(),
                 tests: red_tests("n1"),
+                checks: Vec::new(),
                 works: vec![other],
                 nightly: Vec::new(),
                 came: read_other,
@@ -1278,7 +1284,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
                 unit: "carry".to_string(),
                 name: name.to_string(),
                 passed: *passed,
-                millis: 10,
+                millis: Some(10),
                 over_line: false,
             })
             .collect(),
@@ -1345,6 +1351,146 @@ fn the_tests_run_tests_is_told_are_the_red_of_the_main_of_the_project_of_the_wor
     assert_eq!(h.round(w).1, "check");
     checks(&mut h, w, "run/1/round/2", "own2", "m2", false);
     assert_eq!(h.d().red_tests(same), vec![]);
+}
+
+/// What a run of the CI said of the job `lint`, a check the project's fast workflow runs by name, which the check of a
+/// work asked for in its round, and of no test.
+fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, commit: &str, passed: bool) {
+    let reading = work::timed::Reading {
+        asking: asking.to_string(),
+        source,
+        commit: commit.to_string(),
+        workflow: "ci.yml".to_string(),
+        jobs: vec![work::timed::Job {
+            name: "lint".to_string(),
+            millis: Some(10),
+            queued_millis: None,
+            passed: Some(passed),
+            named_check: true,
+        }],
+        tests: Vec::new(),
+    };
+    h.on(work, Event::Timed { reading });
+}
+
+// A check the project's fast workflow runs by name that failed on the commit of a check and on the head of main is a red
+// of main as a test is: the line says it, with the work that waits for it, `run_tests` is told it, and what the readings
+// say of that head is known to the checks of the works. A merge of a work whose full run passed the check on the commit
+// the check judged gives main's new head that pass: the new head is known to pass, which is what the merge decides. No
+// line and nothing told hold without the merge too, as no reading of the new head says the check fails. Under a second
+// alone, a store on disk; no other test holds the driver to a check red on main.
+#[test]
+fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_passing_commit_ends() {
+    use driver::red_main::{Known, RedCheck};
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    let (_, fixer) = h.add(new_item("b", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Full, "own1", false);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Fast, "own1", false);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Fast, "m1", false);
+    let held = hands_in(&[("checked", Some("no"))]);
+    h.returns(
+        w,
+        Came {
+            waits_for: Some("main".into()),
+            ..held
+        },
+    );
+    let lint = |head: &str| RedCheck {
+        name: "lint".to_string(),
+        head: head.to_string(),
+    };
+    assert_eq!(h.d().red_checks(w), [lint("m1")]);
+    assert_eq!(h.d().red_tests(w), vec![]);
+    let red_line = |h: &H| -> Vec<(Vec<RedCheck>, Vec<driver::red_main::RedTest>, Vec<WorkNumber>)> {
+        (since(h, None).lines.into_iter())
+            .filter_map(|line| match line.heed {
+                Heed::MainRed {
+                    checks, tests, works, ..
+                } => Some((checks, tests, works)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(red_line(&h), [(vec![lint("m1")], vec![], vec![w])]);
+    let on_m1 = Known {
+        head: "m1".to_string(),
+        tests: Default::default(),
+        checks: [("lint".to_string(), false)].into(),
+    };
+    assert_eq!(h.d().known_on_main(w), [on_m1]);
+    // Another work of the project passed the lint on the commit its check judged, and merged it as main's new head.
+    comes_to_its_check(&mut h, fixer);
+    read_lint(&mut h, fixer, "run/2/round/1", work::Source::Full, "fix1", true);
+    h.on(
+        fixer,
+        Event::Merged {
+            checked: "fix1".to_string(),
+            commit: "m2".to_string(),
+        },
+    );
+    h.outside("main", "Main is at m2.");
+    assert_eq!(h.d().red_checks(w), vec![]);
+    assert_eq!(
+        red_line(&h),
+        vec![],
+        "no line for a head no reading of which says the check fails, merge or none"
+    );
+    let on_m2 = Known {
+        head: "m2".to_string(),
+        tests: Default::default(),
+        checks: [("lint".to_string(), true)].into(),
+    };
+    assert_eq!(h.d().known_on_main(w), [on_m2]);
+}
+
+/// The policy where every agent's round runs on one model, as the lines of a round are worked out only for a cell that
+/// has one.
+fn a_model() -> driver::Policy {
+    driver::Policy {
+        samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
+        model: Box::new(|_, _| Some("opus".to_string())),
+        changed: None,
+        warm: None,
+    }
+}
+
+// What the records know of the head of main goes to the rounds of the engine's cells, whose merge reads it, and to no
+// agent's: the lines of a round of the merge hold what `known_on_main` says of the work, and those of the writer's and
+// the check's hold none. Fails where the lines of an engine cell hold none, or those of an agent's hold it. Well under a
+// second alone, a store on disk; no other test holds the lines a round is given to the cell kind.
+#[test]
+fn the_lines_of_an_engine_cells_round_hold_what_the_records_know_of_the_head_of_main_and_an_agents_hold_none() {
+    use driver::red_main::Known;
+    let mut h = H::with_policy(vec![checked()], SLOTS, Some(a_model));
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Full, "own1", true);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Fast, "own1", true);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Fast, "m1", false);
+    let known = [Known {
+        head: "m1".to_string(),
+        tests: Default::default(),
+        checks: [("lint".to_string(), false)].into(),
+    }];
+    assert_eq!(h.d().known_on_main(w), known, "what the records know, the premise");
+    let flow = checked();
+    let on_main = |h: &H, id: &str| {
+        let cell = flow
+            .cells
+            .iter()
+            .find(|c| c.id.as_str() == id)
+            .expect("the flow has the cell");
+        h.d().lines(w, cell).on_main
+    };
+    assert_eq!(on_main(&h, "merge"), known);
+    assert_eq!(on_main(&h, "check"), vec![]);
+    assert_eq!(on_main(&h, "write"), vec![]);
 }
 
 // The red of a project's main stands when the work that waits for it is paused by the owner and then cancelled, while
@@ -1513,6 +1659,7 @@ fn a_failed_nightly_run_is_a_red_main_with_no_work_going_on_which_the_next_pass_
         works,
         nightly,
         came,
+        ..
     } = &given.lines[0].heed
     else {
         panic!("a red main: {given:?}");

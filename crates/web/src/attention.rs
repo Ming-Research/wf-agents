@@ -59,7 +59,7 @@ use work::Time;
 
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
-use crate::system::{NightlyReason, NightlyRed, RedTest};
+use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
 use crate::talks::Talks;
 use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
@@ -121,6 +121,9 @@ pub enum Line {
         since: u64,
         project: String,
         tests: Vec<RedTest>,
+        /// The checks the project's fast workflow runs by name that the check found failing on its head as well.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        checks: Vec<RedCheck>,
         works: Vec<Of>,
         /// The nightly workflows of the project that failed on main, which no work waits for; what a job's failed step
         /// printed is left out, which only the System view carries.
@@ -619,6 +622,7 @@ pub(crate) fn gather(
             Heed::MainRed {
                 project,
                 tests,
+                checks,
                 works,
                 nightly,
                 came,
@@ -631,6 +635,7 @@ pub(crate) fn gather(
                         since: since.0,
                         project,
                         tests: tests.iter().map(RedTest::of).collect(),
+                        checks: checks.iter().map(RedCheck::of).collect(),
                         works,
                         nightly: (nightly.iter())
                             .map(|failure| NightlyRed::of(failure).without_tails())
@@ -1426,7 +1431,7 @@ mod tests {
         );
     }
 
-    // A red main is a line of its own kind, about no work, which names the tests, the head and the works that wait, and
+    // A red main is a line of its own kind, about no work, which names the tests and checks, the head and the works that wait, and
     // is read back as it was said. Milliseconds; the one test of this line's wire shape.
     #[test]
     fn a_red_main_is_a_line_of_its_own_kind_that_is_read_back_as_it_was_said() {
@@ -1436,6 +1441,10 @@ mod tests {
             tests: vec![RedTest {
                 unit: "carry".to_string(),
                 name: "tools::tests::b".to_string(),
+                head: "9f8e7d6c".to_string(),
+            }],
+            checks: vec![RedCheck {
+                name: "lint".to_string(),
                 head: "9f8e7d6c".to_string(),
             }],
             works: vec![Of {
@@ -1453,6 +1462,7 @@ mod tests {
                 "since": 1_700_000_000_000u64,
                 "project": "Firn-wf",
                 "tests": [{ "unit": "carry", "name": "tools::tests::b", "head": "9f8e7d6c" }],
+                "checks": [{ "name": "lint", "head": "9f8e7d6c" }],
                 "works": [{ "work": 184, "item": 90, "title": "Greet" }],
             })
         );
@@ -1494,6 +1504,7 @@ mod tests {
             since: 1_700_000_000_000,
             project: "Firn-wf".to_string(),
             tests: Vec::new(),
+            checks: Vec::new(),
             works: Vec::new(),
             nightly: Vec::new(),
         };

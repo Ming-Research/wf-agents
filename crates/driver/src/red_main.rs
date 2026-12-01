@@ -1,27 +1,38 @@
-//! Whether the main branch of a project is red on a test, worked out from the works' records whenever it is read and
-//! stored nowhere (principle `state-from-records`).
+//! Whether the main branch of a project is red on a test or on a check the project's fast workflow runs by name, worked
+//! out from the works' records whenever it is read and stored nowhere (principle `state-from-records`).
 //!
-//! The check before a merge runs the tests that failed the full workflows again, on the commit and, where they still
-//! fail there, on the head of main. Its runs are kept as readings of the work (module [`work::timed`]), all under the
-//! one asking of the round of the check: the full workflows on the commit checked, the fast workflow on that commit,
-//! and the fast workflow on the head of main. So a reading is a run on the head of main where its asking is a round of
-//! the check (`run/...`), its source is the fast workflow, and its commit is not one the full workflows of the same
-//! asking ran on. A call of `run_tests` (`call/...`) and the check's own runs on the commit checked are not.
+//! The check before a merge runs the tests and the named checks that failed the full workflows again, on the commit and,
+//! where they still fail there, on the head of main. Its runs are kept as readings of the work (module
+//! [`work::timed`]), all under the one asking of the round of the check: the full workflows on the commit checked, the
+//! fast workflow on that commit, and the fast workflow on the head of main. So a reading is a run on the head of main
+//! where its asking is a round of the check (`run/...`), its source is the fast workflow, and its commit is not one the
+//! full workflows of the same asking ran on. A call of `run_tests` (`call/...`) and the check's own runs on the commit
+//! checked are not.
 //!
-//! A test is red on main of a project while the latest reading of it on the current head of main, in any work of the
-//! project, failed, or took longer than the project's limit for one test as the check judged it to have (`over_line` of
-//! the reading, which says that and nothing of whether the results say it passed). What the readings say of the test is
-//! its spans of failure, each from a failure to the pass that ended it. Main has been red since the start of the run of
-//! such spans, of all the tests, that overlap or touch, up to the spans still open: one test passing while another goes
-//! on failing leaves main red, and a new red is one that begins after every span had ended. A reading is on the current
-//! head where its commit, the whole id, is in the latest version of the block of main of a work that has not ended: the
-//! engine writes that block into each of them each time the head changes ([`crate::Driver::outside`]) with the head in
-//! its words, and every version of the words holds it. The comparison is of heads and not of times, so a reading kept
-//! after main moved on, of a run on the head it left, is not a reading of the head main has, and a move of main is a
-//! move whatever else happened to the work as it moved. Where the latest reading of a test failed on a head that main
-//! has left, what the project's main is is not known until a check runs the test on the new head, and it is not said to
-//! be red or green; a red that comes back so is the same one, since the same time. The same holds where no work of the
-//! project has not ended, and so nothing tells which head main has.
+//! A merge is a reading of the head it lands as well, of what the work's full workflows found of the commit that was
+//! checked ([`work::Merged`]): the merge landed a commit of the same tree, and a merge is made only of a check that
+//! passed. Each test and each named check that passed in those runs, and failed in none of them, passed on the head the
+//! merge landed, at the time of the merge. What the work found before it merged is no reading of main, whatever it
+//! passed: it ran on the commit checked, and the commit that main has once the work merges is another.
+//! The passes of a merge are read only where they matter: for a test or a check that is failing on main when the merge
+//! is made, which they end, and, where the merge landed the head main has, for each that has failed, so that a reading
+//! stands on that head. The others are not read, so that what is read does not grow with every merge made.
+//!
+//! A test or a check is red on main of a project while the latest reading of it on the current head of main, in any
+//! work of the project, failed; a test is red as well where the check judged it, a test new to the project, to have
+//! taken longer than the project's limit for one test (`over_line` of its reading, which says that and nothing of
+//! whether the results say it passed). What the readings say of a test or a check is its spans of failure, each from a
+//! failure to the pass that ended it. Main has been red since the start of the run of such spans, of all the tests,
+//! that overlap or touch, up to the spans still open: one passing while another goes on failing leaves main red, and a
+//! new red is one that begins after every span had ended. A reading is on the current head where its commit, the whole
+//! id, is in the latest version of the block of main of a work that has not ended: the engine writes that block into
+//! each of them each time the head changes ([`crate::Driver::outside`]) with the head in its words, and every version
+//! of the words holds it. The comparison is of heads and not of times, so a reading kept after main moved on, of a run
+//! on the head it left, is not a reading of the head main has, and a move of main is a move whatever else happened to
+//! the work as it moved. Where the latest reading of a test failed on a head that main has left, what the project's
+//! main is is not known until a check runs the test on the new head, and it is not said to be red or green; a red that
+//! comes back so is the same one, since the same time. The same holds where no work of the project has not ended, and
+//! so nothing tells which head main has.
 //!
 //! The works of a project that wait for main to pass are given beside it, as what the planner may look at first; main
 //! is red whether any work waits or not.
@@ -34,7 +45,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{BlockId, Decision, Seq, Waited, decide};
 use store::WorkNumber;
-use work::timed::Source;
+use work::timed::{Reading, Source};
 use work::{Time, Work};
 
 use crate::nightly::Failure;
@@ -47,6 +58,26 @@ pub struct RedTest {
     pub unit: String,
     pub name: String,
     pub head: String,
+}
+
+/// A check the project's fast workflow runs by name that fails on the head of main: its name, and the head of main it
+/// failed on, as the latest reading of it has it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RedCheck {
+    pub name: String,
+    pub head: String,
+}
+
+/// What the readings on a head of main say of each test and each named check that ran there: whether it passed, by the
+/// latest reading of it on that head, in any work of the project.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    /// The head of main the readings ran on, whole.
+    pub head: String,
+    /// Each test by its name, whether it passed: a name that is in two units passed where it passed in both.
+    pub tests: BTreeMap<String, bool>,
+    /// Each named check by its name, whether it passed.
+    pub checks: BTreeMap<String, bool>,
 }
 
 /// The main branch of a project is red.
@@ -63,6 +94,8 @@ pub struct Red {
     pub came: Time,
     /// The tests that are red now, in the order of their units and names.
     pub tests: Vec<RedTest>,
+    /// The named checks that are red now, in the order of their names.
+    pub checks: Vec<RedCheck>,
     /// The works of the project that have not ended and wait for main to pass, in the order of their numbers.
     pub waiting: Vec<WorkNumber>,
     /// The nightly workflows of the project whose latest run that judged anything failed on main, in the order of their
@@ -80,7 +113,7 @@ pub struct Member<'a> {
     pub ended: bool,
 }
 
-/// What one reading of a test on the head of main said.
+/// What one reading of a test or a check on the head of main said.
 struct Seen {
     time: Time,
     /// The place of the entry that kept it, which orders the readings kept in one moment.
@@ -92,11 +125,38 @@ struct Seen {
     head: String,
 }
 
-/// A reading of a run on the head of main, with the time and the place of the entry that kept it.
-type OnMain<'a> = (Time, Seq, &'a work::timed::Reading);
+/// A test a reading says, by its unit and its name, and whether it passed and was not judged over the line.
+type TestSaid<'a> = (&'a str, &'a str, bool);
 
-/// Each reading of the work that ran on the head of main.
-fn on_main(work: &Work) -> Vec<OnMain<'_>> {
+/// A named check a reading says, by its name, and whether it passed.
+type CheckSaid<'a> = (&'a str, bool);
+
+/// What a reading of a run on a head of main said, as red is read from it: when and at what place it was kept, the
+/// commit it ran on, each test it ran with whether it passed, and each named check with whether it passed.
+struct Said<'a> {
+    time: Time,
+    /// The place of the entry that kept it.
+    place: Seq,
+    commit: &'a str,
+    tests: Vec<TestSaid<'a>>,
+    checks: Vec<CheckSaid<'a>>,
+}
+
+/// The tests and the named checks a reading says, each as it came to.
+fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
+    let tests = (reading.tests.iter())
+        .map(|t| (t.unit.as_str(), t.name.as_str(), t.passed && !t.over_line))
+        .collect();
+    let checks = (reading.jobs.iter())
+        .filter(|job| job.named_check)
+        .filter_map(|job| job.passed.map(|passed| (job.name.as_str(), passed)))
+        .collect();
+    (tests, checks)
+}
+
+/// Each reading of the work of a run on the head of main that `head` says yes to the commit of: the runs of the check on
+/// the head of main.
+fn fast_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>> {
     let mut asked: BTreeMap<&str, Vec<&work::timed::Timed>> = BTreeMap::new();
     for timed in &work.timed {
         if timed.reading.asking.starts_with("run/") {
@@ -114,12 +174,206 @@ fn on_main(work: &Work) -> Vec<OnMain<'_>> {
         }
         for timed in readings {
             let reading = &timed.reading;
-            if reading.source == Source::Fast && !checked.contains(reading.commit.as_str()) {
-                // default: the store refuses a work with an entry no moment covers, so the time of a reading's place is
-                // always known.
-                found.push((work.time_of(timed.at).unwrap_or_default(), timed.at, reading));
+            if reading.source == Source::Fast && !checked.contains(reading.commit.as_str()) && head(&reading.commit) {
+                let (tests, checks) = says_of(reading);
+                found.push(Said {
+                    // default: the store refuses a work with an entry no moment covers, so the time of a reading's
+                    // place is always known.
+                    time: work.time_of(timed.at).unwrap_or_default(),
+                    place: timed.at,
+                    commit: reading.commit.as_str(),
+                    tests,
+                    checks,
+                });
             }
         }
+    }
+    found
+}
+
+/// What the merge of a work gives the head it landed, as the full workflows found the commit that was checked: the tests
+/// that `test` says yes to and the named checks that `check` says yes to that passed in them and failed in none of them.
+/// None where it gives none.
+fn merge_said<'a>(
+    work: &'a Work,
+    merged: &'a work::Merged,
+    test: &dyn Fn(&str, &str) -> bool,
+    check: &dyn Fn(&str) -> bool,
+) -> Option<Said<'a>> {
+    let full: Vec<&Reading> = (work.timed.iter())
+        .map(|t| &t.reading)
+        .filter(|r| r.source == Source::Full && r.commit == merged.checked)
+        .collect();
+    // What failed in any of the runs is no pass of the head the merge landed, whatever another run of it found.
+    let failed_tests: BTreeSet<(&str, &str)> = (full.iter())
+        .flat_map(|r| r.tests.iter())
+        .filter(|t| !t.passed)
+        .map(|t| (t.unit.as_str(), t.name.as_str()))
+        .collect();
+    let failed_checks: BTreeSet<&str> = (full.iter())
+        .flat_map(|r| r.jobs.iter())
+        .filter(|job| job.named_check && job.passed == Some(false))
+        .map(|job| job.name.as_str())
+        .collect();
+    let tests: Vec<TestSaid<'_>> = (full.iter())
+        .flat_map(|r| r.tests.iter())
+        .filter(|t| t.passed && test(&t.unit, &t.name) && !failed_tests.contains(&(t.unit.as_str(), t.name.as_str())))
+        .map(|t| (t.unit.as_str(), t.name.as_str(), true))
+        .collect();
+    let checks: Vec<CheckSaid<'_>> = (full.iter())
+        .flat_map(|r| r.jobs.iter())
+        .filter(|job| job.named_check && job.passed == Some(true))
+        .filter(|job| check(&job.name) && !failed_checks.contains(job.name.as_str()))
+        .map(|job| (job.name.as_str(), true))
+        .collect();
+    if tests.is_empty() && checks.is_empty() {
+        return None;
+    }
+    Some(Said {
+        // default: the store refuses a work with an entry no moment covers, so the time of an entry's place is always
+        // known.
+        time: work.time_of(merged.at).unwrap_or_default(),
+        place: merged.at,
+        commit: merged.commit.as_str(),
+        tests,
+        checks,
+    })
+}
+
+/// Where the readings of a test or a check on main stand as the merges are read in order: the readings in order, how many
+/// have been passed, and whether it is failing at that point.
+#[derive(Default)]
+struct Track {
+    readings: Vec<(Kept, bool)>,
+    read: usize,
+    failing: bool,
+    /// Whether any reading of it is on the head main has.
+    on_head: bool,
+}
+
+/// A test, by its unit and its name, or a named check.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Name<'a> {
+    Test(&'a str, &'a str),
+    Check(&'a str),
+}
+
+/// When and where a reading was kept: its time, the work and its place.
+type Kept = (Time, WorkNumber, Seq);
+
+impl Track {
+    /// Takes in the readings kept before this moment.
+    fn until(&mut self, key: Kept) {
+        while let Some((at, passed)) = self.readings.get(self.read) {
+            if *at >= key {
+                break;
+            }
+            self.failing = !passed;
+            self.read += 1;
+        }
+    }
+}
+
+/// The merges of the project that give a head a pass that matters, each with the passes that do: a pass matters where the
+/// test or the check is failing when the merge is made, which it ends, or where the merge landed the head main has, which
+/// every reading of main stands on. The merges are read in the order of their time, a test or a check only from its first
+/// failure on main to the first merge that gives it a pass, so that what is read does not grow with every merge made
+/// after a red was fixed, and the merges made while nothing is failing are not read at all. A test or a check that no
+/// reading on the head main has says anything of, and that no merge landing that head passes, has no span to give: it is
+/// not red, and the head has no reading of it. So no merge is read for it.
+fn carried<'a>(
+    members: &[Member<'a>],
+    readings: &[(WorkNumber, Vec<Said<'a>>)],
+    current: &dyn Fn(&str) -> bool,
+) -> Vec<(WorkNumber, Said<'a>)> {
+    let mut tracks: BTreeMap<Name<'a>, Track> = BTreeMap::new();
+    for (work, saids) in readings {
+        for said in saids {
+            let key = (said.time, *work, said.place);
+            let on_head = current(said.commit);
+            let tests = (said.tests.iter()).map(|&(unit, name, passed)| (Name::Test(unit, name), passed));
+            let checks = (said.checks.iter()).map(|&(name, passed)| (Name::Check(name), passed));
+            for (name, passed) in tests.chain(checks) {
+                let track = tracks.entry(name).or_default();
+                track.readings.push((key, passed));
+                track.on_head |= on_head;
+            }
+        }
+    }
+    // A name no run on main failed has no failure for a pass to end.
+    tracks.retain(|_, track| track.readings.iter().any(|(_, passed)| !passed));
+    if tracks.is_empty() {
+        return Vec::new();
+    }
+    let mut merges: Vec<(Kept, &Member<'a>, &'a work::Merged)> = Vec::new();
+    for member in members {
+        for merged in &member.work.merges {
+            // default: the store refuses a work with an entry no moment covers, so the time of an entry's place is
+            // always known.
+            let time = member.work.time_of(merged.at).unwrap_or_default();
+            merges.push(((time, member.number, merged.at), member, merged));
+        }
+    }
+    merges.sort_by_key(|(key, ..)| *key);
+    // What no reading on the head main has says anything of is anchored to it only by a merge that landed it.
+    let loose: BTreeSet<Name<'a>> = (tracks.iter())
+        .filter(|(_, track)| !track.on_head)
+        .map(|(name, _)| *name)
+        .collect();
+    if !loose.is_empty() {
+        let mut anchored: BTreeSet<Name<'a>> = BTreeSet::new();
+        for &(_, member, merged) in merges.iter().filter(|&&(_, _, merged)| current(&merged.commit)) {
+            let said = merge_said(
+                member.work,
+                merged,
+                &|unit, name| loose.contains(&Name::Test(unit, name)),
+                &|name| loose.contains(&Name::Check(name)),
+            );
+            if let Some(said) = said {
+                anchored.extend(said.tests.iter().map(|&(unit, name, _)| Name::Test(unit, name)));
+                anchored.extend(said.checks.iter().map(|&(name, _)| Name::Check(name)));
+            }
+        }
+        tracks.retain(|name, track| track.on_head || anchored.contains(name));
+        if tracks.is_empty() {
+            return Vec::new();
+        }
+    }
+    for track in tracks.values_mut() {
+        track.readings.sort_by_key(|(key, _)| *key);
+    }
+    let mut found = Vec::new();
+    for (key, member, merged) in merges {
+        for track in tracks.values_mut() {
+            track.until(key);
+        }
+        // What is read of the merge: what is failing, or all that has failed where it landed the head main has.
+        let lands = current(&merged.commit);
+        let wanted: BTreeSet<Name<'a>> = (tracks.iter())
+            .filter(|(_, track)| lands || track.failing)
+            .map(|(name, _)| *name)
+            .collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        let said = merge_said(
+            member.work,
+            merged,
+            &|unit, name| wanted.contains(&Name::Test(unit, name)),
+            &|name| wanted.contains(&Name::Check(name)),
+        );
+        let Some(said) = said else { continue };
+        for &(unit, name, _) in &said.tests {
+            if let Some(track) = tracks.get_mut(&Name::Test(unit, name)) {
+                track.failing = false;
+            }
+        }
+        for &(name, _) in &said.checks {
+            if let Some(track) = tracks.get_mut(&Name::Check(name)) {
+                track.failing = false;
+            }
+        }
+        found.push((member.number, said));
     }
     found
 }
@@ -157,65 +411,96 @@ fn began(mut spans: Vec<(Time, Option<Time>)>) -> Time {
     chain.map(|(start, _)| start).unwrap_or_default()
 }
 
+/// What the readings of one test or one check say: the spans of time it failed in, each pushed to `spans` as it came to
+/// be, from a failure to the pass that ended it, and the head it fails on where the latest reading on the head main has
+/// failed. None where no reading is on that head, which says nothing of whether it is red, or where it passed there.
+fn judged(mut list: Vec<Seen>, spans: &mut Vec<(Time, Option<Time>)>) -> Option<String> {
+    list.sort_by_key(|s| (s.time, s.work, s.place));
+    // Of the readings on the head main has, the latest decides: one that passed there is not red. Where none is on it,
+    // it last failed on a head main has left, which is not known to be red, or last passed.
+    let at = list.iter().rposition(|s| s.current)?;
+    // The spans it failed in up to that reading: each ended by the pass after it, the last open where the reading
+    // failed, which is the one that makes it red.
+    let mut failing: Option<Time> = None;
+    for reading in &list[..=at] {
+        match (reading.passed, failing) {
+            (false, None) => failing = Some(reading.time),
+            (true, Some(from)) => {
+                spans.push((from, Some(reading.time)));
+                failing = None;
+            }
+            _ => {}
+        }
+    }
+    let from = failing?;
+    spans.push((from, None));
+    Some(list[at].head.clone())
+}
+
+/// The heads of main the works that have not ended were last told, in the words of their blocks of main.
+fn told_heads<'a>(members: &[Member<'a>]) -> BTreeSet<&'a str> {
+    (members.iter())
+        .filter(|m| !m.ended && m.main.is_some())
+        .filter_map(latest_main)
+        .collect()
+}
+
 /// Where main is red in the project, if it is: of its works, with how each waits given by `waiting`. Where no work of
-/// it has not ended, nothing tells what the head of main is: no test is red then, and one that last failed is not known
-/// to be red or green.
+/// it has not ended, nothing tells what the head of main is: no test or check is red then, and one that last failed is
+/// not known to be red or green.
 pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNumber) -> bool) -> Option<Red> {
     let going: Vec<&Member<'_>> = members.iter().filter(|m| !m.ended && m.main.is_some()).collect();
     // The works of a project are mostly told one head, so the readings are matched against the distinct words.
-    let heads: BTreeSet<&str> = going.iter().filter_map(|m| latest_main(m)).collect();
+    let heads = told_heads(members);
     let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
-    let mut seen: BTreeMap<(&str, &str), Vec<Seen>> = BTreeMap::new();
-    let readings: Vec<(WorkNumber, Vec<OnMain<'_>>)> = members.iter().map(|m| (m.number, on_main(m.work))).collect();
+    let mut seen_tests: BTreeMap<(&str, &str), Vec<Seen>> = BTreeMap::new();
+    let mut seen_checks: BTreeMap<&str, Vec<Seen>> = BTreeMap::new();
+    let mut readings: Vec<(WorkNumber, Vec<Said<'_>>)> = members
+        .iter()
+        .map(|m| (m.number, fast_on_main(m.work, &|_| true)))
+        .collect();
+    let given = carried(members, &readings, &current);
+    readings.extend(given.into_iter().map(|(work, said)| (work, vec![said])));
     for (work, readings) in &readings {
-        for (time, place, reading) in readings {
-            let on_head = current(&reading.commit);
-            for test in &reading.tests {
-                seen.entry((test.unit.as_str(), test.name.as_str()))
-                    .or_default()
-                    .push(Seen {
-                        time: *time,
-                        place: *place,
-                        work: *work,
-                        passed: test.passed && !test.over_line,
-                        current: on_head,
-                        head: reading.commit.clone(),
-                    });
+        for said in readings {
+            let on_head = current(said.commit);
+            let seen = |passed: bool| Seen {
+                time: said.time,
+                place: said.place,
+                work: *work,
+                passed,
+                current: on_head,
+                head: said.commit.to_string(),
+            };
+            for (unit, name, passed) in &said.tests {
+                seen_tests.entry((*unit, *name)).or_default().push(seen(*passed));
+            }
+            for (name, passed) in &said.checks {
+                seen_checks.entry(*name).or_default().push(seen(*passed));
             }
         }
     }
     let mut tests = Vec::new();
+    let mut checks = Vec::new();
     let mut spans: Vec<(Time, Option<Time>)> = Vec::new();
-    for ((unit, name), mut list) in seen {
-        list.sort_by_key(|s| (s.time, s.work, s.place));
-        // Of the readings on the head main has, the latest decides: a test that passed there is not red. Where none is
-        // on it, the test last failed on a head main has left, which is not known to be red, or last passed.
-        let Some(at) = list.iter().rposition(|s| s.current) else {
-            continue;
-        };
-        // The spans the test failed in up to that reading: each ended by the pass after it, the last open where the
-        // reading failed, which is the one that makes the test red.
-        let mut failing: Option<Time> = None;
-        for reading in &list[..=at] {
-            match (reading.passed, failing) {
-                (false, None) => failing = Some(reading.time),
-                (true, Some(from)) => {
-                    spans.push((from, Some(reading.time)));
-                    failing = None;
-                }
-                _ => {}
-            }
-        }
-        if let Some(from) = failing {
-            spans.push((from, None));
+    for ((unit, name), list) in seen_tests {
+        if let Some(head) = judged(list, &mut spans) {
             tests.push(RedTest {
                 unit: unit.to_string(),
                 name: name.to_string(),
-                head: list[at].head.clone(),
+                head,
             });
         }
     }
-    if tests.is_empty() {
+    for (name, list) in seen_checks {
+        if let Some(head) = judged(list, &mut spans) {
+            checks.push(RedCheck {
+                name: name.to_string(),
+                head,
+            });
+        }
+    }
+    if tests.is_empty() && checks.is_empty() {
         return None;
     }
     let waiting = (going.iter())
@@ -228,9 +513,57 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
         since,
         came: since,
         tests,
+        checks,
         waiting,
         nightly: Vec::new(),
     })
+}
+
+/// What the readings on each head of main the works have been told say of each test and each named check: the latest
+/// reading of it on that head, in any work of the project. A head no reading ran on, and a reading of a head main has
+/// left, are not here.
+pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
+    let heads = told_heads(members);
+    let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
+    let mut tests: BTreeMap<(&str, &str, &str), (Kept, bool)> = BTreeMap::new();
+    let mut checks: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
+    for member in members {
+        let mut saids = fast_on_main(member.work, &current);
+        let landed = (member.work.merges.iter()).filter(|merged| current(&merged.commit));
+        saids.extend(landed.filter_map(|merged| merge_said(member.work, merged, &|_, _| true, &|_| true)));
+        for said in saids {
+            let key = (said.time, member.number, said.place);
+            for (unit, name, passed) in &said.tests {
+                let entry = tests.entry((said.commit, *unit, *name)).or_insert((key, *passed));
+                if key >= entry.0 {
+                    *entry = (key, *passed);
+                }
+            }
+            for (name, passed) in &said.checks {
+                let entry = checks.entry((said.commit, *name)).or_insert((key, *passed));
+                if key >= entry.0 {
+                    *entry = (key, *passed);
+                }
+            }
+        }
+    }
+    let mut known: BTreeMap<&str, Known> = BTreeMap::new();
+    for ((commit, _, name), (_, passed)) in tests {
+        let at = known.entry(commit).or_insert_with(|| Known {
+            head: commit.to_string(),
+            ..Known::default()
+        });
+        let all = at.tests.entry(name.to_string()).or_insert(true);
+        *all = *all && passed;
+    }
+    for ((commit, name), (_, passed)) in checks {
+        let at = known.entry(commit).or_insert_with(|| Known {
+            head: commit.to_string(),
+            ..Known::default()
+        });
+        at.checks.insert(name.to_string(), passed);
+    }
+    known.into_values().collect()
 }
 
 impl Driver {
@@ -242,7 +575,7 @@ impl Driver {
     /// The tests that are red on the main of the project the work's item belongs to; none where it belongs to none, or
     /// where its main is not known to be red.
     pub fn red_tests(&self, work: WorkNumber) -> Vec<RedTest> {
-        let Some(project) = (self.works.get(&work)).and_then(|held| held.item.project.as_deref()) else {
+        let Some(project) = self.project_of(work) else {
             return Vec::new();
         };
         (self.red_in(Some(project)).into_iter())
@@ -250,8 +583,35 @@ impl Driver {
             .collect()
     }
 
-    /// The projects whose main is red, only the project named where one is.
-    fn red_in(&self, only: Option<&str>) -> Vec<Red> {
+    /// The named checks that are red on the main of the project the work's item belongs to; none where it belongs to
+    /// none, or where its main is not known to be red.
+    pub fn red_checks(&self, work: WorkNumber) -> Vec<RedCheck> {
+        let Some(project) = self.project_of(work) else {
+            return Vec::new();
+        };
+        (self.red_in(Some(project)).into_iter())
+            .flat_map(|red| red.checks)
+            .collect()
+    }
+
+    /// What the readings on the heads of main say of each test and each named check, for the project the work's item
+    /// belongs to ([`known_of_project`]); none where it belongs to none.
+    pub fn known_on_main(&self, work: WorkNumber) -> Vec<Known> {
+        let Some(project) = self.project_of(work) else {
+            return Vec::new();
+        };
+        (self.members(Some(project)).into_values())
+            .flat_map(|members| known_of_project(&members))
+            .collect()
+    }
+
+    /// The project the work's item belongs to.
+    fn project_of(&self, work: WorkNumber) -> Option<&str> {
+        (self.works.get(&work)).and_then(|held| held.item.project.as_deref())
+    }
+
+    /// The works of each project, only the project named where one is, as far as whether main is red is read from them.
+    fn members(&self, only: Option<&str>) -> BTreeMap<&str, Vec<Member<'_>>> {
         let mut by_project: BTreeMap<&str, Vec<Member<'_>>> = BTreeMap::new();
         for held in self.shown() {
             let Some(project) = held
@@ -274,7 +634,12 @@ impl Driver {
                 ended: held.standing != Standing::Going,
             });
         }
-        let mut reds: Vec<Red> = (by_project.into_iter())
+        by_project
+    }
+
+    /// The projects whose main is red, only the project named where one is.
+    fn red_in(&self, only: Option<&str>) -> Vec<Red> {
+        let mut reds: Vec<Red> = (self.members(only).into_iter())
             .filter_map(|(project, members)| of_project(project, &members, |number| self.waits_for_main(number)))
             .collect();
         // A nightly run that failed makes main red where no test of the checks did, and says what it found where one did.
@@ -293,6 +658,7 @@ impl Driver {
                     since: failure.since,
                     came: failure.heard,
                     tests: Vec::new(),
+                    checks: Vec::new(),
                     waiting: Vec::new(),
                     nightly: vec![failure],
                 }),
@@ -319,8 +685,8 @@ impl Driver {
 
 #[cfg(test)]
 mod tests {
-    use work::timed::{Reading, Test, Timed};
-    use work::{Moment, OnFlow};
+    use work::timed::{Job, Reading, Test, Timed};
+    use work::{Merged, Moment, OnFlow};
 
     use super::*;
 
@@ -339,7 +705,7 @@ mod tests {
                     unit: "unit".to_string(),
                     name: name.to_string(),
                     passed: *passed,
-                    millis: 10,
+                    millis: Some(10),
                     over_line: false,
                 })
                 .collect(),
@@ -689,5 +1055,301 @@ mod tests {
         check(&mut work, 5, "1", "C", "A", &[("t", false)], &[("t", false)]);
         let red = of_project("project", &[member(7, &work, &block, false)], |n| n == WorkNumber(7)).unwrap();
         assert_eq!(red.waiting, [WorkNumber(7)]);
+    }
+
+    fn job(name: &str, passed: bool, named_check: bool) -> Job {
+        Job {
+            name: name.to_string(),
+            millis: Some(1_000),
+            queued_millis: None,
+            passed: Some(passed),
+            named_check,
+        }
+    }
+
+    fn with_jobs(mut reading: Reading, jobs: Vec<Job>) -> Reading {
+        reading.jobs = jobs;
+        reading
+    }
+
+    fn push(work: &mut Work, at: u64, reading: Reading) {
+        work.timed.push(Timed { at: Seq(at), reading });
+    }
+
+    /// The check of a work in its round `ask`, at the places `at` and the two after: its full workflows on `commit`,
+    /// its fast workflow on `commit` and on `main`, the last with these jobs.
+    fn check_of_jobs(work: &mut Work, at: u64, ask: &str, (commit, main): (&str, &str), on_main: Vec<Job>) {
+        let asking = format!("run/{ask}/round/1");
+        push(work, at, reading(&asking, Source::Full, commit, &[]));
+        push(work, at + 1, reading(&asking, Source::Fast, commit, &[]));
+        push(
+            work,
+            at + 2,
+            with_jobs(reading(&asking, Source::Fast, main, &[]), on_main),
+        );
+    }
+
+    // A check the project's fast workflow runs by name that failed on the head of main makes main red, named beside the
+    // tests; a job that is no such check, as the fast workflow's job of tests, does not, whatever it came to; and a later
+    // run of the check on the same head that passed ends it.
+    #[test]
+    fn a_named_check_that_failed_on_the_head_of_main_is_red_and_a_job_that_is_no_check_is_not() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(30);
+        says(&mut work, 1, "main at A");
+        check_of_jobs(
+            &mut work,
+            5,
+            "1",
+            ("C", "A"),
+            vec![job("lint", false, true), job("test", false, false)],
+        );
+        let red = red_of(&[member(1, &work, &block, false)]).expect("main is red on the check");
+        assert_eq!(
+            red.checks,
+            [RedCheck {
+                name: "lint".to_string(),
+                head: "A".to_string()
+            }]
+        );
+        assert!(red.tests.is_empty());
+        assert_eq!(red.since, Time(700), "the reading on main is the third of the check");
+
+        let mut no_check = work_of(30);
+        says(&mut no_check, 1, "main at A");
+        check_of_jobs(&mut no_check, 5, "1", ("C", "A"), vec![job("test", false, false)]);
+        assert_eq!(red_of(&[member(1, &no_check, &block, false)]), None);
+
+        check_of_jobs(&mut work, 15, "2", ("D", "A"), vec![job("lint", true, true)]);
+        assert_eq!(red_of(&[member(1, &work, &block, false)]), None);
+    }
+
+    /// A work that fixed main and merged: its full workflows on the commit it was checked as, `F`, found these tests, and
+    /// the merge landed `M`.
+    fn merged_fix(tests: &[(&str, bool)], jobs: Vec<Job>) -> Work {
+        let mut fixer = work_of(60);
+        push(
+            &mut fixer,
+            30,
+            with_jobs(reading("run/2/round/1", Source::Full, "F", tests), jobs),
+        );
+        fixer.merges.push(Merged {
+            at: Seq(40),
+            checked: "F".to_string(),
+            commit: "M".to_string(),
+        });
+        fixer
+    }
+
+    // The merge that fixed main ends its red, and a failure after it, on a later head, is a red of its own: the passes of
+    // the work's full workflows are readings of the head its merge landed, from the time of the merge.
+    #[test]
+    fn a_merge_ends_the_red_of_main_by_the_passes_of_what_was_checked_and_a_later_failure_is_a_new_red() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut found = work_of(80);
+        says(&mut found, 1, "main at A");
+        check(&mut found, 5, "1", "C", "A", &[("t", false)], &[("t", false)]);
+        let fixer = merged_fix(&[("t", true)], Vec::new());
+        let red_of_both = |found: &Work| red_of(&[member(1, found, &block, false), member(2, &fixer, &block, true)]);
+        let red = red_of_both(&found).expect("main is red while its head is A");
+        assert_eq!(red.since, Time(700));
+        // The head main has moved to is the one the merge landed: the red is over.
+        says(&mut found, 45, "main at M");
+        assert_eq!(red_of_both(&found), None);
+        // A failure on a head after it is a red since its own time: the first was over.
+        says(&mut found, 50, "main at N");
+        check(&mut found, 55, "3", "G", "N", &[("t", false)], &[("t", false)]);
+        let red = red_of_both(&found).expect("main is red again on the new head");
+        assert_eq!(red.tests[0].head, "N");
+        assert_eq!(
+            red.since,
+            Time(5700),
+            "a red that began after the merge ended the one before"
+        );
+    }
+
+    // A merge is read only where it matters: for the tests and the named checks that are failing on main when it is made,
+    // which it ends, and, where it landed the head main has, for all that ever failed, so that every reading stands on a
+    // head. One made before a failure, or after a merge ended it, is not read however many pass what failed, and one
+    // made while another fails is read for that one alone. A test that failed only on a head main has left, and that no
+    // merge landing the head main has passes, is read for nowhere: it has no span to give. Well under a second alone; no
+    // other test holds which merges are read.
+    #[test]
+    fn a_merge_is_read_only_for_what_is_failing_on_main_and_all_that_failed_where_it_landed_the_head_main_has() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        // The work that read main's head: `t` and the named check `lint` failed on a head main has left, then `s` and `r`
+        // on another, and `t` again a good while after.
+        let mut found = work_of(100);
+        says(&mut found, 1, "main at CUR");
+        check(&mut found, 5, "1", "own", "A", &[("t", false)], &[("t", false)]);
+        push(
+            &mut found,
+            8,
+            with_jobs(
+                reading("run/1/round/1", Source::Fast, "A", &[]),
+                vec![job("lint", false, true)],
+            ),
+        );
+        push(
+            &mut found,
+            9,
+            reading("run/1/round/1", Source::Fast, "B", &[("s", false), ("r", false)]),
+        );
+        check(&mut found, 30, "2", "own2", "A", &[("t", false)], &[("t", false)]);
+        // A work that merged at the place `at`, landing `head`, of a commit whose full workflows passed `t`, `lint`, a test
+        // that never failed, `r`, and `s` unless it is the one that landed the head main has.
+        let merging = |at: u64, head: &str| {
+            let mut work = work_of(100);
+            let mut tests = vec![("t", true), ("never failed", true), ("r", true)];
+            if head != "CUR" {
+                tests.push(("s", true));
+            }
+            let passed = with_jobs(
+                reading("run/9/round/1", Source::Full, "F", &tests),
+                vec![job("lint", true, true)],
+            );
+            push(&mut work, at - 1, passed);
+            work.merges.push(Merged {
+                at: Seq(at),
+                checked: "F".to_string(),
+                commit: head.to_string(),
+            });
+            work
+        };
+        // At the times 300 (before the first failure), 1000 (ends the first failures), 2000 (after they ended), 4000
+        // (ends the second failure, which is of `t` alone), 5000 (after it ended) and 6000 (lands the head main has).
+        let merges: Vec<Work> = [(3, "P0"), (10, "P1"), (20, "P2"), (40, "P3"), (50, "P4"), (60, "CUR")]
+            .iter()
+            .map(|(at, head)| merging(*at, head))
+            .collect();
+        let mut members = vec![member(1, &found, &block, false)];
+        members.extend(
+            merges
+                .iter()
+                .enumerate()
+                .map(|(i, work)| member(i as u64 + 2, work, &block, true)),
+        );
+        let readings: Vec<(WorkNumber, Vec<Said<'_>>)> = (members.iter())
+            .map(|m| (m.number, fast_on_main(m.work, &|_| true)))
+            .collect();
+        let read: Vec<(u64, &str, usize, usize)> = (carried(&members, &readings, &|commit| commit == "CUR").iter())
+            .map(|(work, said)| (work.0, said.commit, said.tests.len(), said.checks.len()))
+            .collect();
+        assert_eq!(
+            read,
+            [(3, "P1", 2, 1), (5, "P3", 1, 0), (7, "CUR", 2, 1)],
+            "P0, P2 and P4 are not read; P1 is read for `t` and `r`, which the head main has passes, and `lint`, and not for \
+             `s`, which it has not; P3 only for `t`; the test that never failed is in none"
+        );
+    }
+
+    // What the work found before it merged is no reading of main: with main's head still the one that failed, the passes
+    // of its full workflows on the commit it was checked as, and a merge recorded for a head main has not been told, end
+    // nothing.
+    #[test]
+    fn what_a_work_found_before_it_merged_does_not_end_the_red_of_main() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut found = work_of(80);
+        says(&mut found, 1, "main at A");
+        check(&mut found, 5, "1", "C", "A", &[("t", false)], &[("t", false)]);
+        let mut fixer = merged_fix(&[("t", true)], Vec::new());
+        let members = |fixer: &Work| red_of(&[member(1, &found, &block, false), member(2, fixer, &block, true)]);
+        assert_eq!(
+            members(&fixer).map(|red| red.since),
+            Some(Time(700)),
+            "main's head is still A"
+        );
+        fixer.merges.clear();
+        assert_eq!(
+            members(&fixer).map(|red| red.since),
+            Some(Time(700)),
+            "no merge is recorded"
+        );
+    }
+
+    // What a merge gives its head: the tests and the named checks that passed in the runs of the full workflows of the
+    // commit checked and failed in none of them. A test or check that failed in a run is not given, whatever another run
+    // of it found; a job that is no named check is not; a named check with no job of its name there is not; a named check
+    // whose job was cancelled, having no conclusion, is not; nor is one that passed in a run of another commit of the work.
+    #[test]
+    fn a_merge_gives_its_head_only_what_passed_in_the_full_workflows_of_the_commit_checked_and_failed_in_none() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut found = work_of(80);
+        says(&mut found, 1, "main at M");
+        let mut fixer = merged_fix(
+            &[("t", true), ("flaky", true), ("slow", true)],
+            vec![
+                job("lint", true, true),
+                job("page", true, false),
+                job("format", false, true),
+                job("typecheck", true, true),
+                Job {
+                    passed: None,
+                    ..job("build", true, true)
+                },
+            ],
+        );
+        // A second run of the same commit found `flaky` failing and `typecheck` failing.
+        push(
+            &mut fixer,
+            31,
+            with_jobs(
+                reading("run/2/round/1", Source::Full, "F", &[("flaky", false)]),
+                vec![job("typecheck", false, true)],
+            ),
+        );
+        // The work's full workflows on another commit of it passed `older` and `older_check`: the merge gives what its own
+        // check judged, not what the work found on any commit.
+        push(
+            &mut fixer,
+            32,
+            with_jobs(
+                reading("run/1/round/1", Source::Full, "OLDER", &[("older", true)]),
+                vec![job("older_check", true, true)],
+            ),
+        );
+        let known = known_of_project(&[member(1, &found, &block, false), member(2, &fixer, &block, true)]);
+        assert_eq!(known.len(), 1, "one head has a reading: {known:?}");
+        assert_eq!(known[0].head, "M");
+        assert_eq!(
+            known[0].tests,
+            BTreeMap::from([("slow".to_string(), true), ("t".to_string(), true)]),
+            "`flaky` failed in a run of the commit checked, and `older` passed in a run of another commit"
+        );
+        assert_eq!(
+            known[0].checks,
+            BTreeMap::from([("lint".to_string(), true)]),
+            "`page` is no named check, `build` was cancelled, `format` and `typecheck` failed in a run, and `older_check` passed in a run of another commit"
+        );
+    }
+
+    // What is known of a head of main is the latest reading of each test and check on it, of every work of the project, and
+    // only of a head the works have been told last.
+    #[test]
+    fn what_is_known_of_a_head_of_main_is_the_latest_reading_on_the_head_main_has() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(60);
+        says(&mut work, 1, "main at A");
+        check(
+            &mut work,
+            5,
+            "1",
+            "C",
+            "A",
+            &[("t", false), ("u", true)],
+            &[("t", false), ("u", true)],
+        );
+        check(&mut work, 15, "2", "D", "A", &[("t", false)], &[("t", true)]);
+        // A head main has left is no head the works are told.
+        check(&mut work, 25, "3", "E", "B", &[("t", false)], &[("t", false)]);
+        let known = known_of_project(&[member(1, &work, &block, false)]);
+        assert_eq!(
+            known,
+            [Known {
+                head: "A".to_string(),
+                tests: BTreeMap::from([("t".to_string(), true), ("u".to_string(), true)]),
+                checks: BTreeMap::new(),
+            }]
+        );
     }
 }

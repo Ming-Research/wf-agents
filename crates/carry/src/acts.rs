@@ -247,6 +247,7 @@ impl<H: Host> Rounds for Acts<H> {
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(round.lines.test_time)
             .known_tests(round.known_tests.clone())
+            .known_on_main(round.lines.on_main.clone())
             .began(began(&round));
         let inner = self.inner.clone();
         tokio::spawn(async move {
@@ -489,6 +490,25 @@ impl<H: Host> Inner<H> {
                 self.merged.notify_one();
                 let merged = merged_or_failed(merged, &project.main, &words.merge);
                 let merged = merged?;
+                // What the check found of the commit it judged holds of the commit the merge landed where the two have
+                // the same tree: the merge is kept with both, so that main's new head has what the check found. Where
+                // they have not, or cannot be told to have, nothing is kept, and the round says so.
+                let mut said = Said::default();
+                if let Some(checked) = checked.as_deref() {
+                    let slots = [
+                        ("main", project.main.as_str()),
+                        ("checked", checked),
+                        ("commit", merged.as_str()),
+                    ];
+                    match same_tree(&project.repo, checked, &merged).await {
+                        Ok(true) => stop.merged(checked, &merged),
+                        Ok(false) => said.observations.push(fill(&words.merge.different_tree, &slots)),
+                        Err(why) => {
+                            let slots = [slots[0], slots[1], slots[2], ("why", why.as_str())];
+                            said.observations.push(fill(&words.merge.trees_unread, &slots));
+                        }
+                    }
+                }
                 let content = fill(
                     &words.merge.text,
                     &[
@@ -497,7 +517,10 @@ impl<H: Host> Inner<H> {
                         ("head", &merged),
                     ],
                 );
-                Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
+                Ok(Done::HandsIn(Box::new(Came {
+                    said,
+                    ..Came::hands_in(prose(&outputs, &content))
+                })))
             }
             "deliver" => {
                 let content = delivered(&round.item.depends_on, &words.deliver);
@@ -593,6 +616,25 @@ impl<H: Host> Inner<H> {
                 () = self.merged.notified() => {}
             }
         }
+    }
+}
+
+/// Whether two commits of the repository have the same tree; why where that cannot be told.
+async fn same_tree(repo: &std::path::Path, one: &str, other: &str) -> Result<bool, String> {
+    let (one, other) = (format!("{one}^{{tree}}"), format!("{other}^{{tree}}"));
+    let said = git::said(repo, &["rev-parse", &one, &other]).await?;
+    if !said.ok {
+        let why = if said.err.trim().is_empty() {
+            &said.out
+        } else {
+            &said.err
+        };
+        return Err(why.trim().to_string());
+    }
+    let trees: Vec<&str> = said.out.lines().map(str::trim).collect();
+    match trees.as_slice() {
+        [first, second] => Ok(first == second),
+        _ => Err(format!("git gave {} trees for two commits", trees.len())),
     }
 }
 
