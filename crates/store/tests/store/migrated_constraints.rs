@@ -108,53 +108,51 @@ fn the_check_constraints_of_a_new_file_are_those_the_schema_writes() {
     );
 }
 
-// A migrated file holds the `CHECK` constraints of each table that a new file does: a migration that makes a table anew
-// without one leaves rows that a new file would refuse, and `PRAGMA table_info` does not say so.
-#[test]
-fn a_migrated_file_holds_the_check_constraints_a_new_file_holds() {
-    let new = Db::new();
-    new.open();
-    assert_eq!(checks(&migrated().path), checks(&new.path));
+/// How each table is stored, as `PRAGMA table_list` says: its rowid or none, strict or not, and how many columns.
+fn kinds(path: &Path) -> BTreeSet<(String, String, i64, i64, i64)> {
+    let db = Connection::open(path).expect("the database opens");
+    let mut query = db
+        .prepare("SELECT name, type, ncol, wr, strict FROM pragma_table_list WHERE schema = 'main'")
+        .expect("the tables are listed");
+    let rows = query
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+        })
+        .expect("the tables are listed");
+    rows.collect::<Result<_, _>>().expect("the tables are listed")
 }
 
-// A table is stored as it is in a new file, with its rowid or without, strict or not: what `PRAGMA table_list` says.
+/// Every object of the file that is not a table and that a statement made, by its type, its name and the table it is on:
+/// an index, a trigger, a view.
+fn objects(path: &Path) -> BTreeSet<(String, String, String)> {
+    let db = Connection::open(path).expect("the database opens");
+    let mut query = db
+        .prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE type != 'table' AND sql IS NOT NULL")
+        .expect("the objects are listed");
+    let rows = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the objects are listed");
+    rows.collect::<Result<_, _>>().expect("the objects are listed")
+}
+
+// A migrated file holds what a new file holds of what the columns, the indexes and the keys of its tables (`shape`) do
+// not say, read from one migrated file, which is the cost of the test: the `CHECK` constraints of each table (a
+// migration that makes a table anew without one leaves rows that a new file would refuse); how each table is stored,
+// with its rowid or without, strict or not (a migration that makes a table anew another way leaves its columns, indexes
+// and keys as they were); and every object that is not a table, by name and by the table it is on (a migration that
+// leaves a trigger or a view behind leaves every table as it was).
 #[test]
-fn a_migrated_file_stores_each_table_as_a_new_file_does() {
-    fn kinds(path: &Path) -> BTreeSet<(String, String, i64, i64, i64)> {
-        let db = Connection::open(path).expect("the database opens");
-        let mut query = db
-            .prepare("SELECT name, type, ncol, wr, strict FROM pragma_table_list WHERE schema = 'main'")
-            .expect("the tables are listed");
-        let rows = query
-            .query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
-            })
-            .expect("the tables are listed");
-        rows.collect::<Result<_, _>>().expect("the tables are listed")
-    }
+fn a_migrated_file_holds_what_a_new_file_holds_beyond_the_columns_indexes_and_keys_of_its_tables() {
     let new = Db::new();
     new.open();
     let in_a_new_file = kinds(&new.path);
     assert!(in_a_new_file.len() > 60, "{in_a_new_file:?}");
-    assert_eq!(kinds(&migrated().path), in_a_new_file);
-}
-
-// Of what is not a table (an index a statement made, a trigger, a view) a migrated file holds what a new file holds, by
-// name and by the table it is on, and nothing the schema does not make: a migration that leaves one behind is a fault,
-// and the lists of the keys and indexes of a table do not show a trigger or a view at all.
-#[test]
-fn a_migrated_file_holds_the_objects_that_are_not_tables_that_a_new_file_holds() {
-    fn objects(path: &Path) -> BTreeSet<(String, String, String)> {
-        let db = Connection::open(path).expect("the database opens");
-        let mut query = db
-            .prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE type != 'table' AND sql IS NOT NULL")
-            .expect("the objects are listed");
-        let rows = query
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .expect("the objects are listed");
-        rows.collect::<Result<_, _>>().expect("the objects are listed")
-    }
-    let new = Db::new();
-    new.open();
-    assert_eq!(objects(&migrated().path), objects(&new.path));
+    let migrated = migrated();
+    assert_eq!(checks(&migrated.path), checks(&new.path), "the CHECK constraints");
+    assert_eq!(kinds(&migrated.path), in_a_new_file, "how the tables are stored");
+    assert_eq!(
+        objects(&migrated.path),
+        objects(&new.path),
+        "the objects that are not tables"
+    );
 }
