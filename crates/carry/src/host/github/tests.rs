@@ -7,6 +7,7 @@
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
+//! - `looking`: what the check of the settings reads of GitHub for a project, which changes nothing there.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
 //! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
@@ -15,6 +16,7 @@ mod again;
 mod continued;
 mod ended;
 mod ends;
+mod looking;
 mod looks;
 mod nightly;
 mod nightly_edges;
@@ -1310,7 +1312,7 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         GitHub::from_settings(
             (&github, app),
             &repo.project,
-            &repo.data,
+            (&repo.data, &repo.data.join("gh")),
             (INSTALLATION, machines(), clock.clone()),
             |_| None,
             (ci, &merging()),

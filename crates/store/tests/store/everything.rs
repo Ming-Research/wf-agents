@@ -5,7 +5,7 @@
 //! if it had never been set.
 
 use store::{
-    AccountAct, AccountRecord, AccountTaker, PauseBatch, RetiredPause, SCHEMA_VERSION, SlotsRecord, StopAct,
+    AccountAct, AccountRecord, AccountTaker, Fault, PauseBatch, RetiredPause, SCHEMA_VERSION, SlotsRecord, StopAct,
     StopRecord, Switch,
 };
 
@@ -291,6 +291,57 @@ fn every_account_added_removed_and_taken_is_given_back_in_order_with_its_name_an
     assert_eq!(store.accounts(), Ok(kept.to_vec()));
     drop(store);
     assert_eq!(db.open().accounts(), Ok(kept.to_vec()));
+}
+
+#[test]
+fn the_accounts_of_a_file_are_read_without_opening_it_to_write_and_the_file_is_left_as_it_was() {
+    let db = Db::new();
+    let mut store = db.open();
+    let kept = [
+        AccountRecord {
+            name: "work".to_string(),
+            what: AccountAct::Added,
+            at: Time(START),
+            taker: AccountTaker::Owner,
+            left_resets: None,
+        },
+        AccountRecord {
+            name: "work".to_string(),
+            what: AccountAct::Taken,
+            at: Time(START + 1000),
+            taker: AccountTaker::Engine,
+            left_resets: Some(Time(START + 900_000)),
+        },
+    ];
+    for record in &kept {
+        store.keep_account(record).expect("it is kept");
+    }
+    drop(store);
+    let before = dump(&db.path);
+    assert_eq!(Store::read_accounts(&db.path), Ok(kept.to_vec()));
+    assert_eq!(dump(&db.path), before, "the read changed the database");
+}
+
+#[test]
+fn the_accounts_of_a_file_that_is_not_there_or_is_of_another_version_are_not_read_and_nothing_is_made() {
+    let db = Db::new();
+    assert!(Store::read_accounts(&db.path).is_err(), "no file is there to read");
+    assert!(!db.path.exists(), "the read made a file");
+    let file = Connection::open(&db.path).expect("the database opens");
+    file.execute_batch(
+        "CREATE TABLE schema_version (version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES (999);",
+    )
+    .expect("the database is made");
+    drop(file);
+    let before = dump(&db.path);
+    assert_eq!(
+        Store::read_accounts(&db.path),
+        Err(Fault::Schema {
+            found: Some(999),
+            expected: SCHEMA_VERSION
+        })
+    );
+    assert_eq!(dump(&db.path), before, "the read changed the database");
 }
 
 /// The tables a file holds, by their names.

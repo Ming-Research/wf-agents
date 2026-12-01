@@ -185,6 +185,17 @@ pub struct Runners {
     pub organisation: Option<Layer>,
 }
 
+/// How many requests the engine's GitHub App may still make to GitHub's REST API, and when the count starts again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RateLimit {
+    /// How many requests it may make in the window.
+    pub limit: u64,
+    /// How many of them it has left.
+    pub remaining: u64,
+    /// When the window ends and the count starts again, in milliseconds since 1970.
+    pub resets: u64,
+}
+
 /// A file a run uploaded: its path in the artifact, with `/` between its parts, and its bytes.
 pub type File = (String, Vec<u8>);
 
@@ -262,6 +273,9 @@ pub trait Api: Send + Sync + 'static {
     /// The runners the repository's workflows may run on, as the repository and, where an organisation owns it, the
     /// organisation list them; a layer that cannot be read says why, and does not fail the other.
     fn runners(&self) -> impl Future<Output = Runners> + Send;
+
+    /// How many requests the App may still make, as GitHub counts them; asking is no request that counts.
+    fn rate_limit(&self) -> impl Future<Output = Result<RateLimit, Failed>> + Send;
 
     /// The files of the artifact of this name that the run uploaded; none where it uploaded none so named.
     fn artifact(&self, run: u64, name: &str) -> impl Future<Output = Result<Option<Vec<File>>, Failed>> + Send;

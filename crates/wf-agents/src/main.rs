@@ -65,6 +65,9 @@ enum Command {
     /// A flow's definition: a directory holding `flow.toml` and one file for each cell.
     #[command(subcommand)]
     Flow(FlowCommand),
+    /// The installation's settings, which the engine reads as it starts.
+    #[command(subcommand)]
+    Settings(SettingsCommand),
     /// Runs the engine: drives every work of the store in the data directory on the flows given, and serves the
     /// owner's pages on the loopback address. Its agents run with the command line, its acts with git in the project's
     /// repository, as the installation's settings say; or, with a script, the agents, the acts and the tools follow
@@ -750,6 +753,44 @@ struct At {
 }
 
 #[derive(Subcommand)]
+enum SettingsCommand {
+    /// Checks, without starting the engine, what the engine would find wrong as it starts, and what it would read of
+    /// the outside with this program: the settings file, the flows, each project's declaration (`wf-agents.toml` on its
+    /// main) and the files outside the flows that the carriers need, every fault said at once; then, of each project
+    /// on GitHub that is not held, the reads the engine makes of GitHub, how many requests the GitHub App may still
+    /// make, and whether the agents' program starts and its service answers under an account, with the account's
+    /// usage. It fails where it found a fault or a project would be held. It only reads: nothing is written to the
+    /// data directory, GitHub or a project's repository, and the program's own flows are taken out into a temporary
+    /// directory. The agents' service answers one short request, which a little of the account's usage pays for.
+    Check {
+        /// The data directory the engine runs on, whose installation id, store and the agents' program's directory are
+        /// read.
+        #[arg(long)]
+        data: PathBuf,
+        /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
+        /// Where the program's own flows are checked, `--program-flow` is given instead.
+        #[arg(
+            long = "flow",
+            required_unless_present = "program_flows",
+            conflicts_with = "program_flows"
+        )]
+        flows: Vec<PathBuf>,
+        /// The name of a flow the program carries, checked as `wf-agents run --program-flow` would run it; given once
+        /// for each flow, in the order the flow page lists them. The flows are those of the source the program was built
+        /// from.
+        #[arg(long = "program-flow", value_name = "NAME")]
+        program_flows: Vec<String>,
+        /// The installation's settings; `install.toml` in the data directory where none is given.
+        #[arg(long)]
+        settings: Option<PathBuf>,
+        /// The account the agents' program is asked under; the account the data directory's store says is in use where
+        /// none is given.
+        #[arg(long)]
+        account: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum FlowCommand {
     /// Compiles the definition in a directory: prints each fault with its file and field and fails, or prints a line
     /// saying what it compiled to.
@@ -833,6 +874,22 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        Command::Settings(SettingsCommand::Check {
+            data,
+            flows,
+            program_flows,
+            settings,
+            account,
+        }) => {
+            let flows = if program_flows.is_empty() {
+                running::Flows::Directories(flows)
+            } else {
+                running::Flows::Program(program_flows)
+            };
+            // default: an omitted `--settings` is the `install.toml` of the data directory, as the option documents.
+            let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
+            running::check(&data, &flows, &settings, account.as_deref())
         }
         Command::Run {
             data,

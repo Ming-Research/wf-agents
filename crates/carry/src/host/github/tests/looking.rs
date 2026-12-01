@@ -1,0 +1,191 @@
+//! What the check of the settings reads of GitHub for a project: the reads the engine makes, each said by what it came
+//! to; what cannot be read said with GitHub's words, and every other read made all the same; and no request that changes
+//! anything.
+
+use work::Time;
+
+use super::super::api::{Past, RateLimit, Runner};
+use super::*;
+
+/// When the reads are made, in milliseconds since 1970: some night in 2026.
+const NOW: u64 = 1_795_000_000_000;
+
+/// The requests that change something on GitHub, by the name the fake keeps of each.
+const WRITES: [&str; 9] = [
+    "open", "merge", "delete", "dispatch", "cancel", "edit", "ready", "close", "reopen",
+];
+
+/// The tests' project with its fast workflow on a runner of its own and a nightly workflow.
+fn hub() -> Hub {
+    Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("the tests' project declares its CI");
+        ci.fast.runner = "14900k".to_string();
+        ci.nightly = Some(flow::agents::CiNightly {
+            workflows: vec!["nightly.yml".to_string()],
+            results: "test-results".to_string(),
+        });
+    })
+}
+
+/// A nightly run that passed, an hour before the reads.
+fn passed() -> Past {
+    Past {
+        id: 7,
+        url: "https://github.example/actions/runs/7".to_string(),
+        commit: "commit-7".to_string(),
+        completed: true,
+        conclusion: Some("success".to_string()),
+        started: NOW - 7_200_000,
+        ended: Some(NOW - 3_600_000),
+    }
+}
+
+fn online(label: &str) -> Runner {
+    Runner {
+        online: true,
+        labels: vec![label.to_string()],
+    }
+}
+
+// Every read of a project is made, in the order of what it reads, and each is said by what it found; and nothing is
+// asked of GitHub that changes anything: of the requests it knows, only reads. Fails where a read is left out, where the
+// count of the App's requests is read with the project's, or where a request that writes is made.
+#[tokio::test]
+async fn each_read_the_engine_makes_of_a_project_is_made_and_said_and_none_of_them_writes() {
+    let hub = hub();
+    let github = hub.github();
+    github.scheduled("nightly.yml", "main", passed(), Vec::new(), None);
+    github.lists_runners(Ok(vec![online("14900k"), online("other")]), None);
+    github.limits(Ok(RateLimit {
+        limit: 5000,
+        remaining: 4990,
+        resets: NOW + 600_000,
+    }));
+    let looked = hub.host.look(Time(NOW)).await;
+    let said: Vec<(&str, bool)> = looked
+        .iter()
+        .map(|read| (read.what.as_str(), read.said.is_ok()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("the runs of ci.yml on main", true),
+            ("the runs of fast.yml on main", true),
+            ("the latest run of nightly.yml on main", true),
+            ("the open pull requests", true),
+            ("the pull requests whose head is main", true),
+            ("whether a runner labelled 14900k is online", true),
+        ]
+    );
+    assert_eq!(
+        github.calls(),
+        ["runs", "runs", "latest_runs", "open_pulls", "pulls", "runners"],
+        "the reads the engine makes, once each, and the count of the App's requests apart"
+    );
+    let rate = hub.host.rate(Time(NOW)).await;
+    assert_eq!(
+        rate.said,
+        Ok("4990 of 5000 are left, and the count starts again in 10 minutes".to_string())
+    );
+    let calls = github.calls();
+    assert_eq!(calls.last(), Some(&"rate_limit"));
+    assert!(
+        calls.iter().all(|call| !WRITES.contains(call)),
+        "a request that changes something was made: {calls:?}"
+    );
+}
+
+// A workflow with a run is read for its jobs too, the newest run's, as the engine reads them to judge it.
+#[tokio::test]
+async fn the_newest_run_of_a_workflow_is_read_for_its_jobs() {
+    let hub = hub();
+    let github = hub.github();
+    let job = |id: u64| Check {
+        id,
+        name: "test".to_string(),
+        outcome: Outcome::Passed,
+        url: None,
+        took: None,
+        queued: None,
+    };
+    github.ran("fast.yml", "main", vec![job(1), job(2)]);
+    github.lists_runners(Ok(vec![online("14900k")]), None);
+    let looked = hub.host.look(Time(NOW)).await;
+    let jobs = (looked.iter())
+        .find(|read| read.what.starts_with("the jobs of the newest run of fast.yml, "))
+        .unwrap_or_else(|| panic!("the jobs are read: {looked:?}"));
+    assert_eq!(jobs.said, Ok("2 jobs".to_string()));
+    assert!(jobs.what.ends_with("/actions/runs/1000"), "{}", jobs.what);
+    assert_eq!(
+        github.calls(),
+        ["runs", "runs", "jobs", "latest_runs", "open_pulls", "pulls", "runners"]
+    );
+}
+
+// What GitHub refuses or cannot say is said with its words, one fault for each read, and every read after it is made
+// all the same: a check that stopped at the first would leave the owner to find the rest one at a time. Fails where a
+// read that fails stops the others, where a runner that is offline passes, or where none left of the App's requests is
+// said as well.
+#[tokio::test]
+async fn what_cannot_be_read_is_said_with_githubs_words_and_the_other_reads_are_made() {
+    let hub = hub();
+    let github = hub.github();
+    github.refuse_runs("HTTP 403: API rate limit exceeded");
+    github.refuse_listing("HTTP 502: Bad Gateway");
+    github.scheduled("nightly.yml", "main", passed(), Vec::new(), None);
+    github.lists_runners(
+        Err("HTTP 403: Resource not accessible by integration".to_string()),
+        None,
+    );
+    let looked = hub.host.look(Time(NOW)).await;
+    let said = |what: &str| {
+        (looked.iter().find(|read| read.what == what))
+            .unwrap_or_else(|| panic!("{what} is read: {looked:?}"))
+            .said
+            .clone()
+    };
+    for workflow in ["ci.yml", "fast.yml"] {
+        let why = said(&format!("the runs of {workflow} on main")).expect_err(workflow);
+        assert!(why.contains("API rate limit exceeded"), "{why}");
+    }
+    assert!(said("the latest run of nightly.yml on main").is_ok());
+    assert!(said("the open pull requests").expect_err("refused").contains("502"));
+    assert!(said("the pull requests whose head is main").is_ok());
+    let why = said("whether a runner labelled 14900k is online").expect_err("unknown");
+    assert!(
+        why.starts_with("it cannot be told: ") && why.contains("Resource not accessible"),
+        "{why}"
+    );
+    assert_eq!(looked.len(), 6, "{looked:?}");
+    // A runner that is listed and offline is no runner online.
+    github.lists_runners(
+        Ok(vec![Runner {
+            online: false,
+            labels: vec!["14900k".to_string()],
+        }]),
+        None,
+    );
+    let offline = hub.host.look(Time(NOW)).await;
+    let why = (offline.iter())
+        .find(|read| read.what == "whether a runner labelled 14900k is online")
+        .and_then(|read| read.said.clone().err())
+        .expect("an offline runner is a fault");
+    assert_eq!(why, "no runner of that label is online");
+    // The App's requests: none left is a fault, and a count GitHub will not give is one.
+    github.limits(Ok(RateLimit {
+        limit: 5000,
+        remaining: 0,
+        resets: NOW + 90_000,
+    }));
+    let rate = hub.host.rate(Time(NOW)).await;
+    assert_eq!(rate.said, Err("none is left: it starts again in 2 minutes".to_string()));
+    github.limits(Err("HTTP 404: Not Found"));
+    assert!(
+        hub.host
+            .rate(Time(NOW))
+            .await
+            .said
+            .expect_err("refused")
+            .contains("404")
+    );
+}

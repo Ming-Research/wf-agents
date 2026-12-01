@@ -16,7 +16,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::Credential;
 use super::api::{
-    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, Outcome, Past, Pull, Run, Runner, Runners, State,
+    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, Outcome, Past, Pull, RateLimit, Run, Runner, Runners,
+    State,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -453,6 +454,21 @@ impl Api for Gh {
             repository,
             organisation,
         }
+    }
+
+    async fn rate_limit(&self) -> Result<RateLimit, Failed> {
+        let listed = self.json("GET", "rate_limit", None, &[200]).await?;
+        let core = &listed["resources"]["core"];
+        let number = |key: &str| {
+            core[key]
+                .as_u64()
+                .ok_or_else(|| format!("GitHub's answer to GET rate_limit has no `resources.core.{key}`"))
+        };
+        Ok(RateLimit {
+            limit: number("limit")?,
+            remaining: number("remaining")?,
+            resets: number("reset")?.saturating_mul(1000),
+        })
     }
 
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<File>>, Failed> {

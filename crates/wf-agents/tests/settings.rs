@@ -1,0 +1,89 @@
+//! `wf-agents settings check`, run as the command: the settings are checked without an engine being started, every
+//! fault is said at once, the command fails where there is one, and nothing is written to the data directory.
+
+#[macro_use]
+extern crate test_support;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// The directory of the engineer's flow, as the repository defines it.
+fn engineer() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer")
+}
+
+fn check(data: &Path, settings: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_wf-agents"))
+        .args(["settings", "check", "--data"])
+        .arg(data)
+        .arg("--flow")
+        .arg(engineer())
+        .arg("--settings")
+        .arg(settings)
+        .output()
+        .expect("the command runs")
+}
+
+/// The names of what a directory holds.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = (std::fs::read_dir(dir).expect("the directory reads"))
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+// Two keys of the settings that the program does not know are both said, with where each is, and the command fails; no
+// engine is started, no port is bound, and the data directory is left as it was. Fails where only the first of the keys
+// is said, where the command succeeds, or where anything is written to the data directory.
+#[test]
+fn every_unknown_key_of_the_settings_is_said_at_once_and_the_data_directory_is_left_as_it_was() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("the data directory");
+    let settings = dir.path().join("install.toml");
+    std::fs::write(&settings, "retired_one = 1\nretired_two = \"x\"\n").expect("the settings are written");
+    let out = check(&data, &settings);
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("retired_one") && said.contains("retired_two"), "{said}");
+    assert!(said.contains("faults found"), "{said}");
+    assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert_eq!(
+        names(&data),
+        Vec::<String>::new(),
+        "the check wrote to the data directory"
+    );
+}
+
+// A data directory that is none is said by its path, and the command fails with nothing made. Fails where the check goes
+// on in a directory that is not there, or makes it.
+#[test]
+fn a_data_directory_that_is_none_is_said_and_not_made() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let none = dir.path().join("none");
+    let out = check(&none, &dir.path().join("install.toml"));
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains(&none.display().to_string()), "{said}");
+    assert!(said.contains("no such directory"), "{said}");
+    assert!(!none.exists());
+}
+
+// The program's own flows are named as `run` names them, and the two ways of giving flows are not given together. Fails
+// where both are taken.
+#[test]
+fn flows_of_directories_and_the_programs_own_are_not_given_together() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let out = Command::new(env!("CARGO_BIN_EXE_wf-agents"))
+        .args(["settings", "check", "--data"])
+        .arg(dir.path())
+        .arg("--flow")
+        .arg(engineer())
+        .args(["--program-flow", "engineer"])
+        .output()
+        .expect("the command runs");
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("cannot be used with"), "{said}");
+}

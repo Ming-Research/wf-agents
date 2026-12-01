@@ -14,14 +14,23 @@ pub const INSTALLATION: &str = "installation";
 
 /// The installation's id, read from its file in the data directory, or made and written there where there is none.
 pub fn installation(data: &Path) -> Result<Uuid, String> {
+    if let Some(id) = installation_made(data)? {
+        return Ok(id);
+    }
+    let path = data.join(INSTALLATION);
+    let id = Uuid::new_v4();
+    std::fs::write(&path, format!("{id}\n")).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(id)
+}
+
+/// The id of the installation as it is kept in `data`, read and never made: none where the directory holds none yet.
+pub fn installation_made(data: &Path) -> Result<Option<Uuid>, String> {
     let path = data.join(INSTALLATION);
     match std::fs::read_to_string(&path) {
-        Ok(text) => Uuid::parse_str(text.trim()).map_err(|e| format!("{}: not an id: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let id = Uuid::new_v4();
-            std::fs::write(&path, format!("{id}\n")).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(id)
-        }
+        Ok(text) => Uuid::parse_str(text.trim())
+            .map(Some)
+            .map_err(|e| format!("{}: not an id: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }

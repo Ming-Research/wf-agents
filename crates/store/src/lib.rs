@@ -621,6 +621,21 @@ impl Store {
         Ok(store)
     }
 
+    /// The accounts the store at this path keeps, in the order they were kept, read without changing the store: the file
+    /// is opened for reading alone, so that it is neither made nor migrated, and one made with another version of the
+    /// schema than this code's is refused, as a store opened to be written is, because the table of accounts of
+    /// another version may not be this one's.
+    pub fn read_accounts(path: impl AsRef<Path>) -> Result<Vec<AccountRecord>, Fault> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        match version(&db)? {
+            Some(SCHEMA_VERSION) => Store { db }.accounts(),
+            found => Err(Fault::Schema {
+                found,
+                expected: SCHEMA_VERSION,
+            }),
+        }
+    }
+
     /// A store kept in memory alone, for tests.
     pub fn in_memory() -> Result<Store, Fault> {
         Store::start(Connection::open_in_memory()?)

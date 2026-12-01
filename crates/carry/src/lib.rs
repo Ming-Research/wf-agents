@@ -55,6 +55,7 @@ mod held;
 mod host;
 mod kept;
 pub mod keychain;
+pub mod look;
 pub mod outside;
 pub mod permissions;
 mod process;
@@ -263,18 +264,18 @@ fn carry_keeping(
                 (rounds, answers, watch, main, None)
             }
             Some(github) => {
-                // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means
-                // there is no home directory to withhold from the agents' view.
-                let env = |name: &str| std::env::var(name).ok();
-                let ci = declaration.ci.clone();
-                let merging = (declaration.pull_request.as_ref())
-                    .ok_or_else(|| format!("projects.{name}: {} has no [pull_request]", flow::agents::DECLARATION))?;
-                let hosting = (tool.clone(), Some(words.check.clone()), beside.pull_request.clone());
+                let gh_dir = data.join("gh");
+                std::fs::create_dir_all(&gh_dir).map_err(|e| format!("projects.{name}: {}: {e}", gh_dir.display()))?;
                 let ids = (installation, machines.clone(), clock.clone());
-                let app = settings.github_app.as_ref();
-                let host =
-                    host::GitHub::from_settings((github, app), &project, &data, ids, env, (ci, merging), hosting)
-                        .map_err(|why| format!("projects.{name}: {why}"))?;
+                let at = (&project, &declaration, &beside);
+                let host = github_host(
+                    &name,
+                    (github, settings.github_app.as_ref()),
+                    at,
+                    &words.check,
+                    (&data, &gh_dir),
+                    ids,
+                )?;
                 let host = Arc::new(host);
                 host::GitHub::share_machines(&host);
                 let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
@@ -334,6 +335,29 @@ fn carry_keeping(
         tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
     };
     Ok((carriers, watches, declarations))
+}
+
+/// The host on GitHub of the project of this name, as the settings (`github`, and the App they name) and the project's
+/// declaration and the words beside the flows say, reached with `gh` as the App, whose configuration is kept in
+/// `gh_dir`, a directory that is there. The carriers and the check of the settings ([`look`]) make it the one way.
+fn github_host(
+    name: &str,
+    (github, app): (&settings::GitHub, Option<&settings::GitHubApp>),
+    (project, declaration, beside): (&Project, &flow::agents::Declaration, &flow::agents::Agents),
+    check: &flow::agents::Check,
+    (data, gh_dir): (&Path, &Path),
+    ids: (uuid::Uuid, Arc<host::github::Machines>, Arc<dyn service::Clock>),
+) -> Result<host::GitHub<host::github::Gh>, String> {
+    // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
+    // home directory to withhold from the agents' view.
+    let env = |name: &str| std::env::var(name).ok();
+    let merging = (declaration.pull_request.as_ref())
+        .ok_or_else(|| format!("projects.{name}: {} has no [pull_request]", flow::agents::DECLARATION))?;
+    let tool = beside.tools.get(tools::RUN_TESTS).cloned();
+    let hosting = (tool, Some(check.clone()), beside.pull_request.clone());
+    let ci = declaration.ci.clone();
+    host::GitHub::from_settings((github, app), project, (data, gh_dir), ids, env, (ci, merging), hosting)
+        .map_err(|why| format!("projects.{name}: {why}"))
 }
 
 /// The tool `query` as the files beside the flows say, on the store in `data`: always open, held to the bounds every
@@ -405,6 +429,8 @@ fn parts<H: Host>(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    use crate::{account, settings};
 
     // What keeps the carriers from being made that is in files outside the flows is said without making anything: the
     // App's key only where a project or the copies are on GitHub, and the program's directory where it is there. Fails

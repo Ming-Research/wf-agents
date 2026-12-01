@@ -8,6 +8,9 @@
 //! Before it touches the store it holds the data directory and has its port, so that an engine that cannot serve
 //! hands nothing out, and two engines never drive the same works: each would give every round under way to its own
 //! carriers, and both would carry it out.
+//!
+//! `wf-agents settings check` is the engine's start without the engine: it reads what the start reads, and what the
+//! engine reads of the outside, and changes nothing.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -527,6 +530,129 @@ fn holding(settings: &carry::Settings, shown: &Path) -> Option<PathBuf> {
         .cloned()
 }
 
+/// What a check of the settings found.
+#[derive(Debug, Default)]
+struct Checked {
+    /// What was read of the outside, each in a line.
+    found: Vec<String>,
+    /// Everything wrong, in the order it was found: what keeps the engine from starting, the projects it would hold, and
+    /// what could not be read of the outside.
+    wrong: Vec<String>,
+}
+
+impl Checked {
+    fn stopped(why: impl Into<String>) -> Checked {
+        Checked {
+            found: Vec::new(),
+            wrong: vec![why.into()],
+        }
+    }
+}
+
+/// `wf-agents settings check`: what the engine would find wrong with the installation's settings, the flows and each
+/// project's declaration, every fault at once, and then what it would read of the outside with this program, which no
+/// installed engine has yet read. Nothing is made, changed or written in the data directory or in a project, and
+/// nothing is asked of GitHub or of the agents' service but reads. Fails where anything is wrong, and where a project
+/// would be held.
+pub fn check(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) -> ExitCode {
+    let checked = checking(data, flows, settings, account);
+    checked.found.iter().for_each(|line| println!("{line}"));
+    checked.wrong.iter().for_each(|line| eprintln!("{line}"));
+    match checked.wrong.len() {
+        0 => {
+            println!("nothing is wrong with the settings, the flows and the declarations, and the outside answered");
+            ExitCode::SUCCESS
+        }
+        1 => {
+            eprintln!(
+                "1 fault found: the engine would not start, would hold a project, or would not reach the outside"
+            );
+            ExitCode::FAILURE
+        }
+        n => {
+            eprintln!(
+                "{n} faults found: the engine would not start, would hold a project, or would not reach the outside"
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The check itself. The program's own flows are taken out into a directory made for the check, not into the data
+/// directory. `account` is the account the agents' program is asked under; where none is named, the one the data
+/// directory's store says is in use.
+fn checking(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) -> Checked {
+    if !data.is_dir() {
+        return Checked::stopped(format!(
+            "{}: no such directory: the data directory is where the settings are checked against",
+            data.display()
+        ));
+    }
+    let temp = match tempfile::tempdir() {
+        Ok(temp) => temp,
+        Err(e) => return Checked::stopped(format!("a directory for the check cannot be made: {e}")),
+    };
+    let dirs = match flows {
+        Flows::Directories(dirs) => dirs.clone(),
+        Flows::Program(names) => match carried::take(temp.path(), carried::FLOWS, names) {
+            Ok(dirs) => dirs,
+            Err(why) => return Checked::stopped(why),
+        },
+    };
+    if dirs.is_empty() {
+        return Checked::stopped("no flow is given: the engine runs on at least one");
+    }
+    let reading = read(&dirs, &With::Settings(settings.to_path_buf()), data);
+    let mut checked = Checked {
+        found: Vec::new(),
+        wrong: reading.faults.iter().chain(&reading.held).cloned().collect(),
+    };
+    let Some(Read::Settings(read, beside)) = &reading.with else {
+        return checked;
+    };
+    let account = match account {
+        Some(name) => Some(name.to_string()),
+        None => match account_in_use(data) {
+            Ok(account) => account,
+            Err(why) => {
+                checked.wrong.push(why);
+                None
+            }
+        },
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            checked.wrong.push(format!("the check cannot read the outside: {e}"));
+            return checked;
+        }
+    };
+    let looked = runtime.block_on(carry::look::look(
+        read,
+        &crate::programs(),
+        data,
+        beside,
+        &reading.flows,
+        account,
+        temp.path(),
+    ));
+    checked.found = looked.found;
+    checked.wrong.extend(looked.faults);
+    checked
+}
+
+/// The account the agents run under as the store of the data directory says, read without opening the store to write;
+/// none where the directory holds no store yet.
+fn account_in_use(data: &Path) -> Result<Option<String>, String> {
+    let file = data.join(store::FILE);
+    if !file.exists() {
+        return Ok(None);
+    }
+    let records =
+        Store::read_accounts(&file).map_err(|e| format!("{}: the accounts cannot be read: {e}", file.display()))?;
+    Ok(driver::Accounts::new(records).in_use().map(str::to_string))
+}
+
 /// The levels of the items of an engine whose agents follow a script, which run on no model: one, `1`, at which every
 /// item is added.
 fn script_levels() -> Levels {
@@ -1008,6 +1134,138 @@ mod tests {
             read.faults
         );
         assert_eq!(read.held.len(), 1, "{:?}", read.held);
+    }
+
+    /// Every file and directory under `dir`, by its path from `dir`, with its size and the time it was changed: what a
+    /// directory holds, to see that a read left it as it was.
+    fn held_by(dir: &Path) -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut held = Vec::new();
+        let mut open = vec![dir.to_path_buf()];
+        while let Some(at) = open.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = std::fs::metadata(&path).unwrap();
+                if meta.is_dir() {
+                    open.push(path.clone());
+                }
+                let name = path.strip_prefix(dir).unwrap().display().to_string();
+                held.push((name, meta.len(), meta.modified().unwrap()));
+            }
+        }
+        held.sort();
+        held
+    }
+
+    // The settings that are right, on projects whose declarations are, say nothing wrong of themselves: what the check
+    // says is wrong is of the outside alone, which a data directory with no installation id cannot be read against, and
+    // that is said with why. Its flows are the program's own, taken out into a directory of the check's, and the data
+    // directory is as it was after the check. Fails where a fault of the settings, the flows or a declaration is said
+    // of right ones, where the program's flows are taken out into the data directory, or where the check writes to it.
+    #[test]
+    fn settings_that_are_right_say_nothing_wrong_but_what_of_the_outside_cannot_be_read_and_write_nothing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text);
+        let lacking = dir.path().join("lacking");
+        std::fs::write(lacking.join(flow::agents::DECLARATION), declaration()).unwrap();
+        git(&lacking, &["add", "."]);
+        git(&lacking, &["commit", "-q", "-m", "Declaration"]);
+        let before = held_by(&data);
+        let checked = checking(&data, &Flows::Program(vec!["engineer".to_string()]), &file, None);
+        assert!(
+            checked.wrong.iter().all(|line| line.starts_with("agents: ")),
+            "{:?}",
+            checked.wrong
+        );
+        assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
+        assert!(
+            checked.wrong[0].contains("holds no installation id"),
+            "{:?}",
+            checked.wrong
+        );
+        assert_eq!(held_by(&data), before, "the check changed the data directory");
+        assert!(!data.join("flows").exists());
+    }
+
+    // Every fault of the settings, every project held and what cannot be read of the outside are said by one check, each
+    // with where it is, and the check is then no success. Fails where one of them stops the others from being said.
+    #[test]
+    fn a_fault_of_the_settings_a_held_project_and_the_outside_are_said_by_one_check() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text.replace("slots = 2", "slots = 0"));
+        let checked = checking(&data, &Flows::Directories(vec![flows().join("engineer")]), &file, None);
+        let said = checked.wrong.join("\n");
+        assert!(said.contains("agents.slots: at least one round"), "{said}");
+        assert!(said.contains("projects.lacking: held"), "{said}");
+        assert!(
+            said.contains("agents: the data directory holds no installation id"),
+            "{said}"
+        );
+        assert_eq!(checked.wrong.len(), 3, "{said}");
+    }
+
+    // A settings file that does not fit its shape is said with each unknown key of it, and nothing of the outside is read
+    // of settings that are not read. Fails where only the first unknown key is said, or where the outside is read.
+    #[test]
+    fn every_unknown_key_of_a_settings_file_is_said_at_once_and_the_outside_is_not_read() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| {
+            format!("first_unknown = 1\nsecond_unknown = 2\n{text}")
+        });
+        let checked = checking(&data, &Flows::Directories(vec![flows().join("engineer")]), &file, None);
+        let said = checked.wrong.join("\n");
+        assert!(
+            said.contains("first_unknown") && said.contains("second_unknown"),
+            "{said}"
+        );
+        assert!(!said.contains("agents: "), "{said}");
+        assert!(checked.found.is_empty());
+    }
+
+    // A directory that is none, and a flow the program does not carry, are said and stop the check before anything is
+    // made. Fails where either is passed, or where something is made for them.
+    #[test]
+    fn a_data_directory_that_is_none_and_a_flow_the_program_does_not_carry_stop_the_check() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text);
+        let programs = Flows::Program(vec!["engineer".to_string()]);
+        let none = dir.path().join("none");
+        let checked = checking(&none, &programs, &file, None);
+        assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
+        assert!(checked.wrong[0].contains("no such directory"), "{:?}", checked.wrong);
+        assert!(!none.exists());
+        let before = held_by(&data);
+        let checked = checking(&data, &Flows::Program(vec!["nowhere".to_string()]), &file, None);
+        assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
+        assert!(
+            checked.wrong[0].starts_with("no flow nowhere is carried by this program"),
+            "{:?}",
+            checked.wrong
+        );
+        assert_eq!(held_by(&data), before);
+    }
+
+    // The account in use is the one the store's records say, read without the store being opened to write, and none
+    // where the directory holds no store. Fails where the store is made or changed by the read.
+    #[test]
+    fn the_account_in_use_is_read_from_the_store_and_a_directory_with_no_store_has_none() {
+        let dir = tempfile::tempdir().expect("a directory");
+        assert_eq!(account_in_use(dir.path()), Ok(None));
+        assert!(!dir.path().join(store::FILE).exists(), "the read made a store");
+        let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
+        let record = |name: &str, what: store::AccountAct, at: u64| store::AccountRecord {
+            name: name.to_string(),
+            what,
+            at: work::Time(1_795_000_000_000 + at),
+            taker: store::AccountTaker::Owner,
+            left_resets: None,
+        };
+        kept.keep_account(&record("work", store::AccountAct::Added, 0)).unwrap();
+        kept.keep_account(&record("work", store::AccountAct::Taken, 1000))
+            .unwrap();
+        drop(kept);
+        let before = held_by(dir.path());
+        assert_eq!(account_in_use(dir.path()), Ok(Some("work".to_string())));
+        assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
     }
 
     // A variable the flows give every agent's program that the installation's settings also keep of the engine's

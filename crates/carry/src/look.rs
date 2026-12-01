@@ -1,0 +1,408 @@
+//! What the check of the settings reads of the outside, with the build that would carry the works out, before it is
+//! installed: of each project on GitHub that is not held, the reads the engine makes of GitHub, which no test with a
+//! stand-in for GitHub has made with this build; how many requests the engine's GitHub App may still make; and whether
+//! the agents' program starts and its service answers under an account, the check the engine takes of the outside, with
+//! what the service says of the account's usage. Nothing is written: not to a project, not to GitHub, and not to the
+//! data directory, whose installation id and the agents' program's directory are read, the program run in a temporary
+//! copy of its directory.
+//!
+//! The one thing here that is not a read is what the engine does before each read as well: the App gets a token of its
+//! installation, and the agents' service answers one short request, which a little of the account's usage pays for.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use driver::{Found, Said};
+use service::{Clock, Heard, Outside, SystemClock};
+use uuid::Uuid;
+use work::Time;
+
+use crate::host::github::{Looked as Read, Machines};
+use crate::settings::Settings;
+use crate::{Registry, keychain, outside, projects, session};
+
+/// What the look found: what it read, each in a line, and what it could not, each in a line with why.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Looked {
+    pub found: Vec<String>,
+    pub faults: Vec<String>,
+}
+
+impl Looked {
+    /// What was read, said with where it was read, as what was found or as a fault by what it came to.
+    fn said(&mut self, at: &str, read: Read) {
+        match read.said {
+            Ok(said) => self.found.push(format!("{at}: {}: {said}", read.what)),
+            Err(why) => self.faults.push(format!("{at}: {}: {why}", read.what)),
+        }
+    }
+
+    fn join(&mut self, other: Looked) {
+        self.found.extend(other.found);
+        self.faults.extend(other.faults);
+    }
+}
+
+/// What a look reads against: the settings and what they name, the data directory, and when it is.
+struct Against<'a> {
+    settings: &'a Settings,
+    programs: &'a Registry,
+    data: &'a Path,
+    beside: &'a flow::agents::Agents,
+    /// The installation's id, where the data directory holds one.
+    installation: Option<Uuid>,
+    /// A directory that is there, for what the reads must keep.
+    temp: &'a Path,
+    now: Time,
+}
+
+/// What the engine reads of the outside, read once, as the settings and the declarations say: `account` is the account
+/// the agents' program is asked under, none where no account is in use. `temp` is a directory that is there, in which
+/// what the reads must keep is made, and which is the caller's to remove.
+pub async fn look(
+    settings: &Settings,
+    programs: &Registry,
+    data: &Path,
+    beside: &flow::agents::Agents,
+    flows: &[flow::Compiled],
+    account: Option<String>,
+    temp: &Path,
+) -> Looked {
+    let mut looked = Looked::default();
+    let installation = match session::installation_made(data) {
+        Ok(installation) => installation,
+        Err(why) => {
+            looked.faults.push(why);
+            None
+        }
+    };
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let now = match clock.now() {
+        Ok(now) => now,
+        Err(why) => {
+            looked.faults.push(format!("the clock cannot be read: {why}"));
+            return looked;
+        }
+    };
+    let against = Against {
+        settings,
+        programs,
+        data,
+        beside,
+        installation,
+        temp,
+        now,
+    };
+    let (github, agents) = tokio::join!(on_github(&against, flows, clock), of_the_agents(&against, account));
+    looked.join(github);
+    looked.join(agents);
+    looked
+}
+
+/// What is read of GitHub for each project that is on it and not held.
+async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<dyn Clock>) -> Looked {
+    let Against {
+        settings,
+        programs,
+        data,
+        beside,
+        installation,
+        temp,
+        now,
+    } = *against;
+    let mut looked = Looked::default();
+    let data = match std::path::absolute(data) {
+        Ok(data) => data,
+        Err(e) => {
+            looked.faults.push(format!("{}: {e}", data.display()));
+            return looked;
+        }
+    };
+    let gh_dir = temp.join("gh");
+    if let Err(e) = std::fs::create_dir_all(&gh_dir) {
+        looked.faults.push(format!(
+            "github: the directory of gh's configuration cannot be made: {e}"
+        ));
+        return looked;
+    }
+    let machines = Arc::new(Machines::new(clock.clone()));
+    // What is wrong with the declarations is said by the settings' own check, and a held project's, with it.
+    let (declared, _) = projects::declared(settings, programs, beside, flows);
+    let mut rated = false;
+    for (name, declared) in declared {
+        let Ok(declared) = declared else { continue };
+        let at = format!("projects.{name}");
+        let Some(github) = declared.settings.github.clone() else {
+            looked.found.push(format!(
+                "{at}: its host is its own repository, so nothing of it is read outside this machine"
+            ));
+            continue;
+        };
+        // default: a data directory with no installation id has started no round, so no run was made by one for a
+        // value to find, and the id only names the space that search is made in, which these reads make none in.
+        let id = installation.unwrap_or_else(Uuid::nil);
+        let ids = (id, machines.clone(), clock.clone());
+        let project = (&declared.settings, &declared.declaration, &declared.beside);
+        let app = settings.github_app.as_ref();
+        let host = match crate::github_host(
+            &name,
+            (&github, app),
+            project,
+            &beside.acts.check,
+            (&data, &gh_dir),
+            ids,
+        ) {
+            Ok(host) => host,
+            Err(why) => {
+                looked.faults.push(why);
+                continue;
+            }
+        };
+        for read in host.look(now).await {
+            looked.said(&at, read);
+        }
+        // The App's requests are shared by every project it serves: they are said once.
+        if !rated {
+            rated = true;
+            looked.said("github", host.rate(now).await);
+        }
+    }
+    looked
+}
+
+/// What the agents' program in use says of the outside under the account: that it starts, that the network reaches its
+/// service and that the service answers a short request, or which of them does not, and what the service says of the
+/// account's usage.
+async fn of_the_agents(against: &Against<'_>, account: Option<String>) -> Looked {
+    let Against {
+        settings,
+        programs,
+        data,
+        beside,
+        installation,
+        temp,
+        now,
+    } = *against;
+    let mut looked = Looked::default();
+    let (Some(program), true) = (
+        programs.get(&settings.agents.program).cloned(),
+        settings.agents.programs.contains_key(&settings.agents.program),
+    ) else {
+        // The settings' own check says that the program in use is none, or has no table.
+        return looked;
+    };
+    let Some(installation) = installation else {
+        looked.faults.push(format!(
+            "agents: the data directory holds no installation id, {}, so no account's token is kept for this installation \
+             and nothing is asked of the agents' service",
+            session::INSTALLATION
+        ));
+        return looked;
+    };
+    let profile = temp.join("profile");
+    match copy_files(&crate::account::profile(data), &profile) {
+        Ok(0) => {}
+        Ok(n) => looked.found.push(format!(
+            "agents: the program ran with its directory of settings as it is in the data directory, {n} files of it"
+        )),
+        Err(why) => {
+            looked.faults.push(format!(
+                "agents: the program's directory of settings cannot be copied: {why}"
+            ));
+            return looked;
+        }
+    }
+    let adding = program.adding(&settings.program().command);
+    let tokens = Arc::new(keychain::Keychain::new(
+        Path::new(keychain::SECURITY),
+        &installation,
+        adding,
+        program.token_life_ms(),
+    ));
+    let check = match outside::Check::of(settings, beside, tokens, &profile, program) {
+        Ok(check) => check,
+        Err(why) => {
+            looked.faults.push(format!("agents: {why}"));
+            return looked;
+        }
+    };
+    let under = match &account {
+        Some(name) => format!("the account {name}"),
+        None => "no account".to_string(),
+    };
+    let heard = check.check(account).await;
+    looked.join(heard_said(heard, &under, now));
+    looked
+}
+
+/// What the check of the outside heard, said: that the program started and its service answered, or what is down; and
+/// what the service said of the account's usage, each window with how much of it is used and when it resets.
+fn heard_said(heard: Heard, under: &str, now: Time) -> Looked {
+    let mut looked = Looked::default();
+    match heard.found {
+        Found::Well => looked.found.push(format!(
+            "agents: the program started under {under}, the network reached its service and the service answered a \
+             short request"
+        )),
+        Found::Down { why, resets, .. } => {
+            let resets = match resets {
+                Some(resets) => format!(" (its limit resets in {})", minutes(resets, now)),
+                None => String::new(),
+            };
+            looked.faults.push(format!("agents: under {under}: {why}{resets}"));
+        }
+    }
+    match heard.usage {
+        Some(Said::Windows(windows)) => {
+            for window in windows {
+                let used = window.utilization.map(|share| format!("{:.0}% used", share * 100.0));
+                let resets = window
+                    .resets
+                    .map(|resets| format!("resets in {}", minutes(resets, now)));
+                let warned = (!window.allowed).then(|| "the service warns of its limit".to_string());
+                let said: Vec<String> = [used, resets, warned].into_iter().flatten().collect();
+                looked.found.push(format!(
+                    "agents: under {under}: the usage window {}: {}",
+                    window.name,
+                    said.join(", ")
+                ));
+            }
+        }
+        Some(Said::Limit { resets }) => {
+            let resets = match resets {
+                Some(resets) => format!(", which resets in {}", minutes(resets, now)),
+                None => String::new(),
+            };
+            looked
+                .faults
+                .push(format!("agents: under {under}: the account is at its limit{resets}"));
+        }
+        None => {}
+    }
+    looked
+}
+
+/// How long from `now` to a time, in minutes, as the words say it.
+fn minutes(at: Time, now: Time) -> String {
+    match at.0.saturating_sub(now.0).div_ceil(60_000) {
+        1 => "1 minute".to_string(),
+        n => format!("{n} minutes"),
+    }
+}
+
+/// Copies the files directly in `from`, not what is in its directories, into `to`, which is made; how many were copied.
+/// A directory that is not there holds none.
+fn copy_files(from: &Path, to: &Path) -> Result<usize, String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    let entries = match std::fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut copied = 0;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().map_err(|e| e.to_string())?.is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name()))
+                .map_err(|e| format!("{}: {e}", entry.file_name().to_string_lossy()))?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+#[cfg(test)]
+mod tests {
+    use decide::run::Failure;
+    use driver::Window;
+
+    use super::*;
+
+    const NOW: Time = Time(1_795_000_000_000);
+
+    // What the check of the outside heard is said as what it is: well, with each window of usage and when it resets; or
+    // down, with the words of what is, and a limit that is reached with when it resets. Fails where a window is left
+    // out, where a limit is said as well, or where a fault is said as found.
+    #[test]
+    fn what_the_check_of_the_outside_heard_is_said_as_found_or_as_a_fault() {
+        let week = Window {
+            name: "seven_day".to_string(),
+            utilization: Some(0.04),
+            resets: Some(Time(NOW.0 + 7_200_000)),
+            allowed: true,
+        };
+        let warned = Window {
+            name: "five_hour".to_string(),
+            utilization: Some(0.9),
+            resets: None,
+            allowed: false,
+        };
+        let well = Heard {
+            found: Found::Well,
+            usage: Some(Said::Windows(vec![week, warned])),
+        };
+        let said = heard_said(well, "the account work", NOW);
+        assert_eq!(said.faults, Vec::<String>::new());
+        assert_eq!(
+            said.found,
+            [
+                "agents: the program started under the account work, the network reached its service and the service \
+                 answered a short request",
+                "agents: under the account work: the usage window seven_day: 4% used, resets in 120 minutes",
+                "agents: under the account work: the usage window five_hour: 90% used, the service warns of its limit",
+            ]
+        );
+        let down = Heard {
+            found: Found::Down {
+                failure: Failure::Offline,
+                why: "The network does not reach the agents' service.".to_string(),
+                resets: None,
+            },
+            usage: None,
+        };
+        let said = heard_said(down, "no account", NOW);
+        assert_eq!(said.found, Vec::<String>::new());
+        assert_eq!(
+            said.faults,
+            ["agents: under no account: The network does not reach the agents' service."]
+        );
+        let limited = Heard {
+            found: Found::Down {
+                failure: Failure::UsageLimit,
+                why: "You've hit your weekly limit".to_string(),
+                resets: Some(Time(NOW.0 + 60_000)),
+            },
+            usage: Some(Said::Limit {
+                resets: Some(Time(NOW.0 + 60_000)),
+            }),
+        };
+        let said = heard_said(limited, "the account work", NOW);
+        assert_eq!(said.found, Vec::<String>::new());
+        assert_eq!(
+            said.faults,
+            [
+                "agents: under the account work: You've hit your weekly limit (its limit resets in 1 minute)",
+                "agents: under the account work: the account is at its limit, which resets in 1 minute",
+            ]
+        );
+    }
+
+    // The program's directory is copied for the short request, files only and none of what is in a directory of it, so
+    // that what the program writes there is not written in the data directory's; and a directory that is not there is
+    // copied as none.
+    #[test]
+    fn the_programs_directory_is_copied_by_its_files_and_a_missing_one_is_none() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let from = dir.path().join("profile");
+        std::fs::create_dir_all(from.join("sessions")).unwrap();
+        std::fs::write(from.join("settings.json"), "{}").unwrap();
+        std::fs::write(from.join("sessions").join("one"), "kept").unwrap();
+        let to = dir.path().join("copy");
+        assert_eq!(copy_files(&from, &to), Ok(1));
+        assert_eq!(std::fs::read_to_string(to.join("settings.json")).unwrap(), "{}");
+        assert!(!to.join("sessions").exists());
+        let none = dir.path().join("none");
+        assert_eq!(copy_files(&dir.path().join("absent"), &none), Ok(0));
+        assert!(none.is_dir(), "the directory the program is given is there");
+    }
+}

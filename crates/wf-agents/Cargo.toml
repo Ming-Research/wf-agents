@@ -26,6 +26,8 @@ serde.workspace = true
 serde_json = "1.0.154"
 service = { path = "../service" }
 store = { path = "../store" }
+# The check of the settings makes a directory of its own, for the flows and the program's settings it reads, and removes it.
+tempfile.workspace = true
 tokio = { version = "1.53.1", features = ["macros", "net", "rt-multi-thread"] }
 web = { path = "../web" }
 
@@ -34,9 +36,10 @@ web = { path = "../web" }
 # project's declaration for which files are tests.
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 syn = { version = "3.0.10", features = ["full", "visit"] }
-tempfile.workspace = true
 test_support = { path = "../test_support" }
 toml.workspace = true
+# The times of the accounts a test keeps in a store.
+work = { path = "../work" }
 
 [lints]
 workspace = true
