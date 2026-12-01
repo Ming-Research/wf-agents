@@ -5,11 +5,11 @@
 //! if it had never been set.
 
 use store::{
-    AccountAct, AccountRecord, AccountTaker, Fault, PauseBatch, RetiredPause, SCHEMA_VERSION, SlotsRecord, StopAct,
-    StopRecord, Switch,
+    AccountAct, AccountRecord, AccountTaker, Fault, PauseBatch, RetiredPause, SlotsRecord, StopAct, StopRecord, Switch,
+    migration_names,
 };
 
-use super::opening::{SCHEMA_1, columns, versions};
+use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before, shape};
 use super::*;
 
 #[test]
@@ -166,7 +166,7 @@ fn a_file_made_before_the_switch_of_keeping_sessions_warm_was_kept_opens_keeping
     }
     let store = db.open();
     assert_eq!(store.keeping_warm(), Ok(true));
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
 }
 
 #[test]
@@ -178,8 +178,8 @@ fn a_pause_of_everything_kept_before_it_said_who_set_it_is_read_as_the_owners() 
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        // The migration that says who paused everything brings a file to version 7.
-        store::migrate(&file, 1, 7).expect("the migrations run");
+        // The file as it was before the migration that says who paused everything.
+        migrate_before(&file, "202611112000");
         for (paused, at) in [(1, 0), (0, 1000), (1, 2000)] {
             file.execute(
                 "INSERT INTO everything_paused (paused, time) VALUES (?1, ?2)",
@@ -198,7 +198,7 @@ fn a_pause_of_everything_kept_before_it_said_who_set_it_is_read_as_the_owners() 
         store.retired_pauses(),
         Ok(vec![pause(true, 0), pause(false, 1000), pause(true, 2000)])
     );
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
 }
 
 #[test]
@@ -215,12 +215,12 @@ fn a_file_made_before_the_pause_of_everything_was_kept_opens_with_none() {
     let store = db.open();
     assert_eq!(store.retired_pauses(), Ok(Vec::new()));
     assert_eq!(store.pause_batches(), Ok(Vec::new()));
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
     let new = Db::new();
     new.open();
     assert_eq!(
-        columns(&db.path),
-        columns(&new.path),
+        shape(&db.path),
+        shape(&new.path),
         "the migrated file has other tables than a new one"
     );
 }
@@ -378,31 +378,54 @@ fn files_beside(path: &Path) -> Vec<(String, (u64, std::time::SystemTime))> {
     files
 }
 
+// The accounts of a file that is not there, of one that holds the name of a migration the program does not have, and of
+// one that lacks the name of one it has, are not read, each refused with the names, and nothing is made or changed: no
+// file is made where none is, and the database is as it was. Fails where any of the three is read as if it were the
+// program's, or where the read makes or changes a file.
 #[test]
-fn the_accounts_of_a_file_that_is_not_there_or_is_of_another_version_are_not_read_and_nothing_is_made() {
+fn the_accounts_of_a_file_that_is_not_there_or_is_of_other_migrations_than_the_programs_are_not_read_and_nothing_is_made()
+ {
     let db = Db::new();
     assert!(Store::read_accounts(&db.path).is_err(), "no file is there to read");
     assert!(!db.path.exists(), "the read made a file");
+    db.open();
+    let last = migration_names()
+        .last()
+        .expect("the program has migrations")
+        .to_string();
     let file = Connection::open(&db.path).expect("the database opens");
-    file.execute_batch(
-        "CREATE TABLE schema_version (version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES (999);",
+    file.execute(
+        "INSERT INTO migrations (name) VALUES ('209912312359-from-a-later-program.sql')",
+        [],
     )
-    .expect("the database is made");
+    .expect("a name is added");
+    let before = dump(&db.path);
+    assert_eq!(
+        Store::read_accounts(&db.path),
+        Err(Fault::UnknownMigrations(vec![
+            "209912312359-from-a-later-program.sql".to_string()
+        ]))
+    );
+    assert_eq!(dump(&db.path), before, "the read changed the database");
+    file.execute(
+        "DELETE FROM migrations WHERE name = '209912312359-from-a-later-program.sql'",
+        [],
+    )
+    .expect("the name is taken away");
+    file.execute("DELETE FROM migrations WHERE name = ?1", [&last])
+        .expect("a name is taken away");
     drop(file);
     let before = dump(&db.path);
     assert_eq!(
         Store::read_accounts(&db.path),
-        Err(Fault::Schema {
-            found: Some(999),
-            expected: SCHEMA_VERSION
-        })
+        Err(Fault::MigrationsNotDone(vec![last]))
     );
     assert_eq!(dump(&db.path), before, "the read changed the database");
 }
 
 /// The tables a file holds, by their names.
 fn table_names(path: &Path) -> BTreeSet<String> {
-    columns(path).into_keys().collect()
+    shape(path).into_keys().collect()
 }
 
 #[test]
@@ -417,15 +440,16 @@ fn the_three_switches_are_one_table_and_a_new_file_has_none_of_the_tables_that_k
 }
 
 #[test]
-fn a_file_of_version_45_keeps_the_rows_of_its_three_switch_tables_in_one_table_in_the_order_of_their_time() {
+fn a_file_before_the_switches_were_kept_in_one_table_keeps_the_rows_of_its_three_switch_tables_in_one_table_in_the_order_of_their_time()
+ {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, 45).expect("the migrations run");
-        assert_eq!(versions(&db.path), [45]);
+        migrate_before(&file, "202611291300");
+        assert_eq!(done(&db.path), done_before("202611291300"));
         // Each table is written in its own order, the times of the three interleaved, and two rows of two tables at one
         // time, which are carried in the order the switches are named in.
         for (warm, at) in [(0, 1000), (1, 4000), (0, 6000)] {
@@ -453,7 +477,7 @@ fn a_file_of_version_45_keeps_the_rows_of_its_three_switch_tables_in_one_table_i
     let new = Db::new();
     new.open();
     let store = db.open();
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
     let file = Connection::open(&db.path).expect("the database opens");
     let mut query = file
         .prepare("SELECT n, switch, is_on, by, time FROM switches ORDER BY n")
@@ -500,8 +524,8 @@ fn a_file_of_version_45_keeps_the_rows_of_its_three_switch_tables_in_one_table_i
         assert!(!tables.contains(old), "the migrated file still has the table {old}");
     }
     assert_eq!(
-        columns(&db.path),
-        columns(&new.path),
+        shape(&db.path),
+        shape(&new.path),
         "the migrated file has other tables than a new one"
     );
 }
