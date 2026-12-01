@@ -121,7 +121,8 @@ fn a_file_of_the_version_before_the_nightly_readings_opens_with_none_and_keeps_n
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, SCHEMA_VERSION - 1).expect("the migrations run up to the version before");
+        // 49 is the version before the one that keeps the table; a later version has more migrations on it.
+        store::migrate(&file, 1, 49).expect("the migrations run up to the version before");
         let has: bool = file
             .query_row(
                 "SELECT count(*) > 0 FROM sqlite_master WHERE name = 'nightly_reads'",
