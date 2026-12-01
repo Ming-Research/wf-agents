@@ -9,11 +9,13 @@
 //! which shows only as the reason why a work waiting for it is idle, unless what its pause waited for is over. One
 //! line is about no work: the wait every work shares, while no agent's round begins; a work whose round it holds is
 //! going on. So are the works paused together, by the owner's Pause all or by the engine as it started with works going
-//! on, one line about no work, however many works they are. A wait for a slot is going on. Another line is about no work either: the main
-//! branch of a project is red on a test ([`crate::red_main`]), since the red began; a red that comes back after main
-//! moved on, with no test having passed on it between, is the same red, since the same time. An observation the engine
-//! added is a line of its own kind too, for a work that had ended and could not take what happened to it: the engine
-//! could not pause it, and the observation stands until an item whose work is not cancelled takes it in, or it is deleted.
+//! on, one line about no work, however many works they are. A wait for a slot is going on. Another line is about no work
+//! either: the main branch of a project is red on a test ([`crate::red_main`]) or on a nightly workflow
+//! ([`crate::nightly`]), since the red began; a red that comes back after main moved on, with no test having passed on
+//! it between, is the same red, since the same time. A nightly workflow that has not run as it usually does, or that
+//! GitHub refused, is another line about no work, since its latest reading. An observation the engine added is a line of
+//! its own kind too, for a work that had ended and could not take what happened to it: the engine could not pause it, and
+//! the observation stands until an item whose work is not cancelled takes it in, or it is deleted.
 //!
 //! Everything here is read from the records (principle state-from-records), but the observations the engine added,
 //! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
@@ -33,6 +35,7 @@ use std::collections::BTreeMap;
 
 use decide::{CellId, Decision, End, Maker, RecordFault, Records, Seq, Waited, decide};
 
+use crate::nightly::{Failure, Reason, Unknown};
 use crate::owner::{self, Shared};
 use crate::red_main::RedTest;
 use store::{ItemNumber, WorkNumber};
@@ -64,6 +67,19 @@ pub enum Heed {
         project: String,
         tests: Vec<RedTest>,
         works: Vec<WorkNumber>,
+        /// The nightly workflows of the project that failed on main, which no work waits for.
+        nightly: Vec<Failure>,
+        /// When the red last came to be news: later than `since` where a nightly run that ended before the engine read
+        /// it failed, and where one joins a red that stood. What is new to a request held open is judged by it.
+        came: Time,
+    },
+    /// A nightly workflow of the project is not known to be as it should be: it has not run on main as it usually does,
+    /// or GitHub refused what the engine asked of it, which no wait mends ([`Unknown::is_for_the_planner`]). It is about no
+    /// work.
+    NightlyUnknown {
+        project: String,
+        workflow: String,
+        reason: Reason,
     },
     /// The engine added this observation, for a work that had ended and could not take what happened to it, and no item
     /// has taken it in: it stands until one does or it is deleted. It is the work's, though the work is no one's to move.
@@ -176,11 +192,28 @@ impl Driver {
                         project: red.project,
                         tests: red.tests,
                         works: red.waiting,
+                        nightly: red.nightly,
+                        came: red.came,
                     },
                     since: red.since,
                 },
             )
         });
+        let unknown = (self.nightly_unknown().into_iter())
+            .filter(Unknown::is_for_the_planner)
+            .map(|unknown| {
+                (
+                    0,
+                    Line {
+                        heed: Heed::NightlyUnknown {
+                            project: unknown.project,
+                            workflow: unknown.workflow,
+                            reason: unknown.reason,
+                        },
+                        since: unknown.since,
+                    },
+                )
+            });
         let observed = (self.store.engine_observations().map_err(Fault::Store)?.into_iter())
             .filter(|observation| !observation.handled)
             .filter_map(|observation| {
@@ -197,6 +230,7 @@ impl Driver {
             });
         let mut lines: Vec<(u8, Line)> = (together.into_iter())
             .chain(reds)
+            .chain(unknown)
             .chain(reader.shared(self.outage()))
             .chain(observed)
             .collect();
@@ -378,7 +412,7 @@ pub fn on_items(waited: &Waited) -> bool {
 /// together and a red main.
 fn work_of(heed: &Heed) -> Option<WorkNumber> {
     match heed {
-        Heed::Together { .. } | Heed::MainRed { .. } => None,
+        Heed::Together { .. } | Heed::MainRed { .. } | Heed::NightlyUnknown { .. } => None,
         Heed::Agents { outage } => Some(outage.work),
         Heed::Observed { work, .. }
         | Heed::Fault { work }

@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use super::Credential;
-use super::api::{Api, Check, File, Jobs, Layer, Listed, OPEN_PULLS, Outcome, Pull, Run, Runner, Runners, State};
+use super::api::{
+    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, Outcome, Past, Pull, Run, Runner, Runners, State,
+};
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
 use decide::{Obstacle, Retry};
@@ -362,6 +364,33 @@ impl Api for Gh {
                 })
             }
             304 if tag.is_some() => Ok(Listed::Unchanged),
+            304 => {
+                Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
+            }
+            _ => Err(refused(&answer)),
+        }
+    }
+
+    async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {
+        let path = format!(
+            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&exclude_pull_requests=true&per_page=50",
+            self.repository
+        );
+        let condition = tag.map(|tag| format!("If-None-Match: {tag}"));
+        let flags: Vec<&str> = condition.iter().flat_map(|header| ["-H", header.as_str()]).collect();
+        let answer = self.ask_with("GET", &path, None, &flags).await?;
+        match answer.status {
+            200 => {
+                let listed: Value = serde_json::from_str(&answer.body)
+                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
+                let runs = (listed["workflow_runs"].as_array())
+                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
+                Ok(Latest::Runs {
+                    runs: read_all(&path, "workflow_runs", runs, past)?,
+                    tag: answer.tag,
+                })
+            }
+            304 if tag.is_some() => Ok(Latest::Unchanged),
             304 => {
                 Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
             }
@@ -753,7 +782,8 @@ fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Opt
     match entries.len() - read.len() {
         0 => Ok(read),
         left => Err(format!(
-            "GitHub's answer to GET {path} lists {left} of its {} `{key}` with no id, name or status to read them by",
+            "GitHub's answer to GET {path} lists {left} of its {} `{key}` with no id, name, status, address or time to \
+             read them by",
             entries.len()
         )),
     }
@@ -778,6 +808,29 @@ fn run(run: &Value) -> Option<Run> {
         cancelled,
         url: run["html_url"].as_str()?.to_string(),
         took,
+    })
+}
+
+/// A run of a workflow, whatever started it, as GitHub's REST API lists it; none for one with no number, address,
+/// commit or time it began, nor, where it has completed, time it ended.
+fn past(run: &Value) -> Option<Past> {
+    let completed = run["status"].as_str() == Some("completed");
+    let millis = |key: &str| {
+        (run[key].as_str())
+            .and_then(epoch)
+            // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
+            .and_then(|seconds| u64::try_from(seconds).ok())
+            .map(|seconds| seconds * 1000)
+    };
+    Some(Past {
+        id: run["id"].as_u64()?,
+        url: run["html_url"].as_str()?.to_string(),
+        commit: run["head_sha"].as_str()?.to_string(),
+        completed,
+        conclusion: run["conclusion"].as_str().filter(|_| completed).map(str::to_string),
+        // A run not yet begun has no start of its own: it began when it was made.
+        started: millis("run_started_at").or_else(|| millis("created_at"))?,
+        ended: if completed { Some(millis("updated_at")?) } else { None },
     })
 }
 

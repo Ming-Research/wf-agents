@@ -128,6 +128,11 @@ pub struct System {
     /// order of their names.
     #[serde(default)]
     pub red_main: Vec<RedMain>,
+    /// Each nightly workflow of a project the engine cannot say as it is: one that has not run on main as it usually does,
+    /// one that ran once, and one GitHub could not be read for, with why, in the order of the projects' names and the
+    /// workflows'. A failed one is in `red_main`.
+    #[serde(default)]
+    pub nightly_unknown: Vec<NightlyUnknown>,
     /// Each project whose main's head the engine could not read at its latest look, in the order of the projects'
     /// names: the works of the project were told the last head that was read.
     #[serde(default)]
@@ -168,6 +173,186 @@ pub struct RedMain {
     pub tests: Vec<RedTest>,
     /// The works of the project that have not ended and wait for main to pass, by number.
     pub waiting: Vec<u64>,
+    /// The nightly workflows of the project that failed on main, which no work waits for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nightly: Vec<NightlyRed>,
+}
+
+/// A nightly workflow of a project that failed on main: its latest run that judged anything failed, and the engine read
+/// why from the run's jobs and its JUnit results.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyRed {
+    pub workflow: String,
+    /// Where a person sees the run that failed.
+    pub url: String,
+    /// The commit of main it ran on.
+    pub commit: String,
+    /// When it ended, in milliseconds since the start of 1970.
+    pub ended: u64,
+    /// The jobs that failed.
+    pub jobs: Vec<NightlyJob>,
+    /// Why the jobs of the run could not be read, where they could not: `jobs` then says nothing of which failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jobs_unread: Option<String>,
+    /// The tests that failed, as the run's JUnit results name them.
+    pub failed: Vec<NightlyTest>,
+    /// The units the run did not build, so that none of their tests ran.
+    pub unbuilt: Vec<NightlyUnbuilt>,
+    /// How many failed tests more the run had than `failed` names.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: u64,
+    /// Why the run's results could not be read, where they could not: the tests that failed are then not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_unread: Option<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// A job of a failed nightly run that failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyJob {
+    pub name: String,
+    /// Where a person sees it, where GitHub says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The end of what the step that failed it printed, where it has no failed test of its own to say why; or why that
+    /// could not be read. Only the System view gets it: what `wait` says leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
+}
+
+/// A test of a failed nightly run: the unit it is in and its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyTest {
+    pub unit: String,
+    pub name: String,
+}
+
+/// A unit a failed nightly run did not build, and the first line of why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyUnbuilt {
+    pub unit: String,
+    pub why: String,
+}
+
+/// What the engine cannot say of a nightly workflow of a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum NightlyReason {
+    /// It has not run on main as it usually does, and why; when it last ran, where it did.
+    NotRun {
+        why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last: Option<u64>,
+    },
+    /// It ran once and passed: with one run there is no gap to tell by whether it runs as it usually does.
+    CadenceUnknown,
+    /// GitHub could not be read for it, and why; whether the cause passes by itself, which the engine waits out.
+    Unreadable { why: String, held: bool },
+}
+
+/// A nightly workflow of a project the engine cannot say as it is, since when its latest reading says so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyUnknown {
+    pub project: String,
+    pub workflow: String,
+    pub since: u64,
+    pub reason: NightlyReason,
+}
+
+impl NightlyRed {
+    /// What the driver worked out of a nightly workflow that failed, said as the System view says it: with the end of the
+    /// step that failed each job. [`NightlyRed::without_tails`] is what `wait` says.
+    pub(crate) fn of(failure: &driver::nightly::Failure) -> NightlyRed {
+        // default: a failed reading keeps why it failed as far as it was read; one that holds none says that no test is
+        // known and why, and is not taken for a run with no failed test.
+        let found = failure.found.clone().unwrap_or_else(|| store::NightlyFound {
+            jobs: Vec::new(),
+            jobs_unread: None,
+            tests: store::NightlyTests::Unread("the engine kept nothing of why the run failed".to_string()),
+        });
+        let (failed, unbuilt, more, tests_unread) = match found.tests {
+            store::NightlyTests::Read { failed, unbuilt, more } => (
+                failed
+                    .into_iter()
+                    .map(|test| NightlyTest {
+                        unit: test.unit,
+                        name: test.name,
+                    })
+                    .collect(),
+                unbuilt
+                    .into_iter()
+                    .map(|unit| NightlyUnbuilt {
+                        unit: unit.unit,
+                        why: unit.why,
+                    })
+                    .collect(),
+                more,
+                None,
+            ),
+            store::NightlyTests::Unread(why) => (Vec::new(), Vec::new(), 0, Some(why)),
+        };
+        NightlyRed {
+            workflow: failure.workflow.clone(),
+            url: failure.run.url.clone(),
+            commit: failure.run.commit.clone(),
+            ended: failure.run.at.0,
+            jobs: (found.jobs.into_iter())
+                .map(|job| NightlyJob {
+                    name: job.name,
+                    url: job.url,
+                    tail: job.tail,
+                })
+                .collect(),
+            jobs_unread: found.jobs_unread,
+            failed,
+            unbuilt,
+            more,
+            tests_unread,
+        }
+    }
+
+    /// The same, leaving out what a job's step printed, which `wait` does not carry.
+    pub(crate) fn without_tails(mut self) -> NightlyRed {
+        for job in &mut self.jobs {
+            job.tail = None;
+        }
+        self
+    }
+}
+
+impl NightlyUnknown {
+    pub(crate) fn of(unknown: &driver::nightly::Unknown) -> NightlyUnknown {
+        NightlyUnknown {
+            project: unknown.project.clone(),
+            workflow: unknown.workflow.clone(),
+            since: unknown.since.0,
+            reason: NightlyReason::of(&unknown.reason),
+        }
+    }
+}
+
+impl NightlyReason {
+    pub(crate) fn of(reason: &driver::nightly::Reason) -> NightlyReason {
+        match reason {
+            driver::nightly::Reason::NotRun { why, last } => NightlyReason::NotRun {
+                why: why.clone(),
+                last: last.map(|time| time.0),
+            },
+            driver::nightly::Reason::CadenceUnknown => NightlyReason::CadenceUnknown,
+            driver::nightly::Reason::Unreadable { why, held } => NightlyReason::Unreadable {
+                why: why.clone(),
+                held: *held,
+            },
+        }
+    }
 }
 
 /// A test that fails on the head of main: its unit and name, and the head it failed on.
@@ -196,6 +381,7 @@ impl RedMain {
             since: red.since.0,
             tests: red.tests.iter().map(RedTest::of).collect(),
             waiting: red.waiting.iter().map(|work| work.0).collect(),
+            nightly: red.nightly.iter().map(NightlyRed::of).collect(),
         }
     }
 }
@@ -1364,6 +1550,7 @@ impl System {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: driver.red_main().iter().map(RedMain::of).collect(),
+            nightly_unknown: driver.nightly_unknown().iter().map(NightlyUnknown::of).collect(),
             unread_main: driver.unread_main().iter().map(UnreadMain::of).collect(),
             waited: WaitedFor::default(),
         };
@@ -1971,12 +2158,14 @@ mod tests {
         let red = driver::red_main::Red {
             project: "Firn-wf".to_string(),
             since: work::Time(1_700_000_000_000),
+            came: work::Time(1_700_000_000_000),
             tests: vec![driver::red_main::RedTest {
                 unit: "carry".to_string(),
                 name: "tools::tests::b".to_string(),
                 head: "9f8e7d6c".to_string(),
             }],
             waiting: vec![store::WorkNumber(184)],
+            nightly: Vec::new(),
         };
         let said = serde_json::to_value(RedMain::of(&red)).expect("it is said");
         assert_eq!(
@@ -1990,6 +2179,102 @@ mod tests {
         );
         let back: RedMain = serde_json::from_value(said).expect("it is read");
         assert_eq!(back, RedMain::of(&red));
+    }
+
+    // A nightly workflow that failed is said with the run it rests on, why it failed as far as the engine read it, and, for
+    // the System view alone, the end of what the step that failed each job printed: what `wait` carries leaves that out. A
+    // workflow the engine cannot say as it is is said with its reason. Milliseconds; the one test of these wire shapes.
+    #[test]
+    fn a_nightly_workflow_that_failed_and_one_not_known_are_said_as_the_page_and_the_command_line_read_them() {
+        let failure = driver::nightly::Failure {
+            workflow: "nightly.yml".to_string(),
+            run: store::NightlyRun {
+                id: 77,
+                url: "https://github.example/actions/runs/77".to_string(),
+                commit: "9f8e7d6c".to_string(),
+                at: work::Time(1_700_000_100_000),
+            },
+            found: Some(store::NightlyFound {
+                jobs: vec![store::NightlyJob {
+                    name: "lint".to_string(),
+                    url: None,
+                    tail: Some("error: this `if` statement can be collapsed".to_string()),
+                }],
+                jobs_unread: None,
+                tests: store::NightlyTests::Read {
+                    failed: vec![store::NightlyTest {
+                        unit: "io".to_string(),
+                        name: "reads::a_file".to_string(),
+                    }],
+                    unbuilt: Vec::new(),
+                    more: 2,
+                },
+            }),
+            since: work::Time(1_700_000_000_000),
+            heard: work::Time(1_700_000_200_000),
+        };
+        let red = NightlyRed::of(&failure);
+        let expected = serde_json::json!({
+            "workflow": "nightly.yml",
+            "url": "https://github.example/actions/runs/77",
+            "commit": "9f8e7d6c",
+            "ended": 1_700_000_100_000u64,
+            "jobs": [{ "name": "lint", "tail": "error: this `if` statement can be collapsed" }],
+            "failed": [{ "unit": "io", "name": "reads::a_file" }],
+            "unbuilt": [],
+            "more": 2,
+        });
+        assert_eq!(serde_json::to_value(&red).expect("it is said"), expected);
+        let mut for_wait = expected.clone();
+        for_wait["jobs"] = serde_json::json!([{ "name": "lint" }]);
+        assert_eq!(
+            serde_json::to_value(red.clone().without_tails()).expect("it is said"),
+            for_wait,
+            "what a job's step printed is left out of what `wait` carries"
+        );
+        assert_eq!(serde_json::from_value::<NightlyRed>(expected).expect("it is read"), red);
+        // A failed run whose results could not be read says no test failed in no way: that they are not known, and why.
+        let mut unread = failure.clone();
+        unread.found = Some(store::NightlyFound {
+            jobs: Vec::new(),
+            jobs_unread: Some("HTTP 404: Not Found".to_string()),
+            tests: store::NightlyTests::Unread("the run uploaded no artifact test-results".to_string()),
+        });
+        let said = serde_json::to_value(NightlyRed::of(&unread)).expect("it is said");
+        assert_eq!(said["jobsUnread"], "HTTP 404: Not Found");
+        assert_eq!(said["testsUnread"], "the run uploaded no artifact test-results");
+        assert_eq!(said["failed"], serde_json::json!([]));
+        let unknown = driver::nightly::Unknown {
+            project: "Firn-wf".to_string(),
+            workflow: "nightly.yml".to_string(),
+            reason: driver::nightly::Reason::Unreadable {
+                why: "HTTP 502: Bad Gateway".to_string(),
+                held: true,
+            },
+            since: work::Time(1_700_000_000_000),
+        };
+        let said = serde_json::to_value(NightlyUnknown::of(&unknown)).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "project": "Firn-wf",
+                "workflow": "nightly.yml",
+                "since": 1_700_000_000_000u64,
+                "reason": { "kind": "unreadable", "why": "HTTP 502: Bad Gateway", "held": true },
+            })
+        );
+        let not_run = driver::nightly::Unknown {
+            reason: driver::nightly::Reason::NotRun {
+                why: "it has no run on main".to_string(),
+                last: None,
+            },
+            ..unknown
+        };
+        let said = serde_json::to_value(NightlyUnknown::of(&not_run)).expect("it is said");
+        assert_eq!(
+            said["reason"],
+            serde_json::json!({ "kind": "notRun", "why": "it has no run on main" })
+        );
     }
 
     // A project whose main's head could not be read is said to the page and the command line with since when and why,

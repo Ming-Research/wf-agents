@@ -44,4 +44,26 @@ describe('what is said of each project main', () => {
     expect(firn.said).toContain('the head has not been read since');
     expect(zed.said).not.toContain('has not been read');
   });
+
+  it('is nothing for a project red on a nightly workflow alone, with no test failing on its head, and its head read', () => {
+    const nightlyAlone = red({
+      project: 'Night',
+      tests: [],
+      waiting: [],
+      nightly: [
+        {
+          workflow: 'nightly.yml',
+          url: 'https://github.example/actions/runs/77',
+          commit: '0123456789abcdef0123',
+          ended: SINCE,
+          jobs: [],
+          failed: [],
+          unbuilt: [],
+        },
+      ],
+    });
+    expect(mainEntries([nightlyAlone], [])).toEqual([]);
+    const both = mainEntries([nightlyAlone], [unread({ project: 'Night' })]);
+    expect(both).toEqual([{ project: 'Night', said: unreadMainWords(unread({ project: 'Night' })) }]);
+  });
 });

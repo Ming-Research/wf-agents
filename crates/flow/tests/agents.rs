@@ -659,6 +659,89 @@ fn a_declaration_may_name_the_inputs_of_the_budget_and_the_work_and_a_budget_of_
     assert_eq!(agents::budget_of(&fast.budget), Ok(600), "the budget every project has");
 }
 
+// A project that has its schedule run workflows on main names them in `[ci.nightly]` beside the fast and the full
+// workflow: one that names none is read with none, as it is read now; one that names some is read with their files'
+// names, the artifact of their JUnit files being the full workflows' where it names none. A nightly workflow that names
+// no file, is named twice, is the fast or a full workflow, or is declared with no workflows is refused, each fault with
+// its key. Well under a millisecond alone; no other test holds a nightly declaration.
+#[test]
+fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads() {
+    let text = declaration_text();
+    let ci = |nightly: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n{nightly}"
+        )
+    };
+    let none = declared(&ci("")).unwrap().ci.expect("it declares both");
+    assert_eq!(
+        none.nightly, None,
+        "a declaration with no [ci.nightly] is read as before"
+    );
+    let named = declared(&ci("\n[ci.nightly]\nworkflows = [\"nightly.yml\", \"soak.yml\"]\n"))
+        .unwrap()
+        .ci
+        .expect("it declares both")
+        .nightly
+        .expect("it names nightly workflows");
+    assert_eq!(named.workflows, ["nightly.yml", "soak.yml"]);
+    let full = declared(&ci("")).unwrap().ci.expect("it declares both").full.results;
+    assert_eq!(
+        named.results, full,
+        "the nightly workflows report their tests as the full ones do"
+    );
+    let own = declared(&ci(
+        "\n[ci.nightly]\nworkflows = [\"nightly.yml\"]\nresults = \"night-results\"\n",
+    ))
+    .unwrap()
+    .ci
+    .expect("it declares both")
+    .nightly
+    .expect("it names nightly workflows");
+    assert_eq!(own.results, "night-results");
+    let mut missed = Vec::new();
+    for (wrong, fault) in [
+        ("workflows = []", "ci.nightly.workflows: names at least one workflow"),
+        (
+            "workflows = [\"\"]",
+            "ci.nightly.workflows: \"\" is no workflow file's name",
+        ),
+        (
+            "workflows = [\".github/workflows/nightly.yml\"]",
+            "ci.nightly.workflows: \".github/workflows/nightly.yml\" is no workflow file's name",
+        ),
+        (
+            "workflows = [\"nightly.yml\", \"nightly.yml\"]",
+            "ci.nightly.workflows: names nightly.yml twice",
+        ),
+        (
+            "workflows = [\"fast.yml\"]",
+            "ci.nightly.workflows: fast.yml is the workflow of ci.fast or ci.full",
+        ),
+        (
+            "workflows = [\"ci.yml\"]",
+            "ci.nightly.workflows: ci.yml is the workflow of ci.fast or ci.full",
+        ),
+        (
+            "workflows = [\"nightly.yml\"]\nresults = \" \"",
+            "ci.nightly.results: names the artifact",
+        ),
+    ] {
+        match declared(&ci(&format!("\n[ci.nightly]\n{wrong}\n"))) {
+            Ok(_) => missed.push(format!("{wrong}: accepted")),
+            Err(refused) if !refused.contains(fault) => missed.push(format!("{wrong}: {refused}")),
+            Err(_) => {}
+        }
+    }
+    // Every wrong declaration is tried before the test says which was not refused as it should be.
+    assert!(missed.is_empty(), "{missed:#?}");
+    let refused = declared(&ci("\n[ci.nightly]\nworkflow = \"nightly.yml\"\n")).unwrap_err();
+    assert!(
+        refused.contains("unknown field `workflow`") || refused.contains("missing field"),
+        "{refused}"
+    );
+}
+
 // A project that measures declares each measurement by its name beside the fast and the full workflow, which it must
 // still have: one that declares none is read with none, and one that declares one is read with what it declares, the
 // inputs an agent may set left out where it may set none. One that leaves out what a measurement needs, or declares it

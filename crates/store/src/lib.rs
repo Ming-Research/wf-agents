@@ -23,7 +23,8 @@
 //! The store also keeps what is the installation's and no work's: the batches of pauses (a press of Pause all, or the
 //! engine's pause of the works going on as it started, each pause of which is a work's own); the pause of everything
 //! that was kept before the batches, as what was; whether the sessions of works that wait are kept warm; the accounts the agents' program may run under, each added, removed and taken by the owner, by its name,
-//! whose token is kept outside the store; and each version of a flow a work runs on.
+//! whose token is kept outside the store; what the engine read of the projects' nightly workflows on main, each time a
+//! reading differed from the one before; and each version of a flow a work runs on.
 //!
 //! - `items`: the items and the works done for them.
 //! - `mains`: the main dependency of each item some item depends on, which the store keeps in every write that can
@@ -45,6 +46,7 @@ pub mod before_migration;
 mod flows;
 mod items;
 mod mains;
+mod nightly;
 mod observations;
 pub mod repair;
 mod tables;
@@ -60,6 +62,9 @@ pub use backups::{Backups, Failure, Kept, Records};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{Change, Continues, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad};
 pub use mains::{Detour, Mains, detours, settled};
+pub use nightly::{
+    NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
+};
 pub use observations::{
     FromRound, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, TagCount,
 };
@@ -73,7 +78,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 49;
+pub const SCHEMA_VERSION: u32 = 50;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -244,6 +249,9 @@ const MIGRATIONS: &[Migration] = &[
     )),
     Migration::sql(include_str!(
         "../../../db/migrations/202611301200-keep-which-work-the-engine-added-an-observation-for.sql"
+    )),
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611301400-keep-what-the-engine-read-of-the-nightly-workflows.sql"
     )),
 ];
 
@@ -568,6 +576,14 @@ pub trait Storage {
 
     /// Keeps that the slots were set to this number at this time.
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault>;
+
+    /// Every reading of a nightly workflow of a project that was kept, in the order they were kept; none in a store that
+    /// never kept one.
+    fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault>;
+
+    /// Keeps a reading of a nightly workflow of a project. Whether it differs from the one before it is not the store's
+    /// to judge ([`NightlyRead::same_as`]).
+    fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault>;
 }
 
 impl Store {
@@ -885,6 +901,14 @@ impl Storage for Store {
             rusqlite::params![record.slots, record.at.0],
         )?;
         Ok(())
+    }
+
+    fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault> {
+        nightly::all(&self.db)
+    }
+
+    fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault> {
+        nightly::keep(&self.db, read)
     }
 
     fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {

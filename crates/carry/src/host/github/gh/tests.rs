@@ -799,6 +799,206 @@ async fn a_304_to_a_look_that_sent_no_tag_is_refused() {
     assert!(refused.why.contains("though it was sent no entity tag"), "{refused}");
 }
 
+// A run of a workflow on a branch is read with the conclusion GitHub gives it, whatever the conclusion, the commit it
+// ran on and the times it began and ended, in milliseconds. The times are those of 2026-11-26 03:00:00 and 03:41:20 UTC
+// as the system's `date` gives them. One under way has no conclusion and no end, even where GitHub gives it a stale
+// one; one not yet begun began when it was made; one with no number, address or commit, or with a time not in GitHub's
+// form where it has none to fall back on, or a completed one with no time it ended, is not read.
+#[test]
+fn a_run_on_a_branch_is_read_with_how_it_ended_its_commit_and_when_it_began_and_ended() {
+    let read = |status: &str, conclusion: Option<&str>, started: Option<&str>| {
+        past(&json!({
+            "id": 9u64, "status": status, "conclusion": conclusion, "head_sha": "0f3a9c", "event": "schedule",
+            "html_url": "https://github.com/o/r/actions/runs/9",
+            "created_at": "2026-11-26T02:59:58Z", "run_started_at": started,
+            "updated_at": "2026-11-26T03:41:20Z",
+        }))
+    };
+    let failed = read("completed", Some("failure"), Some("2026-11-26T03:00:00Z")).expect("a run");
+    assert_eq!(
+        failed,
+        Past {
+            id: 9,
+            url: "https://github.com/o/r/actions/runs/9".to_string(),
+            commit: "0f3a9c".to_string(),
+            completed: true,
+            conclusion: Some("failure".to_string()),
+            started: 1_795_662_000_000,
+            ended: Some(1_795_664_480_000),
+        }
+    );
+    for how in [
+        "success",
+        "failure",
+        "timed_out",
+        "cancelled",
+        "skipped",
+        "neutral",
+        "startup_failure",
+        "action_required",
+        "stale",
+    ] {
+        let run = read("completed", Some(how), Some("2026-11-26T03:00:00Z")).expect("a run");
+        assert_eq!(run.conclusion.as_deref(), Some(how));
+    }
+    let going = read("in_progress", Some("failure"), Some("2026-11-26T03:00:00Z")).expect("a run");
+    assert!(
+        !going.completed && going.conclusion.is_none() && going.ended.is_none(),
+        "{going:?}"
+    );
+    assert_eq!(going.started, 1_795_662_000_000);
+    let queued = read("queued", None, None).expect("a run");
+    assert!(!queued.completed && queued.ended.is_none(), "{queued:?}");
+    assert_eq!(queued.started, 1_795_661_998_000, "it began when it was made");
+    let unstamped = read("completed", Some("success"), Some("2026-11-26 03:00:00")).expect("a run");
+    assert_eq!(
+        unstamped.started, 1_795_661_998_000,
+        "a time not in GitHub's form is not read"
+    );
+    assert!(past(&json!({ "status": "completed", "conclusion": "success" })).is_none());
+    let whole = json!({
+        "id": 9u64, "status": "completed", "conclusion": "success", "head_sha": "0f3a9c",
+        "html_url": "https://github.com/o/r/actions/runs/9",
+        "created_at": "2026-11-26T02:59:58Z", "run_started_at": "2026-11-26T03:00:00Z",
+        "updated_at": "2026-11-26T03:41:20Z",
+    });
+    assert!(past(&whole).is_some());
+    for left_out in ["id", "html_url", "head_sha", "updated_at"] {
+        let mut run = whole.clone();
+        run.as_object_mut().expect("an object").remove(left_out);
+        assert!(past(&run).is_none(), "a run with no `{left_out}` is not read");
+    }
+    let mut unbegun = whole.clone();
+    for left_out in ["created_at", "run_started_at"] {
+        unbegun.as_object_mut().expect("an object").remove(left_out);
+    }
+    assert!(
+        past(&unbegun).is_none(),
+        "a run with no time it began or was made is not read"
+    );
+    let mut under_way = whole.clone();
+    under_way["status"] = json!("in_progress");
+    under_way.as_object_mut().expect("an object").remove("updated_at");
+    assert_eq!(
+        past(&under_way).expect("a run").ended,
+        None,
+        "a run not completed has no time it ended to need"
+    );
+}
+
+// A look at the latest runs of a workflow on a branch asks for the runs of every event but pull requests, which a
+// schedule is, where a look at those the engine dispatched asks for that event alone; it sends the entity tag it is
+// given and reads GitHub's 304 to it as the runs unchanged, as a look at the runs of a dispatch does.
+#[tokio::test]
+async fn a_look_at_the_latest_runs_asks_for_every_event_but_pull_requests_and_reads_githubs_304_as_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_runs(dir.path());
+    let scheduled = |id: u64, status: &str, conclusion: Option<&str>| {
+        json!({
+            "id": id, "status": status, "conclusion": conclusion, "head_sha": "0f3a9c", "event": "schedule",
+            "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+            "run_started_at": "2026-11-26T03:00:00Z", "updated_at": "2026-11-26T03:41:20Z",
+        })
+    };
+    let runs = json!({ "total_count": 2, "workflow_runs": [
+        scheduled(12, "in_progress", None),
+        scheduled(11, "completed", Some("failure")),
+    ] });
+    std::fs::write(dir.path().join("runs.json"), runs.to_string()).unwrap();
+    let Latest::Runs { runs, tag } = gh.latest_runs("nightly.yml", "main", None).await.expect("the runs") else {
+        panic!("a look with no tag is given the runs");
+    };
+    assert_eq!(runs.iter().map(|run| run.id).collect::<Vec<_>>(), [12, 11]);
+    assert!(!runs[0].completed && runs[1].completed);
+    assert_eq!(tag.as_deref(), Some("W/\"7\""));
+    let unchanged = gh
+        .latest_runs("nightly.yml", "main", Some("W/\"7\""))
+        .await
+        .expect("an answer");
+    assert_eq!(unchanged, Latest::Unchanged);
+    let older = gh
+        .latest_runs("nightly.yml", "main", Some("W/\"6\""))
+        .await
+        .expect("the runs");
+    assert!(
+        matches!(older, Latest::Runs { .. }),
+        "the tag of another answer is given the runs"
+    );
+    let path = "repos/o/r/actions/workflows/nightly.yml/runs?branch=main&exclude_pull_requests=true&per_page=50";
+    let asked = looks_asked(dir.path());
+    assert_eq!(asked.len(), 3);
+    assert!(asked.iter().all(|look| look.iter().any(|a| a == path)), "{asked:?}");
+    assert!(
+        asked.iter().flatten().all(|a| !a.contains("event=")),
+        "no event is asked for: {asked:?}"
+    );
+    assert!(
+        !asked[0].iter().any(|a| a.starts_with("If-None-Match")),
+        "{:?}",
+        asked[0]
+    );
+    let sent = |look: &[String]| {
+        let at = look.iter().position(|a| a.starts_with("If-None-Match"))?;
+        (look[at - 1] == "-H").then(|| look[at].clone())
+    };
+    assert_eq!(sent(&asked[1]).as_deref(), Some("If-None-Match: W/\"7\""));
+    assert_eq!(sent(&asked[2]).as_deref(), Some("If-None-Match: W/\"6\""));
+}
+
+// A look at the latest runs that holds a run it cannot read, with no number, address, commit or time, or that holds no list
+// of runs, is refused, as a list of the runs of a dispatch is: a run left out would make a workflow that has run look as
+// if it had not, and a list that is missing is no list of no runs.
+#[tokio::test]
+async fn a_look_at_the_latest_runs_that_holds_a_run_it_cannot_read_or_no_list_of_runs_is_refused() {
+    let whole = |id: u64| {
+        json!({
+            "id": id, "status": "completed", "conclusion": "success", "head_sha": "0f3a9c", "event": "schedule",
+            "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+            "created_at": "2026-11-26T02:59:58Z", "run_started_at": "2026-11-26T03:00:00Z",
+            "updated_at": "2026-11-26T03:41:20Z",
+        })
+    };
+    let mut accepted = Vec::new();
+    for left_out in ["id", "html_url", "head_sha", "updated_at"] {
+        let mut run = whole(9);
+        run.as_object_mut().expect("an object").remove(left_out);
+        let body = json!({ "total_count": 2, "workflow_runs": [whole(10), run] });
+        let dir = tempfile::tempdir().unwrap();
+        let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+        match gh.latest_runs("nightly.yml", "main", None).await {
+            Err(refused) if refused.why.contains("1 of its 2") => {}
+            other => accepted.push(format!("with no `{left_out}`: {other:?}")),
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({ "total_count": 0 });
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+    match gh.latest_runs("nightly.yml", "main", None).await {
+        Err(refused) if refused.why.contains("no `workflow_runs`") => {}
+        other => accepted.push(format!("with no list: {other:?}")),
+    }
+    assert!(accepted.is_empty(), "read where it should be refused: {accepted:?}");
+}
+
+// A 304 to a look at the latest runs that sent no tag says nothing of the runs, and is refused, not read as no runs.
+#[tokio::test]
+async fn a_304_to_a_look_at_the_latest_runs_that_sent_no_tag_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gh");
+    let text = "#!/bin/sh\nprintf 'HTTP/2.0 304 Not Modified\\nEtag: \"7\"\\r\\n\\r\\n'\nexit 1\n";
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    );
+    let refused = gh.latest_runs("nightly.yml", "main", None).await.expect_err("no runs");
+    assert!(refused.why.contains("though it was sent no entity tag"), "{refused}");
+}
+
 /// A `gh` in this directory that answers a look at the jobs of a run as GitHub does: with a job queued and a job under
 /// way and the entity tag `W/"3"`, or, to a look that sends that tag, with 304 and no body, exiting with 1 as `gh` does.
 /// Each look's arguments are written to the file `asked`, one to a line, after a line `--`.
