@@ -73,7 +73,9 @@ The same formula is used by two things that stop work.
   checks.
 - The run guard stops a round whose context grew past the lines of `added` and `rate` at once. On cells with at least
   19 rounds, rounds past both lines: main's lines 0 of 11,800 rounds, `2 × P95 − median` lines 1 (cell `R1`). The guard's
-  other signal, the jump of a first prompt against the session's last, is not measured here.
+  other signal, the jump of a first prompt against the session's last, is not measured here: the store keeps no
+  round's prompt before it, which is worked out from the session's earlier rounds and pings as the guard reads it, so
+  that no query of the store gives the jump of a round.
 
 These are measurements of lines worked out once over the whole history on 2026-11-30, not of what each day's line would
 have done.
