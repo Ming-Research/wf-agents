@@ -12,7 +12,8 @@
 //! are; where it is not among them, and they are not all and do not reach back to the time its call began, in every run
 //! made since then, as GitHub gives them, a thousand at most. Once found it is followed by its number, so that runs
 //! made after it do not hide it. Where those cannot show whether the run was made, the request fails and says so: a run
-//! not found is not a run not made, and none is asked for again.
+//! not found is not a run not made, and none is asked for again. The run a request has just asked for is looked for in
+//! the latest runs alone.
 //!
 //! - fast: runs only the tests and checks a request names, and builds only what they need; every `run_tests` that names
 //!   a test or a check is run by it, and so is what the check before a merge runs again of what failed.
@@ -104,6 +105,20 @@ pub(super) fn usual(runs: &[Run]) -> Option<Duration> {
     }
     took.sort_unstable();
     Some(Duration::from_secs(took[took.len() / 2]))
+}
+
+/// Which run a look at the runs of a workflow is for, which decides where else than the latest runs it looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seeking {
+    /// A run the call may have asked for before this look, as the call given again after the engine started again did:
+    /// where the latest runs do not hold it, those made since the call began may.
+    Earlier,
+    /// The run this wait has just asked for. It is the newest run there is, so the latest runs hold it, or GitHub has
+    /// not listed it yet, and then the runs made since the call began, which GitHub lists as well, do not hold it
+    /// either.
+    Asked,
+    /// The run found before, by its number: it is read so where the latest runs no longer hold it.
+    Found(u64),
 }
 
 /// Whether a runner of a kind is online.
@@ -742,7 +757,7 @@ impl<A: Api> GitHub<A> {
         let turn = match declared.runner == HOSTED {
             true => None,
             false => {
-                let Some((asked, _, _)) = self.runs_of(&plan, Duration::ZERO, None, stop).await? else {
+                let Some((asked, _, _)) = self.runs_of(&plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
                     return Ok(None);
                 };
                 match asked.iter().any(|run| !run.cancelled) {
@@ -1234,7 +1249,7 @@ impl<A: Api> GitHub<A> {
         let main = &self.project.main;
         let (fast, slow) = (self.config.fast_poll, self.config.slow_poll);
         let start = self.config.start;
-        let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, None, stop).await? else {
+        let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
             return Ok(None);
         };
         // A run cancelled judged nothing, and is passed over: the request asks for another.
@@ -1267,7 +1282,9 @@ impl<A: Api> GitHub<A> {
                 Some(near) if tokio::time::Instant::now() < near => slow,
                 _ => fast,
             };
-            let Some((runs, at, usual)) = self.runs_of(plan, poll, *found, stop).await? else {
+            // Where no run of the call was found, the wait asked for one: a run found before is followed by its number.
+            let seeking = found.map_or(Seeking::Asked, Seeking::Found);
+            let Some((runs, at, usual)) = self.runs_of(plan, poll, seeking, stop).await? else {
                 return Ok(None);
             };
             let mine = (runs.into_iter())
@@ -1501,15 +1518,15 @@ impl<A: Api> GitHub<A> {
     /// how long the runs it lists usually take ([`usual`]). None where it was told to stop.
     ///
     /// The runs of the plan's value are found where the latest runs do not hold them, so that a run is found however
-    /// many runs were made after it: the run `following` names, which the wait found before, is read by its number; and
-    /// where a run is not found, and the latest runs are not every run there is nor reach back to the time its call
-    /// began, the runs made since that time are read. Where those cannot show whether the run is there, it is an `Err`:
-    /// a run that is not found is not a run that was not made.
+    /// many runs were made after it: a run found before is read by its number; and where a run asked for before is not
+    /// found, and the latest runs are not every run there is nor reach back to the time its call began, the runs made
+    /// since that time are read. Where those cannot show whether the run is there, it is an `Err`: a run that is not
+    /// found is not a run that was not made. A run just asked for is looked for in the latest runs alone.
     async fn runs_of(
         &self,
         plan: &Plan<'_>,
         within: Duration,
-        following: Option<u64>,
+        seeking: Seeking,
         stop: &Stop,
     ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
         let found = tokio::select! {
@@ -1522,7 +1539,7 @@ impl<A: Api> GitHub<A> {
             .cloned()
             .collect();
         // A run found before that the latest runs no longer hold.
-        if let Some(id) = following
+        if let Seeking::Found(id) = seeking
             && !found.runs.iter().any(|r| r.id == id)
         {
             let run = tokio::select! {
@@ -1531,7 +1548,7 @@ impl<A: Api> GitHub<A> {
             };
             mine.push(run);
         }
-        if mine.is_empty() && !found.all {
+        if mine.is_empty() && !found.all && seeking == Seeking::Earlier {
             let Some(began) = stop.began_at() else {
                 return Err(Failed::refused(format!(
                     "the runs of {} that GitHub lists first are not all of them, and the time the call began is not \
