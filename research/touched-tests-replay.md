@@ -40,7 +40,9 @@ this is a comparison of the ways on the same data, and its result is the table i
   (`deps`). A check is caught by a way only where every failure in it that is not flaky is caught. (measured)
 - `+reads` adds the files outside `crates/` that a crate's sources name as `../../<path>` (the flow's files,
   `wf-agents.toml`, `client/`, `db/`, `.config/`, `.github/`, `docs/`): a crate is touched where the change edits one
-  of those its sources name. (measured, by `git grep`)
+  of those its sources name. The table `READS` in `replay.py` was written from `git grep` at 373ed30c8; a run could work
+  it out the same way each time. Either way it finds only reads written as `../../<path>`: a path built another way, and
+  what a crate reads at the repository's root, are not in it. (measured, by `git grep`)
 - What each way runs: for each of the 80 merges on main before 373ed30c8, the tests each way selects, and their time
   as the sum of each test's mean time in the merged checks of works 590 and later (Q3). The time is serial: one test
   after another. For `file` and `module` a Rust unit's tests are taken as alike in time. (measured; the alike tests are
@@ -48,16 +50,16 @@ this is a comparison of the ways on the same data, and its result is the table i
 
 ## 3. The results
 
-| Way | Red checks caught whole (of 37) | Works (of 32) | Merges that run no test (of 80) | Tests, median | Serial s, median | Serial s, 90th percentile | Merges over 600 s |
-|---|---|---|---|---|---|---|---|
-| file | 8 | 7 | 9 | 134 | 19.8 | 170.6 | 0 |
-| module | 14 | 13 | 5 | 676 | 192.2 | 515.9 | 2 |
-| unit | 23 | 21 | 5 | 1049 | 199.3 | 676.0 | 8 |
-| package | 30 | 26 | 5 | 1229 | 280.9 | 872.4 | 16 |
-| deps | 36 | 31 | 5 | 2466 | 586.9 | 969.3 | 39 |
-| unit +reads | 32 | 28 | 2 | 1556 | 262.8 | 773.0 | 29 |
-| package +reads | 34 | 29 | 2 | 2031 | 399.0 | 946.2 | 32 |
-| deps +reads | 36 | 31 | 2 | 3119 | 732.0 | 969.3 | 45 |
+| Way | Red checks caught whole (of 37) | Works (of 32) | Merges that run no test (of 80) | Tests, median | Serial s, median | Serial s, mean | Serial s, 90th percentile | Merges over 600 s |
+|---|---|---|---|---|---|---|---|---|
+| file | 8 | 7 | 9 | 134 | 19.8 | 61.7 | 170.6 | 0 |
+| module | 14 | 13 | 5 | 676 | 192.2 | 188.5 | 515.9 | 2 |
+| unit | 23 | 21 | 5 | 1049 | 199.3 | 270.9 | 676.0 | 8 |
+| package | 30 | 26 | 5 | 1229 | 280.9 | 392.8 | 872.4 | 16 |
+| deps | 36 | 31 | 5 | 2466 | 586.9 | 546.9 | 969.3 | 39 |
+| unit +reads | 32 | 28 | 2 | 1556 | 262.8 | 430.8 | 773.0 | 29 |
+| package +reads | 34 | 29 | 2 | 2031 | 399.0 | 508.6 | 946.2 | 32 |
+| deps +reads | 36 | 31 | 2 | 3119 | 732.0 | 600.0 | 969.3 | 45 |
 
 The whole suite is about 985 s serial (the largest merge's `deps`). (measured)
 

@@ -455,16 +455,16 @@ def cost_summary(path):
     merges = len({r["commit"] for r in rows})
     print(f"{merges} merges on main.")
     print()
-    print("| level | merges that run nothing | tests, median | serial s, median | serial s, 90th | serial s, most "
-          "| merges over 600 s |")
-    print("|---|---|---|---|---|---|---|")
+    print("| level | merges that run nothing | tests, median | serial s, median | serial s, mean | serial s, 90th "
+          "| serial s, most | merges over 600 s |")
+    print("|---|---|---|---|---|---|---|---|")
     for level in LEVELS[:-1] + ["unit+reads", "package+reads", "deps+reads"]:
         rs = [r for r in rows if r["level"] == level]
         secs = sorted(float(r["seconds"]) for r in rs)
         tests = sorted(int(r["tests"]) for r in rs)
         pick = lambda xs, q: xs[min(len(xs) - 1, int(q * len(xs)))]
         print(f"| {level} | {sum(1 for r in rs if int(r['tests']) == 0)} | {pick(tests, 0.5)} | {pick(secs, 0.5)} | "
-              f"{pick(secs, 0.9)} | {secs[-1]} | {sum(1 for s in secs if s > 600)} |")
+              f"{round(sum(secs) / len(secs), 1)} | {pick(secs, 0.9)} | {secs[-1]} | {sum(1 for s in secs if s > 600)} |")
 
 
 if __name__ == "__main__":
