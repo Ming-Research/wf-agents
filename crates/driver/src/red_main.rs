@@ -245,6 +245,8 @@ struct Track {
     readings: Vec<(Kept, bool)>,
     read: usize,
     failing: bool,
+    /// Whether any reading of it is on the head main has.
+    on_head: bool,
 }
 
 /// A test, by its unit and its name, or a named check.
@@ -274,7 +276,9 @@ impl Track {
 /// test or the check is failing when the merge is made, which it ends, or where the merge landed the head main has, which
 /// every reading of main stands on. The merges are read in the order of their time, a test or a check only from its first
 /// failure on main to the first merge that gives it a pass, so that what is read does not grow with every merge made
-/// after a red was fixed, and the merges made while nothing is failing are not read at all.
+/// after a red was fixed, and the merges made while nothing is failing are not read at all. A test or a check that no
+/// reading on the head main has says anything of, and that no merge landing that head passes, has no span to give: it is
+/// not red, and the head has no reading of it. So no merge is read for it.
 fn carried<'a>(
     members: &[Member<'a>],
     readings: &[(WorkNumber, Vec<Said<'a>>)],
@@ -284,10 +288,13 @@ fn carried<'a>(
     for (work, saids) in readings {
         for said in saids {
             let key = (said.time, *work, said.place);
-            let tests = (said.tests.iter()).map(|(unit, name, passed)| (Name::Test(*unit, *name), *passed));
-            let checks = (said.checks.iter()).map(|(name, passed)| (Name::Check(*name), *passed));
+            let on_head = current(said.commit);
+            let tests = (said.tests.iter()).map(|&(unit, name, passed)| (Name::Test(unit, name), passed));
+            let checks = (said.checks.iter()).map(|&(name, passed)| (Name::Check(name), passed));
             for (name, passed) in tests.chain(checks) {
-                tracks.entry(name).or_default().readings.push((key, passed));
+                let track = tracks.entry(name).or_default();
+                track.readings.push((key, passed));
+                track.on_head |= on_head;
             }
         }
     }
@@ -295,9 +302,6 @@ fn carried<'a>(
     tracks.retain(|_, track| track.readings.iter().any(|(_, passed)| !passed));
     if tracks.is_empty() {
         return Vec::new();
-    }
-    for track in tracks.values_mut() {
-        track.readings.sort_by_key(|(key, _)| *key);
     }
     let mut merges: Vec<(Kept, &Member<'a>, &'a work::Merged)> = Vec::new();
     for member in members {
@@ -309,6 +313,33 @@ fn carried<'a>(
         }
     }
     merges.sort_by_key(|(key, ..)| *key);
+    // What no reading on the head main has says anything of is anchored to it only by a merge that landed it.
+    let loose: BTreeSet<Name<'a>> = (tracks.iter())
+        .filter(|(_, track)| !track.on_head)
+        .map(|(name, _)| *name)
+        .collect();
+    if !loose.is_empty() {
+        let mut anchored: BTreeSet<Name<'a>> = BTreeSet::new();
+        for &(_, member, merged) in merges.iter().filter(|&&(_, _, merged)| current(&merged.commit)) {
+            let said = merge_said(
+                member.work,
+                merged,
+                &|unit, name| loose.contains(&Name::Test(unit, name)),
+                &|name| loose.contains(&Name::Check(name)),
+            );
+            if let Some(said) = said {
+                anchored.extend(said.tests.iter().map(|&(unit, name, _)| Name::Test(unit, name)));
+                anchored.extend(said.checks.iter().map(|&(name, _)| Name::Check(name)));
+            }
+        }
+        tracks.retain(|name, track| track.on_head || anchored.contains(name));
+        if tracks.is_empty() {
+            return Vec::new();
+        }
+    }
+    for track in tracks.values_mut() {
+        track.readings.sort_by_key(|(key, _)| *key);
+    }
     let mut found = Vec::new();
     for (key, member, merged) in merges {
         for track in tracks.values_mut() {
@@ -330,13 +361,13 @@ fn carried<'a>(
             &|name| wanted.contains(&Name::Check(name)),
         );
         let Some(said) = said else { continue };
-        for (unit, name, _) in &said.tests {
-            if let Some(track) = tracks.get_mut(&Name::Test(*unit, *name)) {
+        for &(unit, name, _) in &said.tests {
+            if let Some(track) = tracks.get_mut(&Name::Test(unit, name)) {
                 track.failing = false;
             }
         }
-        for (name, _) in &said.checks {
-            if let Some(track) = tracks.get_mut(&Name::Check(*name)) {
+        for &(name, _) in &said.checks {
+            if let Some(track) = tracks.get_mut(&Name::Check(name)) {
                 track.failing = false;
             }
         }
@@ -1099,14 +1130,16 @@ mod tests {
     }
 
     // A merge is read only where it matters: for the tests and the named checks that are failing on main when it is made,
-    // which it ends, and, where it landed the head main has, for all that ever failed there, so that every reading stands
-    // on a head. One made before a failure, or after a merge ended it, is not read however many pass what failed, and one
-    // made while another fails is read for that one alone. Well under a second alone; no other test holds which merges
-    // are read.
+    // which it ends, and, where it landed the head main has, for all that ever failed, so that every reading stands on a
+    // head. One made before a failure, or after a merge ended it, is not read however many pass what failed, and one
+    // made while another fails is read for that one alone. A test that failed only on a head main has left, and that no
+    // merge landing the head main has passes, is read for nowhere: it has no span to give. Well under a second alone; no
+    // other test holds which merges are read.
     #[test]
     fn a_merge_is_read_only_for_what_is_failing_on_main_and_all_that_failed_where_it_landed_the_head_main_has() {
         let block = BlockId(MAIN_BLOCK.to_string());
-        // The work that read main's head: `t` and the named check `lint` failed on it, and `t` again a good while after.
+        // The work that read main's head: `t` and the named check `lint` failed on a head main has left, then `s` and `r`
+        // on another, and `t` again a good while after.
         let mut found = work_of(100);
         says(&mut found, 1, "main at CUR");
         check(&mut found, 5, "1", "own", "A", &[("t", false)], &[("t", false)]);
@@ -1118,18 +1151,22 @@ mod tests {
                 vec![job("lint", false, true)],
             ),
         );
+        push(
+            &mut found,
+            9,
+            reading("run/1/round/1", Source::Fast, "B", &[("s", false), ("r", false)]),
+        );
         check(&mut found, 30, "2", "own2", "A", &[("t", false)], &[("t", false)]);
-        // A work that merged at the place `at`, landing `head`, of a commit whose full workflows passed `t`, `lint` and a
-        // test that never failed.
+        // A work that merged at the place `at`, landing `head`, of a commit whose full workflows passed `t`, `lint`, a test
+        // that never failed, `r`, and `s` unless it is the one that landed the head main has.
         let merging = |at: u64, head: &str| {
             let mut work = work_of(100);
+            let mut tests = vec![("t", true), ("never failed", true), ("r", true)];
+            if head != "CUR" {
+                tests.push(("s", true));
+            }
             let passed = with_jobs(
-                reading(
-                    "run/9/round/1",
-                    Source::Full,
-                    "F",
-                    &[("t", true), ("never failed", true)],
-                ),
+                reading("run/9/round/1", Source::Full, "F", &tests),
                 vec![job("lint", true, true)],
             );
             push(&mut work, at - 1, passed);
@@ -1140,8 +1177,8 @@ mod tests {
             });
             work
         };
-        // At the times 300 (before the first failure), 1000 (ends it), 2000 (after it ended), 4000 (ends the second
-        // failure, which is of `t` alone), 5000 (after it ended) and 6000 (lands the head main has).
+        // At the times 300 (before the first failure), 1000 (ends the first failures), 2000 (after they ended), 4000
+        // (ends the second failure, which is of `t` alone), 5000 (after it ended) and 6000 (lands the head main has).
         let merges: Vec<Work> = [(3, "P0"), (10, "P1"), (20, "P2"), (40, "P3"), (50, "P4"), (60, "CUR")]
             .iter()
             .map(|(at, head)| merging(*at, head))
@@ -1161,8 +1198,9 @@ mod tests {
             .collect();
         assert_eq!(
             read,
-            [(3, "P1", 1, 1), (5, "P3", 1, 0), (7, "CUR", 1, 1)],
-            "P0, P2 and P4 are not read, P3 only for `t`, and the test that never failed is in none"
+            [(3, "P1", 2, 1), (5, "P3", 1, 0), (7, "CUR", 2, 1)],
+            "P0, P2 and P4 are not read; P1 is read for `t` and `r`, which the head main has passes, and `lint`, and not for \
+             `s`, which it has not; P3 only for `t`; the test that never failed is in none"
         );
     }
 
