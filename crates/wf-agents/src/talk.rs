@@ -803,11 +803,11 @@ fn work_number(number: u64) -> String {
 }
 
 /// What a cancel that left the work as it was says of what it does now, each free text of it as a line of `list` gives it.
-fn not_cancelled(work: u64, now: &Now) -> String {
+fn not_cancelled(number: u64, now: &Now) -> String {
+    let work = work_number(number);
     format!(
-        "Work {} is not cancelled: it {}",
-        work_number(work),
-        sentence(&self::now(now, Fit::Excerpt(work)))
+        "Work {work} is not cancelled: it {}",
+        sentence(&self::now(now, Fit::Excerpt(number)))
     )
 }
 
