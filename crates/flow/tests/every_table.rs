@@ -8,9 +8,6 @@
 //! the code before the change (the same list there). A table that takes the key in now and did not then is a shape the
 //! change left without its refusal; one that took it then and does not now is a refusal the change added.
 
-#[macro_use]
-extern crate test_support;
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
