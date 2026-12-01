@@ -847,9 +847,9 @@ fn a_work_cancelled_while_it_wants_or_holds_the_turn_leaves_no_stretch_of_it_ope
 // turn: its own bar says the slot, and its wait is not the wait for its own turn. And a work that waits so, and is
 // paused, passes the turn to the one that came to want it next, which waits for the slot, and takes it back once it is
 // let on, the one that came to want it after waiting for its turn since it came to want it. Reference: decision
-// `a-wait-for-a-slot-is-read-from-the-walk` and the document of `turn.rs` of the driver. Fails where the bar of the first
-// to want the turn draws it as a wait for the turn, or the work that comes after it does not give way and take its
-// place again.
+// `slots-in-the-scheduler` (the walk says a wait for a slot) and the document of `turn.rs` of the driver. Fails where
+// the bar of the first to want the turn draws it as a wait for the turn, or the work that comes after it does not give
+// way and take its place again.
 #[test]
 fn the_work_that_has_the_turn_and_waits_for_a_slot_draws_the_slot_and_passes_the_turn_on_while_it_is_paused() {
     // The writer is an act of the engine, which takes no slot: both come to the check with a round of it run, and the one

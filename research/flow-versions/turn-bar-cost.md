@@ -61,7 +61,7 @@ What is read from them, by the ratio of turns to no turns inside one run, which 
   one run of `n` failed rounds, in which the engine reads each round's waits among the records of the run, so it is the
   dearest shape; a work of the same size in many short runs was not measured.
 - The stretches kept as a work ends draw once: 9 ms more at `n` = 200, all of whose waits are waits for the turn.
-- The bar of a work going on decides at the middles of at most 96 cells ([`a-live-bar-asks-at-its-cells-middles`]), so a
+- The bar of a work going on decides at the middles of at most 96 cells (`BAR_CELLS` in `crates/web/src/works.rs`), so a
   request costs at most 96 such decisions: 96 times 45 µs, about 4 ms, where the code before took under 1 ms. This is
   computed from the figures above and was not measured on the live bar.
 - Copying a work with its records replaced ([`Work::on_records`]) for the largest work of the store (280 rounds, 669
