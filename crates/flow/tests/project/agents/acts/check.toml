@@ -33,9 +33,11 @@ again_not_run = "What failed was not run again: {why}"
 again_on_commit = "What failed was run again on the commit by the fast workflow, beside every check it runs by name:\n\n{run}"
 again_on_main = "What failed again was run on the head of {main}, {head}:\n\n{run}"
 flaky = "The test `{test}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
+flaky_check = "The check `{check}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 only_here = "Failed again on the commit, and not on the head of {main}: {tests}."
 on_main_too = "Failed on the commit, again when it was run again, and on the head of {main}, {head}, as well: {tests}."
 test_named = "`{test}`"
+check_named = "`{check}`"
 tests_between = ", "
 
 # The values the check writes in its choice, by name: a flow whose cell of `check` has a choice that does not offer

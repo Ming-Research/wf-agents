@@ -242,7 +242,7 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
         <dd>{engine === null ? 'not given' : `${engine.taken} taken of ${engine.slots}`}</dd>
         <dt>The wait every work shares</dt>
         <dd className={shared === null ? undefined : 'failed'}>{shared === null ? 'none' : <Coded text={shared} />}</dd>
-        {/* A project whose main fails a test on its head, which its works wait on, and no change of theirs mends; and
+        {/* A project whose main fails a test or a check on its head, which its works wait on, and no change of theirs mends; and
             one whose head could not be read at the latest look: each project once, with what is true of it. */}
         {/* default: no system read yet has no main to name, and `Reading the system` is said until it is. */}
         {mainEntries(system?.redMain ?? [], system?.unreadMain ?? []).map((main) => (
