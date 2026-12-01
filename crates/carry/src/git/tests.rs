@@ -250,6 +250,33 @@ fn git_is_started_by_its_path_with_safe_given_only_what_is_kept_of_the_environme
     assert_eq!(args[2..2 + SAFE.len()], SAFE, "SAFE follows `-C <dir>`: {args:?}");
 }
 
+// What the settings page does with the installation's file, in git as the engine runs it for the page: with only what is
+// kept of the environment and `SAFE`, a file is added and committed, then put back out of the index, and what is
+// committed is read. The identity of the commit is the repository's own.
+#[test]
+fn a_file_is_added_committed_and_put_back_through_the_git_the_engine_runs_for_the_page() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    run(dir, &["config", "user.name", "Someone"]);
+    run(dir, &["config", "user.email", "someone@example.invalid"]);
+    std::fs::write(dir.join("install.toml"), "one\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    blocking_text(dir, &["commit", "-q", "-m", "The settings", "--", "install.toml"]).unwrap();
+    assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
+    assert_eq!(run(dir, &["status", "--porcelain", "--", "install.toml"]), "");
+    std::fs::write(dir.join("install.toml"), "two\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    assert_eq!(
+        run(dir, &["status", "--porcelain", "--", "install.toml"]),
+        "M  install.toml"
+    );
+    blocking_text(dir, &["reset", "-q", "--", "install.toml"]).unwrap();
+    assert_eq!(
+        run(dir, &["status", "--porcelain", "--", "install.toml"]),
+        " M install.toml"
+    );
+}
+
 // The reads the engine makes in a thread are given the settings of `SAFE`, which stand over what the repository's own
 // configuration says: a repository whose configuration names a file-system monitor is read as if it named none.
 #[test]

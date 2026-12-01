@@ -70,6 +70,8 @@ fn a_start_of_git_by_its_name_is_found_however_the_code_writes_it() {
         r#"fn f() { run(vec!["git", "status"]); }"#,
         r#"fn f() { run(r"/usr/bin/git"); }"#,
         r##"fn f() { run(r#"git"#); }"##,
+        r#"fn f() { run(b"git"); }"#,
+        r#"fn f() { run(std::ffi::OsStr::new("git")); }"#,
     ] {
         assert_eq!(counted(&[("a.rs", source)]), ["a.rs:1"], "{source}");
     }
