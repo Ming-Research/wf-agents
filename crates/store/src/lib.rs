@@ -42,6 +42,10 @@
 //!   far into the talk they had read, each message an entry of the item's work that is kept with the rest of it; read
 //!   through a connection of their own ([`Talks`]).
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 mod backups;
 pub mod before_migration;
 mod flows;
