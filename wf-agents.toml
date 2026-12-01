@@ -59,8 +59,8 @@ expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 
 # The longest one test run before every merge, by the fast and the full workflows, may take: a time of a millisecond or
 # more, such as `200ms`, `2s` or `1m`, which the engine reads from the declaration. A project that writes none has no
-# limit, and nothing is judged against one. This project writes none yet. It is written so, in the `[ci]` table, which
-# comes before `[ci.fast]`:
+# limit, and nothing is judged against one. This project writes none yet. It is written so, in the `[ci]` table itself,
+# before the tables of the fast and the full workflow:
 #
 # [ci]
 # test_too_long = "200ms"
