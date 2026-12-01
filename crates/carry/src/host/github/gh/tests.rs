@@ -1803,6 +1803,82 @@ fn a_time_is_stamped_as_github_reads_it() {
     assert_eq!(stamp(THEN), "2026-11-26T12:00:00Z");
 }
 
+// A time is stamped as the instant it is in UTC, which a calendar fixes whatever the code's own reader says: the leap
+// day of 2000 (a year divisible by 400), that of 2024 and 2020, the day after the last of February 2100 (a year divisible
+// by 100 and not 400 has none), a year's last second and the first of the next. Reference: the Gregorian calendar and
+// POSIX time, the pairs written down from Python's `datetime.fromtimestamp(seconds, timezone.utc)`.
+#[test]
+fn a_time_is_stamped_as_the_calendar_dates_it() {
+    for (seconds, stamped) in [
+        (0, "1970-01-01T00:00:00Z"),
+        (86_399, "1970-01-01T23:59:59Z"),
+        (951_782_400, "2000-02-29T00:00:00Z"),
+        (951_827_999, "2000-02-29T12:39:59Z"),
+        (951_868_800, "2000-03-01T00:00:00Z"),
+        (1_000_000_000, "2001-09-09T01:46:40Z"),
+        (1_234_567_890, "2009-02-13T23:31:30Z"),
+        (1_583_020_799, "2020-02-29T23:59:59Z"),
+        (1_583_020_800, "2020-03-01T00:00:00Z"),
+        (1_709_251_199, "2024-02-29T23:59:59Z"),
+        (1_798_761_599, "2026-12-31T23:59:59Z"),
+        (1_798_761_600, "2027-01-01T00:00:00Z"),
+        (2_147_483_648, "2038-01-19T03:14:08Z"),
+        (4_107_542_399, "2100-02-28T23:59:59Z"),
+        (4_107_542_400, "2100-03-01T00:00:00Z"),
+    ] {
+        assert_eq!(stamp(seconds), stamped, "{seconds}");
+    }
+}
+
+// A window that holds no run is one page, and one that holds exactly a page is that page and the empty one after it:
+// GitHub's page past the last run is empty, and a page that is full does not say it is the last. Both are complete.
+#[tokio::test]
+async fn a_window_of_no_run_or_of_exactly_one_page_is_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_paging(dir.path(), &[]);
+    let window = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect("the window");
+    assert!((window.complete, window.runs.len()) == (true, 0), "{window:?}");
+    assert_eq!(paths_asked(dir.path()).len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_paging(dir.path(), &[page_of(1, 100, 100)]);
+    let window = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect("the window");
+    assert!((window.complete, window.runs.len()) == (true, 100), "{window:?}");
+    assert_eq!(
+        paths_asked(dir.path()).len(),
+        2,
+        "the page after the full one tells it is the last"
+    );
+}
+
+// GitHub gives a page of at most `per_page` runs, and a hundred is the most that can be asked: a page that holds more is
+// not GitHub's answer and is refused, not read as if it were.
+#[tokio::test]
+async fn a_page_of_the_window_with_more_runs_than_a_page_holds_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_paging(dir.path(), &[page_of(1, 101, 101)]);
+    let refused = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect_err("a page of 101 runs");
+    assert!(refused.why.contains("101"), "{}", refused.why);
+}
+
+// The latest runs say whether they are every run there is by GitHub's `total_count`: an answer with none cannot say, and
+// is refused, not read as the whole list.
+#[tokio::test]
+async fn a_list_of_the_latest_runs_with_no_total_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_body(dir.path(), &json!({ "workflow_runs": [run_11()] }));
+    let refused = gh.runs("fast.yml", "main", None).await.expect_err("no total");
+    assert!(refused.why.contains("total_count"), "{}", refused.why);
+}
+
 // One run is read by its number with the tag of the answer that gave it, as the runs of a workflow are: GitHub's 304 is
 // the run unchanged. One GitHub has not is refused, and one with no time it was made is not read.
 #[tokio::test]

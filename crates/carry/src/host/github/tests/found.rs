@@ -241,3 +241,34 @@ async fn a_call_with_no_time_it_began_at_does_not_take_a_run_it_cannot_find_for_
     );
     assert_eq!(hub.dispatched().len(), 0, "no run was asked for");
 }
+
+// A call given again three times, the first run it asked for cancelled while the engine was stopped and the second
+// going on, with a hundred and fifty runs made after both so that neither is among the latest runs nor does the page
+// reach back to the call: it finds both among the runs made since the call began, passes over the cancelled one, which
+// judged nothing, follows the other, and asks for no third. Reference: the cancelled run judged nothing (the test of a
+// request given again whose run was cancelled, in `again`), and GitHub's list of the runs made since a time holds every
+// run of it in the window, cancelled or not.
+#[tokio::test]
+async fn a_call_given_again_with_a_cancelled_and_a_live_run_pushed_off_the_latest_runs_follows_the_live_one() {
+    let hub = Hub::new();
+    let head = hub.for_the_fast_workflow().await;
+    let asked = named(&["tools::tests::a"], &[]);
+    let call = hub.call();
+    cut_off(&hub, hub.tests_begun_at(&asked, call, Some(CLOCK_START))).await;
+    hub.github().cancel_runs();
+    // Given again, it finds only a cancelled run among a page that is all there is, and asks for another.
+    cut_off(&hub, hub.tests_begun_at(&asked, call, Some(CLOCK_START))).await;
+    others(&hub, 150);
+    let finishing = async {
+        until("the runs made since the call began were read", || {
+            !hub.github().windows_read().is_empty()
+        })
+        .await;
+        hub.github().finish_runs();
+    };
+    let (said, ()) = tokio::join!(hub.tests_begun_at(&asked, call, Some(CLOCK_START)), finishing);
+    let said = said.unwrap().expect("nothing stopped it");
+    assert!(said.starts_with(&said_of(&head, 1001)), "{said}");
+    assert_eq!(hub.dispatched().len(), 2, "no third run was asked for");
+    assert_eq!(hub.github().windows_read(), [CLOCK_START - 60_000]);
+}
