@@ -8,12 +8,24 @@ of each part.
 
 ## The layers of the suite
 
-1. A test guards: it runs in CI at every change, the whole suite at the check before each merge and on each pull
+1. A test guards: it runs in CI at every change, the suite at the check before each merge and on each pull
    request that is not a work's, and fails on a fault of its kind from then on. What no test of the suite judges is
    judged otherwise: a cell's words on real works (10), the page by the owner (16 to 21), what rounds cost in trials
    (22 to 32). A look guards nothing until what it found is a test.
+
    How long each test and job of a merged check took is kept with its work, and a test's time and the CI's growth are
    judged by that history, not by a number set by hand.
+
+   The suite is in two parts. The tests of the groups in `.config/nightly.toml` run every night on main (the workflow
+   `nightly.yml`, which calls the full workflow with every group), and before a merge only where the change touches
+   what the group reads (its `paths`); every other test runs before every merge. A group is made of tests that are too
+   slow to run before every merge and are needed all the same; its `why` says what it catches that no test run before
+   every merge does. Moving a test into a group is a line of that file in a change's diff, which the test review sees
+   and asks about as it asks of any test. The file is judged by `.config/nightly_groups.py check`, run by a test of
+   the suite (`crates/carry/tests/workflows.rs`) along with the script's own cases, and each group's nextest
+   filtersets are checked by the full workflow to match a test, so that a test renamed shows at the change that
+   renames it. A night's run that fails is a red main, as the engine reads it
+   (decision the-engine-reads-the-nightly-workflows-of-a-project).
 
 2. A fault, wherever it is found (by a review, in a trial, by the owner on the page), is first written as a test that
    fails on it, at the layer below that catches its kind, and only then fixed. Where that layer checks properties, it

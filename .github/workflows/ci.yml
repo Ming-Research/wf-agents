@@ -12,6 +12,11 @@ name: ci
 # the engine does not read: it reads the run it asked for. It does not run on a push to `main`, which nothing reads.
 # What an agent names to `run_tests` while it works, the fast CI runs instead (fast.yml).
 #
+# The tests of the groups in `.config/nightly.toml` run before a merge only where the change touches what the group reads:
+# `scope` works out, with `.config/nightly_groups.py`, which groups the change leaves out, and the jobs `test` and
+# `page tests` leave their tests out. The nightly run (nightly.yml) calls this workflow with `nightly: true`, which leaves
+# no group out, and with no limit on the time of the jobs that run the tests but the 2 hours they are given.
+#
 # Where every file a change touches is in the design tree (design/), the jobs of the code (`page`, `page tests`, `lint`
 # and the three of `test`) do not run, as `scope` says, and `tree` and `check` alone judge the run: `tree` runs the
 # citations of the documents, which a change of the tree's files can fail. The forms of the tree's files are not judged
@@ -28,6 +33,13 @@ name: ci
 run-name: ${{ inputs.call && format('ci {0}', inputs.call) || '' }}
 
 on:
+  workflow_call:
+    inputs:
+      nightly:
+        description: Whether this is the nightly run, which leaves out no group of the nightly tests
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       commit:
@@ -53,14 +65,15 @@ permissions:
 # and a merge waits for it.
 concurrency:
   group: ci-${{ github.event_name == 'workflow_dispatch' && inputs.call || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Whether the change touches only the design tree (design/): every file of it, and the old path of every file it
   # renames, is under design/. Then the jobs that compile and test the code have nothing to judge, and only `tree` and
   # `check` run. Where it cannot tell (the files cannot be read, or there are 300 of them, which is as many as GitHub
-  # lists), it says the change is not only the tree's and every job runs. It builds nothing and reads no checkout, so it
-  # runs on GitHub's machines and holds none of the owner's eight runners.
+  # lists), it says the change is not only the tree's and every job runs. It also says which groups of the nightly tests
+  # the change leaves out, as its last step says. It builds nothing and reads no checkout but the file of the groups, so
+  # it runs on GitHub's machines and holds none of the owner's eight runners.
   scope:
     runs-on: ubuntu-24.04
     # Not for a work's branch of this repository, whose run is skipped as a whole, as `check` is; a fork's pull request
@@ -71,6 +84,8 @@ jobs:
       contents: read
     outputs:
       tree_only: ${{ steps.decide.outputs.tree_only }}
+      rust_skip: ${{ steps.groups.outputs.rust_skip }}
+      page_skip: ${{ steps.groups.outputs.page_skip }}
     env:
       GH_TOKEN: ${{ github.token }}
       # The change: from the base of a pull request, or main for an engine's request, to the commit the request gives.
@@ -78,8 +93,17 @@ jobs:
       BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'main' }}
       HEAD: ${{ inputs.commit || github.event.pull_request.head.sha }}
     steps:
-      # No file is left where the request failed, and the next step then says the change is not only the tree's.
+      # Only the file that names the groups of the nightly tests and the script that reads it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit an engine's request gives; for a pull request or a call, empty, which is the commit of the event.
+          ref: ${{ inputs.commit }}
+          sparse-checkout: .config
+          persist-credentials: false
+      # No file is left where the request failed, and the next step then says the change is not only the tree's. The
+      # nightly run asks for none: it has no change, and every job runs.
       - name: Ask GitHub which files the change touches
+        if: ${{ !inputs.nightly }}
         run: gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" > "$RUNNER_TEMP/compare.json" || rm -f "$RUNNER_TEMP/compare.json"
       - name: Say whether only the design tree changed
         id: decide
@@ -95,6 +119,19 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"tree_only={'true' if only else 'false'}\n")
           EOF
+      # The tests of the groups of `.config/nightly.toml` that the change does not touch, which the jobs that run the
+      # tests leave out; the nightly run leaves none out, and a change that cannot be told touches every group. A group
+      # file that cannot be read fails the step, and with it the run.
+      - name: Say which groups of the nightly tests the change leaves out
+        id: groups
+        env:
+          NIGHTLY: ${{ inputs.nightly }}
+        run: |
+          if [ "$NIGHTLY" = true ]; then
+            python3 -I .config/nightly_groups.py skip --all >> "$GITHUB_OUTPUT"
+          else
+            python3 -I .config/nightly_groups.py skip --compare "$RUNNER_TEMP/compare.json" >> "$GITHUB_OUTPUT"
+          fi
 
   # What a change of only the design tree can fail and that needs no build: the citations of the documents in it. It runs
   # in every run, so that a run of only the tree has results the engine reads; it builds nothing, so it runs on GitHub's
@@ -233,7 +270,8 @@ jobs:
     runs-on: [self-hosted, 14900k]
     # As for `page`.
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
-    timeout-minutes: 10
+    # The nightly run does not limit the time of the tests of its groups, but for the job's own bound.
+    timeout-minutes: ${{ inputs.nightly && 120 || 10 }}
     defaults:
       run:
         working-directory: client
@@ -271,6 +309,10 @@ jobs:
       # ` > `, which is the name an agent asks for it by.
       - name: Test the page
         id: tests
+        env:
+          # The files of the nightly groups that the change does not touch, as a JSON list from `client/`; empty for none
+          # (client/vite.config.ts).
+          WF_AGENTS_PAGE_SKIP: ${{ needs.scope.outputs.page_skip }}
         run: npm test -- --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/page tests.xml"
       # What became of each test of the job, in a file named by the job, as the job `page` says: a step of the job's own
       # that failed, or its tests' where they wrote nothing, is said in it as a testsuite of the job's name with an
@@ -371,7 +413,8 @@ jobs:
     runs-on: [self-hosted, 14900k]
     # As for `page`.
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
-    timeout-minutes: 15
+    # The nightly run does not limit the time of the tests of its groups, but for the job's own bound.
+    timeout-minutes: ${{ inputs.nightly && 120 || 15 }}
     strategy:
       # Every job runs to its end, so that a red run shows every test that fails.
       fail-fast: false
@@ -432,11 +475,13 @@ jobs:
       # where the engine gave the line of the history of tests' times (`test_stop`, in seconds), a test still running at
       # it is stopped and fails under its own name; the line is put in a copy of nextest's file, which names the profile
       # after it. Every test of the job's third runs to its end, so that a red run shows every test that fails, not the
-      # first one's.
+      # first one's. The tests of the groups of `.config/nightly.toml` that the change does not touch are left out (`scope`
+      # says which, as a nextest filterset).
       - name: Test
         id: tests
         env:
           PARTITION: ${{ matrix.partition }}
+          RUST_SKIP: ${{ needs.scope.outputs.rust_skip }}
           TEST_STOP: ${{ inputs.test_stop }}
         run: |
           config=.config/nextest.toml
@@ -447,8 +492,29 @@ jobs:
               cat .config/nextest.toml; } > "$config"
           fi
           rm -f target/nextest/ci/junit.xml
+          skip=()
+          [ -z "$RUST_SKIP" ] || skip=(-E "$RUST_SKIP")
           cargo nextest run --workspace --locked --cargo-profile ci --profile ci --config-file "$config" --no-fail-fast \
-            --partition "count:$PARTITION/3"
+            --partition "count:$PARTITION/3" "${skip[@]}"
+      # Every filterset of the groups of `.config/nightly.toml` matches a test, in one job of the three, after the tests
+      # have run (the build is kept): a test renamed leaves its group's filterset matching nothing, and the group's
+      # tests would then be run before every merge, the group file saying otherwise, which is said here where the
+      # test was renamed. Each filterset is told apart, so that one that matches while another does not is found.
+      - name: Match each filterset of the nightly groups to a test
+        id: groups
+        if: ${{ matrix.partition == 1 && !cancelled() }}
+        run: |
+          selectors=$(python3 -I .config/nightly_groups.py selectors)
+          failed=false
+          while IFS= read -r selector; do
+            [ -n "$selector" ] || continue
+            found=$(cargo nextest list --workspace --locked --cargo-profile ci --message-format oneline -E "$selector")
+            if [ -z "$found" ]; then
+              echo "No test matches the filterset of a nightly group: $selector"
+              failed=true
+            fi
+          done <<< "$selectors"
+          [ "$failed" = false ]
       # What became of each test of the job, in a file named by the job, so that the engine tells what each job
       # reported: a step of the job's own that failed, or its tests' where they wrote nothing, is said in it as a
       # testsuite of the job's name with an error naming the step, as a unit not built is, whatever became of the steps
@@ -472,6 +538,7 @@ jobs:
             ${{ steps.tools.outcome }} Check the versions of rustc and node
             ${{ steps.nextest.outcome }} Check the version of nextest
             ${{ steps.page.outcome }} Build the page
+            ${{ steps.groups.outcome }} Match each filterset of the nightly groups to a test
         run: |
           junit=target/nextest/ci/junit.xml
           if [ "${TESTED%% *}" != skipped ] && [ -f "$junit" ]; then mv "$junit" "$RESULTS"; fi
@@ -567,8 +634,11 @@ jobs:
           done
           [ $red = true ] || exit 0
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          # A job of a workflow called by another may come named after the job that calls it, `ci / test 1 of 3`; it is
+          # known by what follows the last ` / `.
           mapfile -t not_passed < <(gh api --paginate "$jobs" --jq '.jobs[]
-            | select(.name == "scope" or .name == "tree" or .name == "page" or .name == "page tests" or .name == "lint" or (.name | startswith("test ")))
+            | (.name | sub("^.* / "; "")) as $job
+            | select($job == "scope" or $job == "tree" or $job == "page" or $job == "page tests" or $job == "lint" or ($job | startswith("test ")))
             | select(.conclusion != "success" and ((.conclusion == "skipped" and env.TREE_ONLY == "true") | not))
             | "\(.id)\t\(.name)\t\(.conclusion // .status)"')
           stop="stop-$(cat /proc/sys/kernel/random/uuid)"
