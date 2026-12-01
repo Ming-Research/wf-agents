@@ -1421,12 +1421,12 @@ impl<A: Api> GitHub<A> {
         let (failed_here, slow_here): (Vec<_>, Vec<_>) =
             rows.iter().partition(|row| red_again.iter().any(|t| t == row.named));
         let only_here = (
-            named_by(&failed_here, false, &red_there),
-            named_by(&slow_here, false, &red_there),
+            named_by(&failed_here, false, red_there),
+            named_by(&slow_here, false, red_there),
         );
         let also_on_main = (
-            named_by(&failed_here, true, &red_there),
-            named_by(&slow_here, true, &red_there),
+            named_by(&failed_here, true, red_there),
+            named_by(&slow_here, true, red_there),
         );
         if only_here.0.is_empty() && only_here.1.is_empty() {
             let mut held = Vec::new();

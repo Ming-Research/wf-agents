@@ -354,6 +354,7 @@ impl Fake {
                 branch: branch.to_string(),
                 commit: String::new(),
                 another: true,
+                nth: 0,
                 run: Run {
                     id,
                     title: format!("before {id}"),

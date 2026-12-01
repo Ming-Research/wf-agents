@@ -1940,8 +1940,8 @@ fn the_test_job_fails_a_filterset_of_a_group_that_matches_no_test_and_says_which
     assert!(ok, "every filterset matches a test: {said}");
     assert_eq!(calls.lines().count(), 2, "each filterset is looked at: {calls}");
     assert_eq!(
-        listed, "binary::test\ta_test\n",
-        "the test a filterset matches is listed, and the one it does not match is not: {listed:?}"
+        listed, "binary::test\ta_test\nbinary::test\ta_test\n",
+        "the test each filterset matches is listed, and the one no filterset matches is not: {listed:?}"
     );
     let (ok, said, calls, listed) = run(GROUPS, "slower)");
     assert!(!ok, "`test(=slow)` matches no test: {said}");

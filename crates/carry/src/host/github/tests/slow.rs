@@ -442,11 +442,9 @@ async fn a_slow_new_test_that_fails_when_run_again_is_judged_as_a_failed_test_is
         assert!(verdict.observations.is_empty(), "it is no flaky test: {verdict:?}");
         if held {
             assert_eq!(verdict.failed, None, "{verdict:?}");
+            let held = verdict.held.as_ref().expect("held");
             assert!(
-                verdict
-                    .held
-                    .expect("held")
-                    .contains(&format!("also failed on the head of main, {main}: `{SLOW}`.")),
+                held.contains(&format!("also failed on the head of main, {main}: `{SLOW}`.")),
                 "{verdict:?}"
             );
         } else {
