@@ -12,13 +12,13 @@ use super::red::runs;
 use super::*;
 
 /// A test of a run: its unit, its name, whether it passed and the milliseconds it took.
-type Case = (&'static str, &'static str, bool, u64);
+pub(super) type Case = (&'static str, &'static str, bool, u64);
 
 /// The test the tests below are about, new to the project, in the unit `carry`.
-const SLOW: &str = "tools::tests::slow_one";
+pub(super) const SLOW: &str = "tools::tests::slow_one";
 
 /// The JUnit of a run, in the file named, each test in a unit of its own.
-fn junit_of(file: &str, tests: &[Case]) -> Vec<(String, Vec<u8>)> {
+pub(super) fn junit_of(file: &str, tests: &[Case]) -> Vec<(String, Vec<u8>)> {
     let suites: String = (tests.iter())
         .map(|(unit, name, passed, millis)| {
             let failure = if *passed {
@@ -39,7 +39,7 @@ fn junit_of(file: &str, tests: &[Case]) -> Vec<(String, Vec<u8>)> {
 }
 
 /// The jobs of a run whose tests are these: the lint passed, and the tests' job passed where each test did.
-fn jobs_of(tests: &[Case]) -> Vec<Check> {
+pub(super) fn jobs_of(tests: &[Case]) -> Vec<Check> {
     let test = if tests.iter().all(|t| t.2) {
         passed("test")
     } else {
@@ -49,7 +49,7 @@ fn jobs_of(tests: &[Case]) -> Vec<Check> {
 }
 
 /// Where a test of the full workflows' file of the job `test` came to.
-fn full(hub: &Hub, commit: &str, tests: &[Case]) {
+pub(super) fn full(hub: &Hub, commit: &str, tests: &[Case]) {
     hub.github().of_workflow(
         "ci.yml",
         commit,
@@ -59,7 +59,7 @@ fn full(hub: &Hub, commit: &str, tests: &[Case]) {
 }
 
 /// What each run of the fast workflow on the commit, in the order they are asked for, comes to; the last for any more.
-fn fast_in_turn(hub: &Hub, commit: &str, turns: &[&[Case]]) {
+pub(super) fn fast_in_turn(hub: &Hub, commit: &str, turns: &[&[Case]]) {
     let turns = (turns.iter())
         .map(|tests| (jobs_of(tests), Some(("test-results", junit_of("junit.xml", tests)))))
         .collect();
@@ -68,7 +68,7 @@ fn fast_in_turn(hub: &Hub, commit: &str, turns: &[&[Case]]) {
 
 impl Hub {
     /// A host whose project declares 200 milliseconds as the longest one test may take.
-    fn limited() -> Hub {
+    pub(super) fn limited() -> Hub {
         Hub::new().with(|config| {
             let ci = config.ci.as_mut().expect("the project declares workflows");
             ci.test_too_long = Some("200ms".to_string());
@@ -77,7 +77,7 @@ impl Hub {
 
     /// The verdict of the check on the commit, given the tests the project's merged checks have, and the readings of how
     /// long the runs took that the check said, in the order it said them.
-    async fn judged_with(&self, commit: &str, known: &[(&str, &str)]) -> (Verdict, Vec<work::Reading>) {
+    pub(super) async fn judged_with(&self, commit: &str, known: &[(&str, &str)]) -> (Verdict, Vec<work::Reading>) {
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let reply = service::RoundReply::new(WORK, RunId(1), to);
         let known: BTreeSet<(String, String)> = (known.iter())
@@ -95,26 +95,26 @@ impl Hub {
 }
 
 /// The runs GitHub was asked for, each as its workflow, the commit and the tests it names, without the checks.
-fn asked(hub: &Hub) -> Vec<(String, String, String)> {
+pub(super) fn asked(hub: &Hub) -> Vec<(String, String, String)> {
     (runs(hub).into_iter())
         .map(|(workflow, commit, tests, _)| (workflow, commit, tests))
         .collect()
 }
 
-fn run_of(workflow: &str, commit: &str, tests: &str) -> (String, String, String) {
+pub(super) fn run_of(workflow: &str, commit: &str, tests: &str) -> (String, String, String) {
     (workflow.to_string(), commit.to_string(), tests.to_string())
 }
 
 /// What a reading says of a test: whether it passed and took longer than the line as the check judged, none where the
 /// reading has no such test.
-fn of_test(reading: &work::Reading, unit: &str, name: &str) -> Option<(bool, bool)> {
+pub(super) fn of_test(reading: &work::Reading, unit: &str, name: &str) -> Option<(bool, bool)> {
     (reading.tests.iter())
         .find(|t| t.unit == unit && t.name == name)
         .map(|t| (t.passed, t.over_line))
 }
 
 /// The readings of the fast workflow's runs on this commit, in the order they were said.
-fn fast_on<'a>(readings: &'a [work::Reading], commit: &str) -> Vec<&'a work::Reading> {
+pub(super) fn fast_on<'a>(readings: &'a [work::Reading], commit: &str) -> Vec<&'a work::Reading> {
     (readings.iter())
         .filter(|r| r.source == work::Source::Fast && r.commit == commit)
         .collect()
