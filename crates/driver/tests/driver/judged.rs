@@ -150,8 +150,10 @@ fn a_round_is_judged_by_the_rounds_that_had_ended_as_it_began_and_going_past_its
 #[test]
 fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_the_run_guard_got_for_it() {
     let mut h = harness();
-    through(&mut h, 10_000, 1_000);
-    through(&mut h, 20_000, 2_000);
+    // Two writers before it, of forty and sixty seconds: the dearer of the two is set aside, and the line stands at
+    // forty seconds less the ten by which the median is past it.
+    through(&mut h, 40_000, 1_000);
+    through(&mut h, 60_000, 2_000);
     let (_, work) = h.add_let_on(new_item("a", &[], "plain"));
     let began = h.clock;
     let flow = plain();
@@ -173,7 +175,7 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
     let at = |ms: u64| h.d().judged(Some(work), Time(began + ms)).rounds[&(work, run, 1)].clone();
     let early = at(20_000);
     let time = early.time.expect("its time is judged");
-    assert_eq!((time.value, time.line.value), (20_000.0, 2.0 * 10_000.0 - 15_000.0));
+    assert_eq!((time.value, time.line.value), (20_000.0, 2.0 * 40_000.0 - 50_000.0));
     assert!(!time.past());
     assert_eq!(early.cost, None, "what it costs is not known until it ends");
     assert_eq!(
@@ -181,8 +183,8 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
         Some(time.line),
         "the line its time is judged by is the one the run guard was given as the round began"
     );
-    let late = at(30_000).time.expect("its time is judged");
-    assert!(late.past(), "thirty seconds is past the line of twenty-five");
+    let late = at(40_000).time.expect("its time is judged");
+    assert!(late.past(), "forty seconds is past the line of thirty");
 }
 
 /// The policy where no level has a model.
