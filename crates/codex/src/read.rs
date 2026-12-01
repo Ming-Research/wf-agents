@@ -8,7 +8,10 @@
 //! whole session's, summed over its every round. A hook after each call appends the call's own usage to a file, a line
 //! of JSON as the hook was given it, which the carrier takes into the stream as it comes ([`program::Hooks::calls`]):
 //! there `input_tokens` is the whole prompt, of which `cached_input_tokens` was read from the cache and
-//! `cache_write_input_tokens` written to it, and `output_tokens` is what came back, the reasoning among it.
+//! `cache_write_input_tokens` written to it, and `output_tokens` is what came back, the reasoning among it. The hook is
+//! also given each request that failed, with its `error`, and each that was cancelled: as Codex's source has it
+//! (`codex-rs/hooks/src/events/model_request.rs` at `rust-v0.172.0`), such a request has `token_usage` only where the
+//! service answered part of it, and Codex counts as billed only a request that completed or one with that usage.
 
 use flow::agents::{ProgramWords, fill};
 use program::{Begin, Begun, Call, Fields, Line, NoReturn, Reported, Said, Tokens, Usage};
@@ -42,6 +45,18 @@ pub fn tokens(usage: &Value) -> Tokens {
 /// trials does; one that does not says nothing of what was taken, and is not read as nothing taken.
 fn counted(usage: &Value) -> bool {
     usage["input_tokens"].is_u64() && usage["output_tokens"].is_u64()
+}
+
+/// Whether the hook's line is of a request Codex counts as billed: every one but a request cancelled, or one that failed
+/// with no usage, as one the service refused. One that is not billed took nothing, and is no call.
+fn billed(hook: &Value) -> bool {
+    match hook["status"].as_str() {
+        Some("cancelled") => false,
+        Some("failed") => !hook["token_usage"].is_null(),
+        // default: a line of a request that completed, or that says no status, is a call, read as not counted where
+        // its usage does not say its tokens.
+        _ => true,
+    }
 }
 
 /// The stream as it was read.
@@ -83,7 +98,10 @@ impl program::Reader for Read {
         };
         let mut said = Vec::new();
         if value["hook_event_name"] == "PostModelRequest" {
-            self.call(&value, &mut said);
+            // A request the service did not bill is kept, and is neither a call nor a prompt of the session's.
+            if billed(&value) {
+                self.call(&value, &mut said);
+            }
             return Line { kept: true, said };
         }
         let waits = value["type"] == "error"
@@ -110,11 +128,11 @@ impl program::Reader for Read {
                 }
                 self.item(&value["item"], &mut said)
             }
-            "turn.completed" => self.result(None),
+            "turn.completed" => self.result(true),
             "turn.failed" => {
                 let why = value["error"]["message"].as_str().map(str::to_string);
                 self.failed = why.or_else(|| self.error.clone()).or_else(|| Some(String::new()));
-                self.result(None);
+                self.result(false);
             }
             _ => {}
         }
@@ -256,17 +274,20 @@ impl Read {
         }
     }
 
-    /// Takes the end of a turn, which answered the message the program was given: what its calls came to.
-    fn result(&mut self, unreadable: Option<String>) {
+    /// Takes the end of a turn, completed or failed, which answered the message the program was given: what its calls
+    /// came to.
+    fn result(&mut self, completed: bool) {
         let span = self.results.len();
         let mut usage = Usage {
             turns: 1,
             ..Usage::default()
         };
-        // Every turn calls the model, and the hook gives each call a line: a turn with no call, or a call whose tokens
-        // were not given, did not say what it took.
+        // The hook gives each request a line, and a request the service did not bill is no call. A turn that completed
+        // was answered by a call: one with none, or with a call whose tokens were not given, did not say what it took.
+        // A turn that failed with no call had no request billed, as one whose every request the service refused, and
+        // took nothing.
         let calls: Vec<&Call> = self.calls.iter().filter(|call| call.span == span).collect();
-        let uncounted = calls.is_empty() || calls.iter().any(|call| call.unread);
+        let uncounted = (completed && calls.is_empty()) || calls.iter().any(|call| call.unread);
         for call in calls {
             usage.input += call.tokens.input;
             usage.written += call.tokens.written_short + call.tokens.written_long;
@@ -278,7 +299,7 @@ impl Read {
             since: None,
             total: None,
             usage,
-            unreadable,
+            unreadable: None,
             uncounted,
         });
     }
@@ -391,8 +412,8 @@ mod tests {
     }
 
     // A call whose usage does not say the tokens sent and the tokens that came back is not counted, nor is a turn that
-    // holds such a call or none at all, which the carrier prices as not known; a line that is no JSON is counted as
-    // unreadable. Every call and turn of t9's run with a subagent says what it took, and each of its lines is read.
+    // holds such a call or completed with none, which the carrier prices as not known; a line that is no JSON is counted
+    // as unreadable. Every call and turn of t9's run with a subagent says what it took, and each of its lines is read.
     // Fails where any of these is read as nothing taken.
     #[test]
     fn a_call_or_a_turn_that_does_not_say_what_it_took_is_not_counted_and_a_line_that_is_no_json_is_unreadable() {
@@ -418,6 +439,84 @@ mod tests {
         assert_eq!(read.unreadable(), 0);
         assert!(read.line(b"not json at all").kept);
         assert_eq!(read.unreadable(), 1);
+    }
+
+    // A request Codex bills no part of, one that failed with no usage, as the service refused it, or one cancelled, is
+    // no call and no prompt of the session's; a turn that failed with no call took nothing, and is counted, whether
+    // the hook gave lines of its refused requests or none. One that failed after the service gave its usage, as one cut
+    // short, is a call; and a turn that completed with no call did not say what it took. The lines are t9's line of a
+    // call, made of a request that ended as Codex 0.172.0 gives such an end to the hook. Fails where a turn the service
+    // refused is not counted, or a refused request is a call: the carrier prices both as not known, which pauses each
+    // work on its own for a cause all works share. Microseconds.
+    #[test]
+    fn a_request_codex_bills_nothing_of_is_no_call_and_a_turn_that_failed_with_none_took_nothing() {
+        let (_, calls) = t9("d");
+        let ended = |status: &str, error: Option<&str>, usage: Value| {
+            let mut line: Value = serde_json::from_str(&calls[0]).expect("a line of the hook");
+            line["thread_id"] = json!("t");
+            line["status"] = json!(status);
+            line["error"] = json!(error);
+            line["token_usage"] = usage;
+            line.to_string()
+        };
+        let quota = "Quota exceeded. Check your plan and billing details.";
+        let mut read = Read::default();
+        read.line(br#"{"thread_id":"t","type":"thread.started"}"#);
+        read.line(br#"{"type":"turn.started"}"#);
+        for line in [
+            ended("failed", Some(quota), Value::Null),
+            ended("cancelled", None, Value::Null),
+        ] {
+            assert!(read.line(line.as_bytes()).said.is_empty(), "{line}");
+        }
+        read.line(json!({ "type": "error", "message": quota }).to_string().as_bytes());
+        read.line(
+            json!({ "type": "turn.failed", "error": { "message": quota } })
+                .to_string()
+                .as_bytes(),
+        );
+        assert!(read.calls().is_empty());
+        assert_eq!(
+            read.results()[0],
+            Reported {
+                since: None,
+                total: None,
+                usage: Usage {
+                    turns: 1,
+                    ..Usage::default()
+                },
+                unreadable: None,
+                uncounted: false,
+            }
+        );
+        assert!(!read.answered());
+        // A turn that failed and whose hook gave no line, as t6 ran with none, took nothing too.
+        let mut refused = Read::default();
+        for line in stream(include_str!(
+            "../../../research/codex-trials/results/t6/bad_api_key.json"
+        )) {
+            refused.line(line.as_bytes());
+        }
+        assert!(refused.calls().is_empty() && !refused.results()[0].uncounted);
+        // Cut short with its usage given, a request is a call, and its turn counts it.
+        let usage = json!({ "input_tokens": 50, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+            "output_tokens": 5 });
+        let cut = read.line(ended("failed", Some("response incomplete"), usage).as_bytes());
+        assert_eq!(
+            cut.said,
+            [Said::Own {
+                fresh: 50,
+                read: 0,
+                written: 0
+            }]
+        );
+        read.line(br#"{"type":"turn.failed","error":{"message":"response incomplete"}}"#);
+        assert!(!read.calls()[0].unread && !read.results()[1].uncounted);
+        assert_eq!((read.results()[1].usage.input, read.results()[1].usage.output), (50, 5));
+        // A turn that completed with no call but one Codex did not bill did not say what it took.
+        read.line(ended("failed", Some(quota), Value::Null).as_bytes());
+        read.line(br#"{"type":"turn.completed"}"#);
+        assert!(read.results()[2].uncounted);
     }
 
     /// What t9 kept of a run (`research/codex-trials/results/t9/`): its record, and the lines the hook after each call

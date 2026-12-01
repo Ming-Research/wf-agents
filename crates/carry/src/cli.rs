@@ -966,6 +966,54 @@ mod tests {
         assert_eq!(read.structured["hands_in"][0]["content"], "BANANA");
     }
 
+    // A round of Codex's command line whose every request the service refused fails for its kind having taken nothing,
+    // known: t6's round whose key was refused, with a line of the hook before each notice of a refused request, as
+    // Codex 0.172.0 gives the hook a request that failed with no usage, and a round whose API key's quota was spent. A
+    // cause all works share then holds them in one wait and pauses none. Fails where such a round's cost is not known,
+    // which pauses each work on its own. Microseconds.
+    #[test]
+    fn a_round_of_codex_whose_every_request_the_service_refused_took_nothing_known() {
+        let codex: Arc<dyn Program> = Arc::new(codex::Codex);
+        let refused = |message: &Value| {
+            json!({ "hook_event_name": "PostModelRequest", "thread_id": "t", "model": "gpt-6.2-sol",
+                "status": "failed", "error": message, "token_usage": null, "response_id": null })
+        };
+        let record: Value = serde_json::from_str(include_str!(
+            "../../../research/codex-trials/results/t6/bad_api_key.json"
+        ))
+        .expect("t6's record of the refused key");
+        let mut bad_key = Vec::new();
+        for event in record["events"].as_array().expect("its events") {
+            if event["type"] == "error" {
+                bad_key.push(refused(&event["message"]));
+            }
+            bad_key.push(event.clone());
+        }
+        let quota = json!("Quota exceeded. Check your plan and billing details.");
+        let spent_quota = vec![
+            json!({ "thread_id": "t", "type": "thread.started" }),
+            json!({ "type": "turn.started" }),
+            refused(&quota),
+            json!({ "type": "error", "message": quota }),
+            json!({ "type": "turn.failed", "error": { "message": quota } }),
+        ];
+        for (events, kind) in [(bad_key, Failure::CannotRun), (spent_quota, Failure::UsageLimit)] {
+            let stream: Vec<String> = events.iter().map(Value::to_string).collect();
+            let no = super::read(&codex, stream.join("\n").as_bytes(), &program()).expect_err("no return");
+            let spent = no.spent.expect("what it took");
+            assert_eq!(
+                (spent.usd_micros, spent.unpriced),
+                (0, false),
+                "{kind:?}: nothing, known"
+            );
+            assert_eq!(spent.uncached_tokens + spent.cached_tokens + spent.output_tokens, 0);
+            assert_eq!(
+                crate::failure::of(&no.report, &no.said, Some(&spent), codex.as_ref()),
+                kind
+            );
+        }
+    }
+
     // The carrier prices a stream's calls again only for a line the stream keeps ([`Stream::line`]), since pricing each
     // time grows with the square of the calls. Fails where a line that changes what the calls or the cost come to is
     // not kept: the carrier would then tell the owner a figure that lags.

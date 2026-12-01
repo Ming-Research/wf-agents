@@ -429,7 +429,8 @@ impl Reader for Read {
 /// file of the calls its start names as a hook would, and prints its return wrapped as its form is, dealing with what
 /// its message says ran it; a fork and a ping return which they are and the session they went on in. It keeps the file
 /// its start had written before it, and where a file `stop` is beside what it keeps, it says it will not end by itself
-/// and waits to be stopped.
+/// and waits to be stopped, having made the file of its calls a directory, which cannot be read, where a file
+/// `unreadable` is there too.
 fn script(dir: &Path, calls: &Path) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
@@ -472,6 +473,10 @@ call() {{
 }}
 call
 if [ -e "$log/stop" ]; then
+    if [ -e "$log/unreadable" ]; then
+        rm -f "$calls"
+        mkdir "$calls"
+    fi
     printf '{{"stop":true}}\n'
     sleep 1000
 fi
@@ -658,9 +663,10 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
 // A fork of a session of a program that reports no cost is priced at the settings' prices, as its rounds are: its one
 // call, of 100 tokens sent fresh, 1,000 read from the cache and 10 that came back, costs 100 × 2.5 + 1,000 × 0.25 + 10
 // × 15 millionths of a dollar, by hand, none of it not known. And a fork whose stream says it will not end
-// by itself is stopped, and fails for the cause it says, in the words a round's failure has. Fails where a fork's
-// calls are priced from reports such a program never gives, or a fork waits for a program that will not end. A work
-// to its build, and two forks: a few seconds.
+// by itself is stopped, and fails for the cause it says, in the words a round's failure has, with what its call cost;
+// stopped where the file of its calls could not be read, what it cost is not known. Fails where a fork's calls are
+// priced from reports such a program never gives, a fork waits for a program that will not end, or a stopped fork whose
+// calls could not be read is said to have cost nothing. A work to its build, and three forks: a few seconds.
 #[tokio::test]
 async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_not_end_is_stopped() {
     let mut real = priced();
@@ -690,6 +696,22 @@ async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_no
         stopped.why,
         "The engine stopped the command line, whose stream said it would not end by itself: {\"stop\":true}"
     );
+    let cost = |failed: &service::ForkFailed| failed.spent.map(|spent| (spent.usd_micros, spent.unpriced));
+    assert_eq!(cost(&stopped), Some((250 + 250 + 150, false)));
+    std::fs::write(calls(&real).join("unreadable"), "").expect("the script is told to make it");
+    let unread = tokio::time::timeout(
+        Duration::from_secs(20),
+        carriers.agents.fork(fork_request(&real, work, build, "Why once more?")),
+    )
+    .await
+    .expect("the fork ends")
+    .expect_err("the fork fails");
+    assert!(
+        unread.why.starts_with("The engine stopped the command line"),
+        "{}",
+        unread.why
+    );
+    assert_eq!(cost(&unread), Some((0, true)), "what its calls cost is not known");
 }
 
 /// What the program was given at its start of this number, the first being one.

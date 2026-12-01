@@ -1933,9 +1933,14 @@ impl Inner {
         // default: the marks of this ping are taken away after it, and the next try's `cleared` refuses a file that is
         // there and cannot be taken away.
         let _ = tokio::fs::remove_file(&compacted.again).await;
-        let priced = || Spent {
-            compactions: marks,
-            ..stream.spent()
+        // What the calls it could not read cost is not known, stopped or ended.
+        let priced = || {
+            let spent = stream.spent();
+            Spent {
+                compactions: marks,
+                unpriced: spent.unpriced || unread.is_some(),
+                ..spent
+            }
         };
         let Ran::Ended {
             status,
@@ -1948,15 +1953,8 @@ impl Inner {
             return Err((fill(&said.stopped, &[("minutes", &minutes)]), priced()));
         };
         *left_running = stopped;
-        // What the calls it could not read cost is not known.
-        if let Some(why) = unread {
-            return Err((
-                why,
-                Spent {
-                    unpriced: true,
-                    ..priced()
-                },
-            ));
+        if let Some(why) = &unread {
+            return Err((why.clone(), priced()));
         }
         let spent = cli::took(self.programs.in_use(), &lines, stream.learned.clone());
         let spent = Spent {
@@ -2395,6 +2393,15 @@ impl Inner {
             let _ = tokio::fs::remove_file(file).await;
         }
         write(&at("stream.jsonl"), &lines).await?;
+        // What the calls it could not read cost is not known, stopped or ended.
+        let took = || match &unread {
+            None => stream.took_or_not_known(),
+            Some(_) => Some(
+                stream
+                    .took()
+                    .map_or_else(Spent::not_known, |took| Spent { unpriced: true, ..took }),
+            ),
+        };
         let Ran::Ended {
             status, stderr, left, ..
         } = ran?
@@ -2406,27 +2413,22 @@ impl Inner {
                     limited: *kind == Failure::UsageLimit,
                     failed: ForkFailed {
                         why: flow::agents::fill(&of.beside.cost.program.stopped, &[("said", said.as_str())]),
-                        spent: stream.took_or_not_known(),
+                        spent: took(),
                         left: 0,
                     },
                 });
             }
             return Err(ForkFailed {
                 why: "The fork's program was stopped before it ended.".to_string(),
-                spent: stream.took_or_not_known(),
+                spent: took(),
                 left: 0,
             }
             .into());
         };
-        // What the calls it could not read cost is not known.
-        if let Some(why) = unread {
-            let spent = match stream.took() {
-                Some(took) => Spent { unpriced: true, ..took },
-                None => Spent::not_known(),
-            };
+        if let Some(why) = &unread {
             return Err(ForkFailed {
-                why,
-                spent: Some(spent),
+                why: why.clone(),
+                spent: took(),
                 left,
             }
             .into());
