@@ -522,7 +522,7 @@ async fn a_work_the_engine_paused_as_its_round_failed_is_given_with_the_reason_s
     pass(2000).await;
     let answer = get_json(router, &format!("/api/v1/attention?since={marked}")).await;
     assert_eq!(
-        standing(&answer),
+        json!(standing(&answer)),
         json!([{
             "kind": "forAPerson",
             "of": { "work": 2, "item": 2, "title": "Greet the user" },
