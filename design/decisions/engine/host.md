@@ -31,10 +31,6 @@ Where only tests and checks run by name failed in the full workflows, the check 
 - rejected: an agent proposed holding the work for every such red until an item fixes it; the owner rejected it, because one red would then hold every work after it.
 - rejected: an agent proposed comparing the output of the failing step on the commit and on main, so that only the same output counts as red on main; the owner rejected it, because it needs two logs read and compared, which breaks whenever a log's format changes, and nothing reads logs that way now.
 
-### decision the-checks-of-works-run-what-failed-on-mains-head-once
-The checks of the works that wait on one head of main run what failed on it once: they share what the records and this process read there, and run on main only what no reading of that head says.
-- replaced: Each work's check running again on main's head the tests it had failed, and using no reading of that head the records already held, was on main; the owner changed it, because while main is red every work ran the same tests again on the same head.
-
 ### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
 A merge is kept with the commit the check judged where the commit it landed has the same tree, and main's new head then has the passes of the judged commit's full run, which end a red of main.
 - replaced: A red of main that ended only by a pass read on a head of main was on main; the owner changed it, because a squash merge makes a head no run read, so a red a merge fixed never ended and a later red was not reported as new.
