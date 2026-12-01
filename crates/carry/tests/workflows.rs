@@ -1749,8 +1749,10 @@ fn the_nightly_workflow_runs_on_a_schedule_and_calls_the_full_one_with_every_gro
 }
 
 // A change that touches no group's files leaves its tests out of the run, the nightly run leaves none out, a change that
-// touches a group's keeps its tests, and a file of groups that cannot be read stops the run instead of leaving no group
-// out. The step is run on a file of groups made here, with the repository's script, and the change as GitHub lists it.
+// GitHub does not answer for touches every group, and a file of groups that cannot be read stops the run instead of
+// leaving no group out. This is the step's own work (which answer it reads, where it writes, how it ends); which groups
+// a change touches is the script's, and its cases are those of `.config/nightly_groups_test.py`. The step is run on a
+// file of groups made here, with the repository's script, and the change as GitHub lists it.
 #[test]
 fn scope_leaves_out_the_groups_a_change_does_not_touch_and_none_in_the_nightly_run() {
     let step = script_of("ci.yml", "nightly_groups.py skip");
@@ -1781,34 +1783,14 @@ fn scope_leaves_out_the_groups_a_change_does_not_touch_and_none_in_the_nightly_r
     let (ok, said, out) = outputs("", Some(&listed(&["docs/a.md"])), Some(GROUPS));
     assert!(ok, "{said}");
     assert_eq!(out, format!("{rust}{page}"), "a change that touches no group");
-    let (ok, said, out) = outputs("", Some(&listed(&["crates/a/src/lib.rs"])), Some(GROUPS));
-    assert!(ok, "{said}");
-    assert_eq!(
-        out,
-        format!("rust_skip=\n{page}"),
-        "a change that touches the Rust group"
-    );
-    let (ok, said, out) = outputs("", Some(&listed(&["client/src/x.ts"])), Some(GROUPS));
-    assert!(ok, "{said}");
-    assert_eq!(
-        out,
-        format!("{rust}page_skip=\n"),
-        "a change that touches the page group"
-    );
-    let (ok, said, out) = outputs("", Some(&listed(&["docs/a.md", ".config/nightly.toml"])), Some(GROUPS));
-    assert!(ok, "{said}");
-    assert_eq!(
-        out, "rust_skip=\npage_skip=\n",
-        "a change of the groups' file touches every group"
-    );
     let (ok, said, out) = outputs("", None, Some(GROUPS));
     assert!(ok, "{said}");
     assert_eq!(
         out, "rust_skip=\npage_skip=\n",
         "no answer of GitHub's: what changed is not known"
     );
-    // The nightly run asks GitHub for no change, so there is none to read, and it leaves out nothing.
-    let (ok, said, out) = outputs("true", None, Some(GROUPS));
+    // The nightly run asks GitHub for no change and leaves out nothing, whatever an answer of an earlier request holds.
+    let (ok, said, out) = outputs("true", Some(&listed(&["docs/a.md"])), Some(GROUPS));
     assert!(ok, "{said}");
     assert_eq!(out, "rust_skip=\npage_skip=\n", "the nightly run");
     let (ok, said, out) = outputs("", Some(&listed(&["docs/a.md"])), None);
