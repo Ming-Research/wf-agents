@@ -402,7 +402,7 @@ async fn the_check_reads_a_workflow_with_2500_runs_by_one_look_at_the_latest_and
             .collect();
         let (since, latest): (Vec<&str>, Vec<&str>) = of_workflow.iter().partition(|ask| ask.contains("created="));
         assert_eq!(latest.len(), 1, "{asked}");
-        assert!(!latest[0].contains("page="), "{asked}");
+        assert!(!latest[0].contains("&page="), "{asked}");
         assert_eq!(since.len(), 10, "{asked}");
         assert!(since.iter().all(|ask| !ask.contains("page=11")), "{asked}");
     }
