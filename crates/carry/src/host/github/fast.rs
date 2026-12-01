@@ -690,7 +690,12 @@ impl<A: Api> GitHub<A> {
         let mut going = Vec::new();
         for workflow in workflows {
             let found = (self.looks)
-                .runs(&self.api, workflow, &self.project.main, self.config.fast_poll)
+                .runs(
+                    (&self.api, &*self.config.clock),
+                    workflow,
+                    &self.project.main,
+                    self.config.fast_poll,
+                )
                 .await?;
             going.extend((found.runs.into_iter()).filter(|run| !run.completed).map(|run| run.url));
         }
