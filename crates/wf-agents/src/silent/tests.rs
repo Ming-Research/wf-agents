@@ -354,3 +354,18 @@ fn a_result_inside_other_patterns_is_not_found_where_every_other_case_is_matched
     ];
     assert_eq!(flagged(&matched), Vec::<String>::new());
 }
+
+// The Rust Reference ("Conditional compilation"): a statement or a match arm marked `#[cfg(test)]` is taken away whole,
+// whatever blocks its expression holds, so a literal in a branch after the first block is no code of the sources.
+#[test]
+fn a_statement_or_an_arm_marked_as_a_test_is_passed_over_whole_with_each_block_of_its_expression() {
+    for source in [
+        "fn f(a: bool) { #[cfg(test)] let x = if a { 1 } else { \"in_test\" }; run(\"seen\"); }\n",
+        "fn f(a: bool) -> u8 { match 1 { #[cfg(test)] 0 => if a { 1 } else { \"in_test\".len() as u8 }, _ => run(\"seen\") } }\n",
+    ] {
+        let read: Vec<String> = (crate::names::Scanner::scan(source, true).literals.into_iter())
+            .map(|literal| literal.text)
+            .collect();
+        assert_eq!(read, ["seen"], "{source}");
+    }
+}
