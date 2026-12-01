@@ -142,7 +142,8 @@ esac
         assert_eq!(place.private().await, Ok(false));
     }
 
-    // Every call ends: one that never does is stopped within its limit and is an error, so it holds nothing.
+    // Every call ends: one that never does is stopped within its limit and is an error, so it holds nothing. The four
+    // calls hang at once, each in a process of its own, so that the test waits one limit and not four.
     #[tokio::test]
     async fn a_call_that_never_ends_is_stopped_within_its_limit_and_is_an_error() {
         let (dir, place) = place();
@@ -151,11 +152,13 @@ esac
         let copy = dir.path().join("store-0000000000003.sqlite.gz");
         std::fs::write(&copy, "copy").expect("written");
         let began = std::time::Instant::now();
+        let (uploaded, listed, removed, asked) =
+            tokio::join!(place.upload(&copy), place.list(), place.remove("x"), place.private());
         for stopped in [
-            place.upload(&copy).await.expect_err("an upload that hangs is stopped"),
-            place.list().await.expect_err("a listing that hangs is stopped"),
-            place.remove("x").await.expect_err("a removal that hangs is stopped"),
-            place.private().await.expect_err("a question that hangs is stopped"),
+            uploaded.expect_err("an upload that hangs is stopped"),
+            listed.expect_err("a listing that hangs is stopped"),
+            removed.expect_err("a removal that hangs is stopped"),
+            asked.expect_err("a question that hangs is stopped"),
         ] {
             assert!(stopped.contains("did not end"), "{stopped}");
         }

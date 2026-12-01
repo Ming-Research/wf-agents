@@ -1639,11 +1639,12 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
 
 // A fast run on a machine a measurement holds may wait in the machine's gate, and that wait is the measurement's: it is
 // not timed against the run's limit, as a wait for a runner is not, and the run is cancelled for its limit only once the
-// measurement has let the machine go. About two seconds alone, the waits themselves; the one test of a run's time while
-// a measurement holds its machine.
+// measurement has let the machine go. The host waits on a clock the test moves; the one test of a run's time while a
+// measurement holds its machine.
 #[tokio::test]
 async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
-    let hub = Hub::new().with(measuring).with(|config| {
+    let clock = moved();
+    let hub = Hub::new().on(&clock).with(measuring).with(|config| {
         let fast = &mut config.ci.as_mut().expect("a declaration").fast;
         fast.runner = "14900k".to_string();
         fast.too_long = "1s".to_string();
@@ -1661,19 +1662,23 @@ async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
         .unwrap()
         .expect("a turn");
     let asked = named(&["tools::tests::a"], &[]);
-    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        // The run is asked for, and more than the time it may take passes while the machine is held, the engine looking
-        // at it after that time.
-        until("the run asked for", || !hub.dispatched().is_empty()).await;
-        passed_and_looked_again(&hub, Duration::from_millis(1500)).await;
-        let asked = hub.github().asked();
-        assert_eq!(hub.dispatched().len(), 1, "{asked:?}");
-        assert!(
-            !asked.contains(&Asked::Cancel(1000)),
-            "the run was cancelled while the machine was held"
-        );
-        drop(turn);
-    });
+    let said = tokio::select! {
+        said = hub.named_check(&asked) => said,
+        never = async {
+            // The run is asked for, and more than the time it may take passes while the machine is held, the engine
+            // looking at it after that time.
+            until("the run asked for", || !hub.dispatched().is_empty()).await;
+            passed_and_looked_again_on(&clock, &hub, Duration::from_millis(1500)).await;
+            let asked = hub.github().asked();
+            assert_eq!(hub.dispatched().len(), 1, "{asked:?}");
+            assert!(
+                !asked.contains(&Asked::Cancel(1000)),
+                "the run was cancelled while the machine was held"
+            );
+            drop(turn);
+            passing_for_ever(&clock).await
+        } => match never {},
+    };
     let said = said.unwrap().expect("run");
     assert!(said.contains("did not complete within 1 second"), "{said}");
     assert!(hub.github().asked().contains(&Asked::Cancel(1000)));
