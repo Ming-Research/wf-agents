@@ -134,7 +134,7 @@ impl Looks {
             return Ok(run.clone());
         }
         let sent = Instant::now();
-        match api.one_run(id, seen.tag.as_deref()).await? {
+        match api.one_run(id, None).await? {
             One::Run { run, tag } => {
                 seen.run = Some(run);
                 seen.tag = tag;
