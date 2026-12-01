@@ -2727,26 +2727,33 @@ impl Driver {
     /// what it found, and for a look at the acts' host, whether the look reached it: every work is looked at again, and
     /// what is to be done is given. A check speaks only of the account it was taken under, whichever is in use as it is
     /// told; one taken while no wait of that account's rounds stands is of none, and is passed over, and so is one that
-    /// began before the latest round of the wait failed: it is of the outside before.
+    /// began before the latest round of the wait failed: it is of the outside before. The time of the check passed over
+    /// is not taken as the time the driver was told, since the wait still waits for a check, which is asked for again.
     pub fn tick(&mut self, now: Time, check: Option<Check>, host_reached: Option<bool>) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        let mut passed_over = false;
         if let Some(Check { under, began, found }) = check
             && let Some(outage) = outage::outage(Service::Agents, self.rounds(), &self.answered, under.as_deref())
-            && began >= outage.met
         {
-            let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.since);
-            // default: the first check under an account counts as one.
-            let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
-            self.checked
-                .insert(under, (outage.since, Checked { taken, at: now, found }));
+            if began >= outage.met {
+                let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.since);
+                // default: the first check under an account counts as one.
+                let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
+                self.checked
+                    .insert(under, (outage.since, Checked { taken, at: now, found }));
+            } else {
+                passed_over = true;
+            }
         }
         if let Some(reached) = host_reached {
             self.looked_at_host = Some((now, reached));
         }
-        // default: the driver's clock only moves forward, and before any time is told it is the time just told.
-        self.ticked = Some(self.ticked.map_or(now, |at| at.max(now)));
+        if !passed_over {
+            // default: the driver's clock only moves forward, and before any time is told it is the time just told.
+            self.ticked = Some(self.ticked.map_or(now, |at| at.max(now)));
+        }
         match self.look(now) {
             Ok(mut todos) => {
                 todos.extend(self.pings(now));

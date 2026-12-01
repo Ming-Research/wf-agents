@@ -569,6 +569,27 @@ fn a_check_that_began_before_the_latest_failure_of_its_wait_ends_nothing() {
     assert!(!h.d().outage().expect("it stands until a round comes back").holds());
 }
 
+// A check passed over, as it began before a later failure of its wait, leaves the wait with a check still to be asked
+// for: here the account taken is unchecked, its check due when the later failure ended, a time the driver was told
+// already. Fails where the passed-over check counts as the time the driver was told, and the wait is left with no check
+// to wait for.
+#[test]
+fn a_wait_whose_check_was_passed_over_is_checked_again() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    let began = next_check(&h);
+    // While the check is under way the other work's round, begun under the first account, meets the first's limit.
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    // The check's answer comes late, after the time the next check is due.
+    let late = Time(h.clock + 30_000);
+    assert_eq!(agents_rounds(&h.tick_begun(late, began, Found::Well)), vec![]);
+    assert!(h.d().outage().expect("the wait stands").holds());
+    let todos = h.wake_up().expect("a check is asked for again");
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+}
+
 // The usage limit of an account left ends once any round that began after it came back, whatever account it ran under: a
 // third account taken later, before the first's reset, is not held by it again.
 #[test]
