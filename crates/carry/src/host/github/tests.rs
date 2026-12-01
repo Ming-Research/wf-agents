@@ -94,6 +94,7 @@ fn ci() -> flow::agents::Ci {
         },
         measure: std::collections::BTreeMap::new(),
         nightly: None,
+        test_too_long: None,
     }
 }
 
