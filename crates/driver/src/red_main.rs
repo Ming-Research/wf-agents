@@ -122,17 +122,23 @@ struct Seen {
 
 /// What a reading of a run on a head of main said, as red is read from it: when and at what place it was kept, the
 /// commit it ran on, each test it ran with whether it passed, and each named check with whether it passed.
+/// A test a reading says, by its unit and its name, and whether it passed.
+type TestSaid<'a> = (&'a str, &'a str, bool);
+
+/// A named check a reading says, by its name, and whether it passed.
+type CheckSaid<'a> = (&'a str, bool);
+
 struct Said<'a> {
     time: Time,
     /// The place of the entry that kept it.
     place: Seq,
     commit: &'a str,
-    tests: Vec<(&'a str, &'a str, bool)>,
-    checks: Vec<(&'a str, bool)>,
+    tests: Vec<TestSaid<'a>>,
+    checks: Vec<CheckSaid<'a>>,
 }
 
 /// The tests and the named checks a reading says, each as it came to.
-fn says_of(reading: &Reading) -> (Vec<(&str, &str, bool)>, Vec<(&str, bool)>) {
+fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
     let tests = (reading.tests.iter())
         .map(|t| (t.unit.as_str(), t.name.as_str(), t.passed))
         .collect();
@@ -182,7 +188,7 @@ fn on_main(work: &Work) -> Vec<Said<'_>> {
             .map(|t| &t.reading)
             .filter(|r| r.source == Source::Full && r.commit == merged.checked)
             .collect();
-        let (mut tests, mut checks): (Vec<(&str, &str, bool)>, Vec<(&str, bool)>) = (Vec::new(), Vec::new());
+        let (mut tests, mut checks): (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) = (Vec::new(), Vec::new());
         let (mut failed_tests, mut failed_checks): (BTreeSet<(&str, &str)>, BTreeSet<&str>) =
             (BTreeSet::new(), BTreeSet::new());
         for reading in &full {

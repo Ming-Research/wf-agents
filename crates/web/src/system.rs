@@ -2186,6 +2186,10 @@ mod tests {
                 name: "tools::tests::b".to_string(),
                 head: "9f8e7d6c".to_string(),
             }],
+            checks: vec![driver::red_main::RedCheck {
+                name: "lint".to_string(),
+                head: "9f8e7d6c".to_string(),
+            }],
             waiting: vec![store::WorkNumber(184)],
             nightly: Vec::new(),
         };
@@ -2196,6 +2200,7 @@ mod tests {
                 "project": "Firn-wf",
                 "since": 1_700_000_000_000u64,
                 "tests": [{ "unit": "carry", "name": "tools::tests::b", "head": "9f8e7d6c" }],
+                "checks": [{ "name": "lint", "head": "9f8e7d6c" }],
                 "waiting": [184],
             })
         );
