@@ -433,7 +433,7 @@ impl Roles {
             }
         }
         let contents = (tests.values())
-            .filter(|t| t.kind == TestKind::AnyContent)
+            .filter(|t| matches!(t.kind, TestKind::AnyContent | TestKind::AllContent))
             .flat_map(|t| t.reads.iter().cloned())
             .collect();
         // The judges of the head, found by the graph as the check finds them: what its preconditions read, and who
@@ -712,7 +712,7 @@ fn make_hold(d: &Driver, key: &Condition) -> Option<Event> {
                 .filter(|v| v.value.as_deref() == Some(is.as_str()))
                 .filter(|v| test.kind != TestKind::NoneStanding || reading.stands(v))
                 .and_then(|_| values.iter().find(|v| *v != is).cloned()),
-            TestKind::AnyContent => None,
+            TestKind::AnyContent | TestKind::AllContent => None,
         };
         if let Some(value) = value {
             return Some(wrote(b, by, true, Some(value)));

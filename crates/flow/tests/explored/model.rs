@@ -204,7 +204,7 @@ impl Model {
             }
         }
         let contents = (flow.tests().values())
-            .filter(|t| t.kind == TestKind::AnyContent)
+            .filter(|t| matches!(t.kind, TestKind::AnyContent | TestKind::AllContent))
             .flat_map(|t| t.reads.iter().cloned())
             .collect();
         let mut passing = BTreeMap::new();

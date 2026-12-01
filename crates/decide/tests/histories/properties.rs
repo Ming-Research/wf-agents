@@ -339,14 +339,7 @@ pub fn next_word(v: &mut Verdict, flow: &Flow, reading: &Reading, s: &Started, c
     };
     let wrote =
         |b: &BlockId| (came.writes.iter()).any(|w| &w.block == b && (refused(w) || reading.would_change(s.run, w)));
-    // A return that writes over a version its round was not told of is sent back for that, whatever it says (the walk's
-    // own comment on the rule): the word it owes is judged on the return that follows, and the reading's rule of what
-    // changes meaning, which compares the version the round started from, does not hold what it says to account.
-    let stale = |b: &BlockId| (sent.iter()).any(|u| matches!(u, Unmet::WrittenOver { block, .. } if block == b));
     for (dialogue, watched) in &cell.dialogues {
-        if stale(dialogue) || watched.iter().any(&stale) {
-            continue;
-        }
         let woken = reading.point(flow, &s.cell, dialogue, s.at) && came.dealt_with.contains(dialogue);
         let owed = woken && !wrote(dialogue) && !watched.iter().any(&wrote);
         let said = sent
@@ -368,9 +361,6 @@ pub fn next_word(v: &mut Verdict, flow: &Flow, reading: &Reading, s: &Started, c
     // a change of what it judges, by the reading's own reckoning of what was new, or where its fail is new (41, 42).
     let reasons = reading.reasons(cell, s.at);
     for (verdict, of) in &cell.verdicts {
-        if stale(verdict) || stale(&of.dialogue) {
-            continue;
-        }
         let judged = cell.judges.get(&of.dialogue);
         let woken = (reasons.iter()).any(|r| {
             matches!(r, Reason::Changed { block, .. }
@@ -658,6 +648,23 @@ pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, r
                     Waited::Precondition { on, .. } => {
                         if reading.key_holds(flow, on, i) {
                             v.fail(HELD, format!("the work waits at {at} on {on:?}, which holds"));
+                        }
+                    }
+                    Waited::New { block, by } => {
+                        v.count(MAKERS_CHECKED);
+                        let outsiders = flow.outsiders(block);
+                        let writes = |m: &Maker| match m {
+                            Maker::Owner => outsiders.is_some_and(|o| o.people || o.by_owner),
+                            Maker::Outside { source } => outsiders.is_some_and(|o| o.outside.as_ref() == Some(source)),
+                            Maker::Cell { cell } => flow.writers(block).any(|c| &c.id == cell),
+                        };
+                        let once = by.windows(2).all(|w| w[0] < w[1]);
+                        let last = i + 1 == flow.cells().len() && flow.cells()[i].runs_on.contains(block);
+                        if !last || by.is_empty() || !once || !by.iter().all(writes) {
+                            v.fail(
+                                MAKERS,
+                                format!("the work waits at {at} for a new version of {block} from {by:?}, which does not hold"),
+                            );
                         }
                     }
                     Waited::Call { .. }
@@ -1027,8 +1034,8 @@ fn stalled(
                 let named = &flow.tests()[test];
                 let has = |b: &BlockId| {
                     reading
-                        .current(b)
-                        .is_some_and(|x| x.value.is_some() && x.value == named.is)
+                        .value_now(flow, b)
+                        .is_some_and(|x| Some(x) == named.is.as_deref())
                 };
                 let by_outsider = |b: &BlockId| {
                     reading
@@ -1038,6 +1045,7 @@ fn stalled(
                 (named.reads.iter())
                     .filter(|b| match named.kind {
                         TestKind::All => !has(b),
+                        TestKind::AllContent => reading.current(b).is_none_or(|x| x.empty),
                         TestKind::Any | TestKind::AnyContent => true,
                         TestKind::None => has(b),
                         TestKind::NoneStanding => by_outsider(b),
@@ -1055,6 +1063,16 @@ fn stalled(
                 format!("the work is stalled at {at} on {key:?}, which {b}, written from outside the cells, keeps"),
             );
         }
+    }
+    // At its last cell it waits, not stalls, where a person or a source outside the work writes a block that runs it.
+    if on.is_empty()
+        && let Some(b) = (cell.runs_on.iter())
+            .find(|b| flow.outsiders(b).is_some_and(|o| o.people || o.by_owner || o.outside.is_some()))
+    {
+        v.fail(
+            STALLED_RIGHT,
+            format!("the work is stalled at its last cell {at}, though {b}, which runs it, is written from outside the cells"),
+        );
     }
     let places: Vec<usize> = (by.iter())
         .map(|s| flow.place(&s.cell).expect("a cell of the flow"))
@@ -1212,12 +1230,13 @@ fn made_by(
     let named = &flow.tests()[test];
     let has = |b: &BlockId| {
         reading
-            .current(b)
-            .is_some_and(|x| x.value.is_some() && x.value == named.is)
+            .value_now(flow, b)
+            .is_some_and(|x| Some(x) == named.is.as_deref())
     };
     let holding: Vec<&BlockId> = (named.reads.iter())
         .filter(|b| match named.kind {
             TestKind::All => !has(b),
+            TestKind::AllContent => reading.current(b).is_none_or(|x| x.empty),
             TestKind::Any | TestKind::AnyContent => true,
             TestKind::None | TestKind::NoneStanding => has(b),
         })

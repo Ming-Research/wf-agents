@@ -404,7 +404,8 @@ pub fn on_items(waited: &Waited) -> bool {
         | Waited::Slot
         | Waited::Turn(_)
         | Waited::Answer { .. }
-        | Waited::Outside { .. } => false,
+        | Waited::Outside { .. }
+        | Waited::New { .. } => false,
     }
 }
 

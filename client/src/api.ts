@@ -30,8 +30,8 @@ export interface Line {
 
 /// How the blocks a named test reads make it hold: when every one, at least one, or none has the value it looks for;
 /// `noneStanding`, when none has it as written by a person, the outside or a cell that is not skipped now; or,
-/// `anyContent`, when at least one holds anything.
-export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent';
+/// `anyContent`, when at least one holds anything; or `allContent`, when every one does.
+export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 'allContent';
 
 /// A named test: the words shown for it, and what it holds on.
 export interface Test {

@@ -398,6 +398,8 @@ export function waitedWords(waited: Waited): string {
       return `the project's turn to check and merge, which ${workName(waited.holder)} has`;
     case 'items':
       return itemsWords(waited.items);
+    case 'new':
+      return `a new version of ${waited.block}, which ${waited.by.map(makerWords).join(' or ')} can write`;
   }
 }
 
@@ -565,6 +567,7 @@ function whoGives(w: Waited): string | null {
   switch (w.kind) {
     case 'call':
       return w.who === null ? 'the engine' : null;
+    case 'new':
     case 'precondition': {
       const sources = w.by.flatMap((m) => (m.kind === 'outside' ? [m.source] : []));
       const cells = w.by.flatMap((m) => (m.kind === 'cell' ? [m.cell] : []));

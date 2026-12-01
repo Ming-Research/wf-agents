@@ -41,7 +41,7 @@ fn all_saw(head: &str) -> Vec<(String, Option<String>)> {
 /// `c1`: planned ([`W::planned`]), and the test review asks for no testing.
 fn reviewed_at_c1() -> W {
     let mut w = W::planned();
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits("I1", &[("code", None), ("title", None), ("evidence", None)], &[("head", "c1")]);
     w.reviews_pass();
     assert_eq!(seen(&w), all_saw("c1"));
     w
@@ -195,7 +195,7 @@ fn an_early_protected_question_answered_as_it_recommends_stops_nothing_and_taken
     let other = if words.merges == 1 { 2 } else { 1 };
     for option in [words.merges, other] {
         let mut w = W::planned();
-        w.hands_in("I1", &[("code", None), ("evidence", None)], vec![protected(false)]);
+        w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], vec![protected(false)]);
         let (review, cell) = w.round();
         assert_eq!(cell, "T1", "asked early, the question does not hold the work");
         let implementing = runs(&w, "I1");
@@ -245,7 +245,7 @@ fn an_early_protected_question_answered_as_it_recommends_stops_nothing_and_taken
 fn the_check_waits_for_the_answer_to_an_early_protected_question() {
     let words = protected_words();
     let mut w = W::planned();
-    w.hands_in("I1", &[("code", None), ("evidence", None)], vec![protected(false)]);
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], vec![protected(false)]);
     w.reviews_pass();
     let Decision::Wait { at, on } = w.decision() else {
         panic!("the work does not wait: {:?}", w.decision());
@@ -435,7 +435,7 @@ fn main_moving_into_a_conflict_is_looked_at_while_the_check_waits_for_the_turn_a
         turn: Some(theirs),
         ..Room::FREE
     };
-    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
     let waits_for_the_turn = Decision::Wait {
         at: "M1".into(),

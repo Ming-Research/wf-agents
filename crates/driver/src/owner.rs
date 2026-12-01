@@ -256,7 +256,9 @@ fn at_cell(
                 question(kept, name, standing, waits);
             }
         }
-        Waited::Precondition { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } => {}
+        // What a work waits for at its last cell, a new version of a block, names who can write it and is no wait that
+        // ends by one control of the page, as a stalled work's is none: the owner writes the block to the cell.
+        Waited::Precondition { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } | Waited::New { .. } => {}
     }
 }
 
@@ -317,7 +319,7 @@ fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> 
                         _ => None,
                     }
                 }
-                TestKind::AnyContent => None,
+                TestKind::AnyContent | TestKind::AllContent => None,
             }
         }
     }

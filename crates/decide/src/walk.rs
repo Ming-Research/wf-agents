@@ -193,6 +193,10 @@ pub enum Waited {
     /// outside the work writes a new version of a block that runs it: the run said that what it wrote, this block among
     /// it, waits for that (the run's `waits_for`), and none has come yet.
     Outside { source: String, run: RunId, block: BlockId },
+    /// The work stands at its last cell, which nothing new runs, and a new version of this block, which runs it, is
+    /// what it waits for: each of these can write one, a person or a source outside the work among them, and a cell
+    /// among them writes one only where it runs, which it does not.
+    New { block: BlockId, by: Vec<Maker> },
 }
 
 /// Who can make a precondition hold, by writing a block its test reads: the flow says who writes each block.
@@ -213,8 +217,10 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
 
 /// How a work on these records ended, as the walk reads an end, by the last cell of its flow alone: merged, where that
 /// cell has a run that finished; else cancelled or merged outside the engine, whichever stands, where no run of the
-/// work is open; none where it has not ended. So a work that ended is read as ended from its records and its flow's
-/// last cell, whatever else that flow holds (decision a-work-that-ended-stays-on-its-version).
+/// work is open and no round of it is under way, a round being stopped included; none where it has not ended. So a
+/// work that ended is read as ended from its records and its flow's last cell, whatever else that flow holds, and
+/// nothing of it is running (decisions a-work-that-ended-stays-on-its-version and
+/// a-work-is-ended-only-when-no-round-of-it-is-under-way).
 pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     let finished = |run| records.finished.iter().any(|f| f.run == run);
     if (records.started.iter()).any(|s| &s.cell == last && finished(s.run)) {
@@ -222,7 +228,12 @@ pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     }
     let abandoned = |run| records.abandoned.iter().any(|a| a.run == run);
     let open = (records.started.iter()).any(|s| !finished(s.run) && !abandoned(s.run));
-    if open {
+    let under_way = (records.started.iter()).any(|s| {
+        let began = records.rounds.iter().filter(|r| r.run == s.run).count();
+        let ended = records.returned.iter().filter(|r| r.run == s.run).count();
+        began > ended
+    });
+    if open || under_way {
         return None;
     }
     // A cancel stands only where no merge outside the engine came after it, and none is made after one.
@@ -391,11 +402,14 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
 
 /// The blocks of the run's cell that would let the work go on, where it could not go on with the run finished as it is
 /// given: it deals with these blocks and writes these. The walk is taken on the records with that finish added, and where
-/// it leaves the work waiting for what cells write (`leaves_to_cells`), each block the cell may write that is no
-/// choice, none of the cell's dialogues, none that runs the cell itself, not written by this finish and with no version
-/// yet is written in turn, and those after which the work is no longer so held are the answer. None where the work is
-/// not held so, or where no block of the cell would let it go on: that stall is the flow's, which a return of this cell
-/// cannot mend. `choices` are the blocks that are choices, whose value a stand-in write could not give.
+/// it leaves the work waiting for what cells write (`leaves_to_cells`), each block the cell may write that is none of the
+/// cell's dialogues, none that runs the cell itself, not written by this finish and with no version yet is tried: written
+/// in turn alone, and, of a choice, with each of its values in turn. Those after which the work is no longer so held
+/// are the answer, any one of which will do. Where none does alone, because the work needs several of them, the blocks
+/// that are no choice are written all at once, and, where the work then goes on, each is taken away in the order the
+/// cell lists them and kept away where the work still goes on: what is left is the answer, all of which are needed.
+/// None where the work is not held so, or where no block of the cell would let it go on: that stall is the flow's,
+/// which a return of this cell cannot mend. `choices` are the blocks that are choices with their values.
 pub fn stuck_blocks(
     flow: &Flow,
     records: &Records,
@@ -410,14 +424,16 @@ pub fn stuck_blocks(
     else {
         return Vec::new();
     };
-    let stalled = |extra: Option<&BlockId>| {
+    // Whether the work is still held for what cells write, the finish being given these blocks too, each with the
+    // value that stands in for it.
+    let stalled = |extra: &[(&BlockId, Option<&str>)]| {
         let mut with = records.clone();
         let at = with.next_place();
         let mut writes = writes.to_vec();
-        writes.extend(extra.map(|block| Write {
-            block: block.clone(),
+        writes.extend(extra.iter().map(|(block, value)| Write {
+            block: (*block).clone(),
             meaning_unchanged: false,
-            value: None,
+            value: value.map(str::to_string),
             empty: false,
         }));
         with.finished.push(Finished {
@@ -429,19 +445,50 @@ pub fn stuck_blocks(
         });
         leaves_to_cells(&decide_in(flow, &with, Room::FREE))
     };
-    if !stalled(None) {
+    if !stalled(&[]) {
         return Vec::new();
     }
     let dialogues: Vec<&BlockId> = (cell.dialogues.keys())
         .chain(cell.verdicts.values().map(|v| &v.dialogue))
         .collect();
-    (cell.outputs.iter())
-        .filter(|block| !choices.contains_key(*block) && !dialogues.contains(block) && !cell.runs_on.contains(*block))
+    let candidates: Vec<&BlockId> = (cell.outputs.iter())
+        .filter(|block| !dialogues.contains(block) && !cell.runs_on.contains(*block))
         .filter(|block| !writes.iter().any(|w| &w.block == *block))
         .filter(|block| records.next_number([*block]) == 1)
-        .filter(|block| !stalled(Some(*block)))
-        .cloned()
-        .collect()
+        .collect();
+    // A block lets the work go on alone where some value of it does, a block that is no choice having none to give.
+    let lets_go = |block: &BlockId| -> bool {
+        match choices.get(block) {
+            Some(values) => values.iter().any(|value| !stalled(&[(block, Some(value.as_str()))])),
+            None => !stalled(&[(block, None)]),
+        }
+    };
+    let alone: Vec<BlockId> = (candidates.iter())
+        .filter(|block| lets_go(block))
+        .map(|block| (**block).clone())
+        .collect();
+    if !alone.is_empty() {
+        return alone;
+    }
+    let plain: Vec<&BlockId> = (candidates.iter())
+        .filter(|block| !choices.contains_key(**block))
+        .copied()
+        .collect();
+    let all: Vec<(&BlockId, Option<&str>)> = plain.iter().map(|block| (*block, None)).collect();
+    if plain.len() < 2 || stalled(&all) {
+        return Vec::new();
+    }
+    let mut needed = all;
+    for block in &plain {
+        let without: Vec<(&BlockId, Option<&str>)> = (needed.iter())
+            .filter(|(kept, _)| kept != block)
+            .copied()
+            .collect();
+        if !stalled(&without) {
+            needed = without;
+        }
+    }
+    needed.into_iter().map(|(block, _)| block.clone()).collect()
 }
 
 /// Whether the work, as this decides, goes no further for want of what cells write: it is stalled with cells to blame,
@@ -454,7 +501,7 @@ fn leaves_to_cells(decision: &Decision) -> bool {
         Decision::Wait { on, .. } => {
             !on.is_empty()
                 && on.iter().all(|waited| match waited {
-                    Waited::Precondition { by, .. } => {
+                    Waited::Precondition { by, .. } | Waited::New { by, .. } => {
                         by.iter().any(|m| matches!(m, Maker::Cell { .. }))
                             && !by.iter().any(|m| matches!(m, Maker::Outside { .. }))
                     }
@@ -564,9 +611,15 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
     let outputs = (cell.into_iter().flat_map(|c| &c.outputs))
         .map(|block| {
             let latest = walk.current(block);
+            let told = walk.told(r, block);
+            // The round saw the meaning of the latest version where the version it was told of has it.
+            let saw = told
+                .and_then(|at| walk.versions(block).iter().find(|v| v.at == at))
+                .is_some_and(|v| Some(v.meaning) == latest.map(|l| l.meaning));
             let standing = Standing {
-                told: walk.told(r, block),
+                told,
                 latest: latest.map(|v| v.at),
+                saw,
                 value: latest.and_then(|v| v.value).map(str::to_string),
                 empty: latest.is_some_and(|v| v.empty),
                 added: flow.adds_entries(block),
@@ -1073,7 +1126,7 @@ impl<'a> Walk<'a> {
             let v = self.current(block);
             match (test.kind, test.is.as_deref()) {
                 // A block never written holds nothing.
-                (TestKind::AnyContent, _) => v.is_some_and(|v| !v.empty),
+                (TestKind::AnyContent | TestKind::AllContent, _) => v.is_some_and(|v| !v.empty),
                 // A test of a value that names none, which the compiler refuses, finds it in no block.
                 (_, None) => false,
                 // A block never written has its default, which no cell wrote and so stands.
@@ -1085,7 +1138,7 @@ impl<'a> Walk<'a> {
         };
         let reads = test.reads.iter();
         match test.kind {
-            TestKind::All => reads.filter(|b| !has(b)).collect(),
+            TestKind::All | TestKind::AllContent => reads.filter(|b| !has(b)).collect(),
             TestKind::Any | TestKind::AnyContent if test.reads.iter().any(has) => Vec::new(),
             TestKind::Any | TestKind::AnyContent => reads.collect(),
             TestKind::None | TestKind::NoneStanding => reads.filter(|b| has(b)).collect(),
@@ -1298,13 +1351,32 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The work stalled at its last cell, which has no record and which nothing new runs, every cell before it passed:
-    /// what it waits for is what runs that cell, and each cell that writes it, the last itself apart, is given with why
-    /// it does not run.
+    /// The work at its last cell, which has no record and which nothing new runs, every cell before it passed: what it
+    /// waits for is what runs that cell. Where a person or a source outside the work writes one of those blocks, it
+    /// waits for them, as it does at a precondition they make hold ([`Waited::New`]); where only cells do, it is
+    /// stalled, and each cell that writes it, the last itself apart, is given with why it does not run.
     fn stalled_at_the_end(&self) -> Decision {
         let cells = self.flow.cells();
         let last = cells.len() - 1;
         let end = &cells[last];
+        let mut on: Vec<Waited> = Vec::new();
+        for block in &end.runs_on {
+            let mut by = self.makers(&[block]);
+            by.retain(|maker| !matches!(maker, Maker::Cell { cell } if *cell == end.id));
+            if !by.is_empty() && !on.iter().any(|w| matches!(w, Waited::New { block: b, .. } if b == block)) {
+                on.push(Waited::New { block: block.clone(), by });
+            }
+        }
+        let people = (on.iter()).any(|waited| match waited {
+            Waited::New { by, .. } => by.iter().any(|m| !matches!(m, Maker::Cell { .. })),
+            _ => false,
+        });
+        if people {
+            return Decision::Wait {
+                at: end.id.clone(),
+                on,
+            };
+        }
         let writers = (end.runs_on.iter())
             .flat_map(|block| self.flow.writers(block))
             .filter(|cell| cell.id != end.id)
@@ -1687,8 +1759,15 @@ pub(crate) fn read_versions<'a>(
     for w in writes {
         let of_block = versions.entry(w.block).or_default();
         let over = of_block.last();
-        let from = (w.by.and_then(|run| runs.get(&run))).and_then(|r| r.started.basis.get(w.block).copied().flatten());
-        // A run saw what it writes over when the version it started from has the meaning of the version before.
+        // The latest version the run was told of before it wrote: the one it started from, or one put in to its round.
+        let from = (w.by.and_then(|run| runs.get(&run))).and_then(|r| {
+            let began = r.started.basis.get(w.block).copied().flatten();
+            let put_in = (records.put_in.iter())
+                .filter(|p| p.run == r.started.run && &p.block == w.block && p.at < w.at)
+                .map(|p| p.version);
+            began.into_iter().chain(put_in).max()
+        });
+        // A run saw what it writes over when the version it was told of has the meaning of the version before.
         let started = of_block.iter().find(|v| Some(v.at) == from).map(|v| v.meaning);
         let saw = w.by.is_none() || (over.is_some() && started == over.map(|v| v.meaning));
         let nothing = says_nothing(

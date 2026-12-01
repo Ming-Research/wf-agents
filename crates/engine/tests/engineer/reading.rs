@@ -253,7 +253,11 @@ impl<'a> Reading<'a> {
         let test = &self.flow.tests()[name];
         let Some(is) = test.is.as_deref() else {
             // A block never written holds nothing.
-            return (test.reads.iter()).any(|block| self.current(block).is_some_and(|v| !v.empty));
+            let has = |block: &BlockId| self.current(block).is_some_and(|v| !v.empty);
+            return match test.kind {
+                TestKind::AllContent => test.reads.iter().all(has),
+                _ => test.reads.iter().any(has),
+            };
         };
         // A block never written has its default, which no cell wrote and so stands.
         let mut has = (test.reads.iter()).map(|block| match self.current(block) {
@@ -261,7 +265,7 @@ impl<'a> Reading<'a> {
             None => self.flow.default_of(block) == Some(is),
         });
         match test.kind {
-            TestKind::All => has.all(|h| h),
+            TestKind::All | TestKind::AllContent => has.all(|h| h),
             TestKind::Any | TestKind::AnyContent => has.any(|h| h),
             TestKind::None | TestKind::NoneStanding => !has.any(|h| h),
         }

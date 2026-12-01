@@ -221,7 +221,7 @@ impl W {
     /// review asks for no testing.
     pub(super) fn reviewed() -> W {
         let mut w = W::planned();
-        w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+        w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
         w.reviews_pass();
         w
     }
@@ -276,7 +276,7 @@ impl W {
 #[test]
 fn the_implementations_doubt_handed_in_as_changing_nothing_is_sent_back_and_so_handed_in_runs_the_research() {
     let mut w = W::planned();
-    let evidence = [("code", None), ("evidence", None), ("plan_doubts", None)];
+    let evidence = [("code", None), ("title", None), ("evidence", None), ("plan_doubts", None)];
     assert_eq!(
         w.hands_in_with("I1", &evidence, &["plan_doubts"]),
         ["unchanged_dialogue"]
@@ -291,7 +291,7 @@ fn the_implementations_doubt_handed_in_as_changing_nothing_is_sent_back_and_so_h
 #[test]
 fn the_research_s_answer_to_a_doubt_handed_in_as_changing_nothing_is_sent_back() {
     let mut w = W::planned();
-    let doubt = [("code", None), ("evidence", None), ("plan_doubts", None)];
+    let doubt = [("code", None), ("title", None), ("evidence", None), ("plan_doubts", None)];
     assert!(w.hands_in_with("I1", &doubt, &[]).is_empty());
     assert_eq!(w.round().1, "R1", "the research takes the doubt");
     let answer = [("deep_needed", Some("no")), ("plan_doubts", None)];
@@ -445,7 +445,7 @@ fn to_the_merge(w: &mut W) -> Vec<(String, Vec<BlockId>)> {
         ("P1", &[("plan_ok", Some("yes"))]),
         ("P2", &[("tree_ok", Some("yes"))]),
         ("Q1", &[]),
-        ("I1", &[("code", None), ("evidence", None)]),
+        ("I1", &[("code", None), ("title", None), ("evidence", None)]),
         ("T1", &[("review_ok", Some("yes"))]),
         ("T2", &[("test_ok", Some("yes")), ("needs_testing", Some("no"))]),
         ("T3", &[("design_ok", Some("yes"))]),
@@ -725,7 +725,7 @@ fn a_better_way_runs_the_research_before_the_plans_reviews_judge_the_plan() {
 #[test]
 fn a_code_review_s_point_runs_the_implementation_before_the_test_review_which_then_judges_the_fix() {
     let mut w = W::planned();
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits("I1", &[("code", None), ("title", None), ("evidence", None)], &[("head", "c1")]);
     w.hands_in("T1", &[("review_ok", Some("no")), ("review", None)], Vec::new());
     let (implementing, cell) = w.round();
     assert_eq!(

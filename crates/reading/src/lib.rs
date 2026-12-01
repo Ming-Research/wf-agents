@@ -77,8 +77,8 @@ impl<'a> Reading<'a> {
     /// from the one before, and only then, whoever writes it, the first version of a choice having its own. Otherwise
     /// a person's prose always changes the meaning; what the outside writes does unless it was approved as not
     /// mattering; a cell's write does when the cell says so, and when it says not, it is taken at its word only if the
-    /// version it started from has the meaning of the version it writes over: a cell that did not see what it writes
-    /// over is not taken at its word. A first version the outside or a cell hands in as changing nothing says nothing,
+    /// version it was last told of, the one it started from or one put in to its round, has the meaning of the version
+    /// it writes over: a cell that did not see what it writes over is not taken at its word. A first version the outside or a cell hands in as changing nothing says nothing,
     /// and is new to no cell (design document `data-and-context`, 9). A judge's point the owner ruled on is new to no
     /// cell from the ruling on (39): the flow says which verdict is whose, and of which dialogue.
     pub fn new(flow: &Flow, records: &'a Records) -> Self {
@@ -146,7 +146,13 @@ impl<'a> Reading<'a> {
                     Writer::Outside => over.meaning,
                     Writer::Cell(..) if e.matters => own,
                     Writer::Cell(_, run) => {
-                        let from = started[run].basis.get(e.block).copied().flatten();
+                        // The latest version the run was told of before it wrote: the one it started from, or one
+                        // put in to its round.
+                        let began = started[run].basis.get(e.block).copied().flatten();
+                        let put_in = (records.put_in.iter())
+                            .filter(|p| p.run == *run && &p.block == e.block && p.at < e.at)
+                            .map(|p| p.version);
+                        let from = began.into_iter().chain(put_in).max();
                         let seen = from
                             .and_then(|v| of_block.iter().find(|x| x.at == v))
                             .map(|x| x.meaning);
@@ -204,6 +210,15 @@ impl<'a> Reading<'a> {
     /// The block's current version.
     pub fn current(&self, block: &BlockId) -> Option<&Version> {
         self.of(block).last()
+    }
+
+    /// The block's value now: its current version's, or, where it was never written, the value the flow counts it as
+    /// before anyone has written it, none where it has none.
+    pub fn value_now<'x>(&'x self, flow: &'x Flow, block: &BlockId) -> Option<&'x str> {
+        match self.current(block) {
+            Some(v) => v.value.as_deref(),
+            None => flow.default_of(block),
+        }
     }
 
     /// Whether this write, handed in by the run, would change what the block says over its current version, by the
@@ -506,7 +521,8 @@ impl<'a> Reading<'a> {
 /// waits for someone, or it has come to a stop that nothing but a person or a source outside the work can end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rest {
-    /// The work has ended: its last cell has a run that finished, or it was cancelled and nothing of it is open.
+    /// The work has ended: its last cell has a run that finished, or it was cancelled and nothing of it is open or
+    /// under way.
     Ended,
     /// A round is under way or a run goes on or is abandoned, or a cell has something new to run it and nothing holds
     /// it back but, at most, the pause, a slot or the work's turn: at this cell.
@@ -516,9 +532,10 @@ pub enum Rest {
     /// for a block that a person or a source outside the work writes, or that a cell has said waits for one. It waits
     /// at this cell.
     Waiting { at: CellId },
-    /// Nothing runs, nothing is to come from a call, and each block a precondition waits for is written only by cells,
-    /// none of which will run: where the work stands, the first cell that applies whose preconditions do not hold, or,
-    /// where there is none, its last cell, which nothing new runs; and the keys that do not hold there.
+    /// Nothing runs, nothing is to come from a call, and each block a precondition waits for, or, at the last cell, each
+    /// block that runs it, is written only by cells, none of which will run: where the work stands, the first cell that
+    /// applies whose preconditions do not hold, or, where there is none, its last cell, which nothing new runs; and the
+    /// keys that do not hold there.
     Stalled { at: CellId, on: Vec<Condition> },
 }
 
@@ -617,18 +634,19 @@ impl Reading<'_> {
         {
             return Rest::Ended;
         }
-        if records.stopped().is_some() {
-            return match self.started.values().find(|s| open(s)) {
-                Some(s) => Rest::Moving { at: s.cell.clone() },
-                None => Rest::Ended,
-            };
-        }
         // A round under way, even of a run being stopped, ends before anything else begins.
         let under_way = |run: RunId| {
             let began = (records.rounds.iter()).filter(|r| r.run == run).map(|r| r.at).max();
             let ended = (records.returned.iter()).filter(|r| r.run == run).map(|r| r.at).max();
             began > ended
         };
+        // A stopped work has ended once nothing of it is open and no round of it is under way.
+        if records.stopped().is_some() {
+            return match self.started.values().find(|s| open(s) || under_way(s.run)) {
+                Some(s) => Rest::Moving { at: s.cell.clone() },
+                None => Rest::Ended,
+            };
+        }
         if let Some(s) = self.started.values().find(|s| under_way(s.run)) {
             return Rest::Moving { at: s.cell.clone() };
         }
@@ -707,6 +725,15 @@ impl Reading<'_> {
                 Rest::Moving { at: cell.id.clone() }
             };
         }
+        // At its last cell, which nothing new runs: the work waits for a person or a source outside the work where one
+        // writes a block that runs it, and else is stalled.
+        let people = (cells[cells.len() - 1].runs_on.iter()).any(|block| {
+            flow.outsiders(block)
+                .is_some_and(|o| o.people || o.by_owner || o.outside.is_some())
+        });
+        if people {
+            return Rest::Waiting { at: last.clone() };
+        }
         Rest::Stalled {
             at: last.clone(),
             on: Vec::new(),
@@ -774,11 +801,7 @@ impl Reading<'_> {
     fn keeping<'k>(&self, flow: &'k Flow, key: &'k Condition, i: usize) -> Vec<&'k BlockId> {
         match key {
             Condition::Is { block, value } => {
-                let now = match self.current(block) {
-                    Some(v) => v.value.as_deref(),
-                    None => flow.default_of(block),
-                };
-                if now == Some(value.as_str()) {
+                if self.value_now(flow, block) == Some(value.as_str()) {
                     Vec::new()
                 } else {
                     vec![block]
@@ -797,19 +820,16 @@ impl Reading<'_> {
         let test = &flow.tests()[name];
         let is = test.is.as_deref();
         let has = |block: &BlockId| match (test.kind, is) {
-            (TestKind::AnyContent, _) => self.current(block).is_some_and(|v| !v.empty),
+            (TestKind::AnyContent | TestKind::AllContent, _) => self.current(block).is_some_and(|v| !v.empty),
             (_, None) => false,
             (TestKind::NoneStanding, Some(_)) => {
                 self.refuses(flow, is, block, i) || (self.current(block).is_none() && flow.default_of(block) == is)
             }
-            (_, Some(is)) => match self.current(block) {
-                Some(v) => v.value.as_deref() == Some(is),
-                None => flow.default_of(block) == Some(is),
-            },
+            (_, Some(is)) => self.value_now(flow, block) == Some(is),
         };
         let reads = test.reads.iter();
         match test.kind {
-            TestKind::All => reads.filter(|b| !has(b)).collect(),
+            TestKind::All | TestKind::AllContent => reads.filter(|b| !has(b)).collect(),
             TestKind::Any | TestKind::AnyContent if test.reads.iter().any(&has) => Vec::new(),
             TestKind::Any | TestKind::AnyContent => reads.collect(),
             TestKind::None | TestKind::NoneStanding => reads.filter(|b| has(b)).collect(),
