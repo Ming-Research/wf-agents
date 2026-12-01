@@ -512,8 +512,8 @@ fn a_cell_asking_for_calls_a_second_time_waits_for_the_owner_where_the_history_a
         },
     );
     assert!(
-        matches!(h.decision(third), Decision::Run { ref cell, .. } if cell.as_str() == "write"),
-        "a row of one run is as long as the line: {:?}",
+        matches!(h.decision(third), Decision::Busy { ref cell, .. } if cell.as_str() == "write"),
+        "a row of one run is as long as the line, so the cell runs again: {:?}",
         h.decision(third)
     );
     let todos = ends(&mut h, third, 3_000, 10, Came::asks(vec![tool("test")]));
