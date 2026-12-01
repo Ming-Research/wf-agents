@@ -163,7 +163,8 @@ impl UnreadMain {
     }
 }
 
-/// The main branch of a project is red: its tests that fail on its head, since when, and the works that wait for it.
+/// The main branch of a project is red: its tests and checks that fail on its head, since when, and the works that wait
+/// for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedMain {
@@ -171,6 +172,9 @@ pub struct RedMain {
     /// When the earliest failure of the tests that are red now began, in milliseconds since the start of 1970.
     pub since: u64,
     pub tests: Vec<RedTest>,
+    /// The checks the project's fast workflow runs by name that fail on its head.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<RedCheck>,
     /// The works of the project that have not ended and wait for main to pass, by number.
     pub waiting: Vec<u64>,
     /// The nightly workflows of the project that failed on main, which no work waits for.
@@ -374,12 +378,30 @@ impl RedTest {
     }
 }
 
+/// A check the project's fast workflow runs by name that fails on the head of main: its name and the head it failed on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedCheck {
+    pub name: String,
+    pub head: String,
+}
+
+impl RedCheck {
+    pub(crate) fn of(check: &driver::red_main::RedCheck) -> RedCheck {
+        RedCheck {
+            name: check.name.clone(),
+            head: check.head.clone(),
+        }
+    }
+}
+
 impl RedMain {
     fn of(red: &driver::red_main::Red) -> RedMain {
         RedMain {
             project: red.project.clone(),
             since: red.since.0,
             tests: red.tests.iter().map(RedTest::of).collect(),
+            checks: red.checks.iter().map(RedCheck::of).collect(),
             waiting: red.waiting.iter().map(|work| work.0).collect(),
             nightly: red.nightly.iter().map(NightlyRed::of).collect(),
         }

@@ -765,3 +765,75 @@ async fn a_merge_that_cannot_read_the_works_branch_fails_its_round_as_the_check_
         "the host is asked to merge nothing"
     );
 }
+
+/// The merges the round said it made among what was said through the channel, each as the commit the check judged and
+/// the commit the merge landed.
+fn merges_said(told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<(String, String)> {
+    let mut merged = Vec::new();
+    while let Ok(message) = told.try_recv() {
+        if let service::Message::Happened {
+            event: engine::Event::Merged { checked, commit },
+            ..
+        } = message
+        {
+            merged.push((checked, commit));
+        }
+    }
+    merged
+}
+
+/// Merges the commit the work's check passed, as the fake host lands `landed` on main for it: the engine's merge act on
+/// the round, with what it said through the channel, and what the round says beside its work.
+async fn merged_as(repo: &Repo, checked: &str, landed: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let acts = acts(repo, Fake::new(landed));
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let reply = RoundReply::new(WORK, RunId(5), to);
+    let teller = reply.teller();
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let Ok(Done::HandsIn(came)) = acts.inner.act(&merging_checked(checked), &teller, &mut stop).await else {
+        panic!("the merge did not hand in");
+    };
+    (merges_said(&mut told), came.said.observations)
+}
+
+// A merge that lands a commit with the tree of the commit the check passed says both commits, so that the work keeps
+// them and main's new head has what the check found of the commit it judged; a merge that lands another tree, as one
+// that came with a change of main's the check did not judge, says neither, and the round says why in an observation.
+// Well under a second alone each way, a repository on disk and the fake host; no other test holds the merge to the
+// trees of its commits.
+#[tokio::test]
+async fn a_merge_says_the_commits_it_landed_and_the_check_judged_only_where_their_trees_are_the_same() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let place = repo.place(WORK);
+    let checked = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    // As a squash merge lands it: one commit on main's head holding the tree of the commit the check passed.
+    let tree = run(&repo.project.repo, &["rev-parse", &format!("{checked}^{{tree}}")]);
+    let squashed = run(
+        &repo.project.repo,
+        &["commit-tree", &tree, "-p", &main, "-m", "Greet the user"],
+    );
+    let (merged, observations) = merged_as(&repo, &checked, &squashed).await;
+    assert_eq!(merged, [(checked.clone(), squashed)]);
+    assert!(observations.is_empty(), "{observations:?}");
+    // Main's own head has not the tree the check judged, which added a file.
+    let (merged, observations) = merged_as(&repo, &checked, &main).await;
+    assert_eq!(merged, []);
+    let said = fill(
+        &super::words().merge.different_tree,
+        &[("main", "main"), ("checked", &checked), ("commit", &main)],
+    );
+    assert_eq!(observations, [said]);
+    // A commit the repository does not hold has no tree to compare: the merge says so, and keeps nothing.
+    let unknown = "0".repeat(40);
+    let (merged, observations) = merged_as(&repo, &checked, &unknown).await;
+    assert_eq!(merged, []);
+    assert_eq!(observations.len(), 1, "{observations:?}");
+    assert!(
+        observations[0].starts_with(&format!(
+            "The trees of {unknown}, which the merge landed on main, and of {checked}"
+        )),
+        "{observations:?}"
+    );
+}

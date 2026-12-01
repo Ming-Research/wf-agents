@@ -403,6 +403,44 @@ fn a_file_of_version_46_is_migrated_keeping_each_pause_as_it_was_in_no_batch_and
     assert_eq!(loaded, work, "the rest is read as it was kept");
 }
 
+// A file of version 50 is migrated: each test of a run it kept stays as it was, with its time, each job stays with its
+// time and reads as one with no conclusion that is no named check, and the table of the merges is added, empty. Fails
+// where the rebuild of the tables of a run's jobs and tests loses a row or a time, where a job kept before reads as
+// one that passed or failed or as a named check, or where the table of the merges is left out. Milliseconds.
+#[test]
+fn a_file_of_version_50_is_migrated_keeping_its_tests_and_jobs_and_reading_each_job_as_without_a_conclusion() {
+    let mut d = Driver::new();
+    history(&mut d);
+    let work = d.work;
+    assert!(
+        work.timed
+            .iter()
+            .any(|t| !t.reading.jobs.is_empty() && !t.reading.tests.is_empty()),
+        "the history has no run with jobs and tests"
+    );
+    let (old, new) = kept_in(50, &work);
+    let before = dump(&old.path);
+    assert!(!before["timed_tests"].is_empty() && !before["timed_jobs"].is_empty());
+    assert!(!before.contains_key("merges"), "a file of version 50 has no merges");
+    let store = old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    let after = dump(&old.path);
+    assert_eq!(after["timed_tests"], before["timed_tests"], "no test lost or changed");
+    assert_eq!(after["timed_jobs"].len(), before["timed_jobs"].len(), "no job lost");
+    assert_eq!(after["merges"], Vec::<Vec<String>>::new());
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert!(
+        (loaded.timed.iter().flat_map(|t| &t.reading.jobs)).all(|job| job.passed.is_none() && !job.named_check),
+        "a job kept before reads as one with no conclusion that is no named check"
+    );
+    assert_eq!(loaded, work, "the rest is read as it was kept");
+}
+
 #[test]
 fn a_file_of_version_9_is_migrated_and_its_runs_read_as_dealing_with_everything_that_ran_them() {
     // A work of the engine as one kept at version 9 holds it: its runs say nothing of what they dealt with; one of its

@@ -24,10 +24,22 @@ The check before the merge runs the project's full workflows together, each once
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-Where only tests failed in the full workflows, the check runs those tests again: one that passes is observed as maybe flaky, one red on main too makes the work wait for main, any other sends it back.
+Where only tests and checks run by name failed in the full workflows, the check runs them again: one that passes is flaky, one red on main too holds the work and is main's red, any other fails it.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.
+- replaced: Running again on main only the tests that failed, and failing the work at once for a check run by name that was red, was on main; the owner changed it, because while main's lint was red every work was sent back with a red it had not made.
 - rejected: an agent proposed letting through every red the change did not cause, with an item to fix it; the owner rejected it, because while main is red, a change that broke the same test would not be seen.
 - rejected: an agent proposed holding the work for every such red until an item fixes it; the owner rejected it, because one red would then hold every work after it.
+- rejected: an agent proposed comparing the output of the failing step on the commit and on main, so that only the same output counts as red on main; the owner rejected it, because it needs two logs read and compared, which breaks whenever a log's format changes, and nothing reads logs that way now.
+
+### decision the-checks-of-works-run-what-failed-on-mains-head-once
+The checks of the works that wait on one head of main run what failed on it once: they share what the records and this process read there, and run on main only what no reading of that head says.
+- replaced: Each work's check running again on main's head the tests it had failed, and using no reading of that head the records already held, was on main; the owner changed it, because while main is red every work ran the same tests again on the same head.
+
+### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
+A merge is kept with the commit the check judged where the commit it landed has the same tree, and main's new head then has the passes of the judged commit's full run, which end a red of main.
+- replaced: A red of main that ended only by a pass read on a head of main was on main; the owner changed it, because a squash merge makes a head no run read, so a red a merge fixed never ended and a later red was not reported as new.
+- rejected: an agent proposed waiting only for the nightly full run on main to give a new head its pass; the owner rejected it, because a red between a fix and the next night would not be reported for up to a day.
+- rejected: an agent proposed that the engine run the fast workflow on the new head after a merge that fixes main, as a cell of the flow; the owner rejected it, because every such merge would cost another CI run, and the step needs a cell of its own in the protected flow.
 
 ### decision a-merge-says-what-the-work-wrote
 A work's merge puts under its title what the work wrote in the blocks the check names, then its commits' co-authors and its item and work lines; no other word of its commits is in it.

@@ -12,6 +12,11 @@ use super::*;
 fn held() -> (Db, Store, WorkNumber, Work) {
     let mut d = Driver::new();
     reopened_after(&mut d);
+    // The engine merged its branch, landing a commit with the tree of the one its check judged.
+    d.on(Event::Merged {
+        checked: "0123abc".to_string(),
+        commit: "4567def".to_string(),
+    });
     held_as(d.work)
 }
 
@@ -182,6 +187,11 @@ fn changes() -> Vec<Change> {
             p.number += 1;
             ("pulls", Entry::At(p.at))
         },
+        |w| {
+            let m = &mut w.merges[0];
+            m.commit.push('0');
+            ("merges", Entry::At(m.at))
+        },
     ]
 }
 
@@ -237,6 +247,7 @@ fn removals() -> Vec<Change> {
         |w| ("sessions", Entry::At(w.sessions.pop().expect("a session").at)),
         |w| ("ran", Entry::At(w.ran.pop().expect("a try").at)),
         |w| ("pulls", Entry::At(w.pulls.pop().expect("a pull").at)),
+        |w| ("merges", Entry::At(w.merges.pop().expect("a merge").at)),
     ]
 }
 
@@ -261,7 +272,7 @@ fn a_work_changed_at_an_entry_the_store_holds_is_refused_for_every_table_and_not
     let (db, mut store, work, kept) = held();
     let changes = changes();
     let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
-    assert_eq!(tables.len(), 27, "a table has no change: {tables:?}");
+    assert_eq!(tables.len(), 28, "a table has no change: {tables:?}");
     for change in changes {
         let mut given = kept.clone();
         let (table, entry) = change(&mut given);

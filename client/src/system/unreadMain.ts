@@ -13,11 +13,12 @@ export function unreadMainWords(unread: UnreadMain): string {
   return `the head has not been read since ${clock(unread.since)}: ${unread.why}`;
 }
 
-/// What the System view says of each project's main, once for a project, in the order of the names: its red tests, and
-/// that its head could not be read, where it is either. A project red on a nightly workflow alone, with no test failing
+/// What the System view says of each project's main, once for a project, in the order of the names: its red tests and checks, and
+/// that its head could not be read, where it is either. A project red on a nightly workflow alone, with no test or check failing
 /// on its head, has none here: that is said apart ([`nightlyReds`](./redMain.ts)).
 export function mainEntries(red: RedMain[], unread: UnreadMain[]): { project: string; said: string }[] {
-  const tested = red.filter((r) => r.tests.length > 0);
+  // default: the engine leaves `checks` out of a project whose checks did not fail.
+  const tested = red.filter((r) => r.tests.length > 0 || (r.checks ?? []).length > 0);
   const projects = [...new Set([...tested.map((r) => r.project), ...unread.map((u) => u.project)])].sort();
   return projects.map((project) => ({
     project,

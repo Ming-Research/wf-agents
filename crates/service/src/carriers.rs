@@ -891,6 +891,9 @@ pub struct ToolCall {
     /// For a call of the tool that runs the project's tests: the tests that are red on the main of the work's project,
     /// which a failed test of the result is said to be among (crate `driver`, module `red_main`).
     pub red_on_main: Vec<driver::red_main::RedTest>,
+    /// For a call of the tool that runs the project's tests: the named checks that are red on the main of the work's
+    /// project, which a failed check of the result is said to be among.
+    pub red_checks_on_main: Vec<driver::red_main::RedCheck>,
 }
 
 /// The way to say once that a round ended, or that it failed.
@@ -1061,6 +1064,14 @@ impl Hosting {
     pub fn pulled(&self, number: u64, url: String) {
         let event = Event::Pulled { number, url };
         // default: where the loop has ended, the process is stopping: what is given again finds the pull request again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
+    /// The engine merged the work's branch, landing `commit` on main, where `checked`, the commit the check judged, has
+    /// the same tree; said again for the same merge, it is kept once.
+    pub fn merged(&self, checked: String, commit: String) {
+        let event = Event::Merged { checked, commit };
+        // Where the loop has ended, the process is stopping: what is given again finds the merge made already.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 

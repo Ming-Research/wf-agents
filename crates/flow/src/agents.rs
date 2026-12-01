@@ -1869,6 +1869,9 @@ pub struct ResultWords {
     /// Said beneath the line of a test that failed and is red on the main of the project as well, as the engine knows
     /// it from the checks it ran on main's head: `{main}` the main branch's name, `{head}` the head it failed on.
     pub also_on_main: String,
+    /// Said beneath the line of a job that failed and is a check the fast workflow runs by name that is red on the main
+    /// of the project as well: `{main}` the main branch's name, `{head}` the head it failed on.
+    pub also_on_main_check: String,
     /// A job of the workflow: `{name}`, `{how}` one of the following, `{time}` as `time` says it for a job that ran to a
     /// conclusion, or as `job_untimed` says where GitHub gives no time for it, and `{link}` as `link` says it.
     pub job: String,
@@ -2465,6 +2468,13 @@ pub struct Merge {
     pub moved: String,
     /// The work's head moved since the check passed: the merge fails in passing, and the review and the check run first.
     pub unreviewed: String,
+    /// What the round says, as an observation, where the commit the merge landed has not the tree of the commit the check
+    /// passed, so that what the check found of the one is kept as no reading of main: `{main}`, `{checked}` the commit
+    /// the check passed, `{commit}` the commit the merge landed.
+    pub different_tree: String,
+    /// What the round says, as an observation, where the trees of the two commits could not be read, so that nothing is
+    /// kept: as `different_tree`, and `{why}` why.
+    pub trees_unread: String,
 }
 
 /// `agents/acts/deliver.toml`.
@@ -2515,9 +2525,14 @@ pub struct Check {
     pub again_on_commit: String,
     pub again_on_main: String,
     pub flaky: String,
+    /// A check that failed and then passed on the commit, in place of `flaky`: `{check}` its name, `{commit}`, `{failed}`
+    /// and `{again}` as in `flaky`.
+    pub flaky_check: String,
     pub only_here: String,
     pub on_main_too: String,
     pub test_named: String,
+    /// A check, as it is named among `{tests}`: `{check}` its name.
+    pub check_named: String,
     pub tests_between: String,
     pub values: CheckValues,
     pub found: Found,

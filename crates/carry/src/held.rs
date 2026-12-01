@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use driver::red_main::RedTest;
+use driver::red_main::{Known, RedCheck, RedTest};
 use service::{Along, Hosting, Saying};
 use tokio::sync::watch;
 use work::Left;
@@ -64,6 +64,11 @@ pub(crate) struct Stop {
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
+    /// The named checks that are red on the main of the work's project, which a failed check of a result is said to be
+    /// among.
+    red_checks_on_main: Vec<RedCheck>,
+    /// What the readings on the heads of main said of each test and each named check when the round began.
+    known_on_main: Vec<Known>,
 }
 
 /// Where what is carried out stands, as it says it, and what was said last of it.
@@ -90,6 +95,8 @@ impl Stop {
             test_time: None,
             fast_medians: Arc::default(),
             red_on_main: Vec::new(),
+            red_checks_on_main: Vec::new(),
+            known_on_main: Vec::new(),
         }
     }
 
@@ -134,6 +141,29 @@ impl Stop {
         &self.red_on_main
     }
 
+    /// The stop, which gives the host the named checks that are red on the main of the work's project.
+    pub(crate) fn red_checks_on_main(mut self, red: Vec<RedCheck>) -> Stop {
+        self.red_checks_on_main = red;
+        self
+    }
+
+    /// The named checks that are red on the main of the work's project.
+    pub(crate) fn red_checks(&self) -> &[RedCheck] {
+        &self.red_checks_on_main
+    }
+
+    /// The stop, which gives the host what the readings on the heads of main said of each test and each named check.
+    pub(crate) fn known_on_main(mut self, known: Vec<Known>) -> Stop {
+        self.known_on_main = known;
+        self
+    }
+
+    /// What the readings on the head of main `head` said of each test and each named check, when the round began; none
+    /// where no reading ran on that head.
+    pub(crate) fn known_on(&self, head: &str) -> Option<&Known> {
+        self.known_on_main.iter().find(|known| known.head == head)
+    }
+
     /// How long one test may run before it is stopped, in whole seconds rounded up, at least one; none where the
     /// history says none.
     pub(crate) fn test_seconds(&self) -> Option<u64> {
@@ -145,6 +175,14 @@ impl Stop {
     pub(crate) fn pulled(&self, number: u64, url: &str) {
         if let Some(hosting) = &self.hosting {
             hosting.pulled(number, url.to_string());
+        }
+    }
+
+    /// Says that the engine merged the work's branch, landing `commit` on main, whose tree is that of `checked`, the
+    /// commit the check judged.
+    pub(crate) fn merged(&self, checked: &str, commit: &str) {
+        if let Some(hosting) = &self.hosting {
+            hosting.merged(checked.to_string(), commit.to_string());
         }
     }
 
