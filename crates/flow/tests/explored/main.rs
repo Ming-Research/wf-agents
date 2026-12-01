@@ -293,6 +293,24 @@ const NEVER: &[(&str, &str)] = &[
          (crates/context/tests/engineer.rs).",
     ),
     (
+        "the work waited at M1 on review_ok = yes",
+        "The merge waits on a review's yes only where nothing runs the review: a return of the implementation that hands \
+         in none of the change, which gave the review nothing new. The look at whether the work merges, the first cell \
+         after the implementation, requires the code, the title and the evidence to hold content (the test \
+         handed_in), so such a return holds the work there, at I2, which the exploration reaches, and the work never \
+         comes to the merge without the review having judged what was handed in.",
+    ),
+    (
+        "the work waited at M1 on test_ok = yes",
+        "As review_ok: the test review has nothing new only where the implementation handed in none of the change, and \
+         the look at whether the work merges holds that work at I2 on the test handed_in.",
+    ),
+    (
+        "the work waited at M1 on design_ok = yes",
+        "As review_ok: the design review has nothing new only where the implementation handed in none of the change, and \
+         the look at whether the work merges holds that work at I2 on the test handed_in.",
+    ),
+    (
         "the work waited at M1 on the test settled",
         "The merge's check waits on settled only where a judge's verdict stands at no and nothing runs the judge again. \
          A judge's fail brings its points, and the maker they wake owes the next word: an answer or a change that runs \

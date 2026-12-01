@@ -102,7 +102,7 @@ fn the_review_run_by_the_change_s_group_deals_with_it_by_its_name_once() {
     let effects = w.returns("T1", &["change"], &[("review_ok", Some("yes"))]);
     assert!(!sent_back(&effects, run), "the return is sent back: {effects:?}");
     // Each block of the change the implementation wrote ran the round, and is dealt with.
-    assert_eq!(dealt_with(&w, run), blocks(&["code", "evidence"]));
+    assert_eq!(dealt_with(&w, run), blocks(&["code", "title", "evidence"]));
     // The other reviews of the change run next, then the check and the merge; the review never again.
     w.hands_in(
         "T2",

@@ -2079,7 +2079,7 @@ impl H {
     /// What the work does next agrees with what is to be done for it: after a call, no run is left to start and none
     /// left to be abandoned, and a run goes on with its round held only while the work is paused, unless a wait every
     /// work shares holds the rounds of the cell's agent, or a keep-warm ping of a line of the work every round of the line's cells; a work is
-    /// busy with a run exactly when a round of that run is given to be done; and a work paused began no round after the
+    /// busy with a run exactly when a round of that run is given to be done or, the run abandoned, being stopped; and a work paused began no round after the
     /// pause but of a run for a note a person wrote ([`for_a_note`]), and none given again after it failed.
     fn agrees_with_what_is_pending(&self, number: WorkNumber, flow: &Compiled, work: &Work, shown: &Decision) {
         let paused = decide::paused(&work.records);
@@ -2087,6 +2087,14 @@ impl H {
             .filter(|t| t.work == number)
             .filter_map(|t| match t.effect {
                 Effect::Round { run, .. } => Some(run),
+                _ => None,
+            })
+            .collect();
+        // The runs whose round is being stopped: the work of a cancelled work is not done while one is.
+        let stopping: Vec<RunId> = (self.d().pending().into_iter())
+            .filter(|t| t.work == number)
+            .filter_map(|t| match t.effect {
+                Effect::Stop { run } => Some(run),
                 _ => None,
             })
             .collect();
@@ -2107,10 +2115,11 @@ impl H {
             ),
             Decision::Paused { .. } => assert!(paused, "work {} shows paused and is not", number.0),
             Decision::Busy { run, .. } => {
-                assert_eq!(
-                    rounds,
-                    [*run],
-                    "work {} is busy with no round of its run given",
+                // A run abandoned is busy while its round is being stopped, which no round given says.
+                let stopped = rounds.is_empty() && stopping.contains(run);
+                assert!(
+                    stopped || rounds == [*run],
+                    "work {} is busy with no round of its run given or being stopped: {rounds:?}",
                     number.0
                 );
             }
