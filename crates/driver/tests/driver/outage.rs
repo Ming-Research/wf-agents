@@ -586,7 +586,10 @@ fn a_wait_whose_check_was_passed_over_is_checked_again() {
     let late = Time(h.clock + 30_000);
     assert_eq!(agents_rounds(&h.tick_begun(late, began, Found::Well)), vec![]);
     assert!(h.d().outage().expect("the wait stands").holds());
-    let todos = h.wake_up().expect("a check is asked for again");
+    let wake = h.d().wake().expect("a check is asked for again");
+    assert!(wake.check && wake.candidate.is_none(), "{wake:?}");
+    // That check began at the time asked for, and its answer comes after it: it counts, and one round goes first.
+    let todos = h.tick_begun(Time(late.0 + 1), wake.at, Found::Well);
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
 }
 
