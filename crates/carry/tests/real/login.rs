@@ -67,13 +67,11 @@ fn gh_finds_no_login_in_the_environment_an_agents_program_is_given() {
         &BTreeMap::new(),
         &Token::new("sk-ant-oat01-secret".to_string()),
     );
-    let home = given
-        .iter()
-        .rev()
+    let home = (given.iter().rev())
         .find(|(name, _)| name == "HOME")
-        .map(|(_, v)| v.as_str());
-    assert_eq!(home, Some(data.join("home").to_str().unwrap()), "the engine's own home");
+        .map(|(_, v)| v.clone());
     let (said, found) = token_in(given);
     assert!(!found, "gh gave a login: {said}");
     assert!(!said.contains(LOGIN), "{said}");
+    assert_eq!(home.as_deref(), data.join("home").to_str(), "the engine's own home");
 }
