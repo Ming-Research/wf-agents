@@ -769,29 +769,46 @@ CREATE TABLE timed (
     PRIMARY KEY (work, at)
 );
 
--- How long each job of a run kept in `timed` took from its start to its end, in milliseconds, as the host records it,
--- and how long it waited for a runner from when the host created it to when it started (`queued_millis`, NULL where
--- the host gave no usable time of either, and for a job kept before that was kept).
+-- Each job of a run kept in `timed` that came to a conclusion: how long it took from its start to its end, in
+-- milliseconds, as the host records it (`millis`, NULL where the host gave no time), how long it waited for a runner from
+-- when the host created it to when it started (`queued_millis`, NULL where the host gave no usable time of either, and
+-- for a job kept before that was kept), whether it passed (`passed`, 1 for passed, 0 for failed, NULL where it came to
+-- neither, as one cancelled or skipped, and for a job kept before its conclusion was kept: not known), and whether its
+-- name was one of the checks the project's fast workflow runs by name when the host read it (`named_check`, a fact apart
+-- from `passed`, 0 for a job kept before it was kept).
 CREATE TABLE timed_jobs (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     name TEXT NOT NULL,
-    millis INTEGER NOT NULL,
+    millis INTEGER,
     queued_millis INTEGER,
+    passed INTEGER,
+    named_check INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at, name),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
 
--- How long each test of a run kept in `timed` took, in milliseconds, as the run's results give it, and whether it
--- passed. A test the run did not run is not here.
+-- Each test of a run kept in `timed` that the run ran: whether it passed, and how long it took, in milliseconds, as the
+-- run's results give it (`millis`, NULL where the results give no time). A test the run did not run is not here.
 CREATE TABLE timed_tests (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     test INTEGER NOT NULL REFERENCES test_names (test),
     passed INTEGER NOT NULL,
-    millis INTEGER NOT NULL,
+    millis INTEGER,
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
+);
+
+-- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit
+-- the merge landed on main (`commit_id`), both whole. Kept only where the two have the same tree, so that what the check
+-- found of the first holds of the second; a merge whose trees differ, or cannot be read, has no row.
+CREATE TABLE merges (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    checked TEXT NOT NULL,
+    commit_id TEXT NOT NULL,
+    PRIMARY KEY (work, at)
 );
 
 -- A call of `run_tests` whose tests the budget of the project's fast workflow kept from running to their end: the

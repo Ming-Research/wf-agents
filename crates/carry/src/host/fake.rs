@@ -1,12 +1,13 @@
 //! A host for the tests of the acts: it gives the head of main it is set to and the verdicts it is given, in order,
 //! each once it is let go where it is told to hold them; merges by saying main is where it is; and keeps what it was
-//! asked, the title of each branch it was given, and what asked for each verdict and each run of the tests, and when
-//! each began. It runs no test for the agents' tool, and keeps what it was asked to run, giving the words it is set to.
-//! Its pull requests are at addresses of its own.
+//! asked, the title of each branch it was given, what asked for each verdict and each run of the tests, what the
+//! stop it was given told it of the head of main, and when each began. It runs no test for the agents' tool, and keeps
+//! what it was asked to run, giving the words it is set to. Its pull requests are at addresses of its own.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use driver::red_main::{Known, RedCheck, RedTest};
 use service::OpenPull;
 use store::Continues;
 use tokio::sync::Notify;
@@ -37,6 +38,30 @@ pub(crate) struct Fake {
     began: Mutex<Vec<Option<work::Time>>>,
     /// What it gives of what an item continues; a refusal where it is given none.
     continuing: Mutex<Option<Result<String, Failed>>>,
+    /// What the stop of each verdict and each run of the tests told it of main, in order.
+    told: Mutex<Vec<Told>>,
+}
+
+/// What the stop a host was given told it of the head of main.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Told {
+    /// What the readings on the head of main the verdict was asked on said; none for a run of the tests, which is asked
+    /// on no head.
+    pub(crate) known: Option<Known>,
+    /// The tests that were red on main.
+    pub(crate) red_tests: Vec<RedTest>,
+    /// The named checks that were red on main.
+    pub(crate) red_checks: Vec<RedCheck>,
+}
+
+impl Told {
+    fn of(stop: &Stop, known: Option<&Known>) -> Told {
+        Told {
+            known: known.cloned(),
+            red_tests: stop.red_tests().to_vec(),
+            red_checks: stop.red_checks().to_vec(),
+        }
+    }
 }
 
 /// What the host was asked.
@@ -78,6 +103,7 @@ impl Fake {
             askings: Mutex::new(Vec::new()),
             began: Mutex::new(Vec::new()),
             continuing: Mutex::new(None),
+            told: Mutex::new(Vec::new()),
         }
     }
 
@@ -136,6 +162,11 @@ impl Fake {
         lock(&self.askings).clone()
     }
 
+    /// What the stop of each verdict and each run of the tests told it of main, in order.
+    pub(crate) fn told(&self) -> Vec<Told> {
+        lock(&self.told).clone()
+    }
+
     /// When what asked for each verdict and each run of the tests began, in order, as its stop said it.
     pub(crate) fn began(&self) -> Vec<Option<work::Time>> {
         lock(&self.began).clone()
@@ -160,12 +191,13 @@ impl Host for Fake {
         &self,
         branch: &Branch<'_>,
         commit: &str,
-        _: &str,
+        main: &str,
         asking: Asking,
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
         self.given(branch);
+        lock(&self.told).push(Told::of(stop, stop.known_on(main)));
         lock(&self.askings).push(asking);
         lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(Asked::Verdict(commit.to_string()));
@@ -201,6 +233,7 @@ impl Host for Fake {
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
         self.given(branch);
+        lock(&self.told).push(Told::of(stop, None));
         lock(&self.askings).push(asking);
         lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(Asked::RunTests(named.clone()));
