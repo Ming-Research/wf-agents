@@ -1285,11 +1285,12 @@ mod tests {
         ends_all(&[group], std::time::Instant::now()).await[0].is_some()
     }
 
-    /// The process of the overseer of the group, found by what it runs as `ps` lists it.
+    /// The process of the overseer of the group, found by what it runs as `ps` lists it: its group and its wait, then
+    /// the program's file, empty where it has none.
     async fn overseer_of(group: u32) -> Option<u32> {
         let listed = ps(&["-A", "-o", "pid=,args="]).await?;
-        let runs = format!("overseer {group} {}", STOP_WAIT.as_secs());
-        let line = listed.lines().find(|line| line.trim_end().ends_with(&runs))?;
+        let runs = format!("overseer {group} {} ", STOP_WAIT.as_secs());
+        let line = (listed.lines()).find(|line| format!("{} ", line.trim_end()).contains(&runs))?;
         line.split_whitespace().next()?.parse().ok()
     }
 
