@@ -75,6 +75,19 @@ workflows = ["ci.yml"]
 runner = "14900k"
 too_long = "2h"
 
+# The workflows the project's schedule runs on main, such as the checks not worth running before every merge. The engine
+# never runs them: it reads each one's latest runs on main when it starts and once an hour. A run that failed makes main
+# red, said as a red main is, until a later run of the workflow passes; a workflow that has not run as it usually does
+# (judged by the gaps between its own recent runs), or that GitHub cannot be asked about, is said, and never taken as
+# passed. Each reports its tests as JUnit XML in the artifact `results` names, as the fast and the full workflows do. They
+# are none of `ci.fast` or `ci.full`, and a project whose host is its own repository declares none. This project's runs
+# the full workflow with every group of the tests in `.config/nightly.toml`, which a merge's run leaves out where the
+# change does not touch what the group reads. They are declared so:
+[ci.nightly]
+workflows = ["nightly.yml"]
+# The artifact the runs upload their JUnit files in; `test-results` where left out.
+results = "test-results"
+
 # The measurements an agent may name to `run_tests`, each a table `[ci.measure.<name>]` named by the name the agent gives
 # it: a workflow the engine runs by hand on main's file, which uploads what it measured as a CSV file in an artifact. On
 # a self-hosted runner the engine runs one measurement at a time on the machine, of whatever project names that runner,
@@ -119,6 +132,15 @@ delete_branch = true
 # defines the store's tables, so a change to a table is the owner's to see before it merges.
 [protected]
 paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", "wf-agents.toml", "db/schema.sql"]
+
+# What a work says of a change under one of those paths, besides why it is needed: each path it names is one of them,
+# and the agents that may change the work are told its words where they are told the paths
+# (`flow/agents/your_line.toml`).
+[protected.say]
+"AGENTS.md" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
+"design/constitution.md" = "what shows that the rule must change"
+"design/principles/" = "what shows that the rule must change"
+"flow/" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
 
 # The project's heavy commands, which take the host's processor, such as building, testing and measuring, each a command
 # with the start of its arguments: no agent runs them, and the project's tests are had through `run_tests` (principle

@@ -4,7 +4,7 @@
 
 use decide::{BlockId, CellId, Reading};
 use store::{Divergence, Entry, KeptFlow, KeptOutline, SCHEMA_VERSION};
-use work::{KeptTime, OnFlow, Stretch, TurnSpan, Went};
+use work::{KeptTime, OnFlow, Stand, Stretch, TurnSpan, Went};
 
 use super::diverged::{Change, refused};
 use super::opening::{
@@ -81,10 +81,29 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
     d.work.kept_time.push(KeptTime {
         at,
         stretches: vec![stretch],
-        turn: Some(vec![TurnSpan {
-            from: Time(START),
-            until: Some(Time(START + 500)),
-        }]),
+        turn: Some(vec![
+            TurnSpan {
+                from: Time(START),
+                until: Some(Time(START + 500)),
+                stand: Stand::Holds,
+            },
+            TurnSpan {
+                from: Time(START + 500),
+                until: Some(Time(START + 800)),
+                stand: Stand::Wants {
+                    since: Time(START + 500),
+                    passed_over: false,
+                },
+            },
+            TurnSpan {
+                from: Time(START + 800),
+                until: None,
+                stand: Stand::Wants {
+                    since: Time(START + 500),
+                    passed_over: true,
+                },
+            },
+        ]),
         separated: true,
     });
     // A work that held the turn nowhere keeps none held, apart from one kept before they were kept, which keeps none.
@@ -155,6 +174,43 @@ fn a_file_of_version_21_is_migrated_with_no_version_kept_no_work_on_one_and_no_t
 /// The work as a file of version 21 of the schema holds it, and a file of this version that holds it.
 fn kept_in_21(work: &Work) -> (Db, Db) {
     super::opening::kept_in(21, work)
+}
+
+// What was kept of the stretches a work held the turn before it kept the stretches it wanted it has only the first, and
+// is read as holding, which it was: the stretches kept since say each how the work stood, a pause of its own breaking
+// none of wanting.
+#[test]
+fn stretches_kept_before_wanting_was_kept_are_read_as_holding() {
+    let mut d = Driver::new();
+    history(&mut d);
+    let mut work = d.work;
+    let at = work.tick();
+    work.kept_time.push(KeptTime {
+        at,
+        stretches: Vec::new(),
+        turn: Some(Vec::new()),
+        separated: true,
+    });
+    let db = Db::new();
+    let mut store = db.open();
+    let number = first_work(&mut store);
+    store.save(number, &work).expect("the work saves");
+    let file = Connection::open(&db.path).expect("the database opens");
+    file.execute(
+        "UPDATE kept_time SET turn = '[{\"from\": 100, \"until\": 600}, {\"from\": 700, \"until\": null}]'",
+        [],
+    )
+    .expect("the kept turn is written as it was before wanting was kept");
+    let loaded = db.open().load(number).expect("the work loads");
+    let held = |from: u64, until: Option<u64>| TurnSpan {
+        from: Time(from),
+        until: until.map(Time),
+        stand: Stand::Holds,
+    };
+    assert_eq!(
+        loaded.kept_time[0].turn,
+        Some(vec![held(100, Some(600)), held(700, None)])
+    );
 }
 
 // A file of version 32 kept no stretches a work held the turn of its project: what it kept of the time of its works is
@@ -267,7 +323,7 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         cache_written_tokens: Some(100),
         cached_tokens: 18_100,
         output_tokens: 30,
-        ..Spent::default()
+        ..Spent::NOTHING
     };
     d.on(Event::Forked {
         run,
@@ -312,7 +368,7 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
         round: 1,
         spent: Spent {
             usd_micros: 400_000,
-            ..Spent::default()
+            ..Spent::NOTHING
         },
     });
     d.work
@@ -529,11 +585,11 @@ fn declaring_words_answered_as_an_agent(version: &str, block: &str) -> KeptFlow 
 
 // Reference: the item window and the card's count of replies the owner had not read, as they stood in the code before the
 // follows (crates/driver/src/unread.rs at 259bec390, `replies_of`): a cell's version is a reply to the owner only where
-// the answer it holds says something, and the decision `the-upgrade-follows-what-had-a-reply-unread` follows an item for
-// a reply the owner had not read. So the migration follows no work whose only replies not read say nothing, and for one
-// whose first replies say nothing, and who has read none else, it begins just before the earliest reply that says
-// something. A reply the owner had read does not count either, however many replies stand after it: of two replies,
-// the first read, the follow begins just before the second.
+// the answer it holds says something, and the upgrade follows an item for a reply the owner had not read. So the
+// migration follows no work whose only replies not read say nothing, and for one whose first replies say nothing, and
+// who has read none else, it begins just before the earliest reply that says something. A reply the owner had read does
+// not count either, however many replies stand after it: of two replies, the first read, the follow begins just before
+// the second.
 #[test]
 fn a_file_of_version_40_is_migrated_with_a_work_followed_for_the_earliest_reply_not_read_that_says_something() {
     let flow = declaring_words_answered_as_an_agent("b", "text");

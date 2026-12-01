@@ -3,7 +3,7 @@
 // it, the owner's and the replies, where the questions put to the owner stand among them, and which sections start
 // folded. Pure, so that the window draws made-up items as it will draw real ones.
 
-import type { Region } from '../works-api';
+import type { Region, Remark } from '../works-api';
 import { pointersIn } from './markdown';
 
 /// Who writes a message, or is named in one to receive it, besides a cell or a line of the flow.
@@ -34,8 +34,8 @@ export type Part =
       /// Why the cell that asked it does not run now, where its condition does not hold: the question holds the work at
       /// no cell.
       skipped?: string;
-      /// Its answer goes into the design tree: the question is marked `tree`.
-      tree?: boolean;
+      /// The architect's remark on it.
+      remark?: Remark;
     };
 
 export type Choice = Extract<Part, { kind: 'choice' }>;
@@ -58,8 +58,10 @@ export type Message = {
 /// A version of a block of the work, by its block and its number among the block's versions, as the engine names it.
 export type ReadVersion = { block: string; version: number };
 
-/// A section of the body: a datum the flow's card names, by its name, with the passages of its current version.
-export type BodySection = { title: string; parts: Part[] };
+/// A section of the body: a datum the flow's card names, by its name, with the passages of its current version, and,
+/// where the engine says a version of it is read, that version's text (`before`), which what is new
+/// in it is found against.
+export type BodySection = { title: string; parts: Part[]; before?: string };
 
 /// The item's body and messages.
 export type Body = {

@@ -18,6 +18,10 @@
 //! - [`diff`]: what changed between two versions, as a datum given `last_and_latest` is sent it.
 //! - [`text`]: a text of the files, its places apart from what is sent as written.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod diff;
 pub mod manager;
 pub mod message;
@@ -26,6 +30,6 @@ pub mod situations;
 pub mod text;
 pub mod witness;
 
-pub use manager::{Author, Carried, Changes, Entered, For, author, author_from, enter, situation_of};
+pub use manager::{Added, Author, Carried, Changes, Entered, For, author, author_from, enter, situation_of};
 pub use message::{Defined, Form, Main, Sent, Situation, Stands, Values, defined, message};
 pub use text::Piece;

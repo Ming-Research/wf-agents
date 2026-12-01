@@ -79,6 +79,8 @@ pub fn declared(
     let mut faults = Vec::new();
     let mut by_repository: BTreeMap<PathBuf, Vec<&str>> = BTreeMap::new();
     for (name, project) in &settings.projects {
+        // default: a repository path that cannot be made canonical is compared as written for the check of two projects
+        // naming one repository, and a missing repository fails when its declaration is read.
         let repository = std::fs::canonicalize(&project.repo).unwrap_or_else(|_| project.repo.clone());
         by_repository.entry(repository).or_default().push(name);
     }
@@ -166,7 +168,8 @@ fn declaration(project: &Project, beside: &flow::agents::Agents) -> Result<(Decl
 
 /// What the project's host needs of its declaration and does not find: the command that checks it where its own
 /// repository is the host, and how its pull requests are merged where GitHub is, and a fast workflow given at least as
-/// long as the CI is given to start. Each is said with where it is written.
+/// long as the CI is given to start; and what its host cannot take of it, nightly workflows where it is its own
+/// repository, which has no schedule to read. Each is said with where it is written.
 fn needs_of_its_host(project: &Project, declaration: &Declaration) -> Vec<String> {
     let at = flow::agents::DECLARATION;
     let mut wrong = Vec::new();
@@ -178,6 +181,8 @@ fn needs_of_its_host(project: &Project, declaration: &Declaration) -> Vec<String
             "{at} has no [pull_request] with how a pull request is merged, which the project's host, GitHub, needs"
         )),
         Some(github) => {
+            // default: a `too_long` that is no time was already refused when the declaration was read
+            // (`Declaration::read` faults `ci.fast.too_long`), so the `.ok()` never drops one.
             let limit = (declaration.ci.as_ref()).and_then(|ci| flow::agents::span(&ci.fast.too_long).ok());
             if limit.is_some_and(|limit| limit.as_secs() < github.start_minutes * 60) {
                 wrong.push(format!(
@@ -187,6 +192,9 @@ fn needs_of_its_host(project: &Project, declaration: &Declaration) -> Vec<String
                 ));
             }
         }
+        None if declaration.ci.as_ref().is_some_and(|ci| ci.nightly.is_some()) => wrong.push(format!(
+            "{at} [ci.nightly] names workflows GitHub runs, and the project's host is its own repository"
+        )),
         None => {}
     }
     wrong
@@ -255,7 +263,7 @@ impl Rounds for ByProject<dyn Rounds> {
     fn give(&self, round: Round, reply: RoundReply) {
         match of(&self.of, &round.item) {
             Ok(rounds) => rounds.give(round, reply),
-            Err(why) => reply.failed(why, Spent::default()),
+            Err(why) => reply.failed(why, Spent::NOTHING),
         }
     }
 
@@ -263,7 +271,8 @@ impl Rounds for ByProject<dyn Rounds> {
         match of(&self.of, &round.item) {
             Ok(rounds) => rounds.stop(round, reply),
             // Nothing was carried out for it: the round ends with nothing.
-            Err(_) => reply.ended(engine::Came::hands_in(Vec::new()), Spent::default()),
+            // default: the project is lost, so nothing was carried out for the round, as the comment above says.
+            Err(_) => reply.ended(engine::Came::hands_in(Vec::new()), Spent::NOTHING),
         }
     }
 
@@ -271,6 +280,8 @@ impl Rounds for ByProject<dyn Rounds> {
         match of(&self.of, &release.item) {
             Ok(rounds) => rounds.release(release, reply),
             // An item of no project had its work carried out in no repository: there is nothing to let go of.
+            // default: an item of no project had its work carried out in no repository, so there is nothing to let go
+            // of.
             Err(_) if release.item.project.is_none() => reply.released(),
             Err(why) => reply.failed(why),
         }
@@ -282,6 +293,8 @@ impl Rounds for ByProject<dyn Rounds> {
     fn seen(&self, asked: OfWork) -> Pin<Box<dyn Future<Output = Result<Seen, String>> + Send + '_>> {
         match of(&self.of, &asked.item) {
             Ok(rounds) => rounds.seen(asked),
+            // default: where no rounds are carried out for the item's project, the reason it is held is given, as
+            // `held` says.
             Err(_) => match held(&self.of, &asked.item) {
                 Some(why) => Box::pin(async move { Err::<Seen, String>(why) }),
                 None => Box::pin(async { Ok(Seen::default()) }),
@@ -292,6 +305,8 @@ impl Rounds for ByProject<dyn Rounds> {
     fn changes(&self, asked: OfWork) -> Pin<Box<dyn Future<Output = Result<Option<Changes>, String>> + Send + '_>> {
         match of(&self.of, &asked.item) {
             Ok(rounds) => rounds.changes(asked),
+            // default: where no rounds are carried out for the item's project, the reason it is held is given, as
+            // `held` says.
             Err(_) => match held(&self.of, &asked.item) {
                 Some(why) => Box::pin(async move { Err::<Option<Changes>, String>(why) }),
                 None => Box::pin(async { Ok(None) }),
@@ -306,6 +321,8 @@ impl Rounds for ByProject<dyn Rounds> {
     ) -> Pin<Box<dyn Future<Output = Result<Option<Diff>, String>> + Send + '_>> {
         match of(&self.of, &asked.item) {
             Ok(rounds) => rounds.diff(asked, path),
+            // default: where no rounds are carried out for the item's project, the reason it is held is given, as
+            // `held` says.
             Err(_) => match held(&self.of, &asked.item) {
                 Some(why) => Box::pin(async move { Err::<Option<Diff>, String>(why) }),
                 None => Box::pin(async { Ok(None) }),
@@ -338,6 +355,8 @@ impl Tools for ByProject<dyn Tools> {
         match of(&self.of, &call.item) {
             Ok(tools) => tools.call(call, reply),
             // No round of such a work is carried out, so a call of it was asked before its item's project was lost.
+            // default: no round of such a work is carried out, so a call of it was asked before its item's project was
+            // lost.
             Err(_) => reply.done(match (held(&self.of, &call.item), &call.item.project) {
                 (Some(why), _) => why,
                 (None, Some(project)) => fill(&self.said.unnamed, &[("project", project.as_str())]),
@@ -349,6 +368,8 @@ impl Tools for ByProject<dyn Tools> {
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         match of(&self.of, &call.item) {
             Ok(tools) => tools.withdraw(call, reply),
+            // default: a work whose project is lost has no tools to withdraw the call from, so it is answered as
+            // withdrawn.
             Err(_) => reply.done(self.withdrawn.clone()),
         }
     }

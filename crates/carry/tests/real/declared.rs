@@ -31,11 +31,15 @@ fn flows() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")
 }
 
-/// The repository's own declaration, with the command that checks a project hosted in its local repository.
+/// The repository's own declaration, less its table of nightly workflows, which a project hosted in its local
+/// repository cannot have (it has no schedule to read), with the command that checks such a project.
 fn base() -> String {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wf-agents.toml"))
         .expect("the declaration is read");
-    format!("{text}\n[local]\ncheck = \"true\"\n")
+    format!(
+        "{}\n[local]\ncheck = \"true\"\n",
+        test_support::without_tables(&text, &["[ci.nightly]"])
+    )
 }
 
 /// A repository whose main holds the files a declaration names, and the declaration's bytes where there are some.
@@ -87,12 +91,19 @@ fn a_declaration_is_carried_only_where_its_protected_paths_name_it_and_one_that_
     let listing = "\"wf-agents.toml\"";
     assert!(good.contains(listing), "the declaration lists itself");
     let protecting = |path: &str| good.replace(listing, &format!("\"{path}\"")).into_bytes();
+    // Both tables of what it protects are left out, each up to the next table.
+    let mut protecting_nothing = false;
     let none = good
         .lines()
-        .filter(|line| *line != "[protected]" && !line.starts_with("paths = [\"AGENTS.md\""))
+        .filter(|line| {
+            if line.starts_with('[') {
+                protecting_nothing = line.starts_with("[protected");
+            }
+            !protecting_nothing
+        })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(!none.contains("[protected]"), "{none}");
+    assert!(!none.contains("[protected"), "{none}");
     let mut not_text = good.clone().into_bytes();
     not_text.extend_from_slice(b"\n# \xff\xfe\n");
     let crlf = good.replace('\n', "\r\n").into_bytes();

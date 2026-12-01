@@ -1,5 +1,8 @@
 //! The script the test carriers follow: how it is read, checked against the flows, and what a round returns by it.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -40,7 +43,7 @@ fn engineer() -> Compiled {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };
@@ -304,7 +307,7 @@ fn a_round_the_script_says_nothing_of_hands_in_the_outputs_no_earlier_cell_reads
             cache_written_tokens: Some(CACHE_WRITTEN_TOKENS),
             cached_tokens: 0,
             output_tokens: OUTPUT_TOKENS,
-            ..Default::default()
+            ..Spent::NOTHING
         }
     );
 }
@@ -448,7 +451,7 @@ fn a_round_takes_what_its_entry_says_and_else_what_the_script_says() {
     );
     // The engine's own act takes no cost, whatever the script says of rounds.
     let merge = script.round(&flow, cell(&flow, "merge"), 1, 1, &BTreeMap::new());
-    assert_eq!((merge.ms, merge.spent), (900, Spent::default()));
+    assert_eq!((merge.ms, merge.spent), (900, Spent::NOTHING));
 }
 
 // The script's `input_tokens` are the tokens sent fresh, as the program's are; the round's record counts, among the

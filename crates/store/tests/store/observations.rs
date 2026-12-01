@@ -68,6 +68,7 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from() {
             run,
             round: 1,
         }),
+        engine_work: None,
         kept: at,
         taken_in_by: None,
         handled: false,
@@ -88,8 +89,7 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from() {
 }
 
 // A return sent back is completed by the next, which says only what was wrong, so no later return says again what an
-// earlier one observed: each return of a run keeps its own, whatever sessions the rounds ran in
-// (decision a-sent-back-return-is-completed-by-what-is-missing).
+// earlier one observed: each return of a run keeps its own, whatever sessions the rounds ran in.
 #[test]
 fn each_return_of_a_run_keeps_its_own_observations_the_one_sent_back_and_the_one_taken() {
     let mut d = Driver::saved();
@@ -161,6 +161,7 @@ fn adding(text: &str) -> NewObservation {
         tags: Vec::new(),
         project: "one".to_string(),
         reported_by: "one".to_string(),
+        engine_work: None,
     }
 }
 
@@ -198,6 +199,7 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
         tags: vec!["tests".to_string(), "flow".to_string(), "tests".to_string()],
         project: "one".to_string(),
         reported_by: "two".to_string(),
+        engine_work: None,
     };
     assert_eq!(observations.add(&new, Time(7_000)), Ok(2));
     let all = kept(&path);
@@ -212,6 +214,7 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
             project: Some("one".to_string()),
             reported_by: Some("two".to_string()),
             round: None,
+            engine_work: None,
             kept: Time(7_000),
             taken_in_by: None,
             handled: false,
@@ -226,6 +229,126 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
     s.store.save(s.work, &d.work).expect("the work is saved again");
     let numbers: Vec<u64> = kept(&path).iter().map(|o| o.number).collect();
     assert_eq!(numbers, [3, 2, 1]);
+}
+
+#[test]
+fn an_observation_the_engine_adds_says_the_work_it_was_added_for_and_no_other_does() {
+    let (db, mut store, work) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    assert_eq!(observations.add(&adding("An architect's."), Time(1)), Ok(1));
+    // None of the engine's is kept yet: none is read, though another is.
+    assert_eq!(store.engine_observations(), Ok(Vec::new()));
+    let engine = NewObservation {
+        engine_work: Some(work),
+        ..adding("The engine's.")
+    };
+    assert_eq!(store.add_observation(&engine, Time(2)), Ok(2));
+    // What the engine reads back is its own alone, and says the work it was added for.
+    let own = store.engine_observations().expect("the engine's observations are read");
+    assert_eq!(own.len(), 1);
+    assert_eq!((own[0].number, own[0].text.as_str()), (2, "The engine's."));
+    assert_eq!(own[0].engine_work, Some(work));
+    assert_eq!(own[0].round, None);
+    assert_eq!(own[0].project.as_deref(), Some("one"));
+    // The page's read gives both, the architect's with no work.
+    let all = kept(&db.path);
+    assert_eq!(
+        all.iter().map(|o| (o.number, o.engine_work)).collect::<Vec<_>>(),
+        [(2, Some(work)), (1, None)]
+    );
+    // It is deleted as any observation is, and is the engine's no more.
+    assert_eq!(
+        observations.change("Handled.", &[(2, ObservationChange::Deleted)], Time(3)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(store.engine_observations(), Ok(Vec::new()));
+}
+
+// What the engine reads of its own observations is read of them alone: their tags and their changes are theirs, an
+// architect's observation beside them changes nothing of them, and an item that took one in handles it until its work is
+// cancelled, as the page's read says. Fails where the narrower read leaves out a tag or a change of the engine's own, or
+// reads an architect's change as the engine's.
+#[test]
+fn what_the_engine_reads_of_its_own_observations_holds_their_tags_and_changes_and_none_of_an_architects() {
+    let (db, mut store, work) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let mine = |tags: &[&str]| NewObservation {
+        tags: tags.iter().map(|tag| tag.to_string()).collect(),
+        ..adding("An architect's.")
+    };
+    assert_eq!(observations.add(&mine(&["a"]), Time(1)), Ok(1));
+    let engine = NewObservation {
+        engine_work: Some(work),
+        title: Some("The engine's".to_string()),
+        ..adding("The engine's.")
+    };
+    assert_eq!(store.add_observation(&engine, Time(2)), Ok(2));
+    let change = |observation: u64, change: ObservationChange, at: u64| {
+        assert_eq!(
+            observations.change("Changed.", &[(observation, change)], Time(at)),
+            Ok(Ok(vec![true]))
+        );
+    };
+    // A tag on each: the engine's read has its own alone, and the architect's item taking in its own changes nothing.
+    change(2, ObservationChange::Tagged("fault".to_string()), 3);
+    change(1, ObservationChange::Tagged("other".to_string()), 4);
+    change(1, ObservationChange::TakenIn(ItemNumber(1)), 5);
+    let own = store.engine_observations().expect("the engine's observations are read");
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].tags, ["fault".to_string()]);
+    assert_eq!((own[0].taken_in_by, own[0].handled), (None, false));
+    // The item takes the engine's in: it is handled, and unhandled again once the item's work is cancelled.
+    change(2, ObservationChange::TakenIn(ItemNumber(1)), 6);
+    let own = store.engine_observations().expect("read");
+    assert_eq!((own[0].taken_in_by, own[0].handled), (Some(ItemNumber(1)), true));
+    let mut d = Driver::new();
+    d.on(Event::Cancelled { why: None });
+    store.save(work, &d.work).expect("the work is saved");
+    let own = store.engine_observations().expect("read");
+    assert_eq!((own[0].taken_in_by, own[0].handled), (Some(ItemNumber(1)), false));
+    // Deleted, it is read no more, and the architect's is as it was.
+    change(2, ObservationChange::Deleted, 7);
+    assert_eq!(store.engine_observations(), Ok(Vec::new()));
+    let all = kept(&db.path);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].tags, ["a".to_string(), "other".to_string()]);
+}
+
+#[test]
+fn an_observation_is_the_engines_for_a_work_the_store_has_and_for_no_run_s_row() {
+    let (db, _store, work) = with_an_item();
+    let file = Connection::open(&db.path).expect("the database opens");
+    // For a work the store lacks, the row is refused by its key, and by nothing else: it is shaped as an architect's.
+    file.pragma_update(None, "foreign_keys", "ON")
+        .expect("the keys are enforced");
+    let architects = |work: u64| {
+        file.execute(
+            "INSERT INTO observations (text, project, reported_by, added_at, engine_work) VALUES ('x', 'one', 'one', 1, ?1)",
+            [work],
+        )
+    };
+    assert!(
+        architects(99).is_err(),
+        "an observation was added for a work the store lacks"
+    );
+    assert!(architects(work.0).is_ok(), "the same row for a work it has was refused");
+    // A row that is a run's holds no work of the engine's: with the keys let be, only its check can refuse it.
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the keys are let be");
+    let runs = |n: u64, engine_work: Option<u64>| {
+        file.execute(
+            "INSERT INTO observations (work, run, round, n, engine_work) VALUES (?1, 1, 1, ?2, ?3)",
+            rusqlite::params![work.0, n, engine_work],
+        )
+    };
+    assert!(
+        runs(1, None).is_ok(),
+        "a run's row with no work of the engine's was refused"
+    );
+    assert!(
+        runs(2, Some(work.0)).is_err(),
+        "a run's observation was kept as the engine's"
+    );
 }
 
 #[test]
@@ -769,4 +892,31 @@ fn an_observation_that_disagrees_with_its_records_is_a_fault_naming_its_work_as_
         message.starts_with(&format!("O1: {named} has no time for its run ")),
         "{message}"
     );
+}
+
+// An observation of a run whose work's item the store does not hold is a fault naming the observation and the item, and
+// not an observation of an item with no title and no project. The rows are made to disagree by hand, since the engine
+// never writes them so. Fails where a missing item is read as an empty title.
+#[test]
+fn an_observation_of_a_works_item_the_store_does_not_hold_is_a_fault_and_not_an_item_with_no_title() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    d.end(handing_in(&[("text", None)], &["The only one."]));
+    let path = d.saving.as_ref().expect("saved after each event").db.path.clone();
+    assert_eq!(kept(&path).len(), 1, "the observation reads while its item is held");
+    let file = Connection::open(path.as_path()).expect("the database opens");
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the foreign keys are let be");
+    file.execute_batch("DELETE FROM items")
+        .expect("the items are removed by hand");
+    match Observations::open(&path).expect("the observations open").all() {
+        Err(store::Fault::Value { table, message }) => {
+            assert_eq!(table, "observations");
+            assert!(
+                message.starts_with("O1: its item ") && message.ends_with(" is not held"),
+                "{message}"
+            );
+        }
+        other => panic!("not a fault of a value: {other:?}"),
+    }
 }

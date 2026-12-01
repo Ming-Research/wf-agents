@@ -15,8 +15,8 @@
 //!   the declaration puts it there; it reports what it measured as a CSV file, which the engine gives as the file holds
 //!   it, after checking that each metric the declaration names is a number in every row, and works out nothing of its
 //!   own from it. On a machine of the project's own, it waits for its turn (`machines`).
-//! - full: the workflows that hold every job required to merge; the check before a merge runs them, once, on the
-//!   commit to merge, and nothing else does.
+//! - full: the workflows that hold every job required to merge; the check before a merge runs them, once, all together,
+//!   on the commit to merge, and nothing else does.
 //!
 //! A request of `run_tests` has a budget: the time the tests it names may take together, the project's `ci.fast.budget`
 //! or else the one `run_tests.toml` gives every project. Where the medians of their times in the project's earlier fast
@@ -46,7 +46,6 @@ use super::{GitHub, log, output};
 use crate::git;
 use crate::held::Stop;
 use crate::host::{Asking, Failed, Measure, Named, Verdict};
-use crate::process;
 use decide::Obstacle;
 use service::Along;
 use work::timed::{Job, Reading, Source, Test};
@@ -72,6 +71,9 @@ struct Plan<'a> {
     /// Whether the run is a measurement's, which holds the turn on its machine itself; a run that is not waits, and is
     /// not timed, while a measurement holds the turn on its machine, as its jobs wait in the machine's gate then.
     measures: bool,
+    /// Which of the workflows run together this is, in the order they are declared; none where it is run alone. The run
+    /// of the first that is not over is the one said to be where the call or the round stands.
+    part: Option<usize>,
 }
 
 /// The runner that is GitHub's own machines, which a workflow's `runner` names `github`: they are never offline, and
@@ -157,6 +159,7 @@ impl Waiting {
     /// How long it has waited for a runner without a break.
     pub(super) fn waited(&self, now: tokio::time::Instant) -> Duration {
         self.since
+            // default: a run that is not waiting for a runner has waited zero time, which is true.
             .map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
     }
 
@@ -230,16 +233,19 @@ impl Reader for Metrics<'_> {
 
 /// What the log of a job says of the step that failed it: the end of what the step printed ([`log::failed_step`]), or
 /// why the log could not be read.
-struct StepEnd {
-    job: u64,
-    said: Result<String, String>,
+pub(super) struct StepEnd {
+    pub(super) job: u64,
+    pub(super) said: Result<String, String>,
 }
 
 /// The jobs of a run that failed with nothing in its results to say why: each that judged the code and found it
 /// wanting and reported no failed test of its own, in results of its own as the names of their files tell
 /// ([`results::job_of`]), as a lint that reports no test, or a job whose own step failed before its tests; and each
 /// that failed, where the results could not be read.
-fn unexplained<'a>(jobs: &'a [Check], read: &'a Result<results::Run, String>) -> impl Iterator<Item = &'a Check> {
+pub(super) fn unexplained<'a>(
+    jobs: &'a [Check],
+    read: &'a Result<results::Run, String>,
+) -> impl Iterator<Item = &'a Check> {
     // A test the budget stopped or did not start says why its job failed as a failed test does.
     let ended = |outcome: results::Outcome| {
         matches!(
@@ -288,6 +294,8 @@ impl Again {
 fn failed_alone(ran: &[Ran], accounted: &[String]) -> Option<Vec<String>> {
     let mut tests: Vec<String> = Vec::new();
     for one in ran {
+        // default: a run whose results could not be read gives none (the commit is not judged as failing by tests
+        // alone), and the caller then says the whole of what failed.
         let run = one.results.as_ref().ok()?;
         let judged = (one.jobs.iter())
             .filter(|j| red_job(j))
@@ -318,6 +326,7 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
     let [one] = ran else {
         return None;
     };
+    // default: unreadable results give none, so no test is said to have passed or failed from them.
     let run = one.results.as_ref().ok()?;
     let concluded =
         (one.jobs.iter()).all(|j| !matches!(j.outcome, Outcome::Broken(_) | Outcome::Pending | Outcome::Queued));
@@ -349,6 +358,9 @@ fn reading(ran: &Ran, source: Source, workflow: &str, request: Request<'_>) -> R
                 })
             })
             .collect(),
+        // default: this builds the record of how long jobs and tests took, so a job or test GitHub gave no time for is
+        // left out of the timings and a run with unreadable results keeps only its jobs, while the verdict says the
+        // results were unread elsewhere.
         Err(_) => Vec::new(),
     };
     Reading {
@@ -577,6 +589,8 @@ impl<A: Api> GitHub<A> {
                 &[("runs", &runs), ("unknown", &unknown)],
             )));
         }
+        // default: map_or turns "no runner missing" into the fast role and a missing runner into the refusal, so both
+        // cases are handled.
         Ok(self.runner_missing(&fast.runner)?.map_or(Ok(Role::Fast(fast)), Err))
     }
 
@@ -692,7 +706,7 @@ impl<A: Api> GitHub<A> {
         measuring: &Measuring<'_>,
         base: &str,
         request: Request<'_>,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<String>, Failed> {
         let declared = measuring.declared;
         let tool = self.tool()?;
@@ -713,6 +727,7 @@ impl<A: Api> GitHub<A> {
             limit,
             runner: &declared.runner,
             measures: true,
+            part: None,
         };
         let turn = match declared.runner == HOSTED {
             true => None,
@@ -749,6 +764,7 @@ impl<A: Api> GitHub<A> {
         };
         Ok(self
             .runner_missing(&ci.full.runner)?
+            // default: map_or turns a missing runner into the refusal and no missing runner into the full role.
             .map_or(Ok(Role::Full(&ci.full)), Err))
     }
 
@@ -760,7 +776,7 @@ impl<A: Api> GitHub<A> {
         role: Role<'_>,
         request: Request<'_>,
         named: &Named,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<String>, Failed> {
         let Some(ran) = self.execute_role(&role, request, named, stop).await? else {
             return Ok(None);
@@ -784,10 +800,14 @@ impl<A: Api> GitHub<A> {
     /// ([`super::workflow::summing`]). A workflow whose file cannot be read lets none through for summing up.
     pub(super) async fn accounted(&self, main: &str) -> Vec<String> {
         let ci = self.config.ci.as_ref();
+        // default: no declaration means no check is accounted for.
         let mut accounted = ci.map_or_else(Vec::new, |ci| ci.fast.checks.clone());
+        // default: no declaration means no workflow is looked at.
         let workflows = ci.map_or(&[][..], |ci| &ci.full.workflows[..]);
         for workflow in workflows {
             let file = format!("{main}:.github/workflows/{workflow}");
+            // default: a workflow file that cannot be read lets no job through as a summing-up job, so the commit stays
+            // judged by its red jobs.
             if let Ok(said) = git::said(&self.project.repo, &["show", &file]).await
                 && said.ok
             {
@@ -811,14 +831,14 @@ impl<A: Api> GitHub<A> {
         call.simple().to_string()
     }
 
-    /// Runs the workflows of the role, one after the other, and gives what each came to; none where it was told to
-    /// stop.
+    /// Runs the workflows of the role and gives what each came to, in the order they are declared; none where it was
+    /// told to stop. The fast workflow is one run; the full workflows are asked for, and waited for, all together.
     async fn execute_role(
         &self,
         role: &Role<'_>,
         request: Request<'_>,
         named: &Named,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Vec<Ran>>, Failed> {
         let commit = request.commit;
         let mut ran = Vec::new();
@@ -832,6 +852,7 @@ impl<A: Api> GitHub<A> {
                     (fast.tests_input.clone(), tests),
                 ];
                 if !named.checks.is_empty() {
+                    // default: serialising a list of strings to JSON cannot fail, so the default is never taken.
                     let checks = serde_json::to_string(&named.checks).unwrap_or_default();
                     inputs.push((fast.checks_input.clone(), checks));
                 }
@@ -854,10 +875,13 @@ impl<A: Api> GitHub<A> {
                     limit,
                     runner: &fast.runner,
                     measures: false,
+                    part: None,
                 };
                 match self.execute(&plan, commit, stop, &Junit).await? {
                     Some(one) => {
                         stop.timed(reading(&one, Source::Fast, &fast.workflow, request));
+                        // default: a run whose results could not be read has no tests to count as short of time; the
+                        // failure to read them is told in the result the agent gets.
                         if let (Some(budget), Ok(run)) = (budget, &one.results) {
                             stop.short_of_time(request.asking, budget, short_record(&named.tests, run));
                         }
@@ -868,7 +892,9 @@ impl<A: Api> GitHub<A> {
             }
             Role::Full(full) => {
                 let limit = flow::agents::span(&full.too_long).map_err(|why| format!("ci.full.too_long: {why}"))?;
-                for workflow in &full.workflows {
+                // Each workflow is asked for and waited for as one run alone is, all together: the runs go on at GitHub
+                // at once, and each is looked at from its asking, so that its time and its start are its own.
+                let waits = (full.workflows.iter()).enumerate().map(|(part, workflow)| async move {
                     let call = self.call(request, workflow);
                     let mut inputs = vec![
                         (full.commit_input.clone(), commit.to_string()),
@@ -883,14 +909,31 @@ impl<A: Api> GitHub<A> {
                         limit,
                         runner: &full.runner,
                         measures: false,
+                        part: Some(part),
                     };
-                    match self.execute(&plan, commit, stop, &Junit).await? {
-                        Some(one) => {
+                    self.execute(&plan, commit, stop, &Junit).await
+                });
+                // Every wait goes on to its end, so that no run is left unread and each that ended says its time.
+                let waited = futures_util::future::join_all(waits).await;
+                if waited.iter().any(|one| matches!(one, Ok(None))) {
+                    return Ok(None);
+                }
+                let mut failed = None;
+                for (workflow, one) in full.workflows.iter().zip(waited) {
+                    match one {
+                        Ok(Some(one)) => {
                             stop.timed(reading(&one, Source::Full, workflow, request));
                             ran.push(one);
                         }
-                        None => return Ok(None),
+                        Ok(None) => {}
+                        // The first of the workflows, as they are declared, that failed is the one said.
+                        Err(why) => {
+                            failed.get_or_insert(why);
+                        }
                     }
+                }
+                if let Some(failed) = failed {
+                    return Err(failed);
                 }
             }
         }
@@ -906,7 +949,7 @@ impl<A: Api> GitHub<A> {
         &self,
         request: Request<'_>,
         main: &str,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Verdict>, Failed> {
         let (commit, named) = (request.commit, Named::default());
         let role = match self.full_role(self.config.ci.as_ref())? {
@@ -923,6 +966,7 @@ impl<A: Api> GitHub<A> {
             .ok_or("the words of run_tests have no [result]")?;
         let red = ran.iter().any(|one| match &one.results {
             Ok(run) => run.cases.iter().any(|c| c.outcome == results::Outcome::Failed) || one.jobs.iter().any(red_job),
+            // default: results that could not be read count as red, so the check fails and says so rather than passing.
             Err(_) => true,
         });
         let urls: Vec<&str> = ran.iter().map(|r| r.run.url.as_str()).collect();
@@ -981,12 +1025,13 @@ impl<A: Api> GitHub<A> {
         main: &str,
         failing: Failing,
         words: &ResultWords,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Again>, Failed> {
         let Failing { first, tests, urls } = failing;
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
         let ci = self.config.ci.as_ref();
+        // default: with no declaration there are no fast checks to run again beside the tests, which is the truth.
         let checks = ci.map_or_else(Vec::new, |ci| ci.fast.checks.clone());
         let named = Named {
             tests: tests.clone(),
@@ -1150,13 +1195,16 @@ impl<A: Api> GitHub<A> {
         &self,
         plan: &Plan<'_>,
         commit: &str,
-        stop: &mut Stop,
+        stop: &Stop,
         reader: &R,
     ) -> Result<Option<Ran<R::Read>>, Failed> {
         let mut run = None;
         let ran = self.wait_for(plan, commit, stop, &mut run, reader).await;
         if let Some(run) = run {
             self.looks.forget(run);
+        }
+        if let Some(part) = plan.part {
+            stop.part_ended(part);
         }
         ran
     }
@@ -1167,7 +1215,7 @@ impl<A: Api> GitHub<A> {
         &self,
         plan: &Plan<'_>,
         commit: &str,
-        stop: &mut Stop,
+        stop: &Stop,
         found: &mut Option<u64>,
         reader: &R,
     ) -> Result<Option<Ran<R::Read>>, Failed> {
@@ -1230,10 +1278,14 @@ impl<A: Api> GitHub<A> {
             waiting.tick(now, queued || measured_beside);
             // Once its run is found, the call or the act runs as it, at its link, and says the runner it waits for.
             if let Some(run) = &mine {
-                stop.say(Some(Along::Runs {
+                let along = Along::Runs {
                     at: run.url.clone(),
                     queued_for: queued.then(|| plan.runner.to_string()),
-                }));
+                };
+                match plan.part {
+                    Some(part) => stop.say_part(part, along),
+                    None => stop.say(Some(along)),
+                }
             }
             // Once the run is found, it is near its end from half the workflow's usual time after the wait began.
             let near_from = mine.as_ref().and(usual).map(|usual| began + usual / 2);
@@ -1371,7 +1423,7 @@ impl<A: Api> GitHub<A> {
 
     /// What the log of each job of a run that failed with nothing in what it uploaded to say why, by its id, says of
     /// the step that failed it ([`Reader::unexplained`]); a log that cannot be read is said so, and fails nothing else.
-    async fn step_ends(&self, jobs: &[Check], unexplained: &[u64]) -> Result<Vec<StepEnd>, Failed> {
+    pub(super) async fn step_ends(&self, jobs: &[Check], unexplained: &[u64]) -> Result<Vec<StepEnd>, Failed> {
         let mut ends = Vec::new();
         for job in jobs.iter().filter(|job| unexplained.contains(&job.id)) {
             let said = match self.api.log(job.id).await {
@@ -1397,7 +1449,7 @@ impl<A: Api> GitHub<A> {
         run: u64,
         limit: Duration,
         poll: Duration,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Vec<Check>>, Failed> {
         let began = tokio::time::Instant::now();
         loop {
@@ -1419,7 +1471,7 @@ impl<A: Api> GitHub<A> {
 
     /// The jobs of the run, as the look every wait on it shares found them, sent less than `within` ago, or else as one
     /// sent now finds them; none where it was told to stop.
-    async fn jobs_of(&self, run: u64, within: Duration, stop: &mut Stop) -> Result<Option<Vec<Check>>, Failed> {
+    async fn jobs_of(&self, run: u64, within: Duration, stop: &Stop) -> Result<Option<Vec<Check>>, Failed> {
         tokio::select! {
             jobs = self.looks.jobs(&self.api, run, within) => Ok(Some(jobs?)),
             () = stop.told() => Ok(None),
@@ -1433,7 +1485,7 @@ impl<A: Api> GitHub<A> {
         &self,
         plan: &Plan<'_>,
         within: Duration,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
         let found = tokio::select! {
             found = self.looks.runs(&self.api, plan.workflow, &self.project.main, within) => found?,
@@ -1666,6 +1718,8 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
     let link = job
         .url
         .as_ref()
+        // default: a job with no link is shown with no link, and a job that ran to a conclusion with no time says that
+        // GitHub gave none.
         .map_or(String::new(), |url| fill(&words.link, &[("url", url)]));
     let how = match &job.outcome {
         Outcome::Passed => words.job_passed.clone(),
@@ -1711,6 +1765,8 @@ fn red_job(job: &Check) -> bool {
 fn time(words: &ResultWords, case: &Case) -> String {
     case.time
         .as_ref()
+        // default: a test the results gave no time for is shown with no time words, the time being an optional detail
+        // of the line.
         .map_or(String::new(), |time| fill(&words.time, &[("time", time)]))
 }
 
@@ -1735,7 +1791,7 @@ fn case_lines(words: &ResultWords, case: &Case, also: Option<String>) -> Vec<Str
     if case.outcome == results::Outcome::Failed
         && let Some(said) = &case.said
     {
-        let said = output::fenced(&output::plain(said, process::KEPT_WHOLE));
+        let said = output::fenced(&output::plain(said));
         lines.push(fill(&words.output, &[("said", &said)]));
     }
     lines

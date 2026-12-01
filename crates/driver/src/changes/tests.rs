@@ -374,7 +374,7 @@ fn an_item_is_cancelled_whatever_depends_on_it() {
     }
     // What depends on the cancelled item still does.
     let mut items = graph();
-    made(&mut items, ItemNumber(1), &Asked::Cancel);
+    made(&mut items, ItemNumber(1), &Asked::Cancel).expect("the item is held");
     assert_eq!(items[&ItemNumber(2)].item.depends_on, n(&[1]));
     assert_eq!(items[&ItemNumber(4)].item.depends_on, n(&[1, 3]));
 }
@@ -545,7 +545,8 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
     // 4 depends on 1, whose main dependency is that of 2.
     assert_eq!(one(&items, 4, main_on_1(4).1), Ok(true));
     assert_eq!(one(&items, 2, main_on_1(2).1), Ok(false));
-    // An item it does not depend on, and one there is not, are refused, and so is a change of an item that ended.
+    // An item it does not depend on, and one there is not, are refused; an item that ended takes this change and no
+    // other, as it only moves where the tree draws the item depended on.
     assert_eq!(
         one(&items, 5, main_on_1(5).1),
         unchangeable(Unchangeable::NotDependent(ItemNumber(1)))
@@ -554,11 +555,18 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
         one(&items, 4, Asked::Item(ItemChange::Main(ItemNumber(9)))),
         Err(Refused::NoSuchItem(ItemNumber(9)))
     );
-    let ended = with(with_mains(), 4, Gone::Ended(End::Cancelled));
-    assert_eq!(
-        one(&ended, 4, main_on_1(4).1),
-        unchangeable(Unchangeable::Ended(End::Cancelled))
-    );
+    for end in [End::Merged, End::Cancelled, End::MergedOutside] {
+        let ended = with(with_mains(), 4, Gone::Ended(end));
+        assert_eq!(one(&ended, 4, main_on_1(4).1), Ok(true));
+        assert_eq!(
+            one(&ended, 4, Asked::Item(ItemChange::Title("again".into()))),
+            unchangeable(Unchangeable::Ended(end))
+        );
+        assert_eq!(
+            one(&ended, 5, main_on_1(5).1),
+            unchangeable(Unchangeable::NotDependent(ItemNumber(1)))
+        );
+    }
     // Made the main one in turn, each is judged against the one before: the second time is no change.
     assert_eq!(
         judge(&items, &[main_on_1(4), main_on_1(4), main_on_1(2), main_on_1(2)]),
@@ -753,7 +761,7 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
                 if let Ok(changed) = &judged
                     && changed[0]
                 {
-                    made(&mut in_turn, *item, asked);
+                    made(&mut in_turn, *item, asked).expect("the item is held");
                 }
                 each.push(judged.is_ok());
             }
@@ -765,7 +773,7 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
                     );
                     for ((item, asked), changed) in asked.iter().zip(changed) {
                         if changed {
-                            made(&mut items, *item, asked);
+                            made(&mut items, *item, asked).expect("the item is held");
                         }
                     }
                     assert_eq!(
@@ -782,4 +790,67 @@ fn no_accepted_changes_leave_a_merged_item_or_a_merging_work_on_what_has_not_end
             keeps(&before, &items);
         }
     }
+}
+
+/// The items of [`graph`] as the store holds them, with these main dependencies by the item depended on.
+fn held(mains: &[(u64, u64)]) -> (Vec<Item>, Mains) {
+    let items = graph().into_values().map(|p| p.item).collect();
+    let mains = mains
+        .iter()
+        .map(|(on, main)| (ItemNumber(*on), ItemNumber(*main)))
+        .collect();
+    (items, mains)
+}
+
+#[test]
+fn only_a_main_dependency_that_goes_round_after_an_act_and_not_before_it_is_a_new_one() {
+    // 4 depends on 1 and on 3, which depends on 2, which depends on 1: of 1's dependents, 2 and 4, 4 reaches 2.
+    let round = |main: u64, through: u64| Detour {
+        of: ItemNumber(1),
+        main: ItemNumber(main),
+        through: ItemNumber(through),
+    };
+    let (items, kept) = held(&[(1, 2), (2, 3), (3, 4)]);
+    let (_, goes_round) = held(&[(1, 4), (2, 3), (3, 4)]);
+    assert_eq!(new_detours((&items, &kept), (&items, &goes_round)), [round(4, 2)]);
+    // One that went round before is not new, and one that is mended is none.
+    assert_eq!(new_detours((&items, &goes_round), (&items, &goes_round)), []);
+    assert_eq!(new_detours((&items, &goes_round), (&items, &kept)), []);
+    assert_eq!(new_detours((&items, &kept), (&items, &kept)), []);
+}
+
+#[test]
+fn a_main_dependency_asked_for_is_missed_only_where_the_act_leaves_another_or_none() {
+    let item = |n: u64| ItemNumber(n);
+    let missed = |of: u64, asked: u64, instead: Option<u64>| NotMain {
+        of: item(of),
+        asked: item(asked),
+        instead: instead.map(item),
+    };
+    let (_, kept) = held(&[(1, 2), (2, 3), (3, 4)]);
+    // Held as asked, or not asked for at all: none is missed.
+    assert_eq!(not_main(&[(item(1), item(2)), (item(3), item(4))], &kept), []);
+    assert_eq!(not_main(&[], &kept), []);
+    // Another is left on the item: it is named.
+    assert_eq!(not_main(&[(item(1), item(4))], &kept), [missed(1, 4, Some(2))]);
+    // An item that nothing depends on any more is left none.
+    assert_eq!(not_main(&[(item(9), item(4))], &kept), [missed(9, 4, None)]);
+    // Asked for twice on the item, the later is the one that must be held: the earlier was moved on from by the act.
+    assert_eq!(not_main(&[(item(1), item(4)), (item(1), item(2))], &kept), []);
+    assert_eq!(
+        not_main(&[(item(1), item(2)), (item(1), item(4))], &kept),
+        [missed(1, 4, Some(2))]
+    );
+}
+
+// A change made to an item the items do not hold is refused as no such item, where it was left unmade with nothing said.
+// Fails where the change is taken as made. Microseconds.
+#[test]
+fn a_change_made_to_an_item_the_items_do_not_hold_is_refused() {
+    let mut items = graph();
+    let why = made(&mut items, ItemNumber(9), &Asked::Cancel).expect_err("the change is refused");
+    assert_eq!(why, Refused::NoSuchItem(ItemNumber(9)));
+    assert_eq!(items, graph());
+    made(&mut items, ItemNumber(2), &Asked::Cancel).expect("an item it holds is changed");
+    assert_eq!(items[&ItemNumber(2)].ended, Some(End::Cancelled));
 }

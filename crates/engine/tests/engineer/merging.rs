@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CellId, Decision, End, Outsider, Waited};
+use decide::{BlockId, CellId, Decision, End, Outsider, Room, TurnWait, Waited};
 use engine::{Call, Came, Effect, Event, Given, Question, Spent, Way, pending};
 use flow::agents::{AskProtected, fill};
 
@@ -107,9 +107,15 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
         failure: Failure::Passing,
         resets: None,
         hindrance: None,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
-    assert_eq!(w.round().1, "T1", "the reviews run first, on the head the check read");
+    assert_eq!(
+        w.round().1,
+        "I2",
+        "the look at whether the work merges is first, on the head the check read"
+    );
+    w.looks();
+    assert_eq!(w.round().1, "T1", "the reviews run next, on the head the check read");
     w.reviews_pass();
     assert_eq!(seen(&w), all_saw("c3"));
     let wait = (pending(&w.flow, &w.work).into_iter())
@@ -151,7 +157,6 @@ fn protected(waits: bool) -> Question {
     Question::Asked {
         name: words.name,
         waits,
-        tree: None,
         recommends: Some(words.merges),
         ask: fill(&words.ask, &[("files", file.as_str())]),
         options: (words.options.iter())
@@ -225,7 +230,7 @@ fn an_early_protected_question_answered_as_it_recommends_stops_nothing_and_taken
             w.on(Event::Returned {
                 run: review,
                 came: Came::hands_in(Vec::new()),
-                spent: Spent::default(),
+                spent: Spent::NOTHING,
             });
             let (run, cell) = w.round();
             assert_eq!(cell, "I1", "the work goes back to the implementation");
@@ -266,8 +271,8 @@ fn the_check_waits_for_the_answer_to_an_early_protected_question() {
 }
 
 // The owner rules the plan no while the tree's review is judging, as the owner may in a judge's place: the work waits
-// before the implementation for the plan's verdicts (decision the-implementation-waits-for-the-plans-verdicts), and the
-// check, behind it, runs on no move of main. The tree's review, whose return could not end that wait, is taken.
+// for the plan's verdicts before the owner is asked of its choices, and the check, behind that, runs on no move of
+// main. The tree's review, whose return could not end that wait, is taken.
 #[test]
 fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
     let mut w = W::started();
@@ -291,7 +296,7 @@ fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
         let Decision::Wait { at, on } = w.decision() else {
             panic!("the work does not wait: {:?}", w.decision());
         };
-        assert_eq!(at.as_str(), "I1");
+        assert_eq!(at.as_str(), "Q1");
         assert!(
             on.iter().any(|waited| matches!(
                 waited,
@@ -341,10 +346,9 @@ fn the_owners_answer_alone_to_the_checks_question_leads_to_the_merge() {
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
-// A check held because what fails also fails on main says that what it wrote waits for main: the work waits for main,
-// with the check's run and its choice, and not for the owner; main moving runs the check again.
-#[test]
-fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
+/// The work from its start to a check held for main: what fails also fails on main, so the work waits for main with the
+/// check's run and its choice, and not for the owner.
+fn held_for_main() -> W {
     let mut w = W::reviewed();
     let (run, cell) = w.round();
     assert_eq!(cell, "M1");
@@ -361,7 +365,7 @@ fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
     w.on(Event::Returned {
         run,
         came,
-        spent: engine::Spent::default(),
+        spent: engine::Spent::NOTHING,
     });
     let outside = Waited::Outside {
         source: "main".to_string(),
@@ -375,6 +379,119 @@ fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
             on: vec![outside]
         }
     );
+    w
+}
+
+// A check held because what fails also fails on main says that what it wrote waits for main: the work waits for main,
+// with the check's run and its choice, and not for the owner; main moving runs the check again, after the look at
+// whether the work merges into the new main, which finds nothing here.
+#[test]
+fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
+    let mut w = held_for_main();
     w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(w.round().1, "I2", "the look at whether the work merges comes first");
+    w.hands_in("I2", &[], Vec::new());
     assert_eq!(w.round().1, "M1");
+}
+
+// A work that waits for the check, here held for main, learns that main moved into a conflict with it before the check
+// runs again: the look at whether the work merges tells the implementation, which mends it, and the reviews and the
+// check follow its new head. A look that then finds nothing hands in nothing, and runs the implementation no more.
+#[test]
+fn main_moving_into_a_conflict_sends_a_work_waiting_for_main_back_to_the_implementation_and_a_clean_look_does_not() {
+    let mut w = held_for_main();
+    w.finds_nothing = false;
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(w.round().1, "I2");
+    w.hands_in("I2", &[("mergeable_found", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1", "the conflict goes to the implementation, not to the check");
+    assert_eq!(w.told(run, "I1"), ["mergeable_found"]);
+    assert_eq!(
+        runs(&w, "M1"),
+        1,
+        "the check does not run on a branch that does not merge"
+    );
+    w.commits("I1", &[], &[("head", "c2")]);
+    assert_eq!(w.round().1, "I2", "the new head is looked at before the reviews");
+    w.hands_in("I2", &[], Vec::new());
+    assert_eq!(
+        w.round().1,
+        "T1",
+        "a look that finds nothing hands in nothing: the implementation is not run again for it"
+    );
+    assert_eq!(runs(&w, "I1"), 2);
+}
+
+// Where another work of the project holds the turn, the check waits for it, and the look at whether the work merges,
+// which takes none, goes on: main moving into a conflict is told to the implementation at once, the check does not
+// begin, and the work never has the turn. Taken in a room where it is not the work's turn.
+#[test]
+fn main_moving_into_a_conflict_is_looked_at_while_the_check_waits_for_the_turn_another_work_holds() {
+    let mut w = W::planned();
+    // Another work of the project, the second, holds the turn, and has since the work began to want it.
+    let theirs = TurnWait { holder: 2, since: 700 };
+    w.room = Room {
+        turn: Some(theirs),
+        ..Room::FREE
+    };
+    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.reviews_pass();
+    let waits_for_the_turn = Decision::Wait {
+        at: "M1".into(),
+        on: vec![Waited::Turn(theirs)],
+    };
+    assert_eq!(
+        w.decision(),
+        waits_for_the_turn,
+        "the check waits for the turn it does not have"
+    );
+    assert_eq!(runs(&w, "M1"), 0);
+    w.finds_nothing = false;
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(
+        w.round().1,
+        "I2",
+        "the look takes no turn, so it runs while the check waits for one"
+    );
+    w.hands_in("I2", &[("mergeable_found", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1", "the conflict goes to the implementation");
+    assert_eq!(w.told(run, "I1"), ["mergeable_found"]);
+    w.commits("I1", &[], &[("head", "c2")]);
+    assert_eq!(w.round().1, "I2", "the new head is looked at before the reviews");
+    w.hands_in("I2", &[], Vec::new());
+    w.reviews_pass();
+    assert_eq!(
+        w.decision(),
+        waits_for_the_turn,
+        "the work still waits for the turn, which it never had"
+    );
+    assert_eq!(runs(&w, "M1"), 0, "the check has not begun");
+}
+
+// The look is for the implementation's change: it runs once the plan passed its reviews, not before, whatever main does.
+#[test]
+fn the_look_at_whether_the_work_merges_does_not_run_before_the_plan_has_passed_its_reviews() {
+    let mut w = W::started();
+    w.finds_nothing = false;
+    w.hands_in("S1", &[("place", None)], Vec::new());
+    w.hands_in("R0", &[("tree_entries", None)], Vec::new());
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(w.round().1, "R1");
+    assert_eq!(runs(&w, "I2"), 0);
+    let mut w = W::passed_plan();
+    w.finds_nothing = false;
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(
+        w.round().1,
+        "Q1",
+        "the owner's choices are before the implementation and the look"
+    );
+    assert_eq!(runs(&w, "I2"), 0);
+    let mut w = W::planned();
+    w.finds_nothing = false;
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_eq!(w.round().1, "I1", "the implementation is before the look");
+    assert_eq!(runs(&w, "I2"), 0);
 }

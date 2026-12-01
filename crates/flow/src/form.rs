@@ -112,6 +112,8 @@ impl Made {
             .find(|(name, _)| name == OUTPUTS)
             .map(|(_, shape)| shape);
         let Some(toml::Value::Table(shape)) = shape else {
+            // default: it is called only for a field named `outputs`, so the empty-table default is not reached, and no
+            // blocks to hold means the shape as written.
             return shape.cloned().unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
         };
         let Some(blocks) = blocks else {
@@ -226,6 +228,7 @@ fn table<const N: usize>(entries: [(&str, toml::Value); N]) -> toml::Value {
 fn json(value: &toml::Value, depth: usize) -> String {
     let pad = "  ".repeat(depth + 1);
     let end = "  ".repeat(depth);
+    // default: `serde_json::to_string` of a `&str` cannot fail.
     let text = |s: &str| serde_json::to_string(s).unwrap_or_default();
     match value {
         toml::Value::String(s) => text(s),

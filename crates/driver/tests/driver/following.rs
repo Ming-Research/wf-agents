@@ -51,7 +51,9 @@ fn a_follow_a_clear_and_an_unfollow_are_the_same_after_the_driver_opens_again() 
     assert_eq!(
         followed.regions,
         [Region::Section {
-            block: BlockId::from("opinions")
+            block: BlockId::from("opinions"),
+            // The version written before the follow, at place 3, is the one read: the follow's baseline is the read point.
+            read: Some(decide::Seq(3))
         }]
     );
     h.reopen();

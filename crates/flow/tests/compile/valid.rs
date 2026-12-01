@@ -176,8 +176,8 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
             shape: None,
             writes: Texts::default(),
             with_nothing_but: BTreeMap::new(),
-            answers_in_the_tree: false,
             names_tree_entries: false,
+            holds_test_results: false,
             writers: Writers {
                 cells: ids(writers),
                 people: who.0,
@@ -217,7 +217,16 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         ("design", block(None, &["design"], none, &["check"], &[])),
         ("comments", block(None, &[], people, &["answer"], &[])),
         ("reply", reply),
-        ("main", block(None, &[], (false, Some("main")), &["check"], &[])),
+        (
+            "main",
+            Block {
+                writes: Texts(vec![(
+                    "text".to_string(),
+                    "The main branch {main} is at {head}.".to_string(),
+                )]),
+                ..block(None, &[], (false, Some("main")), &["check"], &[])
+            },
+        ),
         (
             "ci",
             tested(

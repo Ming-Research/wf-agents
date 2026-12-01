@@ -9,6 +9,11 @@
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
+//! - `silent`, a test: no source takes a failed or missing value for a default without saying why beside the code.
+
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
 
 mod carried;
 #[cfg(test)]
@@ -16,6 +21,8 @@ mod names;
 mod reference;
 mod repair;
 mod running;
+#[cfg(test)]
+mod silent;
 mod situations;
 mod talk;
 
@@ -26,7 +33,7 @@ use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use flow::{Fault, FaultKind, Has, Source};
-use web::works::{Act, ChangeAsked, EngineAct, NewItem, SpokenTo};
+use web::works::{Act, ChangeAsked, NewItem, SpokenTo};
 
 use crate::talk::Asked;
 
@@ -246,12 +253,17 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says whether everything is paused and how many slots are taken, and lists the items that have not ended, each
-    /// with what its work does now, at most a hundred from the first given, and how many that ended it leaves out.
+    /// Says how many works are paused together and how many slots are taken, how many items of each project are in each
+    /// state, and lists the items that have not ended, each with what its work does now, at most a hundred from the first
+    /// given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
+    /// characters, and says where more is: `wf-agents show` of the work.
     List {
         /// Only the items that carry this tag.
         #[arg(long)]
         tag: Option<String>,
+        /// Only the items of this project.
+        #[arg(long)]
+        project: Option<String>,
         /// The item to list from, the first where none is given.
         #[arg(long, value_name = "ITEM")]
         from: Option<u64>,
@@ -406,8 +418,9 @@ enum Command {
         at: At,
     },
     /// One item's talk between the owner and the architect: each message with its number, who said it, when, how far into
-    /// the talk its speaker had read, whether the other side has answered it, and its whole text. The latest twenty
-    /// messages are given; the line before them says how many earlier there are and the command that gives them.
+    /// the talk its speaker had read, whether the other side has answered it, and its text, the first 2,000 characters
+    /// of it where it is longer, with the command that gives it whole. The latest twenty messages are given; the line
+    /// before them says how many earlier there are and the command that gives them.
     Talk {
         item: u64,
         /// The number of the message to give from, going on to the latest.
@@ -416,6 +429,9 @@ enum Command {
         /// The most messages to give.
         #[arg(long, default_value_t = 20)]
         limit: usize,
+        /// Each message whole, however long.
+        #[arg(long)]
+        whole: bool,
         #[command(flatten)]
         at: At,
     },
@@ -457,7 +473,8 @@ enum Command {
     /// Shows a work: what it does now, what its item depends on and what depends on it, each dependency that is the main
     /// one of the item depended on said to be, its cells and its blocks, and the latest ten of what happened to its
     /// item, of its runs and of its sessions, and ten of its questions, those not answered first, saying how many more
-    /// there are.
+    /// there are. Each free text of it (a reason, a fault, a question, the input of a tool's call) is given up to 2,000
+    /// characters, saying how many were left out; with --whole, each is given whole.
     /// With a part, that part alone, a hundred at a time.
     Show {
         work: u64,
@@ -466,11 +483,15 @@ enum Command {
         /// The place in the part to give it from, the first being one.
         #[arg(long, requires = "part", value_name = "N")]
         from: Option<usize>,
+        /// Give each free text of the work whole.
+        #[arg(long, conflicts_with = "part")]
+        whole: bool,
         #[command(flatten)]
         at: At,
     },
-    /// Lets a work on: its rounds begin again. With --all, lifts the pause of everything instead: every work goes on
-    /// that its own pause does not hold.
+    /// Lets a work on: its rounds begin again. With --all, lets on every work whose latest pause is one of a batch's,
+    /// the one `pause --all` wrote or the engine's as it started with works going on, instead; a work paused or let on
+    /// by hand since stays as it is.
     Resume {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
@@ -482,8 +503,9 @@ enum Command {
     /// Pauses a work: no round of it begins but those of a run that answers a note, a person's words to its cell, and
     /// the one under way ends. The pause may say why it is kept, and the items it waits for to merge or be cancelled:
     /// `wf-agents list`, `show` and `candidates` say them, `wf-agents wait` says once that each has ended, and only
-    /// `wf-agents resume` lets the work on. With --all, pauses everything instead, until `wf-agents resume --all`; it
-    /// holds across a stop of the engine, and a work's own pause holds after it is lifted.
+    /// `wf-agents resume` lets the work on. With --all, pauses every work that is going on instead, each by its own pause,
+    /// together in one batch, until `wf-agents resume --all` or until each is let on with `wf-agents resume`; a work
+    /// that is paused or has ended is left as it is.
     Pause {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
@@ -618,20 +640,41 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// Writes the architect's remark on a version of a question of a work, its latest, by its number among the versions
+    /// of its cell's questions: what the architect says of it, such as which option to take and why, which the owner
+    /// reads on the question's card. It answers nothing, runs no cell and is given to no agent. Written again on the
+    /// same version, the later one stands; a question asked anew has none until one is written on its new version, as
+    /// `wf-agents wait` says. A question that is withdrawn or answered, a version that is not the latest, a remark that
+    /// says nothing and a work that has ended are refused. `wf-agents show` of the work says each question's version
+    /// and remark.
+    Remark {
+        work: u64,
+        question: String,
+        version: u64,
+        /// What it says.
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        text: Option<String>,
+        /// A file that holds what it says.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        at: At,
+    },
     /// Waits for what needs whoever plans the work and says it, a line each, with how long each has stood: everything
     /// the owner's page shows as needing someone, counted as the page counts it, each thing a work waits on the owner
     /// for, by why, and each question the owner may answer ahead; a work at fault, stalled, or whose state cannot be
-    /// worked out; a project's red main, the pause of everything and the wait every work shares; and what holds work
+    /// worked out; a project's red main, the works paused together and the wait every work shares; and what holds work
     /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
     /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root and is
     /// no deliverable, a work the owner paused with no reason, and one whose pause waited for items (`wf-agents pause
     /// --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
-    /// the architect has not answered (`wf-agents talks`). A work that ended, and one that came to wait for items
-    /// none of which is going on, are said once, as they come. It answers as soon as something came to stand since the
-    /// mark, and gives everything that stands, whole and most pressing first, at the first call and again each time
-    /// `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is gone; it
-    /// says the mark to give next time, and nothing that happens between two calls is lost.
+    /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
+    /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
+    /// items none of which is going on, are said once, as they come. It answers as soon as something came to stand
+    /// since the mark, and gives everything that stands, whole and most pressing first, at the first call and again
+    /// each time `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is
+    /// gone; it says the mark to give next time, and nothing that happens between two calls is lost.
     Wait {
         /// The mark the last call gave.
         #[arg(long)]
@@ -802,6 +845,8 @@ fn main() -> ExitCode {
         } => {
             let carriers = match script {
                 Some(script) => running::With::Script(script),
+                // default: an omitted `--settings` is the `install.toml` of the data directory, as the option
+                // documents.
                 None => running::With::Settings(settings.unwrap_or_else(|| data.join(carry::settings::FILE))),
             };
             let flows = if program_flows.is_empty() {
@@ -876,6 +921,7 @@ fn main() -> ExitCode {
         Command::Reopen { item, why, at } => one(at, why, ChangeAsked::Reopen { item }),
         Command::List {
             tag,
+            project,
             from,
             all,
             followed,
@@ -884,6 +930,7 @@ fn main() -> ExitCode {
             at.port,
             Asked::List(talk::Listing {
                 tag,
+                project,
                 from,
                 all,
                 followed,
@@ -932,7 +979,21 @@ fn main() -> ExitCode {
             project,
             at,
         } => talk::ask(at.port, Asked::Talks { from, limit, project }),
-        Command::Talk { item, from, limit, at } => talk::ask(at.port, Asked::Talk { item, from, limit }),
+        Command::Talk {
+            item,
+            from,
+            limit,
+            whole,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::Talk {
+                item,
+                from,
+                limit,
+                whole,
+            },
+        ),
         Command::TalkSay {
             item,
             after,
@@ -962,10 +1023,24 @@ fn main() -> ExitCode {
         }
         Command::Tags { at } => talk::ask(at.port, Asked::Tags),
         Command::Text { item, block, whole, at } => talk::ask(at.port, Asked::Text { item, block, whole }),
-        Command::Show { work, part, from, at } => talk::ask(at.port, Asked::Show { work, part, from }),
+        Command::Show {
+            work,
+            part,
+            from,
+            whole,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::Show {
+                work,
+                part,
+                from,
+                whole,
+            },
+        ),
         Command::Resume { work, all, at } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
-            _ => talk::ask(at.port, Asked::Everything(EngineAct::Resume {})),
+            _ => talk::ask(at.port, Asked::StartAll),
         },
         Command::Pause {
             work,
@@ -975,7 +1050,7 @@ fn main() -> ExitCode {
             at,
         } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Pause { why, waits_for })),
-            _ => talk::ask(at.port, Asked::Everything(EngineAct::Pause {})),
+            _ => talk::ask(at.port, Asked::PauseAll),
         },
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),
@@ -1045,6 +1120,27 @@ fn main() -> ExitCode {
             };
             talk::ask(at.port, Asked::Act(work, act))
         }
+        Command::Remark {
+            work,
+            question,
+            version,
+            text,
+            file,
+            at,
+        } => match talk::words_of(text, file.as_deref(), "A remark") {
+            Ok(text) => {
+                let act = Act::Remark {
+                    question,
+                    version,
+                    text,
+                };
+                talk::ask(at.port, Asked::Act(work, act))
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Say {
             work,
             words,
@@ -1110,9 +1206,10 @@ const SOURCES: [&str; 11] = [
 ];
 
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
-/// in, `check` checks the work before its merge, `merge` merges it, `deliver` says that a deliverable item, made of
-/// the items it depends on, is delivered, and `conclude` says that a study is concluded.
-const ACTS: [&str; 5] = ["start", "check", "merge", "deliver", "conclude"];
+/// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
+/// work merges, `merge` merges it, `deliver` says that a deliverable item, made of the items it depends on, is
+/// delivered, and `conclude` says that a study is concluded.
+const ACTS: [&str; 6] = ["start", "check", "mergeable", "merge", "deliver", "conclude"];
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, and `run_tests`, which runs named tests and checks, or all of them, where the host checks the work. A cell
@@ -1133,9 +1230,14 @@ fn programs() -> carry::Registry {
 fn has(dir: &Path) -> Has {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let beside = dir.parent().map(flow::agents::read);
+    // default: where the files beside the flows cannot be read there are no reserved names, as the comment above says,
+    // and what would read them says why.
     let system = (beside.and_then(Result::ok)).map(|beside| flow::system::reserved(&beside));
     Has {
         sources: names(&SOURCES),
+        texts: driver::texts(),
+        cell_texts: driver::cell_texts(),
+        values: driver::values(),
         acts: names(&ACTS),
         tools: names(&TOOLS),
         system: system.into_iter().flatten().collect(),
@@ -1150,6 +1252,17 @@ fn check(dir: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Where there is an `agents` directory beside the flows, what is in it names the parts of the system prompt the
+    // definition may use: where it cannot be read, the parts are not checked, which the check does not say as it passes.
+    if let Some(beside) = dir.parent().filter(|beside| beside.join("agents").is_dir())
+        && let Err(why) = flow::agents::read(beside)
+    {
+        eprintln!(
+            "{}: what is beside the flows cannot be read, so the parts of the system prompt are not checked: {why}",
+            beside.display()
+        );
+        return ExitCode::FAILURE;
+    }
     match flow::compile(&source, &has(dir)) {
         Ok(compiled) => {
             let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -1306,6 +1419,14 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::UnknownSource { block, source } => {
             format!("{block} is written by the source {source}, which the engine does not have")
         }
+        F::MissingValue { block, source, values } => format!(
+            "{block} is written by the source {source}, which writes {}, and it does not offer them as a choice",
+            values.join(", ")
+        ),
+        F::MissingText { block, source, keys } => format!(
+            "{block} is written by the source {source}, whose texts the engine fills, and its writes do not give {}",
+            keys.join(", ")
+        ),
         F::NotAChoice { block } => format!("a condition or a test reads {block}, which is not a choice"),
         F::NotAValue { block, is } => {
             format!("a condition or a test waits for {block} to be {is}, which is not one of its values")
@@ -1380,6 +1501,28 @@ fn flow_page(address: SocketAddr) -> String {
     format!("http://{address}/#/flow")
 }
 
+/// The address a listener bound at `asked` is at, which is not `asked` where the port asked for is 0; why where the
+/// address it is bound to cannot be read, and the one asked for is not printed in its place.
+fn bound(asked: SocketAddr, read: std::io::Result<SocketAddr>) -> Result<SocketAddr, String> {
+    read.map_err(|e| format!("{asked} is bound, and the address it is bound to cannot be read: {e}"))
+}
+
+#[test]
+fn an_address_a_listener_cannot_say_is_why_and_not_the_one_asked_for() {
+    let asked = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 7490));
+    assert_eq!(
+        bound(asked, Ok(at)),
+        Ok(at),
+        "the address it is bound to is the one printed"
+    );
+    let why = bound(asked, Err(std::io::Error::other("no such socket"))).unwrap_err();
+    assert_eq!(
+        why,
+        "127.0.0.1:0 is bound, and the address it is bound to cannot be read: no such socket"
+    );
+}
+
 #[test]
 fn a_name_given_twice_says_where_it_was_given_twice() {
     let twice = |name: &str, field: &str| words(&FaultKind::Twice { name: name.to_string() }, field);
@@ -1427,13 +1570,19 @@ fn the_flow_page_is_printed_at_the_flow_view() {
 /// name of its directory.
 fn listed_as(dir: &Path) -> String {
     let compiled = flow::read(dir)
+        // default: the name is only a list label (documented as the directory's name where the flow does not compile),
+        // and the page shows the unreadable or faulty definition itself when it is opened.
         .ok()
+        // default: the name is only a list label (documented as the directory's name where the flow does not compile),
+        // and the page shows the unreadable or faulty definition itself when it is opened.
         .and_then(|source| flow::compile(&source, &has(dir)).ok());
     match compiled {
         Some(compiled) => compiled.name,
         None => dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
+            // default: the name is only a list label (documented as the directory's name where the flow does not
+            // compile), and the page shows the unreadable or faulty definition itself when it is opened.
             .unwrap_or_default(),
     }
 }
@@ -1489,7 +1638,13 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
             }
         };
         // The address bound, which is not the one asked for where the port asked for is 0.
-        let address = listener.local_addr().unwrap_or(address);
+        let address = match bound(address, listener.local_addr()) {
+            Ok(bound) => bound,
+            Err(why) => {
+                eprintln!("{why}");
+                return ExitCode::FAILURE;
+            }
+        };
         println!("The flow page of {shown} is at {}", flow_page(address));
         match web::serve(listener, web::router(flows)).await {
             Ok(()) => ExitCode::SUCCESS,

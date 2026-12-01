@@ -1,0 +1,7 @@
+# The standard library's equality assertions print both sides whole, which for a large state is megabytes of text that
+# an agent and the owner must read to find the one place that differs. The crate `test_support` has assertions of the
+# same names that say where the two first differ; each crate that has tests takes them in at its root.
+disallowed-macros = [
+  { path = "std::assert_eq", reason = "use the assertion of the crate `test_support`, which says only where the two sides first differ: put `#[macro_use] extern crate test_support;` at the root of the crate or test" },
+  { path = "std::assert_ne", reason = "use the assertion of the crate `test_support`, which says only what the one value is, cut: put `#[macro_use] extern crate test_support;` at the root of the crate or test" },
+]

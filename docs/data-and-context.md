@@ -57,15 +57,18 @@ the owner's pauses, when a work is at its end.
    once the items have merged or were cancelled.
 
 9. What the round hands in becomes new versions of the cell's outputs. They are new to the other cells that watch them,
-   and not to the cell that wrote them. A round that hands in nothing new makes nothing new, and no cell runs because
-   of it. The same holds for a version its writer hands in as changing nothing in meaning: it is kept, and is new to
-   no cell, and for a text that holds nothing, where none was written before it or the one before holds nothing, and
-   always for an entry added to a record of entries, as the owner's words are (decision meaning-told-by-the-writer). A
-   change stops there. What a round committed to the work's branch is handed in by the round that ends its cell's work:
-   a return that asks for calls, or a round entered for the owner's words while the cell waits for results, hands in
-   none of it. While such a cell waits, no read of the branch (another line's round, the first read after taking main
-   in, the engine's acts) takes its head or design tree; the run entered for the results hands in all the branch holds
-   beyond the records. So no cell runs on a branch whose work is not finished (decision
+   and not to the cell that wrote them. A round that hands in nothing new makes nothing new, and no cell runs because of
+   it. The same holds for a version its writer hands in as changing nothing in meaning: it is kept, and is new to no
+   cell, and for a text that holds nothing, where none was written before it or the one before holds nothing, and always
+   for an entry added to a record of entries, as the owner's words are (decision meaning-told-by-the-writer). A return
+   that names as handed in so what its cell writes in a dialogue (36), or a block with no version before it, is sent
+   back, for what is written in a dialogue is meant for the other side and is always new to it, and a first version has
+   nothing before it to leave unchanged; the walk keeps reading such a mark as it always did, so that what is recorded
+   replays. A change stops there. What a round committed to the work's branch is handed in by the round that ends its
+   cell's work: a return that asks for calls, or a round entered for the owner's words while the cell waits for results,
+   hands in none of it. While such a cell waits, no read of the branch (another line's round, the first read after
+   taking main in, the engine's acts) takes its head or design tree; the run entered for the results hands in all the
+   branch holds beyond the records. So no cell runs on a branch whose work is not finished (decision
    a-version-read-at-a-rounds-end-is-that-rounds).
 
 10. Between two rounds of a cell a datum it watches may have gone on by several versions: two cells before it went back
@@ -120,6 +123,14 @@ new session lacks it.
     At a cell's first round there is no version it last worked from, and a datum of the second kind is filled as its
     latest.
 
+    A version, and what changed in it, is filled whole only as far as a bound in the flow's words allows
+    (`agents/message/given.toml`). One longer is filled as its beginning and its end, with the lines and bytes left out
+    said where they were and, after it, where the whole is kept: so that no one version makes a message longer than the
+    model takes. A block whose file says it holds test results (`holds_test_results`) is filled with what each test said
+    cut as well, to the bytes the words of the tool `run_tests` allow, so that one test does not take the room of the
+    others, and is told, as any version cut, where the records hold the whole; a result of that tool is given the same
+    way, with the file that holds the whole result. The records hold every version whole, and each test's output whole.
+
 18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
 
 19. Where several data are new in one round, each is filled by its own kind, and none changes how another is filled.
@@ -147,22 +158,21 @@ new session lacks it.
 24. `AGENTS.md` is not data. It is in the system prompt of every session (decision
     the-projects-files-as-the-work-has-them): no cell watches or reads it, and none runs because of it. A session that
     was open when it changed does not receive the change: its line begins a new session at its next round, which begins
-    with the new one (decision a-changed-system-prompt-or-form-begins-a-new-session). Giving it as
-    data, so that an open session was told what changed, was turned down: that case is rare, while the datum was
-    listed in the first message of every cell, and an agent copied it whole into what it dealt with and had its return
-    sent back (judgment on how rare the case is, not measured).
+    with the new one. Giving it as data, so that an open session was told what changed, was turned down: that case is
+    rare, while the datum was listed in the first message of every cell, and an agent copied it whole into what it dealt
+    with and had its return sent back (judgment on how rare the case is, not measured).
 
 25. The design tree is read by the agent, which chooses what bears on the problem. The cell that reads it for the work
-    at its start names in `tree_entries` each entry of the tree that bears on the item, one to a line, and the cell
-    that writes the plan names it again, whole, where the plan reaches further. A cell that reads `tree_entries` is
-    given, in place of the names, each entry named whole, under its file, as the tree's latest version on the branch
-    has it, and each name that version no longer holds said so; the tree's format, which the flow's files give
-    (`agents/tree.toml`), says how an entry is found and named. A return whose line names no entry of the tree at the
-    head of the branch is sent back. From the entries the agent reads further as the tree's rules say, for what they
-    leave out. A session reopened is filled with the entries as with any datum it lacks, and nothing reads the tree
-    again for it; one of a work that has no `tree_entries` yet has nothing to be given, and reads the tree for itself,
-    as the rules say. The tree runs no cell: a changed tree reaches the next cell that enters the session as the files
-    that changed (23), and the entries given before stay as the session took them.
+    at its start names in `tree_entries` each entry of the tree that bears on the item, one to a line, and the cell that
+    writes the plan, or brings it to another option, names it again, whole, where the plan reaches further. A cell that
+    reads `tree_entries` is given, in place of the names, each entry named whole, under its file, as the tree's latest
+    version on the branch has it, and each name that version no longer holds said so; the tree's format, which the
+    flow's files give (`agents/tree.toml`), says how an entry is found and named. A return whose line names no entry of
+    the tree at the head of the branch is sent back. From the entries the agent reads further as the tree's rules say,
+    for what they leave out. A session reopened is filled with the entries as with any datum it lacks, and nothing reads
+    the tree again for it; one of a work that has no `tree_entries` yet has nothing to be given, and reads the tree for
+    itself, as the rules say. The tree runs no cell: a changed tree reaches the next cell that enters the session as the
+    files that changed (23), and the entries given before stay as the session took them.
 
 26. A session reopened while a round is under way is no case of its own. The round did not end and consumed nothing
     (8): the cell whose round did not end runs again, and is filled with all its data.
@@ -172,7 +182,8 @@ new session lacks it.
 27. Some data may be written next by either of two cells, as the plan is by the research and by the deep research.
     Which of them is in charge is decided before both: the cell that decides hands in the answer, and that answer is a
     condition of its own next round as it is of the other cell's. From then on only the cell in charge runs, and the
-    way forks right where the two cells stand, not after one of them.
+    way forks right where the two cells stand, not after one of them. A later cell on the line of the one in charge may
+    write such data too, under the same condition, as the questions' cell brings the plan to an option the owner took.
 
 28. What another cell says to whoever is in charge is a dialogue (36), which each cell that may be in charge watches;
     the flow's condition says which of them acts on it. An agent is never left to choose where to write by who is in
@@ -185,19 +196,18 @@ new session lacks it.
 ## Questions to the owner
 
 30. A cell that may ask the owner a question has a datum of its own for its questions, which it writes and watches. A
-    question asks for a choice and says whether the work waits for the answer (principle a-question-is-a-choice). It
-    also says, in `tree`, whether the answer settles a choice the design tree's rules give the owner, so that the option
-    taken goes into the tree; a return that hands in the change (in the engineer flow, the implementation's `code`) is
-    sent back while a question so marked has the owner's answer and the work's change against main changes nothing in
-    the tree. The check before the merge fails on the same look, since an answer given after the change was handed in
-    may change nothing and run no cell (31). The owner's answer is the option taken and nothing else, written as the
-    next version of that datum. A version that asks, whoever wrote it, is new to no cell: an answer is new to the cells
-    that watch the questions it answers, the cell whose questions they are and the one that took charge from it (28),
-    and the one that acts follows the option taken. A session reopened is filled with the answer as with any datum.
+    question asks for a choice and says whether the work waits for the answer (principle a-question-is-a-choice). The
+    choices of a plan are put to the owner by the cell the flow has for it on the line that wrote the plan, once the
+    plan's reviews passed it; a study asks where its conclusion turns on a choice; any other cell asks only for what
+    the owner alone can give. The owner's answer is the option taken and nothing else, written as the next version of that
+    datum. A version that asks, whoever wrote it, is new to no cell: an answer is new to the cells that watch the
+    questions it answers, the cell whose questions they are and the one that took charge from it (28), and the one that
+    acts follows the option taken. A session reopened is filled with the answer as with any datum.
 
 31. An answer that changes nothing the cell goes by is kept, and is new to no cell (9): one that takes the option the
-    cell recommends, to a question the work does not wait for; and one to a question as it was asked before it was
-    asked anew.
+    cell recommends, to a question the work does not wait for. An answer that adds nothing is refused and kept
+    nowhere: one to a question as it was asked before it was asked anew, and one that takes again the option the
+    question as last asked is answered with.
 
 32. A question the work waits for holds the work at the cell whose question it is, while the cell applies and no
     answer stands to the question as last asked: no later cell runs, and the cell is entered meanwhile only for the
@@ -209,7 +219,8 @@ new session lacks it.
 33. Every agent's cell reads every cell's questions, all of them, so that what was asked and how it was answered is
     known to all. Whether a question stands with no answer to it as last asked is worked out by the engine from all of
     them, as `asked`. A cell that is not to run while one stands has that as its precondition, and watches `asked` so
-    that an answer runs it again, as the check before the merge does.
+    that an answer runs it again, as the check before the merge does. The architect's remark on a question is no
+    version of any datum: the owner reads it with the question, and no cell is given it or run by it.
 
 34. A question the engine asks of a work, such as whether a change of a protected file may merge, is asked in the
     questions of the cell the flow names for it, one that can change the work as the answer asks and can be spoken to:
@@ -276,7 +287,9 @@ new session lacks it.
 
 40. The engine's acts, such as the check before the merge, read no words, and are no party to a dialogue. What the
     check finds, `check`, is a datum the maker watches, and the maker answers it only by what runs the check again: a
-    new head, or a question the work waits for.
+    new head, or a question the work waits for. The look at whether the work merges, which runs as the work's head or
+    main moves, is such an act: what it finds, `mergeable_found`, is a datum the maker watches, written only where the
+    look found something, and the maker answers it by what runs the look again, a new head.
 
 ## The next word
 
@@ -294,8 +307,9 @@ new session lacks it.
 42. The engine sends back a return that plainly leaves the word owed on the one that handed it in: the maker's, woken
     by a point, that answers no point, changes nothing its judge watches and asks no question the work waits for; a
     judge's fail that brings no point. So too a maker's, woken by `check`, that leaves nothing that runs the check
-    again (40). A return with a question the work waits for is not sent back for a block it leaves out (decision
-    a-return-hands-in-what-its-cell-must-every-time).
+    again (40). Likewise one that names what it writes in a dialogue, or a block with no version before it, as handed in
+    changing nothing in meaning (9): it is sent back for that mark alone, and the version it marks is read as one that
+    matters. A return with a question the work waits for is not sent back for a block it leaves out.
 
 43. A maker woken by anything else, such as what the item asks, an answer or a session reopened, that finds nothing to
     change hands in nothing, and no judge runs (9). Woken by the owner's words, it answers them (35).
@@ -315,13 +329,16 @@ new session lacks it.
     |---|---|---|---|---|
     | S1 Start | the items it depends on merged or were cancelled; once it has run, they hold back what runs after it | `start` | | `place` |
     | R0 Understand the problem and the design tree | | `background` | `tree` | `tree_entries` every time |
-    | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries` | `deep_needed` every time; with yes, `found` and nothing else; with no, plan, `tree_entries` where the plan reaches further, answers in its dialogues, questions |
+    | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries` | `deep_needed` every time; with yes, `found` and nothing else; with no, plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
     | R2 Is there a better way | no deep research, and R2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |
-    | D1 Deep research | deep research | `background`, `found`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, R1's questions | `tree`, `tree_entries` | plan, `tree_entries` where the plan reaches further, answers in its dialogues, questions |
+    | D1 Deep research | deep research | `background`, `found`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, R1's questions | `tree`, `tree_entries` | plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
     | D2 Is there a better way | deep research, and D2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |
     | P1 Design review | | plan, `plan_review` | `background`, `found`, `tree`, `tree_entries` | `plan_ok` every time; points in `plan_review` where it fails |
     | P2 Design tree review | | plan, `tree_review` | `background`, `tree`, `tree_entries` | `tree_ok` every time; points in `tree_review` where it fails |
-    | I1 Implement | `plan_ok` and `tree_ok` are yes | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check` | `background`, `tree`, `tree_entries` | `code`, `title`, `decisions`, `evidence`, `head` by its commits; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
+    | Q1 The owner's choices | no deep research; `plan_ok` and `tree_ok` are yes | plan | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
+    | Q2 The owner's choices | deep research; `plan_ok` and `tree_ok` are yes | plan, Q1's questions | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
+    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries` | `code`, `title`, `decisions`, `evidence`, `head` by its commits; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
+    | I2 Look at whether the work merges | | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or the tree of the merge has files of the design tree that are not in the forms the tree's rules give; the check before the merge finds the same again at the commit it merges |
     | T1 Code review | | change, `review` | plan, `background`, `tree`, `tree_entries` | `review_ok` every time; points in `review` where it fails |
     | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |

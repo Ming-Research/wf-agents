@@ -15,6 +15,7 @@ import {
   openingOf,
   useNotifications,
 } from './notify';
+import { keyed } from './testing';
 import type { InstallationWait, Item, Items, Now, Wait } from './works-api';
 import { fixtureItems } from './works/fixtures';
 import { STATE, waitCount } from './works/words';
@@ -86,7 +87,7 @@ const question = (n: number, words = `Question ${n}?`): Wait =>
 
 /// The fixtures' items, with the work of this item waiting on the owner for these, as the engine's list says.
 function withWaits(item: number, waits: Wait[]): Items {
-  const items = fixtureItems().items.map((i): Item => (i.number === item ? { ...i, work: { ...i.work, waits } } : i));
+  const items = fixtureItems().items.map((i): Item => (i.number === item ? { ...i, work: keyed({ ...i.work, waits }) } : i));
   return { items, outage: null };
 }
 
@@ -171,7 +172,7 @@ describe("the browser's notifications", () => {
     };
     const asks = wait('answer-scope', '选哪一种？', { kind: 'answer', question: 'scope', version: 4 });
     const items = fixtureItems().items.map((i): Item =>
-      i.number === 142 ? { ...i, work: { ...i.work, now: merge, waits: [asks] } } : i,
+      i.number === 142 ? { ...i, work: keyed({ ...i.work, now: merge, waits: [asks] }) } : i,
     );
     draw({ items, outage: null });
     expect(Told.made.map((n) => n.options.body)).toEqual(['M1 · 选哪一种？']);
@@ -180,12 +181,11 @@ describe("the browser's notifications", () => {
   it('tell nothing where the list holds nothing, whatever the work does', () => {
     const draw = drawn(fixtureItems());
     const at = (now: Now): Items => {
-      const items = fixtureItems().items.map((i): Item => (i.number === 142 ? { ...i, work: { ...i.work, now, waits: [] } } : i));
+      const items = fixtureItems().items.map((i): Item => (i.number === 142 ? { ...i, work: keyed({ ...i.work, now, waits: [] }) } : i));
       return { items, outage: null };
     };
     draw(at({ kind: 'stalled', at: 'M2', on: [], by: [], why: 'Nothing new runs `M2`.' }));
     draw(at({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }));
-    draw(at({ kind: 'everything', ran: true, at: 'plan', by: 'owner' }));
     draw(at({ kind: 'fault', words: 'Two entries at 3' }));
     draw(at({ kind: 'waits', at: 'M1', on: [{ kind: 'outside', source: 'main', cell: 'M1', why: 'w' }] }));
     expect(Told.made).toEqual([]);
@@ -203,10 +203,10 @@ describe("the browser's notifications", () => {
     expect(Told.made).toEqual([]);
   });
 
-  it("tell once of the engine's pause of every work each time it begins, which no work waits on the owner for, and open the console", () => {
+  it("tell once of the engine's batch of pauses each time it begins, which no work waits on the owner for, and open the console", () => {
     const engineStopped = (since: number): InstallationWait => ({
-      key: 'everything',
-      why: 'The engine paused every work when it started, and waits for you to let them go on.',
+      key: 'batch',
+      why: 'The engine paused 2 works when it started, and waits for you to let them go on.',
       ends: { kind: 'resume' },
       since,
     });
@@ -215,8 +215,8 @@ describe("the browser's notifications", () => {
     draw({ items: [], outage: null, waits: [engineStopped(5000)] });
     expect(Told.made.map((n) => [n.title, n.options.tag, n.options.renotify])).toEqual([
       [
-        'Waiting for you: The engine paused every work when it started, and waits for you to let them go on.',
-        'wf-agents-everything',
+        'Waiting for you: The engine paused 2 works when it started, and waits for you to let them go on.',
+        'wf-agents-batch',
         true,
       ],
     ]);
@@ -225,15 +225,15 @@ describe("the browser's notifications", () => {
     act(() => Told.made[0].onclick?.());
     expect(window.location.hash).toBe('#/console');
     expect(Told.made[0].closed).toBe(true);
-    // The owner lifted it, and the engine paused everything again: a new pause, told again.
+    // The owner let them on, and the engine paused works again as it started again: a new batch, told again.
     draw({ items: [], outage: null, waits: [] });
     draw({ items: [], outage: null, waits: [engineStopped(9000)] });
     expect(Told.made).toHaveLength(2);
   });
 
-  it("count the engine's pause of every work among what is left in the reminder each hour, and tell nothing of one the page found at its first reading", () => {
+  it("count the engine's batch of pauses among what is left in the reminder each hour, and tell nothing of one the page found at its first reading", () => {
     vi.useFakeTimers();
-    const waits: InstallationWait[] = [{ key: 'everything', why: 'The engine paused every work.', ends: { kind: 'resume' }, since: 5000 }];
+    const waits: InstallationWait[] = [{ key: 'batch', why: 'The engine paused 2 works.', ends: { kind: 'resume' }, since: 5000 }];
     drawn({ items: [], outage: null, waits });
     expect(Told.made).toEqual([]);
     act(() => {
@@ -266,7 +266,7 @@ describe("the browser's notifications", () => {
   it('tell once of an item the owner follows as its work merges, by its item, opening it in the console, and of none not followed, of no cancel and of nothing at the first reading', () => {
     const now = (n: number, to: Now, followed: boolean): Items => {
       const items = fixtureItems().items.map((i): Item =>
-        i.number === n ? { ...i, work: { ...i.work, now: to, followed, waits: [] } } : i,
+        i.number === n ? { ...i, work: keyed({ ...i.work, now: to, followed, waits: [] }) } : i,
       );
       return { items, outage: null };
     };
@@ -297,7 +297,7 @@ describe("the browser's notifications", () => {
     const none = (to: Now, followed: boolean): Items => ({
       items: fixtureItems().items.map((i): Item => ({
         ...i,
-        work: { ...i.work, waits: [], ...(i.number === 142 ? { now: to, followed } : {}) },
+        work: keyed({ ...i.work, waits: [], ...(i.number === 142 ? { now: to, followed } : {}) }),
       })),
       outage: null,
     });
@@ -316,7 +316,7 @@ describe("the browser's notifications", () => {
     const before = mergedByWork(items);
     expect(newlyDone(before, items)).toEqual([]);
     const work = (items.find((i) => i.number === 142) as Item).work.number;
-    const merged = items.map((i): Item => (i.number === 142 ? { ...i, work: { ...i.work, now: { kind: 'merged', time: 5000 } } } : i));
+    const merged = items.map((i): Item => (i.number === 142 ? { ...i, work: keyed({ ...i.work, now: { kind: 'merged', time: 5000 } }) } : i));
     expect(newlyDone(before, merged).map((i) => i.number)).toEqual([142]);
     // A work the page did not read before is not taken as having merged since.
     expect(newlyDone(new Map([...before].filter(([n]) => n !== work)), merged)).toEqual([]);

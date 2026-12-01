@@ -5,15 +5,17 @@
 //! round began, is the driver's to work out over the work's moments.
 
 use decide::run::Hold;
-use decide::{Room, Test, TestKind, comes_to_turn, decide_in, hold_in, keeps_turn};
+use decide::{Room, Test, TestKind, TurnWait, comes_to_turn, decide_in, hold_in, keeps_turn};
 
 use super::*;
 
-/// Another work of the project holds the turn, a slot free, nothing paused.
+/// What keeps the work from the turn: work 2 has it, and this work has wanted it since 700.
+const THEIRS: TurnWait = TurnWait { holder: 2, since: 700 };
+
+/// Another work of the project holds the turn, a slot free.
 const NOT_OURS: Room = Room {
-    paused: false,
     slot: true,
-    turn: false,
+    turn: Some(THEIRS),
 };
 
 /// A plan that a request runs, a check of it that takes the turn and runs again where main moved, and the merge that
@@ -53,7 +55,7 @@ fn where_it_is_not_the_works_turn_a_cell_that_takes_it_waits_and_one_that_takes_
         decide_in(&w.flow, &w.records, NOT_OURS),
         Decision::Wait {
             at: "check".into(),
-            on: vec![Waited::Turn],
+            on: vec![Waited::Turn(THEIRS)],
         }
     );
     assert!(matches!(
@@ -67,23 +69,20 @@ fn where_it_is_not_the_works_turn_a_cell_that_takes_it_waits_and_one_that_takes_
 fn the_pause_comes_before_the_turn_and_the_turn_before_the_slot() {
     let w = planned();
     let neither = Room {
-        paused: false,
         slot: false,
-        turn: false,
+        turn: Some(THEIRS),
     };
     assert_eq!(
         decide_in(&w.flow, &w.records, neither),
         Decision::Wait {
             at: "check".into(),
-            on: vec![Waited::Turn],
+            on: vec![Waited::Turn(THEIRS)],
         }
     );
-    let paused_too = Room {
-        paused: true,
-        ..neither
-    };
+    let mut paused = planned();
+    paused.pause();
     assert!(matches!(
-        decide_in(&w.flow, &w.records, paused_too),
+        decide_in(&paused.flow, &paused.records, neither),
         Decision::Paused { cell } if cell.as_str() == "check"
     ));
 }
@@ -247,6 +246,44 @@ fn a_pause_after_the_round_ended_lets_go_and_lifting_it_does_not_take_the_turn_b
     );
     w.start("land");
     assert_eq!(stands(&w), (true, false));
+}
+
+// A pause written in a batch (Pause all, or the engine's at start) holds no other work up, so it does not let go of the
+// turn, whether it was set after the round ended or held the work as the round ended. Fails where `keeps_turn` reads
+// the pauses of a batch as the work's own.
+#[test]
+fn a_pause_written_in_a_batch_does_not_let_go_of_the_turn_and_one_of_the_work_alone_does() {
+    let mut w = planned();
+    w.start("check");
+    w.finish("check", &[("verdict", Matters)]);
+    assert_eq!(stands(&w), (true, true));
+    w.pause_in_batch(1);
+    assert_eq!(
+        stands(&w),
+        (true, true),
+        "its merge is next, held by the batch, and the turn stays"
+    );
+    w.resume();
+    assert_eq!(stands(&w), (true, true), "let on again, it merges in the same hold");
+    w.pause();
+    assert_eq!(stands(&w), (false, true), "a pause of its own lets go");
+
+    // The round ends while the work stands paused in a batch.
+    let mut w = planned();
+    w.start("check");
+    w.pause_in_batch(1);
+    assert_eq!(stands(&w), (true, false), "the round under way runs to its end");
+    w.returns("check");
+    assert!(
+        stands(&w).0,
+        "the batch held it as the round ended, and it keeps the turn"
+    );
+    // The same with a pause of the work alone lets go (a_work_paused_while_its_round_is_under_way_...).
+    let mut w = planned();
+    w.start("check");
+    w.pause();
+    w.returns("check");
+    assert!(!stands(&w).0);
 }
 
 #[test]

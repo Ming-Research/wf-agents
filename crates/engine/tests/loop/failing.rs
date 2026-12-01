@@ -71,6 +71,25 @@ fn once_let_on_the_run_whose_round_failed_has_its_next_round_given_what_the_fail
     assert!(w.work.records.finished.iter().any(|f| f.run == given));
 }
 
+// A run whose failed round has no record of what it was given cannot have its next round given the same: the event that
+// lets it on is refused, naming what the records lack, and the run is not left at rest with nothing said. The record is
+// removed by hand, since the engine always keeps it. Fails where the run is left at rest.
+#[test]
+fn a_run_whose_failed_round_has_no_record_of_what_it_was_given_is_refused_when_let_on() {
+    let (mut w, write, _) = W::requested();
+    w.on(failed(write));
+    w.work.given.remove(&(write, 1));
+    let now = w.tick();
+    let why = handle(&w.flow, &mut w.work, now, Event::Resumed).expect_err("the event is refused");
+    assert_eq!(
+        why,
+        Refused::RunLacks {
+            run: write,
+            what: "what its last round was given"
+        }
+    );
+}
+
 #[test]
 fn a_run_whose_round_failed_goes_on_once_let_on_and_what_the_owner_wrote_meanwhile_runs_its_cell_again() {
     let (mut w, write, first) = W::requested();

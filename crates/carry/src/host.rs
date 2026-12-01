@@ -40,8 +40,8 @@ pub use github::GitHub;
 pub use local::Local;
 
 /// The work's branch, as a host is given it: with the work, the number of its item, which the commits the host makes
-/// name, the name of its merge and what the work says of itself, which a host may show where it shows the branch. A host
-/// is given nothing else of the work's item.
+/// name, the name of its merge and what the work says of itself, which a host may show where it shows the branch and
+/// says under the title of the merge. A host is given nothing else of the work's item.
 #[derive(Clone, Copy, Debug)]
 pub struct Branch<'a> {
     pub work: WorkNumber,
@@ -50,8 +50,8 @@ pub struct Branch<'a> {
     /// The name of the work's merge, which its pull request and the commit its merge makes take
     /// ([`crate::acts::name`]).
     pub title: &'a str,
-    /// What the work wrote of itself where the flow's check names it, in the flow's order; empty where it names nothing
-    /// or nothing is written yet.
+    /// What the work wrote of itself where the flow's check names it, in the flow's order, which the pull request's body
+    /// and the message under the merge's title say; empty where it names nothing or nothing is written yet.
     pub about: &'a str,
     pub place: &'a Place,
     /// What the work's item continues, where it continues something: the host closes the pull request that was open

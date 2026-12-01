@@ -1,5 +1,5 @@
-// A diagram written in a passage as a fence of its kind (decisions the-page-draws-diagrams and
-// a-wide-diagram-opens-in-a-dialog): ```mermaid for any diagram mermaid draws, ```dot for Graphviz's. Each library is loaded only when a fence of its kind first comes near
+// A diagram written in a passage as a fence of its kind: ```mermaid for any diagram mermaid draws, ```dot for
+// Graphviz's. Each library is loaded only when a fence of its kind first comes near
 // the screen, so that a page that shows none does not pay for it. A diagram is drawn in the page's colours, light or
 // dark and in the accent as the page is, once, at its own size, and shown at that size or, when wider than its place,
 // as narrow as the place, never cut at the right and never scrolling sideways; then it, or a button in its corner,
@@ -126,6 +126,8 @@ function hex(computed: string): string {
       .exec(computed)?.[1]
       .replace(/^srgb\s+/, '')
       .split(/[\s,/]+/)
+      // default: a computed colour with no parentheses gives no parts, and a string that is no colour, never a normal
+      // one.
       .filter((x) => x !== '') ?? [];
   const byte = (n: number) =>
     Math.round(Math.min(255, Math.max(0, n)))
@@ -298,6 +300,7 @@ async function drawMermaid(source: string, look: Look): Promise<string> {
     mermaid.initialize(mermaidConfig(look));
     return mermaid.render(id, source);
   });
+  // default: the queue goes on to the next drawing, and `await run` still throws this one's failure to the caller.
   mermaidQueue = run.catch(() => undefined);
   const { svg } = await run;
   return cleaned(svg.replaceAll(id, ID));
@@ -307,6 +310,7 @@ let viz: Promise<Viz> | null = null;
 
 async function drawDot(source: string, look: Look): Promise<string> {
   const { instance } = await import('@viz-js/viz');
+  // default: the renderer is started once, as it is first used.
   viz ??= instance();
   const c = look.colours;
   // Helvetica, which Graphviz measures text in as Arial, for a sans-serif face: it cannot measure the page's. What the
@@ -367,6 +371,7 @@ function draw(kind: DiagramKind, source: string, look: Look): Promise<Drawn> {
   let drawing = made.get(key);
   if (drawing === undefined) {
     drawing = (kind === 'mermaid' ? drawMermaid(source, look) : drawDot(source, look)).then(atOwnSize);
+    // default: a failed drawing leaves the cache, and the same promise reaches `Diagram`, which says it.
     drawing.catch(() => made.delete(key));
   } else {
     made.delete(key);
@@ -421,6 +426,7 @@ function Drawing({
   useEffect(() => {
     const el = host.current;
     if (el === null) return;
+    // default: the shadow root is made once, as it is first drawn into.
     const root = el.shadowRoot ?? el.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>${style}</style>${svg}`;
   }, [svg, style]);
@@ -517,6 +523,7 @@ export function Diagram({ kind, source }: { kind: DiagramKind; source: string })
     const el = box.current;
     if (!seen || el === null) return;
     let live = true;
+    // default: a drawing that failed is said by `setGot({ failed: true })`.
     draw(kind, source, lookAt(el)).then(
       (drawn) => {
         if (live) setGot({ drawn });

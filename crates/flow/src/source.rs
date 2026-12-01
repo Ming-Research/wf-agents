@@ -466,15 +466,16 @@ pub struct BlockFile {
     /// of what its cell may write; none where it says none.
     #[serde(default)]
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
-    /// A return that writes it is sent back while a question of the work marked `tree` has the owner's answer to its
-    /// latest version and the work's change against main changes nothing in the project's design tree.
-    #[serde(default)]
-    pub answers_in_the_tree: bool,
     /// Its lines name entries of the project's design tree, one to a line, as the tree's format (`agents/tree.toml`)
     /// refers to one: a return that writes it is sent back for a line that names none the tree on the work's branch
     /// holds, and a round is given each entry named whole in place of the names, as the tree's latest version has it.
     #[serde(default)]
     pub names_tree_entries: bool,
+    /// Its text is what the project's CI found of the tests, as the words of the tool `run_tests` write a result
+    /// (`[result]` of its file): a round is given each test's output cut as those words say, the records keeping it
+    /// whole.
+    #[serde(default)]
+    pub holds_test_results: bool,
 }
 
 /// Who changes what a source outside the work writes of a block, by their acts: the owner, as the record of the
@@ -526,15 +527,16 @@ pub struct LaidOutBlockFile {
     /// of what its cell may write, its questions and its words among them; none where it says none.
     #[serde(default)]
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
-    /// A return that writes it is sent back while a question of the work marked `tree` has the owner's answer to its
-    /// latest version and the work's change against main changes nothing in the project's design tree.
-    #[serde(default)]
-    pub answers_in_the_tree: bool,
     /// Its lines name entries of the project's design tree, one to a line, as the tree's format (`agents/tree.toml`)
     /// refers to one: a return that writes it is sent back for a line that names none the tree on the work's branch
     /// holds, and a round is given each entry named whole in place of the names, as the tree's latest version has it.
     #[serde(default)]
     pub names_tree_entries: bool,
+    /// Its text is what the project's CI found of the tests, as the words of the tool `run_tests` write a result
+    /// (`[result]` of its file): a round is given each test's output cut as those words say, the records keeping it
+    /// whole.
+    #[serde(default)]
+    pub holds_test_results: bool,
 }
 
 /// Who writes a block from outside the cells, as `from` says it: whether the owner does, and the source outside the
@@ -564,8 +566,8 @@ impl From<LaidOutBlockFile> for BlockFile {
             writes: block.writes,
             changed_by: block.changed_by,
             with_nothing_but: block.with_nothing_but,
-            answers_in_the_tree: block.answers_in_the_tree,
             names_tree_entries: block.names_tree_entries,
+            holds_test_results: block.holds_test_results,
         }
     }
 }
@@ -782,6 +784,19 @@ impl Texts {
     /// The text of this name, where there is one.
     pub fn get(&self, name: &str) -> Option<&str> {
         self.0.iter().find(|(n, _)| n == name).map(|(_, text)| text.as_str())
+    }
+
+    /// The text of this name in the `writes` of a block of a source the engine fills texts for: the compiler refuses a
+    /// flow whose block lacks one the engine names to it ([`crate::Has::texts`]), so a block of a flow that compiled
+    /// has it, and a flow compiled with no such names to refuse is one the engine must not run. Where it is missing,
+    /// the engine stops, saying which: no text is written empty in its place.
+    pub fn must(&self, name: &str) -> &str {
+        self.get(name).unwrap_or_else(|| {
+            panic!(
+                "the writes of a block lack the text `{name}`, which the engine fills: the compiler refuses a flow \
+                 whose block lacks it, so this flow was not compiled with what the engine needs of it"
+            )
+        })
     }
 
     /// Whether it holds no text.

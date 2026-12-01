@@ -7,13 +7,18 @@
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
+//! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
+//! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
 
 mod again;
 mod continued;
 mod ended;
 mod ends;
 mod looks;
+mod nightly;
+mod nightly_edges;
+mod pushed;
 mod queued;
 mod red;
 
@@ -76,7 +81,7 @@ fn ci() -> flow::agents::Ci {
             budget: None,
             checks: vec!["lint".to_string()],
             results: "test-results".to_string(),
-            too_long: "2s".to_string(),
+            too_long: "1m".to_string(),
         },
         full: CiFull {
             workflows: vec!["ci.yml".to_string()],
@@ -88,6 +93,7 @@ fn ci() -> flow::agents::Ci {
             results: "test-results".to_string(),
         },
         measure: std::collections::BTreeMap::new(),
+        nightly: None,
     }
 }
 
@@ -108,12 +114,14 @@ fn words() -> flow::agents::PullRequest {
         .pull_request
 }
 
-/// How the tests' host judges the CI: the checks `lint` and `test`, and short waits.
+/// How the tests' host judges the CI: the checks `lint` and `test`, and short polls. The time a run may take and the
+/// window a run may wait to be taken are long, a minute each: a test that goes through one of them sets its own short, and
+/// every other test is not cut by a machine that is slow for a moment.
 fn config(bare: &std::path::Path) -> Config {
     Config {
         url: bare.display().to_string(),
         remote: "origin".to_string(),
-        start: Duration::from_millis(300),
+        start: Duration::from_secs(60),
         merge_method: "squash".to_string(),
         delete_branch: false,
         ci: Some(ci()),
@@ -623,6 +631,31 @@ async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_the_
     assert_eq!(hub.github().logs_asked(), [2, 3]);
 }
 
+// A test that failed saying a million bytes is in the check before a merge whole, and the next test that failed is
+// still said after it, as in the fast workflow's result, since both are said by one place: what a round is given of it
+// is cut where it is given. The one test of what the check holds of a test's output; alone, a repository on disk and
+// GitHub in memory.
+#[tokio::test]
+async fn the_check_holds_a_failed_test_that_said_a_million_bytes_whole() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let said = fast::said_lines(40_000);
+    let jobs = vec![passed("lint"), check("test", Outcome::Failed("failure".into()))];
+    hub.github()
+        .fast(&head, jobs, Some(("test-results", fast::junit_said(&said))));
+    let failed = hub.verdict(&head).await.unwrap().unwrap().failed.expect("it failed");
+    assert_eq!(
+        fast::said_of_b(&failed),
+        said,
+        "what it said is in the check as it said it"
+    );
+    assert!(
+        failed.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"),
+        "{}",
+        failed.len()
+    );
+}
+
 #[tokio::test]
 async fn a_skipped_job_fails_nothing_and_every_job_of_a_passing_check_is_given_with_its_time() {
     let hub = Hub::new();
@@ -714,6 +747,53 @@ async fn a_run_that_uploads_no_junit_holds_the_work_and_a_job_that_ended_without
         failed.contains("- test: ended without judging the code (cancelled) https://github.example/checks/test"),
         "a job that did not finish says so in place of a time: {failed}"
     );
+}
+
+/// Waits until `held` is true, for as long as it takes up to a minute, and fails saying what it waited for. A test that
+/// has the fake GitHub change after the engine has done something waits on that with this, never for a time: the
+/// machine that runs the tests runs other work too, and the engine and the test are both late together or not at all.
+async fn until(what: &str, held: impl FnMut() -> bool) {
+    until_within(what, Duration::from_secs(60), held).await;
+}
+
+/// [`until`] with the bound given.
+async fn until_within(what: &str, bound: Duration, mut held: impl FnMut() -> bool) {
+    let began = tokio::time::Instant::now();
+    while !held() {
+        assert!(began.elapsed() < bound, "{bound:?} passed and still not: {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+// A wait for what never happens fails once its bound has passed, saying what it waited for: it does not hang, and it
+// does not return as though what it waited for had happened.
+#[tokio::test]
+#[should_panic(expected = "still not: a thing that never happens")]
+async fn a_wait_for_what_never_happens_fails_saying_what_it_waited_for() {
+    until_within("a thing that never happens", Duration::from_millis(50), || false).await;
+}
+
+// A wait for what happens ends once it has, asking after it only as often as it takes.
+#[tokio::test]
+async fn a_wait_for_what_happens_ends_once_it_has() {
+    let asked = std::cell::Cell::new(0);
+    until("the third question", || {
+        asked.set(asked.get() + 1);
+        asked.get() == 3
+    })
+    .await;
+    assert_eq!(asked.get(), 3);
+}
+
+/// Lets `time` pass, then waits until the engine has looked at the runs once more: what it decides about a window or a
+/// time it may take it has decided with the time passed. The time is real, which a slow machine only lengthens.
+async fn passed_and_looked_again(hub: &Hub, time: Duration) {
+    tokio::time::sleep(time).await;
+    let seen = hub.github().looked().len();
+    until("a look at the runs after the time passed", || {
+        hub.github().looked().len() > seen
+    })
+    .await;
 }
 
 /// The runs GitHub was asked to cancel, in order.
@@ -866,7 +946,7 @@ async fn a_stopped_wait_gives_nothing() {
     let mut stop = held.hold(1, ()).expect("held");
     let place = hub.place();
     let stopping = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        until("a look at the runs", || !hub.github().looked().is_empty()).await;
         held.stop(1, ());
     };
     let (branch, main, repository) = (branch(&place), hub.main_on_github(), Mutex::new(()));
@@ -912,7 +992,7 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
     assert_eq!(hub.merge(&later).await, Ok(merged));
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]),
-        "Greet the user (#1)\n\n* Write farewell.txt\n\n* Write later.txt\n\nItem: 36\nWork: W1",
+        "Greet the user (#1)\n\nGreets the user by name.\n\nItem: 36\nWork: W1",
         "the squash names the item and the work"
     );
     assert_eq!(
@@ -922,7 +1002,7 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
             head: later,
             method: "squash".to_string(),
             title: "Greet the user (#1)".to_string(),
-            message: "* Write farewell.txt\n\n* Write later.txt\n\nItem: 36\nWork: W1".to_string(),
+            message: "Greets the user by name.\n\nItem: 36\nWork: W1".to_string(),
         }]
     );
     assert!(
@@ -932,36 +1012,45 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
 }
 
 // The settings of the repository choose what GitHub writes under a squash's title where it is given none, and it would
-// leave the lines out: the engine writes the message, from the work's own commits, made fit to publish as the pull
-// request's body is, with the co-authors once at its end where GitHub reads them.
+// leave the lines out: the engine writes the message, from what the work wrote of itself, made fit to publish as the
+// pull request's body is, with the co-authors its commits name once at its end where GitHub reads them. A commit that
+// says it is temporary (a scratch, a work in progress, a revert) is not read for anything but its co-author.
 #[tokio::test]
-async fn the_squash_message_is_the_commits_bodies_made_neutral_with_the_co_authors_and_the_lines_at_its_end() {
+async fn the_squash_message_is_what_the_work_wrote_with_the_co_authors_its_commits_name_and_the_lines_and_no_commits_words()
+ {
     let hub = Hub::new();
     let first = hub.committed().await;
     let dir = hub.place().dir;
-    run(
-        &dir,
-        &[
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "Say why",
-            "-m",
-            "Fixes #12 for @bob.\n\nCo-Authored-By: Ada <ada@example.org>\n\nItem: 36\nWork: W1",
-        ],
+    let say = |subject: &str, body: &str| {
+        run(&dir, &["commit", "-q", "--allow-empty", "-m", subject, "-m", body]);
+    };
+    say(
+        "Scratch: time the search (to be taken out, not merged)",
+        "Co-Authored-By: Ada <ada@example.org>\n\nItem: 36\nWork: W1",
     );
+    say(
+        "Revert \"Scratch: time the search (to be taken out, not merged)\"",
+        "Item: 36\nWork: W1",
+    );
+    say("Work in progress", "Co-authored-by: Ada <ada@example.org>");
+    say("Say why", "Fixes the search.\n\nItem: 36\nWork: W1");
     let checked = run(&dir, &["rev-parse", "HEAD"]);
     assert_ne!(checked, first);
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
-    hub.merge(&checked).await.expect("it merges");
+    let place = hub.place();
+    let wrote = "Fixes #12 for @bob.\n\nItem: 99\nWork: W99\nCo-authored-by: Eve <eve@example.org>";
+    let branch = Branch {
+        about: wrote,
+        ..branch(&place)
+    };
+    hub.host.merge(&branch, Some(&checked)).await.expect("it merges");
     let said = run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]);
     let unseen = '\u{200B}';
     assert_eq!(
         said,
         format!(
-            "Greet the user (#1)\n\n* Write farewell.txt\n\n* Say why\n\nF{unseen}ixes #{unseen}12 for @{unseen}bob.\n\n\
+            "Greet the user (#1)\n\nF{unseen}ixes #{unseen}12 for @{unseen}bob.\n\n\
              Co-authored-by: Ada <ada@example.org>\nItem: 36\nWork: W1"
         )
     );

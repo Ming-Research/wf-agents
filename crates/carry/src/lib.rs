@@ -34,6 +34,10 @@
 //!   of the account in use, the program's directory, and the usage its stream says.
 //! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod account;
 mod acts;
 mod agents;
@@ -78,13 +82,13 @@ use service::{Carriers, Rounds, Tools as ToolsTrait};
 use settings::Project;
 use tools::Tools;
 
-pub use acts::{MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
+pub use acts::{Head, MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
-pub use host::github::{GhOffsite, UPLOAD_RATE};
+pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE};
 pub use process::{STOP_WAIT, TAIL};
 pub use settings::{Programs, Settings, Wait};
-pub use tools::{QUERY, Querying, RUN_TESTS};
+pub use tools::{Cancel, Limits, QUERY, Querying, RUN_TESTS};
 
 /// The carriers of these settings, keeping what they keep in the data directory: the installation's id, the works'
 /// worktrees, and what each round was told and returned. The agents' rounds are told, and given the form of return,
@@ -119,11 +123,13 @@ pub fn carriers_keeping(
     carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
 }
 
-/// The watch of main of a project's acts, with the project's name and the name of its main branch.
+/// The watch of main of a project's acts, with the project's name and the name of its main branch, and the watch of the
+/// nightly workflows its declaration names, where it names any.
 pub struct ProjectWatch {
     pub project: String,
     pub main: String,
     pub watch: Watch,
+    pub nightly: Option<Nightly>,
 }
 
 /// The carriers of these settings, as [`carriers`] gives them; the watch of main of each project's acts, which
@@ -158,6 +164,8 @@ fn carry_keeping(
     // relative.
     let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
     let installation = session::installation(&data)?;
+    // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
+    // home directory to withhold from the agents' view.
     let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
         let making = program.making_token(&settings.program().command);
         Arc::new(keychain::Keychain::new(
@@ -172,8 +180,8 @@ fn carry_keeping(
     // The hook that ends the agents' commits with the item and the work, which each round's git is given.
     commit_lines::install(&data)?;
     // The program reads its own settings there with every command: one that gives it a credential of no account's, or
-    // names a permission mode it would ignore, keeps the engine from starting (decisions
-    // the-programs-directory-is-the-engines and permissions-are-rules-not-a-mode).
+    // names a permission mode it would ignore, keeps the engine from starting (decision
+    // the-programs-directory-is-the-engines).
     let faults = program.directory_faults(&profile);
     if !faults.is_empty() {
         return Err(faults.join("; "));
@@ -218,7 +226,7 @@ fn carry_keeping(
             words: Some(beside.asks.protected.clone()),
         };
         let lock = tools::Locking::of(&declaration, &beside, &settings);
-        let (rounds, answers, watch, main) = match &project.github {
+        let (rounds, answers, watch, main, nightly) = match &project.github {
             None => {
                 let check = (declaration.local.as_ref())
                     .map(|local| local.check.clone())
@@ -226,16 +234,19 @@ fn carry_keeping(
                 let host = host::Local::new(project.clone(), check)
                     .giving(settings.agents.env.clone())
                     .saying(tool.as_ref());
-                on(
+                let (rounds, answers, watch, main) = on(
                     host,
                     &project,
                     &data,
                     &tag,
                     (words.clone(), protecting, None),
                     (query.clone(), said, lock),
-                )
+                );
+                (rounds, answers, watch, main, None)
             }
             Some(github) => {
+                // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means
+                // there is no home directory to withhold from the agents' view.
                 let env = |name: &str| std::env::var(name).ok();
                 let ci = declaration.ci.clone();
                 let merging = (declaration.pull_request.as_ref())
@@ -250,14 +261,16 @@ fn carry_keeping(
                 host::GitHub::share_machines(&host);
                 let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
                     .clone();
-                on(
+                let nightly = host::GitHub::nightly(&host, &name, clock.clone(), host::github::NIGHTLY_EVERY);
+                let (rounds, answers, watch, main) = on(
                     host,
                     &project,
                     &data,
                     &tag,
                     (words.clone(), protecting, Some(look)),
                     (query.clone(), said, lock),
-                )
+                );
+                (rounds, answers, watch, main, nightly)
             }
         };
         acts.insert(name.clone(), Ok(rounds));
@@ -266,14 +279,17 @@ fn carry_keeping(
             project: name.clone(),
             main: project.main.clone(),
             watch,
+            nightly,
         });
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
     }
     let slots = settings.agents.slots;
     let children = Some(settings.items.children());
+    let engine_project = settings.engine.project.clone();
     let outside = outside::Check::of(&settings, &beside, tokens.clone(), &profile, program)?;
     let carriers = Carriers {
         slots,
+        engine_project,
         children,
         agents: Arc::new(Agents::new(
             settings,
@@ -297,7 +313,7 @@ fn carry_keeping(
         host: host_look,
         tokens,
         calls: beside.calls.clone(),
-        tests_given: beside.tools.get(tools::RUN_TESTS).and_then(|tool| tool.given.clone()),
+        tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
     };
     Ok((carriers, watches, declarations))
 }

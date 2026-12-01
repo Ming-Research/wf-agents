@@ -54,14 +54,14 @@ fn talk_lines(said: &str) -> Vec<&str> {
     said.lines().filter(|line| line.contains(" in its talk ")).collect()
 }
 
-// Reference: the commands' own help (`wf-agents help` of talks, talk and talk-say) and decision
-// nothing-is-pushed-to-the-planner, taken through the running programs: the owner says something over the interface, and
-// the architect finds it with `talks`, reads it with `talk`, is given it by `wait` from the mark of the one before,
-// answers it with `talk-say`, and `talks` and `wait` then say it is answered; what the architect said in turn is read
-// back as said. Words are in Chinese and come from a file. What it shows that the tests of the routes and of the wake do
-// not is the program's own part: the process of `wait` reads the line of the talk as the engine gives it over the
-// interface and says it in its words. Fails where any of the commands is not wired to the engine's talks, where `wait`
-// does not give the message or gives it after it is answered, or where the text is changed on its way.
+// Reference: the commands' own help (`wf-agents help` of talks, talk and talk-say), taken through the running programs:
+// the owner says something over the interface, and the architect finds it with `talks`, reads it with `talk`, is given
+// it by `wait` from the mark of the one before, answers it with `talk-say`, and `talks` and `wait` then say it is
+// answered; what the architect said in turn is read back as said. Words are in Chinese and come from a file. What it
+// shows that the tests of the routes and of the wake do not is the program's own part: the process of `wait` reads the
+// line of the talk as the engine gives it over the interface and says it in its words. Fails where any of the commands
+// is not wired to the engine's talks, where `wait` does not give the message or gives it after it is answered, or where
+// the text is changed on its way.
 #[test]
 fn what_the_owner_says_is_found_read_waited_for_and_answered_through_the_architects_commands() {
     let place = Place::new(SCRIPT);
@@ -137,10 +137,10 @@ fn the_commands_refuse_a_message_that_cannot_be_kept_and_say_why() {
     let words = engine.refuses(&["talk-say", "9", "--after", "0", "--text", "Hello."]);
     assert!(words.contains("There is no item #9."), "{words}");
     let words = engine.refuses(&["talk-say", "1", "--after", "0", "--text", "   "]);
-    assert!(words.contains("A message says something: give it words."), "{words}");
+    assert!(words.contains("A message of the item's talk says nothing."), "{words}");
     let words = engine.refuses(&["talk-say", "1", "--after", "3", "--text", "Hello."]);
     assert!(
-        words.contains("read up to message 3, and the talk of item #1 holds 0."),
+        words.contains("the talk was read up to message 3, and the talk holds 0."),
         "{words}"
     );
     let words = engine.refuses(&["talk-say", "1", "--text", "Hello."]);

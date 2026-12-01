@@ -19,7 +19,6 @@
 use std::collections::BTreeSet;
 
 use driver::NewItem;
-use engine::Work;
 use store::WorkHead;
 
 use super::*;
@@ -156,10 +155,10 @@ fn answer(h: &H, s: usize) -> Option<Act> {
 }
 
 /// How a history ended: every work with its head and all that is kept of it, each entry with the time it was added
-/// ([`by_time`]), what each does next, and every round and call given and answered.
+/// ([`as_kept_by_time`]), what each does next, and every round and call given and answered.
 #[derive(Debug, PartialEq)]
 struct Ending {
-    works: Vec<(WorkHead, Work, Decision)>,
+    works: Vec<(WorkHead, String, Decision)>,
     ever: BTreeSet<String>,
     undone: BTreeSet<String>,
     answered: BTreeSet<String>,
@@ -182,7 +181,7 @@ fn play(plan: Plan, checking: bool) -> (Ending, Stops, usize, bool) {
     let calls = h.ops().len();
     let cut = seen.kept + seen.not_kept + seen.deaths > 0;
     let works = (h.d().works())
-        .map(|k| (k.head.clone(), by_time(k.work), h.decision(k.head.number)))
+        .map(|k| (k.head.clone(), as_kept_by_time(k.work), h.decision(k.head.number)))
         .collect();
     let ending = Ending {
         works,

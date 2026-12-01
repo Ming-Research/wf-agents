@@ -223,8 +223,8 @@ button {
   background: var(--muted);
 }
 
-/* The engine's own pause of every work, which it takes as it starts again on works that were going on: in the red of
-   what waits for the owner, since nothing goes on until they say so and nobody but them can say it. The owner's own
+/* The engine's own pause of the works that were going on as it started again, while any of them stands paused: in the red
+   of what waits for the owner, since nothing goes on until they say so and nobody but them can say it. The owner's own
    pause is theirs to lift when they mean to, and stays in the muted colour. */
 .engine-dot-held {
   background: var(--red);
@@ -795,6 +795,12 @@ textarea:disabled {
 .cw-fold-new > .cw-fold-body {
   padding: var(--space-4) var(--space-8);
   background: var(--new-ground);
+}
+
+/* Where only what changed in a new section is lit, the ground is not under the whole of it but under the blocks that
+   changed (`.cw-md-edit`, in the text's own styles), and the section's body keeps the room its words stand in. */
+.cw-fold-edits > .cw-fold-body {
+  background: none;
 }
 
 /* What marks an area new to the owner after its name: the word New, bold, in the accent's text. */

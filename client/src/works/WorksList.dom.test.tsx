@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { useBarItems } from '../Engine';
+import { stateKeyOf } from '../testing';
 import type { Changed, Items } from '../works-api';
 import { fixtureCopies, fixtureItems } from './fixtures';
 import { dollars, UNREAD } from './words';
@@ -50,6 +51,7 @@ function manyItems(n: number, changedWork: number | null = null): Items {
     if (item.work.number === changedWork) {
       item.work.last = (item.work.last ?? 0) + 60_000;
       item.work.now = { kind: 'round', cell: 'review', run: 9, round: 1, since: item.work.last };
+      item.work.state = stateKeyOf(item.work);
     }
     return item;
   });
@@ -197,6 +199,24 @@ describe('the list of works with several hundred works', () => {
   });
 });
 
+describe('the list of works where the installation\'s projects cannot be read', () => {
+  // Fails where a failed read of the projects is taken as no projects with no word of it, or where the message stands
+  // although they were read.
+  it('says why, and that the list holds only the projects of the works, draws the list as it is, and says nothing where they were read', async () => {
+    const s = manySource(3);
+    const failing: Source = { ...s.source, loadProjects: () => Promise.reject(new Error('/api/v1/projects answered 500')) };
+    const page = draw(<WorksList />, failing);
+    await settle();
+    expect(page.querySelector('.read-failed')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      "The page could not read the installation's projects: /api/v1/projects answered 500. A project with no item yet is not listed.",
+    );
+    expect(page.querySelectorAll('tbody tr.work-row')).toHaveLength(3);
+    const read = draw(<WorksList />, s.source);
+    await settle();
+    expect(read.querySelector('.read-failed')).toBeNull();
+  });
+});
+
 describe('the list of works where the engine could not work out a state', () => {
   it('says a broken state in its row and keeps the figures worked out, and draws a dash for what it could not read', async () => {
     const [a, b, c] = structuredClone(fixtureItems().items);
@@ -210,8 +230,10 @@ describe('the list of works where the engine could not work out a state', () => 
     }
     // Its state could not be worked out and the rest of it was.
     b.work.now = { kind: 'broken', words: 'the driver names no turn' };
+    b.work.state = 'broken';
     // Nothing of it could be read, and what it holds there is not a cost.
     c.work.now = { kind: 'broken', words: 'round 1 of run 1 was given nothing' };
+    c.work.state = 'broken';
     c.work.unread = true;
     c.work.cells = [];
     c.work.spent = { ...c.work.spent, usdMicros: 9_000_000, workingMs: 9_000_000 };

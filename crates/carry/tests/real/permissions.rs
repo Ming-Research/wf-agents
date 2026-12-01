@@ -146,10 +146,9 @@ fn system(call: &Call) -> &[String] {
 }
 
 // A session keeps the system prompt it began with, and a change of the project's guide in the worktree after its first
-// round, as the work's own commit or main taken in makes, reaches the line's next round as a new session (decisions
-// the-projects-files-as-the-work-has-them and `a-changed-system-prompt-or-form-begins-a-new-session`): the plan, whose
-// round changed the guide, was given the guide as its session began with it, and the build begins a new session, given
-// the guide as the worktree has it.
+// round, as the work's own commit or main taken in makes, reaches the line's next round as a new session (decision
+// the-projects-files-as-the-work-has-them): the plan, whose round changed the guide, was given the guide as its session
+// began with it, and the build begins a new session, given the guide as the worktree has it.
 #[tokio::test]
 async fn a_change_of_the_guide_in_the_worktree_reaches_the_lines_next_round_as_a_new_session() {
     let mut real = Real::trial(Fake {

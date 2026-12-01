@@ -19,13 +19,13 @@
 //! cache is kept by the calls it makes (`line_busy`).
 //!
 //! Whoever holds the work, its lines that can come back are pinged all the same: the engine as it opened, the owner's
-//! pause of everything or of the work alone, or a question the work waits on the owner for. A hold is on the work
-//! going on, and a session's cache is what the work has already paid for, which a hold is not there to let go of
-//! (principles `no-unseen-spending-loop` and `keep-what-was-paid-for`). Two exceptions, each for a reason of its own:
-//! not while the wait every work shares holds the agents' rounds, since a ping runs with the command line a round runs
-//! with and would fail as they do ([`crate::Driver::pings`]); and not for a work the engine paused because it spent
-//! more than it may, since a ping counts in the work's spend and the budget is the refusal to let that work spend
-//! more. Whether sessions are kept warm at all is the engine's own state, which the owner switches
+//! pause of the work, alone or with every work going on in a batch, or a question the work waits on the owner for. A
+//! hold is on the work going on, and a session's cache is what the work has already paid for, which a hold is not
+//! there to let go of (principles `no-unseen-spending-loop` and `keep-what-was-paid-for`). Two exceptions, each for a
+//! reason of its own: not while the wait every work shares holds the agents' rounds, since a ping runs with the command
+//! line a round runs with and would fail as they do ([`crate::Driver::pings`]); and not for a work the engine paused
+//! because it spent more than it may, since a ping counts in the work's spend and the budget is the refusal to let that
+//! work spend more. Whether sessions are kept warm at all is the engine's own state, which the owner switches
 //! ([`crate::Driver::keep_warm`]): switched off, no ping is given, whatever a work's state.
 //!
 //! A session's cache is the account's its calls ran under, and a ping runs under the account in use, as every round
@@ -185,7 +185,8 @@ fn over_budget(work: &Work, warm: &Warm) -> bool {
     let Some(budget) = warm.budget else {
         return false;
     };
-    let engine = (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine);
+    let engine =
+        (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine && pause.batch.is_none());
     engine && crate::history::totals(work).0 > budget.bar(work) as f64
 }
 
@@ -196,7 +197,8 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
     let warm = policy.warm.as_ref()?;
     let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
     let session = work::sessions::number_at(work, line, work.tick());
-    // The session's latest round that called the model, by the place it ended.
+    // The session's latest round that called the model, by the place it ended. A round whose cost is not known may
+    // have called it, and its session is kept warm.
     let r = &work.records;
     let mut counted: Vec<RunId> = Vec::new();
     let mut last_round: Option<(decide::Seq, RunId, usize)> = None;
@@ -210,7 +212,7 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
         let called = work
             .spent
             .get(&(round.run, k))
-            .is_some_and(|s| s.cached_tokens + s.uncached_tokens > 0);
+            .is_some_and(|s| s.unpriced || s.cached_tokens + s.uncached_tokens > 0);
         let began = work::sessions::start(work, round.run, k);
         if let Some(ended) = ended
             && called
@@ -225,6 +227,8 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
     let model = (work.ran.iter().rev()).find(|t| t.run == run && t.round == k)?;
     let id = (policy.model_of)(&model.on.program, &model.on.model);
     let most = (crate::prices::learned(flow, work, &id, &*policy.model_of, &warm.shape))
+        // default: a model with no learned price asks for the number of pings the warm shape names for an unmeasured
+        // one.
         .map_or(warm.unmeasured_pings, |prices| prices.pings_worth(&warm.shape));
     let pings: Vec<&work::Pinged> = (work.pinged.iter())
         .filter(|p| p.line == line && p.session == session && p.at > last_round)
@@ -237,6 +241,7 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
         return None;
     }
     let read = pings.iter().filter(|p| p.failed.is_none()).map(|p| p.at).max();
+    // default: a work with no ping that read yet is read from its last round.
     let last_call = work.time_of(read.unwrap_or(last_round).max(last_round))?;
     let mut at = Time(last_call.0.saturating_add(warm.after_ms));
     if let Some(failed) = pings.last().filter(|p| p.failed.is_some()) {

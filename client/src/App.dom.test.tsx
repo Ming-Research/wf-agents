@@ -68,8 +68,8 @@ describe('the page on a server that gives the flow alone', () => {
 
 describe('the red count beside Console', () => {
   const stopped: InstallationWait = {
-    key: 'everything',
-    why: 'The engine paused every work as it started again.',
+    key: 'batch',
+    why: 'The engine paused 3 works as it started again.',
     ends: { kind: 'resume' },
     since: 5000,
   };
@@ -102,7 +102,7 @@ describe('the red count beside Console', () => {
     return Number(text ?? 0);
   }
 
-  it("counts the engine's pause of every work once, beside what the works wait on the owner for, and nothing where the installation waits for none", async () => {
+  it("counts the engine's batch of pauses once, beside what the works wait on the owner for, and nothing where the installation waits for none", async () => {
     const works = await redCount([]);
     expect(await redCount(undefined)).toBe(works);
     expect(await redCount([stopped])).toBe(works + 1);

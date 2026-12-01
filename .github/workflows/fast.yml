@@ -12,7 +12,9 @@ name: fast
 # it is, and runs exactly the tests that have it, whatever its form: each name is looked for among the page's tests, by
 # vitest's own list of them, and a name made only of letters, digits, `_` and `::`, which a Rust test's name is and
 # which a page test's may be too (a top-level `it('works')`), is also selected among the Rust tests by nextest's exact
-# name (`test(=name)`). A name that no test has runs nothing, and the engine says so, since it reads the results.
+# name (`test(=name)`). The tests of the browser are listed only for a name that no test of the page's Node project has
+# and no Rust test ran, and the log says of each name a Rust test ran that it was not looked for there. A name that no
+# test has runs nothing, and the engine says so, since it reads the results.
 #
 # The tests job uploads what became of each test it ran as JUnit XML, in the artifact `test-results`, which the engine
 # reads (crates/carry/src/host/github/results.rs): each test with its name, its outcome, its time and what a failed one
@@ -302,11 +304,15 @@ jobs:
           done
           exit 101
       # The page's tests named, found by the name vitest lists for each: the exact name, as the JUnit gives it, which the
-      # file the test is in comes with. Every name is looked for here, one that may be a Rust test's too, since a page
-      # test's name may be of the same form. The tests that run in the browser are in the files named
-      # *.browser.test.tsx: a name no test of the Node project has is looked for among them, which is the one time
-      # Chromium is installed and started. A name that only a page test could have and none has is said, and no test is
-      # reported for it; one that may be a Rust test's is left to the results, which tell whether any test has it.
+      # file the test is in comes with. A name that may be a Rust test's is looked for here too, since a page test's name
+      # may be of the same form, but not among the tests of the browser when a Rust test ran under it: the results of
+      # the Rust tests, which the step before wrote, tell. The tests that run in the browser are in the files named
+      # *.browser.test.tsx: a name that no test of the Node project has and no Rust test ran is looked for among them,
+      # which is the one time Chromium is installed and started, so a run that names Rust tests alone never starts it.
+      # What that leaves unfound is a browser test with the title of a Rust test that ran: it is not looked for, and
+      # the log says so for each name, in a line beginning `Taken as a Rust test's`. A name that only a page test could
+      # have and none has is said, and no test is reported for it; one that may be a Rust test's is left to the
+      # results, which tell whether any test has it.
       #
       # Each list is read from the file vitest is told to write (`--json=<path>`), never from its standard output, where
       # its own notices stand at times: with several lists read at once on the machine, the first lines of one were
@@ -326,21 +332,36 @@ jobs:
           RUST: ${{ steps.names.outputs.rust }}
         run: |
           names="$RUNNER_TEMP/names" results="$RUNNER_TEMP/test-results"
-          # The tests of a project that hold a name asked for: `name<TAB>file` for each, the file from the client's root.
+          # The tests of a project that hold a name asked for, the names in the file `$1`: `name<TAB>file` for each, the
+          # file from the client's root, found in the list of tests in the file `$2`.
           found() {
-            jq -r --rawfile want "$names/page" --arg root "$PWD/" '
+            jq -r --rawfile want "$1" --arg root "$PWD/" '
               ($want | split("\n") | map(select(length > 0))) as $w
-              | .[] | select(.name as $n | $w | index($n)) | "\(.name)\t\(.file | ltrimstr($root))"' "$1"
+              | .[] | select(.name as $n | $w | index($n)) | "\(.name)\t\(.file | ltrimstr($root))"' "$2"
           }
+          # The names of the tests nextest ran, from what it wrote for the step before: the file of a run and, where a
+          # unit did not compile, the file of each run after it.
+          : > "$names/ran"
+          for junit in "$results"/rust*.xml; do
+            [ -f "$junit" ] || continue
+            grep -o '<testcase name="[^"]*"' "$junit" | sed 's/^<testcase name="//; s/"$//' >> "$names/ran" || true
+          done
+          sort -u -o "$names/ran" "$names/ran"
+          # The names to look for among the browser's tests: those no Rust test ran.
+          grep -vxF -f "$names/ran" "$names/page" > "$names/want" || true
           npx --no-install vitest list --project unit --json="$names/unit.json"
           [ -s "$names/unit.json" ] || { echo "vitest wrote no list of the unit project's tests"; exit 1; }
-          found "$names/unit.json" > "$names/found"
+          found "$names/page" "$names/unit.json" > "$names/found"
+          cut -f1 "$names/found" | sort -u > "$names/in-unit"
+          while IFS= read -r n; do
+            grep -qxF -- "$n" "$names/in-unit" || echo "Taken as a Rust test's, not looked for among the browser's tests: $n"
+          done < "$names/ran"
           browser=false
-          if [ "$(cut -f1 "$names/found" | sort -u | wc -l)" -lt "$(sort -u "$names/page" | wc -l)" ]; then
+          if [ -n "$(grep -vxF -f "$names/in-unit" "$names/want" || true)" ]; then
             npx --no-install playwright install --only-shell chromium
             npx --no-install vitest list --project browser --json="$names/browser.json"
             [ -s "$names/browser.json" ] || { echo "vitest wrote no list of the browser project's tests"; exit 1; }
-            found "$names/browser.json" > "$names/found-browser"
+            found "$names/want" "$names/browser.json" > "$names/found-browser"
             if [ -s "$names/found-browser" ]; then browser=true; fi
             cat "$names/found-browser" >> "$names/found"
           fi
