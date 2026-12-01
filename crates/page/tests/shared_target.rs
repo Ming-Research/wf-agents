@@ -53,9 +53,10 @@ fn checkout(base: &Path, name: &str, page: &str) -> PathBuf {
         "include!(concat!(env!(\"OUT_DIR\"), \"/page.rs\"));\n\
          fn main() {\n    \
          if std::env::args().nth(1).as_deref() == Some(\"names\") {\n        \
-         let names: Vec<&str> = FILES.iter().map(|(name, _)| *name).collect();\n        \
+         let names: Vec<&str> = PAGE.unwrap_or(&[]).iter().map(|(name, _)| *name).collect();\n        \
          println!(\"{}\", names.join(\",\"));\n        return;\n    }\n    \
-         for (name, bytes) in FILES {\n        if *name == \"index.html\" {\n            \
+         if PAGE.is_none() {\n        print!(\"no page\");\n    }\n    \
+         for (name, bytes) in PAGE.unwrap_or(&[]) {\n        if *name == \"index.html\" {\n            \
          print!(\"{}\", String::from_utf8_lossy(bytes));\n        }\n    }\n}\n",
     );
     put(root.join("client/src/page.ts"), "abc");
@@ -65,17 +66,28 @@ fn checkout(base: &Path, name: &str, page: &str) -> PathBuf {
 }
 
 fn cargo_build(checkout: &Path, target: &Path) -> Output {
+    cargo_build_told(checkout, target, &[], None)
+}
+
+/// Builds with these arguments and `WF_BUILD_PAGE` as given, or not set.
+fn cargo_build_told(checkout: &Path, target: &Path, args: &[&str], page: Option<&str>) -> Output {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    Command::new(cargo)
+    let mut command = Command::new(cargo);
+    command
         .args(["build", "-v", "--color", "never"])
+        .args(args)
         .current_dir(checkout)
         .env("CARGO_TARGET_DIR", target)
         // The repository's configuration gives the checkout's path to its builds as `WF_CHECKOUT`, and the program that
         // runs the tests is given it as the repository's own, which cargo does not replace in a build it runs from
         // there. Taken away, each checkout's build gets its own value from its own configuration.
         .env_remove("WF_CHECKOUT")
-        .output()
-        .expect("cargo runs")
+        // A fast run whose tests need no page builds them with it, and each build of these tests is told its own.
+        .env_remove("WF_BUILD_PAGE");
+    if let Some(page) = page {
+        command.env("WF_BUILD_PAGE", page);
+    }
+    command.output().expect("cargo runs")
 }
 
 /// Builds, and gives the page the program embeds with what cargo said, which tells whether it ran the script again.
@@ -231,4 +243,51 @@ fn a_page_without_its_entry_page_is_not_built_in() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("index.html"), "{said}");
     assert!(said.contains("npm run build"), "{said}");
+}
+
+#[test]
+fn a_build_told_to_carry_no_page_needs_none_and_the_next_build_carries_the_page() {
+    // Reference: the script's own words, "only a build that is told `WF_BUILD_PAGE=none` carries no page".
+    let base = tempfile::tempdir().unwrap();
+    let target = base.path().join("target");
+    let a = checkout(base.path(), "a", "the page of a");
+    let dist = a.join("client/dist");
+    std::fs::rename(&dist, a.join("client/set-aside")).unwrap();
+    let told = |page| {
+        let out = cargo_build_told(&a, &target, &[], page);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), said)
+    };
+    let (built, said) = told(Some("none"));
+    assert!(built, "{said}");
+    let ran = Command::new(target.join("debug/tiny"))
+        .output()
+        .expect("the program runs");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "no page");
+    // The page is still refused where it is asked for and was not built.
+    let (built, said) = told(None);
+    assert!(!built && said.contains("npm run build"), "{said}");
+    std::fs::rename(a.join("client/set-aside"), &dist).unwrap();
+    assert_eq!(page_built(&a, &target), "the page of a");
+}
+
+#[test]
+fn a_release_build_is_never_without_the_page_and_no_other_word_leaves_it_out() {
+    let base = tempfile::tempdir().unwrap();
+    let target = base.path().join("target");
+    let a = checkout(base.path(), "a", "the page of a");
+    let out = cargo_build_told(&a, &target, &["--release"], Some("none"));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && said.contains("a release build always carries the page"),
+        "{said}"
+    );
+    for word in ["", "no", "None"] {
+        let out = cargo_build_told(&a, &target, &[], Some(word));
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && said.contains("WF_BUILD_PAGE is"),
+            "{word}: {said}"
+        );
+    }
 }

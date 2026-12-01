@@ -187,7 +187,7 @@ jobs:
           fi
           kept="$HOME/page-builds/$tree"
           # The build on the runner is taken as it is where every file its stamp names is as the stamp says, the check
-          # crates/web/build.rs makes, whatever job of whatever branch built it last.
+          # crates/page/build.rs makes, whatever job of whatever branch built it last.
           if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
             :
           elif [ -f "$kept/index.html" ]; then

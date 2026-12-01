@@ -376,7 +376,7 @@ jobs:
       # Formatting first: it needs no build, so a misformatted commit fails in seconds.
       - name: Format
         run: cargo fmt --all --check
-      # The page is built into the binary (crates/web/build.rs), so it is built before anything compiles that crate. Its
+      # The page is built into the binary (crates/page/build.rs), so it is built before anything compiles that crate. Its
       # build of the files as they are is kept for every runner of the machine (as fast.yml keeps it), and its
       # dependencies are installed only when their lock changed.
       - name: Build the page
@@ -390,7 +390,7 @@ jobs:
           fi
           kept="$HOME/page-builds/$tree"
           # The build on the runner is taken as it is where every file its stamp names is as the stamp says, the check
-          # crates/web/build.rs makes, whatever job of whatever branch built it last.
+          # crates/page/build.rs makes, whatever job of whatever branch built it last.
           if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
             :
           elif [ -f "$kept/index.html" ]; then
@@ -444,7 +444,7 @@ jobs:
       # cargo-nextest at the version fast.yml checks for, installed on the machine by hand.
       - id: nextest
         run: cargo nextest --version | grep -q '0.9.146'
-      # The page is built into the binary (crates/web/build.rs), so it is built before anything compiles that crate. Its
+      # The page is built into the binary (crates/page/build.rs), so it is built before anything compiles that crate. Its
       # build of the files as they are is kept for every runner of the machine (as fast.yml keeps it), and its
       # dependencies are installed only when their lock changed.
       - name: Build the page
@@ -459,7 +459,7 @@ jobs:
           fi
           kept="$HOME/page-builds/$tree"
           # The build on the runner is taken as it is where every file its stamp names is as the stamp says, the check
-          # crates/web/build.rs makes, whatever job of whatever branch built it last.
+          # crates/page/build.rs makes, whatever job of whatever branch built it last.
           if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
             :
           elif [ -f "$kept/index.html" ]; then

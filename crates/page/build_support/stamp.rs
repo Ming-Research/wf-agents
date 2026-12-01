@@ -1,4 +1,4 @@
-//! The page's source stamp, and the check of it that the build script of `web` makes. `npm run build` writes
+//! The page's source stamp, and the check of it that the build script of `page` makes. `npm run build` writes
 //! `client/dist/source.sha256`: a line for each file the build read outside `node_modules` (the sources, the
 //! configuration, the lock file, the entry page), the SHA-256 of its bytes in hex, two spaces, its path from `client/`.
 //! The build script reads each of those files again, so that a page built from other sources than the ones the program

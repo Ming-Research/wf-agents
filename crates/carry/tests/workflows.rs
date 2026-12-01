@@ -1392,11 +1392,13 @@ fn the_build_step_that_checks_the_program_fails_for_a_program_that_names_another
         (format!("wf-agents 0.1.0 ({commit}0)"), false),
         // The commit named where the built one is not.
         (format!("wf-agents {commit} (unknown)"), false),
+        // A program built to carry no page, which says so after the commit.
+        (format!("wf-agents 0.1.0 ({commit}) without the owner's page"), false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("target/release/wf-agents");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-        std::fs::write(&program, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
+        std::fs::write(&program, format!("#!/bin/sh\necho \"{says}\"\n")).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let (ok, said) = try_script(&script, dir.path(), &env);
         assert_eq!(ok, passes, "a program that says {says:?}: {said}");

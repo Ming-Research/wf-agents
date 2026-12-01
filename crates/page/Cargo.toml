@@ -1,0 +1,15 @@
+[package]
+name = "page"
+description = "The owner's page as the wf-agents program carries it: the files of its build, built in, or none"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+test_support = { path = "../test_support" }
+
+[lints]
+workspace = true

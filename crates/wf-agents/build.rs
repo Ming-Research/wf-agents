@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 #[path = "build_support/commit.rs"]
 mod commit;
-#[path = "../web/build_support/tree.rs"]
+#[path = "../page/build_support/tree.rs"]
 mod tree;
 
 fn main() {

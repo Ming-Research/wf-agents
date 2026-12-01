@@ -199,6 +199,12 @@ pub fn serve(shown: &Shared) -> Router {
     }]))
 }
 
+/// A page as the page's build leaves one: the entry page, and an asset named by its content.
+pub const PAGE: web::page::Files = &[
+    ("assets/app-1.js", b"one"),
+    ("index.html", b"<!doctype html><div id=\"root\"></div>"),
+];
+
 /// The answer to a request: its status, its content type, and its body.
 pub async fn ask(router: &Router, method: Method, path: &str) -> (StatusCode, String, Vec<u8>) {
     let request = Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
