@@ -402,9 +402,6 @@ fn two_under_accounts() -> (H, WorkNumber, WorkNumber) {
     (h, a, b)
 }
 
-// A usage limit is its account's own (decision a-shared-cause-is-one-wait): met under one account, it holds the rounds
-// while that account is in use; taking another ends the wait at once; a round coming back under the other ends nothing
-// of the first's limit; and taking the first back before its reset holds the rounds again, checked at its reset.
 // The round that goes first after a check finds the outside well, failing for a cause of its own work, lets the next
 // go first: the wait holds no round for a cause the round's own work has, and that work is paused for it. The
 // reference is the account of the wait in crates/driver/src/outage.rs ("one that fails for a cause of its own work
@@ -426,20 +423,36 @@ fn a_round_that_goes_first_and_fails_for_a_cause_of_its_own_lets_the_next_go() {
     }
 }
 
+// A usage limit is its account's own (decision a-shared-cause-is-one-wait): met under one account, it holds the rounds
+// while that account is in use; taking another has that checked at once and then lets one round go first; a round
+// coming back under the other ends the first's limit for the accounts not in use, and nothing of the limit's own
+// account; and taking the first back before its reset holds the rounds again, checked at its reset.
 #[test]
-fn a_usage_limit_holds_the_rounds_only_while_its_account_is_in_use() {
+fn a_usage_limit_holds_the_rounds_only_until_the_account_taken_is_checked_and_a_round_under_it_comes_back() {
     let (mut h, a, b) = two_under_accounts();
     let resets = Time(h.clock + 3_600_000);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
-    assert!(h.d().outage().expect("the wait stands").holds());
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.holds() && !outage.moved);
     let limit = h.d().limits().get("first").copied().expect("the first's limit stands");
     assert_eq!(limit.resets, Some(resets));
-    // Taking another account ends the wait at once: the round that met the limit is run again, under it.
+    // Taking another account has it checked at once, not at the first's reset; the round that met the limit is run
+    // again, under it, once it is found well.
     let todos = h.take_account("second");
-    assert_eq!(h.d().outage(), None);
+    assert_eq!(agents_rounds(&todos), vec![]);
+    let outage = h
+        .d()
+        .outage()
+        .expect("the wait stands until the account taken is checked");
+    assert!(outage.holds() && outage.moved && outage.unchecked());
+    let now = Time(h.clock);
+    assert_eq!(next_check(&h), now, "checked at once");
+    let todos = h.tick(now, Some(Found::Well));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    assert!(!h.d().outage().expect("it stands until a round comes back").holds());
     h.ran_under(a, "second");
     h.hands_in(a, &[("text", None)]);
+    assert_eq!(h.d().outage(), None, "a round that began after the limit came back");
     assert_eq!(
         h.d().limits().get("first"),
         Some(&limit),
@@ -534,6 +547,29 @@ fn after_a_usage_limit_the_account_taken_is_checked_and_one_round_goes_first() {
         agents_rounds(&todos).contains(&(b, "write".to_string(), 2)),
         "the other goes on once the first comes back"
     );
+}
+
+// The usage limit of an account left ends once any round that began after it came back, whatever account it ran under: a
+// third account taken later, before the first's reset, is not held by it again.
+#[test]
+fn the_usage_limit_of_an_account_left_ends_with_a_round_that_came_back_and_holds_no_third_account() {
+    let (mut h, a, _) = two_under_accounts();
+    h.add_account("third");
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    let now = Time(h.clock);
+    h.tick(now, Some(Found::Well));
+    h.ran_under(a, "second");
+    h.hands_in(a, &[("text", None)]);
+    assert_eq!(h.d().outage(), None, "a round under the second came back");
+    assert!(h.d().limits().contains_key("first"), "the first's own limit stands");
+    let todos = h.take_account("third");
+    assert_eq!(agents_rounds(&todos), vec![]);
+    assert_eq!(h.d().outage(), None, "the first's limit holds no round under the third");
+    // Taken back, the first holds the rounds again.
+    h.take_account("first");
+    assert!(h.d().outage().expect("the first's own limit holds again").holds());
 }
 
 /// What a history knows of the accounts from what it told the driver alone: the accounts added, the one it took, the

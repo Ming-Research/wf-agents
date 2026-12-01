@@ -113,6 +113,11 @@ pub struct Outage {
     /// moved to in this wait: then the wait ends when the engine moves as well as when the limit resets.
     #[serde(default)]
     pub may_move: bool,
+    /// Whether the limit that holds the rounds is the usage limit of the account the owner or the engine has left, and
+    /// the account now in use has not been checked: the check is due at once, and one round goes first once it finds the
+    /// account well.
+    #[serde(default)]
+    pub unchecked: bool,
 }
 
 /// The latest check of the outside of the agents' rounds in a wait: when, how many were taken in the wait, and what it
@@ -4508,6 +4513,7 @@ impl Outage {
                 .flatten()
                 .map(|work| work.0),
             may_move: outage.may_move,
+            unchecked: outage.unchecked(),
         }
     }
 }

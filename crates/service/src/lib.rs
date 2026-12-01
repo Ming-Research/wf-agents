@@ -605,11 +605,17 @@ impl Service {
                 // A check to move to an account is kept as it was taken, and takes the account where it found it well;
                 // it is no time the driver was told.
                 let in_use = self.driver.accounts().in_use().map(str::to_string);
+                // A check began at the time its wake names, never before, whatever came to the works while it ran.
+                let began = wake.at;
                 let todos = match (&wake.candidate, heard) {
-                    (Some(account), Some(heard)) => self.driver.tick_candidate(now, account, heard.found),
+                    (Some(account), Some(heard)) => self.driver.tick_candidate(now, began, account, heard.found),
                     (_, heard) => {
-                        let found = heard.map(|heard| (under, heard.found));
-                        self.driver.tick(now, found, host_reached)
+                        let check = heard.map(|heard| driver::Check {
+                            under,
+                            began,
+                            found: heard.found,
+                        });
+                        self.driver.tick(now, check, host_reached)
                     }
                 }
                 .map_err(Fault::Driver)?;
