@@ -7498,12 +7498,15 @@ mod tests {
             waits_for: Vec::new(),
             open: Vec::new(),
         };
-        let all = |ran: bool| Now::Everything {
+        let engine = |ran: bool| Now::Paused {
             at: "plan".to_string(),
-            by: Pauser::Owner,
+            by: Pauser::Engine,
             ran,
+            why: None,
+            waits_for: Vec::new(),
+            open: Vec::new(),
         };
-        for (before, after) in [(pause(false), pause(true)), (all(false), all(true))] {
+        for (before, after) in [(pause(false), pause(true)), (engine(false), engine(true))] {
             let said = listed_doing(before.clone());
             assert!(said.contains(": not started, "), "{said}");
             assert!(!listed_doing(after.clone()).contains("not started"));
