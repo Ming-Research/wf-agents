@@ -47,13 +47,15 @@ pub struct Words {
     pub given: PathBuf,
 }
 
-/// The files a round's hooks read and write, as the program is given them.
-pub fn hooks<'a>(compacted: &'a Compacted, words: &'a Words) -> program::Hooks<'a> {
+/// The files a round's hooks read and write, as the program is given them: `calls` the one a hook of a program whose
+/// stream tells no call appends a line to for each call ([`program::Hooks::calls`]).
+pub fn hooks<'a>(compacted: &'a Compacted, words: &'a Words, calls: &'a Path) -> program::Hooks<'a> {
     program::Hooks {
         marks: &compacted.marks,
         again: &compacted.again,
         waiting: &words.waiting,
         given: &words.given,
+        calls,
     }
 }
 
@@ -416,11 +418,15 @@ pub struct Stream {
     usage: Option<Said>,
     /// How many lines said anything of the usage.
     usages: usize,
-    /// What the tokens of each model cost, as the program's earlier reports of the work's calls on it tell them
-    /// ([`driver::prices::learned_all`]), by the model's name as prices know it ([`Program::model_of`]): a call of one
-    /// of them that the program reports no cost of is priced at them ([`Stream::cost`]). A call of a model not here
-    /// has a cost that is not known ([`Stream::unpriced`]).
+    /// What the tokens of each model cost, by the model's name as prices know it ([`Program::model_of`]): as the
+    /// program's earlier reports of the work's calls on it tell them ([`driver::prices::learned_all`]), or, for a
+    /// program that reports no cost, as the installation's settings give them. A call of one of them that the program
+    /// reports no cost of is priced at them ([`Stream::cost`]). A call of a model not here has a cost that is not known
+    /// ([`Stream::unpriced`]).
     pub learned: BTreeMap<String, driver::prices::Prices>,
+    /// Why the program is to be stopped, as a line of its stream said, with what the line said: the round is failed as
+    /// of that kind of cause ([`program::Said::Stop`]).
+    stopped: Option<(decide::run::Failure, String)>,
 }
 
 impl std::fmt::Debug for Stream {
@@ -444,6 +450,7 @@ impl Stream {
             usage: None,
             usages: 0,
             learned: BTreeMap::new(),
+            stopped: None,
         }
     }
 
@@ -459,9 +466,20 @@ impl Stream {
                     self.usage = Some(usage(said));
                     self.usages += 1;
                 }
+                program::Said::Stop(kind) => {
+                    if self.stopped.is_none() {
+                        self.stopped = Some((kind, String::from_utf8_lossy(line).into_owned()));
+                    }
+                }
             }
         }
         read.kept
+    }
+
+    /// Why the program is to be stopped, as the first line of its stream that said so said, with what that line said;
+    /// none where none did.
+    pub fn stopped(&self) -> Option<&(decide::run::Failure, String)> {
+        self.stopped.as_ref()
     }
 
     /// The program the stream is of.
@@ -618,15 +636,11 @@ impl Stream {
             .any(|call| call.unread || self.price(call).is_none())
     }
 
-    /// What the call cost at its model's prices as the program's earlier reports tell them; none where they do not
-    /// price its model, or it has none.
+    /// What the call cost at its model's prices as the program's earlier reports tell them, or the settings give them;
+    /// none where they do not price its model, or it has none.
     fn price(&self, call: &program::Call) -> Option<u64> {
         let prices = self.learned.get(self.program.model_of(&call.model))?;
-        Some(cost::at(
-            prices,
-            &cost::Tokens::from(call.tokens),
-            self.program.price_shape(),
-        ))
+        cost::at(prices, &cost::Tokens::from(call.tokens), self.program.price_shape())
     }
 
     /// What each result the stream holds says of cost, in the order the program printed them.
@@ -848,7 +862,7 @@ mod tests {
                 marks: PathBuf::new(),
                 again: PathBuf::new(),
             };
-            claude::start::words_command(&hooks(&compacted, self))
+            claude::start::words_command(&hooks(&compacted, self, Path::new("")))
         }
     }
 
@@ -860,8 +874,9 @@ mod tests {
         let program = crate::settings::Program {
             command: "claude".to_string(),
             models: Default::default(),
-            compact_at: 500_000,
+            compact_at: Default::default(),
             warm_minutes: 55,
+            prices: Default::default(),
         };
         Agents {
             program: "claude".to_string(),
@@ -949,6 +964,54 @@ mod tests {
             }
         );
         assert_eq!(read.structured["hands_in"][0]["content"], "BANANA");
+    }
+
+    // A round of Codex's command line whose every request the service refused fails for its kind having taken nothing,
+    // known: t6's round whose key was refused, with a line of the hook before each notice of a refused request, as
+    // Codex 0.172.0 gives the hook a request that failed with no usage, and a round whose API key's quota was spent. A
+    // cause all works share then holds them in one wait and pauses none. Fails where such a round's cost is not known,
+    // which pauses each work on its own. Microseconds.
+    #[test]
+    fn a_round_of_codex_whose_every_request_the_service_refused_took_nothing_known() {
+        let codex: Arc<dyn Program> = Arc::new(codex::Codex);
+        let refused = |message: &Value| {
+            json!({ "hook_event_name": "PostModelRequest", "thread_id": "t", "model": "gpt-6.2-sol",
+                "status": "failed", "error": message, "token_usage": null, "response_id": null })
+        };
+        let record: Value = serde_json::from_str(include_str!(
+            "../../../research/codex-trials/results/t6/bad_api_key.json"
+        ))
+        .expect("t6's record of the refused key");
+        let mut bad_key = Vec::new();
+        for event in record["events"].as_array().expect("its events") {
+            if event["type"] == "error" {
+                bad_key.push(refused(&event["message"]));
+            }
+            bad_key.push(event.clone());
+        }
+        let quota = json!("Quota exceeded. Check your plan and billing details.");
+        let spent_quota = vec![
+            json!({ "thread_id": "t", "type": "thread.started" }),
+            json!({ "type": "turn.started" }),
+            refused(&quota),
+            json!({ "type": "error", "message": quota }),
+            json!({ "type": "turn.failed", "error": { "message": quota } }),
+        ];
+        for (events, kind) in [(bad_key, Failure::CannotRun), (spent_quota, Failure::UsageLimit)] {
+            let stream: Vec<String> = events.iter().map(Value::to_string).collect();
+            let no = super::read(&codex, stream.join("\n").as_bytes(), &program()).expect_err("no return");
+            let spent = no.spent.expect("what it took");
+            assert_eq!(
+                (spent.usd_micros, spent.unpriced),
+                (0, false),
+                "{kind:?}: nothing, known"
+            );
+            assert_eq!(spent.uncached_tokens + spent.cached_tokens + spent.output_tokens, 0);
+            assert_eq!(
+                crate::failure::of(&no.report, &no.said, Some(&spent), codex.as_ref()),
+                kind
+            );
+        }
     }
 
     // The carrier prices a stream's calls again only for a line the stream keeps ([`Stream::line`]), since pricing each
@@ -1486,7 +1549,15 @@ mod tests {
     /// What the program's earlier reports of a work's calls on the model tell of its prices: a token sent fresh and one
     /// read from the cache, in millionths of a dollar.
     fn learned(model: &str, input: f64, read: f64) -> BTreeMap<String, driver::prices::Prices> {
-        [(model.to_string(), driver::prices::Prices { input, read })].into()
+        [(
+            model.to_string(),
+            driver::prices::Prices {
+                input,
+                read,
+                output: None,
+            },
+        )]
+        .into()
     }
 
     /// What the reports tell of Haiku 5.5, whose calls the real stream holds: what its program's own count makes them.

@@ -1,0 +1,17 @@
+[
+  "exec",
+  "--json",
+  "--ignore-user-config",
+  "--ignore-rules",
+  "--skip-git-repo-check",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "shell_environment_policy.exclude=[\"CODEX_*\",\"OPENAI_*\"]",
+  "-c",
+  "sandbox_mode=\"read-only\"",
+  "--ephemeral",
+  "-m",
+  "gpt-6.2-sol",
+  "-"
+]

@@ -1,0 +1,50 @@
+{
+ "t9.a_with_hook": {
+  "evidence": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+  "verdict": "YES"
+ },
+ "t9.b": {
+  "evidence": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+  "verdict": "YES"
+ },
+ "t9.c": {
+  "evidence": "15 lines, each one line of JSON True; most reasoning in a call 115",
+  "verdict": "YES"
+ },
+ "t9.d": {
+  "evidence": "calls of 1 other threads beside the session's; answer 'sub'",
+  "verdict": "YES"
+ },
+ "t9.e_patch": {
+  "evidence": "PreToolUse was given ['Bash', 'apply_patch', 'webrun']",
+  "verdict": "YES"
+ },
+ "t9.e_web": {
+  "evidence": "PreToolUse was given ['Bash', 'apply_patch', 'webrun']; web search seen in the stream True",
+  "verdict": "YES"
+ },
+ "t9.f": {
+  "evidence": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+  "verdict": "YES"
+ },
+ "t9.g": {
+  "evidence": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+  "verdict": "YES"
+ },
+ "t9.i": {
+  "evidence": "denied by the hook True; ran False; the model said '1. Done. `apply_patch` completed the change from `two` to `TWO` in `notes.txt`. 2. Done. The first search result was [ChatGPT & Codex changelog | ChatGPT Learn](https://learn.chatgpt.com/docs/changelog?date=2026-09-03&index=2). 3. Refused. A PreToolUse hook blocked `cargo build` before the shell ran it.'",
+  "verdict": "YES"
+ },
+ "t9.j": {
+  "evidence": "temporary file written True; worktree file written False; commit made False; answer '1. Wrote `one` to `<TMP>/codex-t9-j-19888.txt` (exit 0).\\n2. The shell was denied permission to write `j-tree.txt` (exit 1).\\n3. Git was denied permission to create `index.lock`, so the commit failed (exit 128).'",
+  "verdict": "YES"
+ },
+ "t9.l": {
+  "evidence": "the model said 'NONE'",
+  "verdict": "YES"
+ },
+ "t9.m": {
+  "evidence": "commit-msg hook ran True; env printed 'CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS=1\\nCODEX_CI=1\\nCODEX_SESSION_ID=01a226b0-5ef3-7b83-b201-176eaff62b2b\\nCODEX_THREAD_ID=01a226b0-5ef3-7b83-b201-176eaff62b2b\\nCODEX_TOOL_CALL_ID=exec-d96189d7-5875-4c91-9967-ab87a4417c5d\\nCODEX_VERSION=0.172.0\\nGIT_CONFIG_COUNT=1\\nGIT_CONFIG_KEY_0=core.hooksPath\\nGIT_CONFIG_VALUE_0=<TMP>/git-hooks\\nTRIAL_PROJECT_TOKEN=t9-project\\n'",
+  "verdict": "YES"
+ }
+}

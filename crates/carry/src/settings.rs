@@ -396,31 +396,54 @@ impl Agents {
 }
 
 /// What is the installation's of an agents' program, as a table `[agents.programs.<name>]` names it: the command that
-/// starts it, the model of each level, the context at which it compacts a session, and when a session that waits is
-/// kept warm. Each is checked against what the program itself takes ([`program::Program`]), so that one program's
-/// numbers never stand for another's.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+/// starts it, the model of each level and the context at which a session on it is compacted, when a session that waits
+/// is kept warm, and, for a program that reports no cost, what each model's tokens cost. Each is checked against what
+/// the program itself takes ([`program::Program`]), so that one program's numbers never stand for another's.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Program {
     /// The command that starts the program: its name, or a path to it.
     pub command: String,
     /// The model of each level, by the level's name, as the program takes a model's name.
     pub models: BTreeMap<String, String>,
-    /// The context at which the program compacts a line's session, in tokens, given it on every round; no line drawn
-    /// from the line's history lowers it, and the engine begins no new session for a session's size (decision
-    /// `a-session-is-compacted-at-the-installations-number`). Within the range the program takes.
-    #[serde(default = "compact_at")]
-    pub compact_at: u64,
+    /// The context at which the program compacts a line's session, in tokens, by the level's name: a round is given the
+    /// number of the level it runs at, since each level's model has a context window of its own. No line drawn from the
+    /// line's history lowers it, and the engine begins no new session for a session's size (decision
+    /// `a-session-is-compacted-at-the-installations-number`). Each within the range the program takes.
+    pub compact_at: BTreeMap<String, u64>,
     /// How long after a session's last call a line that waits has it sent a keep-warm ping, in minutes: before the
     /// program's prompt cache lets it go, time for the ping and a few tries again a minute apart. How many keep-warm
     /// pings a wait is worth is not set here: it follows from the prices of the session's model, as the work's own
     /// reports of its calls tell them. Of a program that keeps no cache, no session is kept warm.
     #[serde(default = "warm_minutes")]
     pub warm_minutes: u64,
+    /// What each model's tokens cost, by the model's name as the program takes it, for a program that reports no cost
+    /// of its rounds ([`program::Program::reports_cost`]): every level's model has its prices, and a round's cost is
+    /// its calls' tokens at them. A program that reports its cost is given none: its own reports price its calls
+    /// (decision `a-cost-not-reported-is-priced-from-reports-or-not-known`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prices: BTreeMap<String, ModelPrices>,
 }
 
-fn compact_at() -> u64 {
-    500_000
+/// What a model's tokens cost, in dollars a million tokens: one sent fresh, one read from the prompt cache, and one
+/// that comes back, as the service's page of prices gives them.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelPrices {
+    pub input: f64,
+    pub cached: f64,
+    pub output: f64,
+}
+
+impl ModelPrices {
+    /// The prices as a call is priced at them: dollars a million tokens are millionths of a dollar a token.
+    pub fn prices(&self) -> driver::prices::Prices {
+        driver::prices::Prices {
+            input: self.input,
+            read: self.cached,
+            output: Some(self.output),
+        }
+    }
 }
 
 fn warm_minutes() -> u64 {
@@ -448,10 +471,45 @@ impl Program {
             }
         }
         let (least, most) = program.compact_range();
-        if !(least..=most).contains(&self.compact_at) {
+        for level in levels.keys().filter(|level| !self.compact_at.contains_key(*level)) {
             wrong.push(format!(
-                "{key}.compact_at: {name} compacts a session within {least} and {most} tokens"
+                "{key}.compact_at: level {level:?} has no context at which a session is compacted"
             ));
+        }
+        for (level, at) in &self.compact_at {
+            if !levels.contains_key(level) {
+                wrong.push(format!("{key}.compact_at.{level}: there is no level {level:?}"));
+            } else if !(least..=most).contains(at) {
+                wrong.push(format!(
+                    "{key}.compact_at.{level}: {name} compacts a session within {least} and {most} tokens"
+                ));
+            }
+        }
+        if program.reports_cost() {
+            if !self.prices.is_empty() {
+                wrong.push(format!(
+                    "{key}.prices: {name} reports what its rounds cost, which prices its calls: take the prices out"
+                ));
+            }
+        } else {
+            // Each model once, whichever levels name it.
+            let unpriced: std::collections::BTreeSet<&String> = (self.models.values())
+                .filter(|model| !self.prices.contains_key(*model))
+                .collect();
+            for model in unpriced {
+                wrong.push(format!(
+                    "{key}.prices: {name} reports no cost, and the model {model:?} has no prices: write its input, \
+                     cached and output prices, in dollars a million tokens, as [{key}.prices.\"{model}\"]"
+                ));
+            }
+            for (model, prices) in &self.prices {
+                let all = [prices.input, prices.cached, prices.output];
+                if !all.iter().all(|p| p.is_finite() && *p >= 0.0) {
+                    wrong.push(format!(
+                        "{key}.prices.{model:?}: a price is a number of dollars a million tokens, none below nothing"
+                    ));
+                }
+            }
         }
         if let Some(cache) = program.cache_ms()
             && self.warm_minutes.saturating_mul(MINUTE) >= cache
@@ -612,7 +670,14 @@ const KEEPING_WARM: &str = "sessions.{key}: whether the sessions of works that w
 /// What the settings are told where they name `sessions.context_limit`, where the context at which a session is
 /// compacted once was.
 const CONTEXT_LIMIT: &str = "sessions.context_limit: the number is the context at which the agents' program compacts a \
-     line's session, and nothing is limited by it: write it as compact_at in [agents.programs.<program>].";
+     line's session, and nothing is limited by it: write it as compact_at.<level> in [agents.programs.<program>], for each \
+     level.";
+
+/// What the settings are told where a program's table gives one context to compact every session at, which each level
+/// gives now, `{name}` the program's.
+const COMPACT_AT_BY_LEVEL: &str = "agents.programs.{name}.compact_at: each level's model has a context window of its \
+     own, so the context at which a session is compacted is given for each level: write a table \
+     [agents.programs.{name}.compact_at] with each level's number, by the level's name, as install.sample.toml shows.";
 
 /// What the settings are told where they name `agents.owner_language`, where the owner's language once was.
 const OWNER_LANGUAGE: &str = "agents.owner_language: the owner's language is the owner's, not the agents': take it \
@@ -723,7 +788,7 @@ impl Settings {
             (
                 sessions.is_some_and(|sessions| sessions.contains_key("compact_at")),
                 "sessions.compact_at".to_string(),
-                "compact_at",
+                "compact_at.<level>",
             ),
             (
                 sessions.is_some_and(|sessions| sessions.contains_key("warm_minutes")),
@@ -737,6 +802,17 @@ impl Settings {
             .collect();
         if !own.is_empty() {
             return Err(own.join("\n"));
+        }
+        // A program's one context to compact at, where settings written before each level had its own hold it.
+        let tables = agents
+            .and_then(|agents| agents.get("programs"))
+            .and_then(|p| p.as_table());
+        let single: Vec<String> = (tables.into_iter().flatten())
+            .filter(|(_, table)| table.get("compact_at").is_some_and(|at| at.is_integer()))
+            .map(|(name, _)| COMPACT_AT_BY_LEVEL.replace("{name}", name))
+            .collect();
+        if !single.is_empty() {
+            return Err(single.join("\n"));
         }
         // Settings of the one project an installation once had are told where its tables went.
         let moved: Vec<&str> = (["project", "github"].into_iter())
@@ -946,6 +1022,17 @@ impl Settings {
         })
     }
 
+    /// The context at which the program in use compacts the session of a round at this level, as its table gives it;
+    /// or why there is none, in words, which settings that were read never say of one of their levels.
+    pub fn compact_at(&self, level: &str) -> Result<u64, String> {
+        (self.program().compact_at.get(level).copied()).ok_or_else(|| {
+            format!(
+                "agents.programs.{}.compact_at: level {level:?} has no context at which a session is compacted",
+                self.agents.program
+            )
+        })
+    }
+
     /// The level a round of this cell, for an item at this level, runs at, and the model of that level of the program
     /// in use; or why it cannot run, in words.
     fn model_of(&self, item_level: Option<&str>, cell: &CellSpec) -> Result<(String, String), String> {
@@ -1036,7 +1123,7 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SAMPLE: &str = include_str!("../install.sample.toml");
@@ -1046,8 +1133,9 @@ mod tests {
         Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program")
     }
 
-    /// An agents' program that keeps no prompt cache, as Claude's command line would be without one.
-    struct Uncached;
+    /// An agents' program that keeps no prompt cache and reports no cost, as Claude's command line would be without
+    /// either.
+    pub(crate) struct Uncached;
 
     impl program::Program for Uncached {
         fn name(&self) -> &str {
@@ -1128,11 +1216,11 @@ mod tests {
         fn directory_faults(&self, directory: &Path) -> Vec<String> {
             claude::Claude.directory_faults(directory)
         }
-        fn making_token(&self, command: &str) -> String {
-            claude::Claude.making_token(command)
+        fn adding(&self, command: &str) -> String {
+            claude::Claude.adding(command)
         }
-        fn token_life_ms(&self) -> u64 {
-            claude::Claude.token_life_ms()
+        fn token_life_ms(&self) -> Option<u64> {
+            None
         }
         fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String {
             claude::Claude.service(env)
@@ -1150,7 +1238,13 @@ mod tests {
             (1, 10)
         }
         fn price_shape(&self) -> program::PriceShape {
-            claude::Claude.price_shape()
+            program::PriceShape {
+                output: None,
+                ..claude::Claude.price_shape()
+            }
+        }
+        fn reports_cost(&self) -> bool {
+            false
         }
     }
 
@@ -1166,10 +1260,13 @@ mod tests {
         assert_eq!((budget.work, budget.let_on), (5_000_000, 2_000_000));
         assert!(settings.agents.env.is_empty());
         assert_eq!(
-            (settings.program().compact_at, settings.program().warm_minutes),
-            (compact_at(), warm_minutes()),
-            "the sample sets each at its default"
+            settings.program().warm_minutes,
+            warm_minutes(),
+            "the sample sets it at its default"
         );
+        let levels = ["1", "2", "3", "4"].map(|level| (level.to_string(), 500_000));
+        assert_eq!(settings.program().compact_at, BTreeMap::from(levels));
+        assert!(settings.program().prices.is_empty(), "claude reports its cost");
         assert_eq!(
             settings.policy(&settings.in_use(programs()).unwrap()).samples,
             19,
@@ -1247,13 +1344,14 @@ mod tests {
         );
     }
 
+    // Each level has its own context at which a session is compacted, within what the program takes, and a round is
+    // given its level's; a level without one, one for no level, and the one number for every level that settings held
+    // before are refused by their keys. Fails where one number stands for every level, as when the context of a model
+    // with a smaller window than another's was the other's. Microseconds each.
     #[test]
-    fn a_session_is_compacted_at_500000_tokens_where_none_is_set_and_only_what_the_program_takes_is_read() {
-        let of = |at: &str| SAMPLE.replace("compact_at = 500000", &format!("compact_at = {at}"));
-        let without = SAMPLE.replace("compact_at = 500000\n", "");
-        assert_ne!(without, SAMPLE, "the sample sets it");
-        let settings = Settings::read(&without, &programs()).expect("it reads without");
-        assert_eq!(settings.program().compact_at, 500_000);
+    fn each_level_has_its_own_context_to_compact_at_and_one_number_for_all_is_refused() {
+        let of = |at: &str| SAMPLE.replace("2 = 500000", &format!("2 = {at}"));
+        assert_ne!(of("1"), SAMPLE, "the sample sets level 2's");
         // The program compacts within 100,000 and 1,000,000 tokens: outside that it is refused, by its key.
         for (at, read) in [
             ("99999", false),
@@ -1262,14 +1360,95 @@ mod tests {
             ("1000001", false),
             ("0", false),
         ] {
-            let result = Settings::read(&of(at), &programs());
-            match result {
-                Ok(settings) if read => assert_eq!(settings.program().compact_at.to_string(), at),
+            match Settings::read(&of(at), &programs()) {
+                Ok(settings) if read => {
+                    assert_eq!(settings.compact_at("2").map(|n| n.to_string()), Ok(at.to_string()));
+                    assert_eq!(settings.compact_at("1"), Ok(500_000), "each level its own");
+                }
                 Ok(_) => panic!("{at} is no context the program compacts at"),
                 Err(why) if read => panic!("{at}: {why}"),
-                Err(why) => assert!(why.contains("agents.programs.claude.compact_at"), "{at}: {why}"),
+                Err(why) => assert!(why.contains("agents.programs.claude.compact_at.2: "), "{at}: {why}"),
             }
         }
+        let without = SAMPLE.replace("2 = 500000\n", "");
+        assert_eq!(
+            Settings::read(&without, &programs()).expect_err("refused"),
+            "agents.programs.claude.compact_at: level \"2\" has no context at which a session is compacted"
+        );
+        let extra = SAMPLE.replace("4 = 500000", "4 = 500000\n5 = 500000");
+        assert_eq!(
+            Settings::read(&extra, &programs()).expect_err("refused"),
+            "agents.programs.claude.compact_at.5: there is no level \"5\""
+        );
+        let table = "[agents.programs.claude.compact_at]\n1 = 500000\n2 = 500000\n3 = 500000\n4 = 500000\n";
+        assert!(SAMPLE.contains(table), "the sample's table");
+        let single = (SAMPLE.replace(table, ""))
+            .replace("command = \"claude\"\n", "command = \"claude\"\ncompact_at = 500000\n");
+        let refused = Settings::read(&single, &programs()).expect_err("refused");
+        assert!(refused.starts_with("agents.programs.claude.compact_at: "), "{refused}");
+        assert!(refused.contains("[agents.programs.claude.compact_at]"), "{refused}");
+    }
+
+    // A program that reports no cost is given each level's model's prices, and a round's calls are priced at them; one
+    // that reports its cost is given none, its reports pricing its calls. Fails where a level's model of a program that
+    // reports no cost may go without prices, as its rounds would then cost what is not known and pause every work, or
+    // where prices given a program that reports its cost are taken. Microseconds each.
+    #[test]
+    fn a_program_that_reports_no_cost_has_each_models_prices_and_one_that_reports_has_none() {
+        let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
+        let in_use = SAMPLE.replace("program = \"claude\"", "program = \"uncached\"");
+        let models = "models = { 1 = \"claude-sonnet-5-5\", 2 = \"claude-haiku-5-5\", 3 = \"claude-sonnet-5-5\", \
+                      4 = \"claude-opus-5-5\" }\ncompact_at = { 1 = 5, 2 = 5, 3 = 5, 4 = 5 }";
+        let priced =
+            |prices: &str| format!("{in_use}\n[agents.programs.uncached]\ncommand = \"uncached\"\n{models}\n{prices}");
+        let haiku = "[agents.programs.uncached.prices.\"claude-haiku-5-5\"]\ninput = 1.0\ncached = 0.1\noutput = 5.0\n";
+        let sonnet =
+            "[agents.programs.uncached.prices.\"claude-sonnet-5-5\"]\ninput = 3.0\ncached = 0.3\noutput = 15.0\n";
+        let opus = "[agents.programs.uncached.prices.\"claude-opus-5-5\"]\ninput = 5.0\ncached = 0.5\noutput = 25.0\n";
+        let read = Settings::read(&priced(&format!("{haiku}{sonnet}{opus}")), &both).expect("every model priced");
+        assert_eq!(
+            read.program().prices["claude-sonnet-5-5"].prices(),
+            driver::prices::Prices {
+                input: 3.0,
+                read: 0.3,
+                output: Some(15.0)
+            }
+        );
+        // A model two levels name is said once, with another model with no prices named by a level between them.
+        let refused = Settings::read(&priced(opus), &both).expect_err("refused");
+        for model in ["claude-sonnet-5-5", "claude-haiku-5-5"] {
+            let said = format!("the model \"{model}\" has no prices");
+            assert_eq!(refused.matches(&said).count(), 1, "{refused}");
+        }
+        let refused = Settings::read(&priced(&format!("{haiku}{opus}")), &both).expect_err("refused");
+        assert_eq!(
+            refused,
+            "agents.programs.uncached.prices: uncached reports no cost, and the model \"claude-sonnet-5-5\" has no \
+             prices: write its input, cached and output prices, in dollars a million tokens, as \
+             [agents.programs.uncached.prices.\"claude-sonnet-5-5\"]"
+        );
+        let below = opus.replace("cached = 0.5", "cached = -0.5");
+        let refused = Settings::read(&priced(&format!("{haiku}{sonnet}{below}")), &both).expect_err("refused");
+        assert!(
+            refused.starts_with("agents.programs.uncached.prices.\"claude-opus-5-5\": "),
+            "{refused}"
+        );
+        let missing = opus.replace("output = 25.0\n", "");
+        assert!(
+            Settings::read(&priced(&format!("{haiku}{sonnet}{missing}")), &both).is_err(),
+            "a price left out"
+        );
+        // Claude's command line reports its cost.
+        let claude = SAMPLE.replace(
+            "[agents.programs.claude.compact_at]",
+            "[agents.programs.claude.prices.\"claude-opus-5-5\"]\ninput = 5.0\ncached = 0.5\noutput = 25.0\n\n\
+             [agents.programs.claude.compact_at]",
+        );
+        assert_eq!(
+            Settings::read(&claude, &programs()).expect_err("refused"),
+            "agents.programs.claude.prices: claude reports what its rounds cost, which prices its calls: take the \
+             prices out"
+        );
     }
 
     #[test]
@@ -1972,7 +2151,7 @@ mod tests {
         let refused = Settings::read(&old, &programs()).expect_err("refused");
         assert!(refused.contains("sessions.context_limit"), "{refused}");
         assert!(
-            refused.contains("compact_at in [agents.programs.<program>]"),
+            refused.contains("compact_at.<level> in [agents.programs.<program>]"),
             "{refused}"
         );
     }
@@ -2043,7 +2222,7 @@ mod tests {
             (
                 "sessions.compact_at",
                 format!("{SAMPLE}\n[sessions]\ncompact_at = 500000\n"),
-                "compact_at in",
+                "compact_at.<level> in",
             ),
             (
                 "sessions.warm_minutes",
@@ -2075,7 +2254,8 @@ mod tests {
             refused,
             "agents.program: there is no agents' program named \"other\"; the engine runs its rounds with one of claude"
         );
-        let table = format!("{SAMPLE}\n[agents.programs.other]\ncommand = \"other\"\nmodels = {{}}\n");
+        let table =
+            format!("{SAMPLE}\n[agents.programs.other]\ncommand = \"other\"\nmodels = {{}}\ncompact_at = {{}}\n");
         let refused = Settings::read(&table, &programs()).expect_err("refused");
         assert_eq!(
             refused,
@@ -2108,25 +2288,33 @@ mod tests {
         );
         let models = "models = { 1 = \"claude-haiku-5-5\", 2 = \"claude-sonnet-5-5\", 3 = \"claude-opus-5-5\", \
                       4 = \"claude-fable-5-1\" }";
+        let prices = [
+            "claude-haiku-5-5",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-fable-5-1",
+        ]
+        .map(|model| format!("prices.\"{model}\" = {{ input = 1.0, cached = 0.1, output = 5.0 }}\n"))
+        .concat();
         let table = |compact: u64| {
             format!(
-                "{in_use}\n[agents.programs.uncached]\ncommand = \"uncached\"\ncompact_at = {compact}\n\
-                 warm_minutes = 600\n{models}\n"
+                "{in_use}\n[agents.programs.uncached]\ncommand = \"uncached\"\n\
+                 compact_at = {{ 1 = {compact}, 2 = 5, 3 = 5, 4 = 5 }}\nwarm_minutes = 600\n{models}\n{prices}"
             )
         };
         assert_eq!(
             Settings::read(&table(500_000), &both).expect_err("refused"),
-            "agents.programs.uncached.compact_at: uncached compacts a session within 1 and 10 tokens"
+            "agents.programs.uncached.compact_at.1: uncached compacts a session within 1 and 10 tokens"
         );
         let read = Settings::read(&table(5), &both).expect("a program that keeps no cache pings at no time");
-        assert_eq!(read.program().compact_at, 5);
+        assert_eq!(read.compact_at("1"), Ok(5));
         assert_eq!(
             read.policy(&read.in_use(both).unwrap()).warm,
             None,
             "a program that keeps no cache"
         );
         assert_eq!(
-            read.agents.programs["claude"].compact_at, 500_000,
+            read.agents.programs["claude"].compact_at["1"], 500_000,
             "Claude's own number"
         );
     }
