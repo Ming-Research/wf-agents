@@ -115,56 +115,34 @@ pub fn environment(data: &Path, commits: &Commits, whose: Whose) -> Vec<(String,
     ]
 }
 
-/// The message of the squash that merges a work, from the messages of its commits, oldest first: one commit gives its
-/// message, several give each its first line after a star and then the rest, the lines that name an item or a work left
-/// out, whichever item and work they name, and the commits' `Co-authored-by` lines, each once, go to the end, where the
-/// host reads them, before the work's own two lines. `tidy` is given each piece the commits' agents wrote, to make it
-/// fit to publish.
-pub fn squashed(commits: &Commits, whose: Whose, messages: &[String], tidy: &dyn Fn(&str) -> String) -> String {
+/// The message of the squash that merges a work: what the work wrote of itself (`about`), with every line left out that
+/// names an item or a work, whichever, or that is a co-author's line, so that what the work wrote says neither another
+/// item nor another author; then the `Co-authored-by` lines of the work's commits (`messages`), each once, where the host
+/// reads them; then the work's own two lines. No commit's own words are in it: the commits of a work say how it was made,
+/// scratch, revert and work in progress among it, which the work's merge on main does not. `tidy` is given what the work
+/// wrote and each co-author's name, to make them fit to publish.
+pub fn squashed(
+    commits: &Commits,
+    whose: Whose,
+    about: &str,
+    messages: &[String],
+    tidy: &dyn Fn(&str) -> String,
+) -> String {
     let (item_line, work_line) = whose.lines(commits);
-    let mut co_authors: Vec<String> = Vec::new();
-    let mut parts: Vec<(String, String)> = Vec::new();
-    for message in messages {
-        let mut subject = None;
-        let mut rest: Vec<&str> = Vec::new();
-        for line in message.lines() {
-            let said = line.trim_end();
-            if is_one_of_the_lines(commits, said) {
-                continue;
-            }
-            if let Some(author) = co_author(said, tidy) {
-                if !co_authors.iter().any(|seen| seen.eq_ignore_ascii_case(&author)) {
-                    co_authors.push(author);
-                }
-                continue;
-            }
-            if subject.is_none() {
-                subject = Some(said);
-            } else {
-                rest.push(said);
-            }
+    let written: Vec<&str> = about
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !is_one_of_the_lines(commits, line) && co_author(line, tidy).is_none())
+        .collect();
+    let text = tidy(&written.join("\n"));
+    let mut ending: Vec<String> = Vec::new();
+    for line in messages.iter().flat_map(|message| message.lines()) {
+        if let Some(author) = co_author(line.trim_end(), tidy)
+            && !ending.iter().any(|seen| seen.eq_ignore_ascii_case(&author))
+        {
+            ending.push(author);
         }
-        let body = rest.join("\n");
-        // default: a message whose lines were all the engine's own or co-author lines has an empty subject, which is
-        // what it holds.
-        parts.push((subject.unwrap_or_default().to_string(), body.trim().to_string()));
     }
-    let text = match parts.as_slice() {
-        [] => String::new(),
-        [(_, body)] => tidy(body),
-        many => many
-            .iter()
-            .map(|(subject, body)| {
-                if body.is_empty() {
-                    format!("* {}", tidy(subject))
-                } else {
-                    format!("* {}\n\n{}", tidy(subject), tidy(body))
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-    };
-    let mut ending: Vec<String> = co_authors;
     ending.push(item_line);
     ending.push(work_line);
     let ending = ending.join("\n");

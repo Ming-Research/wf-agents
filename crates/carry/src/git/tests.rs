@@ -722,7 +722,8 @@ async fn the_checks_merge_of_main_ends_with_the_lines_and_is_known_as_the_engine
     assert_eq!(take_in(dir, &main, &repo.project, WHOSE).await.unwrap(), (other, false));
 }
 
-// The messages of the work's own commits are what the squash that merges it gathers: its merges of main are left out.
+// The messages of the work's own commits are what the squash that merges it reads the co-authors from: its merges of main
+// are left out.
 #[tokio::test]
 async fn the_works_messages_are_those_of_its_own_commits_oldest_first_without_the_merges() {
     let repo = Repo::new("true");

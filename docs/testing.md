@@ -129,12 +129,24 @@ of each part.
    a-defect-is-seen-before-it-is-fixed), which runs in CI, as no tool an agent has opens one (principle
    no-tool-opens-a-browser). A browser test of the page waits on a condition with `expect.poll`, never for a fixed time,
    and the bound of that wait and a test's own limit are set once, in the browser project of `client/vite.config.ts`:
-   the machine that runs the tests runs other work too, so what a test waits for takes longer at times.
+   the machine that runs the tests runs other work too, so what a test waits for takes longer at times. The browser
+   project runs its files one at a time (`fileParallelism: false`: it costs the stage about 3 % of its time and ends the
+   files' fight for the processor and for the one shared `localStorage`; the measurement is in
+   research/browser-files-in-turn-measured.md), and a test that reads a pixel of a scene that animates stops the
+   scene's own clock first, so that two reads see one picture. Every test in
+   Node and in the stand-in is run with a `fetch` that refuses a request the test did not stub and fails the test,
+   naming the address (`client/src/no-unstubbed-fetch.ts`, in the unit project's `setupFiles`); a test that needs an
+   answer stubs `fetch` itself.
    One test in Node reads every stylesheet of the page and fails on a raw colour, size or space in any but `tokens.css`
    (principle no-raw-values-in-styles); a value that cannot be a named one is listed in that test with its reason.
 
 9. A test that fails and then passes on the same commit is a fault of the test or of the code, never noise: it is
-   kept as an observation that becomes an item (decision a-red-the-change-did-not-make-is-not-sent-back).
+   kept as an observation that becomes an item (decision a-red-the-change-did-not-make-is-not-sent-back). The repair
+   makes the test wait for what it needs, an event the code under test makes that the test can see, and never for a
+   time that stands for it. Where a limit of real time is the thing under test, or a window must stay empty, the test
+   sets it short and a slow machine only lengthens it. In the `host::github` tests no upper bound on elapsed time is
+   below 30 s, since such a bound measures the machine; two events that must come together are compared by the stamps
+   the fake GitHub gives each of them.
 
 ## Each cell's words
 
