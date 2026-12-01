@@ -15,6 +15,7 @@
 import { playwright } from '@vitest/browser-playwright';
 import react from '@vitejs/plugin-react';
 import { configDefaults, defineConfig } from 'vitest/config';
+import { SKIPPED_VARIABLE, skippedTestFiles } from './build/skipped';
 import { sourceStampPlugin } from './build/stamp';
 
 // default: the development server reaches the engine at its own address where none is given; this is the tool's setting
@@ -22,6 +23,10 @@ import { sourceStampPlugin } from './build/stamp';
 const target = process.env.WF_AGENTS_URL ?? 'http://127.0.0.1:7490';
 
 const BROWSER_TESTS = 'src/**/*.browser.test.tsx';
+
+// The files of the tests that a run leaves out: those of the groups of `.config/nightly.toml` that its change does not
+// touch, which the full workflow names (`build/skipped.ts`). A run that names none leaves out none.
+const SKIPPED = skippedTestFiles(process.env[SKIPPED_VARIABLE]);
 
 export default defineConfig({
   plugins: [react(), sourceStampPlugin()],
@@ -38,7 +43,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'unit',
-          exclude: [...configDefaults.exclude, BROWSER_TESTS],
+          exclude: [...configDefaults.exclude, BROWSER_TESTS, ...SKIPPED],
           // A request a test did not stub fails it, naming the address (the file's own words say why).
           setupFiles: ['./src/no-unstubbed-fetch.ts'],
         },
@@ -48,6 +53,7 @@ export default defineConfig({
         test: {
           name: 'browser',
           include: [BROWSER_TESTS],
+          exclude: [...configDefaults.exclude, ...SKIPPED],
           // After the `unit` project, which has the default 0: the groups run from the lowest number to the highest,
           // and a project of a group starts when the one before has finished.
           sequence: { groupOrder: 1 },
