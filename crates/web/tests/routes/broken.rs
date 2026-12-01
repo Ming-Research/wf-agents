@@ -175,6 +175,8 @@ fn kept(path: &Path) {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: Vec::new(),
+            root: false,
         };
         driver.add(at(0), new).unwrap();
     }

@@ -222,6 +222,8 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: Vec::new(),
+            root: false,
         };
         let (_, work, _, _) = driver.add(work::Time(START), new).unwrap();
         driver

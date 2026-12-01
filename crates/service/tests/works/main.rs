@@ -65,6 +65,8 @@ pub fn new_item(title: &str, depends_on: &[u64]) -> NewItem {
         why: None,
         waits_for: Vec::new(),
         follow: false,
+        under: Vec::new(),
+        root: false,
     }
 }
 
@@ -79,8 +81,23 @@ pub fn act_on(
     (answer.try_recv().expect("the loop answers at once"), taken)
 }
 
-/// Adds the item through the loop, which must take it.
+/// Adds the item through the loop, which must take it. An item with no place, under an item or as a root, stands under
+/// a root of its own ([`home`]).
 pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
+    let item = if item.root || !item.under.is_empty() {
+        item
+    } else {
+        let (home, _) = add_placed(service, home());
+        NewItem {
+            under: vec![home],
+            ..item
+        }
+    };
+    add_placed(service, item)
+}
+
+/// Adds the item, which has its place, through the loop, which must take it.
+fn add_placed(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
     let (reply, mut answer) = oneshot::channel();
     service.take(Message::Add { item, reply }).expect("the loop takes it");
     let (item, work, _) = answer
@@ -88,6 +105,33 @@ pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) 
         .expect("the loop answers at once")
         .expect("the item is added");
     (item, work)
+}
+
+/// A root of the tree, paused for good with a reason: the item an item a test adds with no place stands under.
+pub fn home() -> NewItem {
+    NewItem {
+        title: "Home".to_string(),
+        level: "1".to_string(),
+        project: "trial".to_string(),
+        flow: "deliver".to_string(),
+        why: Some("The home of the items a test adds with no place.".to_string()),
+        root: true,
+        ..NewItem::default()
+    }
+}
+
+/// The flow of a deliverable item as the repository defines it (`flow/deliver`), which the root of the tree the items
+/// of the tests stand under runs on.
+pub fn deliver_flow() -> Compiled {
+    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+        .expect("the deliver flow is read");
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        texts: driver::texts(),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the deliver flow compiles")
 }
 
 /// When the tests' clock starts: 2026-11-10, at midnight.
@@ -401,11 +445,17 @@ impl Trial {
 
     /// Adds an item with a request, depending on these items.
     pub fn add(&mut self, title: &str, depends_on: &[u64]) -> (ItemNumber, WorkNumber) {
+        let (home, _) = self.add_placed(home());
+        self.add_placed(NewItem {
+            under: vec![home],
+            ..new_item(title, depends_on)
+        })
+    }
+
+    /// Adds an item, which has its place.
+    fn add_placed(&mut self, item: NewItem) -> (ItemNumber, WorkNumber) {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Add {
-            item: new_item(title, depends_on),
-            reply,
-        });
+        self.take(Message::Add { item, reply });
         let (item, work, _) = answer
             .try_recv()
             .expect("the loop answers at once")
@@ -619,7 +669,7 @@ fn open(
         tests_tool: None,
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
-    Service::open(Box::new(store), vec![trial_flow()], carriers, clock).expect("the loop opens")
+    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).expect("the loop opens")
 }
 
 /// The model every round of the agents runs on where their sessions are kept warm.

@@ -12,7 +12,7 @@ use service::{Act, Acted, Carriers, Fault, Message, Round, RoundReply, Rounds, S
 use store::{Observations, Store, WorkNumber};
 use work::Spent;
 
-use crate::{START, Trial, act_on, add_to, new_item, trial_flow};
+use crate::{START, Trial, act_on, add_to, deliver_flow, new_item, trial_flow};
 
 /// Rounds that are ended twice: by the reply each was given with and by the one its stop is given with.
 #[derive(Default)]
@@ -133,7 +133,8 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
         tests_tool: None,
     };
     let clock = Arc::new(TokioClock::new(START));
-    let (mut service, mut inbox) = Service::open(Box::new(store), vec![trial_flow()], carriers, clock).unwrap();
+    let (mut service, mut inbox) =
+        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).unwrap();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
     assert_eq!(act_on(&mut service, work, Act::Resume), (Ok(Acted::default()), Ok(())));
     assert_eq!(

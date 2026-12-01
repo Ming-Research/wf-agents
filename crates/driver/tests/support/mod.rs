@@ -834,6 +834,8 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
         why: None,
         waits_for: Vec::new(),
         follow: false,
+        under: Vec::new(),
+        root: false,
     }
 }
 
@@ -905,6 +907,9 @@ pub struct H {
     /// How many changes the driver refused for asking for a main dependency it does not leave, each checked by
     /// [`H::held_to_a_refusal_for_a_main_not_left`].
     pub not_main_refused: usize,
+    /// The item that every item a test adds with no place stands under: added as a root when the first of them is added,
+    /// and paused for good with a reason, so that its work, which waits for them all, never ends.
+    pub home: Option<ItemNumber>,
 }
 
 /// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
@@ -969,7 +974,11 @@ impl H {
 
     /// The driver opened on an empty store, with these flows, this many slots and the policy this makes, each time it
     /// is opened: it has nothing to do.
-    pub fn with_policy(flows: Vec<Compiled>, slots: usize, policy: Option<fn() -> driver::Policy>) -> Self {
+    pub fn with_policy(mut flows: Vec<Compiled>, slots: usize, policy: Option<fn() -> driver::Policy>) -> Self {
+        // The flow of the item every other stands under, where a test brings none.
+        if !flows.iter().any(|flow| flow.name == "deliver") {
+            flows.push(deliver());
+        }
         let db = Db::new();
         let made = policy.map(|make| make());
         let (opened, calls) = open_with_policy(&db, Plan::Never, flows.clone(), slots, made, None, Time(START));
@@ -999,6 +1008,7 @@ impl H {
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             detours_refused: 0,
             not_main_refused: 0,
+            home: None,
         }
     }
 
@@ -1059,8 +1069,37 @@ impl H {
         (item, work)
     }
 
+    /// The item that every item added with no place stands under: added as a root the first time it is asked for.
+    fn home(&mut self, now: Time) -> ItemNumber {
+        if let Some(home) = self.home {
+            return home;
+        }
+        let new = NewItem {
+            root: true,
+            why: Some("the home of the items a test adds with no place".to_string()),
+            ..new_item("home", &[], "deliver")
+        };
+        let (home, _, todos, _) = self.dm().add(now, new).expect("the home of the items is added");
+        self.given(&todos);
+        self.home = Some(home);
+        home
+    }
+
+    /// The item as it is added: a test that gives it no place, under an item or as a root, adds it under [`H::home`].
+    fn placed(&mut self, now: Time, new: NewItem) -> NewItem {
+        if new.root || !new.under.is_empty() {
+            return new;
+        }
+        let home = self.home(now);
+        NewItem {
+            under: vec![home],
+            ..new
+        }
+    }
+
     /// Adds an item at this time, which the driver must take unless its store stops it.
     pub fn try_add(&mut self, now: Time, new: NewItem) -> Outcome<(ItemNumber, WorkNumber)> {
+        let new = self.placed(now, new);
         let before = self.reader.items().expect("the items are read").len();
         match self.dm().add(now, new) {
             Ok((item, work, todos, _)) => {

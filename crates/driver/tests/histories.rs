@@ -415,6 +415,8 @@ impl History {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: Vec::new(),
+            root: false,
         };
         let let_on = self.room.chance(33);
         self.act(Act::Add(new));

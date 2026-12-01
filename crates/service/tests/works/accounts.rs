@@ -7,7 +7,7 @@ use service::{Carriers, Fault, KeptTokens, Scripted, Service, Token, Tokens, Tok
 use store::{AccountAct, AccountRecord, Storage, Store};
 use work::Time;
 
-use crate::{START, trial_flow};
+use crate::{START, deliver_flow, trial_flow};
 
 /// A store in a directory of its own, holding these records of accounts, a millisecond apart.
 fn holding(records: &[(&str, AccountAct)]) -> (tempfile::TempDir, Store) {
@@ -37,7 +37,7 @@ fn keeping(tokens: &Arc<KeptTokens>) -> Carriers {
 /// The loop opened on the store with the trial flow and these carriers, or what kept it from opening.
 fn opened(store: Store, carriers: Carriers) -> Result<(), Fault> {
     let clock = Arc::new(TokioClock::new(START));
-    Service::open(Box::new(store), vec![trial_flow()], carriers, clock).map(drop)
+    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).map(drop)
 }
 
 // What keeps the tokens being missing stops no start: an account in use whose token cannot be given fails each round

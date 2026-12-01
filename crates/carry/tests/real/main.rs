@@ -1343,6 +1343,8 @@ impl Real {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: Vec::new(),
+            root: false,
         };
         let (reply, mut answer) = oneshot::channel();
         self.service

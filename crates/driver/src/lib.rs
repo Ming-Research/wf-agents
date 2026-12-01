@@ -4416,6 +4416,35 @@ mod tests {
 
     use super::*;
 
+    /// The flow of a deliverable item as the repository defines it, which the root of the tree the works of a test stand
+    /// under runs on.
+    fn deliver() -> Compiled {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+        let source = flow::read(&dir).expect("the deliver flow is read");
+        let has = Has {
+            sources: [DEPENDENCIES.to_string()].into(),
+            texts: texts(),
+            acts: ["deliver".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the deliver flow compiles")
+    }
+
+    /// A root of the tree, paused for good with a reason: the item the works of a test stand under.
+    fn home(driver: &mut Driver, now: &mut Time) -> ItemNumber {
+        now.0 += 1_000;
+        let new = NewItem {
+            title: "Home".to_string(),
+            level: "1".to_string(),
+            project: "small".to_string(),
+            flow: "deliver".to_string(),
+            why: Some("The works of a test stand under it.".to_string()),
+            root: true,
+            ..NewItem::default()
+        };
+        driver.add(*now, new).expect("the home is added").0
+    }
+
     /// A writer that the owner's start runs, and the merge.
     fn flow() -> Compiled {
         let text = r#"
@@ -4465,7 +4494,8 @@ mod tests {
         let store = Store::open(dir.path().join("store.db")).expect("the store opens");
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) =
-            Driver::open(Box::new(store), vec![flow()], 1, None, None, now).expect("the driver opens");
+            Driver::open(Box::new(store), vec![flow(), deliver()], 1, None, None, now).expect("the driver opens");
+        let home = home(&mut driver, &mut now);
         for i in 0..works {
             now.0 += 1_000;
             let new = NewItem {
@@ -4480,6 +4510,8 @@ mod tests {
                 why: None,
                 waits_for: Vec::new(),
                 follow: false,
+                under: vec![home],
+                root: false,
             };
             let (_, work, _, _) = driver.add(now, new).expect("the item is added");
             (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
@@ -4560,6 +4592,7 @@ mod tests {
 
     /// A work added and let on, its writer's round given to be done.
     fn added(driver: &mut Driver, now: &mut Time) -> WorkNumber {
+        let home = home(driver, now);
         now.0 += 1_000;
         let new = NewItem {
             title: "Work".to_string(),
@@ -4573,6 +4606,8 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: vec![home],
+            root: false,
         };
         let (_, work, _, _) = driver.add(*now, new).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
@@ -4614,8 +4649,8 @@ mod tests {
             changed: None,
             warm: None,
         };
-        let (mut driver, _) =
-            Driver::open(Box::new(store), vec![flow()], 10, Some(policy), None, now).expect("the driver opens");
+        let (mut driver, _) = Driver::open(Box::new(store), vec![flow(), deliver()], 10, Some(policy), None, now)
+            .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..3).map(|_| written(&mut driver, &mut now)).collect();
         for work in &works {
             hands_in(&mut driver, &mut now, *work, "merged");
@@ -4720,7 +4755,8 @@ mod tests {
         let store = Store::open(dir.path().join("store.db")).expect("the store opens");
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) =
-            Driver::open(Box::new(store), vec![waiting()], 10, None, None, now).expect("the driver opens");
+            Driver::open(Box::new(store), vec![waiting(), deliver()], 10, None, None, now).expect("the driver opens");
+        let home = home(&mut driver, &mut now);
         let add = |driver: &mut Driver, now: &mut Time, depends_on: Vec<ItemNumber>| -> (ItemNumber, WorkNumber) {
             now.0 += 1_000;
             let new = NewItem {
@@ -4735,6 +4771,8 @@ mod tests {
                 why: None,
                 waits_for: Vec::new(),
                 follow: false,
+                under: vec![home],
+                root: false,
             };
             let (item, work, _, _) = driver.add(*now, new).expect("the item is added");
             (item, work)
@@ -4820,8 +4858,8 @@ mod tests {
             changed: None,
             warm: None,
         };
-        let (mut driver, _) =
-            Driver::open(Box::new(store), vec![flow()], 10, Some(policy), None, now).expect("the driver opens");
+        let (mut driver, _) = Driver::open(Box::new(store), vec![flow(), deliver()], 10, Some(policy), None, now)
+            .expect("the driver opens");
         let work = added(&mut driver, &mut now);
         let full = reading(work, &format!("run/{}", work.0), work::Source::Full);
         (driver.happened(now, work, full)).expect("the reading is taken");
