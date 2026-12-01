@@ -148,8 +148,31 @@ fn install(dir: &Path, text: &str) -> Install {
         read: Box::new(read),
         running: read(text).unwrap(),
         declarations: BTreeMap::new(),
-        git: &["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"],
+        git: Box::new(run_git),
         priced: vec!["other".to_string()],
+    }
+}
+
+/// How the tests run git for the page: as the engine does for its own, with the repository's hooks and signing off, the
+/// user the tests' repository is given being its own.
+fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("git cannot be run: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(format!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
     }
 }
 

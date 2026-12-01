@@ -53,7 +53,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         read: Box::new(read),
         running: read(FILE).unwrap(),
         declarations: Default::default(),
-        git: &[],
+        git: Box::new(|_, _| Err("git is not used here".to_string())),
         priced: Vec::new(),
     };
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
