@@ -142,8 +142,10 @@ fn an_account_whose_limit_stands_with_a_reset_to_come_is_not_checked() {
     let (mut h, a, _) = under(&["first", "second", "third"]);
     let first_resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(first_resets));
-    // The owner takes the second; the round that met the limit is run again under it, and meets one of its own.
+    // The owner takes the second, which is checked at once; the round that met the limit is run again under it, and
+    // meets one of its own.
     h.take_account("second");
+    h.tick(Time(h.clock), Some(Found::Well));
     h.ran_under(a, "second");
     h.set_moving_on(true);
     let second_resets = Time(h.clock + HOUR);
@@ -454,18 +456,22 @@ fn a_check_to_move_to_an_account_that_began_before_it_met_its_limit_ends_nothing
     fails(&mut h, a, Failure::UsageLimit, Some(first_resets));
     let (began, account) = asked(&h).expect("a check is asked for");
     assert_eq!(account, "second");
-    // While it is under way the owner takes the account, and the round run again under it meets its limit.
+    // While it is under way the owner takes the account, which is checked at once, and the round run again under it
+    // meets its limit.
     h.take_account("second");
+    h.tick(Time(h.clock), Some(Found::Well));
     h.ran_under(a, "second");
     let second_resets = Time(h.clock + HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(second_resets));
-    assert!(h.d().outage().expect("the wait stands").holds());
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.holds());
     // The check's answer comes late: it says nothing of the limit met since.
     let late = Time(h.clock + 1);
     assert_eq!(h.tick_candidate_begun(late, began, "second", Found::Well), vec![]);
-    let outage = h.d().outage().expect("the wait stands still");
-    assert!(outage.holds(), "{outage:?}");
-    assert_eq!(outage.checked, None, "the late check was passed over");
+    let after = h.d().outage().expect("the wait stands still");
+    assert!(after.holds(), "{after:?}");
+    assert_eq!(after.checked, outage.checked, "the late check was passed over");
+    let outage = after;
     // A check that began after the limit was met counts.
     h.tick_candidate_begun(late, outage.met, "second", Found::Well);
     assert!(!h.d().outage().expect("it stands until a round comes back").holds());
