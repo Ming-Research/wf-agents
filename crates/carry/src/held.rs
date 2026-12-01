@@ -342,6 +342,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stop_knows_the_tests_it_was_given_by_their_unit_and_their_name_and_no_other() {
+        let given = Arc::new(BTreeSet::from([("carry".to_string(), "tools::tests::a".to_string())]));
+        let stop = Stop::never().known_tests(given);
+        assert!(stop.is_known("carry", "tools::tests::a"));
+        assert!(
+            !stop.is_known("other", "tools::tests::a"),
+            "a test of another unit is another test"
+        );
+        assert!(!stop.is_known("carry", "tools::tests::b"));
+        assert!(
+            !Stop::never().is_known("carry", "tools::tests::a"),
+            "a stop given none knows none"
+        );
+    }
+
+    #[test]
     fn what_was_answered_is_forgotten_once_its_answer_was_taken() {
         let held: Held<u8, &str> = Held::new();
         held.hold(1, "first").expect("held");
