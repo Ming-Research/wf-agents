@@ -9,6 +9,7 @@
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
+//! - `git_sites`, a test: git is started from one place, which gives every command the engine's settings for it.
 //! - `silent`, a test: no source takes a failed or missing value for a default without saying why beside the code.
 
 #[cfg(test)]
@@ -16,6 +17,8 @@
 extern crate test_support;
 
 mod carried;
+#[cfg(test)]
+mod git_sites;
 #[cfg(test)]
 mod names;
 mod reference;

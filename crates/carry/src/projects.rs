@@ -149,11 +149,7 @@ pub fn declared(
 /// why it cannot be read.
 fn declaration(project: &Project, beside: &flow::agents::Agents) -> Result<(Declaration, DeclarationText), String> {
     let at = format!("{}:{}", crate::host::kept_main(project), flow::agents::DECLARATION);
-    let read = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&project.repo)
-        .args(["cat-file", "blob", &at])
-        .output()
+    let read = crate::git::blocking(&project.repo, &["cat-file", "blob", &at])
         .map_err(|e| format!("git could not be run to read {at}: {e}"))?;
     if !read.status.success() {
         let said = String::from_utf8_lossy(&read.stderr).trim().to_string();
