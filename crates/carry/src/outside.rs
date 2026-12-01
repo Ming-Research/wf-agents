@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use driver::{Found, Said};
-use service::{Clock, Heard, Network, Outside, SystemClock, Token, Tokens};
+use service::{Account, Clock, Heard, Network, Outside, SystemClock, Token, Tokens};
 use tokio::process::Command;
 use work::Time;
 
@@ -137,10 +137,10 @@ impl Check {
         })
     }
 
-    /// What is heard under the account of this name: with none, that none is in use, nothing run; its credential not
-    /// given, a command line that cannot run; else as [`Check::found`] finds it.
-    async fn under(&self, account: Option<String>) -> Heard {
-        match account::credential_of(&self.tokens, account.as_deref(), &self.said.no_account).await {
+    /// What is heard under the account: with none, that none is in use, nothing run; its credential not given, a command
+    /// line that cannot run; else as [`Check::found`] finds it.
+    async fn under(&self, account: Option<Account>) -> Heard {
+        match account::credential_of(&self.tokens, account.as_ref(), &self.said.no_account).await {
             Ok(credential) => self.found(&credential).await,
             Err(why) => Check::cannot(why),
         }
@@ -152,9 +152,7 @@ impl Check {
         let (tokens, named) = (self.tokens.clone(), account.clone());
         let entered = tokio::task::spawn_blocking(move || {
             tokens.prepare_login(&named)?;
-            tokens
-                .enter_login(&named)
-                .unwrap_or_else(|| Err(format!("{named} has no login directory")))
+            tokens.enter_login(&named)
         })
         .await;
         match entered {
@@ -283,7 +281,7 @@ impl Check {
 }
 
 impl Outside for Check {
-    fn check(&self, account: Option<String>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(self.under(account))
     }
 
@@ -304,6 +302,14 @@ mod tests {
     use driver::Window;
 
     use super::*;
+
+    /// The account of this name, whose credential is a token, as the carriers are handed it.
+    fn token_account(name: &str) -> Account {
+        Account {
+            name: name.to_string(),
+            kind: store::AccountKind::Token,
+        }
+    }
 
     /// A network that is reached, or not.
     struct Reached(bool);
@@ -435,7 +441,7 @@ mod tests {
         let mut check = check(dir.path(), &answering(ANSWERED), true);
         // What it asks is the words' `request`, whatever they are.
         check.said.request = "Say pong.".to_string();
-        let heard = check.check(Some("work".to_string())).await;
+        let heard = check.check(Some(token_account("work"))).await;
         assert_eq!(heard.found, Found::Well);
         assert_eq!(
             heard.usage,
@@ -487,7 +493,7 @@ mod tests {
         assert!(calls(dir.path()).is_empty(), "nothing is run");
         // The network down: no request is made.
         let offline = check(dir.path(), &answering(ANSWERED), false)
-            .check(Some("work".to_string()))
+            .check(Some(token_account("work")))
             .await;
         assert!(
             matches!(
@@ -504,7 +510,7 @@ mod tests {
         // The service overloaded, and the account at its usage limit, as the short request's failure tells them; the
         // limit is a window at its limit, as the service names it.
         let overloaded = check(dir.path(), &answering(OVERLOADED), true)
-            .check(Some("work".to_string()))
+            .check(Some(token_account("work")))
             .await;
         assert!(
             matches!(
@@ -517,7 +523,7 @@ mod tests {
             "{overloaded:?}"
         );
         let limited = check(dir.path(), &answering(LIMITED), true)
-            .check(Some("work".to_string()))
+            .check(Some(token_account("work")))
             .await;
         assert_eq!(
             limited.found,
@@ -547,7 +553,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut check = check(dir.path(), &answering(ANSWERED), true);
         check.network = Arc::new(Panics);
-        let heard = check.check(Some("work".to_string())).await;
+        let heard = check.check(Some(token_account("work"))).await;
         let Found::Down { failure, why, .. } = &heard.found else {
             panic!("{heard:?}");
         };
@@ -561,7 +567,9 @@ mod tests {
     async fn the_check_says_the_program_s_words_without_the_token_and_a_limit_it_named_no_window_of() {
         let dir = tempfile::tempdir().unwrap();
         let said_back = "echo 'Invalid bearer token sk-ant-oat01-secret' >&2; exit 1";
-        let heard = check(dir.path(), said_back, true).check(Some("work".to_string())).await;
+        let heard = check(dir.path(), said_back, true)
+            .check(Some(token_account("work")))
+            .await;
         let Found::Down { failure, why, .. } = &heard.found else {
             panic!("{heard:?}");
         };
@@ -573,7 +581,7 @@ mod tests {
 {"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit · resets 9pm (UTC)","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}"#;
         let dir = tempfile::tempdir().unwrap();
         let heard = check(dir.path(), &answering(words), true)
-            .check(Some("work".to_string()))
+            .check(Some(token_account("work")))
             .await;
         let Found::Down {
             failure: Failure::UsageLimit,
@@ -596,7 +604,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut check = check(dir.path(), &answering(words), true);
         check.clock = Arc::new(Broken);
-        let heard = check.check(Some("work".to_string())).await;
+        let heard = check.check(Some(token_account("work"))).await;
         let Found::Down {
             failure: Failure::UsageLimit,
             why,
@@ -623,7 +631,7 @@ mod tests {
         let given = lines(dir.path(), "given");
         assert_eq!(given.len(), 1);
         assert!(given[0].starts_with("sk-ant-oat01-fresh "), "{given:?}");
-        let heard = check.check(Some("home".to_string())).await;
+        let heard = check.check(Some(token_account("home"))).await;
         let Found::Down { failure, why, .. } = heard.found else {
             panic!("a token not given is no outside well");
         };
@@ -663,7 +671,7 @@ mod tests {
                     *text = limit.clone();
                 }
             }
-            let heard = check.check(Some("work".to_string())).await;
+            let heard = check.check(Some(token_account("work"))).await;
             let Found::Down { failure, resets, .. } = &heard.found else {
                 panic!("{changed}: {heard:?}");
             };
@@ -677,7 +685,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut check = check(dir.path(), "", true);
         check.command = dir.path().join("missing").display().to_string();
-        let heard = check.check(Some("work".to_string())).await;
+        let heard = check.check(Some(token_account("work"))).await;
         assert!(
             matches!(
                 heard.found,
@@ -691,7 +699,7 @@ mod tests {
         // One whose request prints nothing but what it says of itself never began.
         let dir = tempfile::tempdir().unwrap();
         let heard = self::check(dir.path(), "echo 'what?' >&2; exit 1", true)
-            .check(Some("work".to_string()))
+            .check(Some(token_account("work")))
             .await;
         let Found::Down { failure, why, .. } = &heard.found else {
             panic!("{heard:?}");

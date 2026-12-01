@@ -945,7 +945,10 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
             session: 0,
             item: kept.item.clone(),
             kept: Arc::new(kept.work.clone()),
-            account: Some(ACCOUNT.to_string()),
+            account: Some(service::Account {
+                name: ACCOUNT.to_string(),
+                kind: store::AccountKind::Token,
+            }),
         }
     };
     let (to, mut pinged) = tokio::sync::mpsc::unbounded_channel();

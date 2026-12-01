@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use service::{Login, Token, Tokens};
+use store::AccountKind;
 
 use crate::account::Logins;
 
@@ -68,11 +69,6 @@ impl Keychain {
     pub fn without_usage(mut self) -> Keychain {
         self.usage_reported = false;
         self
-    }
-
-    /// Whether the account of this name is a login directory's.
-    fn is_login(&self, name: &str) -> bool {
-        self.logins.as_ref().is_some_and(|logins| logins.dir(name).exists())
     }
 
     /// The program run with these arguments, given this on its standard input, as it ended; or why it could not be
@@ -231,11 +227,14 @@ impl Tokens for Keychain {
         Ok(Token::new(secret))
     }
 
-    fn let_go(&self, name: &str) -> Result<(), String> {
+    fn let_go(&self, name: &str, kind: AccountKind) -> Result<(), String> {
         // An account of a login directory has no item in the keychain: its directory is what is let go of, which is
-        // refused while a round runs in it.
-        if let (true, Some(logins)) = (self.is_login(name), &self.logins) {
-            return logins.remove(name);
+        // refused while a round runs in it. A token account's is the item, whatever directory of its name is left.
+        if kind == AccountKind::Login {
+            return match &self.logins {
+                Some(logins) => logins.remove(name),
+                None => Ok(()),
+            };
         }
         let output = self.run(&["delete-generic-password", "-s", &self.service, "-a", name], None)?;
         match output.status.code() {
@@ -274,8 +273,13 @@ impl Tokens for Keychain {
         }
     }
 
-    fn enter_login(&self, name: &str) -> Option<Result<Login, String>> {
-        self.logins.as_ref()?.enter(name)
+    fn enter_login(&self, name: &str) -> Result<Login, String> {
+        match &self.logins {
+            Some(logins) => logins.enter(name),
+            None => Err(format!(
+                "the agents' program has no login accounts, so {name} cannot be one"
+            )),
+        }
     }
 
     fn usage_reported(&self) -> bool {
@@ -415,10 +419,12 @@ esac
         let again = Token::new("sk-ant-oat01-another".to_string());
         keychain.keep("work", &again).expect("the token is kept again");
         assert_eq!(keychain.token("work"), Ok(again));
-        keychain.let_go("work").expect("it is let go of");
+        keychain.let_go("work", AccountKind::Token).expect("it is let go of");
         let lacking = keychain.token("work").unwrap_err();
         assert!(lacking.contains("could not be found in the keychain"), "{lacking}");
-        keychain.let_go("work").expect("none is nothing to let go of");
+        keychain
+            .let_go("work", AccountKind::Token)
+            .expect("none is nothing to let go of");
     }
 
     #[test]
@@ -507,7 +513,7 @@ esac
         std::fs::write(dir.path().join("item-binary"), [0xff, 0xfe, 0x80]).unwrap();
         assert_eq!(keychain.token("binary"), Err("the token kept is not text".to_string()));
         std::fs::write(dir.path().join("refuse-delete"), "").unwrap();
-        let refused = keychain.let_go("empty").unwrap_err();
+        let refused = keychain.let_go("empty", AccountKind::Token).unwrap_err();
         assert!(refused.contains("User interaction is not allowed"), "{refused}");
         assert!(dir.path().join("item-empty").exists(), "the item is still kept");
     }
@@ -532,14 +538,20 @@ esac
         assert!(refused.contains("holds no token"), "{refused}");
         assert!(!refused.contains("sk-proj"), "{refused}");
         std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
-        assert!(keychain.enter_login("plan").is_some_and(|entered| entered.is_ok()));
-        keychain.let_go("plan").expect("let go of");
+        assert!(keychain.enter_login("plan").is_ok());
+        // A token let go of under the name does not touch the directory, which is no token account's.
+        std::fs::write(dir.path().join("item-plan"), "sk-proj-1").unwrap();
+        keychain
+            .let_go("plan", AccountKind::Token)
+            .expect("the token is let go of");
+        assert!(logins.dir("plan").exists(), "a token's let-go leaves a login directory");
+        keychain.let_go("plan", AccountKind::Login).expect("let go of");
         assert!(!logins.dir("plan").exists());
-        assert_eq!(read(dir.path(), "args"), "", "the keychain was not asked");
+        assert!(keychain.enter_login("plan").is_err(), "no directory is gone");
         let plain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "make".into(), None);
         assert_eq!(plain.login_command(), None);
         assert!(plain.usage_reported());
-        assert!(plain.enter_login("plan").is_none());
+        assert!(plain.enter_login("plan").is_err());
         assert!(plain.prepare_login("plan").is_err());
     }
 }

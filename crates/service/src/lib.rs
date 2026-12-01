@@ -72,10 +72,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use work::{Ask, Call, RanOn, Time};
 
 pub use carriers::{
-    Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkFailed, Forked, Heard,
-    Hosting, KeptTokens, Login, Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullsSaid, Release,
-    ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall,
-    Tools, Try, YEAR_MS,
+    Account, Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkFailed, Forked,
+    Heard, Hosting, KeptTokens, Login, Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullsSaid,
+    Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told,
+    ToolCall, Tools, Try, YEAR_MS,
 };
 pub use clock::{Clock, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Said, Under, Window};
@@ -602,8 +602,10 @@ impl Service {
                     self.wake = None;
                 }
                 let now = self.now()?;
-                if let (Some(account), Some(said)) = (&under, heard.as_ref().and_then(|heard| heard.usage.clone())) {
-                    accounts = self.driver.heard_usage(now, account, said);
+                // Every check the engine makes under an account is a look at it: what it found is the account's latest, as
+                // an owner's look at the accounts leaves it, and what it said of the usage is taken as the look's.
+                if let (Some(account), Some(heard)) = (&under, &heard) {
+                    accounts = self.driver.looked(now, account, &heard.found, heard.usage.clone());
                 }
                 // A check to move to an account is kept as it was taken, and takes the account where it found it well;
                 // it is no time the driver was told.
@@ -645,10 +647,14 @@ impl Service {
             Message::Look { reply } => {
                 let now = self.now()?;
                 let looks = self.driver.looks(now);
-                for account in &looks {
-                    let (to, outside, account) = (self.to.clone(), self.carriers.outside.clone(), account.clone());
+                for name in &looks {
+                    // A look is taken only under an account added, which has its credential's kind on record.
+                    let Some(checked) = self.account_named(name) else {
+                        continue;
+                    };
+                    let (to, outside, account) = (self.to.clone(), self.carriers.outside.clone(), name.clone());
                     tokio::spawn(async move {
-                        let heard = outside.check(Some(account.clone())).await;
+                        let heard = outside.check(Some(checked)).await;
                         // default: the send fails only where the loop has ended, and no one is left to hear the look.
                         let _ = to.send(Message::Looked { account, heard });
                     });
@@ -995,11 +1001,12 @@ impl Service {
         // The outside is checked under the account the wake names, to move to it, else the one in use as the time is
         // set: taking another sets it anew.
         let under = (wake.candidate.clone()).or_else(|| self.driver.accounts().in_use().map(str::to_string));
+        let checked = under.as_deref().and_then(|name| self.account_named(name));
         let set = wake.clone();
         let timer = tokio::spawn(async move {
             tokio::time::sleep(after).await;
             let heard = match wake.check {
-                true => Some(outside.check(under.clone()).await),
+                true => Some(outside.check(checked).await),
                 false => None,
             };
             // A host no network reaches is reached.
@@ -1017,6 +1024,22 @@ impl Service {
             });
         });
         self.wake = Some((set, timer.abort_handle()));
+    }
+
+    /// The account of this name as the carriers are handed it, with what its credential is as it was added; none where
+    /// no account of the name was ever added.
+    fn account_named(&self, name: &str) -> Option<Account> {
+        let kind = self.driver.accounts().kind_of(name)?;
+        Some(Account {
+            name: name.to_string(),
+            kind,
+        })
+    }
+
+    /// The account in use, as the carriers are handed it; none where none is.
+    fn account_in_use(&self) -> Option<Account> {
+        let name = self.driver.accounts().in_use()?;
+        self.account_named(name)
     }
 
     /// How long from now until this time; nothing where it has come, or the clock cannot be read, when the time is
@@ -1331,7 +1354,7 @@ impl Service {
                 item: kept.item.clone(),
                 kept: Arc::new(kept.work.clone()),
                 lines,
-                account: self.driver.accounts().in_use().map(str::to_string),
+                account: self.account_in_use(),
             };
             Ok((round, spec.kind))
         };
@@ -1354,7 +1377,7 @@ impl Service {
                     session: *session,
                     item: kept.item.clone(),
                     kept: Arc::new(kept.work.clone()),
-                    account: self.driver.accounts().in_use().map(str::to_string),
+                    account: self.account_in_use(),
                 };
                 let reply = PingReply::new(work, line.clone(), *session, self.to.clone());
                 self.carriers.agents.ping(ping, reply);
@@ -2163,9 +2186,9 @@ impl Handle {
 
 /// Lets go of the token of each account of these names, which are removed, a token not found being let go of: gives
 /// each that could not be, by its name, with why; none where every one was.
-fn let_go_of(tokens: &dyn Tokens, names: &[String]) -> Option<String> {
-    let failed: Vec<String> = (names.iter())
-        .filter_map(|name| tokens.let_go(name).err().map(|why| format!("{name}: {why}")))
+fn let_go_of(tokens: &dyn Tokens, accounts: &[(String, AccountKind)]) -> Option<String> {
+    let failed: Vec<String> = (accounts.iter())
+        .filter_map(|(name, kind)| tokens.let_go(name, *kind).err().map(|why| format!("{name}: {why}")))
         .collect();
     (!failed.is_empty()).then(|| failed.join("; "))
 }

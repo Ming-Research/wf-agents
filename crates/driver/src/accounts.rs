@@ -79,6 +79,15 @@ pub fn token_fault(token: &str) -> Option<String> {
     (!shaped).then(|| "the token is empty, or holds a space or a control character: copy it again whole".to_string())
 }
 
+/// What the credential of the account of this name was as the latest of these records added it; none where none did.
+fn kind_before(records: &[AccountRecord], name: &str) -> Option<AccountKind> {
+    (records.iter().rev())
+        .find(|r| r.name == name && r.what == AccountAct::Added)
+        // default: the store keeps a kind on every row that adds an account (its CHECK), so a record with none is only
+        // one built by hand, whose credential is a token as every earlier one was.
+        .map(|r| r.kind.unwrap_or(AccountKind::Token))
+}
+
 impl Accounts {
     /// The accounts the records say, in the order they were kept.
     pub fn new(records: Vec<AccountRecord>) -> Accounts {
@@ -141,16 +150,26 @@ impl Accounts {
         self.live().iter().any(|l| l.name == name)
     }
 
-    /// The names whose latest record is a removal: the accounts whose tokens are to be let go of, until they are.
-    pub fn removed(&self) -> Vec<String> {
-        let mut removed: Vec<String> = Vec::new();
-        for record in &self.records {
-            removed.retain(|name| *name != record.name);
-            if record.what == AccountAct::Removed {
-                removed.push(record.name.clone());
+    /// The accounts whose latest record is a removal, each with what its credential was as it was added: the accounts
+    /// whose credentials are to be let go of, until they are.
+    pub fn removed(&self) -> Vec<(String, AccountKind)> {
+        let mut removed: Vec<(String, AccountKind)> = Vec::new();
+        for (i, record) in self.records.iter().enumerate() {
+            removed.retain(|(name, _)| *name != record.name);
+            if record.what == AccountAct::Removed
+                && let Some(kind) = kind_before(&self.records[..i], &record.name)
+            {
+                removed.push((record.name.clone(), kind));
             }
         }
         removed
+    }
+
+    /// What the credential of the account of this name is, as it was added, the latest time it was; none where none of
+    /// the name was ever added. An account removed is still known by what its credential was, which is what is let go
+    /// of.
+    pub fn kind_of(&self, name: &str) -> Option<AccountKind> {
+        kind_before(&self.records, name)
     }
 
     /// The account a command of a session runs under at `now`, the session's last try having run under this one: that
@@ -257,6 +276,18 @@ mod tests {
                 ("plan".to_string(), store::AccountKind::Token)
             ]
         );
+        // An account removed is known by what its credential was, which is what is let go of; one never added is not
+        // known.
+        accounts.push(added("sign-in", store::AccountKind::Login, 5));
+        accounts.push(record("sign-in", AccountAct::Removed, 6));
+        assert_eq!(
+            accounts.removed(),
+            [("sign-in".to_string(), store::AccountKind::Login)],
+            "a removed login is let go of as a login"
+        );
+        assert_eq!(accounts.kind_of("sign-in"), Some(store::AccountKind::Login));
+        assert_eq!(accounts.kind_of("plan"), Some(store::AccountKind::Token));
+        assert_eq!(accounts.kind_of("never"), None);
     }
 
     #[test]
@@ -327,15 +358,15 @@ mod tests {
             (None, Some(Instead::NoAccount)),
             "with none in use, under none: its token cannot be given"
         );
-        assert_eq!(accounts.removed(), ["old"]);
+        assert_eq!(accounts.removed(), [("old".to_string(), store::AccountKind::Token)]);
         accounts.push(record("old", AccountAct::Added, 6));
         assert_eq!(
             accounts.removed(),
-            Vec::<String>::new(),
+            Vec::<(String, store::AccountKind)>::new(),
             "added again, its token is the new one"
         );
         accounts.push(record("work", AccountAct::Removed, 7));
-        assert_eq!(accounts.removed(), ["work"]);
+        assert_eq!(accounts.removed(), [("work".to_string(), store::AccountKind::Token)]);
     }
 
     #[test]

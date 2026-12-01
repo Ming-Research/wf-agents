@@ -12,7 +12,7 @@ use decide::run::Failure;
 use decide::{Decision, End};
 use driver::Found;
 use driver::outage::{PROBE, spacing};
-use service::{Act, Heard, Message, Outside};
+use service::{Account, Act, Heard, Message, Outside};
 use store::AccountAct;
 use tokio::sync::oneshot;
 
@@ -120,10 +120,10 @@ impl Outside for Downs {
         Box::pin(async { Found::Well.into() })
     }
 
-    fn check(&self, account: Option<String>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async move {
             self.taken.lock().unwrap().push(tokio::time::Instant::now());
-            self.under.lock().unwrap().push(account);
+            self.under.lock().unwrap().push(account.map(|account| account.name));
             let mut left = self.left.lock().unwrap();
             if *left == 0 {
                 return Found::Well.into();
@@ -198,4 +198,42 @@ async fn taking_another_account_while_the_wait_stands_checks_the_outside_at_once
     );
     assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
     assert!(downs.under().iter().all(|under| under.as_deref() == Some("work")));
+}
+
+// A check the loop's timer takes under the account in use while the wait stands is a look at that account: what it
+// found is the account's latest, as an owner's look leaves it, so the account's row says why where the check found the
+// outside down, and says nothing once a later check finds it well. Fails where only the owner's look sets or clears an
+// account's failure. Some seconds of the paused clock, which passes at once.
+#[tokio::test(start_paused = true)]
+async fn a_check_of_the_wait_under_the_account_in_use_is_a_look_at_it_and_sets_and_clears_its_failure() {
+    let downs = Downs::new(1);
+    let mut trial = Trial::with_outside(failing_as("unavailable", None), downs.clone());
+    let work = waiting(&mut trial).await;
+    for what in [AccountAct::Added, AccountAct::Taken] {
+        let (reply, _answer) = oneshot::channel();
+        let account = Message::Account {
+            name: "work".to_string(),
+            what,
+            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
+            reply,
+        };
+        trial.service.take(account).expect("the loop takes it");
+    }
+    let failed = |trial: &Trial| {
+        trial
+            .service
+            .driver()
+            .usage()
+            .of("work")
+            .and_then(|usage| usage.failed.clone())
+    };
+    assert_eq!(failed(&trial), None, "no look yet");
+    assert!(trial.step().await.is_some(), "the loop's timer checks");
+    assert_eq!(
+        failed(&trial).as_deref(),
+        Some("API Error: 529 Overloaded"),
+        "the check that found the outside down is the account's latest look"
+    );
+    assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
+    assert_eq!(failed(&trial), None, "a later check found it well");
 }

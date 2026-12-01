@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use decide::run::Failure;
 use driver::{Found, LOOK_AFTER_MS, Said, Window};
 use serde_json::{Value, json};
-use service::{Heard, KeptTokens, Outside, Scripted, Service, Token, Tokens, TokioClock, YEAR_MS};
+use service::{Account, Heard, KeptTokens, Outside, Scripted, Service, Token, Tokens, TokioClock, YEAR_MS};
 use store::{AccountAct, AccountRecord, AccountTaker, Storage, Store};
 use web::settings::Install;
 
@@ -45,7 +45,7 @@ struct ByToken {
 }
 
 impl Outside for ByToken {
-    fn check(&self, account: Option<String>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         self.checks.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             match account {

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use decide::run::Failure;
 use driver::{Found, LOOK_AFTER_MS, Said, Window};
-use service::{Act, Changed, Heard, Message, Outside, Token};
+use service::{Account, Act, Changed, Heard, Message, Outside, Token};
 use store::AccountAct;
 use tokio::sync::{Semaphore, broadcast, oneshot};
 use work::Time;
@@ -38,7 +38,8 @@ struct Looks {
 }
 
 impl Outside for Looks {
-    fn check(&self, account: Option<String>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        let account = account.map(|account| account.name);
         self.under.lock().unwrap().push(account.clone());
         Box::pin(async move {
             if let Some(gate) = &self.gate {

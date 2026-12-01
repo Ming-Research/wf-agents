@@ -563,7 +563,7 @@ impl Rounds for Agents {
             let mut left_running = 0;
             let pinged = inner.ping(&ping, &mut usage, &mut left_running).await;
             // Said before the ping's end, under the account the ping was handed out with.
-            if let (Some(account), Some(said)) = (ping.account.clone(), usage) {
+            if let (Some(account), Some(said)) = (account::named(ping.account.as_ref()).map(str::to_string), usage) {
                 reply.usage(account, said);
             }
             if left_running > 0 {
@@ -702,9 +702,9 @@ impl Inner {
                     round.item.level.as_deref(),
                     &round.cell,
                     &profile,
-                    round.account.as_deref(),
+                    account::named(round.account.as_ref()),
                 )?;
-                match account::credential_of(&self.tokens, round.account.as_deref(), &of.beside.cost.check.no_account)
+                match account::credential_of(&self.tokens, round.account.as_ref(), &of.beside.cost.check.no_account)
                     .await
                 {
                     Ok(credential) => {
@@ -716,7 +716,8 @@ impl Inner {
                         };
                         // default: a round with no account names none, and `credential_of` has refused it already
                         // where one is needed.
-                        Begun::Anew(credential, round.account.clone().unwrap_or_default(), on)
+                        let name = account::named(round.account.as_ref()).unwrap_or_default().to_string();
+                        Begun::Anew(credential, name, on)
                     }
                     Err(why) => {
                         return Ok(Carried::Failed(
@@ -875,7 +876,7 @@ impl Inner {
                     let told = &entered.text;
                     keep_told(&base, n, &told_at, told).await?;
                     let (system, form) = begun_with()?;
-                    let before = before_messages(&on, round.account.as_deref(), &system, &form);
+                    let before = before_messages(&on, account::named(round.account.as_ref()), &system, &form);
                     let id = self.session_id(work, line, cli::on_line(flow, work, line), number, session);
                     let start = self.programs.in_use().round(&RoundStart {
                         model: &on.model,
@@ -1410,7 +1411,7 @@ impl Inner {
         let ran_on = ran.map(|ran| &ran.on).or(entered.as_ref().map(|e| &e.on));
         let account = match ran_on {
             Some(on) => on.account.clone(),
-            None => round.account.clone(),
+            None => account::named(round.account.as_ref()).map(str::to_string),
         };
         let profile = account::profile(&self.data);
         let on = ran_on.cloned().or_else(|| {
@@ -1857,10 +1858,9 @@ impl Inner {
             ..
         } = made;
         // The account it was handed out with, which its session's last call ran under, whose cache holds the session.
-        let credential =
-            account::credential_of(&self.tokens, ping.account.as_deref(), &of.beside.cost.check.no_account)
-                .await
-                .map_err(failed)?;
+        let credential = account::credential_of(&self.tokens, ping.account.as_ref(), &of.beside.cost.check.no_account)
+            .await
+            .map_err(failed)?;
         let place = git::place(&self.data, &git::tag(&self.installation), ping.work);
         let dir = git::worktree(&place).map_err(failed)?;
         let base =
@@ -2179,7 +2179,12 @@ impl Inner {
         let now = (self.clock.now()).map_err(|why| format!("The time cannot be read: {why}."))?;
         let (mut account, mut instead) = fork.accounts.of_session(made.on.account.as_deref(), &fork.limits, now);
         let no_account = &of.beside.cost.check.no_account;
-        let credential = account::credential_of(&self.tokens, account.as_deref(), no_account).await?;
+        let credential = account::credential_of(
+            &self.tokens,
+            account::recorded(&fork.accounts, account.as_deref()).as_ref(),
+            no_account,
+        )
+        .await?;
         let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
         if !place.dir.exists() && !fork.ended {
             return Err(format!("{} has not ended, and its worktree is not there.", fork.work).into());
@@ -2222,7 +2227,12 @@ impl Inner {
             && in_use.is_some()
             && in_use != account;
         if again && let Err(Unforked { failed: first, .. }) = asked {
-            let credential = account::credential_of(&self.tokens, in_use.as_deref(), no_account).await;
+            let credential = account::credential_of(
+                &self.tokens,
+                account::recorded(&fork.accounts, in_use.as_deref()).as_ref(),
+                no_account,
+            )
+            .await;
             instead = account.take().map(Instead::AtLimit);
             account = in_use;
             asked = match credential {
@@ -4683,7 +4693,10 @@ mod tests {
             session: 0,
             item: fork.item.clone(),
             kept: fork.kept.clone(),
-            account: account.map(str::to_string),
+            account: account.map(|name| service::Account {
+                name: name.to_string(),
+                kind: store::AccountKind::Token,
+            }),
         };
         let given = || std::fs::read_to_string(data.join("token")).ok();
         let mut usage = None;
@@ -4793,7 +4806,10 @@ mod tests {
             session: 0,
             item: fork.item.clone(),
             kept: fork.kept.clone(),
-            account: Some("work".to_string()),
+            account: Some(service::Account {
+                name: "work".to_string(),
+                kind: store::AccountKind::Token,
+            }),
         };
         // A round of another line of the work is under way: the engineer's session is pinged and forked beside it.
         let other = agents.inner.lock(fork.work, "review");

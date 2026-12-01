@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use program::{LoginWay, Program};
-use service::{Login, Token, Tokens};
+use service::{Account, Login, Token, Tokens};
+use store::AccountKind;
 
 /// The program's directory of settings and sessions, in the data directory: the engine keeps it, and makes it where it
 /// is missing (decision the-programs-directory-is-the-engines).
@@ -94,22 +95,51 @@ pub async fn token_of(tokens: &Arc<dyn Tokens>, account: Option<&str>, none: &st
     }
 }
 
-/// What the account of this name is run under: its login directory, held while the start runs, where it is one with a
-/// login; else its token, as [`token_of`] gives it. Why it cannot be given, in the words of what keeps the credentials
-/// or, with no account named, in the words `none` beside the flows say that none is in use.
-pub async fn credential_of(tokens: &Arc<dyn Tokens>, account: Option<&str>, none: &str) -> Result<Credential, String> {
-    let Some(name) = account else {
+/// What the account is run under, as its record says its credential is: a token is given of a Token account, which never
+/// looks at a login directory, and the login directory, held while the start runs, of a Login account. Why it cannot be
+/// given, in the words of what keeps the credentials or, with no account named, in the words `none` beside the flows say
+/// that none is in use.
+pub async fn credential_of(
+    tokens: &Arc<dyn Tokens>,
+    account: Option<&Account>,
+    none: &str,
+) -> Result<Credential, String> {
+    let Some(account) = account else {
         return Err(none.to_string());
     };
-    let (kept, named) = (tokens.clone(), name.to_string());
-    let login = tokio::task::spawn_blocking(move || kept.enter_login(&named)).await;
-    match login {
-        Ok(Some(Ok(login))) => return Ok(Credential::Login(login)),
-        Ok(Some(Err(why))) => return Err(format!("the login of the account {name} cannot be run in: {why}")),
-        Ok(None) => {}
-        Err(e) => return Err(format!("the login of the account {name} could not be read: {e}")),
+    match account.kind {
+        AccountKind::Token => token_of(tokens, Some(&account.name), none).await.map(Credential::Token),
+        AccountKind::Login => {
+            let (kept, named) = (tokens.clone(), account.name.clone());
+            match tokio::task::spawn_blocking(move || kept.enter_login(&named)).await {
+                Ok(Ok(login)) => Ok(Credential::Login(login)),
+                Ok(Err(why)) => Err(format!(
+                    "the login of the account {} cannot be run in: {why}",
+                    account.name
+                )),
+                Err(e) => Err(format!(
+                    "the login of the account {} could not be read: {e}",
+                    account.name
+                )),
+            }
+        }
     }
-    token_of(tokens, account, none).await.map(Credential::Token)
+}
+
+/// The name of the account, where one is named.
+pub fn named(account: Option<&Account>) -> Option<&str> {
+    account.map(|account| account.name.as_str())
+}
+
+/// The account of this name as a credential is given of it, with what its credential is as the records of the accounts
+/// say; none where none is named or none of the name was ever added.
+pub fn recorded(accounts: &driver::Accounts, name: Option<&str>) -> Option<Account> {
+    let name = name?;
+    let kind = accounts.kind_of(name)?;
+    Some(Account {
+        name: name.to_string(),
+        kind,
+    })
 }
 
 /// The login directories of the accounts whose credential is one, in the data directory: where they are, how the
@@ -224,25 +254,27 @@ impl Logins {
         faults
     }
 
-    /// The login directory of the account, held while the start runs in it; none where the account has none; why the
-    /// start cannot run in it, where it has one that is wrong.
-    pub fn enter(&self, name: &str) -> Option<Result<Login, String>> {
+    /// The login directory of the account, held while the start runs in it; or why the start cannot run in it: the
+    /// directory is gone, or it is wrong.
+    pub fn enter(&self, name: &str) -> Result<Login, String> {
         // Held from the look at the directory to the count, so that a removal does not come between.
         let mut running = counted(&self.running);
         let dir = self.dir(name);
         if !dir.is_dir() {
-            return None;
+            return Err(format!(
+                "the login directory of {name} is gone: sign the program in again with the command on the Settings view"
+            ));
         }
         let faults = self.faults(name);
         if !faults.is_empty() {
-            return Some(Err(faults.join("; ")));
+            return Err(faults.join("; "));
         }
         *running.entry(name.to_string()).or_default() += 1;
         let held = Running {
             name: name.to_string(),
             running: self.running.clone(),
         };
-        Some(Ok(Login::new(dir, Box::new(held))))
+        Ok(Login::new(dir, Box::new(held)))
     }
 
     /// Takes the login directory of the account away, the sessions its link names being left; nothing where it has
@@ -373,16 +405,14 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let logins = logins(data.path());
         logins.prepare("plan").unwrap();
-        assert!(logins.enter("other").is_none(), "no directory is none");
-        let lacking = logins
-            .enter("plan")
-            .expect("a directory")
-            .expect_err("no sign-in in it");
+        let gone = logins.enter("other").err().expect("no directory");
+        assert!(gone.contains("the login directory of other is gone"), "{gone}");
+        let lacking = logins.enter("plan").err().expect("no sign-in in it");
         assert!(lacking.contains("holds no sign-in (auth.json)"), "{lacking}");
         signed_in(&logins);
         assert!(logins.faults("plan").is_empty());
         std::fs::write(logins.dir("plan").join("AGENTS.md"), "x").unwrap();
-        let guide = logins.enter("plan").expect("a directory").expect_err("a guide");
+        let guide = logins.enter("plan").err().expect("a guide");
         assert!(guide.contains("AGENTS.md"), "{guide}");
         assert!(!guide.contains("no sign-in"), "{guide}");
     }
@@ -398,9 +428,9 @@ mod tests {
         signed_in(&logins);
         let sessions = profile(data.path()).join("sessions");
         std::fs::write(sessions.join("one.jsonl"), "kept").unwrap();
-        let held = logins.enter("plan").expect("a directory").expect("a login");
+        let held = logins.enter("plan").expect("a login");
         assert_eq!(held.dir(), logins.dir("plan"));
-        let second = logins.enter("plan").expect("a directory").expect("a login");
+        let second = logins.enter("plan").expect("a login");
         assert_eq!(
             logins.remove("plan"),
             Err("the login directory of plan is in use by a round".to_string())
@@ -417,11 +447,56 @@ mod tests {
         assert_eq!(std::fs::read_to_string(sessions.join("one.jsonl")).unwrap(), "kept");
     }
 
-    // A thread of the runtime's blocking pool: the credential of an account whose directory is made is its login, held
-    // and run in its directory, and that of one with none is its token; with none named, the words say so. Fails where a
-    // login account is run under a token or the reverse.
+    /// The account of this name whose credential is of this kind.
+    fn account(name: &str, kind: AccountKind) -> Account {
+        Account {
+            name: name.to_string(),
+            kind,
+        }
+    }
+
+    /// What keeps both a token under the name `plan` and the login directory of an account of that name, as the carrier
+    /// has them where a login was left behind by an account removed while a start ran in it.
+    struct Both {
+        kept: service::KeptTokens,
+        logins: Arc<Logins>,
+    }
+
+    impl Tokens for Both {
+        fn keep(&self, name: &str, token: &Token) -> Result<(), String> {
+            self.kept.keep(name, token)
+        }
+
+        fn token(&self, name: &str) -> Result<Token, String> {
+            self.kept.token(name)
+        }
+
+        fn let_go(&self, name: &str, kind: AccountKind) -> Result<(), String> {
+            self.kept.let_go(name, kind)
+        }
+
+        fn closed(&self) -> Option<String> {
+            None
+        }
+
+        fn adding(&self) -> String {
+            self.kept.adding()
+        }
+
+        fn life_ms(&self) -> Option<u64> {
+            self.kept.life_ms()
+        }
+
+        fn enter_login(&self, name: &str) -> Result<Login, String> {
+            self.logins.enter(name)
+        }
+    }
+
+    // A thread of the runtime's blocking pool: the credential of an account is as its record says: a Login account is
+    // run under its login directory, held, and a Token account under its token, with none named the words say so. Fails
+    // where a login account is run under a token or the reverse.
     #[tokio::test]
-    async fn an_account_with_a_login_directory_is_run_under_it_and_one_without_under_its_token() {
+    async fn an_account_is_run_under_the_credential_its_record_says_it_has() {
         let data = tempfile::tempdir().unwrap();
         let logins = logins(data.path());
         signed_in(&logins);
@@ -429,28 +504,71 @@ mod tests {
             crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil(), String::new(), None)
                 .with_logins(Some(logins.clone()));
         let tokens: Arc<dyn Tokens> = Arc::new(keychain);
-        let under = credential_of(&tokens, Some("plan"), NONE).await.expect("a login");
+        let under = credential_of(&tokens, Some(&account("plan", AccountKind::Login)), NONE)
+            .await
+            .expect("a login");
         assert!(under.token().is_none());
         let profile_dir = profile(data.path());
         assert_eq!(under.directory(&profile_dir), logins.dir("plan"));
         assert!(logins.remove("plan").is_err(), "held while the credential is");
         drop(under);
         assert_eq!(logins.remove("plan"), Ok(()));
-        let lacking = credential_of(&tokens, Some("plan"), NONE)
-            .await
-            .err()
-            .expect("no login now");
-        assert!(
-            lacking.starts_with("the token of the account plan could not be read: "),
-            "{lacking}"
-        );
         assert_eq!(credential_of(&tokens, None, NONE).await.err(), Some(NONE.to_string()));
         let kept = service::KeptTokens::new();
         kept.keep("key", &Token::new("sk-proj-secret".to_string())).unwrap();
         let tokens: Arc<dyn Tokens> = Arc::new(kept);
-        let key = credential_of(&tokens, Some("key"), NONE).await.expect("a token");
+        let key = credential_of(&tokens, Some(&account("key", AccountKind::Token)), NONE)
+            .await
+            .expect("a token");
         assert_eq!(key.token().map(Token::secret), Some("sk-proj-secret"));
         assert_eq!(key.directory(&profile_dir), profile_dir);
+    }
+
+    // A thread of the runtime's blocking pool: an account whose record says its credential is a token is run under the
+    // token though a login directory of its name stands, which one removed while a start ran in it leaves, and is never
+    // run in that directory. Fails where the credential is told by the directory and not by the record.
+    #[tokio::test]
+    async fn a_token_account_is_run_under_its_token_though_a_login_directory_of_its_name_is_left() {
+        let data = tempfile::tempdir().unwrap();
+        let logins = logins(data.path());
+        signed_in(&logins);
+        let kept = service::KeptTokens::new();
+        kept.keep("plan", &Token::new("sk-proj-secret".to_string())).unwrap();
+        let tokens: Arc<dyn Tokens> = Arc::new(Both {
+            kept,
+            logins: logins.clone(),
+        });
+        let under = credential_of(&tokens, Some(&account("plan", AccountKind::Token)), NONE)
+            .await
+            .expect("a token");
+        assert_eq!(under.token().map(Token::secret), Some("sk-proj-secret"));
+        assert_eq!(under.directory(&profile(data.path())), profile(data.path()));
+        assert!(logins.dir("plan").exists(), "the directory left is not touched");
+    }
+
+    // A thread of the runtime's blocking pool: an account whose record says it is a login, and whose directory is gone,
+    // fails as a login that is to be signed in again, in words that say so and not as a token that cannot be read.
+    // Fails where its lack is said as a token's.
+    #[tokio::test]
+    async fn a_login_account_whose_directory_is_gone_is_to_be_signed_in_again_and_not_a_token_unread() {
+        let data = tempfile::tempdir().unwrap();
+        let keychain =
+            crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil(), String::new(), None)
+                .with_logins(Some(logins(data.path())));
+        let tokens: Arc<dyn Tokens> = Arc::new(keychain);
+        let lacking = credential_of(&tokens, Some(&account("plan", AccountKind::Login)), NONE)
+            .await
+            .err()
+            .expect("no directory");
+        assert!(
+            lacking.starts_with("the login of the account plan cannot be run in: the login directory of plan is gone"),
+            "{lacking}"
+        );
+        assert!(
+            lacking.contains("sign the program in again with the command on the Settings view"),
+            "{lacking}"
+        );
+        assert!(!lacking.contains("token"), "{lacking}");
     }
 
     // Microseconds, nothing run: the only reading of the service's word on an account's usage.
