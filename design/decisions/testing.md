@@ -11,4 +11,4 @@ The tests of the groups in `.config/nightly.toml` run every night on main and be
 The jobs that compile use, on the owner's machine, a checkout and a build of the work's own, removed once it merges or no job takes them for a day, and one job runs all the Rust tests.
 - replaced: A checkout and a build of each runner's was on main; the owner changed it, because works land on runners at random, and a run on a runner that last built another work compiled a median of 44 s, against 11 s for the same work (data: `research/build-per-work-measured.md`).
 - replaced: The Rust tests split over three jobs was on main; the owner changed it, because all three run on the one machine and each compiles every test binary, 133 s together against 67 s for the longest (data: `research/build-per-work-measured.md`).
-- rejected: an agent proposed that the three jobs share one compile; the owner rejected it, because with one job there is nothing to share.
+- rejected: an agent proposed that the three jobs share one compile; the owner rejected it, because it is a stopgap beside a build of each work's own.
