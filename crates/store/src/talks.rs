@@ -12,7 +12,7 @@
 //! `work`, module `talk`): the engine's loop adds it as it adds every entry, and the store keeps it with the work
 //! ([`crate::Storage::save`]). The rows are only added to (decision `tables-only-added-to`), and are read here through a
 //! connection of their own beside the engine's turn, as the observations are. A connection is opened for each call, on
-//! a file the store has opened already, so the schema is at its version; it waits for a lock another connection holds
+//! a file the store has opened already, so its migrations are done; it waits for a lock another connection holds
 //! rather than failing.
 
 use std::collections::BTreeMap;
