@@ -733,7 +733,10 @@ impl Api for Fake {
         std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
         let counted = tag != Some(now.as_str());
-        kept.latest_looked.push(Looked { counted });
+        kept.latest_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
         Ok(match counted {
             true => Latest::Runs { runs, tag: Some(now) },
             false => Latest::Unchanged,
