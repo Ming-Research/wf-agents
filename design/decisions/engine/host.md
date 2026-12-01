@@ -27,6 +27,7 @@ The check before the merge runs the project's full workflows together, each once
 The engine finds the run it dispatched among the latest runs of the workflow, else among those made since its call began, follows it by its number, and fails and says so where the list cannot show it.
 - replaced: Reading every page of the workflow's list of runs was on main; the owner changed it, because main held 2,500 runs and GitHub gives only the latest 1,000, so the read failed and no `run_tests` or check could run.
 - replaced: Reading only the latest 100 runs of the workflow was on main; the owner changed it, because 100 newer runs push a run out of them, and the engine, finding none, could not tell its own run from one never made.
+- rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
 Where only tests failed in the full workflows, the check runs those tests again: one that passes is observed as maybe flaky, one red on main too makes the work wait for main, any other sends it back.
