@@ -396,7 +396,8 @@ async fn note(program: u32, noted: &Mutex<Noted>) -> Result<(), String> {
     for line in listed.lines().filter(|line| !line.trim().is_empty()) {
         let mut words = line.split_whitespace();
         let numbers: Result<Vec<u32>, _> = words.by_ref().take(3).map(str::parse::<u32>).collect();
-        let (Ok([pid, ppid, pgid]), started) = (numbers.map(<[u32; 3]>::try_from), words.collect::<Vec<_>>()) else {
+        let (Ok(Ok([pid, ppid, pgid])), started) = (numbers.map(<[u32; 3]>::try_from), words.collect::<Vec<_>>())
+        else {
             return Err(format!(
                 "`ps` said a line that is no process, its parent, its group and its start: {line}"
             ));

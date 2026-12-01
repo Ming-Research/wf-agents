@@ -249,7 +249,7 @@ mod tests {
             Path::new("/usr/bin/security"),
             &uuid::Uuid::nil(),
             "make".to_string(),
-            1,
+            Some(1),
         );
         let why = keychain
             .pipe(Some(reader(Breaks(false))), "output")
