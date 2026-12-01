@@ -1,0 +1,47 @@
+# The groups of tests that run every night on main and, before a merge, only where the change touches what the group
+# reads. A test that is in no group runs before every merge. It is read by `.config/nightly_groups.py`, which the full
+# workflow (`.github/workflows/ci.yml`) runs to leave out of a merge's run the groups the change does not touch; the
+# nightly run (`.github/workflows/nightly.yml`) runs every group. `python3 .config/nightly_groups.py check` says what
+# is wrong with this file.
+#
+# Moving a test here is a step of a change that its review sees and judges: the group's `why` says what the group
+# catches that the tests run before every merge do not, and why it cannot be smaller or faster.
+#
+# A group has:
+#   why   what it catches that no test run before every merge catches, and what `paths` holds.
+#   paths the files and directories (a name ending in `/` is a directory and everything in it) that the group's tests
+#         read: a merge that changes one runs the group before it. A change to `.config/` or `.github/workflows/`
+#         counts as touching every group. Where a group's tests read a file that is not listed here, the merge that
+#         changes it does not run them and the night after it finds the fault.
+#   rust  nextest filtersets, each of which matches at least one test; a test that one matches is in the group. Each is
+#         checked by the full workflow's test job, so that a renamed test shows at the merge that renames it.
+#   page  files of the page's tests, from `client/`, all of whose tests are in the group.
+
+[group.situations]
+why = "A search of works of the engineer's flow, and `wf-agents flow situations` on it, take 25 to 64 s each (the means of the last 20 merges); no smaller case holds that the situations written are rounds the flow's works reach, and that they cover what the histories stood in. They read the flow files and the crates that carry a work through them, as `paths` lists."
+paths = [
+  "flow/",
+  "crates/context/",
+  "crates/decide/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/test_support/",
+  "crates/wf-agents/",
+  "crates/work/",
+  "wf-agents.toml",
+  "Cargo.toml",
+  "Cargo.lock",
+]
+rust = [
+  "binary_id(=wf-agents::situations) & (test(=each_situation_of_a_cell_of_the_engineers_flow_is_written_with_its_system_prompt_its_message_and_the_form) | test(=a_flow_is_written_the_same_situations_each_time_it_is_run))",
+  "binary_id(=context::histories) & test(=every_situation_written_for_the_engineers_flow_is_a_round_of_a_work_and_covers_what_the_histories_stood_in)",
+]
+
+[group.console]
+why = "The console's browser tests draw the page in a real Chromium, each taking seconds, and catch what a page in Node does not: layout, the pointer and the keys. They read all of the page's sources and styles, so `paths` is `client/` whole."
+paths = ["client/"]
+page = [
+  "src/console/console.browser.test.tsx",
+  "src/console/named.browser.test.tsx",
+  "src/console/replies.browser.test.tsx",
+]

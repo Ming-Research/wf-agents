@@ -385,7 +385,7 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
 fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor_a_fork() {
     let text = workflow("ci.yml");
     let on = block(&text, "on");
-    assert_eq!(children(&on), ["workflow_dispatch", "pull_request"]);
+    assert_eq!(children(&on), ["workflow_call", "workflow_dispatch", "pull_request"]);
     let branches: Vec<&str> = (under(&on, "pull_request").iter())
         .filter_map(|l| l.trim().strip_prefix("- "))
         .collect();
@@ -1654,4 +1654,402 @@ fn the_measure_workflow_times_nothing_for_a_name_that_is_no_measurement_or_a_bas
     assert!(refused("\n  \n", &base).contains("no measurement is named"));
     assert!(refused("seen\n", "0123abc").contains("0123abc is no commit of this repository"));
     assert!(!temp.join("base").exists() && !temp.join("twin").exists());
+}
+
+// ---- The groups of the nightly tests (`.config/nightly.toml`, read by `.config/nightly_groups.py`) ----
+//
+// The full workflow's steps that read the groups cannot be tried on GitHub before they merge (the check runs main's
+// file), so each is run here under bash as a step runs, with the flags GitHub gives it, on made files and a stand-in for
+// the one program it calls that costs a build (`cargo`). The script's own cases are in `.config/nightly_groups_test.py`,
+// which a test below runs; both need a python with `tomllib`.
+
+/// The repository's root.
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A step's script with the flags GitHub runs a step with (bash with `-e` and `pipefail`).
+fn as_a_step(script: &str) -> String {
+    format!("set -eo pipefail\n{script}")
+}
+
+/// A directory with the groups' script as the repository has it and the file `groups`, which names `a` and `b`.
+fn with_groups(groups: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".config")).unwrap();
+    std::fs::copy(
+        root().join(".config/nightly_groups.py"),
+        dir.path().join(".config/nightly_groups.py"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join(".config/nightly.toml"), groups).unwrap();
+    dir
+}
+
+const GROUPS: &str = r#"
+[group.a]
+why = "A group of Rust tests."
+paths = ["crates/a/"]
+rust = ["test(=slow)", "test(=slower)"]
+
+[group.b]
+why = "A group of page tests."
+paths = ["client/"]
+page = ["src/b.browser.test.tsx"]
+"#;
+
+// The nightly workflow is what the engine reads as the project's nightly runs: its own file, run on a schedule and by hand
+// and on nothing else, with one job that calls the full workflow so that every test runs, and declared in the project's
+// declaration beside, and apart from, the full workflow, whose runs by hand are the check before a merge.
+#[test]
+fn the_nightly_workflow_runs_on_a_schedule_and_calls_the_full_one_with_every_group() {
+    let text = workflow("nightly.yml");
+    let on = block(&text, "on");
+    assert_eq!(children(&on), ["schedule", "workflow_dispatch"]);
+    let cron: Vec<&str> = (under(&on, "schedule").iter())
+        .filter_map(|l| l.trim().strip_prefix("- cron:"))
+        .collect();
+    assert_eq!(cron.len(), 1, "one schedule: {cron:?}");
+    let jobs = block(&text, "jobs");
+    assert_eq!(children(&jobs), ["ci"]);
+    let ci = under(&jobs, "ci");
+    let wants = ["    uses: ./.github/workflows/ci.yml", "      nightly: true"];
+    for want in wants {
+        assert!(ci.contains(&want), "the job ci lacks {want:?}: {ci:?}");
+    }
+    // The called workflow's `check` reads the logs of the run's jobs, which it may not do with less than this.
+    let permissions = block(&text, "permissions");
+    assert!(permissions.contains(&"  actions: read"), "{permissions:?}");
+
+    let full = workflow("ci.yml");
+    let called = under(&block(&full, "on"), "workflow_call");
+    assert!(
+        called.contains(&"        type: boolean") && called.contains(&"      nightly:"),
+        "ci.yml takes no input `nightly` that is a boolean: {called:?}"
+    );
+
+    let declaration: toml::Table = read(&root().join("wf-agents.toml"))
+        .parse()
+        .expect("the declaration is TOML");
+    let ci = &declaration["ci"];
+    let names = |workflows: &toml::Value| -> Vec<String> {
+        workflows
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|w| w.as_str().expect("a name").to_string())
+            .collect()
+    };
+    assert_eq!(names(&ci["nightly"]["workflows"]), ["nightly.yml"]);
+    assert!(
+        names(&ci["full"]["workflows"]).iter().all(|w| w != "nightly.yml"),
+        "the full workflow is not the nightly one"
+    );
+    assert!(root().join(".github/workflows/nightly.yml").is_file());
+}
+
+// A change that touches no group's files leaves its tests out of the run, the nightly run leaves none out, a change that
+// touches a group's keeps its tests, and a file of groups that cannot be read stops the run instead of leaving no group
+// out. The step is run on a file of groups made here, with the repository's script, and the change as GitHub lists it.
+#[test]
+fn scope_leaves_out_the_groups_a_change_does_not_touch_and_none_in_the_nightly_run() {
+    let step = script_of("ci.yml", "nightly_groups.py skip");
+    let outputs = |nightly: &str, files: Option<&str>, groups: Option<&str>| {
+        let dir = with_groups(GROUPS);
+        if groups.is_none() {
+            std::fs::remove_file(dir.path().join(".config/nightly.toml")).unwrap();
+        }
+        if let Some(files) = files {
+            std::fs::write(dir.path().join("compare.json"), files).unwrap();
+        }
+        let out = dir.path().join("output");
+        let env = [
+            ("NIGHTLY", nightly),
+            ("RUNNER_TEMP", dir.path().to_str().unwrap()),
+            ("GITHUB_OUTPUT", out.to_str().unwrap()),
+        ];
+        let (ok, said) = try_script(&as_a_step(&step), dir.path(), &env);
+        (ok, said, if out.exists() { read(&out) } else { String::new() })
+    };
+    let listed = |names: &[&str]| {
+        let files: Vec<String> = names.iter().map(|n| format!(r#"{{"filename":"{n}"}}"#)).collect();
+        format!(r#"{{"files":[{}]}}"#, files.join(","))
+    };
+    let rust = "rust_skip=not ((test(=slow)) | (test(=slower)))\n";
+    let page = "page_skip=[\"src/b.browser.test.tsx\"]\n";
+
+    let (ok, said, out) = outputs("", Some(&listed(&["docs/a.md"])), Some(GROUPS));
+    assert!(ok, "{said}");
+    assert_eq!(out, format!("{rust}{page}"), "a change that touches no group");
+    let (ok, said, out) = outputs("", Some(&listed(&["crates/a/src/lib.rs"])), Some(GROUPS));
+    assert!(ok, "{said}");
+    assert_eq!(
+        out,
+        format!("rust_skip=\n{page}"),
+        "a change that touches the Rust group"
+    );
+    let (ok, said, out) = outputs("", Some(&listed(&["client/src/x.ts"])), Some(GROUPS));
+    assert!(ok, "{said}");
+    assert_eq!(
+        out,
+        format!("{rust}page_skip=\n"),
+        "a change that touches the page group"
+    );
+    let (ok, said, out) = outputs("", Some(&listed(&["docs/a.md", ".config/nightly.toml"])), Some(GROUPS));
+    assert!(ok, "{said}");
+    assert_eq!(
+        out, "rust_skip=\npage_skip=\n",
+        "a change of the groups' file touches every group"
+    );
+    let (ok, said, out) = outputs("", None, Some(GROUPS));
+    assert!(ok, "{said}");
+    assert_eq!(
+        out, "rust_skip=\npage_skip=\n",
+        "no answer of GitHub's: what changed is not known"
+    );
+    // The nightly run asks GitHub for no change, so there is none to read, and it leaves out nothing.
+    let (ok, said, out) = outputs("true", None, Some(GROUPS));
+    assert!(ok, "{said}");
+    assert_eq!(out, "rust_skip=\npage_skip=\n", "the nightly run");
+    let (ok, said, out) = outputs("", Some(&listed(&["docs/a.md"])), None);
+    assert!(!ok && said.contains("nightly.toml cannot be read"), "{said}");
+    assert_eq!(out, "", "a file of groups that cannot be read leaves no output");
+}
+
+// The test job leaves out, from nextest's run, the tests of the groups that `scope` says the change does not touch, as
+// one filterset given with `-E`, and gives nextest none where it says none.
+#[test]
+fn the_test_job_gives_nextest_the_filterset_scope_says_and_none_where_it_says_none() {
+    let step = script_of("ci.yml", "cargo nextest run");
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls");
+    let cargo = dir.path().join("cargo.sh");
+    // One line for each word a call is given, a line of `--` after it: where a word begins and ends is what matters.
+    std::fs::write(
+        &cargo,
+        format!(
+            "cargo() {{ printf '%s\\n' \"$@\" >> '{0}'; echo -- >> '{0}'; }}\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    let run = |skip: &str| {
+        std::fs::write(&calls, "").unwrap();
+        let env = [
+            ("BASH_ENV", cargo.to_str().unwrap()),
+            ("PARTITION", "2"),
+            ("RUNNER_TEMP", dir.path().to_str().unwrap()),
+            ("RUST_SKIP", skip),
+            ("TEST_STOP", ""),
+        ];
+        let (ok, said) = try_script(&as_a_step(&step), dir.path(), &env);
+        assert!(ok, "{said}");
+        let calls = read(&calls);
+        let words: Vec<&str> = calls.lines().take_while(|l| *l != "--").collect();
+        words.iter().map(|w| w.to_string()).collect::<Vec<_>>()
+    };
+    let words = run("");
+    assert!(
+        words.starts_with(&["nextest".to_string(), "run".to_string()]),
+        "{words:?}"
+    );
+    assert!(
+        !words.iter().any(|w| w == "-E"),
+        "no filterset where none is said: {words:?}"
+    );
+    let said = "not ((binary_id(=a::b) & test(=slow)) | (test(=x)))";
+    let words = run(said);
+    let at = words.iter().position(|w| w == "-E").expect("a filterset is given");
+    assert_eq!(words[at + 1], said, "the filterset is one word: {words:?}");
+    assert_eq!(words.iter().filter(|w| *w == "-E").count(), 1, "{words:?}");
+    assert!(
+        words.iter().any(|w| w == "count:2/3"),
+        "the partition is still given, as its own word: {words:?}"
+    );
+}
+
+// The page's tests are given the files `scope` says, in the variable the page's configuration reads, and each of the two
+// jobs that run tests is given what `scope` outputs, nothing else of it.
+#[test]
+fn the_jobs_that_run_tests_are_given_what_scope_outputs_for_the_groups() {
+    let text = workflow("ci.yml");
+    let jobs = block(&text, "jobs");
+    let scope = under(&jobs, "scope").join("\n");
+    for output in ["rust_skip", "page_skip"] {
+        assert!(
+            scope.contains(&format!("      {output}: ${{{{ steps.groups.outputs.{output} }}}}")),
+            "scope does not output {output}"
+        );
+    }
+    let tests = under(&jobs, "test").join("\n");
+    assert!(
+        tests.contains("RUST_SKIP: ${{ needs.scope.outputs.rust_skip }}"),
+        "{tests}"
+    );
+    let page = under(&jobs, "page-tests").join("\n");
+    assert!(
+        page.contains("WF_AGENTS_PAGE_SKIP: ${{ needs.scope.outputs.page_skip }}"),
+        "{page}"
+    );
+    // The nightly run is given the time the tests of its groups may take, which is more than a merge's run.
+    for job in ["test", "page-tests"] {
+        let own: Vec<&str> = (under(&jobs, job).into_iter())
+            .filter(|l| l.starts_with("    timeout-minutes:"))
+            .collect();
+        assert_eq!(own.len(), 1, "{job}: {own:?}");
+        assert!(own[0].contains("inputs.nightly && 120 ||"), "{job}: {}", own[0]);
+    }
+}
+
+// Each filterset of the groups matches at least one test, which the first third of the Rust tests says after they have
+// run: one that matches none is told by its text, the others after it are still looked at, and a filterset that
+// matches while another does not is not taken for the group's. A file of groups that cannot be read fails it.
+#[test]
+fn the_test_job_fails_a_filterset_of_a_group_that_matches_no_test_and_says_which() {
+    let step = script_of("ci.yml", "nightly_groups.py selectors");
+    let run = |groups: &str, matching: &str| {
+        let dir = with_groups(groups);
+        let calls = dir.path().join("calls");
+        let cargo = dir.path().join("cargo.sh");
+        // `cargo nextest list` prints a line for each test the filterset it is given matches: here, one of those whose
+        // text holds `matching`, as nextest prints one for a test it lists.
+        std::fs::write(
+            &cargo,
+            format!(
+                "cargo() {{\n  echo \"$*\" >> '{0}'\n  case \"$*\" in *'{1}'*) echo 'binary::test a_test' ;; esac\n}}\n",
+                calls.display(),
+                matching
+            ),
+        )
+        .unwrap();
+        let env = [("BASH_ENV", cargo.to_str().unwrap())];
+        let (ok, said) = try_script(&as_a_step(&step), dir.path(), &env);
+        (ok, said, if calls.exists() { read(&calls) } else { String::new() })
+    };
+    // `test(=slow)` also begins `test(=slower)`, so the stand-in names a word that tells them apart.
+    let (ok, said, calls) = run(GROUPS, "(=slow");
+    assert!(ok, "every filterset matches a test: {said}");
+    assert_eq!(calls.lines().count(), 2, "each filterset is looked at: {calls}");
+    let (ok, said, calls) = run(GROUPS, "slower)");
+    assert!(!ok, "`test(=slow)` matches no test: {said}");
+    assert!(
+        said.contains("No test matches the filterset of a nightly group: test(=slow)"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("test(=slower)\n"),
+        "the one that matches is not said: {said}"
+    );
+    assert_eq!(
+        calls.lines().count(),
+        2,
+        "the filterset after the one that failed is looked at too: {calls}"
+    );
+    for call in calls.lines() {
+        assert!(call.starts_with("nextest list "), "{call}");
+        assert!(
+            call.contains("--message-format oneline") && call.contains(" -E "),
+            "{call}"
+        );
+    }
+    let (ok, said, calls) = run("[group", "x");
+    assert!(!ok && said.contains("nightly.toml cannot be read"), "{said}");
+    assert_eq!(calls, "", "no filterset is looked at where the file cannot be read");
+}
+
+// `check` knows the jobs of the full workflow when it is called, which GitHub may list by the name of the job that calls
+// it before their own (`ci / test 1 of 3`), as it knows them listed by their own. Where its filter looks only at the
+// whole name, a called run that is red says no job did not pass.
+#[test]
+fn check_names_the_jobs_that_did_not_pass_whether_or_not_the_callers_name_stands_before_theirs() {
+    let found = script_of("ci.yml", "red=false");
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh.sh");
+    std::fs::write(
+        &gh,
+        r#"gh() {
+  local filter=""
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --jq ]; then filter=$2; fi
+    shift
+  done
+  if [ -n "$filter" ]; then jq -r "$filter" "$RUNNER_TEMP/jobs.json"; else echo "log line"; fi
+}
+"#,
+    )
+    .unwrap();
+    let list = |prefix: &str| {
+        format!(
+            r#"{{"jobs":[
+        {{"id":1,"name":"{prefix}scope","conclusion":"success"}},
+        {{"id":2,"name":"{prefix}tree","conclusion":"success"}},
+        {{"id":3,"name":"{prefix}page","conclusion":"success"}},
+        {{"id":4,"name":"{prefix}page tests","conclusion":"success"}},
+        {{"id":5,"name":"{prefix}lint","conclusion":"success"}},
+        {{"id":6,"name":"{prefix}test 1 of 3","conclusion":"success"}},
+        {{"id":7,"name":"{prefix}check","conclusion":null,"status":"in_progress"}},
+        {{"id":8,"name":"{prefix}test 2 of 3","conclusion":"failure"}},
+        {{"id":9,"name":"{prefix}test 3 of 3","conclusion":"cancelled"}}]}}"#
+        )
+    };
+    for (prefix, shown) in [
+        ("", "test 2 of 3, test 3 of 3"),
+        ("ci / ", "ci / test 2 of 3, ci / test 3 of 3"),
+    ] {
+        std::fs::write(dir.path().join("jobs.json"), list(prefix)).unwrap();
+        let env = [
+            ("SCOPE", "success"),
+            ("TREE", "success"),
+            ("PAGE", "success"),
+            ("PAGE_TESTS", "success"),
+            ("LINT", "success"),
+            ("TEST", "failure"),
+            ("TREE_ONLY", "false"),
+            ("BASH_ENV", gh.to_str().unwrap()),
+            ("GITHUB_REPOSITORY", "owner/repository"),
+            ("GITHUB_RUN_ID", "1"),
+            ("GITHUB_RUN_ATTEMPT", "1"),
+            ("RUNNER_TEMP", dir.path().to_str().unwrap()),
+        ];
+        let (ok, said) = try_script(&found, dir.path(), &env);
+        assert!(!ok, "a run with a failed job ends red: {said}");
+        let line = said
+            .lines()
+            .find(|l| l.starts_with("Did not pass:"))
+            .unwrap_or_default();
+        assert_eq!(line, format!("Did not pass: {shown}."), "jobs named {prefix:?}…");
+    }
+}
+
+// The script that reads the groups has its own cases, run here: where a group is kept or left out for a change, the
+// nightly run, a change GitHub cannot say, the selectors, and each way the file can be wrong. About a tenth of a second.
+#[test]
+fn the_groups_script_keeps_its_cases() {
+    let done = Command::new("python3")
+        .arg("-I")
+        .arg(root().join(".config/nightly_groups_test.py"))
+        .output()
+        .expect("python3 starts");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&done.stdout),
+        String::from_utf8_lossy(&done.stderr)
+    );
+    assert!(done.status.success(), "{said}");
+    assert!(said.contains("OK"), "{said}");
+}
+
+// The repository's own file of groups is of the form the script reads, and every path and page file in it is in the
+// repository, as the workflow's steps rely on.
+#[test]
+fn the_repositorys_groups_are_of_the_form_the_script_reads_and_name_what_exists() {
+    let done = Command::new("python3")
+        .arg("-I")
+        .arg(root().join(".config/nightly_groups.py"))
+        .arg("check")
+        .output()
+        .expect("python3 starts");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{said}");
+    assert!(said.is_empty() && done.stdout.is_empty(), "{said}");
 }
