@@ -36,21 +36,10 @@ fn flows() -> PathBuf {
 fn base() -> String {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wf-agents.toml"))
         .expect("the declaration is read");
-    let mut dropping = false;
-    let mut kept = Vec::new();
-    for line in text.lines() {
-        if line.starts_with('[') {
-            dropping = line.trim_end() == "[ci.nightly]";
-        }
-        if !dropping {
-            kept.push(line);
-        }
-    }
-    assert!(
-        kept.len() < text.lines().count(),
-        "the declaration has a table of nightly workflows"
-    );
-    format!("{}\n[local]\ncheck = \"true\"\n", kept.join("\n"))
+    format!(
+        "{}\n[local]\ncheck = \"true\"\n",
+        test_support::without_tables(&text, &["[ci.nightly]"])
+    )
 }
 
 /// A repository whose main holds the files a declaration names, and the declaration's bytes where there are some.
