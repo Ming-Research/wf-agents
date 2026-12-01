@@ -1,8 +1,8 @@
--- From version 10 of the schema to version 11: the observations a run keeps as it finishes are kept, each numbered as
--- the installation's as it is kept, and the owner's reading of one is kept. Of the runs that finished before, the
--- observations of the return each was taken on are kept now, numbered in the order the runs finished, and unread; those
--- of their returns sent back are not, since whether a later return was made in a session that held one turns on the
--- lines of the flow, which the database does not hold. The version's one row is replaced last.
+-- The observations a run keeps as it finishes are kept, each numbered as the installation's as it is kept, and the
+-- owner's reading of one is kept. Of the runs that finished before, the observations of the return each was taken on
+-- are kept now, numbered in the order the runs finished, and unread; those of their returns sent back are not, since
+-- whether a later return was made in a session that held one turns on the lines of the flow, which the database does
+-- not hold.
 CREATE TABLE observations (
     number INTEGER PRIMARY KEY,
     work INTEGER NOT NULL,
@@ -29,4 +29,3 @@ ORDER BY
     f.work,
     f.at,
     o.key;
-UPDATE schema_version SET version = 11;

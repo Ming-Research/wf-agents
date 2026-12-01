@@ -5,11 +5,10 @@
 //! if it had never been set.
 
 use store::{
-    AccountAct, AccountRecord, AccountTaker, PauseBatch, RetiredPause, SCHEMA_VERSION, SlotsRecord, StopAct,
-    StopRecord, Switch,
+    AccountAct, AccountRecord, AccountTaker, PauseBatch, RetiredPause, SlotsRecord, StopAct, StopRecord, Switch,
 };
 
-use super::opening::{SCHEMA_1, columns, versions};
+use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before, shape};
 use super::*;
 
 #[test]
@@ -166,7 +165,7 @@ fn a_file_made_before_the_switch_of_keeping_sessions_warm_was_kept_opens_keeping
     }
     let store = db.open();
     assert_eq!(store.keeping_warm(), Ok(true));
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
 }
 
 #[test]
@@ -178,8 +177,8 @@ fn a_pause_of_everything_kept_before_it_said_who_set_it_is_read_as_the_owners() 
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        // The migration that says who paused everything brings a file to version 7.
-        store::migrate(&file, 1, 7).expect("the migrations run");
+        // The file as it was before the migration that says who paused everything.
+        migrate_before(&file, "202611112000");
         for (paused, at) in [(1, 0), (0, 1000), (1, 2000)] {
             file.execute(
                 "INSERT INTO everything_paused (paused, time) VALUES (?1, ?2)",
@@ -198,7 +197,7 @@ fn a_pause_of_everything_kept_before_it_said_who_set_it_is_read_as_the_owners() 
         store.retired_pauses(),
         Ok(vec![pause(true, 0), pause(false, 1000), pause(true, 2000)])
     );
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
 }
 
 #[test]
@@ -215,12 +214,12 @@ fn a_file_made_before_the_pause_of_everything_was_kept_opens_with_none() {
     let store = db.open();
     assert_eq!(store.retired_pauses(), Ok(Vec::new()));
     assert_eq!(store.pause_batches(), Ok(Vec::new()));
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
     let new = Db::new();
     new.open();
     assert_eq!(
-        columns(&db.path),
-        columns(&new.path),
+        shape(&db.path),
+        shape(&new.path),
         "the migrated file has other tables than a new one"
     );
 }
@@ -295,7 +294,7 @@ fn every_account_added_removed_and_taken_is_given_back_in_order_with_its_name_an
 
 /// The tables a file holds, by their names.
 fn table_names(path: &Path) -> BTreeSet<String> {
-    columns(path).into_keys().collect()
+    shape(path).into_keys().collect()
 }
 
 #[test]
@@ -310,15 +309,16 @@ fn the_three_switches_are_one_table_and_a_new_file_has_none_of_the_tables_that_k
 }
 
 #[test]
-fn a_file_of_version_45_keeps_the_rows_of_its_three_switch_tables_in_one_table_in_the_order_of_their_time() {
+fn a_file_before_the_switches_were_kept_in_one_table_keeps_the_rows_of_its_three_switch_tables_in_one_table_in_the_order_of_their_time()
+ {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, 45).expect("the migrations run");
-        assert_eq!(versions(&db.path), [45]);
+        migrate_before(&file, "202611291300");
+        assert_eq!(done(&db.path), done_before("202611291300"));
         // Each table is written in its own order, the times of the three interleaved, and two rows of two tables at one
         // time, which are carried in the order the switches are named in.
         for (warm, at) in [(0, 1000), (1, 4000), (0, 6000)] {
@@ -346,7 +346,7 @@ fn a_file_of_version_45_keeps_the_rows_of_its_three_switch_tables_in_one_table_i
     let new = Db::new();
     new.open();
     let store = db.open();
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
     let file = Connection::open(&db.path).expect("the database opens");
     let mut query = file
         .prepare("SELECT n, switch, is_on, by, time FROM switches ORDER BY n")
@@ -393,8 +393,8 @@ fn a_file_of_version_45_keeps_the_rows_of_its_three_switch_tables_in_one_table_i
         assert!(!tables.contains(old), "the migrated file still has the table {old}");
     }
     assert_eq!(
-        columns(&db.path),
-        columns(&new.path),
+        shape(&db.path),
+        shape(&new.path),
         "the migrated file has other tables than a new one"
     );
 }
