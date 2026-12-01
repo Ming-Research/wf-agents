@@ -87,6 +87,26 @@ fn a_key_an_earlier_program_read_and_this_one_does_not_is_named_with_its_place_a
     );
 }
 
+// The check takes no hold of the data directory: it runs while an engine holds it, as it must to check the settings of a
+// build before that build replaces the engine that runs. Fails where the check is refused for the hold, or where it
+// does not get to what it checks.
+#[test]
+fn the_check_runs_while_an_engine_holds_the_data_directory() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("the data directory");
+    let held = std::fs::File::create(data.join("engine.lock")).expect("the lock file");
+    held.try_lock().expect("the lock is taken");
+    let settings = dir.path().join("install.toml");
+    std::fs::write(&settings, "held_unknown = 1\n").expect("the settings are written");
+    let out = check(&data, &settings);
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("held_unknown: unknown field `held_unknown`"), "{said}");
+    assert!(!said.contains("an engine already runs"), "{said}");
+    drop(held);
+}
+
 // A data directory that is none is said by its path, and the command fails with nothing made. Fails where the check goes
 // on in a directory that is not there, or makes it.
 #[test]

@@ -579,8 +579,9 @@ pub fn check(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>)
 }
 
 /// The check itself. The program's own flows are taken out into a directory made for the check, not into the data
-/// directory. `account` is the account the agents' program is asked under; where none is named, the one the data
-/// directory's store says is in use.
+/// directory, and it is removed with all it holds when the check ends, so that no line names a place in it. `account`
+/// is the account the agents' program is asked under; where none is named, the one the data directory's store says is
+/// in use.
 fn checking(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) -> Checked {
     if !data.is_dir() {
         return Checked::stopped(format!(
@@ -592,9 +593,40 @@ fn checking(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) 
         Ok(temp) => temp,
         Err(e) => return Checked::stopped(format!("a directory for the check cannot be made: {e}")),
     };
+    let checked = checking_in(data, flows, settings, account, temp.path());
+    Checked {
+        found: without_temp(checked.found, temp.path()),
+        wrong: without_temp(checked.wrong, temp.path()),
+    }
+}
+
+/// The lines with the directory made for the check, which is gone when the owner reads them, said in words: the place
+/// of the program's own flows in it as what they are, and any other place in it as the directory of the check. The
+/// directory is named as it was made and as the system names it, which differ where the system keeps it behind a link.
+fn without_temp(lines: Vec<String>, temp: &Path) -> Vec<String> {
+    let mut roots = vec![temp.to_path_buf()];
+    roots.extend(std::fs::canonicalize(temp).ok().filter(|real| real != temp));
+    let named = |root: &Path| root.display().to_string();
+    lines
+        .into_iter()
+        .map(|line| {
+            let mut line = line;
+            for root in &roots {
+                let flows = format!("{}/{}", named(root), carried::TAKEN_INTO);
+                line = line.replace(&flows, "the flows built into the program");
+            }
+            for root in &roots {
+                line = line.replace(&named(root), "the temporary directory of the check");
+            }
+            line
+        })
+        .collect()
+}
+
+fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>, temp: &Path) -> Checked {
     let dirs = match flows {
         Flows::Directories(dirs) => dirs.clone(),
-        Flows::Program(names) => match carried::take(temp.path(), carried::FLOWS, names) {
+        Flows::Program(names) => match carried::take(temp, carried::FLOWS, names) {
             Ok(dirs) => dirs,
             Err(why) => return Checked::stopped(why),
         },
@@ -634,7 +666,7 @@ fn checking(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) 
         beside,
         &reading.flows,
         account,
-        temp.path(),
+        temp,
     ));
     checked.found = looked.found;
     checked.wrong.extend(looked.faults);
@@ -1273,6 +1305,36 @@ mod tests {
             1,
             "{:?}",
             checked.wrong
+        );
+    }
+
+    // The directory the check makes is gone when its lines are read, so that none names a place in it: the program's own
+    // flows are said as what they are, and any other place as the directory of the check, whether the directory is named
+    // as it was made or as the system names it behind a link. Fails where a path of the directory is left in a line.
+    #[test]
+    fn no_line_of_the_check_names_a_place_in_the_directory_it_made() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let made = dir.path().join("check");
+        std::fs::create_dir(&made).unwrap();
+        let real = std::fs::canonicalize(&made).unwrap();
+        let lines = vec![
+            format!(
+                "projects.a: held, has no file x, which {}/flows/agents/session.toml names",
+                made.display()
+            ),
+            format!("agents: {}/profile/settings.json cannot be read", real.display()),
+            format!("{}/flows/engineer: {}/gh", real.display(), real.display()),
+            "an unrelated line".to_string(),
+        ];
+        let said = without_temp(lines, &made);
+        assert_eq!(
+            said,
+            [
+                "projects.a: held, has no file x, which the flows built into the program/agents/session.toml names",
+                "agents: the temporary directory of the check/profile/settings.json cannot be read",
+                "the flows built into the program/engineer: the temporary directory of the check/gh",
+                "an unrelated line",
+            ]
         );
     }
 
