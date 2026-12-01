@@ -4,7 +4,7 @@ Read by research/merge-check-time-by-machine.md; run with `python3 -I`; it reads
 
 The data is the sum, in milliseconds, of the 2,771 tests every one of the 74 merged checks of that time (the latest full
 check of each work with over 3,000 tests) has, in the order the checks were read, all on the runners labelled 14900k
-(query in the note).
+(the query is in the note).
 """
 import statistics as st
 
@@ -20,12 +20,12 @@ def line(h, kind, k):
     return m + k * 1.4826 * mad(h) if kind == "mad" else m * k
 
 
-def replay(window, kind, k, rows):
+def replay(window, kind, k, rows, least=19):
     """`rows`: 1 is one check past the line; 2 is the check and the one after it, both past it."""
     false = n = 0
     found = {f: 0 for f in (1.1, 1.2, 1.3, 1.5, 2.0)}
-    for i in range(window, len(v) - rows + 1):
-        limit = line(v[i - window:i], kind, k)
+    for i in range(least, len(v) - rows + 1):
+        limit = line(v[max(0, i - window):i], kind, k)
         n += 1
         false += all(x > limit for x in v[i:i + rows])
         for f in found:
@@ -38,3 +38,10 @@ for rows in (1, 2):
     for kind, ks in (("ratio", (1.3, 1.5, 1.7)), ("mad", (3, 4, 5, 6))):
         for k in ks:
             print("rows", rows, kind, k, "false/of/found-by-slowdown", *replay(20, kind, k, rows))
+
+first = v[6]
+before = st.median(v[:6])
+print("check 7 is", round(first / before, 2), "times the median of the 6 before it and", round(first / st.median(v), 2),
+      "times the median of all; it is not judged, the history being under 19 checks")
+for window in (10, 20):
+    print("window", window, "one check, median x 1.7: false/of", *replay(window, "ratio", 1.7, 1)[:2])
