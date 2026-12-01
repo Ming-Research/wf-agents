@@ -42,18 +42,25 @@ fetch() {
     done
 }
 
-# Makes a directory anew: a clone of main's, with what main's holds built, or with nothing where there is no main's.
+# Makes a directory anew: a clone of main's, with the page's dependencies and what cargo has built there, or with nothing
+# where there is no main's. The files are linked, which costs the disk next to nothing: npm, cargo and rustc write a new
+# file in the place of one of these, and never into it. cargo's records of what is built it does write into, so that they
+# are copied.
 make() {
-    local dir=$1 role=$2 new="$1.new" main="$root/main/$2" from=$SECONDS kept
+    local dir=$1 role=$2 new="$1.new" main="$root/main/$2" from=$SECONDS built profile
     rm -rf "$new"
     if [ "$dir" != "$main" ] && [ -d "$main/.git" ]; then
         (
             flock -s 9
             git clone --quiet --no-checkout "$main" "$new"
-            for kept in target client/node_modules; do
-                [ -d "$main/$kept" ] || continue
-                mkdir -p "$(dirname "$new/$kept")"
-                cp -a "$main/$kept" "$new/$kept"
+            mkdir -p "$new/client"
+            [ ! -d "$main/client/node_modules" ] || cp -al "$main/client/node_modules" "$new/client/"
+            for built in "$main"/target/*/deps; do
+                [ -d "$built" ] || continue
+                profile=$(basename "$(dirname "$built")")
+                mkdir -p "$new/target/$profile"
+                cp -al "$built" "$new/target/$profile/"
+                cp -a "$main/target/$profile/.fingerprint" "$main/target/$profile/build" "$new/target/$profile/"
             done
         ) 9> "$(lock_of main "$role")"
         git -C "$new" remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
