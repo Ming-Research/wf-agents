@@ -186,17 +186,28 @@ fn fast_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
     found
 }
 
-/// The heads the merges of the work landed that `head` says yes to, each as the full workflows found the commit that was
-/// checked: the tests that `test` says yes to, and the named checks that `check` says yes to, that passed in them and
-/// failed in none of them. A head none of these passed on is not here.
-fn merged_on_main<'a>(
-    work: &'a Work,
-    head: &dyn Fn(&str) -> bool,
-    test: &dyn Fn(&str, &str) -> bool,
-    check: &dyn Fn(&str) -> bool,
-) -> Vec<Said<'a>> {
+/// What of the passes the merges of a work carry a reader wants.
+struct Wanted<'a> {
+    /// Whether to read the merge that landed this commit, kept at this time, at all.
+    merge: &'a dyn Fn(&str, Time) -> bool,
+    /// Whether to read this test, by its unit and its name, of a merge kept at this time.
+    test: &'a dyn Fn(Time, &str, &str) -> bool,
+    /// Whether to read this named check of a merge kept at this time.
+    check: &'a dyn Fn(Time, &str) -> bool,
+}
+
+/// The heads the merges of the work landed that `wanted` says yes to, each as the full workflows found the commit that
+/// was checked: the tests and the named checks `wanted` says yes to that passed in them and failed in none of them. A
+/// head none of these passed on is not here.
+fn merged_on_main<'a>(work: &'a Work, wanted: &Wanted<'_>) -> Vec<Said<'a>> {
     let mut found = Vec::new();
-    for merged in (work.merges.iter()).filter(|merged| head(&merged.commit)) {
+    for merged in &work.merges {
+        // default: the store refuses a work with an entry no moment covers, so the time of an entry's place is always
+        // known.
+        let time = work.time_of(merged.at).unwrap_or_default();
+        if !(wanted.merge)(&merged.commit, time) {
+            continue;
+        }
         let full: Vec<&Reading> = (work.timed.iter())
             .map(|t| &t.reading)
             .filter(|r| r.source == Source::Full && r.commit == merged.checked)
@@ -215,23 +226,23 @@ fn merged_on_main<'a>(
         let tests: Vec<TestSaid<'_>> = (full.iter())
             .flat_map(|r| r.tests.iter())
             .filter(|t| {
-                t.passed && test(&t.unit, &t.name) && !failed_tests.contains(&(t.unit.as_str(), t.name.as_str()))
+                t.passed
+                    && (wanted.test)(time, &t.unit, &t.name)
+                    && !failed_tests.contains(&(t.unit.as_str(), t.name.as_str()))
             })
             .map(|t| (t.unit.as_str(), t.name.as_str(), true))
             .collect();
         let checks: Vec<CheckSaid<'_>> = (full.iter())
             .flat_map(|r| r.jobs.iter())
             .filter(|job| job.named_check && job.passed == Some(true))
-            .filter(|job| check(&job.name) && !failed_checks.contains(job.name.as_str()))
+            .filter(|job| (wanted.check)(time, &job.name) && !failed_checks.contains(job.name.as_str()))
             .map(|job| (job.name.as_str(), true))
             .collect();
         if tests.is_empty() && checks.is_empty() {
             continue;
         }
         found.push(Said {
-            // default: the store refuses a work with an entry no moment covers, so the time of an entry's place is
-            // always known.
-            time: work.time_of(merged.at).unwrap_or_default(),
+            time,
             place: merged.at,
             commit: merged.commit.as_str(),
             tests,
@@ -239,6 +250,84 @@ fn merged_on_main<'a>(
         });
     }
     found
+}
+
+/// Where a test or a check has failed on a head of main and not passed since, by the runs on main alone: each stretch of
+/// time from a failure to the pass that ended it, the last open where it has not passed. A pass a merge carries to a
+/// head matters only inside one of them, since a pass of what has not failed ends nothing, so the merges outside every
+/// stretch of every name are not read, however many there are.
+#[derive(Default)]
+struct Stretches<'a> {
+    tests: BTreeMap<(&'a str, &'a str), Vec<(Time, Option<Time>)>>,
+    checks: BTreeMap<&'a str, Vec<(Time, Option<Time>)>>,
+}
+
+/// Whether the time is within one of the stretches, the ends counted in: a pass at the same moment as a failure may
+/// follow it, and reading one more pass than there is a stretch for changes nothing.
+fn within(stretches: &[(Time, Option<Time>)], at: Time) -> bool {
+    stretches
+        .iter()
+        .any(|(from, until)| *from <= at && until.is_none_or(|until| at <= until))
+}
+
+impl<'a> Stretches<'a> {
+    /// The stretches of what the readings of the runs on main say.
+    fn of(readings: &[(WorkNumber, Vec<Said<'a>>)]) -> Stretches<'a> {
+        type Key = (Time, WorkNumber, Seq);
+        let mut tests: BTreeMap<(&str, &str), Vec<(Key, bool)>> = BTreeMap::new();
+        let mut checks: BTreeMap<&str, Vec<(Key, bool)>> = BTreeMap::new();
+        for (work, saids) in readings {
+            for said in saids {
+                let key = (said.time, *work, said.place);
+                for (unit, name, passed) in &said.tests {
+                    tests.entry((*unit, *name)).or_default().push((key, *passed));
+                }
+                for (name, passed) in &said.checks {
+                    checks.entry(*name).or_default().push((key, *passed));
+                }
+            }
+        }
+        let stretches = |mut list: Vec<(Key, bool)>| -> Vec<(Time, Option<Time>)> {
+            list.sort_by_key(|(key, _)| *key);
+            let mut found = Vec::new();
+            let mut failing: Option<Time> = None;
+            for ((time, ..), passed) in list {
+                match (passed, failing) {
+                    (false, None) => failing = Some(time),
+                    (true, Some(from)) => {
+                        found.push((from, Some(time)));
+                        failing = None;
+                    }
+                    _ => {}
+                }
+            }
+            found.extend(failing.map(|from| (from, None)));
+            found
+        };
+        Stretches {
+            tests: (tests.into_iter())
+                .map(|(name, list)| (name, stretches(list)))
+                .filter(|(_, found)| !found.is_empty())
+                .collect(),
+            checks: (checks.into_iter())
+                .map(|(name, list)| (name, stretches(list)))
+                .filter(|(_, found)| !found.is_empty())
+                .collect(),
+        }
+    }
+
+    /// Whether any test or check is within a stretch at this time.
+    fn any(&self, at: Time) -> bool {
+        (self.tests.values().chain(self.checks.values())).any(|found| within(found, at))
+    }
+
+    fn test(&self, at: Time, unit: &str, name: &str) -> bool {
+        self.tests.get(&(unit, name)).is_some_and(|found| within(found, at))
+    }
+
+    fn check(&self, at: Time, name: &str) -> bool {
+        self.checks.get(name).is_some_and(|found| within(found, at))
+    }
 }
 
 /// The latest version of the block of main of a work, which is where the head of main it was last told stands.
@@ -322,30 +411,17 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
         .iter()
         .map(|m| (m.number, fast_on_main(m.work, &|_| true)))
         .collect();
-    // A pass a merge carries matters only for a test or a check that failed somewhere in the project: the others have
-    // no span to end. So only those are read of the merges, and none where nothing failed.
-    let mut failing_tests: BTreeSet<(&str, &str)> = BTreeSet::new();
-    let mut failing_checks: BTreeSet<&str> = BTreeSet::new();
-    for said in readings.iter().flat_map(|(_, said)| said) {
-        failing_tests.extend(
-            (said.tests.iter())
-                .filter(|(_, _, passed)| !passed)
-                .map(|(unit, name, _)| (*unit, *name)),
-        );
-        failing_checks.extend(
-            (said.checks.iter())
-                .filter(|(_, passed)| !passed)
-                .map(|(name, _)| *name),
-        );
-    }
-    if !failing_tests.is_empty() || !failing_checks.is_empty() {
+    // A pass a merge carries matters only where the test or the check has failed on main and not passed there since: the
+    // others have no span to end. So the merges are read only inside those stretches, and not at all where there are none.
+    let stretches = Stretches::of(&readings);
+    if !stretches.tests.is_empty() || !stretches.checks.is_empty() {
+        let wanted = Wanted {
+            merge: &|_, at| stretches.any(at),
+            test: &|at, unit, name| stretches.test(at, unit, name),
+            check: &|at, name| stretches.check(at, name),
+        };
         for (member, (_, said)) in members.iter().zip(readings.iter_mut()) {
-            said.extend(merged_on_main(
-                member.work,
-                &|_| true,
-                &|unit, name| failing_tests.contains(&(unit, name)),
-                &|name| failing_checks.contains(name),
-            ));
+            said.extend(merged_on_main(member.work, &wanted));
         }
     }
     for (work, readings) in &readings {
@@ -417,7 +493,12 @@ pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
     let mut checks: BTreeMap<(&str, &str), (Key, bool)> = BTreeMap::new();
     for member in members {
         let mut saids = fast_on_main(member.work, &current);
-        saids.extend(merged_on_main(member.work, &current, &|_, _| true, &|_| true));
+        let wanted = Wanted {
+            merge: &|commit, _| current(commit),
+            test: &|_, _, _| true,
+            check: &|_, _| true,
+        };
+        saids.extend(merged_on_main(member.work, &wanted));
         for said in saids {
             let key = (said.time, member.number, said.place);
             for (unit, name, passed) in &said.tests {
@@ -1016,6 +1097,46 @@ mod tests {
             Time(5700),
             "a red that began after the merge ended the one before"
         );
+    }
+
+    // A test or a check is in a stretch from a failure on main to the pass on main that ended it, the last open where it has
+    // not passed, and the merges are read only inside a stretch: a merge a test passes in before its first failure, or in
+    // the time between a pass and its next failure, ends nothing and is not read. A name that never failed has none. The
+    // ends count in.
+    #[test]
+    fn a_merge_is_read_only_within_the_stretches_in_which_a_test_or_a_check_has_failed_on_main_and_not_passed() {
+        let said = |at: u64, passed: bool, checks: Vec<(&'static str, bool)>| Said {
+            time: Time(at),
+            place: Seq(at),
+            commit: "A",
+            tests: vec![("u", "t", passed), ("u", "never failed", true)],
+            checks,
+        };
+        let readings = vec![(
+            WorkNumber(1),
+            vec![
+                said(100, false, vec![]),
+                said(300, true, vec![]),
+                said(500, false, vec![("lint", false)]),
+            ],
+        )];
+        let stretches = Stretches::of(&readings);
+        let holds = |at: u64| stretches.test(Time(at), "u", "t");
+        assert_eq!(
+            [50, 100, 200, 300, 400, 500, 900].map(holds),
+            [false, true, true, true, false, true, true]
+        );
+        assert!(!stretches.test(Time(200), "u", "never failed"));
+        assert_eq!(
+            [100, 499, 500, 900].map(|at| stretches.check(Time(at), "lint")),
+            [false, false, true, true]
+        );
+        assert_eq!(
+            [50, 400, 450].map(|at| stretches.any(Time(at))),
+            [false, false, false],
+            "no test or check has failed and not passed since at these times"
+        );
+        assert!(stretches.any(Time(200)) && stretches.any(Time(500)));
     }
 
     // What the work found before it merged is no reading of main: with main's head still the one that failed, the passes
