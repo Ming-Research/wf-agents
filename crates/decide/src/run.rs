@@ -505,6 +505,9 @@ pub enum Unmet {
     QuestionTaken { name: String },
     /// The return withdraws a question of this name that is none of its cell's that stands.
     NoSuchQuestion { name: String },
+    /// The return withdraws a question of its cell's that stands and that the owner has answered at its latest version:
+    /// what the owner settled by answering is not for the cell to take back.
+    QuestionAnswered { name: String },
     /// The return writes a question of this name twice.
     QuestionTwice { name: String },
     /// The question of this name recommends none of its options, or has none.
@@ -608,6 +611,7 @@ impl Unmet {
             Unmet::UnchangedNotWritten { .. } => "unchanged_not_written",
             Unmet::QuestionTaken { .. } => "question_taken",
             Unmet::NoSuchQuestion { .. } => "no_such_question",
+            Unmet::QuestionAnswered { .. } => "question_answered",
             Unmet::QuestionTwice { .. } => "question_twice",
             Unmet::NotAnOption { .. } => "not_an_option",
             Unmet::NotAnswerable { .. } => "not_answerable",
@@ -681,6 +685,7 @@ impl Unmet {
             | Unmet::NotATool { name }
             | Unmet::QuestionTaken { name }
             | Unmet::NoSuchQuestion { name }
+            | Unmet::QuestionAnswered { name }
             | Unmet::QuestionTwice { name }
             | Unmet::NotAnOption { name }
             | Unmet::NotAnswerable { name }
@@ -784,6 +789,7 @@ impl Unmet {
             | Unmet::UnchangedNotWritten { .. }
             | Unmet::QuestionTaken { .. }
             | Unmet::NoSuchQuestion { .. }
+            | Unmet::QuestionAnswered { .. }
             | Unmet::QuestionTwice { .. }
             | Unmet::NotAnOption { .. }
             | Unmet::NotAnswerable { .. }
@@ -804,6 +810,7 @@ impl Unmet {
         match self {
             Unmet::QuestionTaken { name }
             | Unmet::NoSuchQuestion { name }
+            | Unmet::QuestionAnswered { name }
             | Unmet::QuestionTwice { name }
             | Unmet::NotAnOption { name }
             | Unmet::NotAnswerable { name } => Some(name),
@@ -1404,6 +1411,8 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             unmet.push(taken);
         } else if q.withdrawn && !asked.is_some_and(|a| a.stands) {
             unmet.push(Unmet::NoSuchQuestion { name: name() });
+        } else if q.withdrawn && asked.is_some_and(|a| !a.unanswered) {
+            unmet.push(Unmet::QuestionAnswered { name: name() });
         }
     }
     // What an act of the engine's after the cell said to it is answered by what runs the act: what the return hands
