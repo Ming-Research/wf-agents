@@ -62,9 +62,9 @@ const PRICED: StandIn = StandIn {
     login: false,
 };
 
-/// The program whose accounts are login directories.
+/// The program whose accounts are login directories, and that reports no cost, priced from the settings.
 const SIGNED: StandIn = StandIn {
-    reports: true,
+    reports: false,
     login: true,
 };
 
@@ -1237,6 +1237,8 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_an
     real.programs =
         carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(SIGNED)], claude::NAME).expect("two programs");
     real.settings.agents.program = NAME.to_string();
+    let table = (real.settings.agents.programs.get_mut(NAME)).expect("the stand-in's table");
+    table.prices = ["small", "large"].map(|model| (model.to_string(), PRICES)).into();
     let program: Arc<dyn program::Program> = Arc::new(SIGNED);
     let logins = carry::account::Logins::new(&real.data, &program, &command).expect("the program has logins");
     let keychain = carry::keychain::Keychain::new(Path::new("/bin/sh"), &uuid::Uuid::nil(), String::new(), None)

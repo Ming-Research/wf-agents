@@ -319,7 +319,7 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     assert_eq!(
         said["error"],
         "No account was added: the login could not be checked, so it was not added: The network does not reach the \
-         agents' service.; add it again"
+         agents' service.; add it again."
     );
     assert_eq!(
         names(&get_json(&router, PATH).await),
