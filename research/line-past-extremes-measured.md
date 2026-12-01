@@ -13,21 +13,30 @@ Data: the engine's store on 2026-11-30, 258 works, every finished run. The lines
 whole history, not as the history grew, so they say how a line of each kind sits on this history, not what it would
 have done on each day. Values are for cells with at least 19 values.
 
-## Runs in a row that ask for calls and deal with nothing (a streak is a count of such runs between two runs that deal with something)
+## Runs in a row that ask for calls and deal with nothing
 
-Query: finished runs per (work, cell) in order of `finished.at`, a group number that increases at each run whose
-`dealt_with` is not `[]`, and the length of each group of runs whose `dealt_with` is `[]`.
+A streak is counted as the walk counts it (`at_limit` in `crates/decide/src/walk.rs`): the runs of one cell in a row, after
+the owner's latest let-go, each of which asked for calls (a call made after the run's last round returned and before
+it finished) and dealt with nothing. A streak counts as history only where a run of the cell that is not such a run
+ends it; one the owner let go on, or that is still going, does not.
 
-Cell `I1`: 1,228 streaks; length 1 in 608, 2 in 211, 3 in 129, the longest 52 (5 streaks of 40 or more, 16 of 20 or
-more, 66 of 10 or more). Other cells: `R1` 262 streaks, longest 19; `T4` 232, longest 10; `D1` 45, longest 18; every other
+Query: each finished run of a cell is marked `calls-only` or not, with the owner's let-go as a break of its own;
+the runs are numbered in order per (work, cell), a group changes at each break, and each group's `calls-only` runs are
+counted where the break that ends it is a run.
+
+Cell `I1`: 1,107 streaks; median 2, 95th percentile 10, 99th percentile 20, longest 36; 5 more streaks were cut by the
+owner's let-go. Other cells: `R1` 179 streaks, longest 20; `T4` 172, longest 11; `D1` 27, longest 19; every other
 cell's longest is 6 or less.
 
-| line | value for `I1` | streaks over it |
+| line | value for `I1` | ended streaks over it |
 | --- | --- | --- |
-| main: `2 × largest − median` | 103 | 0 |
-| flow today (`calls = 40`) | 40 | 5 |
-| `2 × P95 − median` | 19 | 16 |
-| 99th percentile | 24 | 10 |
+| main: `2 × largest − median` | 70 | 0 |
+| flow today (`calls = 40`) | 40 | 0 (and the 5 cut) |
+| `2 × P95 − median` | 18 | 16 (1.4%) |
+| 99th percentile | 20 | 9 |
+
+The earlier note of this file counted every run that dealt with nothing, asked for calls or not, and gave 1,228 streaks
+and a line of 19; the walk's count above replaces it.
 
 ## Cost of a round (millionths of a dollar, rounds whose cost is known), by cell
 
@@ -52,3 +61,22 @@ about 1% to 2.5% of a cell's rounds and 1.3% of `I1`'s streaks; neither criterio
 of a line at the 95th percentile alone is not reached by it, since the doubling past the median takes it past the
 95th percentile. This is a measurement of the line on the recorded history on one day, not of what a stop at it would
 cost the owner in waits.
+
+## What a stop by a line would do elsewhere
+
+The same formula is used by two things that stop work.
+
+- The time one test of the CI may run before it is stopped (`test_time` in `crates/driver/src/timed.rs`) pools every
+  passed test of the latest 19 merged checks: on the latest 19 full runs of `ci.yml` (ordered by work number, which is
+  a proxy for time) that is 81,317 values with median 20 ms, 95th percentile 428 ms and largest 102,260 ms. The line of
+  main is 204,500 ms and stops no test; `2 × P95 − median` is 836 ms and would stop 2,257 tests, 2.8% of them, in
+  those 19 checks: it fits a pool of different tests badly, since the tests that are long are not faults. Taking, as the
+  value of each merged check, its slowest passed test gives 19 values (11,539 to 102,260 ms; median 71,833; largest
+  after setting aside the top one 96,727) and a line of `2 × 96,727 − 71,833 = 121,621` ms, above every value of the 19
+  checks but the largest, which is 102,260.
+- The run guard stops a round whose context grew past the lines of `added` and `rate` at once. On cells with at least
+  19 rounds, rounds past both lines: main's lines 0 of 11,800 rounds, `2 × P95 − median` lines 1 (cell `R1`). The guard's
+  other signal, the jump of a first prompt against the session's last, is not measured here.
+
+These are measurements of lines worked out once over the whole history on 2026-11-30, not of what each day's line would
+have done.
