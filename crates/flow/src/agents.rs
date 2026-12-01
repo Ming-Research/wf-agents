@@ -307,6 +307,10 @@ pub struct PausedWords {
 pub struct OwnerWords {
     pub limit: String,
     pub calls: String,
+    /// `calls` where the line of `{samples}` rows of the cell's own gave the limit.
+    pub calls_own: String,
+    /// `calls` where the line of `{samples}` rows of every cell of the flow gave it.
+    pub calls_flow: String,
     pub returns: String,
     pub made: String,
     pub ruling: String,
