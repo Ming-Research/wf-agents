@@ -73,6 +73,7 @@ const shared = (failure: Failure): Now => {
     until: { kind: 'checked', at: 0 },
     holds: true,
     mayMove: false,
+    unchecked: false,
   };
   return { kind: 'waits', at: 'plan', on: [{ kind: 'agents', outage }] };
 };

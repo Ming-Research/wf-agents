@@ -444,6 +444,7 @@ describe('what a work does now, in words', () => {
       until: { kind: 'checked', at: 0 },
       holds: true,
       mayMove: false,
+      unchecked: false,
     });
     expect(said).toMatch(
       /^The agents' command line cannot run since \d\d-\d\d \d\d:\d\d\. No agent's round begins until it runs again\.$/,
