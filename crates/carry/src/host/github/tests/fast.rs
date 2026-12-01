@@ -984,13 +984,15 @@ async fn a_log_the_network_keeps_from_being_read_holds_what_asked_and_is_read_by
 // job as it ended, the one it cancelled said so, and no test's result known.
 #[tokio::test]
 async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended() {
-    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
+    let clock = moved();
+    let hub = Hub::new()
+        .on(&clock)
+        .with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
     let jobs = vec![check("lint", Outcome::Pending)];
     hub.github().fast(&head, jobs, Some(("test-results", junit())));
-    let said = hub
-        .named_check(&named(&["a"], &["lint"]))
+    let said = while_time_passes(&clock, hub.named_check(&named(&["a"], &["lint"])))
         .await
         .expect("said")
         .expect("run");
@@ -1014,7 +1016,10 @@ async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended()
 // a cancel that takes effect late.
 #[tokio::test]
 async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
-    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
+    let clock = moved();
+    let hub = Hub::new()
+        .on(&clock)
+        .with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
     hub.github().hold_cancels();
@@ -1024,16 +1029,20 @@ async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
         Some(("test-results", junit_green())),
     );
     let asked = named(&["tools::tests::a"], &["lint"]);
-    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        // The job passes once the cancel was asked, not before.
-        until("the cancel asked", || {
-            hub.github().asked().contains(&Asked::Cancel(1000))
-        })
-        .await;
-        hub.github()
-            .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
-        hub.github().finish_runs();
-    });
+    let said = tokio::select! {
+        said = hub.named_check(&asked) => said,
+        never = async {
+            // The job passes once the cancel was asked, not before; the time the run may take passes as the test waits.
+            until_moving(&clock, "the cancel asked", || {
+                hub.github().asked().contains(&Asked::Cancel(1000))
+            })
+            .await;
+            hub.github()
+                .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
+            hub.github().finish_runs();
+            passing_for_ever(&clock).await
+        } => match never {},
+    };
     let said = said.expect("said").expect("run");
     assert!(said.contains("- lint: passed"), "{said}");
     assert!(
@@ -1082,7 +1091,10 @@ async fn a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_t
 #[tokio::test]
 async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_may_take_with_its_jobs_as_they_stand() {
     let began = tokio::time::Instant::now();
-    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
+    let clock = moved();
+    let hub = Hub::new()
+        .on(&clock)
+        .with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
     hub.github().hold_cancels();
@@ -1091,8 +1103,7 @@ async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_m
         vec![check("lint", Outcome::Pending)],
         Some(("test-results", junit_green())),
     );
-    let said = hub
-        .named_check(&named(&["tools::tests::a"], &["lint"]))
+    let said = while_time_passes(&clock, hub.named_check(&named(&["tools::tests::a"], &["lint"])))
         .await
         .expect("said")
         .expect("run");
@@ -1415,11 +1426,12 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
 }
 
 // A measurement's run is waited for as long as its own declaration says, not as long as the fast workflow's: one that
-// goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. About a second
-// alone, which is the wait itself; the one test of the limit of a measurement's run and of one cancelled.
+// goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. The time the run may
+// take passes on a clock the test moves; the one test of the limit of a measurement's run and of one cancelled.
 #[tokio::test]
 async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_gives_no_metric() {
-    let hub = Hub::new().with(measuring).with(|config| {
+    let clock = moved();
+    let hub = Hub::new().on(&clock).with(measuring).with(|config| {
         let ci = config.ci.as_mut().expect("a declaration");
         ci.fast.too_long = "1m".to_string();
         ci.measure.get_mut("compare").expect("declared").too_long = "1s".to_string();
@@ -1432,8 +1444,7 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
         vec![check("bench", Outcome::Pending)],
         Some(("measurement", timings())),
     );
-    let said = hub
-        .named_check(&measured(&["compare"]))
+    let said = while_time_passes(&clock, hub.named_check(&measured(&["compare"])))
         .await
         .expect("said")
         .expect("run");
@@ -1452,10 +1463,14 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     );
     // A person cancels the run of the next request while it goes on.
     let asked = measured(&["compare"]);
-    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        until("the run of the next request", || hub.dispatched().len() >= 2).await;
-        hub.github().cancel_runs();
-    });
+    let said = tokio::select! {
+        said = hub.named_check(&asked) => said,
+        never = async {
+            until_moving(&clock, "the run of the next request", || hub.dispatched().len() >= 2).await;
+            hub.github().cancel_runs();
+            passing_for_ever(&clock).await
+        } => match never {},
+    };
     let said = said.expect("said").expect("run");
     assert!(
         said.contains("- test: ended without judging the code (cancelled)"),

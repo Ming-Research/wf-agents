@@ -341,7 +341,10 @@ impl<A: Api> GitHub<A> {
     /// the network kept some of it from being read for now.
     async fn failure_of(&self, run: &Past, results_name: &str) -> (NightlyFound, bool) {
         let mut whole = true;
-        let jobs = self.looks.jobs(&self.api, run.id, Duration::ZERO).await;
+        let jobs = self
+            .looks
+            .jobs((&self.api, &*self.config.clock), run.id, Duration::ZERO)
+            .await;
         self.looks.forget(run.id);
         let (jobs, jobs_unread) = match jobs {
             Ok(jobs) => (jobs, None),

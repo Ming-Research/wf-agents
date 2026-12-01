@@ -58,6 +58,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
 use flow::agents::fill;
+use service::Clock;
 use std::time::Duration;
 use store::Continues;
 use uuid::Uuid;
@@ -137,6 +138,8 @@ pub struct Config {
     pub installation: Uuid,
     /// The machines the installation's measurements run on, which every project's host shares.
     pub machines: Arc<Machines>,
+    /// The clock the waits for a run read and wait by.
+    pub clock: Arc<dyn Clock>,
 }
 
 impl std::fmt::Debug for Config {
@@ -157,7 +160,7 @@ impl std::fmt::Debug for Config {
             .field("words", &self.words)
             .field("installation", &self.installation)
             .field("machines", &self.machines)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -198,7 +201,7 @@ impl GitHub<Gh> {
         let app = app.ok_or(NO_APP)?;
         let dir = data.join("gh");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let credential = Credential::App(Arc::new(App::new(app, clock)?));
+        let credential = Credential::App(Arc::new(App::new(app, clock.clone())?));
         let config = Config {
             url: github.url(),
             remote: github.remote.clone(),
@@ -216,6 +219,7 @@ impl GitHub<Gh> {
             words,
             installation,
             machines,
+            clock,
         };
         let gh = Gh::new(&github.gh, &github.repository, credential, &dir);
         Ok(GitHub::new(gh, project.clone(), config))
@@ -230,6 +234,11 @@ impl<A: Api> GitHub<A> {
             config,
             looks: looks::Looks::default(),
         }
+    }
+
+    /// The time the host's clock reads, which every wait for a run counts by.
+    fn now(&self) -> Result<work::Time, Failed> {
+        looks::time(&*self.config.clock)
     }
 
     /// Tells the machines this project's measurements run on that it measures there, so that the one whose turn it is

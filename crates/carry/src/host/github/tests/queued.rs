@@ -1,9 +1,10 @@
 //! A run that waits for a runner: it waits on while a runner of its kind is online, busy or not; one no job of which
 //! has started is cancelled where none is or it cannot be told, and one under way, as its jobs tell, is not; the time
 //! it may take counts only the time it does not wait for an online runner; and it says the runner it waits for. The
-//! window a run may wait before the runners are asked after is shortened to a tenth of a second, and the time a run may
-//! take to a second, where a test goes through them: they are real time, which a slow machine only lengthens. What a test
-//! does to the fake GitHub after the engine has done something it waits for with `until`, never for a time.
+//! window a run may wait before the runners are asked after is shortened to a tenth of a second, where a test goes through
+//! it, as real time, which a slow machine only lengthens. A test that goes through the time a run may take gives the host a
+//! clock it moves itself (`moved`), so that the time passes at once and no wait is real. What a test does to the fake
+//! GitHub after the engine has done something it waits for with `until`, never for a time.
 
 use super::super::api::{Layer, Outcome, Runner};
 use super::super::fast::Waiting;
@@ -218,7 +219,8 @@ async fn a_run_on_githubs_own_machines_waits_on_and_the_runners_are_not_asked_af
 // its jobs are looked at by one look at a time, which GitHub counts only as the jobs change.
 #[tokio::test]
 async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait_and_says_which() {
-    let hub = on_14900k(Hub::new()).with(|config| {
+    let clock = moved();
+    let hub = on_14900k(Hub::new().on(&clock)).with(|config| {
         config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string();
         config.start = Duration::from_millis(300);
     });
@@ -247,11 +249,12 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
     let (branch, call) = (branch(&place), hub.call());
     let run = "https://github.example/actions/runs/1000".to_string();
     let mut said = Vec::new();
+    let done = std::sync::atomic::AtomicBool::new(false);
     let watching = async {
         // The first thing the engine says of the run names the runner it waits for: it says it at its first look, before
         // it asks after the runners, which it does only once the window has passed. The answer of the runners is held, so
         // that the engine goes no further than its question: what it has said by then it said before it asked.
-        until("the engine asking after the runners", || {
+        until_moving(&clock, "the engine asking after the runners", || {
             hub.github().runners_asked() >= 1
         })
         .await;
@@ -267,28 +270,34 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
         hub.github().release_runners();
         // Past the time a run may take, and more than a hundred looks at its jobs, with no job under way: it is not cut
         // for its time. The engine looks once more after that time has passed, and has not cut it.
-        tokio::time::sleep(Duration::from_millis(1100)).await;
-        until("a hundred looks at its jobs", || {
+        clock.advance(Duration::from_millis(1100));
+        until_moving(&clock, "a hundred looks at its jobs", || {
             hub.github().jobs_looked().len() >= 100
         })
         .await;
-        passed_and_looked_again(&hub, Duration::ZERO).await;
+        passed_and_looked_again_on(&clock, &hub, Duration::ZERO).await;
         assert!(cancelled(&hub).is_empty(), "it was cut for its time while it waited");
         // A job under way: the run says no runner, and then passes.
         hub.github()
             .fast(&head, vec![check("test", Outcome::Pending)], results());
-        until("the engine saying no runner is waited for", || {
+        until_moving(&clock, "the engine saying no runner is waited for", || {
             said.extend(along(&mut came));
             matches!(said.last(), Some(Some(service::Along::Runs { queued_for: None, .. })))
         })
         .await;
         hub.github().fast(&head, vec![passed("test")], results());
         hub.github().finish_runs();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
         came
     };
     let repository = tokio::sync::Mutex::new(());
     let (result, mut came) = tokio::join!(
-        hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
+        async {
+            tokio::select! {
+                result = hub.host.run_tests(&branch, &asked, call, &repository, &mut stop) => result,
+                never = passing_once(&clock, &done) => match never {},
+            }
+        },
         watching
     );
     let result = result.unwrap().expect("nothing stopped it");
@@ -315,7 +324,8 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
 // that time passes the time it may take, said with the job as GitHub ended it once the run was cancelled.
 #[tokio::test]
 async fn a_started_run_whose_jobs_wait_where_no_runner_is_online_is_timed_and_not_cancelled_as_never_started() {
-    let hub = on_14900k(Hub::new()).with(|config| {
+    let clock = moved();
+    let hub = on_14900k(Hub::new().on(&clock)).with(|config| {
         config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string();
     });
     let head = hub.committed().await;
@@ -326,7 +336,10 @@ async fn a_started_run_whose_jobs_wait_where_no_runner_is_online_is_timed_and_no
     );
     hub.github().lists_runners(Ok(Vec::new()), None);
     hub.github().runs_go_on();
-    let said = asking(&hub).await.expect("said").expect("nothing stopped it");
+    let said = while_time_passes(&clock, asking(&hub))
+        .await
+        .expect("said")
+        .expect("nothing stopped it");
     assert!(!said.contains("never started"), "{said}");
     assert!(
         said.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
@@ -345,7 +358,8 @@ async fn a_started_run_whose_jobs_wait_where_no_runner_is_online_is_timed_and_no
 #[tokio::test]
 async fn a_run_queued_again_after_a_job_ran_is_not_cancelled_and_is_read_once_it_completes() {
     for runners in [Ok(Vec::new()), refused()] {
-        let hub = on_14900k(Hub::new());
+        let clock = moved();
+        let hub = on_14900k(Hub::new().on(&clock));
         let head = hub.committed().await;
         let results = || Some(("test-results", junit_green()));
         hub.github()
@@ -353,7 +367,7 @@ async fn a_run_queued_again_after_a_job_ran_is_not_cancelled_and_is_read_once_it
         hub.github().lists_runners(runners.clone(), None);
         hub.github().runs_go_on();
         let going = async {
-            until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
+            until_moving(&clock, "a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
             hub.github().fast(
                 &head,
                 vec![passed("test"), check("results", Outcome::Queued)],
@@ -361,12 +375,19 @@ async fn a_run_queued_again_after_a_job_ran_is_not_cancelled_and_is_read_once_it
             );
             hub.github().requeue_runs();
             // Several windows pass with the run queued, the runners asked after at each.
-            until("the runners asked after twice", || hub.github().runners_asked() >= 2).await;
+            until_moving(&clock, "the runners asked after twice", || {
+                hub.github().runners_asked() >= 2
+            })
+            .await;
             hub.github()
                 .fast(&head, vec![passed("test"), passed("results")], results());
             hub.github().finish_runs();
+            passing_for_ever(&clock).await
         };
-        let (said, ()) = tokio::join!(asking(&hub), going);
+        let said = tokio::select! {
+            said = asking(&hub) => said,
+            never = going => match never {},
+        };
         let said = said.unwrap().expect("nothing stopped it");
         assert!(said.contains("1 of the 1 tests passed"), "{runners:?}: {said}");
         assert!(cancelled(&hub).is_empty(), "{runners:?}: no run was cancelled");
@@ -430,7 +451,8 @@ async fn a_queued_run_none_of_whose_jobs_started_is_cancelled_as_never_started()
 // take, and then started, is not cut for time at once, as one that had run all that time would be.
 #[tokio::test]
 async fn a_run_queued_longer_than_the_time_it_may_take_is_not_cut_for_it_once_it_starts() {
-    let hub = on_14900k(Hub::new()).with(|config| {
+    let clock = moved();
+    let hub = on_14900k(Hub::new().on(&clock)).with(|config| {
         config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string();
         config.start = Duration::from_millis(400);
     });
@@ -442,17 +464,21 @@ async fn a_run_queued_longer_than_the_time_it_may_take_is_not_cut_for_it_once_it
     hub.github().runs_go_on();
     hub.github().queue_runs();
     let starting = async {
-        passed_and_looked_again(&hub, Duration::from_millis(1100)).await;
+        passed_and_looked_again_on(&clock, &hub, Duration::from_millis(1100)).await;
         hub.github().start_runs();
         let seen = hub.github().jobs_looked().len();
-        until("a look at its jobs once it started", || {
+        until_moving(&clock, "a look at its jobs once it started", || {
             hub.github().jobs_looked().len() > seen
         })
         .await;
         hub.github().fast(&head, vec![passed("test")], results());
         hub.github().finish_runs();
+        passing_for_ever(&clock).await
     };
-    let (said, ()) = tokio::join!(asking(&hub), starting);
+    let said = tokio::select! {
+        said = asking(&hub) => said,
+        never = starting => match never {},
+    };
     let said = said.unwrap().expect("nothing stopped it");
     assert!(said.contains("1 of the 1 tests passed"), "{said}");
     assert!(!said.contains("did not complete within"), "{said}");
@@ -464,8 +490,8 @@ async fn a_run_queued_longer_than_the_time_it_may_take_is_not_cut_for_it_once_it
 // runners are asked after is its own, which starts anew each time the run stops waiting.
 #[test]
 fn a_run_is_timed_only_by_the_time_it_does_not_wait_for_a_runner() {
-    let began = tokio::time::Instant::now();
-    let at = |seconds: u64| began + Duration::from_secs(seconds);
+    let began = work::Time(1_000_000);
+    let at = |seconds: u64| began.plus(Duration::from_secs(seconds));
     let window = Duration::from_secs(30);
     let mut waiting = Waiting::new(began);
     waiting.tick(at(10), false);
@@ -541,7 +567,8 @@ async fn the_waits_on_a_runs_jobs_share_one_look_and_an_unchanged_answer_costs_n
         .dispatch("fast.yml", "main", &inputs)
         .await
         .expect("a run by hand");
-    let (looks, api, hour) = (Looks::default(), hub.github(), Duration::from_secs(3600));
+    let (looks, hour) = (Looks::default(), Duration::from_secs(3600));
+    let api = (hub.github(), &*hub.host.config.clock);
     let counted = || hub.github().jobs_looked().iter().filter(|look| look.counted).count();
     let (a, b, c) = tokio::join!(
         looks.jobs(api, 1000, hour),

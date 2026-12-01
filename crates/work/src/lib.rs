@@ -313,6 +313,22 @@ pub struct Pulled {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Time(pub u64);
 
+impl Time {
+    /// This time and a length of time after it, to the millisecond below; the latest time there is where it would pass
+    /// it.
+    pub fn plus(self, after: std::time::Duration) -> Time {
+        Time(
+            self.0
+                .saturating_add(u64::try_from(after.as_millis()).unwrap_or(u64::MAX)),
+        )
+    }
+
+    /// How long after `earlier` this time is; none where it is not after it.
+    pub fn since(self, earlier: Time) -> std::time::Duration {
+        std::time::Duration::from_millis(self.0.saturating_sub(earlier.0))
+    }
+}
+
 /// A thing that happened to the work was taken at this time, and its entries begin at this place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moment {
@@ -598,6 +614,24 @@ mod tests {
             context_tokens: Some(9),
             compactions: 1,
         }
+    }
+
+    // A time and a length of time add to the time after it, and the length between two times is none where the first is
+    // not after the second; neither wraps at the ends of what a time holds. Fails where `since` goes below zero or `plus`
+    // goes over what a time holds. Microseconds.
+    #[test]
+    fn a_time_plus_a_length_is_the_time_after_it_and_since_is_the_length_between_two_times() {
+        let at = Time(1_000);
+        assert_eq!(at.plus(std::time::Duration::from_millis(250)), Time(1_250));
+        assert_eq!(
+            at.plus(std::time::Duration::from_micros(999)),
+            at,
+            "to the millisecond below"
+        );
+        assert_eq!(Time(1_250).since(at), std::time::Duration::from_millis(250));
+        assert_eq!(at.since(Time(1_250)), std::time::Duration::ZERO);
+        assert_eq!(Time(u64::MAX).plus(std::time::Duration::from_secs(1)), Time(u64::MAX));
+        assert_eq!(at.plus(std::time::Duration::MAX), Time(u64::MAX));
     }
 
     // What a work spent beside its rounds is its keep-warm pings' and its forks', each at its place, in the order of

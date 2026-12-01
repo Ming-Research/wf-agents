@@ -136,6 +136,7 @@ fn config(bare: &std::path::Path) -> Config {
         words: words(),
         installation: INSTALLATION,
         machines: machines(),
+        clock: Arc::new(service::SystemClock),
     }
 }
 
@@ -797,6 +798,87 @@ async fn passed_and_looked_again(hub: &Hub, time: Duration) {
     .await;
 }
 
+/// A clock for a test that moves time itself: the host reads and waits by it ([`Hub::on`]), and it moves only as the test
+/// moves it, so that a time the host waits for, such as the time a run may take, passes in no time at all.
+fn moved() -> Arc<service::ManualClock> {
+    Arc::new(service::ManualClock::new(work::Time(1_000_000)))
+}
+
+impl Hub {
+    /// The hub whose host reads and waits by this clock.
+    fn on(self, clock: &Arc<service::ManualClock>) -> Hub {
+        let clock = clock.clone();
+        self.with(move |config| config.clock = clock)
+    }
+}
+
+/// Lets the time the host waits for pass as it waits, until `work` is done: each time the host is parked on the clock, the
+/// clock moves to the end of its wait. For work whose outcome no step of the test comes before; where the test must act
+/// first, it moves the clock as it waits ([`until_moving`]).
+async fn while_time_passes<T>(clock: &service::ManualClock, work: impl Future<Output = T>) -> T {
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            done = &mut work => return done,
+            () = clock.parked() => {
+                clock.advance_to_next_wait();
+            }
+        }
+    }
+}
+
+/// Moves the clock on to the end of the wait the host is parked in, for ever: what a test that has done all it has to do
+/// does, in a `select!` with the work it lets go on, so that the host goes on as time passes for it.
+async fn passing_for_ever(clock: &service::ManualClock) -> std::convert::Infallible {
+    loop {
+        clock.parked().await;
+        clock.advance_to_next_wait();
+    }
+}
+
+/// Moves the clock on to the end of the wait the host is parked in, for ever, but only once `go` is set: what a test that
+/// is of what the host does while the test acts does, and that lets time pass once it has done all it has to do.
+async fn passing_once(clock: &service::ManualClock, go: &std::sync::atomic::AtomicBool) -> std::convert::Infallible {
+    loop {
+        if go.load(Ordering::SeqCst) {
+            clock.parked().await;
+            clock.advance_to_next_wait();
+        } else {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
+/// [`until`] for a host that waits on a clock the test moves: while what is waited for has not come, the clock moves on to
+/// the end of the wait the host is parked in, a step at a time, so that the host goes on as time passes for it and no
+/// further than the test needs; the bound is real time.
+async fn until_moving(clock: &service::ManualClock, what: &str, mut held: impl FnMut() -> bool) {
+    let began = std::time::Instant::now();
+    while !held() {
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "a minute passed and still not: {what}"
+        );
+        if clock.advance_to_next_wait() {
+            tokio::task::yield_now().await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
+/// [`passed_and_looked_again`] for a host that waits on a clock the test moves: once the host is parked on it, the clock
+/// moves on by `time`, and the host looks at the runs again with the time passed.
+async fn passed_and_looked_again_on(clock: &service::ManualClock, hub: &Hub, time: Duration) {
+    clock.parked().await;
+    let seen = hub.github().looked().len();
+    clock.advance(time);
+    until_moving(clock, "a look at the runs after the time passed", || {
+        hub.github().looked().len() > seen
+    })
+    .await;
+}
+
 /// The runs GitHub was asked to cancel, in order.
 fn cancelled(hub: &Hub) -> Vec<u64> {
     (hub.github().asked().into_iter())
@@ -852,13 +934,19 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
 // when the cancel was asked), and no round of the check is failed for it.
 #[tokio::test]
 async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
-    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
+    let clock = moved();
+    let hub = Hub::new()
+        .on(&clock)
+        .with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
     let jobs = vec![passed("lint"), check("test", Outcome::Pending)];
     hub.github()
         .fast(&head, jobs, Some(("test-results", fast::junit_green())));
-    let verdict = hub.failing(&head).await.expect("judged").expect("nothing stopped it");
+    let verdict = while_time_passes(&clock, hub.failing(&head))
+        .await
+        .expect("judged")
+        .expect("nothing stopped it");
     let failed = verdict.failed.expect("it fails");
     assert!(
         failed.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),

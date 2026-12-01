@@ -48,6 +48,7 @@ use crate::held::Stop;
 use crate::host::{Asking, Failed, Measure, Named, Verdict};
 use decide::Obstacle;
 use service::Along;
+use work::Time;
 use work::timed::{Job, Reading, Source, Test};
 
 /// A request for runs of the workflows: the commit they run on, and which of the work's asks it is, by which its runs
@@ -116,19 +117,19 @@ pub(super) struct Waiting {
     /// kind was online.
     pub(super) ran_for: Duration,
     /// When it was last looked at, and whether it waited for a runner then, which holds until the next look.
-    last: tokio::time::Instant,
+    last: Time,
     waiting: bool,
     /// Whether the time it waits is not counted: so until the runners are asked after and none of its kind is online,
     /// and again once one is or it stops waiting.
     excused: bool,
     /// Since when it has waited for a runner without a break; none while it does not.
-    since: Option<tokio::time::Instant>,
+    since: Option<Time>,
     /// Before when the runners are not asked after again; none where they were not asked after.
-    next: Option<tokio::time::Instant>,
+    next: Option<Time>,
 }
 
 impl Waiting {
-    pub(super) fn new(now: tokio::time::Instant) -> Waiting {
+    pub(super) fn new(now: Time) -> Waiting {
         Waiting {
             ran_for: Duration::ZERO,
             last: now,
@@ -141,9 +142,9 @@ impl Waiting {
 
     /// The run was looked at now, and does or does not wait for a runner: what came since the last look is counted
     /// where it did not wait then, or waited where none of its kind was online.
-    pub(super) fn tick(&mut self, now: tokio::time::Instant, waiting: bool) {
+    pub(super) fn tick(&mut self, now: Time, waiting: bool) {
         if !self.waiting || !self.excused {
-            self.ran_for += now.saturating_duration_since(self.last);
+            self.ran_for += now.since(self.last);
         }
         self.last = now;
         self.waiting = waiting;
@@ -157,22 +158,22 @@ impl Waiting {
     }
 
     /// How long it has waited for a runner without a break.
-    pub(super) fn waited(&self, now: tokio::time::Instant) -> Duration {
+    pub(super) fn waited(&self, now: Time) -> Duration {
         self.since
             // default: a run that is not waiting for a runner has waited zero time, which is true.
-            .map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
+            .map_or(Duration::ZERO, |since| now.since(since))
     }
 
     /// Whether the runners are to be asked after: it has waited for a window, and, where they were asked after, the
     /// window since has passed.
-    pub(super) fn due(&self, now: tokio::time::Instant, window: Duration) -> bool {
+    pub(super) fn due(&self, now: Time, window: Duration) -> bool {
         self.waited(now) >= window && self.next.is_none_or(|next| now >= next)
     }
 
     /// The runners were asked after now, and one of its kind was online or not: they are asked after again a window
     /// from now, and until then the time it waits is not counted where one was, and is where none was.
-    pub(super) fn asked(&mut self, now: tokio::time::Instant, window: Duration, online: bool) {
-        self.next = Some(now + window);
+    pub(super) fn asked(&mut self, now: Time, window: Duration, online: bool) {
+        self.next = Some(now.plus(window));
         self.excused = online;
     }
 }
@@ -1233,20 +1234,20 @@ impl<A: Api> GitHub<A> {
                 failed.said(|why| format!("GitHub refused to run {workflow} on {main} for {commit}: {why}"))
             })?;
         }
-        let began = tokio::time::Instant::now();
+        let began = self.now()?;
         let mut waiting = Waiting::new(began);
         // Whether a job of the run has started, as GitHub's word for the run or, where that is queued, its jobs said.
         let mut under_way = false;
         // When the engine cancelled the run for taking longer than it may, and whether GitHub had not ended it a time the
         // run may take after.
-        let mut cancelled_at: Option<tokio::time::Instant> = None;
+        let mut cancelled_at: Option<Time> = None;
         let mut unended = false;
         // From when the run is near the time it is expected to end; none until it is found, or where its workflow has
         // no usual time.
-        let mut near: Option<tokio::time::Instant> = None;
+        let mut near: Option<Time> = None;
         let run = loop {
             let poll = match near {
-                Some(near) if tokio::time::Instant::now() < near => slow,
+                Some(near) if self.now()? < near => slow,
                 _ => fast,
             };
             let Some((runs, at, usual)) = self.runs_of(plan, poll, stop).await? else {
@@ -1271,7 +1272,7 @@ impl<A: Api> GitHub<A> {
                     waits_for_a_runner(&jobs)
                 }
             };
-            let now = tokio::time::Instant::now();
+            let now = self.now()?;
             // A run on a machine a measurement holds may wait in the machine's gate, and that wait is the
             // measurement's, not the run's: it is not timed, as a wait for a runner is not.
             let measured_beside = !plan.measures && self.config.machines.held(plan.runner);
@@ -1288,16 +1289,16 @@ impl<A: Api> GitHub<A> {
                 }
             }
             // Once the run is found, it is near its end from half the workflow's usual time after the wait began.
-            let near_from = mine.as_ref().and(usual).map(|usual| began + usual / 2);
+            let near_from = mine.as_ref().and(usual).map(|usual| began.plus(usual / 2));
             match mine {
                 Some(run) if run.completed => break run,
                 // GitHub has not ended a run the engine cancelled in the time the run may take: it is given back as it
                 // stands, said so.
-                Some(run) if cancelled_at.is_some_and(|at| now.saturating_duration_since(at) >= plan.limit) => {
+                Some(run) if cancelled_at.is_some_and(|at| now.since(at) >= plan.limit) => {
                     unended = true;
                     break run;
                 }
-                None if began.elapsed() >= start => {
+                None if now.since(began) >= start => {
                     return Err(Failed::held(
                         format!(
                             "the run of {workflow} asked for on {commit} never started: GitHub listed none after {}",
@@ -1349,11 +1350,11 @@ impl<A: Api> GitHub<A> {
             }
             near = near_from;
             let next = match near {
-                Some(near) if now < near => (at + slow).min(near),
-                _ => at + fast,
+                Some(near) if now < near => at.plus(slow).min(near),
+                _ => at.plus(fast),
             };
             tokio::select! {
-                () = tokio::time::sleep_until(next) => {}
+                () = self.config.clock.sleep(next.since(self.now()?)) => {}
                 () = stop.told() => return Ok(None),
             }
         };
@@ -1451,7 +1452,7 @@ impl<A: Api> GitHub<A> {
         poll: Duration,
         stop: &Stop,
     ) -> Result<Option<Vec<Check>>, Failed> {
-        let began = tokio::time::Instant::now();
+        let began = self.now()?;
         loop {
             let Some(jobs) = self.jobs_of(run, Duration::ZERO, stop).await? else {
                 return Ok(None);
@@ -1459,11 +1460,11 @@ impl<A: Api> GitHub<A> {
             let ended = !jobs
                 .iter()
                 .any(|job| matches!(job.outcome, Outcome::Pending | Outcome::Queued));
-            if ended || began.elapsed() >= limit {
+            if ended || self.now()?.since(began) >= limit {
                 return Ok(Some(jobs));
             }
             tokio::select! {
-                () = tokio::time::sleep(poll) => {}
+                () = self.config.clock.sleep(poll) => {}
                 () = stop.told() => return Ok(None),
             }
         }
@@ -1473,7 +1474,7 @@ impl<A: Api> GitHub<A> {
     /// sent now finds them; none where it was told to stop.
     async fn jobs_of(&self, run: u64, within: Duration, stop: &Stop) -> Result<Option<Vec<Check>>, Failed> {
         tokio::select! {
-            jobs = self.looks.jobs(&self.api, run, within) => Ok(Some(jobs?)),
+            jobs = self.looks.jobs((&self.api, &*self.config.clock), run, within) => Ok(Some(jobs?)),
             () = stop.told() => Ok(None),
         }
     }
@@ -1486,9 +1487,9 @@ impl<A: Api> GitHub<A> {
         plan: &Plan<'_>,
         within: Duration,
         stop: &Stop,
-    ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
+    ) -> Result<Option<(Vec<Run>, Time, Option<Duration>)>, Failed> {
         let found = tokio::select! {
-            found = self.looks.runs(&self.api, plan.workflow, &self.project.main, within) => found?,
+            found = self.looks.runs((&self.api, &*self.config.clock), plan.workflow, &self.project.main, within) => found?,
             () = stop.told() => return Ok(None),
         };
         let usual = usual(&found.runs);
