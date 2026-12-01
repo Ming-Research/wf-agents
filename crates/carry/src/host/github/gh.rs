@@ -410,7 +410,7 @@ impl Api for Gh {
             // Each is kept once, and the count of a page, not the total GitHub says, tells where the list ends.
             let read = read_all(&paged, "workflow_runs", entries, run)?;
             runs.extend(read.into_iter().filter(|r| seen.insert(r.id)));
-            if entries.len() < PAGE {
+            if entries.len() <= PAGE {
                 return Ok(Window { runs, complete: true });
             }
         }
