@@ -80,3 +80,33 @@ The same formula is used by two things that stop work.
 
 These are measurements of lines worked out once over the whole history on 2026-11-30, not of what each day's line would
 have done.
+
+## What reading the rows of runs costs
+
+The driver reads a work's rows of runs that only asked for calls (`streaks_read`, which calls `decide::streaks`) each
+time the work grows, where it had read none before. `decide::streaks` reads the runs once and, for each run that dealt
+with nothing, scans the work's returns and calls for what the run asked.
+
+Question: is that read of the same order as what the driver already does to every work at each event, the walk
+(`decide::decide`), or much dearer? Rejecting criterion, written before the measurement: the read is dearer than the walk
+on the same records, in which case it would be redone only when a run finishes or the owner lets a cell go on.
+
+Records of the size of the largest work of the store on 2026-11-30 (work 274: 256 runs, 111 calls, 280 returns; the
+next, work 45: 217 runs, 228 calls, 222 returns; 261 works and 13,616 runs in all): 256 runs, 256 returns and 111
+calls, made as 111 runs that only asked for a call, each followed by the run that was given its result, and 34 other
+runs. Three tests, each building these records and then, in the second and third, reading them 1,000 times: the build
+alone, the rows (`decide::streaks`) and the walk (`decide::decide`). The tests are not kept in the repository: they
+only timed one thing, once. Times are those of the CI's test report, built as CI builds (unoptimized, with debug
+information), on the project's runner, one run of each.
+
+| test | time | per read |
+| --- | --- | --- |
+| build the records | 40 ms | |
+| build, then read the rows 1,000 times | 179 ms | (179 − 40) / 1,000 = 0.14 ms |
+| build, then run the walk 1,000 times | 322 ms | (322 − 40) / 1,000 = 0.28 ms |
+
+The read of the rows costs about half of a walk on the same records, and both are under a third of a millisecond, in an
+unoptimized build. The criterion does not reject it: the rows are read once per growth of a work, the walk once per
+event, and a work of the largest size is one in 261. `history::samples`, which the driver also keeps per work, is not
+timed here: it reads the spend tables of the engine's work, which these records do not have; the walk is the measure
+the read is set beside. A single run of each test is one reading, so the ratio, about one to two, is a rough one.
