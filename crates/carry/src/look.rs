@@ -4,7 +4,9 @@
 //! the agents' program starts and its service answers under an account, the check the engine takes of the outside, with
 //! what the service says of the account's usage. Nothing is written: not to a project, not to GitHub, and not to the
 //! data directory, whose installation id and the agents' program's directory are read, the program run in a temporary
-//! copy of its directory.
+//! data directory of its own that holds a copy of its directory. What reaches the outside of the agents' program, the
+//! keychain that keeps the tokens and the look at the network, is given to the look ([`Under`]), so that a test gives
+//! its own.
 //!
 //! The one thing here that is not a read is what the engine does before each read as well: the App gets a token of its
 //! installation, and the agents' service answers one short request, which a little of the account's usage pays for.
@@ -13,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use driver::{Found, Said};
-use service::{Clock, Heard, Outside, SystemClock};
+use service::{Clock, Heard, Network, Outside, SystemClock, Tokens};
 use uuid::Uuid;
 use work::Time;
 
@@ -53,20 +55,32 @@ struct Against<'a> {
     installation: Option<Uuid>,
     /// A directory that is there, for what the reads must keep.
     temp: &'a Path,
+    /// What keeps the tokens of the accounts, where it is not the login keychain.
+    tokens: Option<&'a Arc<dyn Tokens>>,
+    /// The look at the network to the agents' service, where it is not the real one.
+    network: Option<&'a Arc<dyn Network>>,
     now: Time,
 }
 
-/// What the engine reads of the outside, read once, as the settings and the declarations say: `account` is the account
-/// the agents' program is asked under, none where no account is in use. `temp` is a directory that is there, in which
-/// what the reads must keep is made, and which is the caller's to remove.
+/// What the look is made under: the account the agents' program is asked under, none where no account is in use; a
+/// directory that is there, in which what the reads must keep is made, and which is the caller's to remove; and what
+/// reaches the outside of the agents' program, which is the real one where it is not given: the login keychain, which
+/// keeps the tokens under the installation's id, and the look at the network to the service's host.
+pub struct Under<'a> {
+    pub account: Option<String>,
+    pub temp: &'a Path,
+    pub tokens: Option<Arc<dyn Tokens>>,
+    pub network: Option<Arc<dyn Network>>,
+}
+
+/// What the engine reads of the outside, read once, as the settings and the declarations say, under `under`.
 pub async fn look(
     settings: &Settings,
     programs: &Registry,
     data: &Path,
     beside: &flow::agents::Agents,
     flows: &[flow::Compiled],
-    account: Option<String>,
-    temp: &Path,
+    under: Under<'_>,
 ) -> Looked {
     let mut looked = Looked::default();
     let installation = match session::installation_made(data) {
@@ -90,10 +104,15 @@ pub async fn look(
         data,
         beside,
         installation,
-        temp,
+        temp: under.temp,
+        tokens: under.tokens.as_ref(),
+        network: under.network.as_ref(),
         now,
     };
-    let (github, agents) = tokio::join!(on_github(&against, flows, clock), of_the_agents(&against, account));
+    let (github, agents) = tokio::join!(
+        on_github(&against, flows, clock),
+        of_the_agents(&against, under.account)
+    );
     looked.join(github);
     looked.join(agents);
     looked
@@ -109,6 +128,7 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
         installation,
         temp,
         now,
+        ..
     } = *against;
     let mut looked = Looked::default();
     let data = match std::path::absolute(data) {
@@ -176,6 +196,8 @@ async fn of_the_agents(against: &Against<'_>, account: Option<String>) -> Looked
         beside,
         installation,
         temp,
+        tokens,
+        network,
         now,
     } = *against;
     let mut looked = Looked::default();
@@ -186,15 +208,33 @@ async fn of_the_agents(against: &Against<'_>, account: Option<String>) -> Looked
         // The settings' own check says that the program in use is none, or has no table.
         return looked;
     };
-    let Some(installation) = installation else {
-        looked.faults.push(format!(
-            "agents: the data directory holds no installation id, {}, so no account's token is kept for this installation \
-             and nothing is asked of the agents' service",
-            session::INSTALLATION
-        ));
-        return looked;
+    // What keeps the tokens: the one given, or the login keychain under the installation's id, which is read and never
+    // made, so that a data directory that holds none has no account's token to give.
+    let tokens: Arc<dyn Tokens> = match tokens {
+        Some(tokens) => tokens.clone(),
+        None => {
+            let Some(installation) = installation else {
+                looked.faults.push(format!(
+                    "agents: the data directory holds no installation id, {}, so no account's token is kept for this \
+                     installation and nothing is asked of the agents' service",
+                    session::INSTALLATION
+                ));
+                return looked;
+            };
+            let adding = program.adding(&settings.program().command);
+            Arc::new(keychain::Keychain::new(
+                Path::new(keychain::SECURITY),
+                &installation,
+                adding,
+                program.token_life_ms(),
+            ))
+        }
     };
-    let profile = temp.join("profile");
+    // The program is run in a data directory of the check's own, in the temporary directory: its directory of settings
+    // is a copy of the data directory's files there, so that what the program writes is not written in the data
+    // directory, and its home is empty.
+    let shown = temp.join("data");
+    let profile = crate::account::profile(&shown);
     match copy_files(&crate::account::profile(data), &profile) {
         Ok(0) => {}
         Ok(n) => looked.found.push(format!(
@@ -207,15 +247,17 @@ async fn of_the_agents(against: &Against<'_>, account: Option<String>) -> Looked
             return looked;
         }
     }
-    let adding = program.adding(&settings.program().command);
-    let tokens = Arc::new(keychain::Keychain::new(
-        Path::new(keychain::SECURITY),
-        &installation,
-        adding,
-        program.token_life_ms(),
-    ));
-    let check = match outside::Check::of(settings, beside, tokens, &profile, program) {
-        Ok(check) => check,
+    if let Err(e) = std::fs::create_dir_all(crate::account::home(&shown)) {
+        looked
+            .faults
+            .push(format!("agents: the program's home cannot be made: {e}"));
+        return looked;
+    }
+    let check = match outside::Check::of(settings, beside, tokens, &shown, program) {
+        Ok(check) => match network {
+            Some(network) => check.reaching(network.clone()),
+            None => check,
+        },
         Err(why) => {
             looked.faults.push(format!("agents: {why}"));
             return looked;
@@ -409,7 +451,13 @@ mod tests {
         };
         let before = listing(&data);
         let temp = tempfile::tempdir().expect("a directory");
-        let looked = look(&settings, &programs, &data, &beside, &[], None, temp.path()).await;
+        let under = Under {
+            account: None,
+            temp: temp.path(),
+            tokens: None,
+            network: None,
+        };
+        let looked = look(&settings, &programs, &data, &beside, &[], under).await;
         assert_eq!(listing(&data), before, "the look changed the data directory");
         assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
         assert!(
@@ -425,6 +473,148 @@ mod tests {
             std::fs::read_to_string(temp.path().join("profile/settings.json")).unwrap(),
             "{}"
         );
+    }
+
+    /// A network that is reached.
+    struct Reached;
+
+    impl Network for Reached {
+        fn reached(&self) -> bool {
+            true
+        }
+    }
+
+    /// What the agents' program answers to the short request: the week's window as it is told, and a result.
+    const ANSWERED: &str = r#"{"type":"system","subtype":"init","claude_code_version":"2.1.323"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.04,"resetsAt":1795399200,"status":"allowed"}}}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-haiku-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":12,"output_tokens":2}}}
+{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0.0001,"usage":{"input_tokens":12,"output_tokens":2}}"#;
+
+    /// The settings of the sample whose agents' program is this command, a data directory in `dir` that holds a copy of the
+    /// program's settings, and the tokens of an account `work`.
+    fn installed(dir: &Path, command: &Path) -> (Settings, Registry, std::path::PathBuf, Arc<dyn Tokens>) {
+        let data = dir.join("data");
+        let profile = crate::account::profile(&data);
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("settings.json"), "{}").unwrap();
+        let programs = Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
+        let mut settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
+        settings.agents.programs.get_mut("claude").expect("its table").command = command.display().to_string();
+        let kept = service::KeptTokens::new();
+        kept.keep("work", &service::Token::new("sk-ant-oat01-secret".to_string()))
+            .unwrap();
+        (settings, programs, data, Arc::new(kept))
+    }
+
+    /// A shell script that is the agents' program: it writes the directory it was given for its settings into `seen`, a
+    /// file there, and answers the short request with this stream.
+    fn program(dir: &Path, stream: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let command = dir.join("claude");
+        let body = format!(
+            "#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR\" >> '{seen}'\ntouch \"$CLAUDE_CONFIG_DIR/written\"\ncat <<'STREAM'\n{stream}\nSTREAM\n",
+            seen = dir.join("seen").display()
+        );
+        std::fs::write(&command, body).unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        command
+    }
+
+    async fn looked_under(
+        (settings, programs, data, tokens): (Settings, Registry, std::path::PathBuf, Arc<dyn Tokens>),
+        account: Option<&str>,
+        temp: &Path,
+    ) -> Looked {
+        let beside =
+            flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")).expect("beside the flows");
+        let under = Under {
+            account: account.map(str::to_string),
+            temp,
+            tokens: Some(tokens),
+            network: Some(Arc::new(Reached)),
+        };
+        look(&settings, &programs, &data, &beside, &[], under).await
+    }
+
+    // The agents' program is run in the check's own data directory, whose directory of settings is a copy: what the program
+    // writes there stays there, and the data directory is as it was. The look says that the program started and the service
+    // answered under the account, and what the service said of the week. Fails where the program is given the data
+    // directory's own directory, where the copy is not made, or where the usage is left out.
+    #[tokio::test]
+    async fn the_program_runs_in_a_copy_of_its_directory_and_the_look_says_it_answered_with_the_usage() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let command = program(dir.path(), ANSWERED);
+        let installed = installed(dir.path(), &command);
+        let data = installed.2.clone();
+        let before = walk(&data);
+        let temp = tempfile::tempdir().expect("a directory");
+        let looked = looked_under(installed, Some("work"), temp.path()).await;
+        assert_eq!(looked.faults, Vec::<String>::new());
+        assert!(
+            looked
+                .found
+                .iter()
+                .any(|line| line.contains("the program started under the account work")),
+            "{:?}",
+            looked.found
+        );
+        assert!(
+            looked
+                .found
+                .iter()
+                .any(|line| line.contains("the usage window seven_day: 4% used")),
+            "{:?}",
+            looked.found
+        );
+        let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
+        assert_eq!(
+            Path::new(seen.trim()),
+            crate::account::profile(&temp.path().join("data"))
+        );
+        assert!(
+            crate::account::profile(&temp.path().join("data"))
+                .join("written")
+                .exists()
+        );
+        assert!(
+            crate::account::profile(&temp.path().join("data"))
+                .join("settings.json")
+                .exists()
+        );
+        assert_eq!(walk(&data), before, "the program wrote in the data directory");
+    }
+
+    // A program that cannot be started, and an account whose token is not kept, are each a fault said with the account and
+    // the words of what is wrong, and no request is made for the second. Fails where either is passed for well.
+    #[tokio::test]
+    async fn a_program_that_cannot_start_and_a_token_that_is_not_kept_are_faults_under_the_account() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let command = dir.path().join("none");
+        let temp = tempfile::tempdir().expect("a directory");
+        let looked = looked_under(installed(dir.path(), &command), Some("work"), temp.path()).await;
+        assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
+        assert!(
+            looked.faults[0].starts_with("agents: under the account work: "),
+            "{:?}",
+            looked.faults
+        );
+        assert!(
+            !looked.found.iter().any(|line| line.contains("started")),
+            "{:?}",
+            looked.found
+        );
+        let running = program(dir.path(), ANSWERED);
+        let (settings, programs, data, _) = installed(dir.path(), &running);
+        let empty: Arc<dyn Tokens> = Arc::new(service::KeptTokens::new());
+        let temp = tempfile::tempdir().expect("a directory");
+        let looked = looked_under((settings, programs, data, empty), Some("work"), temp.path()).await;
+        assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
+        assert!(
+            looked.faults[0].starts_with("agents: under the account work: "),
+            "{:?}",
+            looked.faults
+        );
+        assert!(!dir.path().join("seen").exists(), "the program was run without a token");
     }
 
     /// Every file under `dir`, by its path from `dir` with its size.

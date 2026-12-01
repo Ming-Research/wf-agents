@@ -104,6 +104,11 @@ impl Check {
         })
     }
 
+    /// This check, with the network looked at by this, in place of the agents' service's host.
+    pub fn reaching(self, network: Arc<dyn Network>) -> Check {
+        Check { network, ..self }
+    }
+
     /// The agents' program's command line for this start of it, its environment, with the token, and its directory.
     fn command(&self, start: &Start, token: &Token) -> Command {
         let mut command = crate::programs::command(&self.command);
