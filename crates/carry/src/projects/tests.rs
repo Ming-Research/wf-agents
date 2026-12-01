@@ -445,7 +445,7 @@ async fn the_open_pull_requests_are_asked_of_the_named_projects_host_and_one_not
 
 // A project whose host is its own repository has no schedule whose runs the engine could read: a declaration that names
 // nightly workflows is refused for it, saying where, and the same declaration is no fault where GitHub is the host. The
-// repository's own declaration, with a command that checks it, is the declaration.
+// repository's own declaration, less the nightly workflows it names, with a command that checks it, is the declaration.
 #[test]
 fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refused_and_one_on_github_is_not() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -455,6 +455,8 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
     declaration.local = Some(flow::agents::Local {
         check: "true".to_string(),
     });
+    // The repository's own names nightly workflows, which the test names for itself below.
+    declaration.ci.as_mut().expect("it declares CI").nightly = None;
     let own = Project {
         repo: PathBuf::from("."),
         main: "main".to_string(),

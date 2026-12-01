@@ -152,6 +152,7 @@ version = "0.1.0"
 dependencies = [
  "backup",
  "claude",
+ "codex",
  "context",
  "decide",
  "driver",
@@ -240,6 +241,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "test_support",
+]
+
+[[package]]
+name = "codex"
+version = "0.1.0"
+dependencies = [
+ "decide",
+ "flow",
+ "program",
+ "serde_json",
+ "tempfile",
+ "test_support",
+ "toml",
 ]
 
 [[package]]
@@ -1215,6 +1229,7 @@ dependencies = [
  "carry",
  "clap",
  "claude",
+ "codex",
  "context",
  "driver",
  "flow",

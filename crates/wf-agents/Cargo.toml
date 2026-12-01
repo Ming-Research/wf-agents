@@ -12,6 +12,7 @@ backup = { path = "../backup" }
 carry = { path = "../carry" }
 # The agents' programs the engine may run its rounds with, which it registers with the carriers.
 claude = { path = "../claude" }
+codex = { path = "../codex" }
 clap = { version = "4.6.7", features = ["derive"] }
 context = { path = "../context" }
 driver = { path = "../driver" }
