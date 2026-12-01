@@ -3,7 +3,7 @@
 
 use work::timed::{Reading, Source, Test};
 
-use super::opening::{columns, kept_in, versions};
+use super::opening::{all_migrations, done, done_before, kept_in, shape};
 use super::*;
 
 fn test(name: &str, machine: Option<&str>) -> Test {
@@ -68,22 +68,22 @@ fn the_machine_a_test_ran_on_is_kept_with_it_and_each_machine_once() {
 }
 
 // Reference: the migration's own words (db/migrations/202611302000-keep-the-machine-each-test-ran-on.sql): a file of
-// version 50 has no machine for any test; opened, it holds what it held, has the table and the column a new file has,
-// and a test kept after takes a machine. Fails where the migration loses a test, leaves the column out or makes it
-// otherwise.
+// file made before it has no machine for any test; opened, it holds what it held, has the table and the column a new
+// file has, and a test kept after takes a machine. Fails where the migration loses a test, leaves the column out or
+// makes it otherwise.
 #[test]
-fn a_file_of_version_50_is_migrated_with_no_machine_for_its_tests_and_keeps_one_for_a_new_one() {
+fn a_file_before_the_machines_were_kept_is_migrated_with_no_machine_for_its_tests_and_keeps_one_for_a_new_one() {
     let mut d = Driver::new();
     let mut reading = run();
     for test in &mut reading.tests {
         test.machine = None;
     }
     d.on(Event::Timed { reading });
-    let (old, new) = kept_in(50, &d.work);
-    assert_eq!(versions(&old.path), [50]);
+    let (old, new) = kept_in("202611302000", &d.work);
+    assert_eq!(done(&old.path), done_before("202611302000"));
     let mut store = old.open();
-    assert_eq!(versions(&old.path), [store::SCHEMA_VERSION]);
-    assert_eq!(columns(&old.path), columns(&new.path));
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
     assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
     // A run read after the migration, whose tests name their machines, is kept beside the one read before it.
     d.on(Event::Timed {

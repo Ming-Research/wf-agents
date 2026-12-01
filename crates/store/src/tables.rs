@@ -1470,11 +1470,11 @@ pub(crate) fn from_name<T: DeserializeOwned>(table: &'static str, name: String) 
     })
 }
 
-/// The step of migration 18: fills the tables `writes` and `written` that its SQL made anew, from the rows it put aside
-/// in `writes_before_18` and `written_before_18`. Each row is carried whole, with `empty` set from the content its
-/// version has, by the test the engine applies as it writes one; no row is changed where it stands. The old tables are
-/// then taken out. A version with no content, or a write of a run that did not finish, is a fault that says which,
-/// not a version that holds something.
+/// The step of the migration that says whether a version holds anything: fills the tables `writes` and `written` that
+/// its SQL made anew, from the rows it put aside in `writes_before_18` and `written_before_18`. Each row is carried
+/// whole, with `empty` set from the content its version has, by the test the engine applies as it writes one; no row
+/// is changed where it stands. The old tables are then taken out. A version with no content, or a write of a run that
+/// did not finish, is a fault that says which, not a version that holds something.
 pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
     let mut query = db.prepare(
         "SELECT w.work, w.at, w.block, w.writer, w.matters, w.value, w.said_to, c.content FROM written_before_18 w \
@@ -1486,7 +1486,8 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
         let value: Option<String> = row.get(5)?;
         let content: String = row.get::<_, Option<String>>(7)?.ok_or_else(|| {
             Fault::Database(format!(
-                "migration 18: the content of the version of {block} written at {at} of {} is missing",
+                "the migration of the writes: the content of the version of {block} written at \
+                 {at} of {} is missing",
                 WorkNumber(work.unsigned_abs())
             ))
         })?;
@@ -1518,13 +1519,15 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
         let value: Option<String> = row.get(5)?;
         let at: i64 = row.get::<_, Option<i64>>(6)?.ok_or_else(|| {
             Fault::Database(format!(
-                "migration 18: the write of {block} by run {run} of {} has no finished run to take its place from",
+                "the migration of the writes: the write of {block} by run {run} of {} has \
+                 no finished run to take its place from",
                 WorkNumber(work.unsigned_abs())
             ))
         })?;
         let content: String = row.get::<_, Option<String>>(7)?.ok_or_else(|| {
             Fault::Database(format!(
-                "migration 18: the content of the version of {block} written by run {run} at {at} of {} is missing",
+                "the migration of the writes: the content of the version of {block} written by \
+                 run {run} at {at} of {} is missing",
                 WorkNumber(work.unsigned_abs())
             ))
         })?;
@@ -1547,13 +1550,14 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
     Ok(())
 }
 
-/// The step of migration 41: follows each work with a reply the owner had not read, as of the table `owner_read` the
-/// SQL put aside as `owner_read_before_41`, and takes the table out. A reply is a version a run wrote with something in
-/// it to a cell's words block after the first version written there from outside with something in it, a block being a
-/// cell's words by the outline of a version of the flow the work ran on, as the engine reads them, and leaving out a
-/// version whose answer says nothing, as the item window left it out of the talk. The follow is an entry at the first
-/// place after the work's latest, `upgraded`, with its baseline just before the earliest reply unread, so that this
-/// reply and what follows it are new. A work with no such reply is not followed, and what it holds is read.
+/// The step of the migration that keeps what the owner follows and clears: follows each work with a reply the owner had
+/// not read, as of the table `owner_read` the SQL put aside as `owner_read_before_41`, and takes the table out. A reply
+/// is a version a run wrote with something in it to a cell's words block after the first version written there from
+/// outside with something in it, a block being a cell's words by the outline of a version of the flow the work ran on,
+/// as the engine reads them, and leaving out a version whose answer says nothing, as the item window left it out of the
+/// talk. The follow is an entry at the first place after the work's latest, `upgraded`, with its baseline just before
+/// the earliest reply unread, so that this reply and what follows it are new. A work with no such reply is not
+/// followed, and what it holds is read.
 pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Fault> {
     // The blocks the outlines of the versions of each work declare as words, and the text each cell puts its answer in
     // (`reply`) where its outline says one, that of the version the work was on last first.
@@ -1625,7 +1629,8 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
         let Some(earliest) = unread else {
             continue;
         };
-        // The place after the latest entry of the work, over the tables of version 39 that hold a place.
+        // The place after the latest entry of the work, over the tables of the file before the talks were kept that
+        // hold a place.
         let latest: i64 = db.query_row(
             "SELECT max(at) FROM (\
              SELECT at FROM on_flow WHERE work = ?1 UNION ALL SELECT at FROM kept_time WHERE work = ?1 UNION ALL \
@@ -1656,11 +1661,11 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
     Ok(())
 }
 
-/// The step of migration 43: carries each message of the talks kept before into the table that gives it a place,
-/// `item_talk_placed`, and puts that table in the place of the one kept before. The messages of an item are placed
-/// after the latest entry of its work, over the tables of version 42 that hold a place, one after another in the order
-/// of their numbers. A message of an item that has no work is no entry of any work, and is refused: an item is added
-/// with its work.
+/// The step of the migration that places each message of a talk: carries each message of the talks kept before into the
+/// table that gives it a place, `item_talk_placed`, and puts that table in the place of the one kept before. The
+/// messages of an item are placed after the latest entry of its work, over the tables of the file before the messages
+/// were placed that hold a place, one after another in the order of their numbers. A message of an item that has no
+/// work is no entry of any work, and is refused: an item is added with its work.
 pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
     let mut query = db.prepare(
         "SELECT t.item, (SELECT w.number FROM works w WHERE w.item = t.item) FROM item_talk t \

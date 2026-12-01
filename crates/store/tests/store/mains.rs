@@ -13,12 +13,12 @@
 //! reaches the item depended on through another that depends on it and is of the same project. Each case the property
 //! is there to reach is counted, and the test fails where one was not reached.
 //!
-//! A file of version 37 of the schema, as the store was before it kept main dependencies, is opened with the main
+//! A file as the store made it before it kept main dependencies, is opened with the main
 //! dependency of each item marked by the same choice.
 
-use store::{First, ItemChange, ItemNumber, Mains, SCHEMA_VERSION};
+use store::{First, ItemChange, ItemNumber, Mains};
 
-use super::opening::{SCHEMA_1, versions};
+use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before};
 use super::*;
 
 /// How many sequences are run.
@@ -464,7 +464,7 @@ fn every_item_some_item_depends_on_has_exactly_one_main_dependency_as_the_rules_
     assert!(counts.iter().all(|n| *n > 0), "a case was never reached: {reached:?}");
 }
 
-/// Keeps an item of number `number` in a file of version 37, of its project, added at `added` depending on `on`, with
+/// Keeps an item of number `number` in a file made before main dependencies were kept, of its project, added at `added` depending on `on`, with
 /// its work of the same number.
 fn kept_at_37(file: &Connection, number: u64, project: &str, added: u64, on: &[u64]) {
     file.execute(
@@ -499,15 +499,15 @@ fn changed_at_37(file: &Connection, item: u64, n: u64, at: u64, change: &str) {
 // cancelled one too. Opened, a file of then marks each item's main dependency by the store's own choice: of an item not
 // cancelled before a cancelled one, of the item's own project before another, made first, of the lowest number.
 #[test]
-fn a_file_of_version_37_is_opened_with_the_main_dependency_of_each_item_marked() {
+fn a_file_before_main_dependencies_were_kept_is_opened_with_the_main_dependency_of_each_item_marked() {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, 37).expect("the migrations run");
-        assert_eq!(versions(&db.path), [37]);
+        migrate_before(&file, "202611261700");
+        assert_eq!(done(&db.path), done_before("202611261700"));
         // 2, cancelled, was added depending on 1; 3, open, came to depend on 1 later.
         kept_at_37(&file, 1, "one", 10, &[]);
         kept_at_37(&file, 2, "one", 20, &[1]);
@@ -546,7 +546,7 @@ fn a_file_of_version_37_is_opened_with_the_main_dependency_of_each_item_marked()
         kept_at_37(&file, 16, "one", 180, &[]);
     }
     let store = db.open();
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
     let cancelled = BTreeSet::from([2, 8, 9]);
     // No item of the file goes round, as no item of it depends on another through a third.
     let mains = checked(&store, &cancelled, &|_, _| false, "as the file was opened");

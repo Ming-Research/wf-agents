@@ -13,12 +13,13 @@
 //! Every table is only inserted into (decision `tables-only-added-to`): a work is saved by inserting the entries it has
 //! that the store does not hold yet, after checking that what the store holds is where the work begins. A work changed
 //! where it may only be added to is a fault of the engine, and is refused rather than written over what was kept
-//! (principle `nothing-passes-for-normal`). The schema is [`SCHEMA`], kept in SQLite. A database made with an earlier
-//! version of it is brought to this one as it is opened, by the migrations of `db/migrations/`, each in its turn and
-//! all of them in one transaction with the opening, so that a database is either opened at this version or left as it
-//! was. Before that it is copied whole, so that a migration that goes wrong loses nothing ([`before_migration`]). A
+//! (principle `nothing-passes-for-normal`). The schema is [`SCHEMA`], kept in SQLite. A database made before a
+//! migration that the program has is brought to it as it is opened, by the migrations of `db/migrations/` that it
+//! lacks, each in the order of its name and all of them in one transaction with the opening, so that a database is
+//! either opened current or left as it was (decision `migrations-are-found-by-name-and-the-store-records-which-were-done`).
+//! Before that it is copied whole, so that a migration that goes wrong loses nothing ([`before_migration`]). A
 //! migration that gives the rows kept before a value makes the table anew and carries each row across whole, with the
-//! value, in a step of the store after its SQL.
+//! value, in SQL.
 //!
 //! The store also keeps what is the installation's and no work's: the batches of pauses (a press of Pause all, or the
 //! engine's pause of the works going on as it started, each pause of which is a work's own); the pause of everything
@@ -41,16 +42,26 @@
 //!   far into the talk they had read, each message an entry of the item's work that is kept with the rest of it; read
 //!   through a connection of their own ([`Talks`]).
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 mod backups;
 pub mod before_migration;
 mod flows;
 mod items;
 mod mains;
+mod migrate;
 mod nightly;
 mod observations;
 pub mod repair;
 mod tables;
 mod talks;
+
+// The build script's own code, which the tests of the crate hold to what it should do: it is not part of the crate.
+#[cfg(test)]
+#[path = "../build_support/migrations.rs"]
+mod migrations_build;
 
 use std::path::Path;
 
@@ -62,6 +73,7 @@ pub use backups::{Backups, Failure, Kept, Records};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{Change, Continues, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad};
 pub use mains::{Detour, Mains, detours, settled};
+pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration_names};
 pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
@@ -75,191 +87,6 @@ pub const FILE: &str = "store.sqlite";
 
 /// The schema of the store, as SQL.
 pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
-
-/// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
-/// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 51;
-
-/// A step of the store after a migration's SQL.
-type Step = fn(&Connection) -> Result<(), Fault>;
-
-/// A migration: the SQL that brings a database one version further, replacing the version's one row last, and the step
-/// of the store that runs after it, where it has one.
-struct Migration {
-    sql: &'static str,
-    then: Option<Step>,
-}
-
-impl Migration {
-    const fn sql(sql: &'static str) -> Self {
-        Migration { sql, then: None }
-    }
-}
-
-/// The migrations, in order: the first brings a database of version 1 of the schema to version 2, and each after it
-/// one version further, replacing the version's one row last. Each file is named by the minute it was written and
-/// what it does.
-const MIGRATIONS: &[Migration] = &[
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611101530-say-who-paused-a-work-and-why.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611102304-give-items-a-level.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611111400-say-when-a-work-let-go-of-what-it-held.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611111401-keep-the-owners-pause-of-everything.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611111600-record-the-sessions-of-lines-and-the-context-of-rounds.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611111830-keep-each-change-of-an-item-and-why-it-was-cancelled.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611112000-say-who-paused-everything.sql"
-    )),
-    Migration::sql(include_str!("../../../db/migrations/202611112100-record-backups.sql")),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611131500-keep-what-a-return-dealt-with-what-reached-a-round-and-what-filled-it.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611141600-keep-the-observations-the-returns-taken-carry.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611141700-give-items-a-project.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611141900-keep-the-questions-put-to-the-owner-and-the-answers.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611142000-say-why-each-change-of-an-item-was-made-tag-items-and-reopen-them.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611142100-keep-what-the-calls-of-a-round-came-to-and-the-pings-of-sessions.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611142300-keep-the-cell-an-entry-of-what-is-said-is-said-to.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611151200-say-what-a-finished-run-waits-for-from-outside.sql"
-    )),
-    Migration {
-        sql: include_str!("../../../db/migrations/202611151600-say-whether-a-version-holds-anything.sql"),
-        then: Some(tables::fill_empty),
-    },
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611171900-keep-the-pull-request-of-each-work.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611182200-keep-whether-the-sessions-of-works-that-wait-are-kept-warm.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611191200-keep-the-accounts-the-agents-run-under.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611211200-keep-the-versions-of-the-flows-works-run-on.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611221200-keep-when-a-round-was-told-to-hand-in-what-it-has.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611221500-keep-what-the-forks-of-rounds-cost.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611221600-record-who-took-an-account-and-keep-the-switch-that-moves-on.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231000-let-an-item-continue-a-branch-or-pull-request.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231230-keep-what-the-programs-run-for-works-left-running.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231231-keep-the-engine-s-stops.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231400-keep-the-observations-an-architect-adds-and-what-is-done-to-each.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231500-keep-how-long-the-tests-and-jobs-of-each-run-took.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231513-keep-how-much-of-what-was-sent-was-written-to-the-cache.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231600-keep-what-a-pause-of-the-owner-waits-for.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231620-keep-when-an-ended-work-held-its-project-s-turn.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611250900-keep-the-calls-the-host-could-not-carry-out-for-now.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611261200-keep-the-calls-whose-tests-the-fast-check-s-budget-kept-from-their-end.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611261300-say-where-a-cost-is-not-known.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611261400-keep-what-the-owner-read.sql"
-    )),
-    Migration {
-        sql: include_str!("../../../db/migrations/202611261700-keep-the-main-dependency-of-each-item.sql"),
-        then: Some(mains::mark),
-    },
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611261800-keep-the-slots-and-how-long-jobs-waited-for-a-runner.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611281000-keep-the-talk-between-the-owner-and-the-architect-in-each-item.sql"
-    )),
-    Migration {
-        sql: include_str!(
-            "../../../db/migrations/202611281200-keep-what-the-owner-follows-and-clears-in-place-of-what-the-owner-read.sql"
-        ),
-        then: Some(tables::follow_what_has_unread_replies),
-    },
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611281400-keep-what-merged-outside-the-engine.sql"
-    )),
-    Migration {
-        sql: include_str!(
-            "../../../db/migrations/202611281510-place-each-message-of-a-talk-in-the-order-of-its-items-work.sql"
-        ),
-        then: Some(tables::place_the_talks_messages),
-    },
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611281952-keep-the-program-of-each-try-and-the-session-it-said.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611291200-drop-the-table-of-what-the-owner-read-of-the-observations.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611291300-keep-the-switches-of-the-installation-in-one-table.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611292000-pause-all-is-a-pause-of-each-work.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611301130-keep-the-architects-remarks-on-the-questions-put-to-the-owner.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611301200-keep-which-work-the-engine-added-an-observation-for.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611301400-keep-what-the-engine-read-of-the-nightly-workflows.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611302000-keep-the-machine-each-test-ran-on.sql"
-    )),
-];
-
-// The migrations bring a database of every earlier version to this one.
-const _: () = assert!(MIGRATIONS.len() as u32 + 1 == SCHEMA_VERSION);
 
 /// A switch of the installation, which the store keeps as the rows of one table, each switch standing as its latest
 /// row says. A switch added here is also added to the name check of the table `switches`, by a migration.
@@ -380,9 +207,15 @@ pub struct Store {
 pub enum Fault {
     /// The database failed, in its own words.
     Database(String),
-    /// The database was made with another version of the schema than this code's; `found` is none where it has
-    /// tables but no version at all.
-    Schema { found: Option<u32>, expected: u32 },
+    /// The database holds the names of migrations the program does not have: another program made it.
+    UnknownMigrations(Vec<String>),
+    /// The database lacks the names of migrations the program has, and was not opened by the store to be migrated.
+    MigrationsNotDone(Vec<String>),
+    /// The database has tables and no record of the migrations done to them.
+    NoMigrationRecord,
+    /// The database holds a version of the numbering the migrations had before they had names, which the program does
+    /// not have.
+    SchemaVersion(u32),
     /// The store has no work of this number.
     NoSuchWork(WorkNumber),
     /// An item was to depend on one the store does not have: an item is added depending only on items added before it.
@@ -429,16 +262,23 @@ impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Fault::Database(words) => write!(f, "the database failed: {words}"),
-            Fault::Schema {
-                found: Some(found),
-                expected,
-            } => write!(
+            Fault::UnknownMigrations(names) => write!(
                 f,
-                "the database was made with version {found} of the schema, and this program keeps version {expected}"
+                "the database holds migrations this program does not have, so another program made it: {}",
+                names.join(", ")
             ),
-            Fault::Schema { found: None, expected } => write!(
+            Fault::MigrationsNotDone(names) => write!(
                 f,
-                "the database has tables but no version of the schema, and this program keeps version {expected}"
+                "the database lacks migrations this program has, and has not been opened to be migrated: {}",
+                names.join(", ")
+            ),
+            Fault::NoMigrationRecord => write!(
+                f,
+                "the database has tables and no record of the migrations done to them, and has not been opened to be migrated"
+            ),
+            Fault::SchemaVersion(version) => write!(
+                f,
+                "the database was made with version {version} of the numbering of the migrations, which this program does not have"
             ),
             Fault::NoSuchWork(work) => write!(f, "it has no work {work}"),
             Fault::NoSuchDependency(item) => write!(f, "an item was to depend on {item}, which it does not have"),
@@ -614,8 +454,9 @@ impl Store {
     }
 
     /// Opens the database at this path, making it with the schema where it is new or empty, and migrating it where it
-    /// was made with an earlier version of the schema; refuses one made with any other version. One that is to be
-    /// migrated is copied whole first ([`before_migration`]), and is refused where the copy cannot be taken.
+    /// lacks migrations the program has; refuses one that holds a migration the program does not have, and one with
+    /// tables and no record of any. One that is to be migrated is copied whole first ([`before_migration`]), and is
+    /// refused where the copy cannot be taken.
     pub fn open(path: impl AsRef<Path>) -> Result<Store, Fault> {
         let store = Store::start(Connection::open(path)?)?;
         // A write-ahead log, so that what reads the database is not held up by what writes it. It is set once the
@@ -631,69 +472,17 @@ impl Store {
 
     fn start(mut db: Connection) -> Result<Store, Fault> {
         db.pragma_update(None, "foreign_keys", "ON")?;
-        // A database made with an earlier version is copied whole before it is migrated. SQLite takes no such copy
-        // inside a transaction, so it is taken ahead of the one that migrates, which reads the version again.
-        if let Some(earlier @ 1..SCHEMA_VERSION) = version(&db)? {
-            before_migration::copy(&db, earlier)?;
+        let known = known();
+        // A database that is to be changed by the opening is copied whole before it is. SQLite takes no such copy
+        // inside a transaction, so it is taken ahead of the one that migrates, which reads what was done again.
+        if let Some(done) = migrate::to_do(&db, &known)? {
+            before_migration::copy(&db, done)?;
         }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let objects: u64 = tx.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
-        if objects == 0 {
-            tx.execute_batch(SCHEMA)?;
-            tx.execute("INSERT INTO schema_version (version) VALUES (?1)", [SCHEMA_VERSION])?;
-        } else {
-            let found = version(&tx)?;
-            match found {
-                Some(SCHEMA_VERSION) => {}
-                // Made with an earlier version: each migration from it on is run, in this transaction, each replacing
-                // the version's one row with its own.
-                Some(earlier @ 1..SCHEMA_VERSION) => {
-                    migrate(&tx, earlier, SCHEMA_VERSION)?;
-                }
-                _ => {
-                    return Err(Fault::Schema {
-                        found,
-                        expected: SCHEMA_VERSION,
-                    });
-                }
-            }
-        }
+        bring(&tx, &known, None)?;
         tx.commit()?;
         Ok(Store { db })
     }
-}
-
-/// Brings a database of version `from` of the schema to version `to`, by the migrations between, each with its step.
-/// A test makes a database of an earlier version by it.
-pub fn migrate(db: &Connection, from: u32, to: u32) -> Result<(), Fault> {
-    let between = (from as usize)
-        .checked_sub(1)
-        .zip((to as usize).checked_sub(1))
-        .and_then(|(start, end)| MIGRATIONS.get(start..end))
-        .ok_or_else(|| Fault::Database(format!("there are no migrations from version {from} to version {to}")))?;
-    for migration in between {
-        db.execute_batch(migration.sql)?;
-        if let Some(then) = migration.then {
-            then(db)?;
-        }
-    }
-    Ok(())
-}
-
-/// The version of the schema a database says it was made with; none where it has no table of the version, as a new
-/// one, or no row in it.
-fn version(db: &Connection) -> Result<Option<u32>, Fault> {
-    let has_version: bool = db.query_row(
-        "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_version {
-        return Ok(None);
-    }
-    Ok(db
-        .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-        .optional()?)
 }
 
 impl Storage for Store {
