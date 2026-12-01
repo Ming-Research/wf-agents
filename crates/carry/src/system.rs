@@ -368,13 +368,7 @@ pub fn faults(settings: &Settings, beside: &Agents, declaration: &Declaration, f
 pub fn project_files(project: &Project, beside: &Agents, declaration: &Declaration) -> Vec<String> {
     let repo = &project.repo;
     let main = crate::host::kept_main(project);
-    let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .output()
-    };
+    let git = |args: &[&str]| crate::git::blocking(repo, args);
     match git(&["rev-parse", "--verify", "--quiet", &format!("{main}^{{commit}}")]) {
         Ok(found) if found.status.success() => {}
         Ok(_) => {
