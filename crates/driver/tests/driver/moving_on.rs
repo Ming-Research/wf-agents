@@ -446,15 +446,15 @@ fn an_account_the_owner_took_and_the_check_found_at_its_limit_is_moved_on_from()
     assert_eq!(h.d().moves()[0].from.as_deref(), Some("second"));
 }
 
-// A check to move to an account is of the outside as it was when the check began: one that began before the account was
-// taken and met its limit says nothing of that limit, and ends nothing, whenever its answer comes.
+// A check to move to an account says nothing of the account once the owner has taken it: where the round run again
+// under it met its limit while the check was under way, the answer that comes late ends nothing of that wait.
 #[test]
-fn a_check_to_move_to_an_account_that_began_before_it_met_its_limit_ends_nothing() {
+fn a_check_to_move_to_an_account_that_was_taken_while_it_ran_ends_nothing() {
     let (mut h, a, _) = under(&["first", "second"]);
     h.set_moving_on(true);
     let first_resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(first_resets));
-    let (began, account) = asked(&h).expect("a check is asked for");
+    let (_, account) = asked(&h).expect("a check is asked for");
     assert_eq!(account, "second");
     // While it is under way the owner takes the account, which is checked at once, and the round run again under it
     // meets its limit.
@@ -465,16 +465,12 @@ fn a_check_to_move_to_an_account_that_began_before_it_met_its_limit_ends_nothing
     fails(&mut h, a, Failure::UsageLimit, Some(second_resets));
     let outage = h.d().outage().expect("the wait stands");
     assert!(outage.holds());
-    // The check's answer comes late: it says nothing of the limit met since.
+    // The check's answer comes late: it does not end the wait of the account's own limit.
     let late = Time(h.clock + 1);
-    assert_eq!(h.tick_candidate_begun(late, began, "second", Found::Well), vec![]);
+    assert_eq!(h.tick_candidate(late, "second", Found::Well), vec![]);
     let after = h.d().outage().expect("the wait stands still");
     assert!(after.holds(), "{after:?}");
     assert_eq!(after.checked, outage.checked, "the late check was passed over");
-    let outage = after;
-    // A check that began after the limit was met counts.
-    h.tick_candidate_begun(late, outage.met, "second", Found::Well);
-    assert!(!h.d().outage().expect("it stands until a round comes back").holds());
 }
 
 // A usage limit that holds the rounds, the engine moving on or not, is no wait on the owner: it is the engine's to wait

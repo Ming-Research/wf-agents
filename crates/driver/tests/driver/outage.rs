@@ -549,6 +549,25 @@ fn after_a_usage_limit_the_account_taken_is_checked_and_one_round_goes_first() {
     );
 }
 
+// A check is of the outside as it was when it began: one that began before the latest round of its wait failed says
+// nothing of that failure, and ends nothing, whenever its answer comes; one that began after it counts.
+#[test]
+fn a_check_that_began_before_the_latest_failure_of_its_wait_ends_nothing() {
+    let (mut h, a, b) = two();
+    fails(&mut h, a, Failure::Offline, None);
+    let began = h.d().outage().expect("the wait stands").met;
+    fails(&mut h, b, Failure::Offline, None);
+    let met = h.d().outage().expect("the wait stands").met;
+    assert!(began < met);
+    let late = Time(h.clock + 1);
+    assert_eq!(agents_rounds(&h.tick_begun(late, began, Found::Well)), vec![]);
+    let outage = h.d().outage().expect("the wait stands still");
+    assert!(outage.holds() && outage.checked.is_none(), "{outage:?}");
+    let todos = h.tick_begun(Time(late.0 + 1), met, Found::Well);
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    assert!(!h.d().outage().expect("it stands until a round comes back").holds());
+}
+
 // The usage limit of an account left ends once any round that began after it came back, whatever account it ran under: a
 // third account taken later, before the first's reset, is not held by it again.
 #[test]

@@ -2763,15 +2763,15 @@ impl Driver {
     /// check having been asked for to move to that account ([`Wake::candidate`]), and takes the account where the
     /// owner has let the engine move and the check found it well; gives what is to be done. The check is kept with the
     /// `since` of the wait at the in-use account's usage limit; one taken when no such wait stands is passed over, and so
-    /// is one that began before the latest round of the wait failed, as where its account was taken meanwhile and met
-    /// its limit. It is no time the driver was told ([`Driver::tick`]): what is asked for is worked out from what was
-    /// checked.
-    pub fn tick_candidate(&mut self, now: Time, began: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
+    /// is one of the account in use, which the owner took while the check was under way: it was asked for to move to
+    /// the account, and says nothing of the wait the account's own rounds met since. It is no time the driver was told
+    /// ([`Driver::tick`]): what is asked for is worked out from what was checked.
+    pub fn tick_candidate(&mut self, now: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        if let Some(outage) = self.agents_wait()
-            && began >= outage.met
+        if self.accounts.in_use() != Some(account)
+            && let Some(outage) = self.agents_wait()
         {
             let since = outage.since;
             let key = Some(account.to_string());
