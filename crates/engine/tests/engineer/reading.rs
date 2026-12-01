@@ -56,7 +56,8 @@ impl<'a> Reading<'a> {
     /// changes the meaning when its value differs from the one before, and only then, the first version of a choice
     /// having its own. A person's prose always changes the meaning; what the outside writes does when it matters; a
     /// run's write does when the run says so, and when it says not, it is taken at its word only if the version it
-    /// started from has the meaning of the version it writes over. A first version the outside or a run hands in as
+    /// was last told of, the one it started from or one put in to its round, has the meaning of the version it writes
+    /// over. A first version the outside or a run hands in as
     /// changing nothing says nothing, and is new to no cell (design document `data-and-context`, 9).
     pub fn new(flow: &'a Flow, records: &'a Records, before: Option<Seq>) -> Self {
         let counts = |at: Seq| before.is_none_or(|b| at < b);
@@ -105,7 +106,11 @@ impl<'a> Reading<'a> {
         for e in entries {
             let of_block = versions.entry(e.block.clone()).or_default();
             let own = Some(e.at);
+            // A write that holds nothing says nothing where no version is before it, where the one before holds nothing
+            // too, and where the block adds entries, which replace none (design document `data-and-context`, 9).
+            let nothing = e.empty && (flow.adds_entries(e.block) || of_block.last().is_none_or(|over| over.empty));
             let meaning = match of_block.last() {
+                _ if nothing => of_block.last().and_then(|over| over.meaning),
                 None if e.value.is_none() && e.by != Writer::Person && !e.matters => None,
                 None => own,
                 Some(over) if e.value.is_some() || over.value.is_some() => {
@@ -120,7 +125,13 @@ impl<'a> Reading<'a> {
                     _ if e.matters => own,
                     Writer::Outside => over.meaning,
                     Writer::Run(run) => {
-                        let from = started[run].basis.get(e.block).copied().flatten();
+                        // The latest version the run was told of before it wrote: the one it started from, or one
+                        // put in to its round.
+                        let began = started[run].basis.get(e.block).copied().flatten();
+                        let put_in = (records.put_in.iter())
+                            .filter(|p| p.run == *run && &p.block == e.block && p.at < e.at)
+                            .map(|p| p.version);
+                        let from = began.into_iter().chain(put_in).max();
                         let seen = (from.and_then(|v| of_block.iter().find(|x| x.at == v))).map(|x| x.meaning);
                         if seen == Some(over.meaning) { over.meaning } else { own }
                     }
