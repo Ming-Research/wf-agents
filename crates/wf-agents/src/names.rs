@@ -60,7 +60,8 @@ pub(crate) struct Scanned {
 /// What a `#[cfg(test)]` marks, as it is read: the number of brackets open where it began, and whether it is an item
 /// (`fn`, `struct`, `mod`, `static`, ..) or what else Rust lets the mark stand on, a variant, a field, a match arm or a
 /// statement. It ends at the first `;` or, for what is no item, `,` outside every bracket it opened, at the `}` that
-/// closes a brace it opened, and at the bracket that closes the one it stands in.
+/// closes a brace it opened (for what is no item, unless an `else`, a `.` or a `?` follows it), and at the bracket that
+/// closes the one it stands in.
 #[derive(Clone, Copy)]
 struct Marked {
     base: usize,
@@ -212,9 +213,20 @@ impl Scanner {
     fn ends_test_at_closer(&mut self, brace: bool) {
         let Some(marked) = self.test else { return };
         let left = self.open.len();
-        if left < marked.base || (brace && left == marked.base) {
+        if left < marked.base || (brace && left == marked.base && (marked.item || !self.expression_goes_on())) {
             self.test = None;
         }
+    }
+
+    /// Whether the expression a `}` at the scan's place ends goes on after it, as a statement or an arm marked as a
+    /// test does: with an `else`, a method call or a `?`.
+    fn expression_goes_on(&self) -> bool {
+        let mut i = self.at + 1;
+        while self.get(i).is_some_and(char::is_whitespace) {
+            i += 1;
+        }
+        let word_ends = !self.get(i + 4).is_some_and(ident);
+        (self.starts_at(i, "else") && word_ends) || matches!(self.get(i), Some('.' | '?'))
     }
 
     /// Whether what stands here, after attributes and `pub`, begins an item: one of the words that begin them.
@@ -1221,4 +1233,16 @@ fn a_string_written_with_escapes_is_read_as_the_text_it_stands_for() {
     assert_eq!(literals_of(escaped), ["git", "git", "git"], "{escaped}");
     let continued = "fn f() { run(\"gi\\\n      t\"); }\n";
     assert_eq!(literals_of(continued), ["git"], "{continued}");
+}
+
+// The Rust Reference ("Conditional compilation"): a statement or a match arm marked `#[cfg(test)]` is taken away whole,
+// whatever blocks its expression holds, so a literal in a branch after the first block is no code of the sources.
+#[test]
+fn a_statement_or_an_arm_marked_as_a_test_is_passed_over_whole_with_each_block_of_its_expression() {
+    for source in [
+        "fn f(a: bool) { #[cfg(test)] let x = if a { 1 } else { \"in_test\" }; run(\"seen\"); }\n",
+        "fn f(a: bool) -> u8 { match 1 { #[cfg(test)] 0 => if a { 1 } else { \"in_test\".len() as u8 }, _ => run(\"seen\") } }\n",
+    ] {
+        assert_eq!(literals_of(source), ["seen"], "{source}");
+    }
 }
