@@ -986,6 +986,52 @@ async fn a_look_at_the_latest_runs_that_holds_a_run_it_cannot_read_or_no_list_of
     assert!(accepted.is_empty(), "read where it should be refused: {accepted:?}");
 }
 
+// How many requests the App may still make is read from the core resource of what GitHub answers to `GET rate_limit`, as
+// GitHub's reference shows it: the limit, what is left, and when the window ends in seconds since 1970, which is said in
+// milliseconds as every time here is. An answer that leaves one of them out is refused naming it, and what is read is
+// one request to that path. Fails where the search or the graphql resource is read for the core's, or a key left out is
+// read as zero.
+#[tokio::test]
+async fn the_requests_the_app_may_still_make_are_read_from_the_core_resource_of_githubs_answer() {
+    let recorded = json!({
+        "resources": {
+            "core": { "limit": 5000, "used": 10, "remaining": 4990, "reset": 1764000000 },
+            "search": { "limit": 30, "used": 0, "remaining": 30, "reset": 1764000060 },
+            "graphql": { "limit": 5000, "used": 0, "remaining": 5000, "reset": 1764003600 },
+        },
+        "rate": { "limit": 5000, "used": 10, "remaining": 4990, "reset": 1764000000 },
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &recorded.to_string())]);
+    let read = gh.rate_limit().await.expect("the limit");
+    assert_eq!(
+        read,
+        RateLimit {
+            limit: 5000,
+            remaining: 4990,
+            resets: 1_764_000_000_000
+        }
+    );
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "{asked}");
+    assert!(asked.contains("rate_limit"), "{asked}");
+    for left_out in ["limit", "remaining", "reset"] {
+        let mut body = recorded.clone();
+        body["resources"]["core"].as_object_mut().unwrap().remove(left_out);
+        let dir = tempfile::tempdir().unwrap();
+        let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+        let refused = gh
+            .rate_limit()
+            .await
+            .expect_err("an answer with a key left out is refused");
+        assert!(
+            refused.why.contains(&format!("resources.core.{left_out}")),
+            "{}",
+            refused.why
+        );
+    }
+}
+
 // A workflow with 2,500 runs on main, of which GitHub gives the latest thousand and a page of a hundred at a time, is read
 // as the hundred of its first page with one request, by the look at the runs a wait makes and by the one the nightly
 // watch makes: a read that follows `total_count` asks for pages GitHub will not give, which on 2026-11-30 kept every
