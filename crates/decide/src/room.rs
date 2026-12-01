@@ -27,14 +27,25 @@ use crate::walk::{Decision, Waited, decide, ended, read_runs};
 pub struct Room {
     /// Whether a slot is free for the work, were it to begin a round of a cell that takes one.
     pub slot: bool,
-    /// Whether it is the work's turn to check and merge, were it to begin a round of a cell that takes the turn: no
-    /// other work of its project holds the turn, and none that wants it has wanted it longer.
-    pub turn: bool,
+    /// What keeps the work from the turn to check and merge, were it to begin a round of a cell that takes the turn:
+    /// another work of its project holds the turn, or has wanted it longer. None where the turn is the work's, or the
+    /// work wants none (a work that comes to no cell that takes the turn is held by nothing of it).
+    pub turn: Option<TurnWait>,
+}
+
+/// Whose the turn to check and merge is, where it is not the work's, and since when the work has wanted it: the one
+/// reading of both, which the walk, what holds a work back, the page, the command line and the time bar all say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TurnWait {
+    /// The number of the work that has the turn.
+    pub holder: u64,
+    /// The time, in milliseconds, since the work has wanted the turn without a break, its own pause not breaking it.
+    pub since: u64,
 }
 
 impl Room {
-    /// Room for everything: a slot is free, and it is the work's turn.
-    pub const FREE: Room = Room { slot: true, turn: true };
+    /// Room for everything: a slot is free, and nothing keeps the work from the turn.
+    pub const FREE: Room = Room { slot: true, turn: None };
 }
 
 impl Default for Room {
@@ -51,7 +62,7 @@ pub enum Holder {
     /// No slot is free.
     Slot,
     /// It is not the work's turn: another work of its project holds the turn, or has wanted it longer.
-    Turn,
+    Turn(TurnWait),
 }
 
 /// Whether the work has begun a round of a cell that takes a slot: a round of the engine's own act alone does not make

@@ -61,8 +61,8 @@ pub struct ObservationsPage {
 }
 
 /// An observation: its number, what it says, its title and tags, the projects it is of and was reported by, where a
-/// run kept it where one did, when it was kept, the item that took it in and whether it is handled. Each time is in
-/// milliseconds since the start of 1970.
+/// run kept it where one did, the work the engine added it for where it did, when it was kept, the item that took it in
+/// and whether it is handled. Each time is in milliseconds since the start of 1970.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
@@ -77,6 +77,10 @@ pub struct Observation {
     pub reported_by: Option<String>,
     /// Where a run kept it; none for one an architect added.
     pub round: Option<Round>,
+    /// The work the engine added it for, where the engine added it: of a work that had ended or whose records it could
+    /// not read as it started, or that could not take what happened to it, which has no pause to say it. None for one a
+    /// run kept or an architect added.
+    pub engine_work: Option<u64>,
     /// When it was kept: as its run finished, or as it was added.
     pub kept: u64,
     /// The item that took it in, the latest to have.
@@ -115,6 +119,7 @@ impl Observation {
                 run: r.run.0,
                 round: r.round,
             }),
+            engine_work: o.engine_work.map(|work| work.0),
             kept: o.kept.0,
             taken_in_by: o.taken_in_by.map(|item| item.0),
             handled: o.handled,
@@ -339,6 +344,7 @@ async fn add(State(inner): State<Inner>, body: Bytes) -> Response {
         tags: new.tags,
         project,
         reported_by,
+        engine_work: None,
     };
     match on_store(&inner, move |observations| observations.add(&added, now)).await {
         Ok(number) => {

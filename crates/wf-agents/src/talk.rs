@@ -2503,6 +2503,27 @@ fn heed(line: &Line, now: u64) -> String {
         } => {
             return nightly_unknown(project, workflow, reason, *since, now);
         }
+        // The engine could not pause the work, which had ended: it added an observation, which stands until handled.
+        Line::Observed {
+            of,
+            since,
+            observation,
+            title,
+        } => {
+            let title = title
+                .as_deref()
+                // default: an observation the engine added with no title is said by its number alone.
+                .map_or_else(String::new, |title| format!(" \"{title}\""));
+            return format!(
+                "The engine added observation O{observation}{title} for item {item} \"{item_title}\", work {work}, \
+                 which ended and could not take what happened to it, {held} ago; it stands until an item takes it in \
+                 or it is deleted (`wf-agents observations` lists it).",
+                item = item_number(of.item),
+                item_title = cut_title(&of.title),
+                work = work_number(of.work),
+                held = duration(now.saturating_sub(*since)),
+            );
+        }
         // The shared wait, and where the agents' command line cannot run, what the owner does, said here alone.
         Line::Agents { since, outage: o, mend } => {
             let held = duration(now.saturating_sub(*since));
@@ -4096,6 +4117,7 @@ mod tests {
                 run: 4,
                 round: 1,
             }),
+            engine_work: None,
             kept: 1_800_000_000_000,
             taken_in_by: None,
             handled: false,
@@ -5162,6 +5184,30 @@ mod tests {
             heed(&line(NightlyReason::CadenceUnknown), 2 * hour),
             "The nightly workflow nightly.yml of Firn-wf has run once, so how often it runs is not known, for 1h 00m."
         );
+    }
+
+    // An observation the engine added for a work that had ended is said with its number and title, the item and the work
+    // it was added for, how long it has stood, and that it stands until an item takes it in or it is deleted.
+    #[test]
+    fn wait_says_an_observation_the_engine_added_with_its_number_title_and_work_and_how_it_is_handled() {
+        let hour = 3_600_000;
+        let line = |title: Option<&str>| Line::Observed {
+            of: Of {
+                work: 184,
+                item: 90,
+                title: "Greet".to_string(),
+            },
+            since: hour,
+            observation: 7,
+            title: title.map(str::to_string),
+        };
+        assert_eq!(
+            heed(&line(Some("A refusal for a work that had ended")), 3 * hour),
+            "The engine added observation O7 \"A refusal for a work that had ended\" for item #90 \"Greet\", work \
+             W184, which ended and could not take what happened to it, 2h 00m ago; it stands until an item takes it in \
+             or it is deleted (`wf-agents observations` lists it)."
+        );
+        assert!(heed(&line(None), 2 * hour).starts_with("The engine added observation O7 for item #90"));
     }
 
     #[test]

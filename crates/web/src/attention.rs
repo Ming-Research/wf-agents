@@ -135,6 +135,15 @@ pub enum Line {
         workflow: String,
         reason: NightlyReason,
     },
+    /// The engine added this observation, at this time, for the work, which had ended and could not take what happened
+    /// to it, so that the engine could not pause it; it stands until an item takes it in or it is deleted.
+    Observed {
+        of: Of,
+        since: u64,
+        observation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
     /// The work's records cannot be those of a work.
     Fault { of: Of, since: u64, now: Now },
     /// The engine cannot work out what the work does now ([`Now::Broken`]), since the last thing that happened to it.
@@ -405,7 +414,7 @@ impl Line {
             Line::MainRed { project, .. } => (2, 0, project.as_str()),
             Line::NightlyUnknown { project, workflow, .. } => {
                 joined = format!("{project}\n{workflow}");
-                (18, 0, joined.as_str())
+                (20, 0, joined.as_str())
             }
             Line::Fault { of, .. } => (3, of.work, ""),
             Line::Broken { of, .. } => (4, of.work, ""),
@@ -424,6 +433,8 @@ impl Line {
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
             Line::Talk { of, .. } => (17, of.work, ""),
             Line::Unremarked { of, .. } => (18, of.work, ""),
+            // An observation is told from the work's others by its number, which the hash takes as the work's.
+            Line::Observed { observation, .. } => (19, *observation, ""),
         };
         let bytes = std::iter::once(kind).chain(work.to_le_bytes()).chain(name.bytes());
         let hash = bytes.fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -439,6 +450,7 @@ impl Line {
             | Line::Agents { since, .. }
             | Line::MainRed { since, .. }
             | Line::NightlyUnknown { since, .. }
+            | Line::Observed { since, .. }
             | Line::Fault { since, .. }
             | Line::Broken { since, .. }
             | Line::Stalled { since, .. }
@@ -647,6 +659,19 @@ pub(crate) fn gather(
                     since,
                     0,
                 ));
+            }
+            Heed::Observed {
+                observation,
+                title,
+                work,
+            } => {
+                let line = Line::Observed {
+                    of: of_item(item_of(&by_work, work.0)?),
+                    since: since.0,
+                    observation,
+                    title,
+                };
+                things.push(thing(line, 2, since, work.0));
             }
             Heed::Fault { work } => {
                 let item = item_of(&by_work, work.0)?;
@@ -1476,6 +1501,125 @@ mod tests {
         assert!(
             keys[0] != keys[1] && keys[0] != keys[2] && keys[1] != keys[2],
             "{keys:?}"
+        );
+    }
+
+    // An observation the engine added is a line of its own kind, about the work it was added for, which names the
+    // observation and its title and is read back as it was said; two observations of one work are two lines, told apart
+    // by their numbers in the keys a mark names what it gave by. Milliseconds; the one test of this line's wire shape.
+    #[test]
+    fn an_observation_the_engine_added_is_a_line_of_its_own_kind_told_apart_by_its_number() {
+        let of = Of {
+            work: 184,
+            item: 90,
+            title: "Greet".to_string(),
+        };
+        let line = |observation, title: Option<&str>| Line::Observed {
+            of: of.clone(),
+            since: 1_700_000_000_000,
+            observation,
+            title: title.map(str::to_string),
+        };
+        let said = serde_json::to_value(line(7, Some("A refusal for a work that had ended"))).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "kind": "observed",
+                "of": { "work": 184, "item": 90, "title": "Greet" },
+                "since": 1_700_000_000_000u64,
+                "observation": 7,
+                "title": "A refusal for a work that had ended",
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Line>(said).expect("it is read"),
+            line(7, Some("A refusal for a work that had ended"))
+        );
+        // A title it has none of is not said.
+        let bare = serde_json::to_value(line(7, None)).expect("it is said");
+        assert!(bare.get("title").is_none(), "{bare}");
+        assert_ne!(line(7, None).key(), line(8, None).key());
+        assert_eq!(line(7, None).since(), 1_700_000_000_000);
+    }
+
+    /// An observation the engine added for this work, kept at this time, as a thing that stands.
+    fn observed(observation: u64, work: u64, since: u64) -> Thing {
+        Thing {
+            line: Line::Observed {
+                of: Of {
+                    work,
+                    item: work,
+                    title: format!("item {work}"),
+                },
+                since,
+                observation,
+                title: None,
+            },
+            rank: 2,
+            came: Time(since),
+            once: false,
+            work,
+        }
+    }
+
+    /// The numbers of the observations the lines are of, in their order.
+    fn observations(given: &Given) -> Vec<u64> {
+        (given.lines.iter())
+            .map(|line| match line {
+                Line::Observed { observation, .. } => *observation,
+                other => panic!("no such line was made: {other:?}"),
+            })
+            .collect()
+    }
+
+    // The observations the engine added stand as any thing does, until one handles them, and a mark gives what is new to
+    // it: with none, all of them; with one read before they were kept, all; with one read after, none, until it is due;
+    // and two kept for one work in the very millisecond of a read, one of which that answer gave, are told apart by
+    // their numbers, so that the next answer gives the other. Fails where the key of the line names the work and not the
+    // observation, so that one given hides the other. Milliseconds.
+    #[test]
+    fn observations_the_engine_added_are_given_by_a_mark_each_by_its_own_number() {
+        const AT: u64 = 1_000;
+        let both = || vec![observed(7, 3, AT), observed(8, 3, AT)];
+        assert_eq!(observations(&answer(both(), None, Time(AT + 10), AGAIN)), [7, 8]);
+        let early = answer(Vec::new(), None, Time(500), AGAIN).mark;
+        assert_eq!(
+            observations(&answer(both(), Some(&early), Time(AT + 10), AGAIN)),
+            [7, 8]
+        );
+        let late = answer(Vec::new(), None, Time(2_000), AGAIN).mark;
+        assert_eq!(
+            observations(&answer(both(), Some(&late), Time(2_010), AGAIN)),
+            Vec::<u64>::new()
+        );
+        // A read in the millisecond they were kept in, that gave the first of them alone, is followed by the second.
+        let first = answer(vec![observed(7, 3, AT)], None, Time(AT), AGAIN);
+        assert_eq!(observations(&first), [7]);
+        let next = answer(both(), Some(&first.mark), Time(AT + 1), AGAIN);
+        assert_eq!(observations(&next), [8]);
+        // And none is given twice after it.
+        assert_eq!(
+            observations(&answer(both(), Some(&next.mark), Time(AT + 2), AGAIN)),
+            Vec::<u64>::new()
+        );
+    }
+
+    // More observations of the engine's than an answer holds are cut like any other thing that stands: the next answer,
+    // at once, gives those left out, each once.
+    #[test]
+    fn observations_the_engine_added_that_an_answer_cannot_hold_come_in_the_next_each_once() {
+        let things: Vec<Thing> = (1..=(LINES as u64 + 3)).map(|n| observed(n, 3, 10)).collect();
+        let first = answer(things.clone(), None, Time(1_000), AGAIN);
+        assert_eq!(observations(&first), (1..=LINES as u64).collect::<Vec<_>>());
+        assert_eq!(first.left_out, 3);
+        let rest = answer(things.clone(), Some(&first.mark), Time(1_001), AGAIN);
+        assert_eq!(
+            observations(&rest),
+            (LINES as u64 + 1..=LINES as u64 + 3).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            observations(&answer(things, Some(&rest.mark), Time(1_002), AGAIN)),
+            Vec::<u64>::new()
         );
     }
 

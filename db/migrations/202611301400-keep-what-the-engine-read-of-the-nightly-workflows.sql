@@ -1,5 +1,5 @@
--- From version 48 of the schema to version 49: what the engine read of the nightly workflows of the projects on main is
--- kept in a table of its own, the installation's, which a new database has and a database of version 48 lacked. The
+-- From version 49 of the schema to version 50: what the engine read of the nightly workflows of the projects on main is
+-- kept in a table of its own, the installation's, which a new database has and a database of version 49 lacked. The
 -- version's one row is replaced last.
 CREATE TABLE nightly_reads (
     n INTEGER PRIMARY KEY,
@@ -16,4 +16,4 @@ CREATE TABLE nightly_reads (
     found TEXT -- Hidden from agents.
 );
 
-UPDATE schema_version SET version = 49;
+UPDATE schema_version SET version = 50;

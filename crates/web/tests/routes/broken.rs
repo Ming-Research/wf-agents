@@ -11,8 +11,8 @@ use engine::{Came, Effect, Event};
 use serde_json::{Value, json};
 use service::{OpenPull, Round, RoundReply, Rounds, Scripted};
 use store::{
-    AccountRecord, Fault, First, Item, ItemChange, ItemNumber, KeptFlow, KeptOutline, PauseBatch, RetiredPause,
-    StopRecord, Storage, Store, WorkHead, WorkNumber,
+    AccountRecord, Fault, First, Item, ItemChange, ItemNumber, KeptFlow, KeptOutline, NewObservation, Observation,
+    PauseBatch, RetiredPause, StopRecord, Storage, Store, WorkHead, WorkNumber,
 };
 use work::{Time, Work};
 
@@ -117,6 +117,14 @@ impl Storage for Unreadable {
 
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault> {
         self.store.keep_stop(record)
+    }
+
+    fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
+        self.store.add_observation(new, at)
+    }
+
+    fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
+        self.store.engine_observations()
     }
 
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, Fault> {
