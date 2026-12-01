@@ -16,7 +16,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::Credential;
 use super::api::{
-    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, Outcome, Past, Pull, Run, Runner, Runners, State,
+    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, Run, Runner, Runners, State,
+    WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -67,6 +68,13 @@ pub(super) struct Answer {
 /// How long a limit is waited out when GitHub says nothing of when it may be asked again, in seconds: at least a
 /// minute, as GitHub's guide to its limits says of a limit that gives neither `retry-after` nor a reset.
 const LIMIT_WAIT: u64 = 60;
+
+/// How many runs a page of GitHub's list of runs holds, at most.
+const PAGE: usize = 100;
+
+/// How many pages GitHub gives of a list of runs it was asked to cut by a branch, an event or a time: the pages of the
+/// first [`WINDOW`] runs, and the page after the last is empty whatever the list holds.
+const PAGES: usize = WINDOW / PAGE;
 
 impl Gh {
     /// `gh` as this command, in the repository `owner/name`, each call given the token this credential gives for it,
@@ -353,17 +361,78 @@ impl Api for Gh {
                 let listed = read_json(&answer.body, |e| {
                     format!("GitHub's answer to GET {path} is not JSON: {e}")
                 })?;
-                // The latest runs alone are what is asked for, and each look asks for them anew: the list of every run
-                // is long, and GitHub gives no more than the latest thousand of it, whatever its total.
+                // The latest page alone is read, and each look asks for it anew: the list of every run is long, and
+                // GitHub gives no more than the latest thousand of it, whatever its total. Whether the page is the
+                // whole list, GitHub's total says.
                 let runs = listed["workflow_runs"]
                     .as_array()
                     .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
+                let total = (listed["total_count"].as_u64())
+                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `total_count`"))?;
                 Ok(Listed::Runs {
                     runs: read_all(&path, "workflow_runs", runs, run)?,
+                    all: total <= runs.len() as u64,
                     tag: answer.tag,
                 })
             }
             304 if tag.is_some() => Ok(Listed::Unchanged),
+            304 => {
+                Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
+            }
+            _ => Err(refused(&answer)),
+        }
+    }
+
+    async fn runs_since(&self, workflow: &str, branch: &str, since: u64) -> Result<Window, Failed> {
+        // The `>` is encoded; the time is taken down to the second, which GitHub's condition reads to the second.
+        let path = format!(
+            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch\
+             &created=%3E%3D{}&per_page={PAGE}",
+            self.repository,
+            stamp(since / 1000)
+        );
+        let mut runs: Vec<Run> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for page in 1..=PAGES {
+            let paged = format!("{path}&page={page}");
+            let listed = self.json("GET", &paged, None, &[200]).await?;
+            let entries = listed["workflow_runs"]
+                .as_array()
+                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `workflow_runs`"))?;
+            if entries.len() > PAGE {
+                return Err(format!(
+                    "GitHub's answer to GET {paged} holds {} `workflow_runs`, where a page holds {PAGE}",
+                    entries.len()
+                )
+                .into());
+            }
+            // A run made while the pages are read moves the later ones back: the run that ends a page begins the next.
+            // Each is kept once, and the count of a page, not the total GitHub says, tells where the list ends.
+            let read = read_all(&paged, "workflow_runs", entries, run)?;
+            runs.extend(read.into_iter().filter(|r| seen.insert(r.id)));
+            if entries.len() < PAGE {
+                return Ok(Window { runs, complete: true });
+            }
+        }
+        Ok(Window { runs, complete: false })
+    }
+
+    async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
+        let path = format!("repos/{}/actions/runs/{id}", self.repository);
+        let condition = tag.map(|tag| format!("If-None-Match: {tag}"));
+        let flags: Vec<&str> = condition.iter().flat_map(|header| ["-H", header.as_str()]).collect();
+        let answer = self.ask_with("GET", &path, None, &flags).await?;
+        match answer.status {
+            200 => {
+                let value = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
+                let run = run(&value).ok_or_else(|| {
+                    format!("GitHub's answer to GET {path} has no id, name, status, address or time to read the run by")
+                })?;
+                Ok(One::Run { run, tag: answer.tag })
+            }
+            304 if tag.is_some() => Ok(One::Unchanged),
             304 => {
                 Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
             }
@@ -789,7 +858,8 @@ fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Opt
     }
 }
 
-/// A run of a workflow, as GitHub's REST API lists it; none for one with no number, title, status or address.
+/// A run of a workflow, as GitHub's REST API lists it; none for one with no number, title, status, address or time it
+/// was made.
 fn run(run: &Value) -> Option<Run> {
     let status = Some(run["status"].as_str()?);
     let completed = status == Some("completed");
@@ -808,6 +878,7 @@ fn run(run: &Value) -> Option<Run> {
         cancelled,
         url: run["html_url"].as_str()?.to_string(),
         took,
+        created: millis(run["created_at"].as_str()?)?,
     })
 }
 
@@ -815,13 +886,7 @@ fn run(run: &Value) -> Option<Run> {
 /// commit or time it began, nor, where it has completed, time it ended.
 fn past(run: &Value) -> Option<Past> {
     let completed = run["status"].as_str() == Some("completed");
-    let millis = |key: &str| {
-        (run[key].as_str())
-            .and_then(epoch)
-            // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
-            .and_then(|seconds| u64::try_from(seconds).ok())
-            .map(|seconds| seconds * 1000)
-    };
+    let at = |key: &str| run[key].as_str().and_then(millis);
     Some(Past {
         id: run["id"].as_u64()?,
         url: run["html_url"].as_str()?.to_string(),
@@ -829,8 +894,8 @@ fn past(run: &Value) -> Option<Past> {
         completed,
         conclusion: run["conclusion"].as_str().filter(|_| completed).map(str::to_string),
         // A run not yet begun has no start of its own: it began when it was made.
-        started: millis("run_started_at").or_else(|| millis("created_at"))?,
-        ended: if completed { Some(millis("updated_at")?) } else { None },
+        started: at("run_started_at").or_else(|| at("created_at"))?,
+        ended: if completed { Some(at("updated_at")?) } else { None },
     })
 }
 
@@ -891,6 +956,38 @@ fn job(job: &Value) -> Option<Check> {
 fn seconds_between(from: &str, to: &str) -> Option<u64> {
     // default: a time that cannot be read or runs backward is none, an unknown time, and not zero.
     u64::try_from(epoch(to)? - epoch(from)?).ok()
+}
+
+/// The milliseconds from 1970 to a timestamp in the form GitHub gives; none for one in any other form, or before 1970.
+fn millis(stamp: &str) -> Option<u64> {
+    // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
+    u64::try_from(epoch(stamp)?).ok().map(|seconds| seconds * 1000)
+}
+
+/// The timestamp in the form GitHub gives, `YYYY-MM-DDTHH:MM:SSZ` in UTC, of a time in seconds since 1970; the
+/// inverse of [`epoch`].
+pub(super) fn stamp(seconds: u64) -> String {
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // The civil date of a day count, from 1970-01-01, counting the year from March so that a leap day ends it.
+    let days = days as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days - era * 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// The seconds from 1970-01-01T00:00:00Z to a timestamp in the form GitHub gives, `YYYY-MM-DDTHH:MM:SSZ`; none for a
