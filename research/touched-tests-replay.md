@@ -1,8 +1,8 @@
 # Which old tests a change touches: the checks before a merge replayed
 
-For: the owner, who chooses how widely the tests a change touches are taken (item #596), and the reviews of the work
-that builds the run of those tests. Kept: while the run of the tests a change touches is built as #596 builds it;
-deleted when the way the project chooses those tests changes again, git keeping it.
+For: whoever takes up again when the old tests a change touches first run. Item #596 asked for them before the
+reviews; the owner kept them at the check before the merge. Kept: until a work decides that again, which keeps this
+report or replaces it; deleted then, git keeping it.
 Written: 2026-11-30, from the engine's records and this repository's git as they stood that day.
 
 Files: this report; `touched-tests-replay/queries.sql`, the queries on the engine's records (Q1 to Q8), with the
@@ -14,9 +14,9 @@ results of those that are a few rows; `touched-tests-replay/failed-in-full-check
 ## 1. The question
 
 A work changed an old test and did not run it; the full CI ran it first at the check before the merge, which went red
-and sent the work back through the implementation and the three reviews (observation 1423, work 553). The engine is to
-run, before the reviews, the old tests the change touches, worked out from the files it changed. How widely should
-"touches" be taken: which red checks would each way have caught, and what would each way run?
+and sent the work back through the implementation and the three reviews (observation 1423, work 553). Item #596 asked
+that the engine run, before the reviews, the old tests the change touches, worked out from the files it changed. How
+widely should "touches" be taken: which red checks would each way have caught, and what would each way run?
 
 Decided before measuring: a way is worth its cost where it catches most of the red checks the work itself caused at a
 small share of the suite's time; a way that runs most of the suite on a typical change is no better than the full
