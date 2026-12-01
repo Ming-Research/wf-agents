@@ -2283,14 +2283,34 @@ mod work_build {
         let commit = machine.commit(&[("source", "one")]);
         machine.run("upkeep", &["take", "main", "test", &commit]);
         let main = machine.checkout("upkeep");
-        create_dir_all(main.join("target/ci")).unwrap();
-        write(main.join("target/ci/built"), "a dependency").unwrap();
+        for (file, text) in [
+            ("client/node_modules/package/index.js", "a package"),
+            ("target/ci/deps/libdependency.rlib", "a dependency"),
+            ("target/ci/.fingerprint/dependency/invoked.timestamp", "a record"),
+            ("target/ci/build/dependency/output", "a record"),
+            ("target/ci/.cargo-lock", ""),
+        ] {
+            create_dir_all(main.join(file).parent().unwrap()).unwrap();
+            write(main.join(file), text).unwrap();
+        }
         machine.run("upkeep", &["release", "test"]);
 
         machine.run("tests", &["take", "205", "test", &commit]);
         let work = machine.checkout("tests");
         assert_eq!(work, machine.builds().join("205/test"));
-        assert_eq!(read(&work.join("target/ci/built")), "a dependency");
+        assert_eq!(read(&work.join("client/node_modules/package/index.js")), "a package");
+        assert_eq!(read(&work.join("target/ci/deps/libdependency.rlib")), "a dependency");
+        // What cargo writes into is the work's own, or a build of one work would be taken for another's; and so is the
+        // lock a build takes, or a work would wait for another.
+        for own in [
+            "target/ci/.fingerprint/dependency/invoked.timestamp",
+            "target/ci/build/dependency/output",
+        ] {
+            assert_eq!(read(&work.join(own)), "a record");
+            write(work.join(own), "the work's").unwrap();
+            assert_eq!(read(&main.join(own)), "a record", "{own} is main's file");
+        }
+        assert!(!work.join("target/ci/.cargo-lock").exists());
         assert_eq!(read(&work.join("source")), "one");
         assert_eq!(machine.git(work.clone(), &["rev-parse", "HEAD"]), commit);
         assert_eq!(
