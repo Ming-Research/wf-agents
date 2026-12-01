@@ -29,6 +29,11 @@ Where only tests failed in the full workflows, the check runs those tests again:
 - rejected: an agent proposed letting through every red the change did not cause, with an item to fix it; the owner rejected it, because while main is red, a change that broke the same test would not be seen.
 - rejected: an agent proposed holding the work for every such red until an item fixes it; the owner rejected it, because one red would then hold every work after it.
 
+### decision a-merge-says-what-the-work-wrote
+A work's merge puts under its title what the work wrote in the blocks the check names, then its commits' co-authors and its item and work lines; no other word of its commits is in it.
+- replaced: The squash gathering each commit's first line and body was on main; the owner changed it, because scratch, revert and work-in-progress messages of commits reached main, which is public.
+- rejected: an agent proposed leaving out the commits' messages that say scratch, work in progress or a revert; the owner rejected it, because it works only on the words on a list: another wording or an unmarked temporary commit gets through, and the list is a rule on natural language in the engine.
+
 ### decision a-measurement-times-while-no-other-job-runs-on-its-machine
 A measurement on a self-hosted machine takes the machine's gate and waits for the jobs running there to end; each runner's job-started hook waits while the gate is held.
 - rejected: an agent proposed that the engine hold back every run on the runner's label while a measurement times, and that the timings taken beside a job be taken again; the owner rejected it, because jobs the engine does not start, such as a pull request's, could not be held back.
