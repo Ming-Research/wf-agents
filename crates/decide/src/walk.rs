@@ -822,19 +822,21 @@ pub struct Streak {
 /// and one still going are not here: neither ended by itself.
 pub fn streaks(records: &Records) -> Vec<Streak> {
     let runs = read_runs(records);
-    let mut by_cell: BTreeMap<&CellId, Vec<&RunView<'_>>> = BTreeMap::new();
-    for run in runs.values().filter(|r| r.finished.is_some()) {
-        by_cell.entry(&run.started.cell).or_default().push(run);
+    let mut by_cell: BTreeMap<&CellId, Vec<(Seq, &RunView<'_>)>> = BTreeMap::new();
+    for run in runs.values() {
+        if let Some(finished) = run.finished {
+            by_cell.entry(&run.started.cell).or_default().push((finished.at, run));
+        }
     }
     let mut found = Vec::new();
     for (cell, mut of_cell) in by_cell {
-        of_cell.sort_by_key(|r| r.finished.map(|f| f.at));
+        of_cell.sort_by_key(|(finished, _)| *finished);
         let lets: Vec<Seq> = (records.let_go.iter())
             .filter(|l| l.cell == *cell)
             .map(|l| l.at)
             .collect();
         let (mut count, mut after) = (0u32, 0usize);
-        for run in of_cell {
+        for (finished, run) in of_cell {
             // The runs that started after a letting go are counted apart from those before it, as the limit counts
             // them.
             let since = lets.iter().filter(|at| **at < run.started.at).count();
@@ -846,11 +848,10 @@ pub fn streaks(records: &Records) -> Vec<Streak> {
                 continue;
             }
             if count > 0 {
-                let at = run.finished.map_or(run.started.at, |f| f.at);
                 found.push(Streak {
                     cell: cell.clone(),
                     runs: count,
-                    at,
+                    at: finished,
                 });
             }
             count = 0;
@@ -1645,6 +1646,8 @@ impl<'a> Walk<'a> {
             // The flow's limit is the number of such runs at which the cell stops. A line is the most such runs in a
             // row that its history holds as usual, so the cell stops at the first run past it, and a row as long as
             // the line is let end.
+            // default: a cell whose latest run was given no line, the history having too few rows or the run having
+            // been kept before lines were, stops at the number the flow writes.
             let stops_at = calls_line(self.records, &cell.id).map_or(cell.calls, |line| line.allowed + 1);
             if runs >= stops_at as usize {
                 return Some(Waited::Calls { runs: runs as u32 });

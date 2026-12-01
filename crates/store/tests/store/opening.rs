@@ -255,6 +255,13 @@ fn kept_before() -> Work {
     d.work
 }
 
+/// A work as a file made before a round kept the line of calls holds it: no return came with a line.
+pub(crate) fn before_the_line_of_calls(work: &mut Work) {
+    for returned in &mut work.records.returned {
+        returned.calls_line = None;
+    }
+}
+
 /// A work as a file made before pauses kept what they wait for holds it: its pauses wait for no item, which no table kept.
 pub(crate) fn before_pauses_waited_for_items(work: &mut Work) {
     for pause in &mut work.records.pauses {
@@ -463,6 +470,7 @@ fn a_file_before_the_program_of_each_try_was_kept_is_migrated_and_each_of_its_tr
         ran.on.program = "claude".to_string();
     }
     before.said_sessions.clear();
+    before_the_line_of_calls(&mut before);
     assert_eq!(loaded, before, "the rest is read as it was kept");
 }
 
@@ -1037,6 +1045,20 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
         if ["keep_warm", "moving_on", "everything_paused"].contains(&table.as_str()) {
             assert!(rows.is_empty(), "the file holds rows of {table}");
             assert!(!after.contains_key(table), "the migrated file still has {table}");
+            continue;
+        }
+        // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before.
+        if table == "returned" {
+            let mut with_no_line: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    let mut row = row.clone();
+                    row.extend(["Null"; 3].map(str::to_string));
+                    row
+                })
+                .collect();
+            with_no_line.sort();
+            assert_eq!(after.get(table), Some(&with_no_line), "the rows of {table}");
             continue;
         }
         assert_eq!(after.get(table), Some(rows), "the rows of {table}");
