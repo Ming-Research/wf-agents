@@ -54,6 +54,7 @@ test.
 | Main's first, from nothing | everything, the crates of other projects too | 131 s (run 46580588890) |
 | A work's first, from main's | the 17 crates of this project | 59, 87 and 94 s (runs 46582069587, 46580584917, 46581225030) |
 | The same, a pull request's full run | the same | 98 s, then 208 s for its 3,816 tests, those of the night's groups among them (run 46581197175) |
+| The pull request's next full run, with a test of `crates/carry` changed | 1 crate | 39 s, then 107 s for the tests (run 46583163529) |
 | A change of one line of `crates/carry` | 2 crates | 32 s (run 46582061830) |
 | A change of one line of `crates/decide` besides, asked for at the same time | 16 crates | 68 s, after a wait of 49 s for the run before it to give the directory back (run 46582065471) |
 | A commit of this change, with changes in `crates/flow` and `crates/carry` | 16 crates | 40 s (run 46583159750) |
@@ -70,4 +71,4 @@ ext4, 915 GB, 503 to 560 GB used during the runs), which was written to at 180 t
 average was 40 to 82, the share of the last minute in which something waited for a processor 10 to 66 %
 (`/proc/pressure/cpu`), and 5 to 8 jobs ran. A build of the tests from nothing writes 6 GB. A work's directory for the
 tests is 6.3 GB after its first run and 8.0 GB after two changes (of which the incremental cache is 2.9 and 4.6 GB), and
-for the lint 1 GB.
+for the lint 1 GB. Removing three of them, 25 GB, took 161 s (run 46583895863).
