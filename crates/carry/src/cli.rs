@@ -16,9 +16,9 @@ use flow::agents::{ProgramWords, fill};
 use program::{Begin, Fields, Program, Reader, Reported};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use service::Token;
 use work::{Spent, Time, Work, sessions};
 
+use crate::account::{self, Credential};
 use crate::cost;
 use crate::settings::Agents;
 
@@ -194,38 +194,62 @@ impl Words {
     }
 }
 
-/// The variables of the engine's environment a round's command line is always given: what a program needs to find
-/// its tools, its home and its language. Nothing else of the engine's environment reaches it, unless the settings
-/// name it.
+/// The variables of the engine's environment the programs the engine starts are always given: what a program needs to
+/// find its tools, its home and its language. Nothing else of the engine's environment reaches them, unless the
+/// settings name it. The agents' program is the one exception for `HOME`: [`environment`] gives it the engine's own
+/// home, never this one (decision agents-have-a-home-of-their-own).
 pub const KEPT: [&str; 7] = ["PATH", "HOME", "USER", "LANG", "TMPDIR", "TERM", "SHELL"];
 
+/// The variable that holds a program's home directory.
+pub(crate) const HOME: &str = "HOME";
+
+/// The variables `gh` takes a login from, or the place it looks for one: the settings may not keep them of the engine's
+/// environment for the agents' program, which would hand it the owner's GitHub login again (decision
+/// agents-have-a-home-of-their-own).
+pub(crate) const GITHUB_LOGIN: [&str; 6] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GH_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+];
+
 /// The environment a start of the program is given, in place of the engine's own: of the engine's variables, those
-/// [`KEPT`], every `LC_*`, and those the settings name; then the program's own ([`Program::variables`]); the variables
-/// the project's declaration names, `declared`; the program's directory of settings and sessions, `directory`, where
-/// the program reads one: the engine's `profile`, or, for an account of a login directory, that directory, in which
-/// the program reads its sign-in itself; the token of the account the start runs under, where its credential is one,
-/// which is given nowhere else; and last, the variables every agent's program has beside the flows, `refused`
-/// (`agents/refused.toml`), which nothing before it can change. Every start of every program is given its environment
-/// here, so that each has them.
+/// [`KEPT`] but `HOME`, every `LC_*`, and those the settings name; then `HOME` as the engine's own empty home in the
+/// data directory, `data` ([`account::home`]), never the owner's, so that what lies under it, such as the login of
+/// `gh`, is not there; then the program's own ([`Program::variables`]); the variables the project's declaration names,
+/// `declared`; the program's directory of settings and sessions, where the program reads one: the engine's, in `data`
+/// ([`account::profile`]), or, for an account of a login directory, that directory, in which the program reads its
+/// sign-in itself; the token of the account the start runs under, where its credential is one, which is given nowhere
+/// else; and last, the variables every agent's program has beside the flows, `refused` (`agents/refused.toml`), which
+/// nothing before it can change. Every start of every program is given its environment here, so that each has them.
 pub fn environment(
     agents: &Agents,
     program: &dyn Program,
+    data: &Path,
     engine: impl IntoIterator<Item = (String, String)>,
     declared: &BTreeMap<String, String>,
     refused: &BTreeMap<String, String>,
-    directory: &Path,
-    token: Option<&Token>,
+    credential: &Credential,
 ) -> Vec<(String, String)> {
-    let kept =
-        |name: &str| KEPT.contains(&name) || name.starts_with("LC_") || agents.env.iter().any(|named| named == name);
+    let kept = |name: &str| {
+        name != HOME
+            && (KEPT.contains(&name) || name.starts_with("LC_") || agents.env.iter().any(|named| named == name))
+    };
     let mut env: Vec<(String, String)> = engine.into_iter().filter(|(name, _)| kept(name)).collect();
     env.sort();
+    env.push((HOME.to_string(), account::home(data).to_string_lossy().into_owned()));
     env.extend(program.variables());
     env.extend(declared.iter().map(|(name, value)| (name.clone(), value.clone())));
     if let Some(variable) = program.directory() {
-        env.push((variable.to_string(), directory.to_string_lossy().into_owned()));
+        let profile = account::profile(data);
+        env.push((
+            variable.to_string(),
+            credential.directory(&profile).to_string_lossy().into_owned(),
+        ));
     }
-    if let Some(token) = token {
+    if let Some(token) = credential.token() {
         env.push((program.token().to_string(), token.secret().to_string()));
     }
     env.extend(refused.iter().map(|(name, value)| (name.clone(), value.clone())));
@@ -829,6 +853,7 @@ mod tests {
     use claude::read::{PARTIAL, STRUCTURED_OUTPUT};
     use decide::run::Failure;
     use serde_json::json;
+    use service::Token;
 
     use super::*;
 
@@ -859,13 +884,14 @@ mod tests {
     /// The environment of a start of Claude's command line, as [`super::environment`] builds it.
     fn environment(
         agents: &Agents,
-        profile: &Path,
+        data: &Path,
         engine: impl IntoIterator<Item = (String, String)>,
         declared: &BTreeMap<String, String>,
         refused: &BTreeMap<String, String>,
         token: &Token,
     ) -> Vec<(String, String)> {
-        super::environment(agents, &Claude, engine, declared, refused, profile, Some(token))
+        let credential = Credential::Token(token.clone());
+        super::environment(agents, &Claude, data, engine, declared, refused, &credential)
     }
 
     /// What is wrong with a declaration's variables for Claude's command line, as [`super::environment_faults`] says.
@@ -2105,14 +2131,14 @@ mod tests {
         ]
         .map(|(n, v)| (n.to_string(), v.to_string()));
         let token = Token::new("sk-ant-oat01-secret".to_string());
-        let profile = Path::new("/data/profile");
+        let data = Path::new("/data");
         let none = BTreeMap::new();
         assert_eq!(
-            environment(&agents(), profile, engine, &none, &none, &token),
+            environment(&agents(), data, engine, &none, &none, &token),
             [
-                ("HOME", "/home/someone"),
                 ("LC_ALL", "C"),
                 ("PATH", "/bin"),
+                ("HOME", "/data/home"),
                 ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
                 ("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING", "0"),
                 ("MAX_STRUCTURED_OUTPUT_RETRIES", "3"),
@@ -2121,14 +2147,25 @@ mod tests {
                 ("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-secret"),
             ]
             .map(|(n, v)| (n.to_string(), v.to_string())),
-            "the engine's own directory, never the engine's environment's"
+            "the engine's own directory and home, never the engine's environment's"
         );
         let mut configured = agents();
-        configured.env = vec!["LANGUAGE".to_string()];
-        let engine = [("LANGUAGE", "en"), ("OTHER", "x")].map(|(n, v)| (n.to_string(), v.to_string()));
-        let given = environment(&configured, profile, engine, &none, &none, &token);
+        configured.env = vec!["LANGUAGE".to_string(), "HOME".to_string()];
+        let engine = [("LANGUAGE", "en"), ("OTHER", "x"), ("HOME", "/home/someone")]
+            .map(|(n, v)| (n.to_string(), v.to_string()));
+        let given = environment(&configured, data, engine, &none, &none, &token);
         assert!(given.contains(&("LANGUAGE".to_string(), "en".to_string())), "named");
         assert!(!given.iter().any(|(n, _)| n == "OTHER"));
+        let homes: Vec<&str> = given
+            .iter()
+            .filter(|(n, _)| n == "HOME")
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(
+            homes,
+            ["/data/home"],
+            "the engine's own home, once, even where the settings name HOME"
+        );
         assert_eq!(
             given.iter().filter(|(_, v)| v.contains("sk-ant")).count(),
             1,
@@ -2143,14 +2180,15 @@ mod tests {
     fn a_start_under_a_login_is_given_the_accounts_directory_and_no_token_and_one_under_a_token_both() {
         let engine = || [("PATH", "/bin")].map(|(n, v)| (n.to_string(), v.to_string()));
         let none = BTreeMap::new();
+        let signed_in = Credential::Login(service::Login::new(PathBuf::from("/data/logins/plan"), Box::new(())));
         let login = super::environment(
             &agents(),
             &codex::Codex,
+            Path::new("/data"),
             engine(),
             &none,
             &none,
-            Path::new("/data/logins/plan"),
-            None,
+            &signed_in,
         );
         assert!(
             login.contains(&("CODEX_HOME".to_string(), "/data/logins/plan".to_string())),
@@ -2161,11 +2199,11 @@ mod tests {
         let key = super::environment(
             &agents(),
             &codex::Codex,
+            Path::new("/data"),
             engine(),
             &none,
             &none,
-            Path::new("/data/profile"),
-            Some(&token),
+            &Credential::Token(token),
         );
         assert!(
             key.contains(&("CODEX_HOME".to_string(), "/data/profile".to_string())),
@@ -2184,18 +2222,12 @@ mod tests {
     fn the_variables_a_declaration_names_come_after_the_carriers_own_and_before_the_token() {
         let token = Token::new("sk-ant-oat01-secret".to_string());
         let declared = BTreeMap::from([("RUSTUP_AUTO_INSTALL".to_string(), "0".to_string())]);
-        let given = environment(
-            &agents(),
-            Path::new("/data/profile"),
-            [],
-            &declared,
-            &BTreeMap::new(),
-            &token,
-        );
+        let given = environment(&agents(), Path::new("/data"), [], &declared, &BTreeMap::new(), &token);
         let names: Vec<&str> = given.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
             [
+                "HOME",
                 "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
                 "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
                 "MAX_STRUCTURED_OUTPUT_RETRIES",
@@ -2222,7 +2254,7 @@ mod tests {
         configured.env = vec!["GIT_ALLOW_PROTOCOL".to_string()];
         let given = environment(
             &configured,
-            Path::new("/data/profile"),
+            Path::new("/data"),
             engine,
             &BTreeMap::new(),
             &refused,
@@ -2265,8 +2297,11 @@ mod tests {
         };
         assert_eq!(faults("RUSTUP_AUTO_INSTALL", &[]), Vec::<String>::new());
         assert_eq!(faults("RUSTUP_AUTO_INSTALL", &["LANGUAGE"]), Vec::<String>::new());
+        // `HOME` is the engine's own empty home, put before what a declaration names: a declared one would give the
+        // owner's path back.
         for own in [
             "PATH",
+            "HOME",
             "LC_ALL",
             "MAX_STRUCTURED_OUTPUT_RETRIES",
             "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",

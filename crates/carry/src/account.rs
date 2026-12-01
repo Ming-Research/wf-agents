@@ -15,6 +15,9 @@
 //! on under another account. The program is given the directory in a variable of its own, and its settings there
 //! may name no credential and no permission mode, as the program says ([`program::Program::directory_faults`]). What
 //! the service says of an account's usage the program's stream carries, as its reader says ([`program::Said::Usage`]).
+//!
+//! The program's home is the engine's too, [`HOME`] in the data directory, empty: whatever a command the program runs
+//! looks for under `$HOME`, such as the owner's login of `gh`, is not there (decision agents-have-a-home-of-their-own).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,6 +40,15 @@ const SESSIONS: &str = "sessions";
 /// The program's directory of settings and sessions in this data directory.
 pub fn profile(data: &Path) -> PathBuf {
     data.join(PROFILE)
+}
+
+/// The home every start of the program is given in the data directory, in place of the owner's: the engine keeps it, and
+/// makes it where it is missing (decision agents-have-a-home-of-their-own).
+pub const HOME: &str = "home";
+
+/// The home the program is given in this data directory.
+pub fn home(data: &Path) -> PathBuf {
+    data.join(HOME)
 }
 
 /// What a start of the program is given to run under an account.

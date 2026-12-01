@@ -10,23 +10,21 @@ use service::Token;
 
 use crate::{beside, git_in};
 
-/// The environment of a command of the agents' program, given the flows' variables or not, with a `home` of its own so
-/// that no configuration of whoever runs the test is read.
-fn environment(home: &Path, refused: &BTreeMap<String, String>) -> Vec<(String, String)> {
+/// The environment of a command of the agents' program, given the flows' variables or not, with a data directory, `data`,
+/// of its own, whose home is the one the program is given, so that no configuration of whoever runs the test is read.
+fn environment(data: &Path, refused: &BTreeMap<String, String>) -> Vec<(String, String)> {
     let settings =
         carry::Settings::read(include_str!("../../install.sample.toml"), &crate::programs()).expect("the sample reads");
-    let engine = [
-        ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
-        ("HOME".to_string(), home.display().to_string()),
-    ];
+    let engine = [("PATH".to_string(), std::env::var("PATH").unwrap_or_default())];
+    std::fs::create_dir_all(data.join("home")).unwrap();
     carry::cli::environment(
         &settings.agents,
         &claude::Claude,
+        data,
         engine,
         &BTreeMap::new(),
         refused,
-        &home.join("profile"),
-        Some(&Token::new("sk-ant-oat01-secret".to_string())),
+        &carry::account::Credential::Token(Token::new("sk-ant-oat01-secret".to_string())),
     )
 }
 

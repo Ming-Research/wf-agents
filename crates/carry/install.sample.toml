@@ -101,16 +101,24 @@ slots = 2
 # lower than items.highest_level, so that a round of an item at its highest level can run at it. Left out, the top
 # level.
 highest_level = "4"
-# The program is given only these variables of the engine's environment: PATH, HOME, USER, LANG and LC_*, TMPDIR, TERM
-# and SHELL, and those named here, such as a proxy; none of them reaches a command an agent runs, which the program is
-# told to scrub of credentials. The program runs under no credential but the accounts added on the Settings view, each a
-# token or a login directory: a round and a keep-warm ping under the account in use, a fork under its session's account
-# or the one in use, a look at the usage under each account, and the check of a token under that token or of a login
-# under its directory. A credential a program would take above an account's token is refused, and so are the carrier's
-# own variables, for each program in [agents.programs]: for `claude`, ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN, and
-# CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CONFIG_DIR and CLAUDE_CODE_SUBPROCESS_ENV_SCRUB. The program's directory of settings
-# and sessions is the engine's, profile/ in the data directory, made where it is missing; the engine does not start
-# while `claude`'s settings.json there names apiKeyHelper, one of those credentials in its env, or a permission mode
+# The program is given only these variables of the engine's environment: PATH, USER, LANG and LC_*, TMPDIR, TERM and
+# SHELL, and those named here, such as a proxy; none of them reaches a command an agent runs, which the program is told
+# to scrub of credentials. Its HOME is the engine's own empty home, home/ in the data directory, made where it is
+# missing, and never the owner's: what lies under the owner's home, such as his login of `gh`, is not there for the
+# agents. So a tool that keeps its toolchain or cache under the home is not found there: name the variables that say
+# where it is, such as RUSTUP_HOME and CARGO_HOME for the Rust toolchain, and, for the identity a commit is made as,
+# GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL, here and set in the engine's
+# environment; without them `rustfmt` finds no toolchain and a commit is made as the system user. The program runs under
+# no credential but the accounts added on the Settings view, each a token or a login directory: a round and a keep-warm
+# ping under the account in use, a fork under its session's account or the one in use, a look at the usage under each
+# account, and the check of a token under that token or of a login under its directory. A credential a program would
+# take above an account's token is refused, and so are the carrier's own variables, HOME among them, and the variables
+# `gh` takes a login from or looks for it by (GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN,
+# GH_CONFIG_DIR and XDG_CONFIG_HOME), for each program in [agents.programs]: for `claude`, ANTHROPIC_API_KEY and
+# ANTHROPIC_AUTH_TOKEN, and CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CONFIG_DIR and CLAUDE_CODE_SUBPROCESS_ENV_SCRUB. The
+# program's directory of settings and sessions is the engine's, profile/ in the data directory, made where it is
+# missing; the engine does not start while `claude`'s settings.json there names apiKeyHelper, one of those credentials
+# in its env, or a permission mode
 # (permissions.defaultMode), which the program ignores under the engine's variable.
 # env = ["HTTPS_PROXY"]
 # What a work's rounds may spend in all, in dollars: once a round ends with the work over it, the work is paused for

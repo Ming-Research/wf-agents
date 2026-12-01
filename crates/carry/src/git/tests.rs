@@ -243,6 +243,16 @@ fn git_is_started_by_its_path_given_only_what_is_kept_of_the_environment() {
         "{given:?}"
     );
     assert!(given.iter().any(|name| name == "PATH"), "{given:?}");
+    // The engine's own git is given the engine's home, where the owner's git configuration is, and not the agents' empty
+    // one (decision agents-have-a-home-of-their-own).
+    let given_home = (git.as_std().get_envs())
+        .find(|(name, _)| *name == "HOME")
+        .and_then(|(_, value)| value)
+        .map(|value| value.to_string_lossy().into_owned());
+    let engine_home = (crate::programs::engine().iter())
+        .find(|(name, _)| name == "HOME")
+        .map(|(_, value)| value.clone());
+    assert_eq!(given_home, engine_home, "{given:?}");
 }
 
 // A command run in a worktree may leave directories that do not let their owner take a file out, at any depth: the

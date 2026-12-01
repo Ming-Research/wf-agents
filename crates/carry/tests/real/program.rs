@@ -1014,11 +1014,11 @@ fn a_declared_git_protocol_does_not_change_what_every_program_has_beside_the_flo
     let env = carry::cli::environment(
         &settings.agents,
         &STAND_IN,
+        Path::new("/the"),
         [("PATH".to_string(), "/bin".to_string())],
         &declared,
         &refused,
-        Path::new("/the/profile"),
-        Some(&service::Token::new("a token".to_string())),
+        &carry::account::Credential::Token(service::Token::new("a token".to_string())),
     );
     let last = |name: &str| env.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
     assert_eq!(last("GIT_ALLOW_PROTOCOL"), Some("none"));

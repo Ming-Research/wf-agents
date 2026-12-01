@@ -183,6 +183,9 @@ fn carry_keeping(
     });
     let profile = account::profile(&data);
     std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
+    // The home the program is given in place of the owner's, empty (decision agents-have-a-home-of-their-own).
+    let home = account::home(&data);
+    std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
     // The hook that ends the agents' commits with the item and the work, which each round's git is given.
     commit_lines::install(&data)?;
     // The program reads its own settings there with every command: one that gives it a credential of no account's, or
@@ -292,7 +295,7 @@ fn carry_keeping(
     let slots = settings.agents.slots;
     let children = Some(settings.items.children());
     let engine_project = settings.engine.project.clone();
-    let outside = outside::Check::of(&settings, &beside, tokens.clone(), &profile, program)?;
+    let outside = outside::Check::of(&settings, &beside, tokens.clone(), &data, program)?;
     let carriers = Carriers {
         slots,
         engine_project,
