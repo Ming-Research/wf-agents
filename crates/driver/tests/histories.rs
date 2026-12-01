@@ -393,10 +393,22 @@ impl History {
     /// Adds an item, depending on some of those there, cancelled ones among them, on a random flow, with a first write
     /// or none.
     fn add(&mut self, title: &str) {
+        self.add_on(title, false);
+    }
+
+    /// Adds an item as [`History::add`] does, or, where `contends`, depending on none and on the flow whose works take
+    /// turns to check and merge: of two such items let on, one waits for the turn of the other, which a history reaches
+    /// by chance only seldom among so many other things.
+    fn add_on(&mut self, title: &str, contends: bool) {
         let numbers: Vec<ItemNumber> = self.h.tested().map(|k| k.head.item).collect();
         let depends_on: Vec<ItemNumber> = numbers.into_iter().filter(|_| self.rng.chance(35)).collect();
         let flow = ["judged", "short", "plain", "turning"][self.rng.below(4)];
         let flow = if self.delivers.chance(20) { "deliver" } else { flow };
+        let (flow, depends_on) = if contends {
+            ("turning", Vec::new())
+        } else {
+            (flow, depends_on)
+        };
         let has_request = (self.h.d().flows()).any(|f| f.name == flow && f.blocks.contains_key(&block("request")));
         let writes: Vec<FirstWrite> = if self.rng.chance(50) && has_request {
             vec![first_write("request", None)]
@@ -694,7 +706,7 @@ impl History {
             holders.len() <= 1,
             "works {holders:?} hold the turn of their project at once"
         );
-        for kept in d.works() {
+        for kept in self.h.tested() {
             let number = kept.head.number;
             if matches!(self.h.decision(number), Decision::Ended(_)) {
                 continue;
@@ -1152,11 +1164,12 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let first = 2 + x.rng.below(3);
         for i in 0..first {
-            x.add(&format!("first {i}"));
+            x.add_on(&format!("first {i}"), i < 2);
         }
         let works: Vec<WorkNumber> = x.h.tested().map(|k| k.head.number).collect();
-        for work in works {
-            if x.rng.chance(70) {
+        for (i, work) in works.into_iter().enumerate() {
+            // The first two are let on whatever is drawn: they are the ones that take turns.
+            if x.rng.chance(70) || i < 2 {
                 x.lets_on(work);
             }
         }
