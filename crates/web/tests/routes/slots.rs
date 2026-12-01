@@ -14,7 +14,7 @@ use web::Flows;
 use web::settings::Install;
 
 use crate::engine::add_let_on;
-use crate::{START, get_json, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script};
+use crate::{START, deliver_flow, get_json, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script};
 
 /// The route of the settings.
 const PATH: &str = "/api/v1/settings";
@@ -43,7 +43,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let clock = Arc::new(TokioClock::new(work::Time(START)));
     let carriers = Scripted::new(script).carriers();
-    let (service, inbox) = Service::open(Box::new(store), vec![flow], carriers, clock).unwrap();
+    let (service, inbox) = Service::open(Box::new(store), vec![flow, deliver_flow()], carriers, clock).unwrap();
     let handle = service.handle();
     tokio::spawn(service.run(inbox));
     let file = dir.path().join("install.toml");

@@ -1288,21 +1288,18 @@ mod tests {
         }
     }
 
-    /// A thing that stands, of this rank, of this work, since and come at this time.
+    /// A thing that stands, of this rank, of this work, since and come at this time: a line of its work's own, one the
+    /// owner may answer questions of ahead, so that each work's line has a key of its own.
     fn stands(rank: u8, work: u64, since: u64) -> Thing {
         Thing {
-            line: Line::Roots {
+            line: Line::Ahead {
+                of: Of {
+                    work,
+                    item: work,
+                    title: format!("item {work}"),
+                },
                 since,
-                items: vec![Rooted {
-                    of: Of {
-                        work,
-                        item: work,
-                        title: format!("item {work}"),
-                    },
-                    ended: false,
-                    since,
-                }],
-                more: 0,
+                questions: Vec::new(),
             },
             rank,
             came: Time(since),
@@ -1334,8 +1331,7 @@ mod tests {
     fn works(given: &Given) -> Vec<u64> {
         (given.lines.iter())
             .map(|line| match line {
-                Line::Roots { items, .. } => items[0].of.work,
-                Line::Ended { of, .. } => of.work,
+                Line::Ahead { of, .. } | Line::Ended { of, .. } => of.work,
                 other => panic!("no such line was made: {other:?}"),
             })
             .collect()
