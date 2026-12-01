@@ -592,7 +592,11 @@ pub(crate) mod tests {
                 because: Vec::new(),
                 basis: Default::default(),
             });
-            work.records.returned.push(Returned { run, at: at(1) });
+            work.records.returned.push(Returned {
+                run,
+                at: at(1),
+                calls_line: None,
+            });
             let withdrawn = matches!(question, Question::Withdrawn { .. });
             work.records.questions.push(Questioned {
                 name: question.name().to_string(),

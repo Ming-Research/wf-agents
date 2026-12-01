@@ -753,7 +753,7 @@ fn of_the_new_form() -> Work {
     let second = b.person_writes("request");
     b.hurries(writer, "request", second);
     b.put_in(writer, "request", second);
-    b.returns(writer);
+    b.returns_with_line(writer, 7, 31, true);
     let text = b.finishes(writer, &[("text", false, None)], &["request"]);
 
     let judge = b.enters(
@@ -951,7 +951,22 @@ impl Building {
 
     fn returns(&mut self, run: RunId) {
         let at = self.w.tick();
-        self.w.records.returned.push(Returned { run, at });
+        self.w.records.returned.push(Returned {
+            run,
+            at,
+            calls_line: None,
+        });
+    }
+
+    /// The round of the run ends, the history having given the line of calls of its cell.
+    fn returns_with_line(&mut self, run: RunId, allowed: u32, samples: u32, whole_flow: bool) {
+        self.returns(run);
+        let latest = self.w.records.returned.last_mut().expect("a round ended");
+        latest.calls_line = Some(decide::CallsLine {
+            allowed,
+            samples,
+            whole_flow,
+        });
     }
 
     /// The run finishes, its return accepted: these blocks handed in, each with whether its meaning is unchanged and

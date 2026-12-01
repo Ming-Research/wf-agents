@@ -1121,7 +1121,11 @@ impl History {
         let is_merge = self.w.flow.cells().last().is_some_and(|c| c.id == cell);
         let rounds = self.backs.get(&run).map_or(0, Vec::len);
         let at = self.w.tick();
-        self.w.records.returned.push(Returned { run, at });
+        self.w.records.returned.push(Returned {
+            run,
+            at,
+            calls_line: None,
+        });
         // A round being stopped ends with what came back dropped.
         if self.w.records.abandoned.iter().any(|a| a.run == run) {
             self.note(format!("{cell}'s stopped round ends"));

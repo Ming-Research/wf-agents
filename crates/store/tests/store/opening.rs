@@ -255,6 +255,13 @@ fn kept_before() -> Work {
     d.work
 }
 
+/// A work as a file made before a round kept the line of calls holds it: no return came with a line.
+pub(crate) fn before_the_line_of_calls(work: &mut Work) {
+    for returned in &mut work.records.returned {
+        returned.calls_line = None;
+    }
+}
+
 /// A work as a file made before pauses kept what they wait for holds it: its pauses wait for no item, which no table kept.
 pub(crate) fn before_pauses_waited_for_items(work: &mut Work) {
     for pause in &mut work.records.pauses {
@@ -463,6 +470,7 @@ fn a_file_before_the_program_of_each_try_was_kept_is_migrated_and_each_of_its_tr
         ran.on.program = "claude".to_string();
     }
     before.said_sessions.clear();
+    before_the_line_of_calls(&mut before);
     assert_eq!(loaded, before, "the rest is read as it was kept");
 }
 
@@ -744,6 +752,73 @@ fn a_file_before_the_engines_observations_were_kept_keeps_its_observations_none_
     );
 }
 
+/// The three columns of the line of calls of each return a file keeps, in the order the returns were taken.
+fn lines_of_calls(path: &Path) -> Vec<(Option<i64>, Option<i64>, Option<i64>)> {
+    let file = Connection::open(path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT calls_allowed, calls_samples, calls_whole_flow FROM returned ORDER BY at")
+        .expect("the lines are read");
+    let rows = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the lines are read");
+    rows.collect::<Result<_, _>>().expect("the lines are read")
+}
+
+// A file made before a round kept the line of calls is migrated: each return it kept came with no line of calls, so its
+// three columns hold nothing and it loads as it was kept, and a return written to the file afterwards with a line keeps
+// the line. Fails where the migration leaves a column out, fills one in, or makes an old row fail the checks of the new
+// columns, or where the line of a return is not written or read. Milliseconds.
+#[test]
+fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_kept_reads_as_one_that_came_with_no_line()
+ {
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    d.end(hands_in(&[("text", None)]));
+    d.end_recording_a_question(Came::asks(vec![tool("search")]));
+    let work = d.work;
+    let (old, new) = kept_in("202611302130", &work);
+    assert!(
+        (Connection::open(&old.path).expect("the database opens"))
+            .prepare("SELECT calls_allowed FROM returned")
+            .is_err(),
+        "a file made before the migration has no column for the line"
+    );
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(
+        shape(&old.path),
+        shape(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let mut loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(loaded, work, "the work is read as it was kept");
+    assert!(loaded.records.returned.len() >= 2, "the work kept more than one return");
+    assert_eq!(
+        lines_of_calls(&old.path),
+        vec![(None, None, None); loaded.records.returned.len()],
+        "an old return has no line"
+    );
+    // A return written afterwards keeps its line, and the old ones stay as they were.
+    let line = decide::CallsLine {
+        allowed: 3,
+        samples: 20,
+        whole_flow: false,
+    };
+    let run = loaded.records.returned.last().expect("a return").run;
+    let at = loaded.records.next_place();
+    loaded.records.returned.push(decide::Returned {
+        run,
+        at,
+        calls_line: Some(line),
+    });
+    store.save(WorkNumber(1), &loaded).expect("the work is saved");
+    assert_eq!(store.load(WorkNumber(1)), Ok(loaded.clone()));
+    let lines = lines_of_calls(&old.path);
+    assert_eq!(lines.len(), loaded.records.returned.len());
+    assert_eq!(lines.last(), Some(&(Some(3), Some(20), Some(0))));
+    assert!(lines[..lines.len() - 1].iter().all(|l| *l == (None, None, None)));
+}
+
 // The migrated file's foreign keys must name the tables as they are now, which a table made anew under another name and
 // renamed can get wrong. The reference is SQLite's own `PRAGMA foreign_key_check` and its enforcement of the keys.
 #[test]
@@ -1013,6 +1088,20 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
         if ["keep_warm", "moving_on", "everything_paused"].contains(&table.as_str()) {
             assert!(rows.is_empty(), "the file holds rows of {table}");
             assert!(!after.contains_key(table), "the migrated file still has {table}");
+            continue;
+        }
+        // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before.
+        if table == "returned" {
+            let mut with_no_line: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    let mut row = row.clone();
+                    row.extend(["Null"; 3].map(str::to_string));
+                    row
+                })
+                .collect();
+            with_no_line.sort();
+            assert_eq!(after.get(table), Some(&with_no_line), "the rows of {table}");
             continue;
         }
         assert_eq!(after.get(table), Some(rows), "the rows of {table}");

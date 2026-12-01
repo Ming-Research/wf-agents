@@ -44,8 +44,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, TestKind, TestName};
 use crate::questions::{self, Standing as Question};
 use crate::records::{
-    CallId, Called, Cause, Finished, Outsider, Pause, Pauser, PutIn, RecordFault, Records, RunId, Seq, Started, Who,
-    Write,
+    CallId, Called, CallsLine, Cause, Finished, Outsider, Pause, Pauser, PutIn, RecordFault, Records, RunId, Seq,
+    Started, Who, Write,
 };
 use crate::room::{Room, TurnWait};
 use crate::run::{Asked, Hold, Standing, Told};
@@ -813,6 +813,74 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
     own
 }
 
+/// The line for the runs of the cell that only ask for calls, as its latest run that finished was given it as its last
+/// round returned: none where the history gave none then, and the flow's limit of calls stands.
+pub fn calls_line(records: &Records, cell: &CellId) -> Option<CallsLine> {
+    let of_cell = |run: RunId| records.started.iter().any(|s| s.run == run && s.cell == *cell);
+    let latest = (records.finished.iter())
+        .filter(|f| of_cell(f.run))
+        .max_by_key(|f| f.at)?;
+    (records.returned.iter())
+        .filter(|r| r.run == latest.run)
+        .max_by_key(|r| r.at)?
+        .calls_line
+}
+
+/// A row of runs of one cell that each asked for calls and dealt with nothing, which a run that did not end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Streak {
+    pub cell: CellId,
+    /// How many runs it had.
+    pub runs: u32,
+    /// The place where the run that ended it finished.
+    pub at: Seq,
+}
+
+/// The rows of runs that each asked for calls and dealt with nothing, which the work has had, counted as the limit of
+/// calls counts them ([`Waited::Calls`]): the runs of a cell in the order they finished, a row ended by a run that
+/// asked for nothing or dealt with something. A row the owner let the cell go on after, because it reached its limit,
+/// and one still going are not here: neither ended by itself.
+pub fn streaks(records: &Records) -> Vec<Streak> {
+    let runs = read_runs(records);
+    let mut by_cell: BTreeMap<&CellId, Vec<(Seq, &RunView<'_>)>> = BTreeMap::new();
+    for run in runs.values() {
+        if let Some(finished) = run.finished {
+            by_cell.entry(&run.started.cell).or_default().push((finished.at, run));
+        }
+    }
+    let mut found = Vec::new();
+    for (cell, mut of_cell) in by_cell {
+        of_cell.sort_by_key(|(finished, _)| *finished);
+        let lets: Vec<Seq> = (records.let_go.iter())
+            .filter(|l| l.cell == *cell)
+            .map(|l| l.at)
+            .collect();
+        let (mut count, mut after) = (0u32, 0usize);
+        for (finished, run) in of_cell {
+            // The runs that started after a letting go are counted apart from those before it, as the limit counts
+            // them.
+            let since = lets.iter().filter(|at| **at < run.started.at).count();
+            if since != after {
+                (count, after) = (0, since);
+            }
+            if asks_only(records, run) {
+                count += 1;
+                continue;
+            }
+            if count > 0 {
+                found.push(Streak {
+                    cell: cell.clone(),
+                    runs: count,
+                    at: finished,
+                });
+            }
+            count = 0;
+        }
+    }
+    found.sort_by_key(|s| s.at);
+    found
+}
+
 /// Whether the records can be those of a work.
 pub(crate) fn check(records: &Records) -> Result<(), RecordFault> {
     let mut runs = BTreeSet::new();
@@ -1489,19 +1557,9 @@ impl<'a> Walk<'a> {
         (owed.into_iter().map(|c| c.call).collect(), open)
     }
 
-    /// The calls the run asked for as its return was taken: those made after its last round ended and before it
-    /// finished; none of a run that has not finished. The one reading of a run's calls that [`Self::owed`] and the
-    /// limit of calls share.
+    /// The calls the run asked for as its return was taken ([`asked_by`]).
     fn asked<'r>(&'r self, r: &'r RunView<'a>) -> impl Iterator<Item = &'a Called> + 'r {
-        let records: &'a Records = self.records;
-        let ended = (records.returned.iter())
-            .filter(|e| e.run == r.started.run)
-            .map(|e| e.at)
-            .max();
-        (records.called.iter()).filter(move |c| {
-            r.finished
-                .is_some_and(|f| c.run == r.started.run && ended.is_none_or(|e| c.at > e) && c.at < f.at)
-        })
+        asked_by(self.records, r)
     }
 
     /// The cell before the run's that the owner turned to and that is to run, with the block by which the owner turned
@@ -1603,14 +1661,43 @@ impl<'a> Walk<'a> {
         }
         if because.iter().any(|c| matches!(c, Cause::Results { .. })) {
             let runs = (finished.iter().rev())
-                .take_while(|(f, r)| f.dealt_with.as_ref().is_some_and(Vec::is_empty) && self.asked(r).next().is_some())
+                .take_while(|(_, r)| asks_only(self.records, r))
                 .count();
-            if runs >= cell.calls as usize {
+            // The flow's limit is the number of such runs at which the cell stops. A line is the most such runs in a
+            // row that its history holds as usual, so the cell stops at the first run past it, and a row as long as
+            // the line is let end.
+            // default: a cell whose latest run was given no line, the history having too few rows or the run having
+            // been kept before lines were, stops at the number the flow writes.
+            let stops_at = calls_line(self.records, &cell.id).map_or(cell.calls, |line| line.allowed + 1);
+            if runs >= stops_at as usize {
                 return Some(Waited::Calls { runs: runs as u32 });
             }
         }
         None
     }
+}
+
+/// The calls the run asked for as its return was taken: those made after its last round ended and before it finished;
+/// none of a run that has not finished. The one reading of a run's calls that the calls a cell is owed and the limit of
+/// calls share, and by which the history of the limit is counted ([`streaks`]).
+fn asked_by<'a, 'r>(records: &'a Records, r: &'r RunView<'a>) -> impl Iterator<Item = &'a Called> + 'r
+where
+    'a: 'r,
+{
+    let ended = (records.returned.iter())
+        .filter(|e| e.run == r.started.run)
+        .map(|e| e.at)
+        .max();
+    let (run, finished) = (r.started.run, r.finished);
+    (records.called.iter())
+        .filter(move |c| finished.is_some_and(|f| c.run == run && ended.is_none_or(|e| c.at > e) && c.at < f.at))
+}
+
+/// Whether the run asked for calls and dealt with nothing, as the limit of calls counts a run.
+fn asks_only(records: &Records, r: &RunView<'_>) -> bool {
+    r.finished
+        .is_some_and(|f| f.dealt_with.as_ref().is_some_and(Vec::is_empty))
+        && asked_by(records, r).next().is_some()
 }
 
 /// Whether a run for these reasons is a way round: something new runs it, and every new version was written by a cell

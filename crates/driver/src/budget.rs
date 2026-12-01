@@ -87,7 +87,11 @@ mod tests {
         let run = RunId(1);
         for (number, (at, usd)) in rounds.iter().enumerate() {
             work.records.rounds.push(Round { run, at: Seq(at - 1) });
-            work.records.returned.push(Returned { run, at: Seq(*at) });
+            work.records.returned.push(Returned {
+                run,
+                at: Seq(*at),
+                calls_line: None,
+            });
             let spent = Spent {
                 usd_micros: *usd,
                 ..Spent::NOTHING
@@ -201,7 +205,11 @@ mod tests {
         };
         work.records.rounds.push(Round { run, at: Seq(1) });
         work.records.pauses.push(pause(true, 2, Pauser::Engine));
-        work.records.returned.push(Returned { run, at: Seq(3) });
+        work.records.returned.push(Returned {
+            run,
+            at: Seq(3),
+            calls_line: None,
+        });
         work.spent.insert(
             (run, 1),
             Spent {
