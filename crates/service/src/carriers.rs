@@ -754,6 +754,9 @@ pub struct Carriers {
     /// How many rounds of agents may go on at once as the engine starts: it gives the agents no more than this, until the
     /// owner sets other slots, and the others wait for a slot in the engine's order. The engine's own acts take none.
     pub slots: usize,
+    /// The project the observations the engine adds of its own are of, which the installation names
+    /// (decision the-engines-own-project-is-a-required-setting).
+    pub engine_project: String,
     /// How many open children an act may leave an item with, as the installation's settings say
     /// ([`driver::Driver::hold_children`]); none where no settings say, when no act is held to a number of them.
     pub children: Option<driver::Children>,
@@ -1338,6 +1341,7 @@ mod tests {
             acts: Arc::new(Keeps(acts)),
             tools: Arc::new(NoTools),
             slots: 1,
+            engine_project: crate::Scripted::ENGINE_PROJECT.to_string(),
             children: None,
             outside: Arc::new(Well),
             host: None,

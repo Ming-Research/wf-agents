@@ -45,7 +45,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use carry::git::{self, Place};
-use carry::settings::{Agents, Items, Level, Owner, Project};
+use carry::settings::{Agents, Engine, Items, Level, Owner, Project};
 use carry::{Settings, session};
 use decide::{CallId, Decision, Pauser, RunId, Who};
 use driver::{FirstWrite, NewItem};
@@ -1090,6 +1090,9 @@ impl Real {
         let settings = Settings {
             owner: Owner {
                 language: "Chinese".to_string(),
+            },
+            engine: Engine {
+                project: PROJECT.to_string(),
             },
             projects: [(PROJECT.to_string(), project(&repo))].into(),
             agents: Agents {

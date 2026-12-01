@@ -215,31 +215,31 @@ async fn a_remark_that_is_not_of_what_the_owner_is_asked_now_is_refused_with_why
     .await;
     let refused = |words: &str| (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": words }));
     for (question, version, text, words) in [
-        ("other", 1, "Take 1.", "The work has no question other."),
+        ("other", 1, "Take 1.", "The work has no question `other`."),
         (
             "scope",
             1,
             "Take 1.",
-            "Version 1 of the question scope is not its latest, which is version 4: remark on that.",
+            "Version 1 of the question `scope` is not its latest, which is version 4: remark on that.",
         ),
         (
             "scope",
             9,
             "Take 1.",
-            "Version 9 of the question scope is not its latest, which is version 4: remark on that.",
+            "Version 9 of the question `scope` is not its latest, which is version 4: remark on that.",
         ),
-        ("scope", 4, " \n ", "A remark says something: give it words."),
+        ("scope", 4, " \n ", "A remark says nothing."),
         (
             "bench",
             2,
             "Take 1.",
-            "The question bench was withdrawn: it takes no remark.",
+            "The question `bench` was withdrawn, so it takes no remark.",
         ),
         (
             "later",
             3,
             "Take 1.",
-            "The question later is answered already, with option 1: it takes no remark.",
+            "The question `later` is answered already, with option 1, so it takes no remark.",
         ),
     ] {
         assert_eq!(

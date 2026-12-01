@@ -191,8 +191,9 @@ pub trait Api: Send + Sync + 'static {
     /// Deletes the branch of the repository; a branch that is not there is no fault.
     fn delete(&self, branch: &str) -> impl Future<Output = Result<(), Failed>> + Send;
 
-    /// The latest runs by hand of the workflow asked for on the branch. Given the entity tag of an earlier answer, it is
-    /// [`Listed::Unchanged`] where they are as that answer gave them; given none, it is never that.
+    /// The latest runs by hand of the workflow asked for on the branch, a hundred of them at most. Given the entity tag
+    /// of an earlier answer, it is [`Listed::Unchanged`] where they are as that answer gave them; given none, it is
+    /// never that.
     fn runs(
         &self,
         workflow: &str,

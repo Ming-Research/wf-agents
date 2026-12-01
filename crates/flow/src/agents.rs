@@ -101,8 +101,134 @@ pub const WAITS_FILE: &str = "waits.toml";
 #[serde(deny_unknown_fields)]
 pub struct Waits {
     pub paused: PausedWords,
+    /// Where what a work refused came from, said in [`PausedWords::refused`].
+    pub refused_from: RefusedFrom,
+    /// Why what happened cannot have happened to a work, said in [`PausedWords::refused`].
+    pub refused_why: RefusedWhy,
+    /// What the engine handed out for a work that the work lacks, said in [`PausedWords::stray`].
+    pub stray_todo: StrayTodo,
+    /// Why the work lacks it, said in [`PausedWords::stray`].
+    pub stray_why: StrayWhy,
+    /// What the engine adds as an observation of its own project where a work that had ended refused what happened.
+    pub observed: ObservedWords,
     pub owner: OwnerWords,
     pub stalled: StalledWords,
+}
+
+/// Where what a work refused came from: `{what}` of [`PausedWords::refused`]. The places each says are named in
+/// `waits.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefusedFrom {
+    pub look: String,
+    pub dependencies: String,
+    pub slot: String,
+    pub together: String,
+    pub start: String,
+    pub outside_write: String,
+    pub round: String,
+    pub call: String,
+    pub fork: String,
+    pub ping: String,
+    pub host: String,
+    pub carrier: String,
+}
+
+/// Why what happened cannot have happened to a work, one clause for each thing the work refuses: `{why}` of
+/// [`PausedWords::refused`], and what the owner's page and the command line tell a person whose request the work
+/// refuses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefusedWhy {
+    pub no_such_block: String,
+    pub not_theirs_person: String,
+    pub not_theirs_outside: String,
+    pub no_value: String,
+    pub not_a_value: String,
+    pub not_a_choice: String,
+    pub no_such_cell: String,
+    pub not_at_its_limit: String,
+    pub no_round_under_way: String,
+    pub no_such_round: String,
+    pub no_such_call: String,
+    pub already_done: String,
+    pub no_such_line: String,
+    pub not_to_release: String,
+    pub not_paused: String,
+    pub has_ended_cancelled: String,
+    pub has_ended_merged: String,
+    pub no_such_question: String,
+    pub not_the_latest: String,
+    pub not_the_latest_withdrawn: String,
+    pub already_answered: String,
+    pub no_remark_ended: String,
+    pub no_remark_empty: String,
+    pub no_remark_withdrawn: String,
+    pub no_remark_not_the_latest: String,
+    pub no_remark_no_latest: String,
+    pub no_remark_answered: String,
+    pub no_such_version: String,
+    pub not_an_option: String,
+    pub run_lacks: String,
+    pub no_such_place: String,
+    pub says_nothing: String,
+    pub read_too_far: String,
+    pub not_cancelled: String,
+    pub already_stopped: String,
+    pub no_one_ended: String,
+    pub no_one_none_of_the_line: String,
+    pub no_one_not_reached: String,
+    pub no_one_not_spoken_to: String,
+    pub no_one_skipped: String,
+    pub not_installed: String,
+    pub without_end: String,
+}
+
+/// What the engine handed out for a work that the work lacks: `{todo}` of [`PausedWords::stray`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrayTodo {
+    pub a_round: String,
+    pub a_call: String,
+    pub a_withdrawing: String,
+    pub a_telling: String,
+    pub a_stopping: String,
+    pub a_letting_go: String,
+    pub a_ping: String,
+}
+
+/// Why a work lacks what the engine handed out for it: `{why}` of [`PausedWords::stray`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrayWhy {
+    pub no_flow: String,
+    pub no_cell: String,
+    pub no_run: String,
+    pub no_given: String,
+    pub no_call: String,
+}
+
+/// The observation the engine adds where a work that had ended refused what happened to it, lacks what the engine handed
+/// out for it, or was not taken by the store as the engine held it: its title, and its text, with `{work}`, `{what}` and
+/// `{why}` as [`PausedWords::refused`] says them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObservedWords {
+    pub title: String,
+    pub text: String,
+    /// The title of the one the engine adds where a work that had ended lacks what the engine handed out for it.
+    pub stray_title: String,
+    /// Its text, with `{work}`, `{todo}` and `{why}` as [`PausedWords::stray`] says them.
+    pub stray_text: String,
+    /// The title of the one the engine adds where the store did not take a work that had ended as the engine held it.
+    pub unsaved_title: String,
+    /// Its text, with `{work}` and `{why}` as [`PausedWords::unsaved`] says them.
+    pub unsaved_text: String,
+    /// The title of the one the engine adds where a work's records cannot be held as the engine started, so that the
+    /// work is held at fault and nothing was paused.
+    pub held_title: String,
+    /// Its text, with `{work}`, `{what}` and `{why}` as [`PausedWords::refused`] says them.
+    pub held_text: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then
@@ -166,6 +292,13 @@ pub struct PausedWords {
     /// What joins two reasons the engine pauses a work for, or a reason and why its round failed, where one round gave
     /// both.
     pub between: String,
+    /// What happened to the work cannot have happened to it: `{what}` what was refused it and from where, `{why}` the
+    /// cause.
+    pub refused: String,
+    /// The store did not take the work as the engine held it, and nothing of it was saved: `{why}`.
+    pub unsaved: String,
+    /// The engine handed out `{todo}` for the work, which the work lacks: `{why}`.
+    pub stray: String,
 }
 
 /// Why a work waits on the owner, a sentence for each thing it waits for; a question is said by what it asks.

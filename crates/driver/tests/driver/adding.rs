@@ -188,7 +188,7 @@ fn a_first_write_the_flow_does_not_allow_is_refused_and_nothing_changes() {
             ..new_item("b", &[], "judged")
         };
         let why = h.refused(|d, now| d.add(now, new).map(drop));
-        assert_eq!(why, Failed::Refused(refused));
+        assert_eq!(refusal(why), refused);
     }
     assert_eq!(h.add(new_item("b", &[], "judged")), (ItemNumber(2), WorkNumber(2)));
 }
