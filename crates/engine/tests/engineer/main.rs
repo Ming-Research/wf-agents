@@ -1734,6 +1734,9 @@ struct History {
     /// five hundred each. So the check meets a head the review has not dealt with where the head moved after the
     /// review.
     commits: (bool, bool),
+    /// What the owner or the outside did last in the content continuation, which the next step does not do again where
+    /// the work stands as it stood.
+    spoke: Option<Event>,
 }
 
 impl History {
@@ -2069,9 +2072,23 @@ impl History {
         }
     }
 
+    /// The owner's few words to a cell that stalls the work for nothing new to run it, where it takes them and they run
+    /// it, and were not said last.
+    fn words_to(&self, stalling: &decide::Stalling) -> Option<Event> {
+        if stalling.why != decide::Unrun::NothingNew {
+            return None;
+        }
+        let to = To::Cell(stalling.cell.clone());
+        let takes = spoken::receiver(&self.d.flow, &self.d.work, &to).as_ref() == Ok(&stalling.cell);
+        let words = format!("{}, do it again", stalling.cell);
+        let event = Event::Said { to, words };
+        (takes && self.spoke.as_ref() != Some(&event)).then_some(event)
+    }
+
     /// What the owner or the outside does in the content continuation where nothing is to be done: answers a question
     /// that stands with no answer; of a stalled work, asks the cell that writes what it waits for to write it again,
-    /// which it says; resumes the work; lets the cell it
+    /// which it says, and, where that moved nothing, says it to the cell that stalls the work; resumes the work; lets
+    /// the cell it
     /// waits at go on at its limit, or makes a precondition it waits on hold, or asks the cell that writes what it
     /// reads to write it again, which it says; none where none of these moves it on.
     fn resolve(&self, decision: &Decision) -> Option<(Event, bool)> {
@@ -2087,9 +2104,16 @@ impl History {
             };
             return Some((answer, false));
         }
-        if let Decision::Stalled { on, .. } = decision
+        if let Decision::Stalled { on, by, .. } = decision
             && let Some(asked) = on.iter().find_map(|key| ask_a_cell(&self.d, key))
         {
+            // Words said and said again move nothing: the owner then speaks to the cell that stalls the work, which
+            // takes words said to it whether or not a line has reached it.
+            if self.spoke.as_ref() == Some(&asked)
+                && let Some(direct) = by.iter().find_map(|s| self.words_to(s))
+            {
+                return Some((direct, true));
+            }
             return Some((asked, true));
         }
         if decide::paused(&self.d.work.records) {
@@ -2164,6 +2188,7 @@ impl History {
                 if asked {
                     self.reach(OWNER_ASKED_A_CELL.to_string());
                 }
+                self.spoke = Some(event.clone());
                 assert!(self.d.take(event), "the continuation's act was refused");
             } else {
                 let effect = doable[self.d.rng.below(doable.len())].clone();
@@ -2258,6 +2283,7 @@ fn one_history(flow: &Compiled, seed: u64, log: &mut Vec<String>) -> Verdict {
             let mut coins = Rng::new(seed ^ 0xC0_4417_5EED_0002);
             (coins.chance(10), coins.chance(10))
         },
+        spoke: None,
     };
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         h.d.take(started(&h.d.flow));
