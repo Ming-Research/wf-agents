@@ -17,8 +17,13 @@ A work that ended stays on its version and is decided, let go of and drawn by it
 - replaced: Reading every work by the flow installed was on main; the owner changed it, because a work that ended was then read by a flow it never ran on, and a cell added after its last would make a merged work go on (principle the-past-as-it-ran).
 
 ### decision a-work-keeps-what-its-time-went-to
-As a work ends, the engine keeps what its time went to as its version reads it, and when it held its project's turn; an ended work's bar is drawn from the first, the others' bars read the second.
+As a work ends, the engine keeps what its time went to as its version reads it, and when it held or wanted its project's turn; its bar is drawn from the first, the project's bars read the second.
 - rejected: an agent proposed drawing the bar of a work that ended from its records alone, a pause as a pause and every other wait as not known; the owner rejected it, because no ended work would show what waited on the owner or on items, and reading those again would need a second definition.
 - replaced: Reading what a work's time went to anew from its whole flow at each look was on main; the owner changed it, because a version no longer installed is compiled no more, so what its time went to could not be read again.
 - rejected: an agent proposed reading again at each engine start the time of each work ended on the installed version, keeping it once more where it differs; the owner rejected it, because each start would take longer by a reading of each (data: `research/flow-versions/start-pass-cost.md`).
 - rejected: an agent proposed keeping in each kept time the version of the reading that made it, and at a start reading again only the works kept by an older version; the owner rejected it, because it needs a new field, a migration and a version number kept by hand.
+
+### decision the-bar-asks-the-engine-whether-the-turn-holds-a-run-at-rest
+The time bar asks the engine's `held`, as the page does, whether another work's turn keeps a run at rest from its next round, at up to twice the time to draw a bar that mostly waits for the turn.
+- replaced: The time bar judging for itself whether another work's turn kept a run at rest from a round was on main; the owner changed it, because it could differ from the engine where the next step is not a round (data: `research/flow-versions/turn-bar-cost.md`).
+- rejected: an agent proposed `engine::held` taking records apart from the work, with the run's log not scanned for each failed round; the owner rejected it, because it could save only part of the cost, the run's log still being read, and how much was not measured.
