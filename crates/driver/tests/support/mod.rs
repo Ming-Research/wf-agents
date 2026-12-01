@@ -2231,7 +2231,11 @@ impl H {
         let under = self.d().accounts().in_use().map(str::to_string);
         Some(self.ticked(
             wake.at,
-            wake.check.then_some((under, Found::Well)),
+            wake.check.then_some(Check {
+                under,
+                began: wake.at,
+                found: Found::Well,
+            }),
             wake.look_at_host.then_some(true),
         ))
     }
