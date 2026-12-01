@@ -1218,12 +1218,6 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     assert!(starts_with(&real, "--fork").is_empty(), "a refused fork runs nothing");
 }
 
-/// What the stand-in's start of this number was given in its environment, a line `NAME=value` each.
-fn environment(real: &Real, n: usize) -> Vec<String> {
-    let env = std::fs::read_to_string(real.calls_dir().join(format!("{n}.env"))).expect("the start's environment");
-    env.lines().map(str::to_string).collect()
-}
-
 // A round under an account of a login directory, through the loop and the carriers, with the keychain made with the
 // program's login directories: every start of the work is given the account's own directory as the program's directory
 // and none of the token's variable, each try records the directory it ran in, and the directory is let go of once the
@@ -1262,19 +1256,18 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_an
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.until(|real| ended(&real.decision(work))).await;
-    let calls = real.calls();
-    assert_eq!(calls.len(), 3);
+    // Each of the flow's three rounds starts the program at least once.
+    let starts = starts(&real);
+    assert!(starts >= 3, "{starts} starts of the program");
     let login = logins.dir("plan").display().to_string();
-    for n in 1..=calls.len() {
-        let env = environment(&real, n);
-        assert!(
-            env.contains(&format!("{HOME}={login}")),
-            "call {n} runs in the account's directory: {env:?}"
+    for n in 1..=starts {
+        let env = Given::of(&real, n).env;
+        assert_eq!(
+            env.get(HOME),
+            Some(&login),
+            "start {n} runs in the account's directory: {env:?}"
         );
-        assert!(
-            !env.iter().any(|line| line.starts_with(&format!("{TOKEN}="))),
-            "call {n} is given no token: {env:?}"
-        );
+        assert!(!env.contains_key(TOKEN), "start {n} is given no token: {env:?}");
     }
     let kept = real.work(work);
     assert!(!kept.ran.is_empty());
