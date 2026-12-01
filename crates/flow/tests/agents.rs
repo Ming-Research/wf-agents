@@ -784,29 +784,23 @@ fn a_limit_that_the_grammar_of_a_time_does_not_allow_is_refused_where_the_declar
     assert!(missed.is_empty(), "{missed:#?}");
 }
 
-// Every time of the declaration, a limit among them, is a text a project writes into its own repository: one that
-// comes with its unit written in a way the engine reads is the project's, so this repository's declaration, whose
-// commented example shows the way a limit is written, reads with no limit as it stands, and with the example written
-// as it is shown, as the limit it says.
+// The way to write a limit that this repository's declaration shows, in a comment, is a limit the engine reads: its line
+// of `test_too_long`, written as it is shown under `[ci]`, reads as the time it says. It holds whether or not the
+// repository has written a limit of its own. The test goes with that example of the declaration.
 #[test]
-fn the_declaration_of_this_repository_has_no_limit_and_its_example_of_one_is_a_limit_when_written() {
+fn the_example_of_a_limit_that_the_declaration_of_this_repository_shows_is_a_limit_when_written() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join("wf-agents.toml")).unwrap();
-    let beside = agents::read(&root.join("flow")).unwrap();
-    let read = |text: &str| Declaration::read(text, "main:wf-agents.toml", &beside);
-    let none = read(&text)
-        .expect("the declaration is read")
-        .ci
-        .expect("it declares the CI");
-    assert_eq!(none.test_limit_millis(), None, "this repository writes none yet");
-    let example = "# [ci]\n# test_too_long = \"200ms\"\n";
-    assert_eq!(
-        text.matches(example).count(),
-        1,
-        "the declaration shows the way to write a limit"
-    );
-    let written = read(&text.replace(example, "[ci]\ntest_too_long = \"200ms\"\n"))
-        .unwrap_or_else(|why| panic!("the example, written: {why}"));
+    let example = text
+        .lines()
+        .find_map(|line| line.strip_prefix("# test_too_long = "))
+        .expect("the declaration shows the way to write a limit");
+    let written = declared(&format!(
+        "{}\n[ci]\ntest_too_long = {example}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n\n\
+         [ci.full]\nworkflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n",
+        declaration_text()
+    ))
+    .unwrap_or_else(|why| panic!("the example, written: {why}"));
     assert_eq!(written.ci.unwrap().test_limit_millis(), Some(200));
 }
 
