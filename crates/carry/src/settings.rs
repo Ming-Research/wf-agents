@@ -303,10 +303,11 @@ pub struct Agents {
     /// How many agents' rounds run at once.
     pub slots: usize,
     /// The names of the variables of the engine's environment the program is given beside those it is always given
-    /// (`PATH`, `HOME`, `USER`, `LANG` and `LC_*`, `TMPDIR`, `TERM`, `SHELL`). The carrier's own variables are refused,
-    /// and so is a credential a program takes above an account's token, an API key among them: the program runs under
-    /// no credential but the owner's accounts. Each is checked against every program the settings name, so that
-    /// another program can be taken into use without the variables changing.
+    /// (`PATH`, `USER`, `LANG` and `LC_*`, `TMPDIR`, `TERM`, `SHELL`; its `HOME` is the engine's own, empty). The
+    /// carrier's own variables, `HOME` and the ones `gh` takes a login from among them, are refused, and so is a
+    /// credential a program takes above an account's token, an API key among them: the program runs under no
+    /// credential but the owner's accounts. Each is checked against every program the settings name, so that another
+    /// program can be taken into use without the variables changing.
     #[serde(default)]
     pub env: Vec<String>,
     /// The subagents an agent may start within its round; given where a text names `agents.subagents.most`.
@@ -385,7 +386,7 @@ impl Agents {
                 variable == program.token()
                     || program.directory() == Some(variable)
                     || program.variables().iter().any(|(own, _)| own == variable)
-            })
+            }) || variable == crate::cli::HOME
         };
         for variable in self.env.iter().filter(|variable| own(variable)) {
             wrong.push(format!(
@@ -397,6 +398,18 @@ impl Agents {
                 "agents.env: {variable} gives the agents' program a credential it takes above an account's token, and \
                  it runs under no credential but the owner's accounts: take it out, and add the account on the \
                  Settings view"
+            ));
+        }
+        // The owner's login of `gh` is under his home, which the program is not given, and a variable that names it or
+        // carries a token would give it back (decision agents-have-a-home-of-their-own).
+        for variable in self
+            .env
+            .iter()
+            .filter(|variable| crate::cli::GITHUB_LOGIN.contains(&variable.as_str()))
+        {
+            wrong.push(format!(
+                "agents.env: {variable} gives the agents' program a GitHub login, or where to find one, and the \
+                 agents act on GitHub through the engine alone: take it out"
             ));
         }
         // What every agent is refused, and the heavy commands of each project's declaration, are checked as the
@@ -1732,6 +1745,37 @@ pub(crate) mod tests {
              Settings view"
         );
         assert!(Settings::read(&named("\"LANGUAGE\""), &programs()).is_ok());
+    }
+
+    // Microseconds, the sample read: the program's home is the engine's own, and a variable that gives back the owner's
+    // login of `gh`, or the place it is kept, is refused beside it. Each is named alone, so that a name left off the list
+    // is the one that fails.
+    #[test]
+    fn the_home_and_what_gives_back_the_owners_github_login_named_in_agents_env_are_refused() {
+        let named = |name: &str| SAMPLE.replace("# env = [\"HTTPS_PROXY\"]", &format!("env = [\"{name}\"]"));
+        let refused = Settings::read(&named("HOME"), &programs()).expect_err("refused");
+        assert_eq!(
+            refused,
+            "agents.env: HOME is the carrier's own, which it gives the program itself"
+        );
+        for name in [
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "GITHUB_ENTERPRISE_TOKEN",
+            "GH_CONFIG_DIR",
+            "XDG_CONFIG_HOME",
+        ] {
+            let refused = Settings::read(&named(name), &programs()).expect_err("refused");
+            assert_eq!(
+                refused,
+                format!(
+                    "agents.env: {name} gives the agents' program a GitHub login, or where to find one, and the \
+                     agents act on GitHub through the engine alone: take it out"
+                ),
+                "{name}"
+            );
+        }
     }
 
     // Microseconds, the sample read: the owner is told where the directory went, in the words the engine stops with.

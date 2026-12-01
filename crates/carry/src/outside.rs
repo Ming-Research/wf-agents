@@ -41,8 +41,8 @@ pub struct Check {
     /// How the agents are run, of which the environment is built at each check, as a round's is
     /// ([`cli::environment`]).
     agents: Agents,
-    /// The program's directory of settings and sessions, the engine's.
-    profile: PathBuf,
+    /// The engine's data directory, which holds the program's directory of settings and sessions and its home.
+    data: PathBuf,
     /// The engine's own environment, of which the command line is given what a round is.
     engine: Vec<(String, String)>,
     /// The variables every agent's program has, beside the flows (`agents/refused.toml`).
@@ -64,7 +64,7 @@ pub struct Check {
 }
 
 impl Check {
-    /// The check the settings say: with the agents' command, the program's directory, `profile`, and environment, the
+    /// The check the settings say: with the agents' command, the data directory, `data`, which holds the program's directory and home, and environment, the
     /// token of the account it is taken under as what keeps the tokens gives it, the short request on the cheapest
     /// level's model, and the network looked at on the service's host ([`failure::Look`]); what it finds down is said
     /// in the words beside the flows of a program's end and of the check's own, and with the variables every agent's
@@ -73,7 +73,7 @@ impl Check {
         settings: &Settings,
         beside: &flow::agents::Agents,
         tokens: Arc<dyn Tokens>,
-        profile: &Path,
+        data: &Path,
         program: Arc<dyn Program>,
     ) -> Result<Check, String> {
         let levels = settings.levels()?;
@@ -92,7 +92,7 @@ impl Check {
             program,
             command: settings.program().command.clone(),
             agents: settings.agents.clone(),
-            profile: profile.to_path_buf(),
+            data: data.to_path_buf(),
             engine: crate::programs::engine().to_vec(),
             refused: beside.refused.environment.clone(),
             tokens,
@@ -113,7 +113,7 @@ impl Check {
             .envs(cli::environment(
                 &self.agents,
                 self.program.as_ref(),
-                &self.profile,
+                &self.data,
                 self.engine.iter().cloned(),
                 // The program is run for no project's command, so no project's variables are given it.
                 &BTreeMap::new(),
@@ -320,10 +320,11 @@ mod tests {
         let command = dir.join("claude");
         let body = format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\necho \"$CLAUDE_CODE_OAUTH_TOKEN $CLAUDE_CONFIG_DIR\" >> '{}'\n\
-             echo \"$GIT_ALLOW_PROTOCOL\" >> '{}'\n{script}\n",
+             echo \"$GIT_ALLOW_PROTOCOL\" >> '{}'\necho \"$HOME\" >> '{}'\n{script}\n",
             dir.join("calls").display(),
             dir.join("given").display(),
-            dir.join("protocol").display()
+            dir.join("protocol").display(),
+            dir.join("home_given").display()
         );
         std::fs::write(&command, body).unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -336,7 +337,7 @@ mod tests {
             program: Arc::new(claude::Claude),
             command: command.display().to_string(),
             agents: settings.agents,
-            profile: dir.join("profile"),
+            data: dir.to_path_buf(),
             engine: vec![("PATH".to_string(), std::env::var("PATH").unwrap_or_default())],
             refused: beside().refused.environment,
             tokens: Arc::new(kept),
@@ -437,6 +438,9 @@ mod tests {
         // With the variable every agent's program has, which stops its git's transports: the short request is one more
         // start of the program, under the same rule.
         assert_eq!(lines(dir.path(), "protocol"), ["none"]);
+        // And in the engine's own home, as a round is: the short request is one more start of the program.
+        let home = dir.path().join("home").display().to_string();
+        assert_eq!(lines(dir.path(), "home_given"), [home]);
     }
 
     // A few milliseconds: a shell script run three times. The order the check asks in, which keeps a request from
