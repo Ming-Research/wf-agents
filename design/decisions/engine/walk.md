@@ -27,6 +27,11 @@ Each of these has a limit at which the work waits for the owner: a cell's runs i
 - replaced: Recording and reporting counts of a work's loops, with nothing limited, was on main; the owner changed it, because a loop that spends nothing but keeps going round still needs a limit or a count.
 - rejected: an agent proposed counting a cell's ways round separately for each cell that sends it back, so that one pair pushing back and forth stops it; the owner rejected it, because a send-back is itself a fault, and three abnormal send-backs are never let go unsolved.
 
+### decision the-limit-of-calls-is-the-line-of-the-cells-history
+A cell's runs in a row that only ask for calls are limited by the line of the history of such rows, the cell's own or the flow's, recorded with each return; the flow's limit stands till then.
+- replaced: A limit of calls written in the flow, the same for every cell, was on main; the owner changed it, because the number was chosen and not measured, and each cell's own history says what is usual for it (data: `research/line-past-extremes-measured.md`).
+- rejected: an agent proposed no limit of calls where the history is too short to draw a line; the owner rejected it, because the loop of a new project would then have no limit.
+
 ### decision dependencies-reach-the-walk-as-a-datum
 The walk learns whether the items a work depends on have merged or been cancelled only from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.
 - rejected: an agent proposed a named test that reads in memory whether the items the work depends on merged; the owner rejected it, because then a replay of the work's records could not reach the same decision.

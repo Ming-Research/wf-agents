@@ -365,6 +365,18 @@ fn runs_of_the_new_form_load_back_with_what_they_dealt_with_what_was_put_in_and_
             .collect()
     };
     assert!(dealt(before).iter().all(|v| v != "Null"));
+    // The line of calls a round was given is kept with its end, in three columns that are null together.
+    let lines: Vec<String> = (rows["returned"].iter().filter(of(work)))
+        .filter(|row| row[3] != "Null")
+        .map(|row| row[3..6].join(","))
+        .collect();
+    assert_eq!(lines, ["Integer(7),Integer(31),Integer(1)"]);
+    assert!(
+        rows["returned"]
+            .iter()
+            .filter(of(work))
+            .all(|row| (row[3] == "Null") == (row[4] == "Null"))
+    );
     let mut said = dealt(work);
     said.sort();
     let mut expected = [

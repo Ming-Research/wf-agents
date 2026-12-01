@@ -284,7 +284,11 @@ fn asked_for_a_call(entered: bool) -> Work {
         basis: Default::default(),
     });
     records.rounds.push(Round { run, at: Seq(2) });
-    records.returned.push(Returned { run, at: Seq(3) });
+    records.returned.push(Returned {
+        run,
+        at: Seq(3),
+        calls_line: None,
+    });
     records.called.push(Called {
         call,
         run,
@@ -309,7 +313,11 @@ fn asked_for_a_call(entered: bool) -> Work {
             basis: Default::default(),
         });
         records.rounds.push(Round { run, at: Seq(8) });
-        records.returned.push(Returned { run, at: Seq(9) });
+        records.returned.push(Returned {
+            run,
+            at: Seq(9),
+            calls_line: None,
+        });
         records.finished.push(Finished {
             run,
             at: Seq(10),
@@ -358,7 +366,11 @@ fn asked_by(mut work: Work, run: u64, cell: &str, call: u64) -> Work {
         basis: Default::default(),
     });
     work.records.rounds.push(Round { run, at: Seq(12) });
-    work.records.returned.push(Returned { run, at: Seq(13) });
+    work.records.returned.push(Returned {
+        run,
+        at: Seq(13),
+        calls_line: None,
+    });
     work.records.called.push(Called {
         call,
         run,
