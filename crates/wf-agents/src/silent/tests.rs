@@ -354,3 +354,48 @@ fn a_result_inside_other_patterns_is_not_found_where_every_other_case_is_matched
     ];
     assert_eq!(flagged(&matched), Vec::<String>::new());
 }
+
+// The scan of names is what the guard of where git is started reads, so a literal it does not see is a start of git
+// the guard does not find. The Rust Reference ("Conditional compilation") lets `#[cfg(test)]` stand on an enum variant,
+// a field of a struct, a match arm and a statement, as on an item, and takes away only what it stands on.
+
+/// The texts of the literals the scan of names reads in a Rust source that is no test, in order.
+fn literals_of(source: &str) -> Vec<String> {
+    (crate::names::Scanner::scan(source, true).literals.into_iter())
+        .map(|literal| literal.text)
+        .collect()
+}
+
+#[test]
+fn what_follows_a_variant_a_field_an_arm_or_a_statement_marked_as_a_test_is_still_read() {
+    for source in [
+        "enum E { #[cfg(test)] A, B }\nfn g() { run(\"seen\"); }\n",
+        "struct S { #[cfg(test)] a: u8, b: u8 }\nfn g() { run(\"seen\"); }\n",
+        "fn f(x: u8) -> u8 { match x { #[cfg(test)] 0 => 1, _ => 2 } }\nfn g() { run(\"seen\"); }\n",
+        "fn f(x: &str) -> u8 { match x { #[cfg(test)] \"in_test\" => 1, _ => 2 } }\nfn g() { run(\"seen\"); }\n",
+        "fn f() { #[cfg(test)] let x = \"in_test\"; run(\"seen\"); }\n",
+    ] {
+        assert_eq!(literals_of(source), ["seen"], "{source}");
+    }
+}
+
+#[test]
+fn an_item_marked_as_a_test_is_passed_over_whole_whatever_its_type_or_its_arguments_hold() {
+    for source in [
+        "#[cfg(test)]\nstatic NAMES: [&str; 1] = [\"in_test\"];\nfn g() { run(\"seen\"); }\n",
+        "#[cfg(test)]\nfn t(x: [u8; 2]) { run(\"in_test\"); }\nfn g() { run(\"seen\"); }\n",
+        "#[cfg(test)]\nconst LIMITS: [u8; 2] = [1, 2];\nfn g() { run(\"seen\"); }\n",
+    ] {
+        assert_eq!(literals_of(source), ["seen"], "{source}");
+    }
+}
+
+// The Rust Reference ("Tokens", string literals): a quote escape, an ASCII escape, a Unicode escape and a `\` before a
+// line break (which takes the break and the blanks after it) all stand for the characters they name.
+#[test]
+fn a_string_written_with_escapes_is_read_as_the_text_it_stands_for() {
+    let escaped = r#"fn f() { run("g\u{69}t"); run("\x67it"); run("g\x69t"); }"#;
+    assert_eq!(literals_of(escaped), ["git", "git", "git"], "{escaped}");
+    let continued = "fn f() { run(\"gi\\\n      t\"); }\n";
+    assert_eq!(literals_of(continued), ["git"], "{continued}");
+}

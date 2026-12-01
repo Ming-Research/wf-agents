@@ -944,3 +944,66 @@ fn a_merge_that_could_not_be_taken_back_says_so_with_what_git_said_of_it() {
         "CONFLICT in greeting.txt\nThe merge could not be taken back, and is still under way: fatal: index file corrupt"
     );
 }
+
+/// The names of the variables of the engine's own environment (the process of the test) that the engine does not keep
+/// for a child, as it keeps `cli::KEPT` and every `LC_*`: the variables cargo and nextest give a test.
+fn variables_not_kept() -> Vec<String> {
+    let names: Vec<String> = (std::env::vars())
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("CARGO") || name.starts_with("NEXTEST") || name.starts_with("RUST"))
+        .collect();
+    assert!(
+        !names.is_empty(),
+        "the test is run with no variable of cargo's or nextest's"
+    );
+    names
+}
+
+/// A git alias that runs `env`, whose output is the environment git gives a program it starts: the one observation of
+/// what a git command is given, since `Command::get_envs` does not tell of `env_clear`. Git's documentation of
+/// `alias.*`: an alias that begins with `!` is run as a shell command, in the environment of the git that ran it.
+const DUMP: [&str; 3] = ["-c", "alias.dump=!env", "dump"];
+
+fn assert_environment_is_only_what_is_kept(dump: &str) {
+    for name in variables_not_kept() {
+        assert!(
+            !dump.lines().any(|line| line.starts_with(&format!("{name}="))),
+            "{name} reached git:\n{dump}"
+        );
+    }
+    assert!(dump.lines().any(|line| line.starts_with("PATH=")), "{dump}");
+    assert!(dump.lines().any(|line| line == "GIT_TERMINAL_PROMPT=0"), "{dump}");
+}
+
+#[test]
+fn a_git_waited_for_in_a_thread_is_given_none_of_the_engines_environment_but_what_is_kept() {
+    let repo = Repo::new("true");
+    let dump = blocking_text(&repo.project.repo, &DUMP).unwrap();
+    assert_environment_is_only_what_is_kept(&dump);
+}
+
+#[tokio::test]
+async fn a_git_waited_for_in_a_task_is_given_none_of_the_engines_environment_but_what_is_kept() {
+    let repo = Repo::new("true");
+    let dump = git(&repo.project.repo, &DUMP).await.unwrap();
+    assert_environment_is_only_what_is_kept(&dump);
+}
+
+// githooks(5): `pre-commit` is run by `git commit` unless `--no-verify` is given, and `core.hooksPath` says where hooks
+// are looked for. A hook that an agent wrote into the repository must not run in a commit the page makes.
+#[test]
+fn a_commit_the_settings_page_makes_runs_no_hook_of_the_repository() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let hooks = dir.join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\ntouch hook-ran\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("install.toml"), "one\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    blocking_text(dir, &["commit", "-q", "-m", "The settings"]).expect("the hook is not run");
+    assert!(!dir.join("hook-ran").exists());
+    assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
+}
