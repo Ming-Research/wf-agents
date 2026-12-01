@@ -4,7 +4,7 @@
 //! so and asks for no other: a run not found is not a run not made.
 
 use super::super::api::WINDOW;
-use super::super::fake::CLOCK_START;
+use super::super::fake::{CLOCK_START, Looked};
 use super::again::{asked_for, cut_off};
 use super::fast::{junit_green, named};
 use super::*;
@@ -34,11 +34,29 @@ impl Hub {
         self.github().runs_go_on();
         head
     }
+}
 
-    /// Waits until the host has read a run by its number, as it does once the latest runs no longer hold the run.
-    async fn read_by_number(&self) {
-        until("a run read by its number", || !self.github().run_looked().is_empty()).await;
-    }
+/// How many of these looks GitHub counted against its limit on requests.
+fn counted(looks: &[Looked]) -> usize {
+    looks.iter().filter(|look| look.counted).count()
+}
+
+/// A call that began at this time on the fake's clock, where `made` runs of other calls were made and its own never
+/// was: it asks for a run, once, and ends with that run's result. The hub it ran on, to read what it asked of GitHub.
+async fn finds_none_of_its_own(made: usize, began: u64) -> Hub {
+    let hub = Hub::new();
+    let head = hub.for_the_fast_workflow().await;
+    others(&hub, made);
+    let asked = named(&["tools::tests::a"], &[]);
+    let finishing = async {
+        asked_for(&hub, 1).await;
+        hub.github().finish_runs();
+    };
+    let (said, ()) = tokio::join!(hub.tests_begun_at(&asked, hub.call(), Some(began)), finishing);
+    let said = said.unwrap().expect("nothing stopped it");
+    assert!(said.starts_with(&said_of(&head, 1000 + made as u64)), "{made}: {said}");
+    assert_eq!(hub.dispatched().len(), 1, "{made}");
+    hub
 }
 
 /// The words with which a call's result names the run of this number.
@@ -49,7 +67,9 @@ fn said_of(head: &str, run: u64) -> String {
 // A call whose run was found and is then pushed off the latest runs by a hundred and fifty made after it still has its
 // run: it reads it by its number, ends with its result, asks for no other run, and reads no runs made since a time.
 // Fails where the run is looked for only among the latest runs: then it is not found, and it waits for a run it does
-// not see.
+// not see. What GitHub counts against its limit is only what changes: the push of the runs changes the latest runs
+// once, and the run is counted once while it is under way and once when it has completed, however often it is looked
+// at between; where each look at it were counted, the ten looks would be.
 #[tokio::test]
 async fn a_run_pushed_off_the_latest_runs_once_found_is_read_by_its_number() {
     let hub = Hub::new();
@@ -64,11 +84,16 @@ async fn a_run_pushed_off_the_latest_runs_once_found_is_read_by_its_number() {
             hub.github().looked().len() >= looks + 3
         })
         .await;
+        let counted_before = counted(&hub.github().looked());
         others(&hub, 150);
-        hub.read_by_number().await;
+        until("the run was looked at by its number again and again", || {
+            hub.github().run_looked().len() >= 10
+        })
+        .await;
         hub.github().finish_runs();
+        counted_before
     };
-    let (said, ()) = tokio::join!(hub.tests_begun_at(&asked, call, Some(CLOCK_START)), crowding);
+    let (said, counted_before) = tokio::join!(hub.tests_begun_at(&asked, call, Some(CLOCK_START)), crowding);
     let said = said.unwrap().expect("nothing stopped it");
     assert!(said.starts_with(&said_of(&head, 1000)), "{said}");
     assert_eq!(hub.dispatched().len(), 1, "no other run was asked for");
@@ -76,6 +101,20 @@ async fn a_run_pushed_off_the_latest_runs_once_found_is_read_by_its_number() {
         hub.github().windows_read(),
         Vec::<u64>::new(),
         "no run made since a time was read"
+    );
+    let latest = hub.github().looked();
+    assert_eq!(
+        counted(&latest) - counted_before,
+        1,
+        "only the push changed the latest runs, of {} looks at them",
+        latest.len()
+    );
+    let by_number = hub.github().run_looked();
+    assert_eq!(
+        counted(&by_number),
+        2,
+        "the run under way and the run completed, of {} looks at it",
+        by_number.len()
     );
 }
 
@@ -161,30 +200,26 @@ async fn a_run_among_the_thousand_runs_since_the_call_began_is_used_though_there
     assert_eq!(hub.github().windows_read(), [began - 60_000]);
 }
 
-// A call asks for no runs made since a time where the latest runs say all there are, or reach back to the call: a call
-// that finds no run of its own among a handful, or among a hundred and fifty made before it began, asks for one.
+// A call asks for no runs made since a time where the latest runs say all there are, or reach back to the call. Each of
+// the two is enough, and each is tried where the other does not hold: a handful of runs made after the call began,
+// which are all there are and reach back to nothing; and a hundred and fifty made before it began, of which the latest
+// hundred are not all there are but reach back past the call. A call that finds none of its own among them asks for
+// one.
 #[tokio::test]
 async fn a_call_that_finds_no_run_among_latest_runs_that_show_it_was_not_made_reads_no_runs_since_a_time() {
-    for before in [3, 150] {
-        let hub = Hub::new();
-        let head = hub.for_the_fast_workflow().await;
-        others(&hub, before);
-        // Made at a second each from the start: the call begins two minutes after the last of them.
-        let began = CLOCK_START + (before as u64) * 1000 + 120_000;
-        let asked = named(&["tools::tests::a"], &[]);
-        let finishing = async {
-            asked_for(&hub, 1).await;
-            hub.github().finish_runs();
-        };
-        let (said, ()) = tokio::join!(hub.tests_begun_at(&asked, hub.call(), Some(began)), finishing);
-        let said = said.unwrap().expect("nothing stopped it");
-        assert!(
-            said.starts_with(&said_of(&head, 1000 + before as u64)),
-            "{before}: {said}"
-        );
-        assert_eq!(hub.dispatched().len(), 1, "{before}");
-        assert_eq!(hub.github().windows_read(), Vec::<u64>::new(), "{before}");
+    for (made, began) in [(3, CLOCK_START), (150, CLOCK_START + 150 * 1000 + 120_000)] {
+        let hub = finds_none_of_its_own(made, began).await;
+        assert_eq!(hub.github().windows_read(), Vec::<u64>::new(), "{made}");
     }
+}
+
+// Where the latest runs are not all there are and do not reach back to the call, the runs made since it began are read,
+// and where they are all there are and none is the call's, the call's run was not made: it asks for one, once, and does
+// not fail as it does where GitHub cut the runs made since short.
+#[tokio::test]
+async fn a_call_whose_run_is_not_among_all_the_runs_made_since_it_began_asks_for_a_run() {
+    let hub = finds_none_of_its_own(150, CLOCK_START).await;
+    assert_eq!(hub.github().windows_read(), [CLOCK_START - 60_000]);
 }
 
 // Where the latest runs are not every run there is and do not show the run was not made, and the call's time is not
