@@ -35,7 +35,8 @@ use std::sync::{Arc, Mutex};
 
 use decide::{BlockId, CallId, Cause, Decision, End, Holder, Maker, Outsider, Pauser, RunId, Seq, Waited};
 use driver::{
-    Asked, Children, Crowded, DEPENDENCIES, Driver, Failed, Fault, FirstWrite, Found, MERGED, NewItem, Todo, WAITING,
+    Asked, Check, Children, Crowded, DEPENDENCIES, Driver, Failed, Fault, FirstWrite, Found, MERGED, NewItem, Todo,
+    WAITING,
 };
 use engine::{Ask, Back, Came, Effect, Event, Given, Handed, Moment, Spent, Time, Work};
 use flow::{Compiled, Has, Kind, Source, compile};
@@ -2239,7 +2240,11 @@ impl H {
         let under = self.d().accounts().in_use().map(str::to_string);
         Some(self.ticked(
             wake.at,
-            wake.check.then_some((under, Found::Well)),
+            wake.check.then_some(Check {
+                under,
+                began: wake.at,
+                found: Found::Well,
+            }),
             wake.look_at_host.then_some(true),
         ))
     }
@@ -2248,13 +2253,37 @@ impl H {
     /// agents' rounds found, where one was taken under the account in use; gives what is to be done.
     pub fn tick(&mut self, at: Time, found: Option<Found>) -> Vec<Todo> {
         let under = self.d().accounts().in_use().map(str::to_string);
-        self.ticked(at, found.map(|found| (under, found)), None)
+        self.ticked(
+            at,
+            found.map(|found| Check {
+                under,
+                began: at,
+                found,
+            }),
+            None,
+        )
+    }
+
+    /// The driver is told the time, which the harness's clock takes on to, and what a check of the outside of the
+    /// agents' rounds, begun at `began`, found under the account in use; gives what is to be done.
+    pub fn tick_begun(&mut self, at: Time, began: Time, found: Found) -> Vec<Todo> {
+        let under = self.d().accounts().in_use().map(str::to_string);
+        self.ticked(at, Some(Check { under, began, found }), None)
     }
 
     /// The driver is told the time, which the harness's clock takes on to, and what a check of the outside of the
     /// agents' rounds taken under this account found; gives what is to be done.
     pub fn tick_under(&mut self, at: Time, under: Option<&str>, found: Found) -> Vec<Todo> {
-        self.ticked(at, Some((under.map(str::to_string), found)), None)
+        let under = under.map(str::to_string);
+        self.ticked(
+            at,
+            Some(Check {
+                under,
+                began: at,
+                found,
+            }),
+            None,
+        )
     }
 
     /// The driver is told what a check under this account, asked for to move to it, found, at this time, which the
@@ -2287,9 +2316,9 @@ impl H {
     }
 
     /// The driver is told the time, with what each check, under its account, and each look found.
-    fn ticked(&mut self, at: Time, found: Option<(Option<String>, Found)>, host_reached: Option<bool>) -> Vec<Todo> {
+    fn ticked(&mut self, at: Time, check: Option<Check>, host_reached: Option<bool>) -> Vec<Todo> {
         self.clock = self.clock.max(at.0);
-        let todos = (self.dm().tick(at, found, host_reached)).expect("the driver takes the time");
+        let todos = (self.dm().tick(at, check, host_reached)).expect("the driver takes the time");
         self.given(&todos);
         if self.checking {
             self.check();
