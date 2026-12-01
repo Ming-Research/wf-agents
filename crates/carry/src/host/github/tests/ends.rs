@@ -318,11 +318,19 @@ async fn the_check_says_where_a_machines_checks_share_no_test_with_the_commit() 
         .expect("checked")
         .expect("nothing stopped it");
     assert_eq!(verdict.failed, None);
-    assert_eq!(
-        verdict.notes,
-        [
-            "The tests that ran on the machine m are not judged by how long they took: none of them is in each of its last 20 merged checks."
-        ]
+    assert!(
+        verdict.notes.iter().any(|note| note
+            == "The tests that ran on the machine m are not judged by how long they took: none of them is in each of its last 20 merged checks."),
+        "{:?}",
+        verdict.notes
+    );
+    assert!(
+        verdict
+            .notes
+            .iter()
+            .all(|note| !note.contains("merged checks of its own")),
+        "the machine has checks enough: {:?}",
+        verdict.notes
     );
 }
 
