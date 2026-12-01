@@ -467,6 +467,85 @@ fn a_field_a_file_does_not_know_is_refused_with_the_path_of_its_file() {
     assert!(refused.contains("colour"), "{refused}");
 }
 
+/// Changes a file of a copy of the files beside the flows: its first `from` is `to`, and `from` must be there.
+fn change(dir: &Path, file: &str, from: &str, to: &str) {
+    let path = dir.join(file);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{file} has no {from:?}");
+    fs::write(&path, text.replacen(from, to, 1)).unwrap();
+}
+
+// Each key that a file beside the flows has and its shape does not is named, in every file, in one read: two in one
+// file, and one each in the nested table of two others, `[format]` of the tree's rules among them. A read that stopped
+// at the first file with one would say them one a time, after an edit each. Fails where a key is left out, where a file
+// is not named with its key, or where a key is named twice.
+#[test]
+fn every_field_the_files_beside_the_flows_do_not_know_is_named_at_once_across_the_files() {
+    let dir = copy("unknown-everywhere");
+    change(
+        &dir,
+        "agents/tools/query.toml",
+        "words = ",
+        "first = 1\nsecond = 2\nwords = ",
+    );
+    change(&dir, "agents/tree.toml", "[format]\n", "[format]\nthird = 3\n");
+    change(&dir, "agents/cost.toml", "[program]\n", "[program]\nfourth = 4\n");
+    let refused = agents::read(&dir).unwrap_err();
+    fs::remove_dir_all(&dir).unwrap();
+    for (file, path, key) in [
+        ("tools/query.toml", "first", "first"),
+        ("tools/query.toml", "second", "second"),
+        ("tree.toml", "format.third", "third"),
+        ("cost.toml", "program.fourth", "fourth"),
+    ] {
+        let said = format!("agents/{file}: {path}: unknown field `{key}`");
+        assert_eq!(refused.matches(&said).count(), 1, "{said}: {refused}");
+    }
+    assert_eq!(refused.matches("unknown field").count(), 4, "{refused}");
+}
+
+// A fault of another kind in a file is said after the keys of the files read before it that their shapes do not have:
+// the read cannot go on past a value that does not fit, and says what it has found so far. Fails where the keys are
+// dropped for the fault, or said after it.
+#[test]
+fn a_field_a_file_does_not_know_is_said_before_a_later_file_that_does_not_fit_its_shape() {
+    let dir = copy("unknown-then-wrong");
+    change(
+        &dir,
+        "agents/tools/query.toml",
+        "words = ",
+        "colour = \"red\"\nwords = ",
+    );
+    change(&dir, "agents/cost.toml", "[program]\n", "[program]\nexited = 1\n");
+    let refused = agents::read(&dir).unwrap_err();
+    fs::remove_dir_all(&dir).unwrap();
+    let unknown = refused.find("unknown field `colour`").expect(&refused);
+    let wrong = refused.find("cost.toml").expect(&refused);
+    assert!(unknown < wrong, "{refused}");
+}
+
+// A declaration with two keys its shape does not have, one in `tree_format`, and a merge method that is none, is refused
+// with all three said, with the path of each key, and the format that is not the flows' besides. Fails where the read
+// stops at the first key, or where a fault of a value is left out for the keys.
+#[test]
+fn every_key_a_declaration_does_not_have_is_named_at_once_beside_the_faults_of_its_values() {
+    let text = declaration_text();
+    let wrong = format!(
+        "first_extra = 1\n{text}\n[pull_request]\nmerge_method = \"fast\"\ndelete_branch = false\n\n[tree_format]\n\
+         kinds = [{{ kind = \"principle\", dir = \"principles/\" }}]\nheading = \"### {{kind}} {{name}}\"\n\
+         reference = \"{{kind}} {{name}}\"\nsecond_extra = 2\n"
+    );
+    let refused = declared(&wrong).unwrap_err();
+    for said in [
+        "main:wf-agents.toml: first_extra: unknown field `first_extra`",
+        "main:wf-agents.toml: tree_format.second_extra: unknown field `second_extra`",
+        "pull_request.merge_method: one of squash, merge, rebase, not \"fast\"",
+        "tree_format: is not the format of the design tree",
+    ] {
+        assert!(refused.contains(said), "{said}: {refused}");
+    }
+}
+
 // Every commit of a work ends with these two lines, so that `git log --grep='^Item: 36$'` finds a work's commits: the
 // item's number alone, which the host would link as a pull request's with a `#`, and the work's as it is written
 // everywhere.

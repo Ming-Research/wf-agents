@@ -910,8 +910,10 @@ fn read_script(script: &Path, flows: &[Compiled], compiled_all: bool, faults: &m
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use store::Storage;
     use test_support::without_tables;
+
+    use super::*;
 
     #[test]
     fn a_second_engine_leaves_the_flows_of_the_first_as_they_are() {

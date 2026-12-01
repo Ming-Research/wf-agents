@@ -279,6 +279,23 @@ fn a_script_with_a_field_it_does_not_know_is_not_read() {
     );
 }
 
+// Each field a script has that its shape does not is named in one read, with its place in the script, so that a script
+// is not mended one field at a time. Fails where only the first is named, or where one is named twice.
+#[test]
+fn every_field_a_script_does_not_know_is_named_at_once() {
+    let said =
+        Script::read("[took]\nseconds = 3\n[also]\nmore = 1\n[[flows.trial.rounds]]\ncell = \"plan\"\nextra = 2\n")
+            .unwrap_err();
+    for key in ["took", "also", "flows.trial.rounds.0.extra"] {
+        assert_eq!(
+            said.matches(&format!("{key}: unknown field")).count(),
+            1,
+            "{key}: {said}"
+        );
+    }
+    assert_eq!(said.matches("unknown field").count(), 3, "{said}");
+}
+
 #[test]
 fn a_script_cannot_ask_a_person_a_question_which_no_return_does() {
     let asked = "[[flows.trial.rounds]]\ncell = \"plan\"\nasks = [{ question = \"Which name?\" }]\n";
