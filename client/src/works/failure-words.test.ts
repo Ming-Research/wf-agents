@@ -15,6 +15,7 @@ const outage = (o: Partial<Outage>): Outage => ({
   until: { kind: 'checked', at: 0 },
   holds: true,
   mayMove: false,
+  unchecked: false,
   ...o,
 });
 
@@ -85,6 +86,15 @@ describe('the words of a round that failed and of the waits that follow', () => 
     );
     const host = outage({ service: 'host', failure: 'offline', until: { kind: 'looked', at: 0 } });
     expect(outageWords(host)).toMatch(/No act of the engine's begins until it is reached again\.$/);
+  });
+
+  it("says that the account now in use is checked first where the limit that holds the rounds is the account's before", () => {
+    const words = outageWords(outage({ unchecked: true, mayMove: true }));
+    expect(words).toMatch(
+      /^The account's usage limit was reached since [^.]*, under the account before the one now in use\. The engine checks the account now in use at once, and one round goes first once it is well\.$/,
+    );
+    // It does not say the limit must reset, which is of the account left.
+    expect(words).not.toContain('resets');
   });
 
   it('says which round goes first once the outside is well again, and that the rest wait for it', () => {
