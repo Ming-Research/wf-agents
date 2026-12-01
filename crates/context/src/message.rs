@@ -1021,6 +1021,7 @@ impl Build<'_> {
             Unmet::UnchangedNotWritten { block: b } => vec![block(b)],
             Unmet::QuestionTaken { name } => vec![("name", name.clone())],
             Unmet::NoSuchQuestion { name } => vec![("name", name.clone())],
+            Unmet::QuestionAnswered { name } => vec![("name", name.clone())],
             Unmet::QuestionTwice { name } => vec![("name", name.clone())],
             Unmet::NotAnOption { name } => vec![("name", name.clone())],
             Unmet::NotAnswerable { name } => vec![("name", name.clone())],

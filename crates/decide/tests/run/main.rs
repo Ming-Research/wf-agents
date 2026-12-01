@@ -22,6 +22,7 @@ mod paused_answers;
 mod rounds;
 mod stalling;
 mod unchanged;
+mod withdrawing;
 
 use std::collections::BTreeMap;
 
