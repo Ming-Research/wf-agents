@@ -13,5 +13,5 @@ Rows are only added to the tables the deciding code is given, each row in its pl
 - rejected: an agent proposed changing only how a cost is recorded from now on and leaving what was recorded; the owner rejected it, because a cost recorded wrongly, such as one round's money charged to the next, would stay in the budget and on the page, and the cost was asked to be put right.
 
 ### decision migrations-are-found-by-name-and-the-store-records-which-were-done
-The build lists `db/migrations` by name and the store records each migration done by name, does the missing ones in name order and refuses an unknown name; a migration is SQL only.
+The build lists `db/migrations` by name and the store records each migration done by name, does the missing ones in name order and refuses an unknown name.
 - replaced: A hand-written list of migrations and a version number, a migration taken by its number, was on main; the owner changed it, because two works that each add one took the same number and the one merged second had to renumber, merge main and run CI again.
