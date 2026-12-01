@@ -60,7 +60,7 @@ of each part.
    small sources: each way to default or to drop a failure found with no reason and passed with one, a reason too far,
    empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
 
-4. **Random histories.** The engine is kept right by simulated histories run at every change: agents whose returns
+4. **Random histories.** The engine is kept right by simulated histories: agents whose returns
    are drawn from all the flow allows, an owner who confirms, refuses, comments, pauses and cancels at any moment, an
    engine stopped at any step and a flow changed midway. After every step the properties the engine must always keep
    are checked. A fault found any other way is added as a history that shows it. An example tests the way its writer
@@ -83,6 +83,11 @@ of each part.
    to catch a fault that needs an order of events nobody wrote down: a stop between two steps, a write while a round
    is under way, a return after a send-back.
 
+   Each history reads a work's whole records at every step, so these tests take 4 to 90 s each, and none can be made
+   smaller without reaching fewer of the cases each counts. They are the group `histories` of `.config/nightly.toml`
+   (1): they run every night and before a merge that changes the code they read, and its `why` says what that group
+   catches.
+
    What such a test says when histories fail is one report, written by the crate `test_support` for every test of
    histories: a line for each place where a property broke (how many histories, the first seeds, how it began), the
    whole failure message of the one shortest history that failed, and the last of its steps; in all at most 4,000
@@ -91,8 +96,8 @@ of each part.
    crate test_support;`, and `clippy.toml` forbids the standard library's, so a root without the line fails the lint.
    A message that prints a whole value another way goes through `test_support::short`.
 
-5. **The flows as the repository defines them.** The flow's routing is kept right by tests in the suite, which run at
-   every change, not by trying the flow once; a cell's words are tried apart (10), not its routing. A trial goes
+5. **The flows as the repository defines them.** The flow's routing is kept right by tests in the suite, which run
+   before a merge (the one that explores every path is in the group `histories`, 4), not by trying the flow once; a cell's words are tried apart (10), not its routing. A trial goes
    one way through the flow; the next change then meets a way no one ever ran.
 
    Each flow the repository defines is compiled with the files beside the flows, the system prompt of each of its
@@ -156,7 +161,13 @@ of each part.
    kept as an observation that becomes an item (decision a-red-the-change-did-not-make-is-not-sent-back). The repair
    makes the test wait for what it needs, an event the code under test makes that the test can see, and never for a
    time that stands for it. Where a limit of real time is the thing under test, or a window must stay empty, the test
-   sets it short and a slow machine only lengthens it. In the `host::github` tests no upper bound on elapsed time is
+   sets it short and a slow machine only lengthens it. A test never waits for time the engine itself waits: the loop
+   waits through the `Clock` of `crates/service`, and the tests of `crates/carry/tests/real` give the loop a clock that
+   passes at once the waits of the loop's own that are no longer than its first (`decide::run::FIRST_WAIT`), so that a
+   round tried again is tried at once. In the `host::github` tests that start no git once the work they start is done,
+   the runtime's time is paused and passes as the test waits; in the tests that run git it is not paused, because the
+   runtime moves paused time on at once while it only waits for a real process, and the time limit of git then runs
+   out. In the `host::github` tests no upper bound on elapsed time is
    below 30 s, since such a bound measures the machine; two events that must come together are compared by the stamps
    the fake GitHub gives each of them.
 
