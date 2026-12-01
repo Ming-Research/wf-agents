@@ -380,7 +380,7 @@ impl History {
 
     /// The works that have not ended.
     fn going(&self) -> Vec<WorkNumber> {
-        (self.h.d().works())
+        (self.h.tested())
             .map(|k| k.head.number)
             .filter(|n| !matches!(self.h.decision(*n), Decision::Ended(_)))
             .collect()
@@ -393,7 +393,7 @@ impl History {
     /// Adds an item, depending on some of those there, cancelled ones among them, on a random flow, with a first write
     /// or none.
     fn add(&mut self, title: &str) {
-        let numbers: Vec<ItemNumber> = self.h.d().works().map(|k| k.head.item).collect();
+        let numbers: Vec<ItemNumber> = self.h.tested().map(|k| k.head.item).collect();
         let depends_on: Vec<ItemNumber> = numbers.into_iter().filter(|_| self.rng.chance(35)).collect();
         let flow = ["judged", "short", "plain", "turning"][self.rng.below(4)];
         let flow = if self.delivers.chance(20) { "deliver" } else { flow };
@@ -419,12 +419,20 @@ impl History {
             root: false,
         };
         let let_on = self.room.chance(33);
+        let depends_on = new.depends_on.clone();
         self.act(Act::Add(new));
+        let (item, work) = self.h.latest();
+        // Each item it depends on that stands under a home of its own is made to stand under it, as it did under the
+        // first item that depended on it before every item stood under a home: the main dependency of an item is then
+        // the first item that depends on it, as the refusals for one that goes round are put to the test on.
+        let under_it: Vec<(ItemNumber, Asked)> = (depends_on.into_iter())
+            .filter(|on| (self.h.d().main_dependent(*on)).is_some_and(|main| self.h.homes.values().any(|h| *h == main)))
+            .map(|on| (item, Asked::Item(ItemChange::Main(on))))
+            .collect();
+        if !under_it.is_empty() {
+            self.act(Act::Change(under_it));
+        }
         if let_on {
-            let work = (self.h.d().works())
-                .map(|kept| kept.head.number)
-                .max()
-                .expect("the work just added");
             self.seen.let_on_as_added += 1;
             self.act(Act::On(work, Event::Resumed));
         }
@@ -435,7 +443,7 @@ impl History {
     /// stands so. Without this the draws all but never make the main dependency of an item reach another item that
     /// depends on it.
     fn round_about(&mut self) -> Option<(ItemNumber, Asked)> {
-        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.d().works())
+        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.tested())
             .map(|k| (k.head.item, k.item.depends_on.clone()))
             .collect();
         let mut made = Vec::new();
@@ -457,7 +465,7 @@ impl History {
     /// dependency of a cancelled item on an item that another item that is not cancelled depends on, made the main
     /// one. None where no item stands so.
     fn main_on_a_cancelled_item(&mut self, cancelled: &[ItemNumber]) -> Option<(ItemNumber, Asked)> {
-        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.d().works())
+        let depends: BTreeMap<ItemNumber, Vec<ItemNumber>> = (self.h.tested())
             .map(|k| (k.head.item, k.item.depends_on.clone()))
             .collect();
         let mut asked = Vec::new();
@@ -483,11 +491,11 @@ impl History {
     /// three times in ten, a change that would make a main dependency go round, and, one time in six, one that asks for
     /// a main dependency of a cancelled item, where the items stand so.
     fn change(&mut self) {
-        let items: Vec<ItemNumber> = self.h.d().works().map(|k| k.head.item).collect();
+        let items: Vec<ItemNumber> = self.h.tested().map(|k| k.head.item).collect();
         if items.is_empty() {
             return;
         }
-        let cancelled: Vec<ItemNumber> = (self.h.d().works())
+        let cancelled: Vec<ItemNumber> = (self.h.tested())
             .filter(|k| self.h.decision(k.head.number) == Decision::Ended(End::Cancelled))
             .map(|k| k.head.item)
             .collect();
@@ -507,7 +515,7 @@ impl History {
             }
             let item = items[self.changes.below(items.len())];
             let on = items[self.changes.below(items.len())];
-            let depends_on = (self.h.d().works())
+            let depends_on = (self.h.tested())
                 .find(|k| k.head.item == item)
                 .map(|k| k.item.depends_on.clone())
                 .unwrap_or_default();
@@ -931,7 +939,7 @@ impl History {
         let going = self.going();
         let r = self.rng.below(100);
         if going.is_empty() || (55..63).contains(&r) {
-            if self.h.d().works().count() < ITEMS {
+            if self.h.tested().count() < ITEMS {
                 let title = format!("item {}", self.step);
                 self.add(&title);
                 self.seen.added += 1;
@@ -1057,7 +1065,7 @@ impl History {
 
     /// Something the driver must refuse, leaving the driver and the store as they were.
     fn refuse(&mut self) {
-        let works: Vec<WorkNumber> = self.h.d().works().map(|k| k.head.number).collect();
+        let works: Vec<WorkNumber> = self.h.tested().map(|k| k.head.number).collect();
         if works.is_empty() {
             return;
         }
@@ -1146,7 +1154,7 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
         for i in 0..first {
             x.add(&format!("first {i}"));
         }
-        let works: Vec<WorkNumber> = x.h.d().works().map(|k| k.head.number).collect();
+        let works: Vec<WorkNumber> = x.h.tested().map(|k| k.head.number).collect();
         for work in works {
             if x.rng.chance(70) {
                 x.lets_on(work);
@@ -1174,7 +1182,7 @@ fn one_history(seed: u64, faults: bool, warming: bool, log: &mut Vec<String>) ->
             assert!(steps <= bound, "the works have not come to rest within {bound} steps");
         }
         x.h.check();
-        for kept in x.h.d().works() {
+        for kept in x.h.tested() {
             let number = kept.head.number;
             match x.h.decision(number) {
                 Decision::Ended(_) => x.seen.rested_ended += 1,

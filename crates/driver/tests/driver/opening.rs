@@ -224,11 +224,25 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             n: at,
             on: false,
         };
-        let opened = Driver::open(Box::new(store), flows(), SLOTS, None, None, Time(h.clock));
+        let opened = Driver::open(
+            Box::new(store),
+            [flows(), vec![deliver()]].concat(),
+            SLOTS,
+            None,
+            None,
+            Time(h.clock),
+        );
         assert_eq!(opened.err(), Some(Fault::Store(failure())), "the call {at} failed");
         let (store, _) = Failing::new(h.db.open());
-        let (driver, todos) =
-            Driver::open(Box::new(store), flows(), SLOTS, None, None, Time(h.clock)).expect("the driver opens");
+        let (driver, todos) = Driver::open(
+            Box::new(store),
+            [flows(), vec![deliver()]].concat(),
+            SLOTS,
+            None,
+            None,
+            Time(h.clock),
+        )
+        .expect("the driver opens");
         assert_eq!(todos, pending, "opened after the call {at} failed");
         // Each work going on is paused by the engine, in the batch of the failed opening where it got so far, or in the
         // one of this: none is left going on, none is paused twice.

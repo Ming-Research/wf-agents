@@ -66,12 +66,13 @@ fn a_save_that_fails_stops_the_driver_for_that_call_and_every_later_one() {
 fn an_add_that_fails_stops_the_driver_and_keeps_nothing() {
     let mut h = H::new();
     let (_, w) = h.add(new_item("a", &[], "judged"));
+    // The home b is to stand under is added before the store is armed.
+    let new = h.in_place(new_item("b", &[], "short"));
     h.arm(Plan::Fail {
         op: Some(Op::Add),
         n: 1,
         on: false,
     });
-    let new = h.in_place(new_item("b", &[], "short"));
     let now = h.now();
     let got = h.dm().add(now, new);
     assert_eq!(

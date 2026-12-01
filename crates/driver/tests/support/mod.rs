@@ -912,6 +912,9 @@ pub struct H {
     /// How many changes the driver refused for asking for a main dependency it does not leave, each checked by
     /// [`H::held_to_a_refusal_for_a_main_not_left`].
     pub not_main_refused: usize,
+    /// How many changes the driver refused for leaving an item with no parent, each checked by
+    /// [`H::held_to_a_refusal_for_orphans`].
+    pub orphaned_refused: usize,
     /// The home of each item a test adds with no place, by the item: a root of its own that only it stands under, paused
     /// for good with a reason so that its work, which waits for the item, never ends. Its own, so that no item stands
     /// under a home that another item of the test reaches it through, and no home is given more children than the
@@ -1017,6 +1020,7 @@ impl H {
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             detours_refused: 0,
             not_main_refused: 0,
+            orphaned_refused: 0,
             homes: BTreeMap::new(),
             home_works: BTreeSet::new(),
         }
@@ -1079,13 +1083,32 @@ impl H {
         (item, work)
     }
 
-    /// A root of its own for an item that a test adds with no place to stand under, added as a root of the tree.
-    fn home(&mut self, now: Time) -> ItemNumber {
-        let new = NewItem {
+    /// A root of its own for an item that a test adds with no place to stand under: a root of the tree, paused for good
+    /// with a reason.
+    pub fn home_new() -> NewItem {
+        NewItem {
             root: true,
             why: Some("the home of an item a test adds with no place".to_string()),
             ..new_item("home", &[], "deliver")
-        };
+        }
+    }
+
+    /// The last item added, with its work.
+    pub fn latest(&self) -> (ItemNumber, WorkNumber) {
+        (self.d().works())
+            .map(|kept| (kept.head.item, kept.head.number))
+            .max()
+            .expect("an item was added")
+    }
+
+    /// The works of the items the tests added, the homes they stand under left out.
+    pub fn tested(&self) -> impl Iterator<Item = driver::Kept<'_>> {
+        (self.d().works()).filter(|kept| !self.home_works.contains(&kept.head.number))
+    }
+
+    /// Adds a home for an item that a test adds with no place to stand under.
+    fn home(&mut self, now: Time) -> ItemNumber {
+        let new = Self::home_new();
         let (home, work, todos, _) = self.dm().add(now, new).expect("the home of the item is added");
         self.home_works.insert(work);
         self.given(&todos);
@@ -1252,11 +1275,104 @@ impl H {
                 self.not_main_refused += 1;
                 Outcome::Done(Vec::new())
             }
+            Err(Failed::Orphaned(found)) => {
+                assert_eq!(self.state(), before, "a refused change changed the driver or the store");
+                self.held_to_a_refusal_for_orphans(&items, &wanted, &found);
+                self.orphaned_refused += 1;
+                Outcome::Done(Vec::new())
+            }
+            Err(Failed::Several(failed)) => {
+                assert_eq!(self.state(), before, "a refused change changed the driver or the store");
+                assert!(failed.len() > 1, "a refusal for several causes names {}", failed.len());
+                for cause in &failed {
+                    match cause {
+                        Failed::Detour(found) => {
+                            self.held_to_a_refusal_for_detours(&items, &wanted, found);
+                            self.detours_refused += 1;
+                        }
+                        Failed::NotMain(found) => {
+                            self.held_to_a_refusal_for_a_main_not_left(&items, &wanted, found);
+                            self.not_main_refused += 1;
+                        }
+                        Failed::Orphaned(found) => {
+                            self.held_to_a_refusal_for_orphans(&items, &wanted, found);
+                            self.orphaned_refused += 1;
+                        }
+                        Failed::Crowded(_) => {}
+                        other => panic!("a change was refused for several causes, one of them {other:?}"),
+                    }
+                }
+                Outcome::Done(Vec::new())
+            }
             Err(Failed::NotChanged { .. } | Failed::NoSuchItem(_)) => {
                 assert_eq!(self.state(), before, "a refused change changed the driver or the store");
                 Outcome::Done(Vec::new())
             }
             Err(other) => panic!("the change was refused for no reason a change has: {other:?}"),
+        }
+    }
+
+    /// Holds a refusal for items that would stand with no parent to what the act would have left, worked out here from
+    /// the items and how each work stood and what was asked, apart from the driver's own working out: each item it
+    /// names had a parent before, and has none in what the act leaves, where an item that has not ended needs a parent
+    /// that has not ended, and one that has ended any parent.
+    fn held_to_a_refusal_for_orphans(&self, items: &[Item], asked: &[(ItemNumber, Asked)], found: &[driver::Orphan]) {
+        assert!(!found.is_empty(), "a refusal for items with no parent names none");
+        let mut ended: BTreeMap<ItemNumber, bool> = (self.d().works())
+            .map(|kept| {
+                (
+                    kept.head.item,
+                    matches!(self.decision(kept.head.number), Decision::Ended(_)),
+                )
+            })
+            .collect();
+        let before = ended.clone();
+        let mut after = items.to_vec();
+        for (number, change) in asked {
+            match change {
+                Asked::Item(ItemChange::DependsOn(on)) => {
+                    let item = after
+                        .iter_mut()
+                        .find(|item| item.number == *number)
+                        .expect("the item is there");
+                    item.depends_on.push(*on);
+                }
+                Asked::Item(ItemChange::NoLongerDependsOn(on)) => {
+                    let item = after
+                        .iter_mut()
+                        .find(|item| item.number == *number)
+                        .expect("the item is there");
+                    item.depends_on.retain(|has| has != on);
+                }
+                Asked::Cancel | Asked::MergedOutside(_) => {
+                    ended.insert(*number, true);
+                }
+                Asked::Reopen => {
+                    ended.insert(*number, false);
+                }
+                _ => {}
+            }
+        }
+        let parented = |items: &[Item], ended: &BTreeMap<ItemNumber, bool>, number: ItemNumber| {
+            items.iter().any(|other| {
+                other.depends_on.contains(&number)
+                    && (ended[&number] || !ended.get(&other.number).copied().unwrap_or(false))
+            })
+        };
+        for orphan in found {
+            let number = orphan.item.expect("a change leaves no item that is not there");
+            assert_eq!(
+                orphan.unfinished, !ended[&number],
+                "the refusal says wrongly whether {number} has ended"
+            );
+            assert!(
+                !parented(&after, &ended, number),
+                "the act was refused for {number} left with no parent, and it has one: {asked:?}"
+            );
+            assert!(
+                parented(items, &before, number),
+                "the act was refused for {number} left with no parent, and it had none before: {asked:?}"
+            );
         }
     }
 
@@ -1551,7 +1667,10 @@ impl H {
     /// file with them. What it gives as it opens is what is outstanding from then on: a round under way is given again
     /// as its work reads on the version it is on now (decision a-move-is-read-through-the-renumberings). Gives what
     /// opening gave.
-    pub fn install(&mut self, flows: Vec<Compiled>) -> Vec<Todo> {
+    pub fn install(&mut self, mut flows: Vec<Compiled>) -> Vec<Todo> {
+        if !flows.iter().any(|flow| flow.name == "deliver") {
+            flows.push(deliver());
+        }
         self.flows = flows;
         self.driver = None;
         let policy = self.policy.map(|make| make());
@@ -2537,6 +2656,28 @@ pub struct Stops {
 /// fails the test, with the act, the time, the plan the store failed by and why each stop was, rather than being told
 /// again without end.
 pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec<Todo>> {
+    // An item added with no place stands under a home of its own, added first as an act of its own: a stop of the store
+    // may come in either of them.
+    if let Act::Add(new) = act
+        && !new.root
+        && new.under.is_empty()
+    {
+        perform(h, now, &Act::Add(H::home_new()), stops);
+        let (home, home_work) = h.latest();
+        h.home_works.insert(home_work);
+        let todos = perform(
+            h,
+            now,
+            &Act::Add(NewItem {
+                under: vec![home],
+                ..new.clone()
+            }),
+            stops,
+        );
+        let (item, _) = h.latest();
+        h.homes.insert(item, home);
+        return todos;
+    }
     h.clock = now.0;
     let plan = h.plan();
     // Why the driver stopped, each time it did not keep the act.
