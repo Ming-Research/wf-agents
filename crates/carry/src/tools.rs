@@ -538,8 +538,8 @@ async fn run_tests(
 }
 
 /// A request of `run_tests`: the tests, the checks and the measurements it names, each list left out where it names none,
-/// the commit to run them on, left out for the last commit of the work's branch, and `publish`, left out for no
-/// publishing of that commit.
+/// the commit to run them on, left out for the last commit of the work's branch, and `lock`, left out for the lock files
+/// as they are.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -551,8 +551,6 @@ struct Request {
     measure: Vec<MeasureAsked>,
     #[serde(default)]
     commit: Option<String>,
-    #[serde(default)]
-    publish: bool,
     #[serde(default)]
     lock: bool,
 }
@@ -617,7 +615,6 @@ fn asked(input: &str) -> Result<Named, String> {
         checks: once(request.checks),
         measure,
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
-        publish: request.publish,
         lock: request.lock,
     })
 }
@@ -1493,16 +1490,18 @@ pub(crate) mod tests {
         }
     }
 
-    // `publish` asks for the commit to be left on the host, and by itself it is a request to do that: only a boolean is
-    // read. Well under a millisecond alone; no other test reads this field.
+    // `publish`, with which an agent once asked for a commit to be left on GitHub for a workflow it started itself, is no
+    // field of a request: the agent has no way to start one, and a request that names it is not read, in either form
+    // it was read in. Well under a millisecond alone; no other test reads this field.
     #[test]
-    fn a_request_to_publish_a_commit_is_a_request_by_itself_and_only_a_boolean_asks_for_it() {
-        let named = asked(r#"{"publish": true, "commit": "HEAD~1"}"#).expect("read");
-        assert!(named.publish && !named.is_empty() && named.commit.as_deref() == Some("HEAD~1"));
-        assert!(!asked(r#"{"publish": false}"#).expect("read").publish);
-        assert!(asked(r#"{"publish": false}"#).expect("read").is_empty());
-        for wrong in [r#"{"publish": "yes"}"#, r#"{"publish": 1}"#, r#"{"publish": ["a"]}"#] {
-            assert!(asked(wrong).is_err(), "{wrong:?}");
+    fn a_request_that_names_publish_is_not_read() {
+        for wrong in [
+            r#"{"publish": true}"#,
+            r#"{"publish": false}"#,
+            r#"{"tests": ["a"], "publish": true, "commit": "HEAD~1"}"#,
+        ] {
+            let why = asked(wrong).expect_err(wrong);
+            assert!(why.contains("unknown field `publish`"), "{wrong}: {why}");
         }
     }
 
@@ -1654,22 +1653,6 @@ pub(crate) mod tests {
         ));
         let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
         assert!(!tool.words_local.expect("words for the local host").contains("measure"));
-    }
-
-    // Where the host is the local repository there is no host to leave a commit on: a request to publish is refused and
-    // the command is not run. Milliseconds alone, as the tests beside it; the one test of the local host's refusal of
-    // publishing.
-    #[tokio::test]
-    async fn a_commit_to_publish_where_the_host_is_the_local_repository_is_refused_and_the_command_is_not_run() {
-        let repo = Repo::new("echo all is well");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
-            .await
-            .unwrap();
-        let said = answered_with(&repo, RUN_TESTS, r#"{"publish": true}"#, &[]).await;
-        assert_eq!(
-            said,
-            "Nothing was run: this repository has no host to leave a commit on, so none can be published."
-        );
     }
 
     #[tokio::test]

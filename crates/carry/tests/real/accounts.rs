@@ -91,6 +91,7 @@ async fn a_round_runs_under_the_account_in_use_given_its_token_and_recording_its
     let calls = real.calls();
     assert_eq!(calls.len(), 3);
     let profile = real.data.join("profile").display().to_string();
+    let home = real.data.join("home").display().to_string();
     for (n, call) in (1..).zip(&calls) {
         assert_eq!(
             given(&real, n, "token"),
@@ -101,6 +102,11 @@ async fn a_round_runs_under_the_account_in_use_given_its_token_and_recording_its
             given(&real, n, "profile"),
             profile,
             "call {n} runs in the engine's directory"
+        );
+        assert_eq!(
+            given(&real, n, "home"),
+            home,
+            "call {n} runs in the engine's own home, not the owner's"
         );
         assert_eq!(
             given(&real, n, "scrub"),
@@ -120,6 +126,7 @@ async fn a_round_runs_under_the_account_in_use_given_its_token_and_recording_its
         );
     }
     assert!(real.data.join("profile").is_dir(), "the engine made its directory");
+    assert!(real.data.join("home").is_dir(), "the engine made the home it gives");
     // What the service said of the account's week, under the account the rounds were handed out with.
     let usage = real
         .service

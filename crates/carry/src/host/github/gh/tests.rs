@@ -537,6 +537,12 @@ fn gh_is_given_nothing_of_the_engines_environment_but_what_git_is() {
     ]
     .map(|(n, v)| (n.to_string(), v.to_string()));
     let env = environment(engine, Path::new("/data/gh"));
+    // The engine's own home, which the agents' program is not given, and the owner's login of `gh` is not read from:
+    // `gh` has a configuration directory of its own.
+    assert!(
+        env.contains(&("HOME".to_string(), "/home/someone".to_string())),
+        "{env:?}"
+    );
     let names: Vec<&str> = env.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(
         names,
