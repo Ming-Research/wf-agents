@@ -1,8 +1,8 @@
 name: ci
 
 # Every check of the code: the documents' citations; the page's types, lint, tests and build; the Rust format and
-# clippy with warnings as errors; and the Rust tests, which take most of the time, in one job beside the others.
-# The job `check` is red whenever `scope`, `tree` or a job of the code is. It is the project's full workflow
+# clippy with warnings as errors; and the Rust tests, which take most of the time, in one job beside the others. The job
+# `check` is red whenever `scope`, `tree` or a job of the code is. It is the project's full workflow
 # (`ci.full` of wf-agents.toml): what the check before a work's merge runs on the exact commit to merge, once, and the
 # only thing the engine asks it for. The engine dispatches it by hand on main's file, with the commit to test and a
 # value only its request knows, which the run's name holds, and judges the run by the jobs'
@@ -25,12 +25,12 @@ name: ci
 #
 # The jobs of the code run on the owner's own machine (the runners labelled 14900k, eight of them, which fast.yml uses
 # too), where only what changed is built again: `lint` and `test`, which compile the Rust, in the checkout and the build
-# the machine keeps for the work (`work`), a pull request or the runner, as fast.yml says; and the page's jobs in the
+# the machine keeps for the work (`work`), the pull request or else the runner, as fast.yml says; the page's jobs in the
 # checkout their runner keeps. `scope`, `tree` and `check`, which build nothing and take seconds, run on GitHub's
-# machines, and hold none of the eight runners. A pull request from a fork runs
-# none of the jobs of the code, since the repository is public and its code would run on the owner's machine: the run is
-# red, with those jobs skipped, until one who may write to the repository pushes the branch itself. A pull request from
-# a work's branch runs none of the jobs, and its run is skipped as a whole.
+# machines, and hold none of the eight runners. A pull request from a fork runs none of the jobs of the code, since the
+# repository is public and its code would run on the owner's machine: the run is red, with those jobs skipped, until one
+# who may write to the repository pushes the branch itself. A pull request from a work's branch runs none of the jobs,
+# and its run is skipped as a whole.
 run-name: ${{ inputs.call && format('ci {0}', inputs.call) || '' }}
 
 on:
@@ -510,10 +510,10 @@ jobs:
           [ -z "$RUST_SKIP" ] || skip=(-E "$RUST_SKIP")
           cargo nextest run --workspace --locked --cargo-profile ci --profile ci --config-file "$config" --no-fail-fast \
             "${skip[@]}"
-      # Every filterset of the groups of `.config/nightly.toml` matches a test, after the tests
-      # have run (the build is kept): a test renamed leaves its group's filterset matching nothing, and the group's
-      # tests would then be run before every merge, the group file saying otherwise, which is said here where the
-      # test was renamed. Each filterset is told apart, so that one that matches while another does not is found.
+      # Every filterset of the groups of `.config/nightly.toml` matches a test, after the tests have run (the build is
+      # kept): a test renamed leaves its group's filterset matching nothing, and the group's tests would then be run
+      # before every merge, the group file saying otherwise, which is said here where the test was renamed. Each
+      # filterset is told apart, so that one that matches while another does not is found.
       - name: Match each filterset of the nightly groups to a test
         id: groups
         if: ${{ !cancelled() }}
