@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { keyed } from '../testing';
 import type { CellNow, Now } from '../works-api';
 import { stateOf } from '../works/words';
 import { age, type Shown } from './items';
@@ -250,7 +251,7 @@ describe('who moves an item next, as its card says', () => {
     followed: false,
     underWay: false,
     shadow: false,
-    stands: now === null ? null : { now, cells: [], waits: [] },
+    stands: now === null ? null : keyed({ now, cells: [], waits: [] }),
     work: null,
     children,
     ...more,
@@ -270,14 +271,14 @@ describe('who moves an item next, as its card says', () => {
 
   it('takes the tone of the state every view names a work by, a call waited for being blue while the engine carries it out and yellow while it waits its turn', () => {
     const tone = (now: Now, cells: CellNow[] = []) => {
-      const item = { ...shown(1, now), stands: { now, cells, waits: [] } };
+      const item = { ...shown(1, now), stands: keyed({ now, cells, waits: [] }) };
       return tonesOf([item]).tone.get(item);
     };
     // A work that waits for the turn, whatever call is under way at another cell: the state says it waits, and its
     // card waits its turn.
     const atM1: CellNow[] = [{ cell: 'M1', state: 'calling', finished: 0, record: null, open: 1 }];
     const turnAt: Now = { kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 3, since: 0 }] };
-    expect(stateOf({ now: turnAt, cells: atM1, waits: [] }).which).toBe('waiting');
+    expect(stateOf(keyed({ now: turnAt, cells: atM1, waits: [] })).which).toBe('waiting');
     expect(tone(turnAt, atM1)).toBe('yellow');
     // A call of a tool the engine carries out, and the act of an engine cell under way, its cell marked as calling:
     // the system works on it.
@@ -287,7 +288,7 @@ describe('who moves an item next, as its card says', () => {
       at: 'M2',
       on: [{ kind: 'call', call: 4, who: null, what: { kind: 'tool', name: 'run_tests', input: '' } }],
     };
-    expect(stateOf({ now: tool, cells: atM2, waits: [] }).which).toBe('calling');
+    expect(stateOf(keyed({ now: tool, cells: atM2, waits: [] })).which).toBe('calling');
     expect(tone(tool, atM2)).toBe('blue');
     const act: Now = { kind: 'round', cell: 'M2', run: 2, round: 1, since: 0 };
     expect(tone(act, atM2)).toBe('blue');
@@ -312,7 +313,7 @@ describe('who moves an item next, as its card says', () => {
   });
 
   it('is the owner where its work waits for the owner or was stopped, the system where a round or a call runs, its turn where it waits for one, and no one where it does not move by itself', () => {
-    const owner = { ...shown(1, round), stands: { now: round, cells: [], waits: [asks] } };
+    const owner = { ...shown(1, round), stands: keyed({ now: round, cells: [], waits: [asks] }) };
     const roots = [
       owner,
       shown(2, fault),

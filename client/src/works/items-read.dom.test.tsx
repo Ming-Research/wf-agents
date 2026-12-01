@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useNotifications } from '../notify';
+import { keyed } from '../testing';
 import type { Changed, Engine, InstallationWait, Item, Items, ItemsRead, Wait, WorkPage } from '../works-api';
 import { fixtureItems } from './fixtures';
 import {
@@ -72,7 +73,7 @@ const notice = (works: number[] = [], items = true): Changed => ({
 const base = fixtureItems().items.filter((i) => i.work.cells.length > 0);
 const withState = (item: Item, state: 'done' | 'running' | 'calling'): Item => ({
   ...item,
-  work: { ...item.work, cells: item.work.cells.map((c) => ({ ...c, state })) },
+  work: keyed({ ...item.work, cells: item.work.cells.map((c) => ({ ...c, state })) }),
 });
 const calm = (item: Item) => withState(item, 'done');
 const retitled = (item: Item): Item => ({ ...item, title: `${item.title}, said again` });
@@ -461,12 +462,12 @@ describe('a page that is hidden', () => {
   it('still tells the owner, by a notification, of a work that comes to wait for them, from the one read the change brings', async () => {
     vi.stubGlobal('Notification', Told);
     const [a, b] = base;
-    const quiet = { ...a, work: { ...a.work, waits: [] } };
+    const quiet = { ...a, work: keyed({ ...a.work, waits: [] }) };
     const asks: Wait = { key: 'answer-q1', why: 'Which way?', ends: { kind: 'answer', question: 'q1', version: 1 } };
     const w = wire((since) =>
       since === undefined
         ? { cursor: 'p.1', full: true, items: [quiet, b], outage: null }
-        : { cursor: 'p.2', full: false, items: [{ ...a, work: { ...a.work, waits: [asks] } }], outage: null },
+        : { cursor: 'p.2', full: false, items: [{ ...a, work: keyed({ ...a.work, waits: [asks] }) }], outage: null },
     );
     draw(<Notifying />, w.source);
     await settle();

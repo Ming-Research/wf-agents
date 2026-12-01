@@ -30,6 +30,7 @@ import { apart, lchOf } from '../colour';
 import { MARKS } from '../marks';
 import { useBarItems } from '../Engine';
 import { MESSAGE_BOX, NO_LEVEL, STATE, WINDOW_SECTIONS, stateSaid } from '../works/words';
+import { keyed } from '../testing';
 import type { CellNow, Changed, Items, Now } from '../works-api';
 import { FIXTURES, type Source as PageSource, SourceContext } from '../works/source';
 import { fixtureSource } from './fixtures';
@@ -83,18 +84,24 @@ const card = (id: number, children: Shown[] = []): Shown => ({
   children,
 });
 const shadow = (id: number): Shown => ({ ...card(id), shadow: true });
-/// An item whose work is `work`, standing as that work does, as the console makes it from the engine's items.
-const worked = (id: number, work: ShownWork): Shown => ({
-  ...card(id),
-  stands: { now: work.now, cells: work.cells, waits: work.waits },
-  work,
-});
+/// An item whose work is `made`, with the state the engine would give what it does, standing as that work does, as the
+/// console makes it from the engine's items. A work made from another with its `now` or its `waits` changed is given the
+/// state of what it does, not the one it was made with.
+const worked = (id: number, made: ShownWork): Shown => {
+  const work = keyed(made);
+  return {
+    ...card(id),
+    stands: { state: work.state, now: work.now, cells: work.cells, waits: work.waits },
+    work,
+  };
+};
 /// The work numbered `number`, running its implement cell since now.
 const running = (number: number): ShownWork => {
   const now = Date.now();
   return {
     number,
     now: { kind: 'round', cell: 'implement', run: 1, round: 1, since: now },
+    state: 'running',
     paused: null,
     cells: [{ cell: 'implement', state: 'running', finished: 0, record: null, open: 1 }],
     waits: [],
@@ -288,8 +295,8 @@ describe('the tree', () => {
     const waits: Now = { kind: 'waits', at: 'implement', on: [{ kind: 'items', items: [9] }] };
     const never: Now = { kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null };
     const standing = (id: number, now: Now, cells: CellNow[]): Shown => {
-      const work = { ...running(id), now, cells, paused: now.kind === 'paused' ? ('owner' as const) : null };
-      return { ...card(id), stands: { now, cells, waits: [] }, work };
+      const work = keyed({ ...running(id), now, cells, paused: now.kind === 'paused' ? ('owner' as const) : null });
+      return { ...card(id), stands: keyed({ now, cells, waits: [] }), work };
     };
     const left = () => scene.place().left;
     const said = (item: Shown) => {
@@ -305,7 +312,7 @@ describe('the tree', () => {
     expect(said(standing(2, paused, [resting]))).toBe('Paused · implement');
     expect(said(standing(3, waits, [resting]))).toBe(`${STATE.items} · implement`);
     // Never run, it is a plain card of one row with no work drawn, and says Not started as the engine does.
-    expect(said({ ...card(4), stands: { now: never, cells: [], waits: [] } })).toBe('Not started · plan');
+    expect(said({ ...card(4), stands: keyed({ now: never, cells: [], waits: [] }) })).toBe('Not started · plan');
     // A shadow, and an item with no work, say nothing.
     expect(said(shadow(5))).toBe('');
     expect(said(card(6))).toBe('');
@@ -683,7 +690,7 @@ describe('the tree', () => {
     ]);
     expect(scene.drawnMap().unread).toEqual([1, 2, 3]);
     // A card with a reply not read among the tags of what waits on the owner draws it after them.
-    const waits = { ...running(5), waits: [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }] };
+    const waits = keyed({ ...running(5), waits: [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }] });
     scene.show([{ ...unread(5, 'none', 3), asks: 1, work: waits }]);
     settle(scene);
     expect(scene.drawnTags(5)).toEqual([

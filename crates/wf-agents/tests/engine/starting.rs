@@ -215,7 +215,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{held}; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan for the owner to \
+            "{held}; 0 of 2 slots taken.\nscript: 1 not ended (1 waiting for the owner).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan for the owner to \
              answer call 2: its run reached its limit, 2 returns having been sent back\n"
         )
     );
@@ -270,7 +270,7 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     // The first goes on as it was.
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: paused at plan\n"
+        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: not started, paused at plan\n"
     );
 }
 

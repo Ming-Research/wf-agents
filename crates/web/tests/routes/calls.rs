@@ -71,15 +71,20 @@ async fn a_tools_call_and_an_act_under_way_are_calls_where_they_say_they_run() {
         })
     );
     assert_eq!(state(&called, "build"), "calling");
+    // The work's state, which the engine works out once, is that of a work that waits for a tool's call it carries out.
+    assert_eq!(called["state"], "calling", "{called}");
 
     // The merge's act runs as the CI run it says: a round under way, the cell's call.
     let runs = until(router, |s| s["now"]["kind"] == "round" && s["now"]["cell"] == "merge").await;
     assert_eq!(runs["now"]["at"], MERGE);
     assert_eq!(state(&runs, "merge"), "calling");
+    // A round under way at a cell the engine carries out is waited for as a call, not run.
+    assert_eq!(runs["state"], "calling", "{runs}");
 
     // Once it has ended, nothing is said of where it stood.
     let merged = until(router, |s| s["now"]["kind"] == "merged").await;
     assert_eq!(state(&merged, "merge"), "done");
+    assert_eq!(merged["state"], "merged", "{merged}");
 }
 
 /// The bar's characters in order, each run of one character said once.
