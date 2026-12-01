@@ -178,6 +178,7 @@ jobs:
           mkdir -p "$(dirname "$RESULTS")"
           failed=$(printf '%s\n' "$STEPS" | awk '$1 == "failure" { $1 = ""; print substr($0, 2); exit }')
           processor=$(awk -F': *' '$1 ~ /^model name/ { print $2; exit }' /proc/cpuinfo | tr -c 'A-Za-z0-9 ._()-' ' ')
+          [ -n "${processor// /}" ] || processor=$(uname -m)
           machine="${processor% }, ${ImageOS:-} ${ImageVersion:-}"
           properties=$(printf '<properties><property name="machine" value="%s"/></properties>' "$machine")
           if [ -n "$failed" ]; then
