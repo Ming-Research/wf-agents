@@ -9,19 +9,19 @@
 //! asking ran on. A call of `run_tests` (`call/...`) and the check's own runs on the commit checked are not.
 //!
 //! A test is red on main of a project while the latest reading of it on the current head of main, in any work of the
-//! project, failed, or took longer than the project's limit for one test as the check judged it to have (`over_line`
-//! of the reading, which says that and nothing of whether the results say it passed). What the readings say of the
-//! test is its spans of failure, each from a failure to the pass that ended it. Main has been red since the start of the run of such spans, of all the tests, that overlap or touch, up to
-//! the spans still open: one test passing while another goes on failing leaves main red, and a new red is one that
-//! begins after every span had ended. A reading is on the current head where its commit, the whole id, is in the latest
-//! version of the block of main of a work that has not ended: the engine writes that block into each of them each time
-//! the head changes ([`crate::Driver::outside`]) with the head in its words, and every version of the words holds it.
-//! The comparison is of heads and not of times, so a reading kept after main moved on, of a run on the head it left, is
-//! not a reading of the head main has, and a move of main is a move whatever else happened to the work as it moved.
-//! Where the latest reading of a test failed on a head that main has left, what the project's main is is not known
-//! until a check runs the test on the new head, and it is not said to be red or green; a red that comes back so is the
-//! same one, since the same time. The same holds where no work of the project has not ended, and so nothing tells which
-//! head main has.
+//! project, failed, or took longer than the project's limit for one test as the check judged it to have (`over_line` of
+//! the reading, which says that and nothing of whether the results say it passed). What the readings say of the test is
+//! its spans of failure, each from a failure to the pass that ended it. Main has been red since the start of the run of
+//! such spans, of all the tests, that overlap or touch, up to the spans still open: one test passing while another goes
+//! on failing leaves main red, and a new red is one that begins after every span had ended. A reading is on the current
+//! head where its commit, the whole id, is in the latest version of the block of main of a work that has not ended: the
+//! engine writes that block into each of them each time the head changes ([`crate::Driver::outside`]) with the head in
+//! its words, and every version of the words holds it. The comparison is of heads and not of times, so a reading kept
+//! after main moved on, of a run on the head it left, is not a reading of the head main has, and a move of main is a
+//! move whatever else happened to the work as it moved. Where the latest reading of a test failed on a head that main
+//! has left, what the project's main is is not known until a check runs the test on the new head, and it is not said to
+//! be red or green; a red that comes back so is the same one, since the same time. The same holds where no work of the
+//! project has not ended, and so nothing tells which head main has.
 //!
 //! The works of a project that wait for main to pass are given beside it, as what the planner may look at first; main
 //! is red whether any work waits or not.

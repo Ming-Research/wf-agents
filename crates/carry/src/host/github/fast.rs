@@ -1184,8 +1184,9 @@ impl<A: Api> GitHub<A> {
 
     /// Runs again by the fast workflow the tests the full workflows failed, they alone having failed, and the tests new to
     /// the project that took longer than its limit there ([`Slow`]): on the commit, beside every check the fast workflow
-    /// runs by name, so that what else the full workflows found red is found red again; and what failed again there, on
-    /// the head of main `main`. A test that passed on the commit again, having failed, may be flaky, and is said so.
+    /// runs by name where tests failed, so that what else the full workflows found red is found red again; and what
+    /// failed again there, on the head of main `main`. A test that passed on the commit again, having failed, may be
+    /// flaky, and is said so.
     ///
     /// A test new to the project that took longer than the limit again is run once more, on the commit, and one that
     /// took longer in all three runs is too slow; one that took the limit or less in either is not, and nothing more is
@@ -1213,8 +1214,13 @@ impl<A: Api> GitHub<A> {
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
         let ci = self.config.ci.as_ref();
-        // default: with no declaration there are no fast checks to run again beside the tests, which is the truth.
-        let checks = ci.map_or_else(Vec::new, |ci| ci.fast.checks.clone());
+        // The checks the fast workflow runs by name are run again beside tests that failed, so that what else the full
+        // workflows found red is found red again; where nothing failed, and only tests that took long are read again,
+        // the full workflows have just passed them and they are not run. With no declaration there are none to run.
+        let checks = match ci {
+            Some(ci) if !tests.is_empty() => ci.fast.checks.clone(),
+            _ => Vec::new(),
+        };
         // The tests run again: those that failed, then the candidates that are not among them, each name once.
         let mut names = tests.clone();
         for candidate in &slow.candidates {

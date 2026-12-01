@@ -466,8 +466,9 @@ async fn a_slow_new_test_that_fails_when_run_again_is_judged_as_a_failed_test_is
 }
 
 // Where the commit fails before the tests that took long are run again, because the full workflows found something else
-// red or the checks the fast workflow runs by name are red, each such test is listed with what it took and the line, said
-// to be read once and not judged. The first has no run again; the second, which the lint of the run again fails, has one.
+// red or the checks the fast workflow runs by name are red beside a failed test, each such test is listed with what it
+// took and the line, said to be read once and not judged. The first has no run again; the second, which the lint of the
+// run again fails, has one.
 #[tokio::test]
 async fn a_commit_that_fails_before_the_slow_tests_are_run_again_lists_each_as_not_judged_yet() {
     let said = format!(
@@ -489,20 +490,71 @@ async fn a_commit_that_fails_before_the_slow_tests_are_run_again_lists_each_as_n
     assert!(verdict.failed.is_some(), "{verdict:?}");
     assert!(verdict.notes.contains(&said), "{verdict:?}");
     assert_eq!(asked(&hub).len(), 1, "nothing is run again");
-    // The full workflows pass, and the lint of the run again does not.
+    // A test failed beside it, so that the checks are run again too, and the lint of the run again is red.
     let hub = Hub::limited();
     let head = hub.committed().await;
-    full(&hub, &head, tests);
+    full(
+        &hub,
+        &head,
+        &[("carry", "tools::tests::b", false, 30), ("carry", SLOW, true, 300)],
+    );
+    let again: &[Case] = &[("carry", "tools::tests::b", true, 30), ("carry", SLOW, true, 280)];
     hub.github().of_workflow(
         "fast.yml",
         &head,
         vec![check("lint", Outcome::Failed("failure".into())), passed("test")],
-        Some(("test-results", junit_of("junit.xml", &[("carry", SLOW, true, 280)]))),
+        Some(("test-results", junit_of("junit.xml", again))),
     );
     let (verdict, _) = hub.judged_with(&head, &[]).await;
     assert!(verdict.failed.is_some(), "{verdict:?}");
     assert!(verdict.notes.contains(&said), "{verdict:?}");
     assert_eq!(asked(&hub).len(), 2, "the run again, and nothing on main");
+}
+
+// Where no test failed and only a test that took long is run again, the checks the fast workflow runs by name are not
+// run beside it: the full workflows have passed them, and a lint that is red in the run again would fail the commit for
+// nothing that has to do with the time. Where a test failed too, they are run again beside both.
+#[tokio::test]
+async fn the_checks_the_fast_workflow_runs_by_name_are_run_again_only_beside_a_failed_test() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    hub.github().of_workflow(
+        "fast.yml",
+        &head,
+        vec![check("lint", Outcome::Failed("failure".into())), passed("test")],
+        Some(("test-results", junit_of("junit.xml", &[("carry", SLOW, true, 100)]))),
+    );
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    let ran: Vec<_> = (runs(&hub).into_iter()).map(|(w, _, t, k)| (w, t, k)).collect();
+    assert_eq!(
+        ran,
+        [
+            ("ci.yml".to_string(), String::new(), String::new()),
+            ("fast.yml".to_string(), format!("{SLOW}\n"), String::new()),
+        ],
+        "the run again names no check"
+    );
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    full(
+        &hub,
+        &head,
+        &[("carry", "tools::tests::b", false, 30), ("carry", SLOW, true, 300)],
+    );
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[("carry", "tools::tests::b", true, 30), ("carry", SLOW, true, 100)]],
+    );
+    hub.judged_with(&head, &[]).await;
+    let checks: Vec<_> = (runs(&hub).into_iter()).map(|(_, _, _, k)| k).collect();
+    assert_eq!(
+        checks,
+        ["", "[\"lint\"]"],
+        "the run again beside a failed test names the check"
+    );
 }
 
 // A result of `run_tests` says the line after the time of a test that passed and took longer than it, and says the time of
