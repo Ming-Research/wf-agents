@@ -3,16 +3,16 @@ name: work-builds
 # Keeps on the owner's machine what a new work's checkout and build start from, and removes those of no more use
 # (.github/work-build.sh says what they are; the jobs of fast.yml and ci.yml that compile the Rust use them).
 #
-# A new work starts from main's: its commits, the page's dependencies, and cargo's build of the crates of other projects.
-# cargo's build of this project's crates is not kept there. A compiled test holds the path it was built at
+# A new work starts from main's: its commits, the page's dependencies, and cargo's build of the crates of other
+# projects. cargo's build of this project's crates is not kept there. A compiled test holds the path it was built at
 # (`CARGO_MANIFEST_DIR`) and reads the files there, and cargo takes it for fresh in a copy at any other path; and what
 # rustc keeps to build a crate again is good only at the path it was made at. So a new work compiles them all once
 # (research/build-per-work-measured.md).
 #
-# It runs on each push to main, where it moves main's checkout to the commit pushed, makes main's build again if what the
-# crates of other projects are built from has changed, and removes the builds of the works that have merged and those no
-# job has taken for a day; and once a day, where nothing is pushed. It never runs for a pull request: the repository is
-# public, and the machine is the owner's.
+# It runs on each push to main: it moves main's checkout to the commit pushed, makes main's build again where what the
+# crates of other projects are built from has changed, and removes the builds of the works that have merged and those
+# no job has taken for a day. It runs once a day too, for when nothing is pushed, and never for a pull request: the
+# repository is public, and the machine is the owner's.
 
 on:
   push:

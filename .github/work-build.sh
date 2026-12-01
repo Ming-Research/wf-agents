@@ -3,8 +3,8 @@
 # jobs of fast.yml and ci.yml that compile the Rust use the work's, whichever runner they are on; work-builds.yml keeps
 # what a new work starts from, and removes the builds of no more use.
 #
-#   work-build.sh take NAME ROLE COMMIT   takes NAME's directory for ROLE, for the rest of the job, and moves its checkout
-#                                         to COMMIT; the job finds it in CHECKOUT
+#   work-build.sh take NAME ROLE COMMIT   takes NAME's directory for ROLE, for the rest of the job, and moves its
+#                                         checkout to COMMIT; the job finds it in CHECKOUT
 #   work-build.sh release ROLE            gives it back
 #   work-build.sh clean                   removes the directories of no more use
 #
@@ -43,10 +43,10 @@ fetch() {
     done
 }
 
-# Makes a directory anew: a clone of main's, with the page's dependencies and what cargo has built there, or with nothing
-# where there is no main's. The files are linked, which costs the disk next to nothing: npm, cargo and rustc write a new
-# file in the place of one of these, and never into it. cargo's records of what is built it does write into, so that they
-# are copied.
+# Makes a directory anew: a clone of main's, with the page's dependencies and what cargo has built there, or with
+# nothing where there is no main's. The files are linked, which costs the disk next to nothing: npm, cargo and rustc put
+# a new file in the place of one of these, and never write into it. cargo does write into its records of what is built,
+# so they are copied.
 make() {
     local dir=$1 role=$2 new="$1.new" main="$root/main/$2" from=$SECONDS built profile
     rm -rf "$new"

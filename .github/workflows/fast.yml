@@ -83,6 +83,8 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
+      # As ci.yml's lint has it, whose build of the work this one shares.
+      CARGO_INCREMENTAL: 1
     steps:
       # Only the script, at the commit of this file: the commit tested may be older than it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

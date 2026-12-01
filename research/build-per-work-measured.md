@@ -16,9 +16,9 @@ day: its load is said at the end.
    runner had last built the same work 11 s (8 runs); the tests themselves ran a median of 0.2 s. Of 130 test jobs, 51
    overlapped another of their own work.
 2. The same read again for this change, over the test jobs of the fast runs of 00:30 to 04:40 UTC that day, the work
-   taken from the `Work:` line of the commit tested: 141 whose runner had last run another work compiled a median of 49 s
-   (mean 47 s, a median of 16 crates), and 11 of the same work a mean of 10 s (median 1 s). 24 works had runs in those
-   four hours.
+   taken from the `Work:` line of the commit tested: 141 whose runner had last run another work compiled a median of
+   49 s (mean 47 s, a median of 16 crates), and 11 of the same work a mean of 10 s (median 1 s). 24 works had runs in
+   those four hours.
 3. The full workflow ran the Rust tests in three jobs. In six checks (read by the assistant) the three compiled 133 s
    together on average, and the longest of them 67 s. Over the 26 checks that ran all three from 2026-11-30 18:14 to
    2026-12-01 04:36 UTC, read again for this change, it was 121 s and 56 s.
@@ -60,13 +60,14 @@ test.
 | Clippy, from nothing; a work's first, from main's; a pull request's first | everything; then the 17 crates | 50, 13 and 17 s (runs 46580588890, 46581225030, 46581197175) |
 
 A crate at the bottom, such as `decide`, makes cargo compile most of the others again whatever is kept. What a build of
-the work's own takes away is the rest: what another work changed, and the wait for a second run of one work to compile
-the same on another runner.
+the work's own takes away is compiling again what another work changed, and compiling one thing twice, on two runners,
+for two runs of one work.
 
 ## The machine
 
-32 threads, 123 GB of memory, 105 to 112 GB of it the page cache; the runners' home is on a SATA disk (Samsung 860 EVO,
-ext4, 915 GB, 503 to 560 GB used during the runs), which was written to at 180 to 258 MB/s in each look. The load average
-was 40 to 82, the share of the last minute in which something waited for a processor 10 to 66 % (`/proc/pressure/cpu`),
-and 5 to 8 jobs ran. A build of the tests from nothing writes 6 GB. A work's directory for the tests is 6.3 GB after its
-first run and 8.0 GB after two changes (of which the incremental cache is 2.9 and 4.6 GB), and for the lint 1 GB.
+32 threads, 123 GB of memory, 97 to 106 GB of it the page cache; the runners' home is on a SATA disk (Samsung 860 EVO,
+ext4, 915 GB, 503 to 560 GB used during the runs), which was written to at 180 to 258 MB/s in most looks. The load
+average was 40 to 82, the share of the last minute in which something waited for a processor 10 to 66 %
+(`/proc/pressure/cpu`), and 5 to 8 jobs ran. A build of the tests from nothing writes 6 GB. A work's directory for the
+tests is 6.3 GB after its first run and 8.0 GB after two changes (of which the incremental cache is 2.9 and 4.6 GB), and
+for the lint 1 GB.
