@@ -823,6 +823,7 @@ impl Api for Fake {
     }
 
     async fn runs_since(&self, workflow: &str, branch: &str, since: u64) -> Result<Window, Failed> {
+        self.kept().calls.push("runs_since");
         let mut kept = self.kept();
         kept.asked.push(Asked::Since {
             workflow: workflow.to_string(),
@@ -842,6 +843,7 @@ impl Api for Fake {
     }
 
     async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
+        self.kept().calls.push("one_run");
         let mut kept = self.kept();
         kept.asked.push(Asked::One(id));
         let run = (kept.runs.iter())

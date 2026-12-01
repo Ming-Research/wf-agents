@@ -70,7 +70,7 @@ pub(super) struct Answer {
 const LIMIT_WAIT: u64 = 60;
 
 /// How many runs a page of GitHub's list of runs holds, at most.
-const PAGE: usize = 100;
+pub(super) const PAGE: usize = 100;
 
 /// How many pages GitHub gives of a list of runs it was asked to cut by a branch, an event or a time: the pages of the
 /// first [`WINDOW`] runs, and the page after the last is empty whatever the list holds.

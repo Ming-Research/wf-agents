@@ -16,6 +16,22 @@ const WRITES: [&str; 9] = [
     "open", "merge", "delete", "dispatch", "cancel", "edit", "ready", "close", "reopen",
 ];
 
+/// The requests the check may make, by the name the fake keeps of each: the reads of the engine and the count of the
+/// App's requests.
+const READS: [&str; 11] = [
+    "pulls",
+    "open_pulls",
+    "runs",
+    "runs_since",
+    "one_run",
+    "latest_runs",
+    "jobs",
+    "runners",
+    "artifact",
+    "log",
+    "rate_limit",
+];
+
 /// The tests' project with its fast workflow on a runner of its own and a nightly workflow.
 fn hub() -> Hub {
     Hub::new().with(|config| {
@@ -94,6 +110,10 @@ async fn each_read_the_engine_makes_of_a_project_is_made_and_said_and_none_of_th
         calls.iter().all(|call| !WRITES.contains(call)),
         "a request that changes something was made: {calls:?}"
     );
+    assert!(
+        calls.iter().all(|call| READS.contains(call)),
+        "a request that is no read the check may make was made: {calls:?}"
+    );
 }
 
 // A workflow with a run is read for its jobs too, the newest run's, as the engine reads them to judge it.
@@ -117,9 +137,79 @@ async fn the_newest_run_of_a_workflow_is_read_for_its_jobs() {
         .unwrap_or_else(|| panic!("the jobs are read: {looked:?}"));
     assert_eq!(jobs.said, Ok("2 jobs".to_string()));
     assert!(jobs.what.ends_with("/actions/runs/1000"), "{}", jobs.what);
+    let run = (looked.iter())
+        .find(|read| read.what.starts_with("the newest run of fast.yml by its number, "))
+        .unwrap_or_else(|| panic!("the run is read by its number: {looked:?}"));
+    assert_eq!(run.said, Ok("run 1000, it has completed".to_string()));
+    let all = (looked.iter())
+        .find(|read| read.what == "the runs of fast.yml on main")
+        .expect("the runs are read");
+    assert_eq!(all.said, Ok("1 run, all there are".to_string()));
     assert_eq!(
         github.calls(),
-        ["runs", "runs", "jobs", "latest_runs", "open_pulls", "pulls", "runners"]
+        [
+            "runs",
+            "runs",
+            "one_run",
+            "jobs",
+            "latest_runs",
+            "open_pulls",
+            "pulls",
+            "runners"
+        ],
+        "the latest runs are every run there are, so the runs made since a time are not read"
+    );
+}
+
+// Where GitHub says the latest hundred runs of a workflow are not every run there is, the runs made since the oldest of
+// them are read too, as the engine reads them where the run it looks for is not among the latest, and said with how many
+// there were and over how many pages; where they are every run there is, none are read. Every request the check makes is
+// one it may make. Fails where the runs made since a time are not read for a cut list, are read for a whole one, or are
+// said as other than what they are.
+#[tokio::test]
+async fn the_runs_made_since_a_time_are_read_where_the_latest_runs_are_not_every_run_and_not_where_they_are() {
+    let hub = hub();
+    let github = hub.github();
+    for _ in 0..150 {
+        github.ran("fast.yml", "main", Vec::new());
+    }
+    github.ran("ci.yml", "main", Vec::new());
+    github.lists_runners(Ok(vec![online("14900k")]), None);
+    let looked = hub.host.look(Time(NOW)).await;
+    let said = |what: &str| {
+        (looked.iter())
+            .find(|read| read.what == what)
+            .unwrap_or_else(|| panic!("{what}: {looked:?}"))
+            .said
+            .clone()
+    };
+    assert_eq!(
+        said("the runs of fast.yml on main"),
+        Ok("100 runs, the latest of more".to_string())
+    );
+    assert_eq!(
+        said("the runs of fast.yml on main made since the oldest of the latest"),
+        Ok("100 runs, every one made since, read in 2 pages".to_string())
+    );
+    assert_eq!(
+        said("the runs of ci.yml on main"),
+        Ok("1 run, all there are".to_string())
+    );
+    assert!(
+        !looked
+            .iter()
+            .any(|read| read.what == "the runs of ci.yml on main made since the oldest of the latest"),
+        "{looked:?}"
+    );
+    let calls = github.calls();
+    assert_eq!(
+        calls.iter().filter(|call| **call == "runs_since").count(),
+        1,
+        "only the workflow whose latest runs are not every run has the runs since a time read: {calls:?}"
+    );
+    assert!(
+        calls.iter().all(|call| READS.contains(call)),
+        "a request that is no read the check may make was made: {calls:?}"
     );
 }
 
@@ -251,12 +341,14 @@ async fn the_reads_of_several_projects_are_made_together_and_the_apps_requests_a
 }
 
 // A workflow with 2,500 runs on main, of which GitHub gives a page of a hundred and a link to the next, is read by the
-// check as that page, said to be the latest of more, with one request for each workflow: the check reads through the
+// check as that page, said to be the latest of more, with one request for each workflow, and then, as the engine reads
+// the runs made since a time, page after page and no further than the ten pages GitHub gives: the check reads through the
 // same `Gh` the engine does, so that a read that follows the total, which on 2026-11-30 kept every test and every merge
 // check from running, is seen before the build is installed. A script stands in for `gh`. Fails where the check asks for
-// a second page of either workflow's runs, or says other than a hundred runs, cut, of it.
+// a second page of the latest runs, asks for more than ten pages of the runs since a time, or says other than a hundred
+// runs, cut, of either.
 #[tokio::test]
-async fn the_check_reads_a_workflow_with_2500_runs_as_the_page_of_a_hundred_with_one_request() {
+async fn the_check_reads_a_workflow_with_2500_runs_by_one_look_at_the_latest_and_ten_pages_at_most_since_a_time() {
     let hub = Hub::new();
     let dir = tempfile::tempdir().unwrap();
     let runs: Vec<serde_json::Value> = (0..100u64)
@@ -292,12 +384,26 @@ async fn the_check_reads_a_workflow_with_2500_runs_as_the_page_of_a_hundred_with
     let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
     for workflow in ["fast.yml", "ci.yml"] {
         let what = format!("the runs of {workflow} on main");
-        let read = (looked.iter().find(|read| read.what == what)).unwrap_or_else(|| panic!("{what}: {looked:?}"));
-        assert_eq!(read.said, Ok("100 runs, the latest of more".to_string()), "{what}");
-        let asks = (asked.lines())
+        let said = |what: &str| {
+            (looked.iter())
+                .find(|read| read.what == what)
+                .unwrap_or_else(|| panic!("{what}: {looked:?}"))
+                .said
+                .clone()
+        };
+        assert_eq!(said(&what), Ok("100 runs, the latest of more".to_string()), "{what}");
+        assert_eq!(
+            said(&format!("{what} made since the oldest of the latest")),
+            Ok("100 runs, the most GitHub gives and not every one made since, read in 10 pages".to_string()),
+            "{what}"
+        );
+        let of_workflow: Vec<&str> = (asked.lines())
             .filter(|ask| ask.contains(&format!("workflows/{workflow}/runs")))
-            .count();
-        assert_eq!(asks, 1, "{asked}");
+            .collect();
+        let (since, latest): (Vec<&str>, Vec<&str>) = of_workflow.iter().partition(|ask| ask.contains("created="));
+        assert_eq!(latest.len(), 1, "{asked}");
+        assert!(!latest[0].contains("page="), "{asked}");
+        assert_eq!(since.len(), 10, "{asked}");
+        assert!(since.iter().all(|ask| !ask.contains("page=11")), "{asked}");
     }
-    assert!(!asked.contains("page=2"), "{asked}");
 }

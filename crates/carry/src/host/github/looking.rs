@@ -11,8 +11,9 @@ use store::NightlyState;
 use work::Time;
 
 use super::GitHub;
-use super::api::{Api, RateLimit};
+use super::api::{Api, RateLimit, Run, WINDOW};
 use super::fast::{HOSTED, Online};
+use super::gh::PAGE;
 use super::nightly::Seen;
 
 /// One read of GitHub, and what it came to.
@@ -72,12 +73,30 @@ impl<A: Api> GitHub<A> {
             match self.looks.runs(&self.api, workflow, main, Duration::ZERO).await {
                 Err(failed) => looked.push(Looked::unread(what, failed.why)),
                 Ok(found) => {
-                    // GitHub says whether the runs it listed are every run there is; the engine reads further only where
-                    // they are not, and a list that is cut is what 100 runs may not be all of.
-                    let cut = if found.all { "" } else { ", the latest of more" };
+                    // GitHub says whether the runs it listed are every run there is; the engine reads the runs made
+                    // since a time only where they are not, and a list that is cut is what 100 runs may not be all of.
                     let runs = plural(found.runs.len(), "run", "runs");
-                    looked.push(Looked::found(what, format!("{runs}{cut}")));
+                    let said = match found.all {
+                        true => format!("{runs}, all there are"),
+                        false => format!("{runs}, the latest of more"),
+                    };
+                    looked.push(Looked::found(what, said));
+                    if !found.all {
+                        looked.push(self.runs_made_since(workflow, &found.runs).await);
+                    }
                     if let Some(newest) = found.runs.first() {
+                        let what = format!("the newest run of {workflow} by its number, {}", newest.url);
+                        looked.push(match self.looks.run(&self.api, newest.id, Duration::ZERO).await {
+                            Ok(run) => {
+                                let state = match (run.completed, run.started) {
+                                    (true, _) => "it has completed",
+                                    (false, true) => "it is under way",
+                                    (false, false) => "it has not started",
+                                };
+                                Looked::found(what, format!("run {}, {state}", run.id))
+                            }
+                            Err(failed) => Looked::unread(what, failed.why),
+                        });
                         let what = format!("the jobs of the newest run of {workflow}, {}", newest.url);
                         looked.push(match self.looks.jobs(&self.api, newest.id, Duration::ZERO).await {
                             Ok(jobs) => Looked::found(what, plural(jobs.len(), "job", "jobs")),
@@ -136,6 +155,36 @@ impl<A: Api> GitHub<A> {
             });
         }
         looked
+    }
+
+    /// The runs by hand of the workflow made since the oldest of its latest runs, which are not every run there is: read
+    /// as the engine reads them where the latest runs do not hold the run it looks for, page after page, which is the read
+    /// that failed on 2026-11-30. Said with how many it read, over how many pages, and whether that is every run made
+    /// since or the most GitHub gives.
+    async fn runs_made_since(&self, workflow: &str, latest: &[Run]) -> Looked {
+        let main = self.project.main.as_str();
+        let what = format!("the runs of {workflow} on {main} made since the oldest of the latest");
+        let Some(since) = latest.iter().map(|run| run.created).min() else {
+            return Looked::unread(what, "there are no latest runs to count back from");
+        };
+        match self.api.runs_since(workflow, main, since).await {
+            Err(failed) => Looked::unread(what, failed.why),
+            Ok(window) => {
+                let pages = match window.complete {
+                    true => window.runs.len() / PAGE + 1,
+                    false => WINDOW / PAGE,
+                };
+                let runs = plural(window.runs.len(), "run", "runs");
+                let pages = plural(pages, "page", "pages");
+                Looked::found(
+                    what,
+                    match window.complete {
+                        true => format!("{runs}, every one made since, read in {pages}"),
+                        false => format!("{runs}, the most GitHub gives and not every one made since, read in {pages}"),
+                    },
+                )
+            }
+        }
     }
 
     /// How many requests the App may still make, as of the time `now`: every project the App serves shares them, so
